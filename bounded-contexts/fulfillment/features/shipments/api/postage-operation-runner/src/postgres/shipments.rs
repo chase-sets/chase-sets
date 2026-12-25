@@ -5,7 +5,9 @@ use crate::{
     PROVIDER,
     shipment::{Halt, Kind, Shipment, Sold},
 };
-use chase_sets_easypost::{EasyPost, Label, Order, RefundStatus, Refusal, Unsold};
+use chase_sets_easypost::{
+    Bought, EasyPost, Found, Label, Order, Refund, RefundStatus, Refusal, Unsold,
+};
 use chase_sets_fulfillment_order_source_runner::{postgres::one_tenant, shipment::stream};
 use chase_sets_projection_runner::{
     js,
@@ -29,7 +31,7 @@ const BATCH: i64 = 100;
 /// this.
 pub(crate) const STARTING: Duration = Duration::from_secs(3);
 /// Nor does a look for the label of an unknown purchase start later than this, or a
-/// request to take back a label nobody used.
+/// request to take back a label nobody used or whose void is unknown.
 pub(crate) const LOOKING: Duration = Duration::from_secs(10);
 /// What a look found is stored no later than this. A pass that is later has a slow
 /// database, and leaves it to the next one, which looks again.
@@ -38,7 +40,9 @@ pub(crate) const LOOKED: Duration = Duration::from_secs(45);
 /// database spends its time before the carrier is asked and not after.
 pub(crate) const ASKING: Duration = Duration::from_secs(5);
 /// How long one attempt to store the carrier's answer may take: four round trips, each
-/// for as long as a statement may run.
+/// for as long as a statement may run. One that also gives back a label without its
+/// insurance has more of them. Cut off, it changes nothing, and a later look finds the
+/// label again.
 pub(crate) const STORING: Duration = Duration::from_secs(8);
 /// How long an attempt that the database refused is left alone.
 const AGAIN: Duration = Duration::from_millis(500);
@@ -73,8 +77,8 @@ pub(crate) const STALE: &str =
      FROM fulfillment_postage_label_operations AS operation
      WHERE (operation.status IN ('reserved', 'invoking', 'provider-succeeded')
          OR (operation.status = 'ambiguous'
-             AND operation.operation_kind IN ('purchase-usps-label', 'orphan-label-void')
-             AND (operation.operation_kind = 'orphan-label-void'
+             AND operation.operation_kind IN ('purchase-usps-label', 'void-label', 'orphan-label-void')
+             AND (operation.operation_kind <> 'purchase-usps-label'
                OR (operation.provider_name = $2 AND operation.provider_mode = $3
                  AND operation.provider_idempotency_key <> ''))))
        AND operation.subject_kind = 'shipment'
@@ -108,8 +112,8 @@ pub(crate) const FIND: &str = "SELECT operation_kind, seller_account_id, status,
       AND authority.tenant_id = operation.tenant_id
       AND authority.seller_account_id = operation.seller_account_id
   )";
-/// `expireInvokingPostageOperation`, with the worker's time. Whoever reads an operation's
-/// time keeps no more than its milliseconds, and finds it again only by the same.
+/// `expireInvokingPostageOperation`, with the worker's time, as every other statement here
+/// has it.
 pub(crate) const EXPIRE: &str = "UPDATE fulfillment_postage_label_operations
      SET status = 'ambiguous', closed_reason = 'invocation-outcome-unknown',
          claim_token = NULL, claim_expires_at = NULL, updated_at = $3::text::timestamptz
@@ -131,10 +135,10 @@ pub(crate) const MOVE: &str = "UPDATE fulfillment_postage_label_operations
 /// (`opaqueProviderKey` is the last).
 pub(crate) const VOID_UNUSED: &str = r"WITH closed AS (
        UPDATE fulfillment_postage_label_operations
-       SET status = 'failed-safe', closed_reason = 'label-voided', completed_at = $5::text::timestamptz, updated_at = $5::text::timestamptz
+       SET status = 'failed-safe', closed_reason = $11, completed_at = $5::text::timestamptz, updated_at = $5::text::timestamptz
        WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3
          AND lifecycle_generation = $4 AND claim_expires_at > $5::text::timestamptz
-         AND operation_kind = 'purchase-usps-label' AND status = 'provider-succeeded'
+         AND operation_kind = 'purchase-usps-label' AND status = $10
        RETURNING subject_kind, subject_id, tenant_id, seller_account_id, provider_name, provider_mode
      ), digested AS (
        SELECT *, encode(sha256(convert_to(E'unused-label-void/v1\n' || provider_name || E'\n' || provider_mode
@@ -176,6 +180,13 @@ pub(crate) const ACCOUNT_CHANGED: &str = "postage-account-changed";
 pub(crate) const NOT_TAKEN: &str = "shipment-refuses-postage-operation";
 /// Why the void of an unused label is closed when its shipment has the label after all.
 pub(crate) const IN_USE: &str = "label-in-use";
+/// Why a purchase is closed whose label is given back: the shipment no longer takes one, or
+/// the carrier sold it without the insurance asked for.
+pub(crate) const NOT_NEEDED: &str = "label-voided";
+pub(crate) const UNINSURED: &str = "label-uninsured";
+/// What the shipment is told of the second.
+pub(crate) const UNINSURED_CODE: &str = "postage_label_uninsured";
+pub(crate) const UNINSURED_WORDS: &str = "The carrier sold this label without the insurance this shipment needs, so it was not used and is being returned for a refund. You were not charged for it. You can buy a new label. If this happens again, contact support.";
 /// Why a purchase that bought nothing is closed: it failed before the label was asked for,
 /// or the carrier holds no label for it.
 pub(crate) const BEFORE_BUYING: &str = "refused-before-buying";
@@ -190,7 +201,9 @@ pub(crate) const NOT_PURCHASED_WORDS: &str =
 ///
 /// Of the pass it returns, `due` counts the operations it read, `ran` those it was done
 /// with for now and `acted` those it applied or closed. `failed` names each other one,
-/// among them every one it left for an operator.
+/// among them every one it left for an operator. It names first each purchase it closed
+/// because its label came without the insurance asked for, with the shipment, since the
+/// platform bears a refund the carrier refuses.
 pub async fn run_postage_operations(
     interval_ms: i32,
     target: Endpoint<'_>,
@@ -224,9 +237,23 @@ pub async fn run_postage_operations(
                 continue;
             }
             let settled = settle(steps, easypost, &locator).await;
-            done.count(&locator.operation, settled)?;
+            let Locator {
+                operation,
+                shipment,
+                ..
+            } = &locator;
+            match &settled {
+                Err(Fault::Failed(code)) if code == UNINSURED => {
+                    done.count(&format!("{shipment}.{operation}"), settled)?;
+                }
+                _ => done.count(operation, settled)?,
+            }
         }
-        Ok(done.into())
+        let mut done = Done::from(done);
+        // The host names no more than the first few.
+        done.failed
+            .sort_by_key(|failed| failed.code.as_deref() != Some(UNINSURED));
+        Ok(done)
     };
     let schedule = &PostageOperations::SCHEDULE;
     run_steps_fenced(schedule, interval_ms, target, control, owner, follow).await
@@ -299,20 +326,31 @@ enum Next<'a> {
     Record(Claim<'a>),
     /// The purchase is closed, and the void of its label is to be asked for.
     Unused(Locator),
+    /// The same, for a label without the insurance asked for.
+    Uninsured(Locator),
 }
 
 /// Takes one operation as far as it goes (`reconcilePostageOperationLocator`). True when
 /// that applied or closed it.
 async fn settle(steps: &mut Steps<'_>, easypost: &EasyPost, of: &Locator) -> Result<bool, Fault> {
-    let mut next = advance(steps, easypost, of).await?;
-    if let Next::Unused(void) = next {
-        // One there is no time for is reserved, and a later pass comes to it.
-        if steps.elapsed() < LOOKING {
-            advance(steps, easypost, &void).await?.left()?;
-        }
-        next = Next::Done;
+    let (void, uninsured) = match advance(steps, easypost, of).await? {
+        Next::Unused(void) => (void, false),
+        Next::Uninsured(void) => (void, true),
+        next => return next.left(),
+    };
+    // One there is no time for is reserved, and a later pass comes to it.
+    let asked = if steps.elapsed() < LOOKING {
+        let asked = advance(steps, easypost, &void).await;
+        asked.and_then(Next::left)
+    } else {
+        Ok(true)
+    };
+    match asked {
+        Err(Fault::Ends(error)) => Err(Fault::Ends(error)),
+        // It has one name to give, and a void that failed is named by the next pass.
+        _ if uninsured => Err(Fault::Failed(UNINSURED.into())),
+        asked => asked.map(|_| true),
     }
-    next.left()
 }
 
 async fn advance<'a>(
@@ -382,24 +420,24 @@ async fn take<'a>(
             _ => Next::Left(UNKNOWN),
         });
     }
-    let unused = Kind::named(&operation.kind) == Some(Kind::Unused);
-    if unused && [RESERVED, AMBIGUOUS].contains(&operation.status.as_str()) {
+    let kind = Kind::named(&operation.kind);
+    let reserved = operation.status == RESERVED;
+    let unknown = operation.status == AMBIGUOUS;
+    if kind == Some(Kind::Unused) && (reserved || unknown) {
         return take_unused(handler, easypost, of, &shipment, operation, at).await;
     }
-    if operation.status == AMBIGUOUS {
+    if unknown {
         let named = operation.key.as_deref().is_some_and(|key| !key.is_empty());
-        let bought = Kind::named(&operation.kind) == Some(Kind::Purchase);
-        return Ok(if named && bought && operation.is_of(easypost) {
-            Next::Look(operation)
-        } else {
-            Next::Nothing
-        });
+        return match kind {
+            Some(Kind::Void) => take_unknown(handler, easypost, of, &shipment, operation, at).await,
+            Some(Kind::Purchase) if named && operation.is_of(easypost) => Ok(Next::Look(operation)),
+            _ => Ok(Next::Nothing),
+        };
     }
-    let reserved = operation.status == RESERVED;
     if !reserved && operation.status != SUCCEEDED {
         return Ok(Next::Nothing);
     }
-    let Some(kind) = Kind::named(&operation.kind) else {
+    let Some(kind) = kind else {
         return Ok(Next::Left("operation-unknown"));
     };
     let mut refusal = None;
@@ -464,17 +502,62 @@ async fn take_unused<'a>(
     let Some(claim) = hold(handler, of, Kind::Unused, operation, at).await? else {
         return Ok(Next::Nothing);
     };
-    let why = match (known, own) {
-        (true, _) => IN_USE,
-        (false, false) => ACCOUNT_CHANGED,
-        (false, true) => return Ok(Next::Ask(claim)),
+    match (known, own) {
+        (true, _) => close_unasked(handler, &claim, IN_USE, at).await,
+        (false, false) => close_unasked(handler, &claim, ACCOUNT_CHANGED, at).await,
+        (false, true) => Ok(Next::Ask(claim)),
+    }
+}
+
+/// Claims a void of a shipment's own label whose answer never came, unless nobody is to
+/// ask for it (the first half of `settleUnknownVoid`). A shipment that left with the label
+/// since keeps it. One that says already how the refund ended has the carrier asked all the
+/// same, so that the void ends with an answer. For another account's void nobody is asked.
+async fn take_unknown<'a>(
+    handler: &Handler<'_>,
+    easypost: &EasyPost,
+    of: &'a Locator,
+    shipment: &Shipment,
+    operation: Operation,
+    at: &str,
+) -> Result<Next<'a>, Error> {
+    let own = operation.is_of(easypost);
+    // A claim would start the wait for its account again.
+    if !own && !operation.forsaken {
+        return Ok(Next::Nothing);
+    }
+    let taken = if !own || shipment.refund_decided() {
+        Ok(())
+    } else {
+        shipment.takes(Kind::Void, &operation.request, operation.label.as_deref())
     };
+    if own && taken.is_ok() && voided(&operation.request).is_none() {
+        return Ok(Next::Left("request-unreadable"));
+    }
+    let Some(claim) = hold(handler, of, Kind::Void, operation, at).await? else {
+        return Ok(Next::Nothing);
+    };
+    match taken {
+        _ if !own => close_unasked(handler, &claim, ACCOUNT_CHANGED, at).await,
+        Ok(()) => Ok(Next::Ask(claim)),
+        Err(Halt::Refused) => close_unasked(handler, &claim, NOT_TAKEN, at).await,
+        Err(Halt::Poisoned) => stop(handler, of, Halt::Poisoned, MISMATCH).await,
+    }
+}
+
+/// Closes a claimed void that the carrier is not asked for (`closeUnasked`).
+async fn close_unasked<'a>(
+    handler: &Handler<'_>,
+    claim: &Claim<'_>,
+    why: &str,
+    at: &str,
+) -> Result<Next<'a>, Error> {
     let to = Move {
         why: Some(why),
         completed: Some(at),
         ..Move::to(FAILED)
     };
-    let closed = go(handler, &claim, &claim.operation.status, to, at).await?;
+    let closed = go(handler, claim, &claim.operation.status, to, at).await?;
     Ok(if closed { Next::Done } else { Next::Nothing })
 }
 
@@ -515,9 +598,9 @@ async fn hold<'a>(
 }
 
 /// Asks the carrier, once, and stores what it answered before anything else is done with
-/// it. A purchase that is certain to have bought nothing is closed. After any other error a
-/// label may have been bought or voided all the same, so the operation is never asked for
-/// again.
+/// it. A purchase that is certain to have bought nothing is closed, and so is one whose
+/// label has not the insurance asked for. After any other error a label may have been
+/// bought or voided all the same, so the operation is never asked for like this again.
 async fn ask<'a>(
     steps: &mut Steps<'_>,
     easypost: &EasyPost,
@@ -525,6 +608,9 @@ async fn ask<'a>(
 ) -> Result<Next<'a>, Fault> {
     let answer = match claim.kind {
         Kind::Purchase => purchase(easypost, &claim.operation).await,
+        Kind::Void if claim.operation.status == AMBIGUOUS => {
+            return ask_again(steps, easypost, claim).await;
+        }
         Kind::Void => void(easypost, &claim.operation).await,
         Kind::Unused => return give_back(steps, easypost, claim).await,
     };
@@ -536,6 +622,15 @@ async fn ask<'a>(
                 close(handler, &claim, INVOKING, &closed, &at).await
             };
             return Ok(persist(steps, closing).await?);
+        }
+        Err(Lost::Uninsured(bought)) => {
+            let giving = async |handler: &mut Handler<'_>| {
+                give_up(handler, &claim, INVOKING, &bought, &at).await
+            };
+            return match persist(steps, giving).await? {
+                Next::Nothing => Err(Fault::Failed("answer-unrecorded".into())),
+                next => Ok(next),
+            };
         }
         Err(Lost::Unknown(code)) => {
             let to = Move {
@@ -558,9 +653,61 @@ async fn ask<'a>(
     Ok(Next::Record(claim))
 }
 
+/// How the refund of a claimed void's label stands. The carrier is asked for it only when
+/// it says that nobody has yet. Without an answer the void stays as it was for a later
+/// pass, which asks for nothing twice.
+async fn refunded(
+    steps: &mut Steps<'_>,
+    easypost: &EasyPost,
+    claim: &Claim<'_>,
+    shipment: &str,
+) -> Result<Refund, Fault> {
+    let error = match easypost.refund(shipment).await {
+        Ok(refund) => return Ok(refund),
+        Err(error) => error,
+    };
+    let Claim {
+        of,
+        token,
+        operation,
+        ..
+    } = claim;
+    let held = (&*of.operation, &*of.tenant, &**token, operation.generation);
+    release(steps, held, &now()?).await?;
+    Err(Fault::Failed(error.code()))
+}
+
+/// Finds out what became of a seller's void whose answer never came, and stores that as
+/// its answer (the second half of `settleUnknownVoid`).
+async fn ask_again<'a>(
+    steps: &mut Steps<'_>,
+    easypost: &EasyPost,
+    mut claim: Claim<'a>,
+) -> Result<Next<'a>, Fault> {
+    let ids = voided(&claim.operation.request)
+        .ok_or_else(|| Fault::Failed("request-unreadable".into()))?;
+    let refund = refunded(steps, easypost, &claim, &ids[0]).await?;
+    let at = now()?;
+    let (name, mode) = &claim.operation.account;
+    let result = json!({
+        "providerName": name,
+        "providerMode": mode,
+        "refundReference": refund.reference,
+        "refundStatus": refund.status.as_str(),
+    });
+    let answer = Answer { ids, result }.at(Kind::Void, &at);
+    let storing =
+        async |handler: &mut Handler<'_>| keep(handler, &claim, AMBIGUOUS, &answer, &at).await;
+    // Another request, or the carrier's own message, settled it meanwhile.
+    if !persist(steps, storing).await? {
+        return Ok(Next::Nothing);
+    }
+    claim.answered(answer);
+    Ok(Next::Record(claim))
+}
+
 /// Asks the carrier to take back a label nobody used, and records what it said (the
-/// second half of `settleUnusedLabelVoid`). Without an answer the void stays as it was
-/// for a later pass, which asks for nothing twice.
+/// second half of `settleUnusedLabelVoid`).
 async fn give_back<'a>(
     steps: &mut Steps<'_>,
     easypost: &EasyPost,
@@ -569,17 +716,8 @@ async fn give_back<'a>(
     let operation = &claim.operation;
     let label =
         Sold::read(&operation.request).ok_or_else(|| Fault::Failed("request-unreadable".into()))?;
-    let refund = easypost.refund(label.shipment).await;
+    let refund = refunded(steps, easypost, &claim, label.shipment).await?;
     let at = now()?;
-    let refund = match refund {
-        Ok(refund) => refund,
-        Err(error) => {
-            let Claim { of, token, .. } = &claim;
-            let held = (&*of.operation, &*of.tenant, &**token, operation.generation);
-            release(steps, held, &at).await?;
-            return Err(Fault::Failed(error.code()));
-        }
-    };
     let refused = refund.status == RefundStatus::Rejected;
     let result = js::stringify(&json!({
         "refundStatus": refund.status.as_str(),
@@ -604,7 +742,8 @@ async fn give_back<'a>(
 
 /// Finds out what became of a purchase whose answer never came, by the label the carrier
 /// sold under its key (`settleUnknownPurchase`). It buys nothing. A label is stored as the
-/// answer, and none closes the purchase once it is overdue.
+/// answer, or given back at once when it has not the insurance asked for. None closes the
+/// purchase once it is overdue.
 async fn look<'a>(
     steps: &mut Steps<'_>,
     easypost: &EasyPost,
@@ -613,11 +752,11 @@ async fn look<'a>(
 ) -> Result<Next<'a>, Fault> {
     let key = operation.key.as_deref().unwrap_or_default();
     let insurance = operation.request.get("insuranceAmount");
-    let label = easypost
+    let found = easypost
         .recovered(key, insurance.and_then(Value::as_str))
         .await
         .map_err(|e| Fault::Failed(e.code()))?;
-    if (label.is_none() && !operation.overdue) || steps.elapsed() > LOOKED {
+    if (found == Found::Nothing && !operation.overdue) || steps.elapsed() > LOOKED {
         return Ok(Next::Nothing);
     }
     let at = now()?;
@@ -626,13 +765,19 @@ async fn look<'a>(
         let Some(mut claim) = held else {
             return Ok(Next::Nothing);
         };
-        let Some(label) = label else {
-            let closed = Closed {
-                reason: NOT_PURCHASED,
-                code: NOT_PURCHASED_CODE,
-                message: NOT_PURCHASED_WORDS.into(),
-            };
-            return close(handler, &claim, AMBIGUOUS, &closed, &at).await;
+        let label = match found {
+            Found::Label(label) => label,
+            Found::Uninsured(bought) => {
+                return give_up(handler, &claim, AMBIGUOUS, &bought, &at).await;
+            }
+            Found::Nothing => {
+                let closed = Closed {
+                    reason: NOT_PURCHASED,
+                    code: NOT_PURCHASED_CODE,
+                    message: NOT_PURCHASED_WORDS.into(),
+                };
+                return close(handler, &claim, AMBIGUOUS, &closed, &at).await;
+            }
         };
         let answer = sold(label).at(Kind::Purchase, &at);
         if !keep(handler, &claim, AMBIGUOUS, &answer, &at).await? {
@@ -681,8 +826,7 @@ async fn keep(
 }
 
 /// Closes a purchase that is certain to have bought nothing, so that the shipment can have
-/// another, and leaves the reason on the shipment (`closeUnboughtPurchase`). One that no
-/// longer waits for a label has no use for it.
+/// another, and leaves the reason on the shipment (`closeUnboughtPurchase`).
 async fn close<'a>(
     handler: &mut Handler<'_>,
     claim: &Claim<'a>,
@@ -690,7 +834,6 @@ async fn close<'a>(
     closed: &Closed,
     at: &str,
 ) -> Result<Next<'a>, Error> {
-    let Claim { of, operation, .. } = claim;
     let to = Move {
         invoked: Some(false),
         why: Some(closed.reason),
@@ -701,6 +844,44 @@ async fn close<'a>(
     if !go(handler, claim, from, to, at).await? {
         return Ok(Next::Nothing);
     }
+    let said = [closed.code, &closed.message];
+    explain(handler, claim, said, at, Next::Done).await
+}
+
+/// Ends a purchase whose label came without the insurance asked for, so that the shipment
+/// can have another (`giveBackUninsuredLabel`, but for asking for the void). Nobody uses
+/// the label: the statement that closes the purchase reserves its void, and the reason is
+/// left on the shipment with it. Nothing when the claim lapsed.
+async fn give_up<'a>(
+    handler: &mut Handler<'_>,
+    claim: &Claim<'a>,
+    from: &str,
+    bought: &Bought,
+    at: &str,
+) -> Result<Next<'a>, Error> {
+    let sold = Sold {
+        shipment: &bought.shipment_id,
+        label: &bought.label_id,
+        tracking: bought.tracking.as_deref(),
+    };
+    let Some(void) = void_unused(handler, claim, [from, UNINSURED], sold, at).await? else {
+        return Ok(Next::Nothing);
+    };
+    let said = [UNINSURED_CODE, UNINSURED_WORDS];
+    explain(handler, claim, said, at, Next::Uninsured(void)).await
+}
+
+/// Leaves on the shipment why a closed purchase gave it no label, as a code and in words
+/// for the seller, and goes on to `next`. A shipment that no longer waits for a label has
+/// no use for that.
+async fn explain<'a>(
+    handler: &mut Handler<'_>,
+    claim: &Claim<'a>,
+    [code, message]: [&str; 2],
+    at: &str,
+    next: Next<'a>,
+) -> Result<Next<'a>, Error> {
+    let Claim { of, operation, .. } = claim;
     let loaded = match load(handler, of, operation).await? {
         Ok(loaded) => loaded,
         Err(halt) => return stop(handler, of, halt, "shipment-unreadable").await,
@@ -708,7 +889,7 @@ async fn close<'a>(
     let (name, mode) = &operation.account;
     let failed = loaded
         .shipment
-        .purchase_failed([name, mode], closed.code, &closed.message, at);
+        .purchase_failed([name, mode], code, message, at);
     if let Ok((kind, payload)) = failed {
         let context = context(of, operation);
         let events = [Decided { kind, payload }];
@@ -716,7 +897,7 @@ async fn close<'a>(
             .append(&context, &stream(&of.shipment), loaded.version, &events)
             .await?;
     }
-    Ok(Next::Done)
+    Ok(next)
 }
 
 /// Why a purchase that bought nothing is closed.
@@ -731,6 +912,8 @@ struct Closed {
 enum Lost {
     /// The purchase failed before a label was asked for.
     Unbought(Closed),
+    /// The label has not the insurance asked for.
+    Uninsured(Bought),
     /// A label may have been bought or voided all the same.
     Unknown(String),
 }
@@ -772,6 +955,7 @@ async fn purchase(easypost: &EasyPost, operation: &Operation) -> Result<Answer, 
     match easypost.purchase(&order).await {
         Ok(label) => Ok(sold(label)),
         Err(Unsold::Nothing(refusal)) => Err(refusal.into()),
+        Err(Unsold::Uninsured(bought)) => Err(Lost::Uninsured(bought)),
         Err(Unsold::Unknown(error)) => Err(Lost::Unknown(error.code())),
     }
 }
@@ -796,17 +980,19 @@ fn sold(label: Label) -> Answer {
     Answer { ids, result }
 }
 
+/// The shipment, label and tracking number a seller's void names.
+fn voided(request: &Value) -> Option<[String; 3]> {
+    let named = |field: &str| request.get(field)?.as_str().map(str::to_owned);
+    Some([
+        named("providerShipmentId")?,
+        named("providerLabelId")?,
+        named("trackingIdentifier")?,
+    ])
+}
+
 async fn void(easypost: &EasyPost, operation: &Operation) -> Result<Answer, Lost> {
-    let asked = |field: &str| {
-        let text = operation.request.get(field).and_then(Value::as_str);
-        text.map(str::to_owned)
-            .ok_or_else(|| Lost::Unknown("request-unreadable".into()))
-    };
-    let ids = [
-        asked("providerShipmentId")?,
-        asked("providerLabelId")?,
-        asked("trackingIdentifier")?,
-    ];
+    let ids =
+        voided(&operation.request).ok_or_else(|| Lost::Unknown("request-unreadable".into()))?;
     let voided = easypost.void(&ids[0]).await;
     let voided = voided.map_err(|e| Lost::Unknown(e.code()))?;
     let result = json!({
@@ -838,7 +1024,11 @@ async fn record<'a>(
     let (shipment, request) = (&loaded.shipment, &operation.request);
     let decided = match claim.kind {
         Kind::Purchase => match shipment.attach(request, answer) {
-            Ok(None) => return void_unused(handler, claim, answer, at).await,
+            Ok(None) => {
+                let sold = Sold::read(answer).ok_or(Error::State)?;
+                let void = void_unused(handler, claim, [SUCCEEDED, NOT_NEEDED], sold, at).await?;
+                return Ok(void.map_or(Next::Nothing, Next::Unused));
+            }
             Ok(Some((events, bought))) => Ok((events, Some(bought))),
             Err(halt) => Err(halt),
         },
@@ -874,16 +1064,17 @@ async fn record<'a>(
     Ok(Next::Done)
 }
 
-/// Closes a purchase whose shipment does not take its label and reserves the one void that
-/// label can have.
-async fn void_unused<'a>(
+/// Closes a purchase whose label nobody is to use, by the status it is in and why, and
+/// reserves the one void that label can have. None when the claim lapsed, or that void was
+/// there before.
+async fn void_unused(
     handler: &Handler<'_>,
-    claim: &Claim<'a>,
-    answer: &Value,
+    claim: &Claim<'_>,
+    [from, why]: [&str; 2],
+    sold: Sold<'_>,
     at: &str,
-) -> Result<Next<'a>, Error> {
+) -> Result<Option<Locator>, Error> {
     let Claim { of, operation, .. } = claim;
-    let sold = Sold::read(answer).ok_or(Error::State)?;
     let request = js::stringify(&json!({
         "purchaseOperationId": of.operation,
         "providerShipmentId": sold.shipment,
@@ -904,14 +1095,15 @@ async fn void_unused<'a>(
                 &sold.label,
                 &sold.tracking,
                 &request,
+                &from,
+                &why,
             ],
         )
         .await?;
-    // The claim lapsed, or the label's void was there before.
     let Some(row) = rows.first() else {
-        return Ok(Next::Nothing);
+        return Ok(None);
     };
-    Ok(Next::Unused(Locator {
+    Ok(Some(Locator {
         operation: row.try_get(0).map_err(|_| Error::State)?,
         tenant: of.tenant.clone(),
         shipment: of.shipment.clone(),
