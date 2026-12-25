@@ -368,6 +368,7 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
       "manual-sync",
       "reconciliation",
       "sale-earnings",
+      "account-closure",
     ])
   ) {
     violations.push("slices");
@@ -519,6 +520,7 @@ describe("channels-context-foundation", () => {
         "manual-sync",
         "reconciliation",
         "sale-earnings",
+        "account-closure",
       ],
       allowedSupportDirectories: ["request-support", "runtime-support", "seed-support"],
       publicExports: [".", "./client", "./context", "./server", "./test-support", "./seed-support/*"],
