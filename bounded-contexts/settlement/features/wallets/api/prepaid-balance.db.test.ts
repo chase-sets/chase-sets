@@ -934,4 +934,142 @@ describeDb("Prepaid Balance on real Postgres", () => {
     await project();
     expect((await readModel()).wallet).toMatchObject({ prepaid: "25.00", available: "5.00" });
   });
+
+  it("writes only what it wrote before Prepaid Balance while it has never been turned on", async () => {
+    // The wallet event types that existed before Prepaid Balance.
+    const earlierEventTypes = [
+      "settlement.wallet.ledger-entry-available-recorded",
+      "settlement.wallet.ledger-entry-posted",
+      "settlement.wallet.negative-balance-collections-opened",
+      "settlement.wallet.negative-balance-entered",
+      "settlement.wallet.negative-balance-recovered",
+      "settlement.wallet.opened",
+      "settlement.wallet.spend-hold-expiry-set.v1",
+      "settlement.wallet.spend-hold-placed",
+      "settlement.wallet.spend-hold-released",
+      "settlement.wallet.spend-hold-retired.v1",
+      "settlement.wallet.staging-proof-credit-posted",
+    ];
+    // Every member Prepaid Balance added to an event that already existed.
+    const addedMembers = ["prepaidPortions", "spendHoldId", "refundOfLedgerEntryId", "availableAmount"];
+    const memberNames = (value: unknown): string[] =>
+      Array.isArray(value)
+        ? value.flatMap(memberNames)
+        : value !== null && typeof value === "object"
+          ? Object.entries(value).flatMap(([name, inner]) => [name, ...memberNames(inner)])
+          : [];
+    const post = (
+      ledgerEntryId: string,
+      kind: string,
+      direction: "credit" | "debit",
+      amount: string,
+      extra: Record<string, unknown> = {},
+    ) =>
+      wallets().postEntry(
+        {
+          accountId: SELLER,
+          ledgerEntryId: ledgerEntryId as never,
+          kind,
+          direction,
+          amount,
+          currencyCode: "usd",
+          fundsStatus: "available",
+          postedAt: AT,
+          ...extra,
+        } as never,
+        context,
+      );
+
+    await turnedOff(async () => {
+      const { kept, deliver } = reaction();
+      const authority = createSettlementPrepaidRefundAuthority(pool);
+
+      // An ordinary wallet's work, with every marker a caller passes for prepaid spending.
+      await post("led_off_sale", "sale", "credit", "40.00");
+      await wallets().placeSpendHold(
+        { accountId: SELLER, holdId: "hold_off_1", paymentId: "pay_off_1" as PaymentId, amount: "12.00" },
+        context,
+      );
+      await post("led_off_purchase", "platform-purchase", "debit", "12.00", { spendHoldId: "hold_off_1" });
+      await wallets().releaseSpendHold(
+        { accountId: SELLER, holdId: "hold_off_1", reason: "payment-captured" },
+        context,
+      );
+      await wallets().placeSpendHold(
+        { accountId: SELLER, holdId: "hold_off_2", paymentId: "pay_off_2" as PaymentId, amount: "3.00" },
+        context,
+      );
+      await wallets().releaseSpendHold(
+        { accountId: SELLER, holdId: "hold_off_2", reason: "payment-cancelled" },
+        context,
+      );
+      await post("led_off_label", "platform-purchase", "debit", "4.50", { spendFromPrepaid: true });
+      await post("led_off_return", "refund", "credit", "12.00", {
+        refundOfLedgerEntryId: "led_off_purchase",
+      });
+
+      // Card funding facts arrive and the refund authority is asked: nothing reaches the wallet.
+      await deliver(capturedFact("wfp_off_1", "25.00"));
+      await deliver(refundedFact("wfp_off_1", "25.00", "wfr_off_1", "5.00"));
+      await deliver(lostDisputeFact("wfp_off_1", "25.00", "dp_off_1"));
+      expect(await authority.reserve(refundOf("wfp_off_1", "wfr_off_2", "5.00"))).toEqual({
+        outcome: "refused",
+        reason: "unavailable",
+      });
+      await expect(fund("wfp_off_2", "10.00")).rejects.toThrow();
+      expect(await applyKeptWalletFundingFacts(wallets(), kept, { limit: 10 })).toEqual({
+        applied: 0,
+        held: 0,
+        failed: 0,
+      });
+
+      const events = await project();
+      await project();
+      const types = [...new Set(events.map((event) => event.eventType))];
+      expect(types.filter((type) => !earlierEventTypes.includes(type))).toEqual([]);
+      expect(types).toEqual(
+        expect.arrayContaining([
+          "settlement.wallet.opened",
+          "settlement.wallet.ledger-entry-posted",
+          "settlement.wallet.spend-hold-placed",
+          "settlement.wallet.spend-hold-released",
+        ]),
+      );
+      const names = new Set(events.flatMap((event) => memberNames(event.payload)));
+      expect(addedMembers.filter((name) => names.has(name))).toEqual([]);
+      expect([...names].filter((name) => name.toLowerCase().includes("prepaid"))).toEqual([]);
+
+      // The wallet holds no prepaid money in memory or in any read-model row.
+      const state = await wallets().loadWalletState(SELLER);
+      expect(state.prepaidBalanceAmount).toBe("0.00");
+      expect(state.prepaidLots).toEqual([]);
+      expect(state.prepaidRefundReservations).toEqual([]);
+      expect(state.prepaidDisputes).toEqual([]);
+      expect(state.prepaidRefundExceptions).toEqual([]);
+      expect(state.availableBalanceAmount).toBe("35.50");
+      const read = await readModel();
+      expect(read.wallet).toEqual({ prepaid: "0.00", available: "35.50", pending: "0.00" });
+      const columns = await pool.query<{ entries: string; holds: string; statuses: string; items: string }>(
+        `SELECT
+           (SELECT COUNT(*) FROM settlement_ledger_entry_pages WHERE prepaid_amount <> 0)::text AS entries,
+           (SELECT COUNT(*) FROM settlement_wallet_spend_holds WHERE prepaid_amount <> 0)::text AS holds,
+           (SELECT COUNT(*) FROM settlement_ledger_entry_pages WHERE funds_status = 'prepaid')::text AS statuses,
+           (SELECT COUNT(*) FROM settlement_wallet_prepaid_items)::text AS items`,
+      );
+      expect(columns.rows[0]).toEqual({ entries: "0", holds: "0", statuses: "0", items: "0" });
+
+      // The wallet read adds one field that is always "0.00", and what can be spent is the available balance.
+      const wallet = await wallets().getWallet(SELLER);
+      expect(wallet.prepaid_balance_amount).toBe("0.00");
+      expect(Object.keys(wallet).filter((name) => name.includes("prepaid"))).toEqual(["prepaid_balance_amount"]);
+      expect(await wallets().getSpendableBalanceAmount(wallet)).toBe(wallet.available_balance_amount);
+      expect((await queryLiabilitySnapshot(pool, "usd")).walletLiabilityAmount).toBe("35.50");
+
+      // The one place the three facts are: the table that keeps them until it is turned on.
+      expect(await kept.count()).toBe(3);
+      const open = await listOpenPrepaidItems(pool);
+      expect(open.kept_funding_fact_count).toBe(3);
+      expect(open.items).toEqual([]);
+    });
+  });
 });
