@@ -2,8 +2,8 @@
 
 The opt-in `native-postgres` feature runs the worker's
 `settlement.liability-reconciliation` job. Each pass records one run: what the
-platform owes its sellers (every wallet's available and pending balance, and the
-payouts not yet sent or still on their way), what Stripe holds available for the
+platform owes its accounts (every wallet's available, pending and prepaid
+balance, and the payouts not yet sent or still on their way), what Stripe holds available for the
 platform, the difference, and whether Stripe falls short by more than 1.00. It
 never moves money.
 

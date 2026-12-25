@@ -188,9 +188,10 @@ impl Wallet {
                     }
                 }
             }
-            (Prepaid::Returns(id), true) => {
-                (self.returned(id, cents), Some(("refundOfLedgerEntryId", id)))
-            }
+            (Prepaid::Returns(id), true) => (
+                self.returned(id, cents),
+                Some(("refundOfLedgerEntryId", id)),
+            ),
             _ => (Vec::new(), None),
         })
     }

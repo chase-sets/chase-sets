@@ -35,6 +35,21 @@ append of its own, as the incumbent's two commands do. An entry's id is a digest
 the shipment and the provider's label id, so the wallet refuses a second posting
 even when the label's row is gone.
 
+Money a seller added by card is kept apart from what they earned, in a lot for each
+funding. `src/wallet/prepaid.rs` has its rules for every native group and job that
+moves a wallet:
+
+- A label's debit takes it first, from the oldest lot on, and the rest from available
+  balance. It leaves what a hold or a refund to the card has set aside.
+- A label's credit gives each lot back what the label took from it.
+- A lost card dispute closes its lot to new spending. The next command on that wallet
+  that finds nothing set aside in the lot takes the disputed amount back in its own
+  append: from that lot, then from the open ones, then from available balance. The
+  dispute's fee is a debit of available balance.
+
+`SETTLEMENT_PREPAID_BALANCE_ENABLED` decides whether such money can be added, refunded
+or disputed. Neither side reads it for the three rules above.
+
 An append commits with the label's row, the fact's ledger row and the checkpoint.
 Its ledger row records no output position, because the incumbent registers a
 projection and not a reaction. The commit wake is sent only when the host names
@@ -58,7 +73,8 @@ Each of these stalls the group at its fact, so it needs a handback to pass:
 - an array or object where the incumbent binds or renders a scalar
 - a posting's time outside the ISO forms `toISOString` writes, where the incumbent
   gives it to `Date.parse`
-- a member of a stored wallet fact in a shape Settlement never writes
+- a member of a stored wallet fact in a shape Settlement never writes, such as an
+  amount of added funds without its two decimals or a second credit of one funding
 - a missing or different activation row. The incumbent's worker refuses to start
   without it, and here only this group stops.
 
@@ -100,6 +116,7 @@ database. It compares every column of both owned tables, the wallets' appended
 events, stream heads, ledger, quarantine and the row count of every table through:
 
 - labels debited, refunded, skipped, refused and told again
+- added funds spent, given back and taken back for lost disputes
 - handback in both directions with increasing fencing tokens
 - a replay with the labels kept and with the labels lost, and an operator's rebuild
 - a wallet that moves under its posting, and a failure after the appends

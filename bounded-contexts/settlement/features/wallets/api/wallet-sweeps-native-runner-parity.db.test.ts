@@ -184,6 +184,9 @@ async function leased<T>(control: PgQueryable, job: Job, owner: string, work: ()
 
 const all = async (db: PgQueryable, sql: string, values: readonly unknown[] = []) =>
   (await db.query<Record<string, unknown>>(sql, values)).rows;
+// The members that say when a wallet event happened.
+const stamps = ["releasedAt", "availableAt", "recoveredAt", "enteredAt", "appliedAt", "postedAt"];
+const stampedAt = `COALESCE(${stamps.map((member) => `payload->>'${member}'`).join()})`;
 // Every column of the target's events but their ids and times. A sweep stamps
 // what it appends with its own time, which must be recent.
 const events = (db: PgQueryable) =>
@@ -191,14 +194,14 @@ const events = (db: PgQueryable) =>
     db,
     `SELECT stream_id,stream_version,tenant_id,stream_context_name,stream_category,event_type,
         (CASE WHEN performed_by_user_id<>'usr_identity_system' THEN payload
-          ELSE payload-'releasedAt'-'availableAt'-'recoveredAt' END)::text AS payload,metadata::text AS metadata,
+          ELSE payload-ARRAY[${stamps.map((member) => `'${member}'`).join()}] END)::text AS payload,metadata::text AS metadata,
         performed_by_user_id,for_account_id,trace_id,span_id,parent_span_id,trace_state,
         event_id ~ '^evt_(seed_\\d+|moved_\\d+|[0-9A-HJKMNP-TV-Z]{26})$' AS minted,occurred_at=recorded_at AS one_time,
         performed_by_user_id<>'usr_identity_system' OR (stamp ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$'
           AND stamp::timestamptz BETWEEN recorded_at-interval '1 minute' AND recorded_at) AS stamped,
         recorded_at BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS recent
         FROM event_store_events
-        CROSS JOIN LATERAL (SELECT COALESCE(payload->>'releasedAt',payload->>'availableAt',payload->>'recoveredAt') AS stamp) own
+        CROSS JOIN LATERAL (SELECT ${stampedAt} AS stamp) own
         ORDER BY global_position`,
   );
 const heads = (db: PgQueryable) =>
@@ -587,7 +590,7 @@ it.skipIf(!config)(
             const data = JSON.parse(String(event.payload)) as Record<string, string>;
             if (data.holdId) return `${data.holdId} ${data.reason} ${data.amount}`;
             return data.ledgerEntryId
-              ? `${data.ledgerEntryId} ${data.amount}`
+              ? `${data.ledgerEntryId} ${data.amount ?? data.availableAmount}`
               : `${data.accountId} at ${data.balanceAmount}`;
           })
           .join("; ");
@@ -608,13 +611,12 @@ it.skipIf(!config)(
           );
           const receipt = await probe(job);
           // One pass gives everything it appends the same time.
-          const stamps = await all(
+          const said = await all(
             native,
-            `SELECT DISTINCT COALESCE(payload->>'releasedAt',payload->>'availableAt',payload->>'recoveredAt') AS stamp
-              FROM event_store_events WHERE global_position>$1::text::bigint`,
+            `SELECT DISTINCT ${stampedAt} AS stamp FROM event_store_events WHERE global_position>$1::text::bigint`,
             [before?.at],
           );
-          expect(stamps.length).toBeLessThanOrEqual(1);
+          expect(said.length).toBeLessThanOrEqual(1);
           note(tag, [receipt, await ts(job), await news()].join(" | "));
           await parity();
         };
@@ -685,6 +687,53 @@ it.skipIf(!config)(
         await both("d-mended", "holds");
         await gone();
         console.info("d: a hold a sweep cannot serve");
+
+        // A hold gives each lot of added funds back what it set aside. The
+        // sweep that ends the last hold on a lot takes back a card dispute its
+        // account lost on it, below zero with its fee, and so does one that
+        // releases proceeds.
+        await seller("acc_u");
+        const added = (fundingId: string, requestedAmount: string, grossAmount: string) =>
+          stored(stream("acc_u"), "settlement.wallet.prepaid-funded.v1", {
+            accountId: "acc_u",
+            fundingId,
+            ledgerEntryId: "led_wallet_funding_" + fundingId,
+            requestedAmount,
+            feeAmount: "0.50",
+            grossAmount,
+            currencyCode: "usd",
+            capturedAt: at(0),
+          });
+        const setAside = async (id: string, amount: string, expires: string, portions: Record<string, string>) => {
+          await stored(stream("acc_u"), "settlement.wallet.spend-hold-placed", {
+            ...placed("acc_u", id, amount, expires),
+            prepaidPortions: Object.entries(portions).map(([fundingId, part]) => ({ fundingId, amount: part })),
+          });
+          await holdRow("acc_u", id, amount, expires);
+        };
+        const lost = (disputeId: string, fundingId: string, disputeAmount: string, disputeFeeAmount: string) =>
+          stored(stream("acc_u"), "settlement.wallet.prepaid-dispute-lost-recorded.v1", {
+            accountId: "acc_u",
+            disputeId,
+            fundingId,
+            disputeAmount,
+            disputeFeeAmount,
+            currencyCode: "usd",
+            recordedAt: at(5),
+          });
+        await added("u_one", "3.00", "3.50");
+        await added("u_two", "10.00", "10.50");
+        await setAside("u_first", "4.00", at(1), { u_one: "3.00", u_two: "1.00" });
+        await setAside("u_last", "2.00", at(2), { u_two: "2.00" });
+        await lost("dp_two", "u_two", "10.00", "15.00");
+        await comeDue();
+        await both("u-holds", "holds");
+        await lost("dp_one", "u_one", "5.00", "0.00");
+        await entry("acc_u", "u_sale", { posted: 3.5 });
+        await comeDue();
+        await both("u-funds", "funds");
+        await gone();
+        console.info("u: added funds released, and taken back for a lost dispute");
 
         // Three days after delivery: a trusted seller's proceeds and allowances
         // are due, and every reason for the longer window holds them back.
@@ -1167,6 +1216,8 @@ const RECEIPTS = [
   "d-refused=item refused | failed | d_first expired 1.00",
   "d-waits=not due | processed 0 | ",
   "d-mended=ran 1 1 1 | processed 1 | d_last expired 2.00",
+  "u-holds=ran 2 2 2 | processed 2 | u_first expired 4.00; u_last expired 2.00; led_wallet_funding_clawback_dp_two 0.00; led_wallet_funding_dispute_fee_dp_two 15.00; acc_u at -15.00",
+  "u-funds=ran 1 1 1 | processed 1 | u_sale 40.00; acc_u at 25.00; led_wallet_funding_clawback_dp_one 2.00; led_wallet_funding_clawback_dp_one_available 2.00",
   "e-three-days=ran 5 5 5 | processed 5 | e_sale 40.00; e_allowance 5.00; e_below 249.99; e_case_closed 40.00; e_read_review 40.00",
   "e-eight-days=ran 17 17 12 | processed 17 | e_address 40.00; e_instrument 40.00; e_newer_review 40.00; e_reviewed 40.00; e_unreviewed 40.00; e_untrusted 40.00; e_at_threshold 250.00; e_just_delivered 40.00; e_no_risk_row 40.00; e_no_signal 40.00; e_untrusted_order 40.00; e_just_posted 40.00",
   "e-stale-rows=ran 17 17 0 | processed 17 | ",

@@ -106,7 +106,8 @@ fn fee(minute: u8) -> Event {
 }
 
 fn entered(balance: &str, minute: u8) -> Event {
-    let data = json!({ "accountId": "acc_seller", "balanceAmount": balance, "enteredAt": at(minute) });
+    let data =
+        json!({ "accountId": "acc_seller", "balanceAmount": balance, "enteredAt": at(minute) });
     (ENTERED, data)
 }
 
@@ -199,30 +200,51 @@ fn a_capture_spends_what_its_hold_reserved() {
     let both = [("wfp_1", "10.00"), ("wfp_2", "20.00")];
     let of = json!({ "spendHoldId": "hold_1" });
     let held = || Stream::new().and([placed("hold_1", "35.00", &both)]);
-    held().stands([5000, 500, 5000, 0], &[("wfp_1", 1000, 0), ("wfp_2", 2000, 0)]);
+    held().stands(
+        [5000, 500, 5000, 0],
+        &[("wfp_1", 1000, 0), ("wfp_2", 2000, 0)],
+    );
     let captured = held().decides(
         capture("hold_1", 3500),
         &[spent("35.00", &both, of.clone())],
     );
-    captured.stands([4500, 500, 5000, 500], &[("wfp_1", 0, 1000), ("wfp_2", 0, 2000)]);
+    captured.stands(
+        [4500, 500, 5000, 500],
+        &[("wfp_1", 0, 1000), ("wfp_2", 0, 2000)],
+    );
     captured
         .decides(release("hold_1"), &[released("hold_1", "35.00")])
-        .stands([4500, 0, 5000, 500], &[("wfp_1", 0, 1000), ("wfp_2", 0, 2000)]);
+        .stands(
+            [4500, 0, 5000, 500],
+            &[("wfp_1", 0, 1000), ("wfp_2", 0, 2000)],
+        );
 
     // A smaller capture takes the oldest lot first and leaves the rest held.
     let part = [("wfp_1", "10.00"), ("wfp_2", "2.00")];
     held()
-        .decides(capture("hold_1", 1200), &[spent("12.00", &part, of.clone())])
+        .decides(
+            capture("hold_1", 1200),
+            &[spent("12.00", &part, of.clone())],
+        )
         .decides(release("hold_1"), &[released("hold_1", "35.00")])
-        .stands([5000, 0, 5000, 0], &[("wfp_1", 0, 1000), ("wfp_2", 1800, 200)]);
+        .stands(
+            [5000, 0, 5000, 0],
+            &[("wfp_1", 0, 1000), ("wfp_2", 1800, 200)],
+        );
 
     // A larger one takes the excess from what no hold reserved.
     let some = [("wfp_1", "10.00"), ("wfp_2", "5.00")];
     let more = [("wfp_1", "10.00"), ("wfp_2", "12.00")];
     Stream::new()
         .and([placed("hold_1", "15.00", &some)])
-        .decides(capture("hold_1", 2200), &[spent("22.00", &more, of.clone())])
-        .stands([5000, 0, 5000, 0], &[("wfp_1", 0, 1000), ("wfp_2", 800, 1200)]);
+        .decides(
+            capture("hold_1", 2200),
+            &[spent("22.00", &more, of.clone())],
+        )
+        .stands(
+            [5000, 0, 5000, 0],
+            &[("wfp_1", 0, 1000), ("wfp_2", 800, 1200)],
+        );
 
     // It takes no more than the excess of what was added later: the hold's own
     // part of available balance stays a debit of that.
@@ -236,7 +258,10 @@ fn a_capture_spends_what_its_hold_reserved() {
     ];
     Stream(history.into())
         .decides(capture("hold_1", 1200), &[spent("12.00", &excess, of)])
-        .stands([1500, 500, 2000, 500], &[("wfp_1", 0, 500), ("wfp_2", 800, 200)]);
+        .stands(
+            [1500, 500, 2000, 500],
+            &[("wfp_1", 0, 500), ("wfp_2", 800, 200)],
+        );
 
     // A hold that ended names nothing, and another one's money is not taken.
     held()
@@ -254,7 +279,10 @@ fn a_label_spends_added_funds_first() {
     let both = [("wfp_1", "10.00"), ("wfp_2", "20.00")];
     Stream::new()
         .decides(label(3500), &[spent("35.00", &both, json!({}))])
-        .stands([4500, 0, 5000, 500], &[("wfp_1", 0, 1000), ("wfp_2", 0, 2000)]);
+        .stands(
+            [4500, 0, 5000, 500],
+            &[("wfp_1", 0, 1000), ("wfp_2", 0, 2000)],
+        );
     // Not what a hold or a refund sets aside, nor a lot whose dispute was lost.
     let rest = [spent("35.00", &[("wfp_2", "5.00")], json!({}))];
     let refund = || refund(REFUND_RESERVED, "wfp_2", "15.00");
@@ -269,8 +297,14 @@ fn a_label_spends_added_funds_first() {
     // Any other debit spends only what was earned, and a refused one nothing.
     let other = post("led_spend", 3500, Prepaid::Untouched);
     Stream::new()
-        .decides(&other, &[posted("led_spend", "debit", "35.00", 5, json!({}))])
-        .stands([1500, 0, 5000, 3500], &[("wfp_1", 1000, 0), ("wfp_2", 2000, 0)]);
+        .decides(
+            &other,
+            &[posted("led_spend", "debit", "35.00", 5, json!({}))],
+        )
+        .stands(
+            [1500, 0, 5000, 3500],
+            &[("wfp_1", 1000, 0), ("wfp_2", 2000, 0)],
+        );
     let wallet = fold(&Stream::new().0).unwrap();
     let over = post("led_spend", 5001, Prepaid::Untouched);
     assert_eq!(over(&wallet), Err(Stop::Poison));
@@ -285,7 +319,12 @@ fn a_credit_gives_back_what_a_spend_took() {
     };
     let charged = || {
         let reserved = placed("hold_label", "4.50", &[("wfp_1", "3.00")]);
-        let history = [opened(), funded("wfp_1", "3.00", 1), earned("10.00"), reserved];
+        let history = [
+            opened(),
+            funded("wfp_1", "3.00", 1),
+            earned("10.00"),
+            reserved,
+        ];
         let charge = [released("hold_label", "4.50"), label(&[("wfp_1", "3.00")])];
         Stream(history.into()).and(charge)
     };
@@ -299,13 +338,22 @@ fn a_credit_gives_back_what_a_spend_took() {
     charged().stands([850, 0, 1000, 150], &[("wfp_1", 0, 300)]);
     // Three dollars went to the lot in two parts, and one is available again.
     charged()
-        .decides(returns("led_r1", 200), &[returned("led_r1", "2.00", "2.00")])
-        .decides(returns("led_r2", 200), &[returned("led_r2", "2.00", "1.00")])
+        .decides(
+            returns("led_r1", 200),
+            &[returned("led_r1", "2.00", "2.00")],
+        )
+        .decides(
+            returns("led_r2", 200),
+            &[returned("led_r2", "2.00", "1.00")],
+        )
         .stands([950, 0, 1100, 150], &[("wfp_1", 300, 0)]);
     // A spend that is whole again gives back nothing more.
     let bare = posted("led_r2", "credit", "1.00", 6, json!({}));
     charged()
-        .decides(returns("led_r1", 450), &[returned("led_r1", "4.50", "3.00")])
+        .decides(
+            returns("led_r1", 450),
+            &[returned("led_r1", "4.50", "3.00")],
+        )
         .decides(returns("led_r2", 100), &[bare])
         .stands([1100, 0, 1250, 150], &[("wfp_1", 300, 0)]);
     // All of a bought label comes back once, and nothing of one never charged.
@@ -366,7 +414,12 @@ fn a_lost_dispute_is_taken_back_when_nothing_waits_on_its_lot() {
         &taken,
     );
     let ready = posted("led_earned", "credit", "0.89", 2, json!({ "kind": "sale" }));
-    let due = |funds: &str| (POSTED, with(ready.1.clone(), json!({ "fundsStatus": funds })));
+    let due = |funds: &str| {
+        (
+            POSTED,
+            with(ready.1.clone(), json!({ "fundsStatus": funds })),
+        )
+    };
     let clear = |wallet: &Wallet| wallet.clear("led_earned", Some(&at(9)));
     let covered = |minute| {
         let whole = clawed(&whole, &[("wfp_1", "25.00")], "0.89", minute);
@@ -398,10 +451,17 @@ fn a_lost_dispute_waits_for_what_was_reserved_before_it() {
         .decides(|wallet| wallet.open("acc_seller", Some(&at(9))), &[])
         .decides(
             capture("hold_1", 1200),
-            &[said, clawed(&first, &[("wfp_2", "10.89")], "0.00", 5), fee(5)],
+            &[
+                said,
+                clawed(&first, &[("wfp_2", "10.89")], "0.00", 5),
+                fee(5),
+            ],
         )
         .decides(release("hold_1"), &[released("hold_1", "12.00")])
-        .stands([3500, 0, 5000, 1500], &[("wfp_1", 0, 1000), ("wfp_2", 711, 200)]);
+        .stands(
+            [3500, 0, 5000, 1500],
+            &[("wfp_1", 0, 1000), ("wfp_2", 711, 200)],
+        );
     // A hold that is given up leaves its lot to the dispute.
     let free = lost("10.00", "0.00");
     let four = placed("hold_1", "4.00", &[("wfp_1", "4.00")]);
@@ -422,7 +482,10 @@ fn a_lost_dispute_waits_for_what_was_reserved_before_it() {
     Stream::new()
         .and([refund(REFUND_RESERVED, "wfp_2", "15.00"), whole, large])
         .decides(release("hold_1"), &taken)
-        .stands([4000, 0, 5000, 1000], &[("wfp_1", 0, 0), ("wfp_2", 1500, 0)]);
+        .stands(
+            [4000, 0, 5000, 1000],
+            &[("wfp_1", 0, 0), ("wfp_2", 1500, 0)],
+        );
     // It waits for a refund of its own lot, and for a funding nobody credited.
     let kept = refund(REFUND_RESERVED, "wfp_1", "6.00");
     Stream::new()
@@ -444,7 +507,10 @@ fn a_wallet_without_added_funds_writes_what_it_always_did() {
     Stream(history.into())
         .decides(capture("hold_1", 3500), &[debit])
         .decides(release("hold_1"), &[released("hold_1", "35.00")])
-        .decides(post("led_r1", 3500, Prepaid::Returns("led_spend".into())), &[returned])
+        .decides(
+            post("led_r1", 3500, Prepaid::Returns("led_spend".into())),
+            &[returned],
+        )
         .stands([5000, 0, 8500, 3500], &[]);
 }
 

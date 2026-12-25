@@ -25,6 +25,10 @@ with the fulfillment source runner's `wallet`, decides `ReleaseSpendHold` or
 read, with the worker's system identity. A row the stream has moved past
 changes nothing.
 
+A released hold gives each lot of money the buyer added by card back what it set
+aside. A lost card dispute that waited only for that hold is taken back in the same
+append, as the fulfillment source runner's README says.
+
 The clearance windows and the high-value threshold come from the
 `settlement.clearance-window` policy document in force at the pass's own time,
 or from the launch values without one. A document that does not decode ends the
