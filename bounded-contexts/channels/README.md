@@ -542,7 +542,8 @@ The closure sets `closed_at` in `channel_tcgplayer_seller_binding_accounts`. Fro
 then on the account cannot connect or activate a channel, pair an extension or
 import order history. The disconnect revokes the extension's grant and closes its
 pairing, so an installed extension gets no more work and nothing it sends is
-accepted. It also deletes the seller's TCGplayer identity and market evidence
+accepted. The worker runs the closure and can end a grant in Auth, but not issue or read
+one. The disconnect also deletes the seller's TCGplayer identity and market evidence
 requests; `channel-seller-market-evidence-erasure` does the same for connections
 that already ended.
 
@@ -588,6 +589,9 @@ These TCGplayer records stay:
 | Finished `channel_outbound_operations` and `channel_tracking_writeback_operations`, lanes and settlement receipts | What we asked TCGplayer to change and what came back. Their sequence stops a replayed change from being queued again |
 | `channel_sync_runs` and their rows | The listing changes in each file and how each ended |
 | `channels_manual_sync_clamp_status` and consumer cursors | Projection state: IDs, positions and times |
+| `channel_recorded_sale_receipts` and `channel_missed_sale_gaps` | A hash of each sale's identity, with run numbers, a reason code and times. Show which sales reached stock, and stop one from being recorded or reported as missed again |
+| `channel_drift_decisions` and `channel_drift_decision_operations` | Which differences between TCGplayer and Chase Sets the seller accepted or asked us to send again: listing IDs, hashes and times. The operations stop a repeated command from acting twice |
+| `channel_provider_rate_state` | One row per marketplace and environment, shared by all sellers: request counts and times. It names no account or connection |
 | Publication settings, mappings, message wording, listing links, recorded sales and event history | As for eBay |
 
 ## Outgoing Integration Events
