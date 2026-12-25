@@ -58,8 +58,10 @@ pub(crate) const LAPSED_RETURNS: &str = "SELECT page.return_shipment_id
        AND page.ship_by_deadline_at <= $1::text::timestamptz
      ORDER BY void_attempt.tried_at ASC NULLS FIRST, page.ship_by_deadline_at ASC, page.return_shipment_id ASC
      LIMIT $2";
-/// `listStaleReturnShipmentLabelOperations` for purchases, of what these jobs read.
-pub(crate) const STALE_PURCHASES: &str = "SELECT operation_key, return_shipment_id, idempotency_key
+/// `listStaleReturnShipmentLabelOperations` for purchases, of what these jobs read, and
+/// whether the incumbent's `unknownPurchaseWaitMs` is still running for each.
+pub(crate) const STALE_PURCHASES: &str = "SELECT operation_key, return_shipment_id,
+            idempotency_key, created_at > $1::text::timestamptz - interval '30 minutes'
      FROM fulfillment_return_shipment_label_operations
      WHERE status IN ('pending', 'provider-succeeded')
        AND updated_at <= $1::text::timestamptz - interval '5 minutes'
@@ -172,8 +174,9 @@ pub async fn run_deadline_sweep(
 /// One leased pass of `fulfillment.return-label-purchase-reconciliation`, for which
 /// the host names the EasyPost account too.
 ///
-/// `acted` counts the purchases whose label was found and settled. `failed` names the
-/// return of each other one: `not-purchased` is final and the rest are tried again.
+/// `acted` counts the purchases whose label was found and settled, and `ran` also those
+/// without one that are too young to give up on. `failed` names the return of each other
+/// one: `not-purchased` is final and the rest are tried again.
 pub async fn run_purchase_reconciliation(
     interval_ms: i32,
     target: Endpoint<'_>,
@@ -194,6 +197,7 @@ pub async fn run_purchase_reconciliation(
                             operation: text(0)?,
                             return_id: text(1)?,
                             key: text(2)?,
+                            waits: row.try_get(3).map_err(|_| Error::State)?,
                         })
                     })
                     .collect::<Result<Vec<_>, Error>>()
@@ -225,6 +229,8 @@ struct Purchase {
     operation: String,
     return_id: String,
     key: String,
+    /// A label may still appear, so none found yet is no answer.
+    waits: bool,
 }
 
 /// A return whose facts are not what the incumbent writes, or that has moved on.
@@ -345,7 +351,7 @@ async fn expire(
 }
 
 /// Finds out what one stale purchase bought and settles it
-/// (`reconcileStaleReturnLabelPurchase`).
+/// (`reconcileStaleReturnLabelPurchase`). False when its label may still appear.
 async fn reconcile(
     steps: &mut Steps<'_>,
     easypost: &EasyPost,
@@ -357,6 +363,10 @@ async fn reconcile(
         Err(error) => {
             put_back(steps, &purchase.operation, &at).await?;
             return Err(Fault::Failed(error.code()));
+        }
+        Ok(None) if purchase.waits => {
+            put_back(steps, &purchase.operation, &at).await?;
+            return Ok(false);
         }
         Ok(None) => {
             fail(steps, &purchase.operation, NOT_PURCHASED, &at).await?;
