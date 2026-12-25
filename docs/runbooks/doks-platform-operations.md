@@ -486,12 +486,17 @@ A Helm client that dies during a production upgrade leaves the newest revision i
 
 It refuses unless N's values name the reviewed platform digest, every live workload exists in N and already runs N's image, no Helm hook is still active, no other production writer is running, and two reads of the history agree. It then runs one Helm rollback to N, and fails unless every service and worker has the replica count in N's values with that many pods ready. It never moves the production marker.
 
-The workflow compares workloads and images, not settings. If N+1 redeployed N's commit with other settings, the images match even when Helm had already started to patch. Compare `global.image.tag` in the values of N and N+1. If they are equal, have the reviewer also compare the two manifests before the record is merged: the rollback replaces N+1's settings with N's.
+The workflow compares workloads and images, nothing else, so it does not detect every partial patch:
+
+- Helm may have died after it patched objects such as ConfigMaps or Services, but before any Deployment. The workloads then still look like N.
+- If N+1 redeployed N's commit with other settings, the images match even after Helm patched the Deployments.
+
+Before the record is merged, have the reviewer compare the manifests of N and N+1 and check the live objects that differ. The rollback returns the objects in those manifests to N.
 
 To use it:
 
 1. Keep the release lock on and open the incident issue. Save `helm history` and the workload list as in section 4.
-2. Open a pull request that changes only `incident` in `.github/deployment/production-stale-helm-recovery.json`. Get it independently reviewed against the saved evidence.
+2. Open a pull request that changes only `incident` in `.github/deployment/production-stale-helm-recovery.json`. Get it independently reviewed against the saved evidence. The bootstrap hook may already have migrated the database, so the reviewer must also confirm that N can run against the migrated schema. If it cannot, do not use this workflow; fix forward instead. Link the review on the incident issue before you merge: GitHub does not enforce it.
 
    ```json
    {
@@ -510,12 +515,19 @@ To use it:
    }
    ```
 
-3. Pause merges, then merge the record pull request as the only entry in the merge queue. Nothing else may merge until the recovery ends: the workflow refuses if `main` moved after its dispatch, and each merge can start another release.
+3. Pause merges until the recovery ends. The workflow refuses if `main` moved after its dispatch, and each merge can start another release. The release lock does not stop merges and nothing enforces the pause, so everyone who can queue a pull request must stop: every person and every agent session, including any that queues automatically. Post the pause on the incident issue, send each of them the link directly, and get a reply from each. Then wait until the queue is empty (`totalCount` is 0):
+
+   ```bash
+   gh api graphql -f query='{repository(owner:"chase-sets",name:"chase-sets"){mergeQueue(branch:"main"){entries(first:50){totalCount nodes{position pullRequest{number title author{login}}}}}}}' \
+     --jq '.data.repository.mergeQueue.entries'
+   ```
+
+   Queue the record pull request only then, and check that it is still the only entry until it merges.
 4. That merge can start a release too. Wait for its **Platform Release Candidate Dispatch** run to finish and look for the **Platform Deploy** run it started. That run holds the `platform-registry-mutation` group, which the recovery also needs. The release lock keeps it out of production. Let it finish, or cancel it before **Deploy Staging** starts. Do not cancel it later: that can interrupt Helm on staging in the same way.
 5. When no run in that group is active or waiting, dispatch the workflow once from `main` with the issue URL and the confirmation `recover issue <number> stale <pendingStatus>`. The group keeps only one waiting run, so a newer one can cancel it. If that happened, or if the workflow refused because `main` moved, return to step 4 before you dispatch again.
-6. Continue with section 5. Then resume merges and set `incident` back to `null` in a second pull request. A record left behind cannot recover anything twice, because the history no longer matches it.
+6. Continue with section 5. Then announce in the same places that merges can resume, and set `incident` back to `null` in a second pull request. A record left behind cannot recover anything twice, because the history no longer matches it.
 
-If the workflow reports `failure` rather than `refused`, the rollback was attempted. Read `recovery.json` and the current history before doing anything else, and do not dispatch it again.
+If `recovery.json` reports `failure` rather than `refused`, the rollback was attempted. If the recovery job was cancelled or reached its 45-minute limit after it started, treat the rollback as attempted too, even without a `recovery.json`. In both cases read the current `helm history` first, and do not dispatch the workflow again: Helm may have been interrupted a second time. If the newest revision is `deployed` with the description `Rollback to <N>`, compare each Deployment's `spec.replicas` with N's values and continue with section 5. Otherwise use the manual path below.
 
 **Any other shape stays manual, including live workloads that run another image or do not exist in N.** Once Helm has started to patch, the live objects are a mix of two releases, and new pods may already have written to the migrated database. The history does not show how far Helm got, so no automatic check can prove that going back is safe. Use section 4 with these extra steps:
 
