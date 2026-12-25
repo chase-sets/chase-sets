@@ -26,8 +26,17 @@ pub const PURCHASE_LIMIT: Duration = LIMIT.saturating_add(BUY_LIMIT);
 /// The most requests one `refund` makes: how it stands, the refund, how it stands.
 pub const REFUND_REQUESTS: u32 = 3;
 
+/// The most requests one `purchased` makes: the key, then the latest shipments.
+pub const PURCHASED_REQUESTS: u32 = 2;
+
 /// Far above any shipment EasyPost describes.
 const LARGEST_REPLY: usize = 1 << 20;
+
+/// The account's latest shipments, as many as one page holds.
+const LATEST: &str = "/shipments?page_size=100";
+
+/// Far above a page of them.
+const LARGEST_PAGE: usize = 16 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -166,8 +175,13 @@ impl EasyPost {
     pub async fn purchased(&self, key: &str) -> Result<Option<Label>, Error> {
         let (status, body) = self.ask(Method::GET, key, "").await?;
         match status {
-            404 => Ok(None),
-            200..=299 => label(&body.ok_or(Error::Unreadable)?, &Value::Null, self.mode),
+            404 => self.latest(key).await,
+            200..=299 => {
+                let shipment = body.ok_or(Error::Unreadable)?;
+                // An answer that is no shipment does not say that nothing was bought.
+                shipment_id(&shipment)?;
+                label(&shipment, &Value::Null, self.mode)
+            }
             refused => Err(Error::Refused(refused)),
         }
     }
@@ -213,11 +227,34 @@ impl EasyPost {
         body: Option<&Value>,
         limit: Duration,
     ) -> Result<Value, Error> {
-        let (status, reply) = self.send(Method::POST, path, body, limit).await?;
+        let (status, reply) = self
+            .send(Method::POST, path, body, limit, LARGEST_REPLY)
+            .await?;
         if !(200..=299).contains(&status) {
             return Err(Error::Refused(status));
         }
         reply.filter(Value::is_object).ok_or(Error::Unreadable)
+    }
+
+    /// The label among the account's latest shipments. A wrong address answers 404
+    /// as well, so "not bought" needs a page that can be read and does not hold it.
+    async fn latest(&self, key: &str) -> Result<Option<Label>, Error> {
+        let (status, body) = self
+            .send(Method::GET, LATEST, None, LIMIT, LARGEST_PAGE)
+            .await?;
+        if !(200..=299).contains(&status) {
+            return Err(Error::Refused(status));
+        }
+        let body = body.ok_or(Error::Unreadable)?;
+        let page = body.get("shipments").and_then(Value::as_array);
+        for shipment in page.ok_or(Error::Unreadable)? {
+            let shipment = shipment.is_object().then_some(shipment);
+            let shipment = shipment.ok_or(Error::Unreadable)?;
+            if shipment.get("reference").and_then(Value::as_str) == Some(key) {
+                return label(shipment, &Value::Null, self.mode);
+            }
+        }
+        Ok(None)
     }
 
     /// Ask for a label's money back, or say how an earlier request for it stands
@@ -260,7 +297,7 @@ impl EasyPost {
     ) -> Result<(u16, Option<Value>), Error> {
         let id = segment(id).ok_or(Error::Unreadable)?;
         let path = format!("/shipments/{id}{action}");
-        self.send(method, &path, None, LIMIT).await
+        self.send(method, &path, None, LIMIT, LARGEST_REPLY).await
     }
 
     /// The status of the reply, and its body when that is JSON.
@@ -270,6 +307,7 @@ impl EasyPost {
         path: &str,
         body: Option<&Value>,
         limit: Duration,
+        largest: usize,
     ) -> Result<(u16, Option<Value>), Error> {
         let mut request = self
             .client
@@ -288,7 +326,7 @@ impl EasyPost {
         }
         let mut body = Vec::new();
         while let Some(part) = reply.chunk().await.map_err(|_| Error::Unreachable)? {
-            if body.len() + part.len() > LARGEST_REPLY {
+            if body.len() + part.len() > largest {
                 return Err(Error::Unreadable);
             }
             body.extend_from_slice(&part);
@@ -366,11 +404,14 @@ fn label(shipment: &Value, chosen: &Value, asked: Mode) -> Result<Option<Label>,
     let (label, rate) = (field("postage_label"), field("selected_rate"));
     let of_rate = |name| text(rate, name).and_then(|own| Ok(own.or(text(chosen, name)?)));
     let amount = [rate, chosen].map(|rate| rate.get("rate").filter(|rate| !rate.is_null()));
-    let tracking = text(shipment, "tracking_code")?.filter(|code| !code.is_empty());
-    let (false, Some(tracking)) = (label.is_null(), tracking) else {
+    if label.is_null() {
         return Ok(None);
-    };
+    }
     let id = shipment_id(shipment)?;
+    // A label that was bought is not "none" because its tracking code is missing.
+    let tracking = text(shipment, "tracking_code")?
+        .filter(|code| !code.is_empty())
+        .ok_or(Error::Unreadable)?;
     let document_url = match text(label, "label_pdf_url")? {
         Some(url) => Some(url),
         None => text(label, "label_url")?,
