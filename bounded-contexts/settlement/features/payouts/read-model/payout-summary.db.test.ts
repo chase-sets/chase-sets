@@ -161,6 +161,97 @@ describeDb("settlement payout summary SQL", () => {
     expect(claimed.map((row) => row.payout_id)).toEqual(["moving", "held", "unreturned"]);
   });
 
+  /** `count` payouts in one status, written at the same time. */
+  async function insertPayouts(prefix: string, count: number, status: string, updatedAt: string) {
+    await pool.query(
+      `INSERT INTO settlement_payout_pages (
+         payout_id, account_id, amount, requested_amount, fee_amount, net_amount, currency_code,
+         status, requested_at, updated_at
+       )
+       SELECT $1 || lpad(n::text, 3, '0'), 'acct-1', 10.00, 10.00, 0.00, 10.00, 'usd', $2, $3, $3
+       FROM generate_series(1, $4::int) AS n`,
+      [prefix, status, updatedAt, count],
+    );
+  }
+
+  const pass = (limit = 100) =>
+    listPayoutsNeedingReconciliation(pool, { limit, claimOwnerId: "worker-pass" }).then((rows) =>
+      rows.map((row) => row.payout_id),
+    );
+
+  it("reaches a payout whose money is unaccounted for on the next pass, however many payouts are in transit", async () => {
+    await insertPayouts("moving_", 120, "in-transit", "2026-10-29T01:00:00.000Z");
+    // Failed after all of those, with its debit still in the wallet.
+    await insertPayout("held", "acct-1", "failed", "2026-10-29T05:00:00.000Z");
+    await insertWalletEntry("held", "debit");
+
+    const first = await pass();
+    expect(first).toHaveLength(100);
+    expect(first).toContain("held");
+
+    // The next pass starts with the payouts the first one did not get to, so every payout has had its turn.
+    const second = await pass();
+    expect(second).toContain("held");
+    expect(new Set([...first, ...second].filter((payoutId) => payoutId.startsWith("moving_"))).size).toBe(120);
+  });
+
+  it("gives payouts in transit their turn while more failed payouts wait than one pass takes", async () => {
+    await insertPayouts("held_", 130, "failed", "2026-10-29T01:00:00.000Z");
+    await pool.query(
+      `INSERT INTO settlement_wallet_pages (
+         account_id, currency_code, pending_balance_amount, available_balance_amount,
+         total_credited_amount, total_debited_amount
+       ) VALUES ('acct-1', 'usd', 0, 0, 0, 0)`,
+    );
+    await pool.query(
+      `INSERT INTO settlement_ledger_entry_pages (
+         ledger_entry_id, account_id, kind, direction, amount, currency_code, funds_status,
+         payout_id, posted_at, updated_at
+       )
+       SELECT 'led_' || payout_id, 'acct-1', 'payout', 'debit', 10.00, 'usd', 'available', payout_id, NOW(), NOW()
+       FROM settlement_payout_pages`,
+    );
+    await insertPayouts("moving_", 60, "in-transit", "2026-10-29T05:00:00.000Z");
+
+    const first = await pass();
+    const second = await pass();
+    const third = await pass();
+
+    expect(first).toHaveLength(100);
+    // Half of a pass is kept for payouts whose money is unaccounted for; the rest goes to whoever waited longest.
+    expect(second.filter((payoutId) => payoutId.startsWith("held_"))).toHaveLength(50);
+    expect(second.filter((payoutId) => payoutId.startsWith("moving_"))).toHaveLength(50);
+    expect(new Set([...first, ...second, ...third]).size).toBe(190);
+  });
+
+  it("checks a paid payout again once a day for ten days, in case its bank returned it", async () => {
+    const paid = async (payoutId: string, daysAgo: number, providerPayoutReference: string | null) => {
+      await insertPayout(payoutId, "acct-1", "completed", "2026-10-29T01:00:00.000Z");
+      await pool.query(
+        `UPDATE settlement_payout_pages
+         SET completed_at = NOW() - ($2::text || ' days')::interval, provider_payout_reference = $3
+         WHERE payout_id = $1`,
+        [payoutId, daysAgo, providerPayoutReference],
+      );
+    };
+    await paid("paid_this_week", 2, "po_this_week");
+    await paid("paid_long_ago", 11, "po_long_ago");
+    await paid("paid_without_reference", 2, null);
+
+    // A paid payout is not one that needs attention.
+    expect(await listPayoutsNeedingReconciliation(pool, { accountId: "acct-1" })).toEqual([]);
+
+    expect(await pass()).toEqual(["paid_this_week"]);
+    expect(await pass()).toEqual([]);
+
+    await pool.query(
+      `UPDATE settlement_work_claims
+       SET updated_at = NOW() - INTERVAL '25 hours', claim_expires_at = NOW() - INTERVAL '25 hours'
+       WHERE work_kind = 'payout-reconciliation' AND entity_id = 'paid_this_week'`,
+    );
+    expect(await pass()).toEqual(["paid_this_week"]);
+  });
+
   it("gives the end of the pause after the latest failed payout of the last week", async () => {
     const hour = 3_600_000;
     const now = Date.now();

@@ -289,11 +289,25 @@ const unsettledFailedPayout = `(
   )
 )`;
 
-/** Payouts that can still move come first, so failed ones waiting for review never keep them from being checked. */
+/** Payouts that can still move come first in a list. A pass takes its payouts by turn, see below. */
 const reconciliationOrder = `ORDER BY
   (settlement_payout_pages.status = 'failed') ASC,
   settlement_payout_pages.updated_at ASC,
   payout_id ASC`;
+
+/** When a reconciliation pass last took the payout. Null for a payout no pass has taken. */
+const lastTakenByAPass = `(
+  SELECT taken.updated_at
+  FROM settlement_work_claims taken
+  WHERE taken.work_kind = 'payout-reconciliation'
+    AND taken.entity_id = settlement_payout_pages.payout_id
+)`;
+
+/** How long after the provider reported a payout paid a pass still asks about it, because a bank can return it. */
+const PAID_PAYOUT_RECHECK_FOR_MS = 10 * 24 * 60 * 60 * 1000;
+
+/** How often a pass asks about a paid payout during that time. */
+const PAID_PAYOUT_RECHECK_EVERY_MS = 24 * 60 * 60 * 1000;
 
 export async function listPayoutsNeedingReconciliation(
   db: PgQueryable,
@@ -322,20 +336,47 @@ export async function listPayoutsNeedingReconciliation(
   })();
   if (params.claimOwnerId) {
     const result = await db.query<SettlementPayoutRow>(
+      // A pass takes the payouts no pass has taken for longest, so each one has its turn however many are due. Half of
+      // a pass is kept for payouts whose money is neither with the seller nor on its way: those are reached on every
+      // pass while fewer of them wait than that half. A paid payout is asked about again once a day for a while.
       `WITH candidates AS (
          SELECT payout_id
-         FROM settlement_payout_pages
-         WHERE (
-           status = 'in-transit'
-           OR ${unsettledFailedPayout}
-           OR (
-             status = 'requested'
-             AND updated_at < NOW() - INTERVAL '15 minutes'
-           )
-         )
-         AND ($4::text IS NULL OR account_id = $4)
-         ${filterSql}
-         ${reconciliationOrder}
+         FROM (
+           SELECT
+             payout_id,
+             updated_at,
+             taken_at,
+             unaccounted,
+             row_number() OVER (
+               PARTITION BY unaccounted
+               ORDER BY taken_at ASC NULLS FIRST, updated_at ASC, payout_id ASC
+             ) AS turn
+           FROM (
+             SELECT
+               payout_id,
+               updated_at,
+               ${lastTakenByAPass} AS taken_at,
+               status IN ('failed', 'requested') AS unaccounted
+             FROM settlement_payout_pages
+             WHERE (
+               status = 'in-transit'
+               OR ${unsettledFailedPayout}
+               OR (
+                 status = 'requested'
+                 AND updated_at < NOW() - INTERVAL '15 minutes'
+               )
+               OR (
+                 status = 'completed'
+                 AND provider_payout_reference IS NOT NULL
+                 AND completed_at > now() - ($6::text || ' milliseconds')::interval
+                 AND COALESCE(${lastTakenByAPass} < now() - ($7::text || ' milliseconds')::interval, true)
+               )
+             )
+             AND ($4::text IS NULL OR account_id = $4)
+             ${filterSql}
+           ) due
+         ) waiting
+         ORDER BY (unaccounted AND turn <= $5) DESC, taken_at ASC NULLS FIRST, updated_at ASC, payout_id ASC
          LIMIT $1
        ),
        claimed AS (
@@ -368,7 +409,15 @@ export async function listPayoutsNeedingReconciliation(
        ${payoutSelect}
        WHERE payout_id IN (SELECT entity_id FROM claimed)
        ${reconciliationOrder}`,
-      [limit, params.claimOwnerId, params.claimTtlMs ?? 120_000, params.accountId ?? null],
+      [
+        limit,
+        params.claimOwnerId,
+        params.claimTtlMs ?? 120_000,
+        params.accountId ?? null,
+        Math.ceil(limit / 2),
+        PAID_PAYOUT_RECHECK_FOR_MS,
+        PAID_PAYOUT_RECHECK_EVERY_MS,
+      ],
     );
 
     return result.rows;
