@@ -50,6 +50,27 @@ function countQueries<T extends object>(target: T, count: (sql: unknown) => void
   });
 }
 
+/** Answers the queries that `answer` has a result for; all others reach the database. */
+function answerQueries<T extends object>(target: T, answer: (sql: unknown) => object | null): T {
+  return new Proxy(target, {
+    get(object, key) {
+      const value: unknown = Reflect.get(object, key, object);
+      if (typeof value !== "function") return value;
+      const method = value as (...args: unknown[]) => unknown;
+      if (key === "query") {
+        return (...args: unknown[]) => {
+          const result = answer(args[0]);
+          return result ? Promise.resolve(result) : method.apply(object, args);
+        };
+      }
+      if (key === "connect") {
+        return async (...args: unknown[]) => answerQueries((await method.apply(object, args)) as object, answer);
+      }
+      return method.bind(object);
+    },
+  });
+}
+
 describeDb("issue-9503-c51b atomic frozen import row", () => {
   let pools: Readonly<Record<"inventory", PgTransactionalPool>>;
   let inventoryUrl: string;
@@ -668,6 +689,30 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
         ],
         stock: { cat_sold: 1, cat_after: 4 },
       });
+    });
+
+    it("reads a history again that changed while it was being read", async () => {
+      const { inventory, batchId } = await checkRows("add", [{ rowNumber: 2, catalogItemId: "cat_sold", quantity: 3 }]);
+      await stockItem(inventory, "inv_c51b_sold", "cat_sold", 2);
+      const { jobId } = await commitRows(inventory, batchId);
+      let holdReads = 0;
+      const worker = createInventoryServices(
+        // What a hold placed between two pages looks like: the streams no longer add up to the count.
+        answerQueries(pools.inventory, (sql) =>
+          typeof sql === "string" && sql.includes("WITH candidates AS") && ++holdReads === 1
+            ? { rows: [{ stream_id: "inventory.hold-moving", total: "0", current_version: "1" }], rowCount: 1 }
+            : null,
+        ),
+      );
+      expect(await worker.importBatches.processNextImportBatchJob(claim)).toBe(1);
+      await drainInventory(inventory);
+
+      expect(holdReads).toBe(2);
+      expect((await inventory.importBatches.getImportBatchJob(jobId))?.status).toBe("completed");
+      expect((await inventory.importBatches.getBatch(batchId, accountId))!.rows).toMatchObject([
+        { status: "committed", validation_errors: [] },
+      ]);
+      expect(await stockByCard()).toEqual({ cat_sold: 5 });
     });
 
     it.each([

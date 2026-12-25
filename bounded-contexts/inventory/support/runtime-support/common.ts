@@ -23,7 +23,10 @@ export class InsufficientStockError extends InventoryDomainError {
   }
 }
 
-/** The recorded events of an item or its holds don't add up to a stock we can rely on; reading again won't help. */
+/**
+ * The recorded events of an item or its holds don't add up to a stock we can rely on. A change between two reads can
+ * look like this once. When a second read says the same, reading again won't help.
+ */
 export class StockHistoryUnreadableError extends InventoryDomainError {
   public constructor() {
     super("Inventory stock history is unavailable; reconciliation is required.");

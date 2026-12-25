@@ -1047,6 +1047,19 @@ function stockRefusalMessage(row: Pick<InventoryImportCommitInputRow, "quantity_
   return error instanceof InsufficientStockError ? insufficientStockMessage(row.quantity_mode, error) : null;
 }
 
+/**
+ * Runs a row's transaction, and once more when the item's history doesn't add up: a hold placed between two of its
+ * reads looks the same as a damaged history. The first run wrote nothing.
+ */
+async function withSecondStockRead<T>(transaction: () => Promise<T>): Promise<T> {
+  try {
+    return await transaction();
+  } catch (error) {
+    if (!(error instanceof StockHistoryUnreadableError)) throw error;
+    return transaction();
+  }
+}
+
 export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatchRuntimeDeps, "db" | "catalogItems">) {
   return async function validateRow(
     accountId: AccountId,
@@ -2206,7 +2219,8 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       try {
         // One transaction holds the fence of the seller's SKU links and all the stock the row changes.
         if (deps.runInTransaction) {
-          await deps.runInTransaction(context, commitRow);
+          const { runInTransaction } = deps;
+          await withSecondStockRead(() => runInTransaction(context, commitRow));
         } else {
           await commitRow();
         }
@@ -3074,12 +3088,13 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       const replaceRows = input.replaceRows ?? replaceRowsByStock(commitInput.rows);
       let refusal: InventoryImportRowRefusal | null = null;
       try {
-        await commitSingleRow({ batchId, accountId, sourceKey }, row, context, {
+        const rowClaim = {
           unitId: claim.unit.unitId,
           claimToken: claim.claimToken,
           claimTtlMs: input.claimTtlMs,
           replaceRows,
-        });
+        };
+        await withSecondStockRead(() => commitSingleRow({ batchId, accountId, sourceKey }, row, context, rowClaim));
       } catch (error) {
         // Only this row can't be done, and it wrote nothing. The rest of the file still imports.
         const message = stockRefusalMessage(row, error);
