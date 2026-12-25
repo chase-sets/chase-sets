@@ -2524,6 +2524,7 @@
     "needed": {
       "title": "What’s still needed",
       "deadline": "Finish by {time}",
+      "deadline_passed": "Something here was due {time}.",
       "later": "Needed later",
       "later_note": "These don’t stop your payouts today."
     },

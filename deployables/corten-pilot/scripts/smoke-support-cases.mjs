@@ -178,6 +178,13 @@ async function cases(width, theme, { js = true, forced = false } = {}) {
   await expect(main.getByRole("button", { name: "Cancel case" })).toHaveAccessibleDescription(
     "This ends the case with no decision, so no refund, return or replacement comes from it.",
   );
+  // The page's cards are one width, so their edges line up.
+  const offer = await main.locator("[data-support-offer]").boundingBox();
+  const cancel = await main.locator("form").filter({ hasText: "Cancel case" }).boundingBox();
+  assert.ok(
+    Math.abs(offer.x - cancel.x) < 1 && Math.abs(offer.width - cancel.width) < 1,
+    `the offer and Cancel case cards differ at ${width}: ${offer.width} and ${cancel.width}`,
+  );
   await check(page, "case-actions", theme, js, forced);
   // A case that cannot be shown says so, with the way back to the reader's own.
   const missing = await page.goto(support + "/sup_missing");

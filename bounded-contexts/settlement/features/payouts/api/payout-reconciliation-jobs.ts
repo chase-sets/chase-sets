@@ -13,7 +13,11 @@ import {
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { SettlementDomainError } from "../../../support/runtime-support/common";
 import { listPayoutsNeedingReconciliation, recordSettlementReconciliationRun } from "../read-model/queries";
-import { isPayoutReconciliationJobHandoff, payoutReconciliationJobProgress } from "./payout-primitives";
+import {
+  isPayoutReconciliationJobHandoff,
+  payoutReconciliationErrorCode,
+  payoutReconciliationJobProgress,
+} from "./payout-primitives";
 import type { PayoutReconciliation } from "./payout-reconciliation";
 import type {
   PayoutReconciliationJob,
@@ -33,6 +37,8 @@ type PayoutReconciliationWorkUnitResult = Readonly<{
   payoutId: string;
   status: "reconciled" | "ignored" | "skipped" | "failed";
   message: string | null;
+  /** Why a failed unit failed, as a fixed name. Units stored before failures carried one have none. */
+  code?: string;
 }>;
 
 /**
@@ -152,6 +158,7 @@ export function createPayoutReconciliationJobs(
         payoutId: claim.unit.payload.payoutId,
         status: "failed",
         message: error instanceof Error ? error.message : "Payout reconciliation failed.",
+        code: payoutReconciliationErrorCode(error),
       };
       await requirePayoutReconciliationJobClaim(
         workUnitStore.recordTerminal({
@@ -209,7 +216,11 @@ export function createPayoutReconciliationJobs(
       skipped: outcomes.filter((outcome) => outcome.status === "skipped").length,
       errors: outcomes
         .filter((outcome) => outcome.status === "failed")
-        .map((outcome) => ({ payoutId: outcome.payoutId, message: outcome.message ?? "Reconciliation failed." })),
+        .map((outcome) => ({
+          payoutId: outcome.payoutId,
+          message: outcome.message ?? "Reconciliation failed.",
+          ...(outcome.code ? { code: outcome.code } : {}),
+        })),
     };
     if (completeJob) {
       await recordSettlementReconciliationRun(queryable, {

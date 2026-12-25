@@ -195,6 +195,7 @@ const ebayOrders = "bounded-contexts/channels/features/ebay-orders";
 const tcgplayerOrders = "bounded-contexts/channels/features/tcgplayer-orders";
 const fulfillmentObservations = "bounded-contexts/channels/features/order-fulfillment-observations";
 const connectorFeed = "bounded-contexts/channels/features/connector-feed";
+const accountClosure = "bounded-contexts/channels/features/account-closure";
 const channelFulfillment = "bounded-contexts/fulfillment/features/channel-fulfillment";
 const pilotAdmin = "deployables/corten-pilot/admin/src";
 const channelAddressUse: PrivacyPilotEvidence = {
@@ -430,6 +431,12 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
         token: "CREATE TABLE IF NOT EXISTS channels_ebay_listing_census_reservations (",
         after: 4,
       },
+      {
+        ref: `${ebayConnection}/read-model/binding.ts#closed-account-checks`,
+        token: "export async function forgetEbaySeller(",
+        before: 1,
+        after: 1,
+      },
     ],
   },
   {
@@ -576,6 +583,12 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
         token: "export async function readKeptShipTo(",
         before: 5,
         after: 35,
+      },
+      {
+        ref: `${accountClosure}/api/tcgplayer.ts#closed-account-data`,
+        token: "const deleted: readonly (readonly [table: string, scope: Scope])[] = [",
+        before: 5,
+        after: 28,
       },
       channelAddressUse,
     ],
@@ -1061,7 +1074,7 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     inventorySubject: "ebay-listing-census",
     evidenceRefs: pilotEvidenceRefs("ebay-listing-census"),
     factualSummary:
-      "When a seller connects an eBay account with the listing scope, Channels reads every active listing on it through eBay's Listing API, including listings made outside Chase Sets: the listing ID, marketplace, format, lot size, hold status, title, card condition descriptors (grader, grade and certificate number), and for each item its eBay product ID, quantity available and fixed price. The seller's custom label (SKU) is kept only as a SHA-256 hash. The latest check's results stay with the seller's listing check until the next check replaces them, the scan records the eBay product IDs it holds back and the listings Chase Sets moved, and each check records its binding, kind and call counts for two days to stay within eBay's call limits.",
+      "When a seller connects an eBay account with the listing scope, Channels reads every active listing on it through eBay's Listing API, including listings made outside Chase Sets: the listing ID, marketplace, format, lot size, hold status, title, card condition descriptors (grader, grade and certificate number), and for each item its eBay product ID, quantity available and fixed price. The seller's custom label (SKU) is kept only as a SHA-256 hash. The latest check's results stay with the seller's listing check until the next check replaces them or the Chase Sets account closes, the scan records the eBay product IDs it holds back and the listings Chase Sets moved, and each check records its binding, kind and call counts for two days to stay within eBay's call limits.",
     disclosures: [
       {
         sectionId: sourcesSection,
@@ -1122,7 +1135,7 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     inventorySubject: "tcgplayer-order-shipping",
     evidenceRefs: pilotEvidenceRefs("tcgplayer-order-shipping"),
     factualSummary:
-      "When a seller connects a TCGplayer account and allows the Chase Sets browser extension to read orders, the extension reads them in the seller's own signed-in browser and sends each order's number, sale time, status, items, amounts, fees and refunds, and nothing about the buyer. While automatic sales are on, it also sends the shipping choice and the buyer's name and delivery address of an order that is ready to ship. Channels keeps them with that read, which is deleted 90 days after it arrived, and records them in no event. When the seller reviews or buys the order's label or prints its slip, Fulfillment takes the latest address from Channels, passes it to the postage provider and the slip, and keeps a SHA-256 hash of the reviewed shipment.",
+      "When a seller connects a TCGplayer account and allows the Chase Sets browser extension to read orders, the extension reads them in the seller's own signed-in browser and sends each order's number, sale time, status, items, amounts, fees and refunds, and nothing about the buyer. While automatic sales are on, it also sends the shipping choice and the buyer's name and delivery address of an order that is ready to ship. Channels keeps them with that read, which is deleted 90 days after it arrived or when the Chase Sets account closes, and records them in no event. That closure also ends the extension's access and deletes the imported order history; recorded sales, orders and imported stock stay without the buyer's name or address. When the seller reviews or buys the order's label or prints its slip, Fulfillment takes the latest address from Channels, passes it to the postage provider and the slip, and keeps a SHA-256 hash of the reviewed shipment.",
     disclosures: [
       {
         sectionId: sourcesSection,

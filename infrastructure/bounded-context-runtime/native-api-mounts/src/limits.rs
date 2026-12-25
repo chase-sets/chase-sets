@@ -1,0 +1,359 @@
+//! The API's rate limits: a fixed window per key, counted in this process, under a rule Platform
+//! Operations can change while it runs. `createPolicyBackedRateLimiter` and the policy resolver
+//! behind it.
+//!
+//! Each process counts for itself.
+
+use crate::coerce;
+use chase_sets_event_store::{Pool, Type};
+use chase_sets_projection_runner::js;
+use serde_json::Value;
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const POLICY: &str = "platform-operations.rate-limits";
+/// `POLICY_CACHE_MAX_AGE_MS`, from the start of the read.
+const FRESH: Duration = Duration::from_secs(1);
+const MOST_KEYS: usize = 10_000;
+
+const ACTIVE: &str = "SELECT value, floor(extract(epoch FROM effective_from) * 1000)::int8, floor(extract(epoch FROM effective_until) * 1000)::int8 FROM platform_policy_documents WHERE policy_key = $1 AND status = 'active' ORDER BY effective_from DESC, updated_at DESC, document_id DESC";
+
+/// `max` requests in each `window_ms`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Limit {
+    pub max: u32,
+    pub window_ms: i64,
+    pub disabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Decision {
+    limited: bool,
+    retry_after_seconds: i64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Bucket {
+    count: u32,
+    resets_at: i64,
+}
+
+#[derive(Debug, Default)]
+struct Buckets {
+    by_key: HashMap<String, Bucket>,
+    /// The keys as they were first counted. The first gives way when there are too many.
+    order: VecDeque<String>,
+}
+
+/// One surface's counts and the rule it has when no policy says otherwise.
+#[derive(Debug)]
+pub struct Limiter {
+    surface: &'static str,
+    compiled: Limit,
+    buckets: Mutex<Buckets>,
+}
+
+impl Limiter {
+    pub fn new(surface: &'static str, compiled: Limit) -> Self {
+        Self {
+            surface,
+            compiled,
+            buckets: Mutex::default(),
+        }
+    }
+
+    /// Counts one request of `key` under the rule in force now. When that is one too many, the
+    /// seconds until its window ends.
+    pub async fn limited(&self, limits: &Limits, key: &str) -> Option<i64> {
+        let limit = limits.current(self.surface, self.compiled).await;
+        let decision = self.count(limit, key, now_ms());
+        decision.limited.then_some(decision.retry_after_seconds)
+    }
+
+    fn count(&self, limit: Limit, key: &str, now: i64) -> Decision {
+        if limit.disabled {
+            return Decision {
+                limited: false,
+                retry_after_seconds: 0,
+            };
+        }
+        let mut held = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+        let Buckets { by_key, order } = &mut *held;
+        if !by_key.contains_key(key) {
+            if by_key.len() >= MOST_KEYS
+                && let Some(first) = order.pop_front()
+            {
+                by_key.remove(&first);
+            }
+            order.push_back(key.to_owned());
+        }
+        let fresh = Bucket {
+            count: 0,
+            resets_at: now + limit.window_ms,
+        };
+        let bucket = by_key.entry(key.to_owned()).or_insert(fresh);
+        if bucket.resets_at <= now {
+            *bucket = fresh;
+        }
+        bucket.count = bucket.count.saturating_add(1);
+        Decision {
+            limited: bucket.count > limit.max,
+            retry_after_seconds: (bucket.resets_at - now + 999) / 1_000,
+        }
+    }
+}
+
+struct Document {
+    value: Value,
+    from: i64,
+    until: Option<i64>,
+}
+
+#[derive(Default)]
+struct Loaded {
+    /// The last set that was read. A failed read keeps it.
+    documents: Option<Vec<Document>>,
+    read_from: Option<Instant>,
+    finished: Option<Instant>,
+}
+
+/// The rate-limit policy as this process last read it, at most once a second. A database that does
+/// not answer never lifts a limit: the last set read stays, and before any was read each surface
+/// has its compiled rule.
+pub struct Limits {
+    platform_operations: Pool,
+    loaded: tokio::sync::Mutex<Loaded>,
+}
+
+impl Limits {
+    pub fn new(platform_operations: Pool) -> Self {
+        Self {
+            platform_operations,
+            loaded: tokio::sync::Mutex::default(),
+        }
+    }
+
+    async fn current(&self, surface: &str, compiled: Limit) -> Limit {
+        let asked = Instant::now();
+        let mut loaded = self.loaded.lock().await;
+        let fresh = loaded.read_from.is_some_and(|from| from.elapsed() < FRESH);
+        // Those who waited while another asked share its answer, whatever it was.
+        let shared = loaded.finished.is_some_and(|finished| finished >= asked);
+        if !fresh && !shared {
+            let from = Instant::now();
+            if let Some(documents) = self.read().await {
+                loaded.documents = Some(documents);
+                loaded.read_from = Some(from);
+            }
+            loaded.finished = Some(Instant::now());
+        }
+        let now = now_ms();
+        let covers = |document: &&Document| {
+            document.from <= now && document.until.is_none_or(|until| now < until)
+        };
+        match loaded
+            .documents
+            .as_ref()
+            .and_then(|all| all.iter().find(covers))
+        {
+            // A document that cannot be read leaves the compiled rule in force.
+            Some(document) => limit(&document.value, surface, compiled).unwrap_or(compiled),
+            None => compiled,
+        }
+    }
+
+    async fn read(&self) -> Option<Vec<Document>> {
+        let mut db = self.platform_operations.session().await.ok()?;
+        let rows = db.query(ACTIVE, &[(&POLICY, Type::TEXT)]).await.ok()?;
+        rows.iter()
+            .map(|row| {
+                Some(Document {
+                    value: row.try_get(0).ok()?,
+                    from: row.try_get(1).ok()?,
+                    until: row.try_get(2).ok()?,
+                })
+            })
+            .collect()
+    }
+}
+
+/// `decodeRateLimitPolicyValue` and `applyRateLimitPolicy`. None for a value the first refuses,
+/// whichever surface is at fault.
+fn limit(value: &Value, surface: &str, compiled: Limit) -> Option<Limit> {
+    let value = value.as_object()?;
+    let multiplier = match present(value.get("incidentMultiplier")) {
+        Some(given) => coerce::number(given).filter(|n| (0.1..=10.0).contains(n))?,
+        None => 1.0,
+    };
+    let mut limit = compiled;
+    if let Some(surfaces) = present(value.get("surfaces")) {
+        for (name, rule) in surfaces.as_object()? {
+            let name = js::trim(name);
+            let rule = rule.as_object().filter(|_| !name.is_empty())?;
+            let max = whole(rule.get("max"), 1, 1_000_000)?;
+            let window = whole(rule.get("windowMs"), 1_000, 86_400_000)?;
+            let disabled = present(rule.get("disabled")).map(Value::as_bool);
+            if matches!(disabled, Some(None)) {
+                return None;
+            }
+            if name == surface {
+                limit = Limit {
+                    max: max.unwrap_or(compiled.max),
+                    window_ms: window.map_or(compiled.window_ms, i64::from),
+                    disabled: disabled.flatten().unwrap_or(compiled.disabled),
+                };
+            }
+        }
+    }
+    let max = (f64::from(limit.max) / multiplier + 0.5).floor().max(1.0);
+    limit.max = max as u32;
+    Some(limit)
+}
+
+fn present(value: Option<&Value>) -> Option<&Value> {
+    value.filter(|value| !value.is_null())
+}
+
+/// The outer None is a value that is there and is not a whole number in range.
+fn whole(value: Option<&Value>, least: u32, most: u32) -> Option<Option<u32>> {
+    let Some(value) = present(value) else {
+        return Some(None);
+    };
+    coerce::number(value)
+        .filter(|n| n.fract() == 0.0 && (f64::from(least)..=f64::from(most)).contains(n))
+        .map(|n| Some(n as u32))
+}
+
+fn now_ms() -> i64 {
+    let since = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const COMPILED: Limit = Limit {
+        max: 2,
+        window_ms: 10_000,
+        disabled: false,
+    };
+
+    #[test]
+    fn a_key_is_limited_after_its_most_until_its_window_ends() {
+        let limiter = Limiter::new("lists.capture", COMPILED);
+        let count = |key: &str, now| {
+            let decision = limiter.count(COMPILED, key, now);
+            (decision.limited, decision.retry_after_seconds)
+        };
+        assert_eq!(count("a", 1_000), (false, 10));
+        assert_eq!(count("a", 1_001), (false, 10));
+        assert_eq!(count("a", 2_000), (true, 9));
+        assert_eq!(count("b", 2_000), (false, 10));
+        assert_eq!(count("a", 10_999), (true, 1));
+        assert_eq!(count("a", 11_000), (false, 10));
+        let lifted = Limit {
+            disabled: true,
+            ..COMPILED
+        };
+        assert!(!limiter.count(lifted, "b", 2_001).limited);
+        // A rule that changes counts what was already there.
+        let tighter = Limit { max: 1, ..COMPILED };
+        assert!(limiter.count(tighter, "b", 2_002).limited);
+    }
+
+    #[test]
+    fn the_first_key_counted_gives_way_when_there_are_too_many() {
+        let limiter = Limiter::new("lists.capture", COMPILED);
+        for key in 0..MOST_KEYS {
+            limiter.count(COMPILED, &key.to_string(), 0);
+        }
+        limiter.count(COMPILED, "0", 1);
+        assert!(limiter.count(COMPILED, "0", 2).limited);
+        limiter.count(COMPILED, "one more", 3);
+        assert!(!limiter.count(COMPILED, "0", 4).limited);
+        let held = limiter.buckets.lock().unwrap();
+        assert_eq!(
+            (held.by_key.len(), held.order.len()),
+            (MOST_KEYS, MOST_KEYS)
+        );
+    }
+
+    #[test]
+    fn a_policy_changes_the_surfaces_it_names_and_every_one_in_an_incident() {
+        let of = |value: Value| limit(&value, "lists.capture", COMPILED);
+        assert_eq!(of(json!({})), Some(COMPILED));
+        assert_eq!(
+            of(
+                json!({ "surfaces": { " lists.capture ": { "max": "30", "windowMs": 60_000 }, "x": {} } })
+            ),
+            Some(Limit {
+                max: 30,
+                window_ms: 60_000,
+                disabled: false
+            })
+        );
+        assert_eq!(
+            of(
+                json!({ "incidentMultiplier": 4, "surfaces": { "lists.capture": { "max": 30, "disabled": true } } })
+            ),
+            Some(Limit {
+                max: 8,
+                window_ms: 10_000,
+                disabled: true
+            })
+        );
+        assert_eq!(
+            of(json!({ "incidentMultiplier": 10 })).map(|limit| limit.max),
+            Some(1)
+        );
+        assert_eq!(
+            of(json!({ "incidentMultiplier": 0.1 })).map(|limit| limit.max),
+            Some(20)
+        );
+        for refused in [
+            json!([]),
+            json!({ "incidentMultiplier": 0 }),
+            json!({ "incidentMultiplier": 11 }),
+            json!({ "surfaces": [] }),
+            json!({ "surfaces": { "": {} } }),
+            json!({ "surfaces": { "x": null } }),
+            json!({ "surfaces": { "x": { "max": 1.5 } } }),
+            json!({ "surfaces": { "x": { "max": 0 } } }),
+            json!({ "surfaces": { "x": { "windowMs": 999 } } }),
+            json!({ "surfaces": { "x": { "disabled": 1 } } }),
+        ] {
+            assert_eq!(of(refused.clone()), None, "{refused}");
+        }
+    }
+
+    /// Nothing listens there, so every read fails.
+    #[tokio::test]
+    async fn a_policy_that_cannot_be_read_leaves_the_compiled_rule() {
+        let limits = Limits::new(Pool::new(
+            "postgresql://nobody@localhost:1/none",
+            chase_sets_event_store::Limits {
+                connections: 1,
+                idle: Duration::from_secs(1),
+                wait: Duration::from_millis(50),
+                idle_transaction: None,
+            },
+        ));
+        let limiter = Limiter::new("lists.capture", COMPILED);
+        for _ in 0..2 {
+            assert_eq!(limiter.limited(&limits, "a").await, None);
+        }
+        assert!(
+            limiter
+                .limited(&limits, "a")
+                .await
+                .is_some_and(|seconds| seconds <= 10)
+        );
+    }
+}

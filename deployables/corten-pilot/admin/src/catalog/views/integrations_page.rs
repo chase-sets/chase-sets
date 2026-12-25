@@ -686,14 +686,23 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
                     description={t.wb_health_rollout_clear_description()}
                 />
             } else {
+                // What the control says, what that means and what to do, then its id, small: someone
+                // may need it to find the control. Only a blocked one stops work.
                 for control in &active {
-                    let owner = t.wb_health_rollout_owner_metric(&control.metric_key).to_string();
-                    let description = t.wb_health_rollout_description(crate::text::cat::WbHealthRolloutDescription { message: &control.message, owner_metric: &owner, next_action: &control.next_action }).to_string();
-                    <Banner
-                        tone={if control.status == "blocked" { "danger" } else { "warning" }}
-                        title={&control.control_id}
-                        description={&description}
-                    />
+                    let blocked = control.status == "blocked";
+                    let meaning = if blocked {
+                        t.wb_health_rollout_owner_metric(&control.metric_key).to_string()
+                    } else {
+                        t.wb_health_rollout_limited_metric(&control.metric_key).to_string()
+                    };
+                    <Alert
+                        variant={if blocked { AlertVariant::Destructive } else { AlertVariant::Warning }}
+                        emphasis={AlertEmphasis::Outline}
+                    >
+                        <strong>{&control.message}</strong>
+                        <p class={Words}>{&meaning}" "{&control.next_action}</p>
+                        <small class={(ControlId, Words)}>{&control.control_id}</small>
+                    </Alert>
                 }
             }
             if health.recent_jobs.is_empty() {

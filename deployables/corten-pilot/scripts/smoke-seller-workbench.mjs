@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
+import { looseFolds } from "./closed-folds.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { unreadableWhenHovered } from "./hovered-buttons.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
@@ -78,6 +79,7 @@ async function recordLoadingEvidence(page, path) {
 }
 
 async function audit(page, region, theme) {
+  assert.deepEqual(await looseFolds(region), [], page.url() + " keeps no gap under a closed fold");
   if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
   const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
   if (forced) {
@@ -900,6 +902,7 @@ async function panels(width, theme) {
     assert.equal(spill, 0, `${name} fields stay inside the box they share with their unit at ${width}`);
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
+    if (name === "sync-download") await evenSteps(page, width);
     if (name === "listing") await foldedChange(page);
     if (name === "create") await stockChoices(page);
     if (name === "sell-list-photos") await openAround(page.locator('input[name="listingPhoto"]').first());
@@ -921,6 +924,22 @@ async function panels(width, theme) {
     }
   }
   await context.close();
+}
+
+// The manual sync's steps are one row, or one step a line: never two on one line and one on the next.
+async function evenSteps(page, width) {
+  const steps = await page
+    .getByRole("navigation", { name: "Manual sync steps" })
+    .getByRole("listitem")
+    .evaluateAll((items) =>
+      items.map((item) => item.getBoundingClientRect()).map(({ x, y }) => [Math.round(x), Math.round(y)]),
+    );
+  assert.equal(steps.length, 4, "the manual sync's steps");
+  const [across, down] = [0, 1].map((axis) => new Set(steps.map((at) => at[axis])).size);
+  assert.ok(
+    (across === 4 && down === 1) || (across === 1 && down === 4),
+    `the manual sync's steps wrap unevenly at ${width}: ${JSON.stringify(steps)}`,
+  );
 }
 
 // What a sale ended as, and the selling pages around it, on a phone and a desktop.
