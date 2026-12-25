@@ -257,6 +257,20 @@ export async function recordReturnShipmentLabelOperationFailed(
   );
 }
 
+/** Keeps what the provider said about a purchase that may still have gone through. It stays open. */
+export async function recordReturnShipmentLabelOperationUnanswered(
+  db: PgQueryable,
+  operation: Readonly<{ operationKey: string; errorMessage: string }>,
+): Promise<void> {
+  await db.query(
+    `UPDATE fulfillment_return_shipment_label_operations
+     SET error_message = $2
+     WHERE operation_key = $1
+       AND status = 'pending'`,
+    [operation.operationKey, operation.errorMessage],
+  );
+}
+
 export async function listStaleReturnShipmentLabelOperations(
   db: PgQueryable,
   params: Readonly<{ staleBefore: string; limit?: number; operationKind?: ReturnShipmentLabelOperationKind }>,

@@ -95,6 +95,24 @@ describeDb("a return label found after its return moved on", () => {
     ).returnShipments;
   const reconcile = (postageLabelProvider?: PostageLabelProvider) =>
     returns(postageLabelProvider).labelPurchase.reconcileStaleReturnLabelPurchases();
+  const issue = (purchaseUspsLabel: PostageLabelProvider["purchaseUspsLabel"]) =>
+    returns(provider({ purchaseUspsLabel })).labelPurchase.issueReturnLabel(
+      {
+        returnShipmentId: "rsh_1",
+        remedyId: "rmd_1",
+        supportRequestId: "sup_1",
+        orderId: "ord_1",
+        outboundShipmentId: "shp_out",
+        affectedOrderLineIds: ["oli_1"],
+        returnDirective: "return-to-seller",
+        serviceLevel: "usps_ground_advantage",
+        costPayer: "platform",
+        packageRequirements: { weightOunces: 10, lengthInches: 9, widthInches: 6, heightInches: 2 },
+        policyVersion: "return-policy-v1",
+        idempotencyKey: "issue-1",
+      } as never,
+      context,
+    );
 
   const command = (type: string, data: Record<string, unknown>) =>
     returns().commandHandler({
@@ -318,31 +336,57 @@ describeDb("a return label found after its return moved on", () => {
 
   it("is given back when it was bought while the return got another one", async () => {
     await pool.query("DELETE FROM fulfillment_return_shipment_label_operations");
-    const purchaseUspsLabel = vi.fn(async () => {
+    const issued = await issue(async () => {
       await attach("own");
       return label("found");
     });
-    const issued = await returns(provider({ purchaseUspsLabel })).labelPurchase.issueReturnLabel(
-      {
-        returnShipmentId: "rsh_1",
-        remedyId: "rmd_1",
-        supportRequestId: "sup_1",
-        orderId: "ord_1",
-        outboundShipmentId: "shp_out",
-        affectedOrderLineIds: ["oli_1"],
-        returnDirective: "return-to-seller",
-        serviceLevel: "usps_ground_advantage",
-        costPayer: "platform",
-        packageRequirements: { weightOunces: 10, lengthInches: 9, widthInches: 6, heightInches: 2 },
-        policyVersion: "return-policy-v1",
-        idempotencyKey: "issue-1",
-      } as never,
-      context,
-    );
     expect(issued).toMatchObject({ outcome: "label-ready", trackingIdentifier: "9400 own" });
     expect(await operations()).toEqual(["purchase-label shp_found provider-succeeded"]);
     expect(await reconcile()).toMatchObject({ checked: 1, attached: 0, voided: 1, problems: [] });
     expect(requests).toEqual(["shp_found"]);
+  });
+
+  it("is given back when the return was cancelled while the label was being bought", async () => {
+    await pool.query("DELETE FROM fulfillment_return_shipment_label_operations");
+    const issued = issue(async () => {
+      await cancel();
+      return label("found");
+    });
+    await expect(issued).rejects.toThrow("no longer awaiting a label");
+    expect(await operations()).toEqual(["purchase-label shp_found provider-succeeded"]);
+    expect(await reconcile()).toMatchObject({ checked: 1, attached: 0, voided: 1, problems: [] });
+    expect(requests).toEqual(["shp_found"]);
+  });
+
+  it("is given back when the carrier's answer was lost and the label only turned up later", async () => {
+    await pool.query("DELETE FROM fulfillment_return_shipment_label_operations");
+    found.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    const issued = await issue(async () => {
+      await cancel();
+      throw new Error("connection lost");
+    });
+    expect(issued).toEqual({ outcome: "in-progress", returnShipmentId: "rsh_1" });
+    await wait("6 minutes");
+    expect(await reconcile()).toMatchObject({ checked: 1, failed: 0, voided: 0, problems: [] });
+    expect(await operations()).toEqual(["purchase-label pending"]);
+    expect(await reconcile()).toMatchObject({ checked: 1, failed: 0, voided: 1, problems: [] });
+    expect(requests).toEqual(["shp_found"]);
+  });
+
+  it("is no longer looked for once the carrier cannot have sold it", async () => {
+    await pool.query("DELETE FROM fulfillment_return_shipment_label_operations");
+    found.mockResolvedValue(null);
+    await issue(async () => {
+      throw new Error("connection lost");
+    });
+    await wait("29 minutes");
+    expect(await reconcile()).toMatchObject({ checked: 1, failed: 0 });
+    await wait("2 minutes");
+    expect(await reconcile()).toMatchObject({ checked: 1, failed: 1, voided: 0 });
+    expect(await operations()).toEqual(["purchase-label failed"]);
+    // The return is told what the carrier said at the time.
+    expect(await issue(vi.fn())).toMatchObject({ outcome: "failed", failureDetail: "connection lost" });
+    expect((await reconcile()).checked).toBe(0);
   });
 
   it.each([

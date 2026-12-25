@@ -633,7 +633,7 @@ describe("EasyPost postage adapter", () => {
     });
     await provider.purchaseUspsLabel(sampleRequest);
     await provider.recoverPurchasedUspsLabel!({ idempotencyKey: "cs_ful_1" });
-    // A return label is looked up only once, so its purchase is never cut short.
+    // A return label is bought under no claim, so its purchase is never cut short.
     await provider.purchaseUspsLabel({ ...sampleRequest, subjectKind: "return-shipment" });
     expect(waits).toEqual([
       ["shipments", true],

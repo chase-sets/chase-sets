@@ -51,6 +51,7 @@ import {
   recordReturnShipmentLabelOperationPending,
   recordReturnShipmentLabelOperationProviderSucceeded,
   recordReturnShipmentLabelOperationSucceeded,
+  recordReturnShipmentLabelOperationUnanswered,
   recordUnusedReturnLabelVoidAnswer,
   returnShipmentLabelOperationHasProviderLabel,
   type ReturnShipmentLabelOperationRecord,
@@ -227,6 +228,8 @@ export type ReturnLabelPurchaseReconciliation = Readonly<{
 
 /** A carrier can take weeks to decide a refund, and no webhook says so for a return. */
 const undecidedRefundWaitMs = 24 * 60 * 60 * 1000;
+/** After this a purchase whose answer was lost cannot turn up any more. */
+const unansweredPurchaseWaitMs = 30 * 60 * 1000;
 /** Its own account asks daily at the least. A deploy, a rollback or a wrong setting is over sooner than this. */
 const replacedAccountWaitMs = 48 * 60 * 60 * 1000;
 const unusedLabelDetails: Readonly<Record<UnusedReturnLabelReason, string>> = {
@@ -695,6 +698,12 @@ export function createReturnShipmentLabelPurchaseService(
       }
       const failureReason = purchaseFailureReasonFromError(error);
       const detail = errorMessage(error, "The return label could not be purchased.");
+      const nothingBought = error instanceof PostageLabelProviderError && error.nothingBought;
+      if (provider.recoverPurchasedUspsLabel && !nothingBought) {
+        // The label may still turn up, so the reconciliation keeps looking before it calls this a failure.
+        await recordReturnShipmentLabelOperationUnanswered(deps.db, { operationKey, errorMessage: detail });
+        return { outcome: "in-progress", returnShipmentId };
+      }
       await recordReturnShipmentLabelOperationFailed(deps.db, { operationKey, errorMessage: detail });
       await recordFailureFact(directive, failureReason, detail, context);
       return { outcome: "failed", returnShipmentId, failureReason, failureDetail: detail };
@@ -879,9 +888,13 @@ export function createReturnShipmentLabelPurchaseService(
   ): Promise<"attached" | "failed" | Awaited<ReturnType<typeof settleUnusedLabelVoid>>> {
     const recovered = await recoverProviderLabel(operation);
     if (!recovered) {
+      const unansweredMs = Date.now() - new Date(operation.updated_at).getTime();
+      if (provider.recoverPurchasedUspsLabel && unansweredMs < unansweredPurchaseWaitMs) return null;
       await recordReturnShipmentLabelOperationFailed(deps.db, {
         operationKey: operation.operation_key,
-        errorMessage: "No purchased provider label was recoverable for the stale return-label operation.",
+        errorMessage:
+          operation.error_message ??
+          "No purchased provider label was recoverable for the stale return-label operation.",
       });
       return "failed";
     }
