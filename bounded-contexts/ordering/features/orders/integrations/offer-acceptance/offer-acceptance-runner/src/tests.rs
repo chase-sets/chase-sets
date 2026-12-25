@@ -361,7 +361,8 @@ fn the_rules_are_the_incumbent_text() {
     let projection = include_str!("../../../supply/supply-projection.ts").replace('\r', "");
     assert!(projection.contains(&format!("`{UPSERT_SQL}`")));
     // Both sides of the batch lock take it the same way.
-    let lock = format!("db.query(\"{BATCH_LOCK_SQL}\", [\n    `{BATCH_LOCK_KEY}${{acceptanceBatchId}}`,");
+    let lock =
+        format!("db.query(\"{BATCH_LOCK_SQL}\", [\n    `{BATCH_LOCK_KEY}${{acceptanceBatchId}}`,");
     assert!(unfinished.replace('\r', "").contains(&lock));
 }
 
@@ -431,7 +432,10 @@ fn a_fact_is_ordered_alone_or_with_its_batch() {
     }
     // How a batch's offer would be ordered alone is read only when its batch
     // ended without it, so one it cannot be read as waits until then.
-    let unnamed = with(accepted(), json!({"acceptanceBatchId": "bat_1", "offerId": 7}));
+    let unnamed = with(
+        accepted(),
+        json!({"acceptanceBatchId": "bat_1", "offerId": 7}),
+    );
     assert_eq!(
         next(unnamed),
         Ok(Next::Batch {
