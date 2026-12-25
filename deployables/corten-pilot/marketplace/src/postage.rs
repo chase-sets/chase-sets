@@ -53,6 +53,9 @@ pub struct PostageInput {
     pub weighed: Vec<String>,
     /// What the scale read for each package in `weighed`, in ounces; blank keeps its contents' weight.
     pub weight: Vec<String>,
+    /// Why one more label is bought for the one order chosen, which already has a label:
+    /// `replacement` or `second-box`. Blank for the usual purchase.
+    pub another: String,
 }
 
 /// The ready orders still without a label, one page at a time, and the batches that still need the seller.
@@ -189,6 +192,16 @@ pub struct Blocker {
     pub next_action: String,
 }
 
+/// One more label for an order that has one: why it is bought and what the API says the seller
+/// should know before they confirm it, in their words.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Another {
+    pub reason: String,
+    #[serde(default)]
+    pub notes: Vec<String>,
+}
+
 /// How far a review still getting rates has come.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -220,6 +233,9 @@ pub struct Preview {
     /// Present while the review is still getting rates; until then there is nothing to buy.
     #[serde(default)]
     pub quoting: Option<Quoting>,
+    /// Present when this reviews one more label for an order that has one.
+    #[serde(default)]
+    pub another: Option<Another>,
 }
 
 #[derive(Deserialize)]
@@ -265,6 +281,9 @@ pub struct Batch {
     pub not_bought_count: u64,
     pub packages: Vec<BatchPackage>,
     pub notices: Vec<Notice>,
+    /// The batch is one more label for an order that had one.
+    #[serde(default)]
+    pub another: Option<Another>,
 }
 
 pub enum Screen {
@@ -333,6 +352,12 @@ pub(crate) async fn act(
     {
         return unavailable(t.postage_select());
     }
+    // Another label is for one order on its own, for a reason the API knows.
+    if !another_reason(&input.another)
+        || (!input.another.is_empty() && (input.order.len() != 1 || !input.separate.is_empty() || !input.split.is_empty()))
+    {
+        return unavailable(t.postage_select());
+    }
     let Some(mut weights) = weights(&input) else {
         return unavailable(t.postage_weight_invalid());
     };
@@ -359,13 +384,17 @@ pub(crate) async fn act(
             answer(&req, &viewer, &input, status, value, None)
         }
         "buy" if attempt_id(&input.batch) && digest(&input.digest) => {
-            let body = json!({
+            let mut body = json!({
                 "recordIds": input.order,
                 "attempt": input.batch,
                 "digest": input.digest,
                 "separate": input.separate,
                 "weights": weights,
             });
+            // The reason is part of what the seller confirmed: the API buys only that.
+            if !input.another.is_empty() {
+                body["another"] = json!({ "reason": input.another });
+            }
             match call(&config, &headers, "buy", &body).await {
                 Ok((status, value)) => answer(&req, &viewer, &input, status, value, Some(t.postage_unconfirmed())),
                 Err(()) => show(&req, &viewer, &input, &Screen::Unconfirmed),
@@ -394,7 +423,10 @@ async fn review(
     separate: &[String],
     weights: serde_json::Map<String, Value>,
 ) -> Result<(StatusCode, Value), ()> {
-    let fresh = json!({ "recordIds": input.order, "separate": separate, "weights": weights });
+    let mut fresh = json!({ "recordIds": input.order, "separate": separate, "weights": weights });
+    if !input.another.is_empty() {
+        fresh["another"] = json!({ "reason": input.another });
+    }
     if input.quoting.is_empty() || !attempt_id(&input.batch) {
         return call(config, headers, "preview", &fresh).await;
     }
@@ -529,6 +561,11 @@ pub(crate) fn unreadable() -> ApiError {
 
 pub(crate) fn record_id(id: &str) -> bool {
     id.len() == 68 && id.starts_with("cfr_") && id[4..].bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Why another label is bought, as the API takes it; blank is the usual purchase.
+fn another_reason(value: &str) -> bool {
+    matches!(value, "" | "replacement" | "second-box")
 }
 
 fn cursor(value: &str) -> bool {

@@ -32731,6 +32731,73 @@ fn postage_api(action: &str, body: &str) -> Response {
             .into_response()
         }
         "ship-to" | "ship-to/correct" => ship_to_api(action, &sent),
+        // One more label for an order that has one: `b` can get it, and `9`'s first label is being voided.
+        "preview" if sent.get("another").is_some() => {
+            assert_eq!(records.len(), 1, "another label is for one order: {sent}");
+            let reason = sent["another"]["reason"].as_str().expect("why it is bought");
+            if records[0] == id('9') {
+                return Json(json!({
+                    "attempt":"123e4567-e89b-42d3-a456-426614174888","digest":"8".repeat(64),"recordIds":records,
+                    "packages":[],"excluded":[],"packageCount":0,"totalCents":0,"currency":"USD","byService":[],
+                    "funding":{"kind":"test"},"canBuy":false,"combinedPackageCount":0,"combinedOrderCount":0,"separate":[],
+                    "blocker":{"code":"another-unavailable","reason":"We have not heard back about voiding a label for order SHOP-59.","nextAction":"Wait for the carrier's answer, then try again."},
+                    "another":{"reason":reason,"labelCount":1,"notes":[]}
+                }))
+                .into_response();
+            }
+            let mut package = package(&records[0]);
+            package["packageId"] = json!("cfp_2");
+            Json(json!({
+                "attempt":"123e4567-e89b-42d3-a456-426614174888","digest":"a".repeat(64),"recordIds":records,
+                "packages":[package],"excluded":[],"packageCount":1,"totalCents":499,"currency":"USD",
+                "byService":[{"service":"GroundAdvantage","count":1,"totalCents":499}],"funding":{"kind":"test"},"canBuy":true,
+                "combinedPackageCount":0,"combinedOrderCount":0,"separate":[],
+                "another":{"reason":reason,"labelCount":1,"notes":[
+                    "This is a new purchase. The label order SHOP-52 already has stays bought until you void it.",
+                    "TCGplayer gets only the new label's tracking number, when you mark it shipped.",
+                    "The buyer gets one shipping message."
+                ]}
+            }))
+            .into_response()
+        }
+        // The confirmed label, bought once: the same confirmation sent again reads the same batch.
+        "buy" if sent.get("another").is_some() => {
+            assert_eq!(sent["attempt"], "123e4567-e89b-42d3-a456-426614174888");
+            assert_eq!(sent["digest"], "a".repeat(64));
+            assert_eq!(sent["another"], json!({"reason":"replacement"}), "{sent}");
+            let mut bought = package(&records[0]);
+            bought["packageId"] = json!("cfp_2");
+            bought["state"] = json!("bought");
+            bought["trackingIdentifier"] = json!("9400222");
+            bought["labelUrl"] = json!("https://labels.test/another.pdf");
+            Json(json!({
+                "batch":"cpb_2","attempt":"123e4567-e89b-42d3-a456-426614174888","digest":"a".repeat(64),"recordIds":records,
+                "separate":[],"packageCount":1,"totalCents":499,"currency":"USD","boughtCount":1,"paidCents":0,
+                "waitingCount":0,"buyingCount":0,"checkingCount":0,"notBoughtCount":0,"done":true,
+                "packages":[bought],"notices":[],"another":{"reason":"replacement"}
+            }))
+            .into_response()
+        }
+        // Labels another can be asked for from: an order's first label, its second box, and one a newer label replaced.
+        "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174777" => {
+            let slip = |number: u64, record: char, package: String, more: Value| {
+                let mut slip = json!({"number":number,"recordId":id(record),"packageId":package,"packageVersion":0,"shipTo":null,
+                    "shipFrom":null,"state":"bought","labelUrl":format!("https://labels.test/{number}.pdf"),
+                    "orders":[{"externalOrderReference":format!("SHOP-9{number}"),"lines":[]}]});
+                slip.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+                slip
+            };
+            Json(json!({
+                "attempt":"123e4567-e89b-42d3-a456-426614174777","packageCount":3,"labelCount":3,"testLabelCount":0,"labelsReady":true,
+                "omittedCount":0,"sheets":[{"size":"4x6","mode":"production","count":3,"testCount":0}],
+                "packages":[
+                    slip(1, 'b', id('b'), json!({"canShip":true,"canVoid":true,"canBuyAnother":true})),
+                    slip(2, 'a', "cfp_2".to_owned(), json!({"canShip":true,"canVoid":true,"canBuyAnother":true,"another":"second-box"})),
+                    slip(3, '7', id('7'), json!({"canVoid":true,"replaced":true}))
+                ]
+            }))
+            .into_response()
+        }
         "preview" => Json(preview(&records, 572)).into_response(),
         // A batch of two hundred and fifty letters prints in three sheets of up to a hundred packages.
         "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174222" => Json(json!({
@@ -33566,6 +33633,119 @@ async fn a_label_the_seller_will_not_use_is_given_back_from_its_place_in_the_lis
     assert!(!reader.contains("/void\""), "{reader}");
     let (status, _, _) = pilot.send(post(&to("pkg_1"), "tracker", &form, false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own_with_its_price() {
+    let pilot = Pilot::new().await;
+    let id = |digit: char| format!("cfr_{}", digit.to_string().repeat(64));
+    let batch = "123e4567-e89b-42d3-a456-426614174777";
+    let docs = format!("/account/sales/shipments/postage/documents?batch={batch}");
+    let (status, _, page) = pilot.send(get(&docs, Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let list = page.split("<ol").nth(1).and_then(|list| list.split("</ol>").next()).expect("the labels");
+    let row = |number: usize| list.split("<li").nth(number).expect("the package").to_owned();
+    let void = |record: char| format!(r#"action="/account/sales/shipments/postage/documents/package/{}/void""#, id(record));
+
+    // The action is folded under the label it is for, and buys nothing: it asks why and goes to a review.
+    let first = row(1);
+    let ask = first.split("<details").find(|part| part.contains(r#"name="another""#)).expect("the action");
+    assert!(!ask.starts_with(" open") && !ask.split('>').next().unwrap().contains(" open"), "{ask}");
+    let said = text(ask);
+    assert!(said.contains("Buy another label") && said.contains("This is a new purchase, not a retry."), "{said}");
+    assert!(said.contains("You will see its price before you buy."), "{said}");
+    assert!(
+        said.contains("To replace this label. It was lost, damaged or wrong.") && said.contains("To send a second box."),
+        "{said}"
+    );
+    assert!(ask.contains(r#"action="/account/sales/shipments/postage""#) && said.contains("See the price"), "{ask}");
+    assert_eq!(hidden(ask, "order"), id('b'));
+    assert_eq!(hidden(ask, "step"), "review");
+    assert!(ask.contains(r#"name="another" value="replacement" required"#), "{ask}");
+    assert!(ask.contains(r#"name="another" value="second-box" required"#), "{ask}");
+    assert!(!ask.contains("checked") && !ask.contains(r#"name="digest""#), "no reason is chosen for the seller: {ask}");
+    assert!(first.contains(&void('b')), "{first}");
+
+    // A second box is its own package: it ships by its own id, and its label is voided by its order.
+    let second = row(2);
+    assert!(text(&second).contains("Label for a second box") && second.contains(r#"name="another""#), "{second}");
+    assert!(second.contains(&void('a')) && second.contains(r#"name="package" value="cfp_2""#), "{second}");
+    assert!(second.contains(&format!(r#"id="{}""#, first_id(&second))), "{second}");
+
+    // A label a newer one replaced says so. It is not marked shipped and nothing more is bought from it.
+    let replaced = row(3);
+    let words = text(&replaced);
+    assert!(words.contains("A newer label replaced this one, so it can’t be marked shipped."), "{words}");
+    assert!(!words.contains("Mark shipped") && !replaced.contains(r#"name="another""#), "{replaced}");
+    assert!(replaced.contains(&void('7')) && words.contains("Void label"), "{replaced}");
+
+    // Someone who cannot buy postage is not offered it.
+    let (_, _, reader) = pilot.send(get(&docs, Some("tracker"))).await;
+    assert!(!reader.contains(r#"name="another""#) && !text(&reader).contains("Buy another label"), "{reader}");
+
+    // The review is the label's own: a new purchase, why, its price, what the channel is told, one button.
+    let uri = "/account/sales/shipments/postage";
+    let ask = format!("order={}&step=review&another=replacement", id('b'));
+    let (status, _, review) = pilot.send(post(uri, "shipper", &ask, false)).await;
+    assert_eq!(status, StatusCode::OK, "{review}");
+    let shown = text(&review);
+    assert!(shown.contains("Another label for order SHOP-52: $4.99"), "{shown}");
+    assert!(shown.contains("It replaces a label that was lost, damaged or wrong."), "{shown}");
+    assert!(
+        shown.contains("This is a new purchase. The label order SHOP-52 already has stays bought until you void it."),
+        "{shown}"
+    );
+    assert!(shown.contains("TCGplayer gets only the new label") && shown.contains("one shipping message"), "{shown}");
+    assert!(shown.contains("Buy another label for $4.99") && !shown.contains("Buy 1 label"), "{shown}");
+    assert!(!shown.contains("Choose different orders"), "{shown}");
+    let form = review.split("<form").find(|form| form.contains(r#"name="step" value="buy""#)).expect("the confirmation");
+    let form = form.split("</form>").next().unwrap();
+    assert_eq!(hidden(form, "another"), "replacement");
+    assert_eq!(hidden(form, "batch"), "123e4567-e89b-42d3-a456-426614174888");
+    assert_eq!(hidden(form, "digest"), "a".repeat(64));
+    assert_eq!(form.matches(r#"name="order""#).count(), 1, "{form}");
+
+    // Confirming sends the reason with the attempt it reviewed; sent twice, it is the same batch.
+    let confirm = format!(
+        "order={}&step=buy&batch=123e4567-e89b-42d3-a456-426614174888&digest={}&another=replacement",
+        id('b'),
+        "a".repeat(64)
+    );
+    for _ in 0..2 {
+        let (status, _, bought) = pilot.send(post(uri, "shipper", &confirm, false)).await;
+        assert_eq!(status, StatusCode::OK, "{bought}");
+        let shown = text(&bought);
+        assert!(shown.contains("Your 1 label is bought."), "{shown}");
+        assert!(shown.contains("This is a replacement label for an order that already had one."), "{shown}");
+        assert!(
+            shown.contains("The label it replaces is still bought. If you won’t use it, void it from its own batch."),
+            "{shown}"
+        );
+    }
+
+    // While the carrier has not answered a void there is nothing to buy, and the page says why.
+    let waiting = format!("order={}&step=review&another=second-box", id('9'));
+    let (status, _, blocked) = pilot.send(post(uri, "shipper", &waiting, true)).await;
+    assert_eq!(status, StatusCode::OK, "{blocked}");
+    let shown = text(&blocked);
+    assert!(shown.contains("We have not heard back about voiding a label for order SHOP-59."), "{shown}");
+    assert!(shown.contains("We have not heard back about voiding a label for order SHOP-59."), "{shown}");
+    assert!(!blocked.contains(r#"name="step" value="buy""#) && !shown.contains("No money is charged"), "{blocked}");
+
+    // A reason the API does not know, or more than one order, never reaches it.
+    let two = format!("order={}&order={}&step=review&another=replacement", id('a'), id('b'));
+    for bad in [format!("order={}&step=review&another=again", id('b')), two] {
+        let (_, _, refused) = pilot.send(post(uri, "shipper", &bad, false)).await;
+        assert!(text(&refused).contains("Select at least one ready order."), "{refused}");
+    }
+    // Only someone who may buy postage reviews or buys it.
+    let (status, _, _) = pilot.send(post(uri, "tracker", &confirm, false)).await;
+    assert_ne!(status, StatusCode::OK);
+}
+
+/// The id of the first element that has one in `html`.
+fn first_id(html: &str) -> &str {
+    html.split(r#"id=""#).nth(1).and_then(|rest| rest.split('"').next()).expect("an id")
 }
 
 /// Whether the page itself, apart from the layout around it, has a form.

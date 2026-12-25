@@ -71,6 +71,16 @@
 .void form {
   padding-block: var(--space-3);
 }
+.reasons {
+  display: grid;
+  margin: 0 0 var(--space-3);
+  border: 0;
+  padding: 0;
+}
+.reasons legend {
+  padding: 0;
+  font-weight: 600;
+}
 .each summary {
   cursor: pointer;
   display: list-item;

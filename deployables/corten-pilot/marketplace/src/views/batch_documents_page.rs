@@ -11,6 +11,10 @@
 //! link and on its slip.
 //! A label the seller will not use can be given back from its place in that list, folded under
 //! `Void label`; the package then says how that stands and where to buy a new one.
+//! One more label for the same order is asked for there too, folded under `Buy another label`: the
+//! seller says why, to replace this label or to send a second box, and is taken to its review, which
+//! shows the price and is confirmed on its own. A label that a newer one replaced says so and is
+//! not offered to mark shipped.
 //!
 //! Last comes Mark as shipped, while a package with a real label is not: one button for all of them,
 //! with the packages to choose from folded above it, all chosen. One package has its own button in
@@ -31,6 +35,7 @@ use crate::{
         ChannelState, Documents, LeftReason, Notice, Sheet, ShipInput, Slip, SlipLine, SlipOrder, SlipOrderChannel,
     },
     packing_slips::Format,
+    postage::PostageInput,
     text::{ChannelsMsg, Pilot, pilot},
 };
 
@@ -180,8 +185,18 @@ pub fn BatchDocumentsPage<'a>(
                         <summary>{t.postage_docs_each_label()}</summary>
                         <ol class={Labels}>
                             for slip in &documents.packages {
-                                <li id={slip.package_id.as_deref().map(LabelRowId)}>
+                                <li id={slip.label_id().map(LabelRowId)}>
                                     <span>{package_name(t, slip, documents.package_count)}</span>
+                                    if let Some(reason) = &slip.another {
+                                        <span class={Muted}>
+                                            {if reason == "replacement" {
+                                                t.postage_docs_another_is_replacement()
+                                            } else {
+                                                t.postage_docs_another_is_box()
+                                            }}
+                                        </span>
+                                    }
+                                    if slip.replaced { <p class={Note}>{t.postage_docs_replaced()}</p> }
                                     if let Some(note) = &slip.void_note { <p class={Note}>{note}</p> }
                                     if let Some(href) = &slip.label_url {
                                         if slip.test_label { <strong class={Test}>{t.postage_docs_test_label()}</strong> }
@@ -228,7 +243,7 @@ pub fn BatchDocumentsPage<'a>(
                                                 </p>
                                                 <form
                                                     method="post"
-                                                    action={url::PostageDocumentAction { package: package_id, action: "void" }}
+                                                    action={url::PostageDocumentAction { package: slip.label_id().unwrap_or(package_id), action: "void" }}
                                                 >
                                                     <input type="hidden" name="batch" value={&documents.attempt}>
                                                     if slip.void_without_refund {
@@ -247,6 +262,9 @@ pub fn BatchDocumentsPage<'a>(
                                                 </form>
                                             </details>
                                         }
+                                    }
+                                    if let Some(record) = slip.record_id.as_deref().filter(|_| can_ship && slip.can_buy_another) {
+                                        <AnotherLabel t={t} record={record} />
                                     }
                                 </li>
                             }
@@ -307,6 +325,38 @@ pub fn BatchDocumentsPage<'a>(
                 }
             </div>
         </div>
+    }
+}
+
+/// Asks for one more label for an order whose label is bought, folded until the seller wants it.
+/// It buys nothing: the seller says why and is taken to the label's review, which shows its price
+/// and what the sales channel is told, and is confirmed there on its own.
+#[component(css = BatchDocumentsPage)]
+fn AnotherLabel<'a>(t: Pilot, record: &'a str) -> impl Render {
+    let f = PostageInput::FIELDS;
+    html! {
+        <details class={(Each, Void)}>
+            <summary>{t.postage_docs_another()}</summary>
+            <p class={Muted}>{t.postage_docs_another_hint()}</p>
+            <form method="post" action={url::Postage{batch:None}}>
+                <input type="hidden" name={f.order} value={record}>
+                <input type="hidden" name={f.step} value="review">
+                <fieldset class={Reasons}>
+                    <legend>{t.postage_docs_another_why()}</legend>
+                    <label class={Choice}>
+                        <input type="radio" name={f.another} value="replacement" required>
+                        <span>{t.postage_docs_another_replacement()}</span>
+                    </label>
+                    <label class={Choice}>
+                        <input type="radio" name={f.another} value="second-box" required>
+                        <span>{t.postage_docs_another_box()}</span>
+                    </label>
+                </fieldset>
+                <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
+                    {t.postage_docs_another_review()}
+                </button>
+            </form>
+        </details>
     }
 }
 

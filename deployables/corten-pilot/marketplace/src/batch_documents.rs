@@ -124,6 +124,10 @@ pub struct Slip {
     pub test_label: bool,
     #[serde(default)]
     pub package_id: Option<String>,
+    /// The package's first order, which names its label when it is voided. An API from before
+    /// orders could have more than one label does not send it: there the package's id names it.
+    #[serde(default)]
+    pub record_id: Option<String>,
     #[serde(default)]
     pub package_version: u64,
     #[serde(default)]
@@ -145,6 +149,22 @@ pub struct Slip {
     pub void_note: Option<String>,
     #[serde(default)]
     pub tracking_number: Option<String>,
+    /// It is one more label for its order, and why it was bought: `replacement` or `second-box`.
+    #[serde(default)]
+    pub another: Option<String>,
+    /// A later label was bought in its place and still stands, so this one does not ship.
+    #[serde(default)]
+    pub replaced: bool,
+    /// Another label can be asked for from here; its review says whether it can be bought.
+    #[serde(default)]
+    pub can_buy_another: bool,
+}
+
+impl Slip {
+    /// What names this package's label when it is voided, and its place in the list of labels.
+    pub fn label_id(&self) -> Option<&str> {
+        self.record_id.as_deref().or(self.package_id.as_deref())
+    }
 }
 
 /// One size and provider mode's sheet as one PDF, for one hundred of the batch's packages.

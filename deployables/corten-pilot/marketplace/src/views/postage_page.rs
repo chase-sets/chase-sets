@@ -17,6 +17,11 @@
 //! what the scale reads, typed or read from a USB scale, one package after another. The weights are
 //! fields of the same form as Buy, so Buy always sends what the fields hold and a weight changed
 //! since the review asks for a new one. Enter in a weight updates the total.
+//!
+//! One more label for an order that has one is reviewed here too, on its own: the review says it
+//! is a new purchase, why it is bought, its price and what the sales channel is told, and its one
+//! button buys that label. Its reason rides in every form, so a retry or Continue never becomes
+//! another purchase.
 use corten::{
     i18n::{Currency, Decimal},
     prelude::*,
@@ -135,6 +140,7 @@ fn Confirmation<'a>(input: &'a PostageInput) -> impl Render {
             <input type="hidden" name={f.weighed} value={id}>
             <input type="hidden" name={f.weight} value={weight}>
         }
+        if !input.another.is_empty() { <input type="hidden" name={f.another} value={&input.another}> }
         <input type="hidden" name={f.batch} value={&input.batch}>
         <input type="hidden" name={f.digest} value={&input.digest}>
         <input type="hidden" name={f.step} value="buy">
@@ -172,6 +178,9 @@ fn Rating<'a>(
                 for (id, weight) in input.weighed.iter().zip(&input.weight) {
                     <input type="hidden" name={f.weighed} value={id}>
                     <input type="hidden" name={f.weight} value={weight}>
+                }
+                if let Some(another) = &preview.another {
+                    <input type="hidden" name={f.another} value={&another.reason}>
                 }
                 <input type="hidden" name={f.batch} value={&preview.attempt}>
                 <input type="hidden" name={f.quoting} value="1">
@@ -291,18 +300,31 @@ fn Choose<'a>(t: Pilot, input: &'a PostageInput, choice: &'a Choice, can_buy: bo
 fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abilities) -> impl Render {
     let f = PostageInput::FIELDS;
     let total = dollars(t, preview.total_cents);
-    let headline = t.postage_headline(pilot::PostageHeadline { count: preview.package_count, total: &total }).to_string();
+    // One more label for an order that has one is named as that, with the order and its price.
+    let another = preview.another.as_ref();
+    let headline = match (another, preview.packages.first()) {
+        (Some(_), Some(package)) => t
+            .postage_another_headline(pilot::PostageAnotherHeadline { order: &package.external_order_reference, total: &total })
+            .to_string(),
+        (Some(_), None) => t.postage_another_title().to_owned(),
+        _ => t.postage_headline(pilot::PostageHeadline { count: preview.package_count, total: &total }).to_string(),
+    };
     // The button says exactly what it buys: every package, or only those the wallet covers.
     let short = preview.funding.covers_count.zip(preview.funding.shortfall_cents);
     let (count, cost) = match (short, preview.funding.covers_cents) {
         (Some((covered, _)), Some(cents)) => (covered, dollars(t, cents)),
         _ => (preview.package_count, total.clone()),
     };
-    let buy = t.postage_buy(pilot::PostageBuy { count, total: &cost }).to_string();
+    let buy = if another.is_some() {
+        t.postage_another_buy(&cost).to_string()
+    } else {
+        t.postage_buy(pilot::PostageBuy { count, total: &cost }).to_string()
+    };
     let excluded = t.postage_excluded(preview.excluded.len() as u64).to_string();
     let notes: Vec<&String> = preview.packages.iter().flat_map(|package| package.notes.iter()).collect();
     let combined: Vec<&Package> = preview.packages.iter().filter(|package| package.combined).collect();
     let funding = match (preview.funding.kind.as_str(), preview.funding.balance_after_cents) {
+        _ if preview.packages.is_empty() && another.is_some() => None,
         ("test", _) => Some(t.postage_test_funding().to_owned()),
         ("wallet", Some(after)) if after >= 0 => Some(t.postage_balance_after(&dollars(t, after)).to_string()),
         _ => None,
@@ -343,6 +365,22 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
         }
         <form id={ReviewFormId} method="post" action={url::Postage{batch:None}} data-patch class={Panel}>
             <h2 role="status">{headline}</h2>
+            if let Some(another) = another {
+                if !preview.packages.is_empty() {
+                    <p>
+                        {if another.reason == "replacement" {
+                            t.postage_another_why_replacement()
+                        } else {
+                            t.postage_another_why_box()
+                        }}
+                    </p>
+                }
+                if !another.notes.is_empty() {
+                    <ul class={Lines}>
+                        for note in &another.notes { <li>{note}</li> }
+                    </ul>
+                }
+            }
             if let Some(funding) = funding { <p>{funding}</p> }
             if preview.combined_package_count > 0 {
                 <p>
@@ -444,6 +482,7 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
             }
             for id in &preview.record_ids { <input type="hidden" name={f.order} value={id}> }
             for id in &preview.separate { <input type="hidden" name={f.separate} value={id}> }
+            if let Some(another) = another { <input type="hidden" name={f.another} value={&another.reason}> }
             <input type="hidden" name={f.batch} value={&preview.attempt}>
             <input type="hidden" name={f.digest} value={&preview.digest}>
             if let Some(blocker) = &preview.blocker {
@@ -481,7 +520,7 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
                 }
             </section>
         }
-        <a href={url::Postage{batch:None}}>{t.postage_change()}</a>
+        if another.is_none() { <a href={url::Postage{batch:None}}>{t.postage_change()}</a> }
     }
 }
 
@@ -581,11 +620,24 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
                 </ul>
             }
             if batch.paid_cents > 0 { <span>{t.postage_paid(&dollars(t, batch.paid_cents))}</span> }
+            if let Some(another) = &batch.another {
+                <p>
+                    {if another.reason == "replacement" {
+                        t.postage_another_batch_replacement()
+                    } else {
+                        t.postage_another_batch_box()
+                    }}
+                </p>
+                if all && another.reason == "replacement" { <p class={Muted}>{t.postage_another_void_first()}</p> }
+            }
             if !batch.done {
                 <p class={Muted}>{t.postage_buying()}</p>
                 <form method="post" action={url::Postage{batch:None}} data-patch on:connect={js::resume(target,signal)}>
                     for id in &batch.record_ids { <input type="hidden" name={f.order} value={id}> }
                     for id in &batch.separate { <input type="hidden" name={f.separate} value={id}> }
+                    if let Some(another) = &batch.another {
+                        <input type="hidden" name={f.another} value={&another.reason}>
+                    }
                     <input type="hidden" name={f.batch} value={&batch.attempt}>
                     <input type="hidden" name={f.digest} value={&batch.digest}>
                     <input type="hidden" name={f.step} value="buy">
@@ -639,6 +691,8 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
                 for id in &retry_orders { <input type="hidden" name={f.order} value={*id}> }
                 for id in &retry_apart { <input type="hidden" name={f.separate} value={*id}> }
                 <Weighed packages={retry.iter().map(|package| &package.package).collect()} />
+                // One more label not bought is reviewed again as that, never as a first label.
+                if let Some(another) = &batch.another { <input type="hidden" name={f.another} value={&another.reason}> }
                 <input type="hidden" name={f.step} value="review">
                 <button class={Button {variant:ButtonVariant::Secondary,size:ButtonSize::Md}} type="submit">
                     {rest}
