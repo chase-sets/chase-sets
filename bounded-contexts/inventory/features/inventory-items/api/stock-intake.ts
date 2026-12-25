@@ -339,8 +339,10 @@ export function createStockIntakeServices(
               context,
             );
           } else {
-            // Repricing and the inventory list go by the item's own cost: what its dearest copy cost.
+            // Repricing and the inventory list go by the item's own cost: what its dearest copy cost. A share of
+            // nothing is no cost to price from, so the seller's fallback floor holds; a typed cost of zero is kept.
             const dearest = receipts?.[index]?.allocation[0];
+            const itemCost = dearest && (unitCost || dearest.unitCents !== "0") ? dearest : undefined;
             await deps.createItem(
               {
                 accountId,
@@ -349,8 +351,8 @@ export function createStockIntakeServices(
                 selectedOptions: line.selection,
                 storageLocationId,
                 totalQuantity: line.quantity,
-                acquisitionCostAmount: dearest ? centsToMoneyAmount(BigInt(dearest.unitCents)) : null,
-                acquisitionCostCurrencyCode: dearest ? receipts![index]!.currencyCode : null,
+                acquisitionCostAmount: itemCost ? centsToMoneyAmount(BigInt(itemCost.unitCents)) : null,
+                acquisitionCostCurrencyCode: itemCost ? receipts![index]!.currencyCode : null,
                 ...(receiptCost ? { receiptCost } : {}),
               },
               context,
