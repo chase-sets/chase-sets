@@ -161,7 +161,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
           "bounded-contexts/commercial-terms/features/marketplace-sales-fee/domain/policy.ts (commercial-terms.marketplace-sales-fee-schedule)",
           "bounded-contexts/commercial-terms/features/checkout-processing-fee/domain/policy.ts (commercial-terms.checkout-processing-fee)",
           "bounded-contexts/settlement/features/payouts/domain/payout-policy.ts (settlement.payout-fee; quotePayoutFee)",
-          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:940-973 (Settlement net payout and Payout Fee Ledger Entry posting)",
+          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:943-976 (Settlement net payout and Payout Fee Ledger Entry posting)",
           "bounded-contexts/settlement/features/payouts/ui/payout-request-panel.tsx (fee preview before confirmation)",
           "bounded-contexts/marketplace/features/listings/domain/fee-lock.ts:34-52,105-181 (fee-lock snapshot, tranche preservation, resize)",
           "bounded-contexts/public-presence/features/help/domain/articles/sales-fees.en.md",
@@ -203,11 +203,11 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
         decisionRefs: [],
         productTruthRefs: [
           "bounded-contexts/public-presence/features/help/domain/articles/getting-paid.en.md",
-          "infrastructure/stripe-payments/index.ts:1980-2000",
+          "infrastructure/stripe-payments/index.ts:2007-2027",
           "infrastructure/stripe-connect/index.ts:1100-1156",
           "bounded-contexts/public-presence/features/help/domain/articles/order-protection.en.md",
-          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:739-752 (payout requests blocked while readiness is not ready)",
-          'bounded-contexts/settlement/features/payouts/api/runtime.test.ts:1531 ("blocks payout requests until payout readiness is ready")',
+          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:744-757 (payout requests blocked while readiness is not ready)",
+          'bounded-contexts/settlement/features/payouts/api/runtime.test.ts:1571 ("blocks payout requests until payout readiness is ready")',
           "bounded-contexts/settlement/GLOSSARY.md (Payout Release Hold; Connected Payout Account; Chargeback Clawback)",
           "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts (wallet-nature-custody-interest, adjustment-authority, setoff, negative-balances-and-restrictions, suspension-closure-and-holds subjects — cross-referenced, not restated)",
         ],
@@ -237,7 +237,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
         productTruthRefs: [
           "bounded-contexts/settlement/features/payout-readiness/domain/setup-progress.ts:4-15,63-89,186 (identity-and-business/tax-id requirement group)",
           'bounded-contexts/settlement/features/payout-readiness/domain/domain.test.ts:8-16 (missingRequirements includes "tax-id")',
-          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:739-752 (payout blocked while readiness is not ready)",
+          "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:744-757 (payout blocked while readiness is not ready)",
         ],
         openQuestions: [
           "Chase Sets' marketplace-facilitator tax posture by jurisdiction has not been determined and is reserved for counsel.",

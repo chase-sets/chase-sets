@@ -9,10 +9,7 @@
 //! attempt before it is sent, and asks the page about a record it does not settle (`restoreAny`).
 //! The cards are a column on a phone and fill the width beside each other from 48rem; every
 //! control is at least 2.75rem tall.
-use corten::{
-    i18n::{DateStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::prelude::*;
 use platform::{
     buttons::{outline, primary},
     glyphs,
@@ -33,6 +30,7 @@ use crate::{
     api::{CommandCenter, CommandCenterBucket, CommandCenterItem, ShipmentAction},
     app::{FULFILLMENT_MANAGE, url},
     auth::Viewer,
+    clock::Clock,
     command_center::{ActionInput, CenterScreen, Place},
     packing::Outcome,
     postage::{Unfinished, Work},
@@ -132,8 +130,8 @@ fn named(item: &CommandCenterItem) -> Option<&str> {
 }
 
 /// The quiet line under it: the day its order was paid, and its reference unless that is the title.
-fn item_caption(t: ShipmentsMsg, p: Pilot, item: &CommandCenterItem) -> String {
-    let paid = parse_timestamp(&item.observed_at).map(|at| p.shipment_paid_on(p.date(at, DateStyle::Medium)).to_string());
+fn item_caption(t: ShipmentsMsg, p: Pilot, clock: Clock, item: &CommandCenterItem) -> String {
+    let paid = clock.known_day(&item.observed_at).map(|day| p.shipment_paid_on(&day).to_string());
     let reference = named(item).map(|_| t.center_shipment(&item.display_reference).to_string());
     paid.into_iter().chain(reference).collect::<Vec<_>>().join(" \u{b7} ")
 }
@@ -141,7 +139,13 @@ fn item_caption(t: ShipmentsMsg, p: Pilot, item: &CommandCenterItem) -> String {
 /// The command center (`FulfillmentCommandCenterPage`), or while it is catching up with an
 /// action, the page that says so.
 #[component(css)]
-pub fn CommandCenterPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a CenterScreen) -> impl Render {
+pub fn CommandCenterPage<'a>(
+    t: ShipmentsMsg,
+    p: Pilot,
+    clock: Clock,
+    viewer: &'a Viewer,
+    screen: &'a CenterScreen,
+) -> impl Render {
     let writes = screen.outcome.writes();
     let work = screen.channel.as_ref().filter(|work| work.any());
     // Ready orders carry these two themselves, where the seller is told about them.
@@ -169,7 +173,7 @@ pub fn CommandCenterPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, scre
             // The page says the most urgent come first, so a shipment with a problem is above the channel orders.
             if let Some(center) = &screen.center {
                 for bucket in waiting(center, true) {
-                    <Bucket t={t} p={p} viewer={viewer} bucket={bucket} writes={writes} />
+                    <Bucket t={t} p={p} clock={clock} viewer={viewer} bucket={bucket} writes={writes} />
                 }
             }
             if let Some(work) = work {
@@ -193,7 +197,7 @@ pub fn CommandCenterPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, scre
                 }
                 Some(center) => {
                     for bucket in waiting(center, false) {
-                        <Bucket t={t} p={p} viewer={viewer} bucket={bucket} writes={writes} />
+                        <Bucket t={t} p={p} clock={clock} viewer={viewer} bucket={bucket} writes={writes} />
                     }
                 }
             }
@@ -273,7 +277,14 @@ fn BatchCard<'a>(p: Pilot, batch: &'a Unfinished, manages: bool) -> impl Render 
 }
 
 #[component(css = CommandCenterPage)]
-fn Bucket<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, bucket: &'a CommandCenterBucket, writes: bool) -> impl Render {
+fn Bucket<'a>(
+    t: ShipmentsMsg,
+    p: Pilot,
+    clock: Clock,
+    viewer: &'a Viewer,
+    bucket: &'a CommandCenterBucket,
+    writes: bool,
+) -> impl Render {
     let heading = format!("bucket-{}", bucket.id);
     let title = t
         .center_bucket_with_count(crate::text::shipments_msg::CenterBucketWithCount {
@@ -290,7 +301,7 @@ fn Bucket<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, bucket: &'a Command
             </div>
             <ul class={Cards}>
                 for item in &bucket.items {
-                    <ItemCard t={t} p={p} viewer={viewer} item={item} writes={writes} />
+                    <ItemCard t={t} p={p} clock={clock} viewer={viewer} item={item} writes={writes} />
                 }
             </ul>
         </section>
@@ -299,11 +310,18 @@ fn Bucket<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, bucket: &'a Command
 
 /// A shipment's card (`CommandCenterItemCard`).
 #[component(css = CommandCenterPage)]
-fn ItemCard<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, item: &'a CommandCenterItem, writes: bool) -> impl Render {
+fn ItemCard<'a>(
+    t: ShipmentsMsg,
+    p: Pilot,
+    clock: Clock,
+    viewer: &'a Viewer,
+    item: &'a CommandCenterItem,
+    writes: bool,
+) -> impl Render {
     let id = item.shipment_id.as_str();
     let buyer = item.buyer_display_name.as_deref().filter(|b| !b.is_empty()).unwrap_or(t.center_buyer_unknown());
     let open = url::SaleShipment { id, place: Default::default() }.href();
-    let caption = item_caption(t, p, item);
+    let caption = item_caption(t, p, clock, item);
     let tracking = item.tracking_identifier.as_deref().filter(|tracking| !tracking.is_empty());
     let disclosed: Vec<(ShipmentAction, &str)> =
         item.plan.disclosed.iter().filter_map(|a| action_label(t, *a).map(|label| (*a, label))).collect();
@@ -483,12 +501,14 @@ mod tests {
     use super::{item_caption, item_title};
     use crate::{
         api::CommandCenterItem,
+        clock::Clock,
         text::{Pilot, ShipmentsMsg},
     };
 
     #[test]
     fn a_shipment_is_named_by_its_first_item_and_by_its_reference_only_without_one() {
         let (t, p) = (ShipmentsMsg::for_locale("en"), Pilot::for_locale("en"));
+        let clock = Clock::written_in(None);
         let item = |first: Option<&str>, line_count: u64, observed_at: &str| CommandCenterItem {
             display_reference: "SHP-1".to_owned(),
             first_item_title: first.map(str::to_owned),
@@ -497,11 +517,14 @@ mod tests {
             ..CommandCenterItem::default()
         };
         let paid = "2026-11-02T10:00:00.000Z";
-        let shown = |item: &CommandCenterItem| (item_title(t, p, item), item_caption(t, p, item));
+        let shown = |item: &CommandCenterItem| (item_title(t, p, item), item_caption(t, p, clock, item));
         let words = |title: &str, caption: &str| (title.to_owned(), caption.to_owned());
         assert_eq!(shown(&item(Some("Pikachu"), 1, paid)), words("Pikachu", "Paid Nov 2, 2026 · Shipment SHP-1"));
         assert_eq!(shown(&item(Some("Pikachu"), 3, paid)).0, "Pikachu +2 more");
         assert_eq!(shown(&item(None, 0, paid)), words("Shipment SHP-1", "Paid Nov 2, 2026"));
         assert_eq!(shown(&item(Some(" "), 1, "")), words("Shipment SHP-1", ""));
+        // The day it is where the seller is.
+        let evening = item(Some("Pikachu"), 1, "2026-11-02T03:00:00.000Z");
+        assert_eq!(item_caption(t, p, Clock::written_in(Some("America/Chicago")), &evening), "Paid Nov 1, 2026 · Shipment SHP-1");
     }
 }

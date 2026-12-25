@@ -146,10 +146,11 @@ export function nativeHostPassSessions(groups, native) {
 
 /**
  * The direct sessions one admitted pass opens of a native job that runs apart (a
- * notification dispatcher, one that asks EasyPost or Voyage, or a long one), or none when
- * no job listed is one: its own context, the control plane and each further context, all
- * kept until the pass ends. These jobs hold an admission of their own beside the host's,
- * so this adds to it. Jobs are parsed as the worker parses them.
+ * notification dispatcher, one that asks EasyPost or Voyage, a lane of durable work or
+ * any other long one), or none when no job listed is one: its own context, the control
+ * plane and each further context, all kept until the pass ends. These jobs hold an
+ * admission of their own beside the host's, so this adds to it. Jobs are parsed as the
+ * worker parses them.
  */
 export function nativeDispatchPassSessions(jobs, native) {
   const names = loadNativeJobs(jobs, native ? "native" : "off").filter(nativeJobRunsApart);

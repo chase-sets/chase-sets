@@ -12,7 +12,7 @@
 //! listing's facts beside it from 64rem.
 use corten::{
     SubmitKey,
-    i18n::{Currency, DateStyle, Day, Decimal, TimeStyle, parse_timestamp},
+    i18n::{Currency, Day, Decimal},
     prelude::*,
 };
 use platform::{
@@ -25,14 +25,16 @@ use platform::{
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         icon::Icon,
+        missing_picture::MissingPicture,
         motion::{Effect, Motion},
     },
 };
 
-use super::product_options::options;
+use super::{product_options::options, product_picture, srcset_on_marketplace};
 use crate::{
     api::{FeeLockRow, ListingPage, ListingRow, SellerMetrics, StatusCounts},
     app::url,
+    clock::Clock,
     seller_listings::{Filters, ListingsForm, ListingsScreen, Place, REASONS},
     text::{ListingRecoveryMsg, Pilot, SellerListingsMsg},
     views::{Fold, ListingRecoveryNotice},
@@ -68,15 +70,6 @@ fn money(t: SellerListingsMsg, amount: Option<&str>, currency: Option<&str>) -> 
     match (amount.and_then(platform::money::decimal), currency.and_then(|c| Currency::parse(c.trim()))) {
         (Some(amount), Some(currency)) => t.money(amount, currency).to_string(),
         _ => t.list_not_set().to_owned(),
-    }
-}
-
-/// A time the API sent, in UTC as marketplace's `formatDateTime` writes it, or "Not set".
-fn when(t: SellerListingsMsg, at: Option<&str>) -> String {
-    match at {
-        Some(at) => parse_timestamp(at)
-            .map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string()),
-        None => t.list_not_set().to_owned(),
     }
 }
 
@@ -186,6 +179,7 @@ fn sent_day(screen: &ListingsScreen, intent: &str, field: impl Fn(&ListingsForm)
 pub fn SellerListingsPage<'a>(
     t: SellerListingsMsg,
     p: Pilot,
+    clock: Clock,
     r: ListingRecoveryMsg,
     screen: &'a ListingsScreen,
     returning_to_settings: bool,
@@ -241,8 +235,8 @@ pub fn SellerListingsPage<'a>(
                     note={Some(if available {t.list_listings_available()} else {t.list_listings_unavailable()})}
                     open={show_controls}
                 >
-                    <AvailabilityPart t={t} screen={screen} />
-                    <AwayWindowPart t={t} screen={screen} />
+                    <AvailabilityPart t={t} clock={clock} screen={screen} />
+                    <AwayWindowPart t={t} clock={clock} screen={screen} />
                     <CapacityPart t={t} screen={screen} />
                 </Fold>
             </div>
@@ -270,17 +264,18 @@ pub fn SellerListingsPage<'a>(
                 data-surface-role="seller-fee-report"
                 aria-label={t.list_fee_lock_report()}
             >
-                <FeeReport t={t} p={p} fees={&screen.fees} />
+                <FeeReport t={t} p={p} clock={clock} fees={&screen.fees} />
             </section>
             // The counts, the rows and the report again on each change to the account's listings
             // (`seller_listings::live`).
-            <corten-live src={&live.href()}></corten-live>
+            <corten-live src={&clock.keep(live.href())}></corten-live>
         </div>
     }
 }
 
 /// The parts of the page `<corten-live>` draws again on a change to the account's listings.
 pub fn seller_listings_live_parts<'a>(
+    clock: Clock,
     t: SellerListingsMsg,
     p: Pilot,
     page: &'a ListingPage,
@@ -290,14 +285,14 @@ pub fn seller_listings_live_parts<'a>(
     html! {
         <Health t={t} counts={&page.status_counts} filters={filters} />
         <Rows t={t} p={p} page={page} filters={filters} />
-        <FeeReport t={t} p={p} fees={fees} />
+        <FeeReport t={t} p={p} clock={clock} fees={fees} />
     }
 }
 
 /// Whether listings are on, and the form that turns them off (or updates the away settings) or
 /// on (`AvailabilitySection`).
 #[component(css = SellerListingsPage)]
-fn AvailabilityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Render {
+fn AvailabilityPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a ListingsScreen) -> impl Render {
     let a = &screen.availability;
     let available = a.available();
     let f = ListingsForm::FIELDS;
@@ -323,13 +318,15 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> imp
                 if available {
                     {t.list_availability_available_description()}
                 } else {
-                    {t.list_availability_unavailable_description(crate::text::seller_listings_msg::ListAvailabilityUnavailableDescription { reason: reason_label(t, a.disabled_reason_category.as_deref()), date: a.available_again_on.as_deref().unwrap_or(t.list_no_return_date()) })}
+                    {t.list_availability_unavailable_description(crate::text::seller_listings_msg::ListAvailabilityUnavailableDescription { reason: reason_label(t, a.disabled_reason_category.as_deref()), date: &a.available_again_on.as_deref().map_or_else(|| t.list_no_return_date().to_owned(), |day| clock.calendar_day(day)) })}
                 }
             </p>
             if !available && a.available_again_at.is_some() {
                 <div class={Banner}>
                     <p class={Strong}>{t.list_scheduled_restore_title()}</p>
-                    <p>{t.list_scheduled_restore_notice(&when(t, a.available_again_at.as_deref()))}</p>
+                    <p>
+                        {t.list_scheduled_restore_notice(&a.available_again_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at)))}
+                    </p>
                 </div>
             }
             <div class={Grid}>
@@ -415,7 +412,7 @@ fn ReasonSelect<'a>(t: SellerListingsMsg, name: FieldName<String>, chosen: &'a s
 
 /// The scheduled away window and Cancel, or the form that schedules one (`AwayWindowSection`).
 #[component(css = SellerListingsPage)]
-fn AwayWindowPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Render {
+fn AwayWindowPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a ListingsScreen) -> impl Render {
     let a = &screen.availability;
     let f = ListingsForm::FIELDS;
     let e = screen.errors.within(AwayFormId);
@@ -428,15 +425,15 @@ fn AwayWindowPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl 
             <h3 class={Strong}>{t.list_away_window()}</h3>
             if let Some(starts_at) = &a.away_window_starts_at {
                 <p class={Muted}>
-                    {t.list_away_window_scheduled_description(crate::text::seller_listings_msg::ListAwayWindowScheduledDescription { reason: reason_label(t, a.away_window_reason_category.as_deref()), start_date: &when(t, Some(starts_at)), end_date: &a.away_window_ends_at.as_deref().map_or_else(|| t.list_no_return_date().to_owned(), |at| when(t, Some(at))) })}
+                    {t.list_away_window_scheduled_description(crate::text::seller_listings_msg::ListAwayWindowScheduledDescription { reason: reason_label(t, a.away_window_reason_category.as_deref()), start_date: &clock.moment(starts_at), end_date: &a.away_window_ends_at.as_deref().map_or_else(|| t.list_no_return_date().to_owned(), |at| clock.moment(at)) })}
                 </p>
                 <div class={Banner}>
                     <p class={Strong}>{t.list_scheduled_restore_title()}</p>
                     <p>
                         if let Some(ends_at) = &a.away_window_ends_at {
-                            {t.list_scheduled_restore_notice_window(crate::text::seller_listings_msg::ListScheduledRestoreNoticeWindow { start_date: &when(t, Some(starts_at)), end_date: &when(t, Some(ends_at)) })}
+                            {t.list_scheduled_restore_notice_window(crate::text::seller_listings_msg::ListScheduledRestoreNoticeWindow { start_date: &clock.moment(starts_at), end_date: &clock.moment(ends_at) })}
                         } else {
-                            {t.list_scheduled_restore_notice_window_indefinite(&when(t, Some(starts_at)))}
+                            {t.list_scheduled_restore_notice_window_indefinite(&clock.moment(starts_at))}
                         }
                     </p>
                 </div>
@@ -833,41 +830,91 @@ fn Rows<'a>(t: SellerListingsMsg, p: Pilot, page: &'a ListingPage, filters: &'a 
     }
 }
 
-/// A listing's title, badges and facts, and Open.
+/// The seller's first photo of the listing, else the catalog's picture, which says it is not one, else
+/// a space for one.
+#[component(css = SellerListingsPage)]
+fn ListingPicture<'a>(p: Pilot, row: &'a ListingRow, title: &'a str) -> impl Render {
+    let photos = row.active_photos();
+    let photo = photos.iter().find_map(|photo| Some((*photo, photo.asset_set.as_ref()?.public_thumbnail()?)));
+    let catalog = row.catalog_picture.as_ref().filter(|_| photo.is_none());
+    let catalog = catalog.and_then(|picture| Some((picture, product_picture(Some(&picture.url))?)));
+    html! {
+        <div class={Media}>
+            <div class={Thumb}>
+                if let Some((photo, src)) = photo {
+                    <img
+                        src={src}
+                        alt={photo.alt_text.clone().filter(|text| !text.trim().is_empty()).unwrap_or_else(|| p.seller_listings_photo_alt(title).to_string())}
+                        loading="lazy"
+                        decoding="async"
+                    >
+                } else if let Some((picture, src)) = &catalog {
+                    <img
+                        src={src}
+                        srcset={picture.srcset.as_deref().map(srcset_on_marketplace)}
+                        sizes="4rem"
+                        width={picture.width}
+                        height={picture.height}
+                        alt={p.seller_listings_catalog_picture_alt(title)}
+                        loading="lazy"
+                        decoding="async"
+                    >
+                } else {
+                    <MissingPicture caption={None} />
+                }
+            </div>
+            if catalog.is_some() {
+                // The picture's own text says this and more.
+                <span class={Caption} aria-hidden="true">{p.seller_listings_catalog_picture()}</span>
+            }
+        </div>
+    }
+}
+
+/// A listing's picture, title, badges and facts, and Open.
 #[component(css = SellerListingsPage)]
 fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl Render {
     let title = row.item_title.as_deref().unwrap_or(&row.catalog_catalog_item_id);
     let open = url::SellerListing { id: &row.listing_id, place: crate::seller_listing::Place::default() };
-    let photos = row.evidence.iter().filter(|p| p.status == "active").count();
+    let photos = row.active_photos().len();
     html! {
-        <div class={Main}>
-            <p class={Strong}>{title}</p>
-            <p class={Badges}>
-                <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>{status(p, &row.status)}</span>
-                if let Some(code) = &row.item_language_code {
-                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
-                }
-                if row.product_measure_snapshot.is_none() {
-                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
-                        {t.list_shipping_measure_missing()}
+        <div class={Pictured}>
+            <ListingPicture p={p} row={row} title={title} />
+            <div class={Main}>
+                <p class={Strong}>{title}</p>
+                <p class={Badges}>
+                    <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>
+                        {status(p, &row.status)}
                     </span>
-                }
-            </p>
-            if let Some(subtitle) = &row.item_subtitle {
-                <p class={Hint}>{subtitle}</p>
-            }
-            if row.product_summary.is_some() {
-                <p class={Tags}>
-                    for option in options(row.product_summary.as_deref()) {
-                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
+                    if let Some(code) = &row.item_language_code {
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {language(t, code)}
+                        </span>
+                    }
+                    if row.product_measure_snapshot.is_none() {
+                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                            {t.list_shipping_measure_missing()}
+                        </span>
                     }
                 </p>
-            }
-            if photos == 1 {
-                <p class={Hint}>{p.seller_listings_one_photo()}</p>
-            } else if photos > 1 {
-                <p class={Hint}>{t.list_photo_count(photos)}</p>
-            }
+                if let Some(subtitle) = &row.item_subtitle {
+                    <p class={Hint}>{subtitle}</p>
+                }
+                if row.product_summary.is_some() {
+                    <p class={Tags}>
+                        for option in options(row.product_summary.as_deref()) {
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {option}
+                            </span>
+                        }
+                    </p>
+                }
+                if photos == 1 {
+                    <p class={Hint}>{p.seller_listings_one_photo()}</p>
+                } else if photos > 1 {
+                    <p class={Hint}>{t.list_photo_count(photos)}</p>
+                }
+            </div>
         </div>
         <dl class={Lines}>
             <div>
@@ -910,7 +957,7 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
 
 /// The fee lock report, folded (`ProgressiveDisclosure`).
 #[component(css = SellerListingsPage)]
-fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, fees: &'a [FeeLockRow]) -> impl Patch {
+fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, fees: &'a [FeeLockRow]) -> impl Patch {
     let count = if fees.len() == 1 {
         p.seller_listings_one_fee_lock().to_owned()
     } else {
@@ -952,7 +999,9 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, fees: &'a [FeeLockRow]) -> impl
                                         <dt>{t.list_terms_source()}</dt>
                                         <dd>
                                             <span>{terms_source(t, p, row)}</span>
-                                            <span class={Hint}>{when(t, row.terms_resolved_at.as_deref())}</span>
+                                            <span class={Hint}>
+                                                {row.terms_resolved_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at))}
+                                            </span>
                                         </dd>
                                     </div>
                                     <div>
@@ -969,7 +1018,9 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, fees: &'a [FeeLockRow]) -> impl
                                     </div>
                                     <div>
                                         <dt>{t.list_updated()}</dt>
-                                        <dd>{when(t, row.updated_at.as_deref())}</dd>
+                                        <dd>
+                                            {row.updated_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at))}
+                                        </dd>
                                     </div>
                                 </dl>
                             </li>

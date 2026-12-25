@@ -14,10 +14,7 @@
 //! the status part (see `payment`), which redraws the page's content once the status changes.
 use std::time::Duration;
 
-use corten::{
-    i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::{i18n::Currency, prelude::*};
 
 use super::{
     order_page::{display_reference, status_words},
@@ -26,6 +23,7 @@ use super::{
 use crate::{
     api::{AccountPayment, PaymentOrder, Side},
     app::url,
+    clock::Clock,
     // `Defaults` by its name: payment_entry.js's `mount` takes its generated declaration.
     payment::{Defaults, GuestForm, PaymentScreen, Watch, WatchRoute},
     sign_in::Ask,
@@ -60,15 +58,6 @@ fn money(t: PaymentMsg, amount: &str, currency: &str) -> String {
     }
 }
 
-/// A moment the API sent, in the request's locale (`formatPaymentTimestamp`): Unknown without one.
-fn date_time(t: PaymentMsg, at: Option<&str>) -> String {
-    match at.filter(|at| !at.is_empty()) {
-        Some(at) => parse_timestamp(at)
-            .map_or_else(|| at.to_owned(), |when| t.date_time(when, DateStyle::Medium, TimeStyle::Short).to_string()),
-        None => "Unknown".to_owned(),
-    }
-}
-
 /// Whether an amount the API sent is more than nothing.
 fn some(amount: &str) -> bool {
     cents(amount).is_some_and(|c| c > 0)
@@ -93,7 +82,7 @@ fn heading(t: PaymentMsg, screen: &PaymentScreen) -> (&'static str, Option<&'sta
 /// The payment's history: when it started, what the provider told Payments, how it settled, and any
 /// refund or dispute after that. The provider's own report of a step is that step, so it is not
 /// listed twice.
-fn history(t: PaymentMsg, screen: &PaymentScreen) -> Vec<(&'static str, &'static str, Option<String>)> {
+fn history(clock: Clock, t: PaymentMsg, screen: &PaymentScreen) -> Vec<(&'static str, &'static str, Option<String>)> {
     let payment = &screen.payment;
     let recorded = |at: &Option<String>, kind: &'static str| at.clone().map(|at| (kind, at));
     let settled = recorded(&payment.captured_at, "payment-captured")
@@ -116,9 +105,9 @@ fn history(t: PaymentMsg, screen: &PaymentScreen) -> Vec<(&'static str, &'static
 
     let step = |(kind, at): (&str, String)| {
         let (says, tone) = provider_event(t, kind)?;
-        Some((says, tone, Some(date_time(t, Some(&at)))))
+        Some((says, tone, Some(clock.moment(&at))))
     };
-    let mut steps = vec![(t.payment_created(), "success", Some(date_time(t, Some(&payment.created_at))))];
+    let mut steps = vec![(t.payment_created(), "success", Some(clock.moment(&payment.created_at)))];
     steps.extend(before.into_iter().filter_map(step));
     match settled {
         Some(settled) => steps.extend(step(settled)),
@@ -157,13 +146,13 @@ fn term(label: &str) -> &str {
 
 /// The page (`AccountPaymentPage`): its content, which the status part redraws.
 #[component(css)]
-pub fn PaymentPage<'a>(t: PaymentMsg, p: Pilot, screen: &'a PaymentScreen) -> impl Render {
-    html! { <PaymentContent t={t} p={p} screen={screen} /> }
+pub fn PaymentPage<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a PaymentScreen) -> impl Render {
+    html! { <PaymentContent t={t} p={p} clock={clock} screen={screen} /> }
 }
 
 /// The page's content, a part of its own.
 #[component(css = PaymentPage)]
-pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, screen: &'a PaymentScreen) -> impl Patch {
+pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a PaymentScreen) -> impl Patch {
     let payment = &screen.payment;
     let (title, says) = heading(t, screen);
     let total = money(t, &payment.amount, &payment.currency_code);
@@ -223,7 +212,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, screen: &'a PaymentScreen) ->
                     }
                     if let Some(deadline) = deadline {
                         <div class={Banner} data-tone="info" role="status">
-                            <p>{t.payment_deadline_description(&date_time(t, Some(deadline)))}</p>
+                            <p>{t.payment_deadline_description(&clock.moment(deadline))}</p>
                         </div>
                     }
                     if screen.awaits_buyer() {
@@ -245,7 +234,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, screen: &'a PaymentScreen) ->
                     >
                         <h2 id="payment-timeline-title" class={PartTitle}>{t.event_timeline()}</h2>
                         <ol class={(Card, Timeline)}>
-                            for (says, tone, at) in history(t, screen) {
+                            for (says, tone, at) in history(clock, t, screen) {
                                 <li class={Step} data-tone={tone}>
                                     <p class={Strong}>{says}</p>
                                     if let Some(at) = at {
@@ -256,7 +245,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, screen: &'a PaymentScreen) ->
                         </ol>
                     </section>
                     if screen.support_details {
-                        <SupportDetails t={t} payment={payment} />
+                        <SupportDetails t={t} clock={clock} payment={payment} />
                     }
                     <section
                         class={(Section, Surface { elevation: Elevation::Flush })}
@@ -448,7 +437,7 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
 
 /// Staff's view of the provider's side (`showSupportDetails`), folded unless the payment failed.
 #[component(css = PaymentPage)]
-fn SupportDetails<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render {
+fn SupportDetails<'a>(t: PaymentMsg, clock: Clock, payment: &'a AccountPayment) -> impl Render {
     let count = payment.provider_events.len().to_string();
     html! {
         <section
@@ -490,7 +479,7 @@ fn SupportDetails<'a>(t: PaymentMsg, payment: &'a AccountPayment) -> impl Render
                     </div>
                     <div>
                         <dt>{term(t.updated())}</dt>
-                        <dd>{date_time(t, Some(&payment.updated_at))}</dd>
+                        <dd>{clock.moment(&payment.updated_at)}</dd>
                     </div>
                     <div>
                         <dt>{term(t.provider_events())}</dt>

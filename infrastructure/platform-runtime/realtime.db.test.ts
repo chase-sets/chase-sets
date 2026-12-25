@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { PgPoolClient, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgPoolClient, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -173,6 +173,34 @@ describe("realtime outbox Postgres integration", () => {
     expect(replay.messages.map((message) => message.outboxId)).toEqual(["1", "3"]);
     expect(replay.cursor).toEqual({ discovery: "3" });
     expect(replay.messages.map((message) => message.payload.changes[0].op)).toEqual(["summary", "remove"]);
+  });
+
+  it("fails the write whose wake notice PostgreSQL refused, instead of losing it silently", async () => {
+    await pools.realtime.query(
+      `CREATE FUNCTION public.pg_notify(text, text) RETURNS void LANGUAGE plpgsql
+       AS $$ BEGIN RAISE EXCEPTION 'canceling statement due to statement timeout' USING ERRCODE = '57014'; END $$`,
+    );
+    await expect(
+      withPgTransaction(pools.realtime, async (db) => {
+        await db.query("SET LOCAL search_path = public, pg_catalog");
+        await recordRealtimeProjectionPatch(db, {
+          sourceGlobalPosition: "1",
+          projectionName: "discovery-market-projection",
+          patchKey: "listing:list_1",
+          topics: ["public:market"],
+          patch: {
+            kind: "projection.patch",
+            context: "discovery",
+            projection: "discovery-market-projection",
+            topics: ["public:market"],
+            changes: [
+              { op: "upsert", entity: "discovery.marketListing", id: "list_1", value: { listing_id: "list_1" } },
+            ],
+          },
+        });
+      }),
+    ).rejects.toMatchObject({ code: "57014" });
+    expect((await pools.realtime.query("SELECT 1 FROM realtime_projection_outbox")).rows).toEqual([]);
   });
 
   it("does not expose a later realtime patch while an earlier outbox id is still in flight", async () => {

@@ -15,6 +15,10 @@
 //! thousands of members stays quick. The record an address names (`?user=`, `?membership=`,
 //! `?invitation=`, `?apiKey=`) is read wherever it falls, and a form's write and refusal come back
 //! to the record it acted on.
+//!
+//! Whoever may close the account is told in the dialog what it still has to ship, which
+//! Fulfillment counts. The count only warns: the page is drawn and the account can be closed
+//! without it.
 use corten::{
     http::{HeaderMap, StatusCode},
     prelude::*,
@@ -25,7 +29,7 @@ use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 
 use super::{
-    api::{self, Hub, Secret},
+    api::{self, Hub, Secret, Unshipped},
     url, views,
 };
 use crate::{
@@ -141,6 +145,8 @@ pub const CONTACT_METHOD_TYPES: [&str; 2] = ["email", "phone"];
 pub const AUTH_METHODS: [&str; 5] = ["password", "magic-link", "passkey", "sms-code", "social-login"];
 /// How long an invitation is open (admin-web's seven days).
 const INVITATION_OPEN_FOR: Duration = Duration::days(7);
+/// How long the page waits for the count of orders to ship.
+const UNSHIPPED_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Whether the viewer may manage `user`'s access (`canManageUser`).
 pub fn manages_user(viewer: &Viewer, user: &str) -> bool {
@@ -327,6 +333,9 @@ pub struct HubScreen {
     pub refusal: Option<String>,
     /// Whether the page was read without the write it follows, which is not readable yet.
     pub catching_up: bool,
+    /// What the account still has to ship, for a viewer who may close it; none when it could not
+    /// be counted.
+    pub unshipped: Option<Unshipped>,
 }
 
 pub(crate) async fn page(
@@ -360,10 +369,30 @@ struct Shown {
     status: Option<StatusCode>,
 }
 
+/// What the account still has to ship, or none when Fulfillment does not answer in time.
+async fn unshipped(viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str) -> Option<Unshipped> {
+    if !viewer.can("accounts.manage") {
+        return None;
+    }
+    let caller = config.platform.caller(headers, config.proto, None);
+    match tokio::time::timeout(UNSHIPPED_WAIT, api::unshipped(&caller, id)).await {
+        Ok(Ok(orders)) => Some(orders),
+        Ok(Err(error)) => {
+            tracing::warn!("an account's orders to ship could not be counted: {error}");
+            None
+        }
+        Err(_) => {
+            tracing::warn!("an account's orders to ship were not counted in time");
+            None
+        }
+    }
+}
+
 async fn draw(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, id: &str, shown: Shown) -> HtmlResult {
     let caller = config.platform.caller(headers, config.proto, shown.receipt.as_ref());
     let mut catching_up = false;
-    let hub = match api::hub(&caller, id, &shown.focus).await {
+    let (hub, unshipped) = tokio::join!(api::hub(&caller, id, &shown.focus), unshipped(viewer, config, headers, id));
+    let hub = match hub {
         Ok(hub) => hub,
         // admin-web's `onPending`: the write is not readable within the receipt's wait, so the
         // page is read without it and says so.
@@ -376,7 +405,7 @@ async fn draw(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, 
         }
         Err(error) => return read_failed(req, error, shown.receipt.is_some()),
     };
-    let screen = HubScreen { hub, tab: shown.tab.key(), secret: shown.secret, refusal: shown.refusal, catching_up };
+    let screen = HubScreen { hub, tab: shown.tab.key(), secret: shown.secret, refusal: shown.refusal, catching_up, unshipped };
     let t: Acc = req.t();
     let view = html! { <views::AccountPage t={t} p={req.t()} viewer={viewer} screen={&screen} tab={shown.tab} /> };
     req.screen_with_status(

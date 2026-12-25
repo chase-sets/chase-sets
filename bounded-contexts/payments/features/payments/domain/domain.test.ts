@@ -310,6 +310,38 @@ describe("payments payment domain", () => {
     ]);
   });
 
+  it("captures a failed payment once the processor takes the money", () => {
+    const captured = evolve(failedPaymentState(), {
+      type: "RecordPaymentCapture",
+      processorStatus: "succeeded",
+      capturedAt: "2026-04-01T00:02:00.000Z",
+    });
+    expect(captured).toMatchObject({
+      status: "captured",
+      capturedAt: "2026-04-01T00:02:00.000Z",
+      failedAt: null,
+      failureCode: null,
+      failureMessage: null,
+    });
+  });
+
+  it.each([
+    ["whose account balance went back to the buyer", { balanceCreditAmount: "4.00" }, "account balance was returned"],
+    [
+      "the processor never accepted",
+      { failureCode: "payment_creation_rejected" },
+      "The processor never accepted this payment.",
+    ],
+    ["that was captured before", { capturedAt: "2026-04-01T00:00:30.000Z" }, "This payment was already captured."],
+  ] as const)("does not capture a failed payment %s", (_case, change, reason) => {
+    expect(() =>
+      decidePayment(
+        { ...failedPaymentState(), ...change },
+        { type: "RecordPaymentCapture", processorStatus: "succeeded", capturedAt: "2026-04-01T00:02:00.000Z" },
+      ),
+    ).toThrow(reason);
+  });
+
   it("treats duplicate cancellation as idempotent", () => {
     const cancelledState = evolve(createdPaymentState(), {
       type: "CancelPayment",
@@ -322,6 +354,23 @@ describe("payments payment domain", () => {
         cancelledAt: "2026-04-01T00:04:00.000Z",
       }),
     ).toEqual([]);
+  });
+
+  it.each([
+    ["captured", () => capturedPaymentState()],
+    ["partially refunded", () => partiallyRefundedPaymentState()],
+    ["refunded", () => refundedPaymentState()],
+    ["disputed", () => disputePayment(capturedPaymentState())],
+  ] as const)("rejects a failure after the payment is %s", (_status, state) => {
+    expect(() =>
+      decidePayment(state(), {
+        type: "RecordPaymentFailure",
+        processorStatus: "canceled",
+        failureCode: null,
+        failureMessage: null,
+        failedAt: "2026-04-01T00:03:00.000Z",
+      }),
+    ).toThrow("Captured payments cannot fail.");
   });
 
   it.each([

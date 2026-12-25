@@ -16,6 +16,10 @@ A **Channel Pick List** groups the exact products needed for a selection of read
 
 A **Channel Package** is the seller's physical package for one or more Channel Fulfillment Records sharing a destination. Packing, the packing slip, the bought label and dispatch belong to the package, while each member record retains its own external reference and shipment write-back history.
 
+## Unshipped Orders
+
+**Unshipped Orders** are counts of what a seller still has to ship: each channel's orders that the channel shows as not shipped and that were not marked shipped here, and Shipments of Chase Sets orders that have not left. An operator sees them before closing the account. Orders that cannot be counted are never shown as none.
+
 ## Corrected Ship-To Address
 
 A **Corrected Ship-To Address** is where a seller says a channel order really ships, kept beside the marketplace's address and never in place of it. It exists only for an order whose address Chase Sets holds from the seller's own read and whose label is bought here, and only until that label is bought: a label that is bought, being bought or not yet known keeps the address it was reviewed with.

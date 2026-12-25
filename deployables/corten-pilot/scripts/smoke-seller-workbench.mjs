@@ -5,8 +5,10 @@ import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
 import { looseFolds } from "./closed-folds.mjs";
+import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { unreadableWhenHovered } from "./hovered-buttons.mjs";
+import { readerZone, timesAreTheReaders, zoneIsKnown } from "./reader-zone.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -60,10 +62,12 @@ async function capture(page, name, theme, js = true) {
 }
 
 async function visit(page, path, status = 200) {
+  const known = await zoneIsKnown(page);
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), status, path);
   await recordLoadingEvidence(page, path);
   await page.evaluate(() => document.fonts.ready);
+  if (known) await timesAreTheReaders(page);
 }
 
 async function recordLoadingEvidence(page, path) {
@@ -284,6 +288,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   const otherTheme = theme === "dark" ? "light" : "dark";
   const context = await browser.newContext({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width, height: width < 600 ? 844 : 920 },
     hasTouch: width < 600,
     isMobile: width < 600,
@@ -735,13 +740,17 @@ function labelScreens(width) {
 async function panels(width, theme) {
   const context = await browser.newContext({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width, height: width < 600 ? 844 : 920 },
     colorScheme: theme,
     serviceWorkers: "block",
   });
-  await context.route("**/*", (route) =>
-    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
-  );
+  await context.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === origin) return route.continue();
+    const picture = fixturePicture(url);
+    return picture ? route.fulfill(picture) : route.abort();
+  });
   const page = await context.newPage();
   for (const [name, session, path, heading] of [
     ["payment", "payer", "/account/payments/pay_1"],
@@ -779,6 +788,7 @@ async function panels(width, theme) {
     ["purchase-paid", "shopper", "/account/purchases/ord_paid"],
     ["purchase-part", "shopper", "/account/purchases/ord_part"],
     ["purchase-arrived", "shopper", "/account/purchases/ord_arrived"],
+    ["support-case", "case_seller", "/account/support/sup_1"],
     ["sale-waiting", "merchant", "/account/sales/ord_open"],
     ["sale-sold", "merchant", "/account/sales/ord_sold"],
     ["sale-waiting-money", "merchant", "/account/sales/ord_open", "What you’ll be paid"],
@@ -828,6 +838,12 @@ async function panels(width, theme) {
     ["listing", "lister", "/account/listings/lst_active"],
     ["listing-draft", "lister", "/account/listings/lst_draft"],
     ["listing-photos", "lister", "/account/listings/lst_draft", "Photos"],
+    [
+      "listing-no-photos",
+      "lister",
+      "/account/listings/lst_bare",
+      "This is the catalog's picture, not a photo of your item.",
+    ],
     ["listing-unpriced", "lister", "/account/listings/lst_unpriced"],
     ["listing-paused", "lister", "/account/listings/lst_paused"],
     ["listing-paused-stock", "lister", "/account/listings/lst_paused_stock"],
@@ -876,6 +892,8 @@ async function panels(width, theme) {
       await page.locator("summary").filter({ hasText: "Show each package" }).scrollIntoViewIfNeeded();
       await capture(page, "labels-packages", theme);
     }
+    if (name === "purchase-due") await expect(page.locator("main")).toContainText("Pay by Oct 25, 2026, 10:10 AM CDT");
+    if (name === "support-case") await expect(page.locator("main")).toContainText("Dec 31, 2098, 6:00 PM CST");
     if (name === "shipping-queue") await namedShipments(page);
     if (name === "labels-settings") {
       assert.ok((await unitBoxes(page).count()) > 0, "the settings' weights");
@@ -946,6 +964,7 @@ async function evenSteps(page, width) {
 async function afterSale(width, theme) {
   const context = await browser.newContext({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width, height: width < 600 ? 844 : 920 },
     colorScheme: theme,
     serviceWorkers: "block",
@@ -983,6 +1002,7 @@ async function topBar() {
   for (const width of [320, 390, 768, 1024, 1280]) {
     const context = await browser.newContext({
       baseURL: origin,
+      timezoneId: readerZone,
       viewport: { width, height: width < 600 ? 844 : 920 },
       colorScheme: "light",
       serviceWorkers: "block",
@@ -1028,6 +1048,7 @@ async function topBar() {
 async function sellStock(js) {
   const context = await browser.newContext({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width: 390, height: 844 },
     javaScriptEnabled: js,
     hasTouch: true,
@@ -1098,6 +1119,7 @@ async function catalogBar() {
   for (const width of [768, 1024]) {
     const context = await browser.newContext({
       baseURL: origin,
+      timezoneId: readerZone,
       viewport: { width, height: 920 },
       colorScheme: "light",
       serviceWorkers: "block",
@@ -1136,6 +1158,7 @@ async function catalogBar() {
 async function cancelOrder(width, theme, forcedColors) {
   const context = await browser.newContext({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width, height: width < 600 ? 844 : 920 },
     colorScheme: theme,
     forcedColors,
@@ -1166,7 +1189,9 @@ async function cancelOrder(width, theme, forcedColors) {
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: action, exact: true })).toBeVisible();
     // The dialog fades in. Its text is judged once it has, not part way through.
-    await dialog.evaluate((box) => Promise.all(box.getAnimations({ subtree: true }).map((fade) => fade.finished)));
+    await dialog.evaluate((box) =>
+      Promise.allSettled(box.getAnimations({ subtree: true }).map((fade) => fade.finished)),
+    );
     await audit(page, dialog, theme);
     await capture(page, name + "-cancel", theme);
     await dialog.getByRole("button", { name: keep, exact: true }).click();
@@ -1263,6 +1288,7 @@ async function foldedAddress(page) {
 async function steadyRows() {
   const page = await browser.newPage({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width: 390, height: 500 },
     serviceWorkers: "block",
   });
@@ -1297,6 +1323,7 @@ async function steadyRows() {
 async function intake(width, theme, js) {
   const context = await browser.newContext({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width, height: width < 600 ? 844 : 920 },
     colorScheme: theme,
     javaScriptEnabled: js,
@@ -1387,7 +1414,7 @@ async function intake(width, theme, js) {
 // Move the second listing into first place using the real server's next window of
 // fixture rows. A live patch must not transfer keyboard focus to a different offer.
 async function liveListingFocus() {
-  const page = await browser.newPage({ baseURL: origin, serviceWorkers: "block" });
+  const page = await browser.newPage({ baseURL: origin, timezoneId: readerZone, serviceWorkers: "block" });
   const release = Promise.withResolvers();
   await page.context().addCookies([{ name: "chase_sets_session", value: "shop_floor", url: origin }]);
   await page.route("**/*", async (route) => {
@@ -1422,6 +1449,7 @@ async function liveListingFocus() {
 async function saleEarnings(width, theme, js) {
   const context = await browser.newContext({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width, height: 844 },
     javaScriptEnabled: js,
     serviceWorkers: "block",
@@ -1461,6 +1489,93 @@ async function saleEarnings(width, theme, js) {
   await context.close();
 }
 
+// Finding an item in stock by its name, recording a sale from there, and a search that finds nothing.
+async function searchStock(width, theme, js) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: width < 600 ? 844 : 920 },
+    hasTouch: width < 600,
+    isMobile: width < 600,
+    colorScheme: theme,
+    javaScriptEnabled: js,
+    serviceWorkers: "block",
+  });
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+  await context.addCookies([
+    { name: "chase_sets_session", value: "stock_many", url: origin },
+    { name: "chase_sets_color_mode", value: theme, url: origin },
+  ]);
+  const page = await context.newPage();
+  page.on("pageerror", (err) => errors.push(err.message));
+  const stock = "/account/inventory";
+  const main = page.locator("main");
+  const box = main.getByRole("searchbox", { name: "Search by name, set, number or SKU", exact: true });
+  const search = main.getByRole("button", { name: "Search", exact: true });
+  const rows = main.locator("table tbody tr");
+  const first = rows.first().getByRole("link").first();
+  const onFirstScreen = async (state) => {
+    if (width >= 600) return;
+    const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
+    const item = await first.boundingBox();
+    assert.ok(
+      item.y >= 0 && item.y + item.height <= dock.y,
+      `${state}: the first item is on the first screen at ${width}`,
+    );
+  };
+  // The page that arrives fades in, and half way there its colors are not the ones to judge.
+  const settled = async () => {
+    await page.waitForLoadState();
+    if (js) await page.evaluate(() => Promise.allSettled(document.getAnimations().map((fade) => fade.finished)));
+    await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  };
+  await visit(page, stock);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+  await expect(rows).toHaveCount(5);
+  await onFirstScreen("Everything in stock");
+  for (const control of [box, search]) {
+    const { height } = await control.boundingBox();
+    assert.ok(
+      Math.round(height) >= (control === search ? 44 : 40),
+      `The search is easy to press at ${width}: ${height}`,
+    );
+  }
+
+  await box.fill("charizard");
+  await box.press("Enter");
+  await expect(page).toHaveURL(stock + "?search=charizard");
+  await expect(rows).toHaveCount(2);
+  await expect(main.getByText("2 items match “charizard”", { exact: true })).toBeVisible();
+  await expect(box).toHaveValue("charizard");
+  await settled();
+  await onFirstScreen("A search");
+  if (js) await audit(page, main, theme);
+  await capture(page, "inventory-search", theme, js);
+
+  await main.getByRole("link", { name: "Record sale for Dark Charizard", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("dialog").getByRole("link", { name: "Close", exact: true }).click();
+  await expect(page).toHaveURL(stock + "?search=charizard");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await box.fill("mewtwo");
+  await search.click();
+  await expect(main.getByText("Nothing in your stock matches “mewtwo”", { exact: true })).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  const clear = main.getByRole("link", { name: "Clear search", exact: true });
+  await expect(clear).toHaveCount(1);
+  await settled();
+  await expect(clear).toBeInViewport({ ratio: 1 });
+  if (js) await audit(page, main, theme);
+  await capture(page, "inventory-search-none", theme, js);
+  await clear.click();
+  await expect(page).toHaveURL(stock);
+  await expect(rows).toHaveCount(5);
+  await expect(box).toHaveValue("");
+  await context.close();
+}
+
 // Packing slips print on their own paper and nothing else: no page of another size, none left over.
 async function printedSlips() {
   const context = await browser.newContext({ baseURL: origin, serviceWorkers: "block" });
@@ -1489,6 +1604,10 @@ async function printedSlips() {
 }
 try {
   await printedSlips();
+  await searchStock(390, "light", false);
+  for (const width of [320, 390, 1280]) {
+    for (const theme of ["dark", "light"]) await searchStock(width, theme, true);
+  }
   await saleEarnings(390, "dark", false);
   for (const width of [320, 390, 768, 1280]) {
     for (const theme of ["dark", "light"]) await saleEarnings(width, theme, true);

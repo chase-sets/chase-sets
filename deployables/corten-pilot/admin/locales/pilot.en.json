@@ -71,7 +71,20 @@
     "all_memberships": "See all memberships",
     "all_invitations": "See all invitations",
     "all_api_keys": "See all API keys",
-    "account_chip": "Account: {account}"
+    "account_chip": "Account: {account}",
+    "to_ship": "This account still has orders to ship:",
+    "to_ship_tcgplayer_one": "TCGplayer: {count} order",
+    "to_ship_tcgplayer_other": "TCGplayer: {count} orders",
+    "to_ship_ebay_one": "eBay: {count} order",
+    "to_ship_ebay_other": "eBay: {count} orders",
+    "to_ship_other_channel_one": "Another channel: {count} order",
+    "to_ship_other_channel_other": "Another channel: {count} orders",
+    "to_ship_chase_sets_one": "Chase Sets: {count} shipment",
+    "to_ship_chase_sets_other": "Chase Sets: {count} shipments",
+    "to_ship_addresses": "After it closes, the buyers' addresses for TCGplayer and eBay orders are no longer available here. The seller has to finish those orders on TCGplayer or eBay.",
+    "to_ship_tell_seller": "Tell the seller before you close it.",
+    "to_ship_none": "We found no orders waiting to ship.",
+    "to_ship_unknown": "We couldn't count the orders this account still has to ship. Check with the seller before you close it."
   },
   "attention": {
     "reason_failed": "It could not be read. Reload to try again.",

@@ -11,6 +11,12 @@ import type { AgentOrderUpdateStatus } from "./order-update-payload";
  * stranded `sending` rows, backoff via `next_attempt_at`, and a terminal
  * `failed` (dead-letter) state surfaced to ops. The signing secret is *never*
  * stored on a delivery row — the dispatcher resolves it per client at send time.
+ *
+ * A claim reserves a delivery for one worker. An attempt is counted when that
+ * worker starts the send (`beginAttempt`), not when it claims, so a claim that
+ * lapses before its turn uses no attempt. A result is stored only for the
+ * worker that still holds the claim. `delivery_id` is the idempotency key and
+ * never changes, so a receiver can tell a repeated delivery from a new one.
  */
 const DEFAULT_TABLE_NAME = "identity_agent_webhook_deliveries";
 const DEFAULT_MAX_ATTEMPTS = 8;
@@ -125,12 +131,16 @@ export type ClaimAgentWebhookDeliveriesInput = Readonly<{
 
 export type MarkAgentWebhookDeliverySentInput = Readonly<{
   deliveryId: string;
+  /** The worker whose claim sent it. */
+  claimOwnerId: string;
   responseStatus: number;
   now?: string;
 }>;
 
 export type MarkAgentWebhookDeliveryFailedInput = Readonly<{
   deliveryId: string;
+  /** The worker whose claim made the attempt. */
+  claimOwnerId: string;
   error: string;
   responseStatus?: number | null;
   /** When present the delivery returns to `pending` for retry at this time; otherwise it dead-letters. */
@@ -142,11 +152,18 @@ export type AgentWebhookOutbox = Readonly<{
   excludeRevokedGrant: (input: Readonly<{ accountId: string; grantId: string }>) => Promise<boolean>;
   enqueueDelivery: (input: EnqueueAgentWebhookDeliveryInput) => Promise<void>;
   claimPendingDeliveries: (input: ClaimAgentWebhookDeliveriesInput) => Promise<readonly ClaimedAgentWebhookDelivery[]>;
-  renewClaim: (
+  /**
+   * Counts one attempt and renews the claim as the send starts. Answers the attempt number, or
+   * null when the delivery is no longer claimed by this worker or has no attempt left; nothing is
+   * counted then.
+   */
+  beginAttempt: (
     input: Readonly<{ deliveryId: string; claimOwnerId: string; claimTtlMs: number; now?: string }>,
-  ) => Promise<boolean>;
-  markDelivered: (input: MarkAgentWebhookDeliverySentInput) => Promise<void>;
-  markFailed: (input: MarkAgentWebhookDeliveryFailedInput) => Promise<void>;
+  ) => Promise<number | null>;
+  /** Stores the result for the worker that holds the claim. False when it no longer does; nothing is stored then. */
+  markDelivered: (input: MarkAgentWebhookDeliverySentInput) => Promise<boolean>;
+  /** Stores the result for the worker that holds the claim. False when it no longer does; nothing is stored then. */
+  markFailed: (input: MarkAgentWebhookDeliveryFailedInput) => Promise<boolean>;
   listForClient: (
     clientId: string,
     limit?: number,
@@ -313,7 +330,6 @@ export function createPostgresAgentWebhookOutbox(options: PostgresAgentWebhookOu
          )
          UPDATE ${tableName} AS outbox
          SET status = 'sending',
-             attempt_count = outbox.attempt_count + 1,
              claim_owner_id = $3,
              claimed_until = $4,
              updated_at = $1
@@ -342,25 +358,29 @@ export function createPostgresAgentWebhookOutbox(options: PostgresAgentWebhookOu
       return result.rows.map(rowToClaimedDelivery);
     },
 
-    async renewClaim(input) {
+    async beginAttempt(input) {
       const updatedAt = input.now ?? now().toISOString();
       const claimedUntil = new Date(new Date(updatedAt).getTime() + input.claimTtlMs).toISOString();
-      const result = await db.query(
+      // A lapsed claim that no other worker has taken is still this worker's row, so it may start.
+      const result = await db.query<{ attempt_count: number | string }>(
         `UPDATE ${tableName}
-         SET claimed_until = $4,
+         SET attempt_count = attempt_count + 1,
+             claimed_until = $4,
              updated_at = $1
          WHERE delivery_id = $2
            AND claim_owner_id = $3
            AND status = 'sending'
-           AND claimed_until > $1::timestamptz`,
+           AND attempt_count < max_attempts
+         RETURNING attempt_count`,
         [updatedAt, input.deliveryId, input.claimOwnerId, claimedUntil],
       );
-      return Number(result.rowCount ?? 0) > 0;
+      const row = result.rows[0];
+      return row ? Number(row.attempt_count) : null;
     },
 
     async markDelivered(input) {
       const updatedAt = input.now ?? now().toISOString();
-      await db.query(
+      const result = await db.query(
         `UPDATE ${tableName}
          SET status = 'sent',
              last_response_status = $2,
@@ -369,16 +389,20 @@ export function createPostgresAgentWebhookOutbox(options: PostgresAgentWebhookOu
              claimed_until = NULL,
              delivered_at = $1,
              updated_at = $1
-         WHERE delivery_id = $3`,
-        [updatedAt, input.responseStatus, input.deliveryId],
+         WHERE delivery_id = $3
+           AND claim_owner_id = $4
+           AND status = 'sending'
+         RETURNING delivery_id`,
+        [updatedAt, input.responseStatus, input.deliveryId, input.claimOwnerId],
       );
+      return result.rows.length > 0;
     },
 
     async markFailed(input) {
       const updatedAt = input.now ?? now().toISOString();
       const retryAt = input.retryAt ?? null;
       const status = retryAt ? "pending" : "failed";
-      await db.query(
+      const result = await db.query(
         `UPDATE ${tableName}
          SET status = $2,
              claim_owner_id = NULL,
@@ -387,9 +411,13 @@ export function createPostgresAgentWebhookOutbox(options: PostgresAgentWebhookOu
              last_error = $4,
              last_response_status = $5,
              updated_at = $1
-         WHERE delivery_id = $6`,
-        [updatedAt, status, retryAt, input.error, input.responseStatus ?? null, input.deliveryId],
+         WHERE delivery_id = $6
+           AND claim_owner_id = $7
+           AND status = 'sending'
+         RETURNING delivery_id`,
+        [updatedAt, status, retryAt, input.error, input.responseStatus ?? null, input.deliveryId, input.claimOwnerId],
       );
+      return result.rows.length > 0;
     },
 
     async listForClient(clientId, limit = 100, accountId) {

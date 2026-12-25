@@ -38,6 +38,7 @@ async function context(javaScriptEnabled, viewport) {
   const ctx = await browser.newContext({
     storageState: stateFile,
     javaScriptEnabled,
+    timezoneId: "UTC",
     ...(viewport ? { viewport } : {}),
   });
   const page = await ctx.newPage();

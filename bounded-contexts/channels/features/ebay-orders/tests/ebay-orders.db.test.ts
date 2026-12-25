@@ -11,6 +11,7 @@ import { buildChannelConnectionFactsProjectionHandlers } from "../../listing-com
 import {
   listHeldChannelPickOrders,
   listReadyChannelPickOrders,
+  listUnshippedChannelOrders,
   readReadyChannelPickSales,
 } from "../../order-fulfillment-observations/read-model/pick-sales";
 import { createSaleEarnings } from "../../sale-earnings/api/runtime";
@@ -131,6 +132,8 @@ async function seller(orders: Order[], transport: typeof fetch = ebay(orders)) {
     ready: async () => (await listReadyChannelPickOrders(db, owner)).map((order) => order.externalOrderReference),
     held: async () =>
       (await listHeldChannelPickOrders(db, owner)).map((order) => [order.externalOrderReference, order.reason]),
+    unshipped: async () =>
+      (await listUnshippedChannelOrders(db, owner)).map((order) => [order.externalOrderReference, order.providerKey]),
     /** Makes the next read due as if ten minutes had passed since the last. */
     later: () =>
       db.query(
@@ -434,12 +437,14 @@ describe("eBay sales", () => {
     await shop.service.readDueOrders();
     expect(await shop.ready()).toEqual([]);
     expect(await shop.held()).toEqual([["changed-mind", "cancel-requested"]]);
+    expect(await shop.unshipped()).toEqual([["changed-mind", "ebay"]]);
     orders[0] = { ...orders[0]!, cancelStatus: { cancelState: "CANCELED" } };
     await shop.later();
     await shop.service.readDueOrders();
     await shop.later();
     await shop.service.readDueOrders();
     expect(await shop.held()).toEqual([]);
+    expect(await shop.unshipped()).toEqual([]);
     expect((await shop.told()).map(({ type, payload }) => [type, payload.status])).toEqual([
       ["accepted", "active"],
       ["status-changed", "cancelled"],
@@ -463,6 +468,12 @@ describe("eBay sales", () => {
     ]);
     // Its item's name has not arrived yet, so it only waits.
     expect(await shop.ready()).toEqual([]);
+    // None of them has shipped, whatever each waits for.
+    expect(await shop.unshipped()).toEqual([
+      ["mixed", "ebay"],
+      ["nameless", "ebay"],
+      ["unnamed", "ebay"],
+    ]);
     await shop.db.query("UPDATE channels_listing_publication_facts SET item_title='Dragonite'");
     await shop.later();
     await shop.service.readDueOrders();

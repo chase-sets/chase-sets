@@ -105,6 +105,10 @@
   .table tbody tr:not(:last-child) {
     border-bottom: 1px solid var(--color-border);
   }
+  .key,
+  .schema {
+    min-inline-size: 0;
+  }
 }
 .card > a {
   justify-self: start;

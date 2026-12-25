@@ -4948,3 +4948,54 @@ describe("a created Listing takes its Certificate Number Format from the resolve
     expect(f.evaluate).not.toHaveBeenCalled();
   });
 });
+
+describe("the photo addresses in a seller's own listing list", () => {
+  it.each([
+    { delivery: { baseUrl: "https://assets.test/photos/", allowLocal: false }, rebuilt: true },
+    { delivery: { baseUrl: "http://assets.test", allowLocal: false }, rebuilt: false },
+    { delivery: undefined, rebuilt: false },
+  ])(
+    "keeps every photo in the seller's list and gives each the address buyers get ($delivery.baseUrl)",
+    async ({ delivery, rebuilt }) => {
+      const listingId = "lst_high_dollar";
+      const key = `marketplace/listings/${listingId}/lpho_1/thumbnail-96w-1x-abc-trim-alpha-v1-def.webp`;
+      const photo = (photoId: string, storageKey: string) => ({
+        ...listingPhoto,
+        photoId,
+        assetSet: {
+          ...listingPhoto.assetSet,
+          variants: [
+            {
+              ...listingPhoto.assetSet.variants[0],
+              role: "thumbnail",
+              storageKey,
+              publicUrl: `https://older.test/${storageKey}`,
+            },
+          ],
+        },
+      });
+      const olderKey = key.replace("/listings/", "/listings/acc_seller/");
+      const evidence = [photo("lpho_1", key), photo("lpho_older", olderKey)];
+      const services = createMarketplaceListingRuntime({
+        eventStore: createInMemoryEventStore().eventStore,
+        checkpointStore: createCheckpointStore(),
+        db: { query: async <Row>() => ({ rows: [{ listing_id: listingId, evidence } as Row] }) },
+        commercialTermsResolver: { resolveListingTerms: vi.fn() } as never,
+        listingPhotoStorage: {
+          getObject: vi.fn(),
+          putObject: vi.fn(),
+          ...(delivery ? { publicDelivery: delivery } : {}),
+        },
+      });
+
+      const [row] = (await services.listSellerListings({ accountId: "acc_seller" })).items;
+
+      expect(row?.evidence.map(({ photoId }) => photoId)).toEqual(["lpho_1", "lpho_older"]);
+      expect(row?.evidence.map(({ assetSet }) => assetSet.variants.map(({ publicUrl }) => publicUrl))).toEqual(
+        rebuilt
+          ? [[`https://assets.test/photos/${key}`], []]
+          : [[`https://older.test/${key}`], [`https://older.test/${olderKey}`]],
+      );
+    },
+  );
+});

@@ -268,9 +268,9 @@
   /* The two sets of terms stay side by side, so their columns are narrower. */
   .table th,
   .table td {
-    padding-inline: var(--space-3);
+    padding-inline: var(--space-2);
   }
   .table td {
-    min-inline-size: 7rem;
+    min-inline-size: 5rem;
   }
 }

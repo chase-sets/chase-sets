@@ -541,7 +541,8 @@ impl InventoryItemCalls for Caller<'_> {
 
 /// The inventory list's calls.
 pub trait InventoryList {
-    async fn inventory_items(&self, limit: u64, offset: u64) -> Result<InventoryItems, ApiError>;
+    /// A page of the account's items, or of those that match `search`.
+    async fn inventory_items(&self, search: Option<&str>, limit: u64, offset: u64) -> Result<InventoryItems, ApiError>;
     async fn inventory_item(&self, id: &str) -> Result<InventoryItem, ApiError>;
     /// The new item's id and the write's receipt.
     async fn create_item(&self, attempt: &str, body: &ItemCommand) -> Result<(String, Option<Receipt>), ApiError>;
@@ -549,8 +550,9 @@ pub trait InventoryList {
 }
 
 impl InventoryList for Caller<'_> {
-    async fn inventory_items(&self, limit: u64, offset: u64) -> Result<InventoryItems, ApiError> {
-        self.read(&format!("/api/inventory/items?limit={limit}&offset={offset}"), INVENTORY).await
+    async fn inventory_items(&self, search: Option<&str>, limit: u64, offset: u64) -> Result<InventoryItems, ApiError> {
+        let search = search.map(|text| format!("&search={}", segment(text))).unwrap_or_default();
+        self.read(&format!("/api/inventory/items?limit={limit}&offset={offset}{search}"), INVENTORY).await
     }
 
     async fn inventory_item(&self, id: &str) -> Result<InventoryItem, ApiError> {
@@ -1478,30 +1480,53 @@ pub struct EvidencePhoto {
 }
 
 impl EvidencePhoto {
-    /// Its thumbnail, else its source.
+    /// See [`PhotoAssets::thumbnail`].
     pub fn thumbnail(&self) -> Option<&str> {
-        let set = self.asset_set.as_ref()?;
-        set.variants
-            .iter()
-            .find(|a| a.role.as_deref() == Some("thumbnail"))
-            .or(set.source.as_ref())
-            .map(|a| a.public_url.as_str())
-            .filter(|url| !url.is_empty())
+        self.asset_set.as_ref()?.thumbnail()
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct PhotoAssets {
     pub source: Option<PhotoAsset>,
     pub variants: Vec<PhotoAsset>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+impl PhotoAssets {
+    /// The photo's thumbnail, else its source.
+    pub fn thumbnail(&self) -> Option<&str> {
+        self.variants
+            .iter()
+            .find(|a| a.role.as_deref() == Some("thumbnail"))
+            .or(self.source.as_ref())
+            .map(|a| a.public_url.as_str())
+            .filter(|url| !url.is_empty())
+    }
+
+    /// The photo's thumbnail, and never its source: the seller's list answers no thumbnail for a photo
+    /// that is not at a public address, and its source is not at one either.
+    pub fn public_thumbnail(&self) -> Option<&str> {
+        let thumbnail = self.variants.iter().find(|a| a.role.as_deref() == Some("thumbnail"))?;
+        Some(thumbnail.public_url.as_str()).filter(|url| !url.is_empty())
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PhotoAsset {
     pub role: Option<String>,
     pub public_url: String,
+}
+
+/// The catalog's reference picture of an item (`MarketplaceCatalogPicture`), never a photo of the
+/// seller's own.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct CatalogPicture {
+    pub url: String,
+    pub srcset: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
 }
 
 /// A field that may be absent, `null` or a value: absent is `None`, `null` is `Some(None)`.
@@ -4275,6 +4300,22 @@ pub trait Orders {
     async fn order(&self, side: Side, id: &str) -> Result<OrderDetail, ApiError>;
     /// Cancels the order; the answer's receipt is the cancellation's.
     async fn cancel_order(&self, side: Side, id: &str) -> Result<Option<Receipt>, ApiError>;
+    /// The purchase each of the buyer's accepted offers became, by offer; the API takes 1 to 100. An
+    /// offer whose order is not there yet is left out.
+    async fn accepted_offer_orders(&self, offers: &[&str]) -> Result<BTreeMap<String, String>, ApiError>;
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AcceptedOfferOrders {
+    items: Vec<AcceptedOfferOrder>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AcceptedOfferOrder {
+    offer_id: String,
+    order_id: String,
 }
 
 /// A page of orders (`ListResponse<PurchaseListItem>` with its `limit`, `offset` and `summary`).
@@ -4308,6 +4349,8 @@ pub struct OrderCard {
     pub total_amount: String,
     pub seller_payout_amount: String,
     pub item_titles: Vec<String>,
+    /// When an unpaid order is cancelled.
+    pub payment_deadline_at: Option<String>,
     /// As [`OrderDetail::cancellation_unavailable_reason`].
     pub cancellation_unavailable_reason: Option<String>,
 }
@@ -4342,6 +4385,8 @@ pub struct OrderDetail {
     pub status: String,
     pub created_at: String,
     pub payment_deadline_at: Option<String>,
+    /// The buyer's: the payment last started for the order, which Payments reads.
+    pub payment_id: Option<String>,
     pub ready_for_fulfillment_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub self_service_cancellation_available: bool,
@@ -4492,6 +4537,13 @@ impl Orders for Caller<'_> {
         let path = format!("{}/{}/cancel", side.path(), segment(id));
         let req = self.request(Method::POST, &path, ORDERING).json(&serde_json::json!({}));
         Ok(self.write::<serde::de::IgnoredAny>(req).await?.1)
+    }
+
+    async fn accepted_offer_orders(&self, offers: &[&str]) -> Result<BTreeMap<String, String>, ApiError> {
+        let ids = segment(&offers.join(","));
+        let answer: AcceptedOfferOrders =
+            self.read(&format!("{}/accepted-offers?offerIds={ids}", Side::Buyer.path()), ORDERING).await?;
+        Ok(answer.items.into_iter().map(|item| (item.offer_id, item.order_id)).collect())
     }
 }
 
@@ -6559,6 +6611,8 @@ pub struct SellerListing {
     pub inventory_item_id: Option<String>,
     #[serde(default)]
     pub evidence: Vec<ListingPhoto>,
+    /// `null` when the catalog has no picture of the item, or none has reached Marketplace yet.
+    pub catalog_picture: Option<CatalogPicture>,
     pub evidence_readiness: EvidenceReadiness,
 }
 
@@ -6579,12 +6633,17 @@ impl SellerListing {
         self.graded_card.as_ref().is_some_and(|g| g.certification_number.as_deref().is_none_or(|n| n.is_empty()))
     }
 
-    /// The active photos in their order (`ListingEvidenceReadiness`'s `activePhotos`).
+    /// See [`active_photos`].
     pub fn active_photos(&self) -> Vec<&ListingPhoto> {
-        let mut photos: Vec<_> = self.evidence.iter().filter(|p| p.status == "active").collect();
-        photos.sort_by(|a, b| a.sort_order.cmp(&b.sort_order).then_with(|| a.photo_id.cmp(&b.photo_id)));
-        photos
+        active_photos(&self.evidence)
     }
+}
+
+/// The active photos in their order (`ListingEvidenceReadiness`'s `activePhotos`).
+fn active_photos(evidence: &[ListingPhoto]) -> Vec<&ListingPhoto> {
+    let mut photos: Vec<_> = evidence.iter().filter(|p| p.status == "active").collect();
+    photos.sort_by(|a, b| a.sort_order.cmp(&b.sort_order).then_with(|| a.photo_id.cmp(&b.photo_id)));
+    photos
 }
 
 /// A graded card's grading (`MarketplaceGradedCardDetails`), the fields the page shows.
@@ -6608,6 +6667,7 @@ pub struct ListingPhoto {
     pub status: String,
     #[serde(default)]
     pub sort_order: i64,
+    pub asset_set: Option<PhotoAssets>,
 }
 
 /// One change of a listing's fee lock (`MarketplaceListingFeeHistoryEntry`).
@@ -7045,9 +7105,16 @@ pub struct ListingRow {
     pub status: String,
     #[serde(default)]
     pub evidence: Vec<ListingPhoto>,
+    /// `null` when the catalog has no picture of the item, or none has reached Marketplace yet.
+    pub catalog_picture: Option<CatalogPicture>,
 }
 
 impl ListingRow {
+    /// See [`active_photos`].
+    pub fn active_photos(&self) -> Vec<&ListingPhoto> {
+        active_photos(&self.evidence)
+    }
+
     /// See [`left_in_stock`].
     pub fn left_in_stock(&self) -> Option<u64> {
         left_in_stock(&self.status, self.quantity_cap, self.visible_quantity)
@@ -8990,7 +9057,7 @@ pub struct NextPayout {
 pub struct BlockedPayout {
     pub payout_id: String,
     pub reference: String,
-    /// A money status code, or the provider's words for a failure.
+    /// A money status code, or Settlement's sentence for why the payout failed.
     pub block_reason: String,
     /// `failed`, `missing-provider-reference` or `stale-requested`.
     pub kind: String,

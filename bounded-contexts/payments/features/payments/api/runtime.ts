@@ -17,10 +17,16 @@ import {
   type ProviderWebhookTelemetry,
   type ProviderWebhookTelemetryEvent,
 } from "@chase-sets/http/provider-errors";
-import { decideWebhookPayment, paymentWebhookErrorFromUnknown, paymentWebhookFailureCause } from "./webhook-errors";
+import {
+  decideWebhookPayment,
+  PaymentWebhookInvariant,
+  paymentWebhookErrorFromUnknown,
+  paymentWebhookFailureCause,
+} from "./webhook-errors";
 import {
   paymentLockKey,
   withPaymentLock,
+  type PaymentTransaction,
   type PaymentTransactionRunner,
   type PaymentWebhookRunner,
   type PaymentWebhookResult,
@@ -31,14 +37,17 @@ import {
   addMoney,
   assert,
   compareMoney,
+  isCapturedInFull,
   normalizeCurrencyCode,
   normalizeMoneyAmount,
   normalizeOrderIds,
+  normalizeOptionalText,
   normalizeRequiredText,
   PaymentsDomainError,
   subtractMoney,
   type RefundId,
 } from "../../../support/runtime-support/common";
+import { checkoutAffordancePayloads } from "./checkout-affordances";
 import { checkoutUnavailableReasonLabel } from "./reason-codes";
 import { cardAuthenticationPolicy, type CardAuthenticationPolicyValue } from "../domain/card-authentication-policy";
 import { isDeferredCheckoutPayment } from "../domain/deferred-checkout-payment";
@@ -100,6 +109,7 @@ import {
   markSavedCheckoutInstrumentRemoved,
   removeSavedCheckoutInstrumentForAgentGrant,
   markPaymentCreationReservationInactive,
+  restorePaymentCreationReservation,
   recordSavedCheckoutInstrumentAudit,
   recordRevokedAgentGrant,
   recordSavedCheckoutSetupSession,
@@ -369,6 +379,18 @@ function providerResultMismatch(
   return null;
 }
 
+/** Why a capture the processor reports cannot be recorded as this payment, if anything. */
+function captureMismatch(payment: PaymentDetailRow, result: ProcessorPaymentReconciliationResult): string | null {
+  if (result.outcome !== "captured") return null;
+  // Once a capture is recorded, a refund or dispute follows its own events.
+  if (!payment.captured_at && result.returnedMoney) {
+    return "Provider returned some or all of the captured money before the capture was recorded.";
+  }
+  return isCapturedInFull(result, { amount: payment.processor_amount, currencyCode: payment.currency_code })
+    ? null
+    : "Provider reports a different captured amount or currency for the payment.";
+}
+
 function checkoutRecoveryReference(
   params: Readonly<{
     accountId: AccountId;
@@ -523,6 +545,18 @@ function buildSellerPayoutComponents(
       },
     ];
   });
+}
+
+function isSameLiabilityShift(
+  recorded: PaymentState["liabilityShiftOutcomes"][number],
+  reported: NonNullable<ProcessorPaymentReconciliationResult["liabilityShiftOutcome"]>,
+) {
+  return (
+    recorded.status === reported.status &&
+    recorded.authenticationResult === normalizeOptionalText(reported.authenticationResult) &&
+    recorded.radarRiskLevel === normalizeOptionalText(reported.radarRiskLevel) &&
+    recorded.threeDSecureRequested === (reported.threeDSecureRequested ?? null)
+  );
 }
 
 function fraudRefundId(providerEventId: string): RefundId {
@@ -1096,6 +1130,8 @@ async function ensureProviderCustomer(
   });
 }
 
+// Callers run this in a transaction that holds the account's lock, so the grant read and the stored
+// method are one unit against a revocation, which records the grant under the same lock.
 async function persistProcessorSavedPaymentMethod(
   deps: Pick<PaymentRuntimeDeps, "db">,
   params: Readonly<{
@@ -1555,27 +1591,44 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
     };
   }
 
+  /**
+   * Every change to an account's saved methods, and every publication of them, holds this lock from
+   * its reads to its commit. Never call the processor while holding it.
+   */
+  const withAccountLock = <T>(accountId: AccountId, work: (transaction: PaymentTransaction) => Promise<T>) =>
+    deps.runPaymentTransaction(async (transaction) => {
+      await transaction.lock(`account:${accountId}`);
+      return work(transaction);
+    });
+
+  /** The payloads that publish the account's saved methods, in order. The transaction holds the account's lock. */
+  const readCheckoutAffordancePayloads = async (
+    db: PaymentTransaction["db"],
+    accountId: AccountId,
+    publishedAt: string,
+  ) =>
+    checkoutAffordancePayloads(
+      accountId,
+      (await listSavedCheckoutInstruments(db, accountId)).map(mapCheckoutAffordanceInstrument),
+      publishedAt,
+    );
+
+  /** Publishes the account's saved methods. The transaction holds the account's lock. */
   async function publishCheckoutAffordances(
     accountId: AccountId,
     context: EventStoreContext,
-    store: Pick<PaymentRuntimeDeps, "db" | "eventStore"> = deps,
+    store: PaymentTransaction,
   ) {
-    const instruments = await listSavedCheckoutInstruments(store.db, accountId);
     const publishedAt = new Date().toISOString();
+    const payloads = await readCheckoutAffordancePayloads(store.db, accountId, publishedAt);
     await store.eventStore.appendToStream({
       streamId: `payments.checkout-affordances-${accountId}`,
       expectedVersion: "any",
-      events: [
-        {
-          eventType: "payments.checkout-affordances-published",
-          payload: {
-            accountId,
-            savedCheckoutInstruments: instruments.map(mapCheckoutAffordanceInstrument),
-            publishedAt,
-          } as never,
-          occurredAt: publishedAt as never,
-        },
-      ],
+      events: payloads.map((payload) => ({
+        eventType: "payments.checkout-affordances-published",
+        payload: payload as never,
+        occurredAt: publishedAt as never,
+      })),
       context,
     });
   }
@@ -1641,7 +1694,8 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           const { state } = await repository.load(`payments.payment-${candidate.payment_id}`);
           const payment = state.paymentId ? paymentStateToDetailRow(state) : projected;
           if (!payment) throw new Error("Payment reconciliation target was not found.");
-          const mismatch = providerResultMismatch(payment, result);
+          if (hasNothingLeftToRecord(payment, result)) return { repaired: false, attention: null };
+          const mismatch = providerResultMismatch(payment, result) ?? captureMismatch(payment, result);
           if (mismatch) {
             return {
               repaired: false,
@@ -1673,6 +1727,9 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           }
 
           await lock(`account:${payment.buyer_account_id}`);
+          if (result.outcome === "captured" && payment.status === "failed") {
+            await holdOrdersAgain({ db, eventStore }, payment, result.occurredAt);
+          }
           const outcome = await commandHandler({
             streamId: `payments.payment-${payment.payment_id}`,
             command,
@@ -1686,7 +1743,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             });
           }
           let repaired = outcome.newEvents.length > 0;
-          if (result.liabilityShiftOutcome) {
+          const lastLiability = outcome.state.liabilityShiftOutcomes.at(-1);
+          if (
+            result.liabilityShiftOutcome &&
+            !(lastLiability && isSameLiabilityShift(lastLiability, result.liabilityShiftOutcome))
+          ) {
             const liabilityOutcome = await commandHandler({
               streamId: `payments.payment-${payment.payment_id}`,
               command: {
@@ -2045,8 +2106,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         return null;
       }
       const result = await deps.processorGateway.retrieveSetupSessionResult(setupSession.processor_setup_reference);
-      const committed = await deps.runPaymentTransaction(async (transaction) => {
-        await transaction.lock(`account:${accountId}`);
+      const committed = await withAccountLock(accountId, async (transaction) => {
         await completeSavedCheckoutSetupSession(transaction.db, {
           processorSetupReference: setupSession.processor_setup_reference,
           processorStatus: result.processorStatus,
@@ -2077,6 +2137,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         // nothing, and an interruption commits no effect at all.
         return deps.runPaymentTransaction(async (transaction) => {
           await transaction.lock(attempt.streamId);
+          await transaction.lock(`account:${instrument.account_id}`);
           const current = await attempt.read(transaction.eventStore);
           const lookup = { accountId: instrument.account_id, instrumentId: instrument.instrument_id };
           const target = await getSavedCheckoutInstrument(transaction.db, lookup);
@@ -2120,15 +2181,17 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             throw processorAttemptFailure(error);
           }
         }
-        await markSavedCheckoutInstrumentRemoved(deps.db, { accountId, instrumentId: instrument.instrument_id });
-        await recordSavedCheckoutInstrumentAudit(deps.db, {
-          auditId: attempt.auditId,
-          instrumentId: instrument.instrument_id,
-          accountId,
-          action: "removed",
-          performedByAccountId: accountId,
+        await withAccountLock(accountId, async ({ db }) => {
+          await markSavedCheckoutInstrumentRemoved(db, { accountId, instrumentId: instrument.instrument_id });
+          await recordSavedCheckoutInstrumentAudit(db, {
+            auditId: attempt.auditId,
+            instrumentId: instrument.instrument_id,
+            accountId,
+            action: "removed",
+            performedByAccountId: accountId,
+          });
         });
-        await publishCheckoutAffordances(accountId, context);
+        await withAccountLock(accountId, (transaction) => publishCheckoutAffordances(accountId, context, transaction));
         await attempt.complete({ instrumentId: instrument.instrument_id, auditId: attempt.auditId });
         return getSavedCheckoutInstrument(deps.db, { accountId, instrumentId: instrument.instrument_id });
       }),
@@ -2171,45 +2234,87 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         if (!deps.eventStore.appendToStreams) throw new Error("agent_grant_cleanup_wiring_missing");
         if (await completed()) return { detached: 0, alreadyRemoved: 0, instrumentIds: [] };
       }
-      await recordRevokedAgentGrant(deps.db, { accountId, agentGrantId, revokedAt });
+      // Every save holds the account's lock from its grant read to its commit. Recording under the
+      // same lock orders the two: a save that committed first is swept below, and a save that starts
+      // afterwards reads the grant as revoked and stores the method as removed.
+      await withAccountLock(accountId, ({ db }) => recordRevokedAgentGrant(db, { accountId, agentGrantId, revokedAt }));
       const instrumentIds: string[] = [];
       let alreadyRemoved = 0;
       let detached = 0;
-      let afterInstrumentId = "";
-      for (;;) {
-        const instruments = await listSavedCheckoutInstrumentsForAgentGrant(deps.db, {
-          accountId,
-          agentGrantId,
-          ...(owner ? { revokedAt, afterInstrumentId } : {}),
-        });
-        if (owner && Buffer.byteLength(JSON.stringify(instruments), "utf8") > 1024 * 1024)
-          throw new Error("agent_grant_cleanup_page_over_limit");
-        for (const instrument of instruments) {
-          if (owner) {
-            const wasRemoved = instrument.readiness === "removed";
-            if (
-              await removeSavedCheckoutInstrumentForAgentGrant(deps.db, {
-                accountId,
-                agentGrantId,
-                instrumentId: instrument.instrument_id,
-                revokedAt,
-              })
-            ) {
-              instrumentIds.push(instrument.instrument_id);
-              if (wasRemoved) alreadyRemoved += 1;
+      if (owner) {
+        for (let afterInstrumentId = ""; ; ) {
+          // Each page is read and removed under the lock, so nothing can write a method back from an
+          // older read. A page that does not commit is read again by the next run.
+          const page = await withAccountLock(accountId, async ({ db }) => {
+            const instruments = await listSavedCheckoutInstrumentsForAgentGrant(db, {
+              accountId,
+              agentGrantId,
+              revokedAt,
+              afterInstrumentId,
+            });
+            if (Buffer.byteLength(JSON.stringify(instruments), "utf8") > 1024 * 1024)
+              throw new Error("agent_grant_cleanup_page_over_limit");
+            const removed: Readonly<{ instrumentId: string; wasRemoved: boolean }>[] = [];
+            for (const instrument of instruments) {
+              const wasRemoved = instrument.readiness === "removed";
+              if (
+                await removeSavedCheckoutInstrumentForAgentGrant(db, {
+                  accountId,
+                  agentGrantId,
+                  instrumentId: instrument.instrument_id,
+                  revokedAt,
+                })
+              )
+                removed.push({ instrumentId: instrument.instrument_id, wasRemoved });
             }
-            continue;
-          }
-          if (instrument.provider_reference) {
-            await deps.processorGateway.detachSavedPaymentMethod(instrument.provider_reference);
-            detached += 1;
-          }
-          await markSavedCheckoutInstrumentRemoved(deps.db, {
+            return { instruments, removed };
+          });
+          instrumentIds.push(...page.removed.map((method) => method.instrumentId));
+          alreadyRemoved += page.removed.filter((method) => method.wasRemoved).length;
+          if (page.instruments.length < 500) break;
+          const next = page.instruments.at(-1)!.instrument_id;
+          if (next <= afterInstrumentId) throw new Error("agent_grant_cleanup_cursor_invalid");
+          afterInstrumentId = next;
+        }
+        try {
+          await withAccountLock(accountId, async ({ db, eventStore }) => {
+            const payloads = await readCheckoutAffordancePayloads(db, accountId, revokedAt);
+            await eventStore.appendToStreams!([
+              {
+                streamId: `payments.checkout-affordances-${accountId}`,
+                expectedVersion: "any",
+                context,
+                events: payloads.map((payload) => ({
+                  eventType: "payments.checkout-affordances-published",
+                  payload,
+                })),
+              },
+              {
+                streamId,
+                expectedVersion: 0,
+                context,
+                events: [{ eventType: "payments.agent-grant-cleanup.completed", payload: completionPayload }],
+              },
+            ]);
+          });
+        } catch (error) {
+          if (!(await completed())) throw error;
+        }
+        return { detached, alreadyRemoved, instrumentIds };
+      }
+
+      for (const instrument of await listSavedCheckoutInstrumentsForAgentGrant(deps.db, { accountId, agentGrantId })) {
+        if (instrument.provider_reference) {
+          await deps.processorGateway.detachSavedPaymentMethod(instrument.provider_reference);
+          detached += 1;
+        }
+        await withAccountLock(accountId, async ({ db }) => {
+          await markSavedCheckoutInstrumentRemoved(db, {
             accountId,
             instrumentId: instrument.instrument_id,
             timestamp: revokedAt,
           });
-          await recordSavedCheckoutInstrumentAudit(deps.db, {
+          await recordSavedCheckoutInstrumentAudit(db, {
             auditId: `audit_agent_grant_revoked_${agentGrantId}_${instrument.instrument_id}`,
             instrumentId: instrument.instrument_id,
             accountId,
@@ -2218,46 +2323,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             performedByAccountId: accountId,
             createdAt: revokedAt,
           });
-          instrumentIds.push(instrument.instrument_id);
-        }
-        if (!owner || instruments.length < 500) break;
-        const next = instruments.at(-1)!.instrument_id;
-        if (next <= afterInstrumentId) throw new Error("agent_grant_cleanup_cursor_invalid");
-        afterInstrumentId = next;
+        });
+        instrumentIds.push(instrument.instrument_id);
       }
-
-      if (owner) {
-        const allInstruments = await listSavedCheckoutInstruments(deps.db, accountId);
-        try {
-          await deps.eventStore.appendToStreams!([
-            {
-              streamId: `payments.checkout-affordances-${accountId}`,
-              expectedVersion: "any",
-              context,
-              events: [
-                {
-                  eventType: "payments.checkout-affordances-published",
-                  payload: {
-                    accountId,
-                    savedCheckoutInstruments: allInstruments.map(mapCheckoutAffordanceInstrument),
-                    publishedAt: revokedAt,
-                  },
-                },
-              ],
-            },
-            {
-              streamId,
-              expectedVersion: 0,
-              context,
-              events: [{ eventType: "payments.agent-grant-cleanup.completed", payload: completionPayload }],
-            },
-          ]);
-        } catch (error) {
-          if (!(await completed())) throw error;
-        }
-      } else if (instrumentIds.length > 0) {
-        await publishCheckoutAffordances(accountId, context);
-      }
+      if (instrumentIds.length > 0)
+        await withAccountLock(accountId, (transaction) => publishCheckoutAffordances(accountId, context, transaction));
 
       return {
         detached,
@@ -2272,33 +2342,43 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       let updated = 0;
       let removed = 0;
       for (const { instrument, providerMethod } of answered) {
-        if (!providerMethod || providerMethod.removed) {
-          await markSavedCheckoutInstrumentRemoved(deps.db, { accountId, instrumentId: instrument.instrument_id });
-          removed += 1;
-          updated += 1;
-          continue;
-        }
-        await upsertSavedCheckoutInstrument(deps.db, {
-          instrumentId: instrument.instrument_id,
-          accountId,
-          paymentMethodCategory: providerMethod.paymentMethodCategory,
-          provider: providerMethod.processorName,
-          providerCustomerReference: providerMethod.providerCustomerReference ?? instrument.provider_customer_reference,
-          providerReference: providerMethod.providerReference,
-          providerFingerprint: providerMethod.paymentMethodFingerprint ?? instrument.provider_fingerprint ?? null,
-          displayLabel: providerMethod.displayLabel,
-          confirmationExperience: instrument.confirmation_experience,
-          readiness: providerMethod.readiness,
-          allowRedisplay: providerMethod.allowRedisplay,
-          consentId: instrument.consent_id,
-          consentText: instrument.consent_text,
-          isDefault: instrument.is_default,
+        // The processor was asked without the account's lock. Read the method again under it, so
+        // one that was removed meanwhile stays removed and the row keeps its agent grant.
+        const change = await withAccountLock(accountId, async ({ db }) => {
+          const current = await getSavedCheckoutInstrument(db, {
+            accountId,
+            instrumentId: instrument.instrument_id,
+          });
+          if (!current || current.readiness === "removed") return null;
+          if (!providerMethod || providerMethod.removed) {
+            await markSavedCheckoutInstrumentRemoved(db, { accountId, instrumentId: instrument.instrument_id });
+            return "removed";
+          }
+          await upsertSavedCheckoutInstrument(db, {
+            instrumentId: current.instrument_id,
+            accountId,
+            agentGrantId: current.agent_grant_id,
+            paymentMethodCategory: providerMethod.paymentMethodCategory,
+            provider: providerMethod.processorName,
+            providerCustomerReference: providerMethod.providerCustomerReference ?? current.provider_customer_reference,
+            providerReference: providerMethod.providerReference,
+            providerFingerprint: providerMethod.paymentMethodFingerprint ?? current.provider_fingerprint ?? null,
+            displayLabel: providerMethod.displayLabel,
+            confirmationExperience: current.confirmation_experience,
+            readiness: providerMethod.readiness,
+            allowRedisplay: providerMethod.allowRedisplay,
+            consentId: current.consent_id,
+            consentText: current.consent_text,
+            isDefault: current.is_default,
+          });
+          return "refreshed";
         });
-        updated += 1;
+        if (change) updated += 1;
+        if (change === "removed") removed += 1;
       }
 
       if (updated > 0) {
-        await publishCheckoutAffordances(accountId, context);
+        await withAccountLock(accountId, (transaction) => publishCheckoutAffordances(accountId, context, transaction));
       }
       // The methods that were answered are saved; the caller still learns the refresh was incomplete.
       if (failure) throw failure.reason;
@@ -2985,11 +3065,23 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       const payments = await listPaymentsNeedingReconciliation(deps.db, params);
       const providerOperations = await listPaymentProviderOperationsNeedingReconciliation(deps.db, params);
       const creationOwnerId = createId("claim");
-      const creations = await claimPaymentCreations(deps.db, creationOwnerId, params?.limit, params?.claimTtlMs);
+      const creationLimit = Math.max(1, Math.min(params?.limit ?? 100, 500));
+      const checkedCreations: string[] = [];
       let repaired = 0;
       let providerOperationsResolved = 0;
 
-      for (const { payment_id, operation_key } of creations) {
+      // Claimed one at a time, so a claim does not run out while the ones before it are checked.
+      while (checkedCreations.length < creationLimit) {
+        const [creation] = await claimPaymentCreations(
+          deps.db,
+          creationOwnerId,
+          1,
+          params?.claimTtlMs,
+          checkedCreations,
+        );
+        if (!creation) break;
+        const { payment_id, operation_key } = creation;
+        checkedCreations.push(operation_key);
         try {
           const outcome = await creationRecovery.reconcile(
             {
@@ -3064,7 +3156,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         repaired,
         attention: attentionItems.length,
         payment_ids: payments.map((payment) => payment.payment_id),
-        provider_operations_checked: providerOperations.length + creations.length,
+        provider_operations_checked: providerOperations.length + checkedCreations.length,
         provider_operations_resolved: providerOperationsResolved,
         attention_items: attentionItems,
       };
@@ -3271,6 +3363,15 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           }
           await transaction.lock(`account:${payment.buyer_account_id}`);
           const streamId = `payments.payment-${payment.payment_id}`;
+          // Reconciliation reports a capture whose money already went back. Part of it may be in dispute, which
+          // needs the capture on record, so only a payment that had failed is refused for that.
+          if (
+            webhookEvent.kind === "payment-captured" &&
+            !payment.captured_at &&
+            (webhookEvent.returnedMoney === "all" || (webhookEvent.returnedMoney && state.status === "failed"))
+          ) {
+            throw new PaymentWebhookInvariant("RecordPaymentCapture:validation_failed");
+          }
           if (state.creation) {
             if (state.status === "provider-pending") {
               const outcome =
@@ -3331,7 +3432,15 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 context,
               });
               break;
-            case "payment-captured":
+            case "payment-captured": {
+              if (state.status === "failed") {
+                try {
+                  await holdOrdersAgain(deps, payment, webhookEvent.occurredAt);
+                } catch (error) {
+                  if (!(error instanceof PaymentsDomainError)) throw error;
+                  throw new PaymentWebhookInvariant("RecordPaymentCapture:validation_failed");
+                }
+              }
               if (webhookEvent.savedPaymentMethod) {
                 const customer =
                   webhookEvent.savedPaymentMethod.providerCustomerReference ??
@@ -3363,6 +3472,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 context,
               });
               break;
+            }
             case "payment-failed":
               await commandHandler({
                 streamId,
@@ -3661,6 +3771,8 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         }
       }
 
+      // A failed payment that was captured after all is recorded only when no other payment is open for its orders.
+      payments.sort((left, right) => Number(left.status === "failed") - Number(right.status === "failed"));
       let open = false;
       for (const payment of payments) {
         if (unreachable) break;
@@ -3686,6 +3798,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
               ? await deps.processorGateway.closePayment(reference)
               : null;
           const current = closure ? verifiedProviderResult(payment, closure.result) : found;
+          if (current && hasNothingLeftToRecord(payment, current)) continue;
           if (current?.outcome === "captured") {
             confirmedCapture = true;
             const outcome = await applyProviderPaymentResult(payment, current, context);
@@ -3784,6 +3897,38 @@ async function loadOrdersForNewPayment(db: PgQueryable, orderIds: readonly Order
     if (earlier.length === 0) throw new PaymentsDomainError("The time to pay for this order has passed.");
   }
   return orders;
+}
+
+/**
+ * Lets a payment that failed be recorded as captured. An order takes one captured payment, and after the failure the
+ * buyer can have started another one.
+ */
+async function holdOrdersAgain(
+  { db, eventStore }: Pick<PaymentRuntimeDeps, "db" | "eventStore">,
+  payment: PaymentDetailRow,
+  updatedAt: string,
+) {
+  const message = "This payment was captured after it failed and its orders have another payment.";
+  const { repository } = paymentAggregate(eventStore);
+  for (const orderId of payment.order_ids) {
+    for (const id of await listPaymentIdsForOrderDeadline(db, orderId, payment.buyer_account_id)) {
+      if (id === payment.payment_id) continue;
+      const { status } = (await repository.load(`payments.payment-${id}`)).state;
+      assert(status === "failed" || status === "cancelled", message);
+    }
+  }
+  // A payment that started since then has reserved the orders.
+  assert(await restorePaymentCreationReservation(db, { paymentId: payment.payment_id, updatedAt }), message);
+}
+
+/** The payment failed and the processor refunded all it captured, so both sides agree that nothing was paid. */
+function hasNothingLeftToRecord(payment: PaymentDetailRow, result: ProcessorPaymentReconciliationResult) {
+  return (
+    payment.status === "failed" &&
+    result.outcome === "captured" &&
+    result.returnedMoney === "all" &&
+    !providerResultMismatch(payment, result)
+  );
 }
 
 function verifiedProviderResult(payment: PaymentDetailRow, result: ProcessorPaymentReconciliationResult | null) {

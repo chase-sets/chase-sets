@@ -13,7 +13,7 @@ import {
   quoteMarketplaceCheckoutFee,
 } from "../../payments/api/marketplace-checkout-fee-policy";
 import { getSavedCheckoutInstrument } from "../../payments/read-model/queries";
-import { compareMoney, normalizeMoneyAmount } from "../../../support/runtime-support/common";
+import { compareMoney, isCapturedInFull, normalizeMoneyAmount } from "../../../support/runtime-support/common";
 import { buildWalletFundingProjectionHandlers } from "../read-model/projection";
 import {
   fundingIdForProcessorReference,
@@ -529,6 +529,8 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       } else if (
         ["payment-authorized", "payment-captured", "payment-failed", "payment-cancelled"].includes(event.kind)
       ) {
+        // Reconciliation reports added funds whose money already went back.
+        if (event.kind === "payment-captured" && event.returnedMoney === "all" && !state.capturedAt) return true;
         const outcome =
           event.kind === "payment-authorized"
             ? "authorized"
@@ -575,6 +577,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
             note(fundingId, "funding-intent-missing");
             continue;
           }
+          const asked = { amount: state.quote.grossAmount, currencyCode: state.quote.currencyCode };
           const stale = Date.parse(now()) - Date.parse(state.quote.quotedAt) > 24 * 60 * 60 * 1000;
           if (stale && !state.submissionClaimed && state.status === "quoted") {
             state = (await command(fundingId, { type: "FailUnsubmitted", at: now() }, context)).state;
@@ -604,6 +607,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
                 context,
               );
               let outcome = result.outcome;
+              let held = result;
               let cancelled = outcome === "cancelled";
               if ((outcome === "pending" || outcome === "failed") && stale) {
                 const cancellation = await deps.processorGateway.cancelPayment(result.processorPaymentReference, {
@@ -611,8 +615,13 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
                 });
                 cancelled = cancellation.outcome === "cancelled";
                 outcome = cancelled ? "failed" : cancellation.outcome;
+                held = cancellation;
               }
-              if (outcome !== "pending" && outcome !== "unknown") {
+              if (outcome === "captured" && held.returnedMoney) {
+                note(fundingId, "funding-provider-money-returned");
+              } else if (outcome === "captured" && !isCapturedInFull(held, asked)) {
+                note(fundingId, "funding-provider-amount-mismatch");
+              } else if (outcome !== "pending" && outcome !== "unknown") {
                 const observed = await command(
                   fundingId,
                   {
