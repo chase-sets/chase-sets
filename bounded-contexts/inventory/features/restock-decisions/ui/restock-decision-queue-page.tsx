@@ -85,9 +85,7 @@ export function RestockDecisionQueuePage({
                   </Stack>
                   <Inline>
                     <LinkButton href={`/account/sales/${decision.order_id}`} tone="secondary" size="sm">
-                      {t("inventory.features.restockDecisions.ui.queue.view.order", {
-                        orderId: decision.order_id,
-                      })}
+                      {t("inventory.features.restockDecisions.ui.queue.view.order")}
                     </LinkButton>
                     <LinkButton href={`/account/inventory/items/${decision.item_id}`} tone="secondary" size="sm">
                       {t("inventory.features.restockDecisions.ui.queue.view.ledger")}
