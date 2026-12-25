@@ -20,7 +20,7 @@ import {
   listPendingCreditEntriesMaturedBy,
   listWalletEntries,
   type SettlementLedgerEntryRow,
-  type SettlementPrepaidItemRow,
+  type SettlementOpenPrepaidItems,
   type SettlementWalletRow,
 } from "../read-model/queries";
 import { buildWalletProjectionHandlers } from "../read-model/projection";
@@ -344,9 +344,7 @@ export type WalletServices = Readonly<{
    */
   getPrepaidBalance: (accountId: AccountId) => Promise<WalletPrepaidBalanceDetail>;
   /** Lists what an operator still has to look at across accounts. See `listOpenPrepaidItems`. */
-  listOpenPrepaidItems: (
-    params?: Readonly<{ limit?: number; offset?: number }>,
-  ) => Promise<{ items: SettlementPrepaidItemRow[]; total: number; kept_funding_fact_count: number }>;
+  listOpenPrepaidItems: (params?: Readonly<{ limit?: number; offset?: number }>) => Promise<SettlementOpenPrepaidItems>;
   /**
    * What a purchase can use from this wallet. A wallet that holds no Prepaid Balance answers its
    * available balance, as before. One that does is read from the wallet stream: unreserved prepaid
@@ -505,6 +503,21 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       }
     }
     throw new SettlementDomainError("Prepaid balance change did not converge.");
+  }
+
+  /**
+   * Opens the wallet before a prepaid command. Two first writers to an account with no wallet yet
+   * race on its first event; the one that loses finds the wallet open on its next attempt.
+   */
+  async function ensureWalletForPrepaid(params: Parameters<typeof ensureWallet>[0], context: EventStoreContext) {
+    for (let attempt = 0; attempt < WALLET_MAX_COMMIT_ATTEMPTS; attempt += 1) {
+      try {
+        await ensureWallet(params, context);
+        return;
+      } catch (error) {
+        if (!isConcurrencyConflict(error) || attempt === WALLET_MAX_COMMIT_ATTEMPTS - 1) throw error;
+      }
+    }
   }
 
   return {
@@ -806,7 +819,10 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
     prepaidBalanceEnabled,
     async creditPrepaidFunding({ accountId, ...funding }, context) {
       requirePrepaidBalance();
-      await ensureWallet({ accountId, currencyCode: funding.currencyCode, openedAt: funding.capturedAt }, context);
+      await ensureWalletForPrepaid(
+        { accountId, currencyCode: funding.currencyCode, openedAt: funding.capturedAt },
+        context,
+      );
       await commitPrepaidChange(accountId, { ...funding, type: "CreditPrepaidFunding" }, context);
     },
     async reservePrepaidRefund({ accountId, reservedAt, ...refund }, context) {
@@ -830,7 +846,7 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       requirePrepaidBalance();
       const paidAt = committedAt ?? new Date().toISOString();
       // A paid refund is never dropped: even with no wallet yet, one is opened to hold its exception.
-      await ensureWallet({ accountId, openedAt: paidAt }, context);
+      await ensureWalletForPrepaid({ accountId, openedAt: paidAt }, context);
       const { state } = await commitPrepaidChange(
         accountId,
         { ...refund, type: "CommitPrepaidRefund", committedAt: paidAt },
@@ -854,7 +870,10 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
     },
     async recordPrepaidDisputeLost({ accountId, ...dispute }, context) {
       requirePrepaidBalance();
-      await ensureWallet({ accountId, currencyCode: dispute.currencyCode, openedAt: dispute.recordedAt }, context);
+      await ensureWalletForPrepaid(
+        { accountId, currencyCode: dispute.currencyCode, openedAt: dispute.recordedAt },
+        context,
+      );
       await commitPrepaidChange(accountId, { ...dispute, type: "RecordPrepaidDisputeLost" }, context);
     },
     listOpenPrepaidItems: (params = {}) => listOpenPrepaidItems(deps.db, params),

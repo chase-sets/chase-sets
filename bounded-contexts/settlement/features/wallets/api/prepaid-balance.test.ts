@@ -587,6 +587,147 @@ describe("Prepaid Balance in the wallet runtime", () => {
     expect((await wallets.loadWalletState(SELLER)).prepaidBalanceAmount).toBe("25.00");
   });
 
+  describe("when it is turned off again after being on", () => {
+    function compose() {
+      const { eventStore } = createInMemoryEventStore();
+      const setting = { enabled: true };
+      const wallets = createWalletRuntime({
+        eventStore,
+        checkpointStore: createCheckpointStore(),
+        db: { query: async () => ({ rows: [] }) } as never,
+        prepaidBalanceEnabled: () => setting.enabled,
+      });
+      const prepaidEvents = async () =>
+        (await eventStore.readStream({ streamId: `settlement.wallet-${SELLER}` }))
+          .map((event) => event.eventType)
+          .filter((type) => type.startsWith("settlement.wallet.prepaid-"));
+      return { wallets, setting, prepaidEvents };
+    }
+    const spend = (wallets: WalletServices, ledgerEntryId: string, amount: string, spendHoldId: string) =>
+      wallets.postEntry(
+        {
+          accountId: SELLER,
+          ledgerEntryId: ledgerEntryId as never,
+          kind: "platform-purchase",
+          direction: "debit",
+          amount,
+          currencyCode: "usd",
+          fundsStatus: "available",
+          postedAt: AT,
+          spendHoldId,
+        },
+        context,
+      );
+
+    it("keeps the money a seller already holds visible and spendable, and writes no new prepaid work", async () => {
+      const { wallets, setting, prepaidEvents } = compose();
+      await fund(wallets, "wfp_1", "10.00");
+      await fund(wallets, "wfp_2", "20.00");
+      await earn(wallets, "5.00");
+      expect(await wallets.reservePrepaidRefund(refundOf("wfp_2", "wfr_1", "4.00"), context)).toMatchObject({
+        outcome: "reserved",
+      });
+      const before = await prepaidEvents();
+
+      setting.enabled = false;
+
+      // Nothing the seller holds is hidden: the balance, its lots and what a purchase can use.
+      const shown = await wallets.getPrepaidBalance(SELLER);
+      expect(shown.prepaidBalanceAmount).toBe("30.00");
+      expect(shown.lots.map((lot) => [lot.fundingId, lot.spendableAmount])).toEqual([
+        ["wfp_1", "10.00"],
+        ["wfp_2", "16.00"],
+      ]);
+      const wallet = { account_id: SELLER, available_balance_amount: "5.00", prepaid_balance_amount: "30.00" };
+      expect(await wallets.getSpendableBalanceAmount(wallet as never)).toBe("31.00");
+
+      // A checkout still spends added funds first, oldest lot first.
+      expect((await hold(wallets, "hold_1", "12.00")).heldAmount).toBe("12.00");
+      expect((await wallets.loadWalletState(SELLER)).spendHolds[0]).toMatchObject({
+        prepaidPortions: [
+          { fundingId: "wfp_1", amount: "10.00" },
+          { fundingId: "wfp_2", amount: "2.00" },
+        ],
+      });
+      await spend(wallets, "led_spend", "12.00", "hold_1");
+      await wallets.releaseSpendHold({ accountId: SELLER, holdId: "hold_1", reason: "payment-captured" }, context);
+      // So does a label, and a refunded label goes back to the same funds.
+      const label = {
+        accountId: SELLER,
+        kind: "platform-purchase" as const,
+        amount: "3.00",
+        currencyCode: "usd" as const,
+        fundsStatus: "available" as const,
+        postedAt: AT,
+      };
+      await wallets.postEntry(
+        { ...label, ledgerEntryId: "led_label" as never, direction: "debit", spendFromPrepaid: true },
+        context,
+      );
+      const spent = await wallets.loadWalletState(SELLER);
+      expect([spent.prepaidBalanceAmount, spent.availableBalanceAmount]).toEqual(["15.00", "5.00"]);
+      await wallets.postEntry(
+        {
+          ...label,
+          ledgerEntryId: "led_label_refund" as never,
+          direction: "credit",
+          refundOfLedgerEntryId: "led_label" as never,
+        },
+        context,
+      );
+      const returned = await wallets.loadWalletState(SELLER);
+      expect([returned.prepaidBalanceAmount, returned.availableBalanceAmount]).toEqual(["18.00", "5.00"]);
+
+      // No new funding, refund or dispute is written. The refund reserved earlier stays set aside.
+      await expect(fund(wallets, "wfp_3", "5.00")).rejects.toThrow("Prepaid Balance is not turned on.");
+      expect(await wallets.reservePrepaidRefund(refundOf("wfp_2", "wfr_2", "1.00"), context)).toEqual({
+        outcome: "refused",
+        reason: "unavailable",
+      });
+      const paidRefund = { ...refundOf("wfp_2", "wfr_1", "4.00"), reservationId: "prr_wfp_2_wfr_1", factId: "fact_1" };
+      await expect(wallets.commitPrepaidRefund(paidRefund, context)).rejects.toThrow(
+        "Prepaid Balance is not turned on.",
+      );
+      const waiting = await wallets.getPrepaidBalance(SELLER);
+      expect(waiting.refundReservations.map((reservation) => reservation.status)).toEqual(["active"]);
+      expect(waiting.lots[1]).toMatchObject({ reservedForRefundAmount: "4.00" });
+      expect(await prepaidEvents()).toEqual(before);
+
+      // Turned on again, the paid refund is debited once and nothing was lost in between.
+      setting.enabled = true;
+      expect(await wallets.commitPrepaidRefund(paidRefund, context)).toEqual({ outcome: "committed" });
+      const after = await wallets.loadWalletState(SELLER);
+      expect([after.prepaidBalanceAmount, after.availableBalanceAmount]).toEqual(["14.00", "5.00"]);
+    });
+
+    it("still takes back a lost dispute recorded before it was turned off, once its hold ends", async () => {
+      const { wallets, setting, prepaidEvents } = compose();
+      await fund(wallets, "wfp_1", "10.00");
+      await hold(wallets, "hold_1", "4.00");
+      await wallets.recordPrepaidDisputeLost(
+        {
+          accountId: SELLER,
+          disputeId: "dp_1",
+          fundingId: "wfp_1",
+          disputeAmount: "10.89",
+          disputeFeeAmount: "15.00",
+          currencyCode: "usd",
+          recordedAt: AT,
+        },
+        context,
+      );
+      expect((await wallets.getPrepaidBalance(SELLER)).disputes[0]).toMatchObject({ status: "pending" });
+
+      setting.enabled = false;
+      await wallets.releaseSpendHold({ accountId: SELLER, holdId: "hold_1", reason: "payment-failed" }, context);
+
+      // The loss was already on the wallet, so it is not left waiting for the setting.
+      const state = await wallets.loadWalletState(SELLER);
+      expect([state.prepaidBalanceAmount, state.availableBalanceAmount]).toEqual(["0.00", "-15.89"]);
+      expect((await prepaidEvents()).at(-1)).toBe("settlement.wallet.prepaid-clawed-back.v1");
+    });
+  });
+
   it("is off unless the deployment setting is exactly true", () => {
     expect(isPrepaidBalanceEnabled({})).toBe(false);
     expect(isPrepaidBalanceEnabled({ SETTLEMENT_PREPAID_BALANCE_ENABLED: "1" })).toBe(false);

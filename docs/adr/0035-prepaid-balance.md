@@ -125,7 +125,7 @@ as its own line, only for an account that has some.
 An operator with `payouts.reconcile` reads two things. `GET /wallet/prepaid/attention` lists,
 across accounts, Refund Reservations that have not ended, Refund Exceptions and lost disputes not
 yet taken back, from the `settlement_wallet_prepaid_items` read model, with the number of kept
-Wallet Funding facts (below). `GET /wallet/prepaid/accounts/{accountId}` reads one account's
+Wallet Funding facts and the ones held for an operator (below). `GET /wallet/prepaid/accounts/{accountId}` reads one account's
 lots, reservations, disputes and exceptions from its Wallet stream. The read model is rebuilt
 from the stream and decides nothing.
 
@@ -147,17 +147,59 @@ While it is off:
 - Spending is unchanged: with no lots, a spend takes nothing from Prepaid Balance and its events
   have the same shape as before.
 
-The setting changes with a deployment, which restarts the workers. A worker that starts with the
-setting on applies the kept facts, oldest first, a bounded number per start. A fact that arrives
-while facts are still kept applies that account's kept facts first, then itself, then a few more.
-A kept fact that cannot be applied stays kept with that account's later facts, so one account's
-order is never broken. The operator read shows how many facts are still kept; zero means the
-catch-up is done. Every command a kept fact drives is the same idempotent command a live fact
-drives, so applying one twice changes nothing.
+The setting changes with a deployment, which restarts the workers. Kept facts are then applied in
+three places. Each is bounded, and each is safe to repeat and to run on two workers at once,
+because every command a kept fact drives is the same idempotent command a live fact drives.
 
-Turning the setting off again stops new credits, refunds and dispute records. It does not freeze
-money already added: existing lots are still spent first, and a lost dispute already recorded is
-still taken back.
+- A worker that starts with the setting on applies the kept facts of up to 500 accounts.
+- Settlement's payout reconciliation job applies the kept facts of up to 100 accounts at the start
+  of each run (every five minutes unless configured otherwise). A kept funding is therefore
+  credited within one run of the setting being on, without waiting for a later fact or a restart.
+- A fact that arrives applies its own account's kept facts first, then itself, then the kept facts
+  of up to 25 other accounts.
+
+An account's kept facts are applied in the order they arrived. A funding is credited before its
+refund is committed or its lost dispute is taken back, so a Wallet never shows money that has
+already left. A lost dispute applied before its funding stays pending and is taken back when the
+funding is credited. A kept fact that cannot be applied stays kept with that account's later
+facts, so one account's order is never broken, and other accounts go on.
+
+One case cannot be made exact by order and is refused instead. Payments reports a paid refund only
+for a reservation Settlement granted, and Settlement grants one only against a credited lot. A paid
+refund of a funding that still waits to be credited is therefore a refund nothing here authorized,
+and crediting that funding in full would show money that has gone back to the card. That funding
+is not credited. Its kept facts, and any later fact about it, are held with the reason
+`refund-without-reservation`. A held fact is never applied automatically and the account's other
+fundings still apply. The operator read lists held facts; an operator works out what the account is
+owed from Payments' record of the funding and settles it with a balance correction.
+
+The operator read shows how many facts are still kept and how many of those are held. The catch-up
+is done when the two numbers are equal.
+
+A refund made at the card processor outside Payments produces no refunded fact, whether the setting
+is on or off. Payments records it for its own operators and the lot is corrected by hand.
+
+### Turning it off again
+
+Turning the setting off after it has been on hides nothing and takes nothing back.
+
+- Existing lots stay on the Wallet. The wallet read, the Money page, the amount a purchase can use
+  and the liability total still include them.
+- Spending still takes Prepaid Balance first, a spend hold still reserves it, and a refunded label
+  still returns to the lots it came from. These are fields on events that are written either way.
+- A lost dispute recorded before the switch is still taken back when the hold that delayed it ends.
+  That is the only prepaid event written while the setting is off, and only in an environment
+  where prepaid events already exist.
+- Nothing new starts. A captured funding, a paid refund or a lost dispute that arrives is kept and
+  applied in order when the setting is on again. A lot whose lost dispute is kept can still be
+  spent until then; what was spent is then taken from the account's other added funds or owed from
+  available balance, as for any lost dispute.
+- A refund `reserve` is refused as `unavailable`, and `commit` and `release` are refused. A Refund
+  Reservation that was active at the switch stays set aside: still part of the balance shown, not
+  spendable, until the setting is on again and its refund is finished.
+- Payments does not read this setting. A funding it captures while the setting is off has charged
+  the card and is kept, so the Wallet does not show it until the setting is on again. Stop Payments
+  from taking new fundings before leaving this setting off for longer than a deployment.
 
 ## Compatibility
 
@@ -172,7 +214,10 @@ money moved. Existing rows default the new columns to zero.
   added funds that cover what it owes.
 - Native runners that fold the Wallet stream or mirror the changed SQL must be updated before the
   setting is turned on anywhere they run.
-- A refund Payments asked for while the setting was off was refused and is final for that refund
-  ID; the account asks again with a new one.
+- A refund asked for while the setting was off was refused before anything was reserved or sent to
+  the card processor, and that answer is final for that refund ID. Whoever called
+  `POST /account/wallet-fundings/{id}/refunds` meets it: the seller's client today, the Money page
+  later. They ask again with a new refund ID once the setting is on and the funding is credited.
+  No operator action is needed.
 - The Money page does not offer adding funds yet; that is
   [#9569 Add funds and withdraw by attempted card refund on the Money page, with the fee shown and reachable from checkout](https://github.com/chase-sets/chase-sets/issues/9569).

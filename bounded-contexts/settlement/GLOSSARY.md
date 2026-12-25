@@ -66,21 +66,6 @@ A **Protection Recovery** is Settlement's immutable attribution of Inventory-rep
 
 A **Balance** is the current computed financial position of an account derived from ledger entries.
 
-## Prepaid Balance
-
-**Prepaid Balance** is money an account added to its Wallet by card. It can be spent on the platform and refunded to the card it came from. It is never paid out to a bank and is never part of available balance. The Wallet stream is its only authority; see [ADR 0035](../../docs/adr/0035-prepaid-balance.md).
-
-Notes:
-
-- A **Prepaid Lot** is the money of one captured Wallet Funding Payment. It is credited with the requested amount, not the card fee, exactly once.
-- A wallet spend (a Spend Hold, applied balance credit, a channel label charge, marketplace label postage) uses Prepaid Balance first, oldest lot first, then available balance. No other debit uses it.
-- **Spendable balance** is the one amount a purchase can use: unreserved Prepaid Balance plus available balance, less what Spend Holds reserve and less money owed, never below zero. For a Wallet without Prepaid Balance it is the available balance.
-- A **Wallet Funding Ledger Entry** is a read-model row for a movement of Prepaid Balance alone: kind `wallet-funding`, `wallet-funding-refund` or `wallet-funding-clawback`, with funds status `prepaid`.
-- A **Refund Reservation** sets an exact amount of one lot aside for one Wallet Funding Refund. It ends when the refund is known to be paid (one debit of that lot) or known not to have happened (released), never on a timer. Prepaid money that covers money the account owes is not refundable.
-- A **Refund Exception** records a paid refund that matches no exact open Refund Reservation. Nothing is debited for it.
-- A **Kept Wallet Funding Fact** is a fact from Payments that arrived while Prepaid Balance was turned off. It is applied to the Wallet, in arrival order, once the setting is on.
-- A **Prepaid Clawback** takes a lost card dispute's amount back from its lot, then other lots' unreserved money, then available balance. The processor's dispute fee is a separate `fee` debit. Money held or reserved before the dispute was recorded is not taken from under that hold or reservation.
-
 ## Account Linkage
 
 An **Account Linkage** is Settlement's event-sourced lifecycle for one opaque risk-cluster reference. Its `flagged` fact publishes the current linked account set and signal kind for downstream pair-scoped integrity decisions; its `cleared` fact reverses that state while retaining the last set so consumers can converge by replay. Raw address and payment-instrument source material remains private to Settlement.
@@ -248,3 +233,18 @@ A **Seller Checkout Risk Read** is Settlement's internal, versioned answer about
 ## Seller Checkout Risk Source Revision
 
 A **Seller Checkout Risk Source Revision** is the publication counter within one extant account-risk source row. Existing rows begin at revision 0 on upgrade; new rows publish 1 and subsequent actual row writes increment atomically. Projection loss and ordered UNLOGGED replay can reset the counter, so it is neither globally unique nor monotonic across reconstruction. An authoritative absent row carries revision 0 and a null timestamp; unavailable authority carries null source stamps.
+
+## Prepaid Balance
+
+**Prepaid Balance** is money an account added to its Wallet by card. It can be spent on the platform and refunded to the card it came from. It is never paid out to a bank and is never part of available balance. The Wallet stream is its only authority; see [ADR 0035](../../docs/adr/0035-prepaid-balance.md).
+
+Notes:
+
+- A **Prepaid Lot** is the money of one captured Wallet Funding Payment. It is credited with the requested amount, not the card fee, exactly once.
+- A wallet spend (a Spend Hold, applied balance credit, a channel label charge, marketplace label postage) uses Prepaid Balance first, oldest lot first, then available balance. No other debit uses it.
+- **Spendable balance** is the one amount a purchase can use: unreserved Prepaid Balance plus available balance, less what Spend Holds reserve and less money owed, never below zero. For a Wallet without Prepaid Balance it is the available balance.
+- A **Wallet Funding Ledger Entry** is a read-model row for a movement of Prepaid Balance alone: kind `wallet-funding`, `wallet-funding-refund` or `wallet-funding-clawback`, with funds status `prepaid`.
+- A **Refund Reservation** sets an exact amount of one lot aside for one Wallet Funding Refund. It ends when the refund is known to be paid (one debit of that lot) or known not to have happened (released), never on a timer. Prepaid money that covers money the account owes is not refundable.
+- A **Refund Exception** records a paid refund that matches no exact open Refund Reservation. Nothing is debited for it.
+- A **Kept Wallet Funding Fact** is a fact from Payments that arrived while Prepaid Balance was turned off. It is applied to the Wallet, in arrival order, once the setting is on. A kept fact that is **held** is the exception: a paid refund of a funding that was never credited, with that funding's other facts. A held fact is never applied; an operator settles it.
+- A **Prepaid Clawback** takes a lost card dispute's amount back from its lot, then other lots' unreserved money, then available balance. The processor's dispute fee is a separate `fee` debit. Money held or reserved before the dispute was recorded is not taken from under that hold or reservation.

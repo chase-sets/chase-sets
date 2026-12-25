@@ -499,24 +499,6 @@ try {
       throw error;
     });
     runtime = constructWorkerRuntime(marketplaceLabelPostageActivation);
-    // Wallet Funding facts kept while Prepaid Balance was off are applied when a worker starts with
-    // it on; with it off this reads nothing. A failure leaves them kept and does not stop the
-    // worker: arriving facts and the next start apply them again.
-    await applyKeptSettlementWalletFundingFacts(pools.settlement)
-      .then((result) => {
-        if (result.applied > 0 || result.failed > 0) {
-          logger.info("Applied wallet funding facts kept while Prepaid Balance was off.", {
-            type: "settlement.prepaid_balance.kept_facts_applied",
-            ...result,
-          });
-        }
-      })
-      .catch((error: unknown) => {
-        logger.error("Wallet funding facts kept while Prepaid Balance was off could not be applied.", {
-          type: "settlement.prepaid_balance.kept_facts_failed",
-          error,
-        });
-      });
   }
 } catch (error) {
   // A failed startup frees the admission now rather than at its expiry.
@@ -587,6 +569,26 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,
 });
+// Wallet Funding facts kept while Prepaid Balance was off are applied when a worker starts with it
+// on; with it off this reads nothing. A failure leaves them kept and does not stop the worker:
+// Settlement's payout reconciliation schedule and arriving facts apply them again.
+if (config.runtimeProfile !== "landing") {
+  await applyKeptSettlementWalletFundingFacts(pools.settlement)
+    .then((result) => {
+      if (result.applied > 0 || result.held > 0 || result.failed > 0) {
+        logger.info("Applied wallet funding facts kept while Prepaid Balance was off.", {
+          type: "settlement.prepaid_balance.kept_facts_applied",
+          ...result,
+        });
+      }
+    })
+    .catch((error: unknown) => {
+      logger.error("Wallet funding facts kept while Prepaid Balance was off could not be applied.", {
+        type: "settlement.prepaid_balance.kept_facts_failed",
+        error,
+      });
+    });
+}
 const discoveryCategoryDispatch = discoveryCategory.state === "native" ? discoveryCategory.dispatch : undefined;
 const discoverySearchDispatch = discoveryCategory.state === "native" ? discoveryCategory.searchDispatch : undefined;
 const discoveryPickerDispatch = discoveryCategory.state === "native" ? discoveryCategory.pickerDispatch : undefined;

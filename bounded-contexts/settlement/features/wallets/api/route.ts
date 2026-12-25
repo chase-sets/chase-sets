@@ -1,5 +1,5 @@
+import { parseTypedIdBoundary, TypedIdBoundaryDomainError } from "@chase-sets/http/typed-id";
 import { t } from "@chase-sets/localization";
-import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { Hono } from "hono";
 import type { SettlementApiEnv } from "../../../api";
 import type { WalletServices } from "./runtime";
@@ -63,8 +63,9 @@ export function createWalletRoutes(services: WalletServices) {
 
   /**
    * Operator view of Prepaid Balance work across accounts: refund reservations that have not ended,
-   * paid refunds the wallet did not debit, lost disputes not yet taken back, and how many Wallet
-   * Funding facts are still kept from a time Prepaid Balance was off.
+   * paid refunds the wallet did not debit, lost disputes not yet taken back, how many Wallet
+   * Funding facts are still kept from a time Prepaid Balance was off, and which of them are held
+   * for an operator instead of being applied.
    */
   app.get("/wallet/prepaid/attention", async (c) => {
     const access = requireWalletAccess(c, "payouts.reconcile");
@@ -78,6 +79,8 @@ export function createWalletRoutes(services: WalletServices) {
     return c.json({
       prepaid_balance_enabled: services.prepaidBalanceEnabled(),
       kept_funding_fact_count: result.kept_funding_fact_count,
+      held_funding_fact_count: result.held_funding_fact_count,
+      held_funding_facts: result.held_funding_facts,
       items: result.items,
       total: result.total,
       count: result.items.length,
@@ -90,7 +93,14 @@ export function createWalletRoutes(services: WalletServices) {
     if (access.response) {
       return access.response;
     }
-    return c.json(await services.getPrepaidBalance(c.req.param("accountId") as AccountId));
+    try {
+      return c.json(
+        await services.getPrepaidBalance(parseTypedIdBoundary(c.req.param("accountId"), "acc", "accountId")),
+      );
+    } catch (error) {
+      if (error instanceof TypedIdBoundaryDomainError) return c.json(error.body, 400);
+      throw error;
+    }
   });
 
   app.get("/wallet/entries", async (c) => {

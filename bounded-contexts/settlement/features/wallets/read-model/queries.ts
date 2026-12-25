@@ -609,17 +609,41 @@ export type SettlementPrepaidItemRow = Readonly<{
 }>;
 
 /**
+ * A Wallet Funding fact that was set aside instead of being applied to the wallet. It stays until an
+ * operator has settled what the account is owed; nothing applies it automatically.
+ */
+export type SettlementHeldFundingFactRow = Readonly<{
+  event_id: string;
+  event_type: string;
+  account_id: string;
+  funding_id: string;
+  held_reason: string;
+  kept_at: string;
+}>;
+
+export type SettlementOpenPrepaidItems = Readonly<{
+  items: SettlementPrepaidItemRow[];
+  total: number;
+  /** Every Wallet Funding fact not yet applied, waiting or held. */
+  kept_funding_fact_count: number;
+  held_funding_fact_count: number;
+  /** The oldest held facts, at most 50. */
+  held_funding_facts: SettlementHeldFundingFactRow[];
+}>;
+
+/**
  * What an operator needs to look at for Prepaid Balance, oldest first: refund reservations that have
  * not ended, paid refunds that matched no reservation, and lost disputes not yet taken back. Also
- * counts Wallet Funding facts still kept from a time Prepaid Balance was off.
+ * counts Wallet Funding facts still kept from a time Prepaid Balance was off, and lists the ones
+ * that are held for an operator.
  */
 export async function listOpenPrepaidItems(
   db: PgQueryable,
   params: Readonly<{ limit?: number; offset?: number }> = {},
-): Promise<{ items: SettlementPrepaidItemRow[]; total: number; kept_funding_fact_count: number }> {
+): Promise<SettlementOpenPrepaidItems> {
   const limit = Math.min(Math.max(Math.trunc(params.limit ?? 50) || 50, 1), 200);
   const offset = Math.max(Math.trunc(params.offset ?? 0) || 0, 0);
-  const [items, totals] = await Promise.all([
+  const [items, totals, held] = await Promise.all([
     db.query<SettlementPrepaidItemRow>(
       `SELECT account_id, item_kind, item_id, funding_id, refund_id,
               amount::text AS amount, fee_amount::text AS fee_amount, status, reason,
@@ -630,16 +654,27 @@ export async function listOpenPrepaidItems(
        LIMIT $1 OFFSET $2`,
       [limit, offset],
     ),
-    db.query<{ open_items: string; kept_facts: string }>(
+    db.query<{ open_items: string; kept_facts: string; held_facts: string }>(
       `SELECT
          (SELECT COUNT(*) FROM settlement_wallet_prepaid_items
            WHERE status IN ('active', 'open', 'pending'))::text AS open_items,
-         (SELECT COUNT(*) FROM settlement_wallet_funding_kept_facts)::text AS kept_facts`,
+         (SELECT COUNT(*) FROM settlement_wallet_funding_kept_facts)::text AS kept_facts,
+         (SELECT COUNT(*) FROM settlement_wallet_funding_kept_facts
+           WHERE held_reason IS NOT NULL)::text AS held_facts`,
+    ),
+    db.query<SettlementHeldFundingFactRow>(
+      `SELECT event_id, event_type, account_id, funding_id, held_reason, kept_at
+       FROM settlement_wallet_funding_kept_facts
+       WHERE held_reason IS NOT NULL
+       ORDER BY kept_sequence ASC
+       LIMIT 50`,
     ),
   ]);
   return {
     items: items.rows,
     total: Number(totals.rows[0]?.open_items ?? 0),
     kept_funding_fact_count: Number(totals.rows[0]?.kept_facts ?? 0),
+    held_funding_fact_count: Number(totals.rows[0]?.held_facts ?? 0),
+    held_funding_facts: held.rows,
   };
 }

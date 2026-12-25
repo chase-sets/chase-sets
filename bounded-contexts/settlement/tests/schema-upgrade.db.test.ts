@@ -694,4 +694,157 @@ ALTER TABLE settlement_account_risk_sources
       ]),
     );
   });
+  it("adds the Prepaid Balance columns and tables to a fresh and a populated older schema without changing rows", async () => {
+    const pool = pools.settlement;
+    const migrationIds = [
+      "20261224_settlement_wallet_prepaid_balance",
+      "20261225_settlement_wallet_prepaid_items_and_kept_facts",
+    ];
+    const prepaidColumns = async () =>
+      (
+        await pool.query(
+          `SELECT table_name, column_name, data_type, is_nullable, column_default
+           FROM information_schema.columns
+           WHERE table_schema = current_schema()
+             AND ((table_name = 'settlement_wallet_pages' AND column_name = 'prepaid_balance_amount')
+               OR (table_name IN ('settlement_ledger_entry_pages', 'settlement_wallet_spend_holds')
+                 AND column_name = 'prepaid_amount'))
+           ORDER BY table_name`,
+        )
+      ).rows;
+    const tableColumns = async (tableName: string) =>
+      (
+        await pool.query<{ column_name: string }>(
+          `SELECT column_name FROM information_schema.columns
+           WHERE table_schema = current_schema() AND table_name = $1
+           ORDER BY ordinal_position`,
+          [tableName],
+        )
+      ).rows.map((row) => row.column_name);
+    const indexes = async () =>
+      (
+        await pool.query<{ indexname: string }>(
+          `SELECT indexname FROM pg_indexes
+           WHERE schemaname = current_schema()
+             AND tablename IN ('settlement_wallet_prepaid_items', 'settlement_wallet_funding_kept_facts')
+           ORDER BY indexname`,
+        )
+      ).rows.map((row) => row.indexname);
+    const ledger = async () =>
+      (
+        await pool.query(
+          "SELECT * FROM bounded_context_schema_migrations WHERE migration_id = ANY($1::text[]) ORDER BY migration_id",
+          [migrationIds],
+        )
+      ).rows;
+    const expectedColumn = { data_type: "numeric", is_nullable: "NO", column_default: "0" };
+    const expectedColumns = [
+      { table_name: "settlement_ledger_entry_pages", column_name: "prepaid_amount", ...expectedColumn },
+      { table_name: "settlement_wallet_pages", column_name: "prepaid_balance_amount", ...expectedColumn },
+      { table_name: "settlement_wallet_spend_holds", column_name: "prepaid_amount", ...expectedColumn },
+    ];
+    const expectedItemColumns = [
+      "account_id",
+      "item_kind",
+      "item_id",
+      "funding_id",
+      "refund_id",
+      "amount",
+      "fee_amount",
+      "status",
+      "reason",
+      "opened_at",
+      "closed_at",
+      "updated_at",
+    ];
+    const expectedKeptColumns = [
+      "event_id",
+      "kept_sequence",
+      "event_type",
+      "account_id",
+      "funding_id",
+      "event_data",
+      "event_context",
+      "held_reason",
+      "kept_at",
+    ];
+    const expectedIndexes = [
+      "settlement_wallet_funding_kept_facts_account_idx",
+      "settlement_wallet_funding_kept_facts_order_idx",
+      "settlement_wallet_funding_kept_facts_pkey",
+      "settlement_wallet_prepaid_items_open_idx",
+      "settlement_wallet_prepaid_items_pkey",
+    ];
+    const expectCurrentShape = async () => {
+      expect(await prepaidColumns()).toEqual(expectedColumns);
+      expect(await tableColumns("settlement_wallet_prepaid_items")).toEqual(expectedItemColumns);
+      expect(await tableColumns("settlement_wallet_funding_kept_facts")).toEqual(expectedKeptColumns);
+      expect(await indexes()).toEqual(expectedIndexes);
+    };
+
+    // A fresh schema.
+    await bootstrapContextDatabase(settlementModule, pool);
+    await expectCurrentShape();
+    const freshLedger = await ledger();
+    expect(freshLedger.map((row) => row.migration_id)).toEqual(migrationIds);
+    await bootstrapContextDatabase(settlementModule, pool);
+    expect(await ledger()).toEqual(freshLedger);
+    await expectCurrentShape();
+
+    // A populated schema from before Prepaid Balance: the same tables without its columns, tables
+    // or ledger rows, holding a wallet, a ledger entry and an active spend hold.
+    await pool.query("DROP TABLE settlement_wallet_prepaid_items");
+    await pool.query("DROP TABLE settlement_wallet_funding_kept_facts");
+    await pool.query("ALTER TABLE settlement_wallet_pages DROP COLUMN prepaid_balance_amount");
+    await pool.query("ALTER TABLE settlement_ledger_entry_pages DROP COLUMN prepaid_amount");
+    await pool.query("ALTER TABLE settlement_wallet_spend_holds DROP COLUMN prepaid_amount");
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = ANY($1::text[])", [
+      migrationIds,
+    ]);
+    expect(await prepaidColumns()).toEqual([]);
+    await pool.query(`INSERT INTO settlement_wallet_pages (
+        account_id, currency_code, pending_balance_amount, available_balance_amount,
+        total_credited_amount, total_debited_amount, opened_at, updated_at
+      ) VALUES ('acc_prepaid_upgrade', 'USD', 3.25, 41.10, 60.00, 15.65,
+        '2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z')`);
+    await pool.query(`INSERT INTO settlement_ledger_entry_pages (
+        ledger_entry_id, account_id, kind, direction, amount, currency_code, funds_status,
+        order_id, posted_at, available_at, updated_at
+      ) VALUES ('led_prepaid_upgrade', 'acc_prepaid_upgrade', 'sale-proceeds', 'credit', 41.10, 'USD',
+        'available', 'ord_prepaid_upgrade', '2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z',
+        '2026-12-02T00:00:00.000Z')`);
+    await pool.query(`INSERT INTO settlement_wallet_spend_holds (
+        hold_id, account_id, payment_id, amount, currency_code, status, placed_at, expires_at, updated_at
+      ) VALUES ('whd_prepaid_upgrade', 'acc_prepaid_upgrade', 'pay_prepaid_upgrade', 7.40, 'USD', 'active',
+        '2026-12-02T00:00:00.000Z', '2026-12-02T00:30:00.000Z', '2026-12-02T00:00:00.000Z')`);
+    const rows = async () => ({
+      wallets: (await pool.query("SELECT * FROM settlement_wallet_pages ORDER BY account_id")).rows,
+      entries: (await pool.query("SELECT * FROM settlement_ledger_entry_pages ORDER BY ledger_entry_id")).rows,
+      holds: (await pool.query("SELECT * FROM settlement_wallet_spend_holds ORDER BY hold_id")).rows,
+    });
+    const before = await rows();
+    expect([before.wallets.length, before.entries.length, before.holds.length]).toEqual([1, 1, 1]);
+
+    await bootstrapContextDatabase(settlementModule, pool);
+    await expectCurrentShape();
+    const upgraded = await rows();
+    expect(upgraded).toEqual({
+      wallets: before.wallets.map((row) => ({ ...row, prepaid_balance_amount: "0.00" })),
+      entries: before.entries.map((row) => ({ ...row, prepaid_amount: "0.00" })),
+      holds: before.holds.map((row) => ({ ...row, prepaid_amount: "0.00" })),
+    });
+    expect((await pool.query("SELECT count(*)::int AS n FROM settlement_wallet_prepaid_items")).rows).toEqual([
+      { n: 0 },
+    ]);
+    expect((await pool.query("SELECT count(*)::int AS n FROM settlement_wallet_funding_kept_facts")).rows).toEqual([
+      { n: 0 },
+    ]);
+    const upgradedLedger = await ledger();
+    expect(upgradedLedger.map((row) => row.migration_id)).toEqual(migrationIds);
+
+    await bootstrapContextDatabase(settlementModule, pool);
+    expect(await ledger()).toEqual(upgradedLedger);
+    expect(await rows()).toEqual(upgraded);
+    await expectCurrentShape();
+  });
 });

@@ -149,7 +149,21 @@ describe("settlement wallet reads for Prepaid Balance", () => {
       closed_at: null,
       updated_at: "2026-12-02T02:00:00.000Z",
     };
-    const listOpenPrepaidItems = vi.fn(async () => ({ items: [item], total: 4, kept_funding_fact_count: 2 }));
+    const heldFact = {
+      event_id: "evt_held_1",
+      event_type: "payments.wallet-funding-captured",
+      account_id: "acc_seller",
+      funding_id: "wfp_9",
+      held_reason: "refund-without-reservation",
+      kept_at: "2026-12-02T03:00:00.000Z",
+    };
+    const listOpenPrepaidItems = vi.fn(async () => ({
+      items: [item],
+      total: 4,
+      kept_funding_fact_count: 2,
+      held_funding_fact_count: 1,
+      held_funding_facts: [heldFact],
+    }));
     const app = createApp({ listOpenPrepaidItems, prepaidBalanceEnabled: () => false }, ["payouts.reconcile"]);
 
     const response = await app.request("/wallet/prepaid/attention?limit=1&offset=3");
@@ -159,6 +173,8 @@ describe("settlement wallet reads for Prepaid Balance", () => {
     await expect(response.json()).resolves.toEqual({
       prepaid_balance_enabled: false,
       kept_funding_fact_count: 2,
+      held_funding_fact_count: 1,
+      held_funding_facts: [heldFact],
       items: [item],
       total: 4,
       count: 1,
@@ -175,6 +191,16 @@ describe("settlement wallet reads for Prepaid Balance", () => {
     expect(response.status).toBe(200);
     expect(getPrepaidBalance).toHaveBeenCalledWith("acc_seller");
     await expect(response.json()).resolves.toEqual(detail);
+  });
+
+  it("refuses an account id that is not one before reading anything", async () => {
+    const getPrepaidBalance = vi.fn();
+    const app = createApp({ getPrepaidBalance }, ["payouts.reconcile"]);
+
+    const response = await app.request("/wallet/prepaid/accounts/usr_someone");
+
+    expect(response.status).toBe(400);
+    expect(getPrepaidBalance).not.toHaveBeenCalled();
   });
 
   it.each(["/wallet/prepaid/attention", "/wallet/prepaid/accounts/acc_seller"])(
