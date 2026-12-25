@@ -102,28 +102,6 @@
   width: 100%;
 }
 
-.badge {
-  display: inline-flex;
-  align-items: center;
-  justify-self: start;
-  padding: 0.125rem var(--space-2);
-  border-radius: var(--radius-md);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.badge[data-tone="success"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.badge[data-tone="info"] {
-  background: var(--color-info-soft);
-  color: var(--color-info);
-}
-.solid[data-tone="success"] {
-  background: var(--color-success);
-  color: var(--color-primary-foreground);
-}
-
 /* The shell's flush nav and footer. */
 .nav {
   display: flex;
@@ -886,8 +864,7 @@
 }
 @media (forced-colors: active) {
   .sample,
-  .chip,
-  .badge {
+  .chip {
     border: 1px solid CanvasText;
   }
 }

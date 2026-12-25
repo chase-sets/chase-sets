@@ -162,6 +162,14 @@ describe("Corten paint drift guard", () => {
     ]);
   });
 
+  it("holds the public site's statuses and tags to the kit's badge", () => {
+    const page = "deployables/corten-pilot/public/src/views/home_page.css";
+    expect(checkLocalBadges({ [page]: ".chip {\n  display: grid;\n}" })).toEqual([]);
+    expect(checkLocalBadges({ [page]: ".row {\n  gap: 0;\n}\n.badge {\n  color: green;\n}" })).toEqual([
+      `${page}:4: draw .badge with platform::ui::badge::Badge instead of a page's own rule.`,
+    ]);
+  });
+
   it("holds the folded summary on a phone to the kit's", () => {
     const page = "deployables/corten-pilot/marketplace/src/views/payment_page.css";
     expect(

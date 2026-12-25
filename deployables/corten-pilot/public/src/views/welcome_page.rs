@@ -10,7 +10,10 @@ use corten::prelude::*;
 use corten_ui::{Copied, CopyButton};
 use platform::{
     buttons::{outline, primary},
-    ui::progress::{Progress as KitProgress, ProgressSize, ProgressTone},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        progress::{Progress as KitProgress, ProgressSize, ProgressTone},
+    },
 };
 
 use super::home_page::handlers;
@@ -134,7 +137,9 @@ pub fn WelcomePage<'a>(t: HomeMsg, p: Pilot, screen: &'a Screen, saved: Option<S
                             </p>
                         </div>
                         if screen.goal_reached() {
-                            <span class={Badge}>{t.welcome_referral_progress_complete()}</span>
+                            <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                                {t.welcome_referral_progress_complete()}
+                            </span>
                         }
                     </div>
                     <div class={Card}>

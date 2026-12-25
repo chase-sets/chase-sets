@@ -9,7 +9,10 @@ use corten::{
     prelude::*,
 };
 
-use platform::buttons::{outline, primary};
+use platform::{
+    buttons::{outline, primary},
+    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+};
 
 use super::home_page::{Icon, IconName, WaitlistFormId, handlers};
 use crate::{
@@ -295,7 +298,9 @@ pub fn FeeCalculator<'a>(t: HomeMsg, c: CompareMsg, p: Pilot, calculator: &'a Ca
             }
             <div class={Card}>
                 <div class={Actions}>
-                    <span class={Badge}>{t.home_fee_calculator_founders_badge()}</span>
+                    <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>
+                        {t.home_fee_calculator_founders_badge()}
+                    </span>
                     <a class={outline()} href={crate::app::url::Founders.href()}>
                         {t.home_fee_calculator_founders_action()}
                     </a>

@@ -12,8 +12,11 @@ use platform::{
     chart::{Chart, Point, TimeSeries},
     ink_foil::{ActionRow, Density, FoilAction, FoilPanel},
     numeric_value::MoneyDisplay,
-    ui::button::ButtonVariant,
-    ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::ButtonVariant,
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+    },
 };
 
 use crate::{
@@ -210,7 +213,9 @@ pub fn MarketPage<'a>(t: MarketMsg, p: Pilot, screen: &'a Screen) -> impl Render
                             />
                         </dl>
                         if let Some(rate) = &group.sell_through {
-                            <p class={Badge}>{rate}</p>
+                            <div>
+                                <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>{rate}</span>
+                            </div>
                         }
                     </section>
                 </div>

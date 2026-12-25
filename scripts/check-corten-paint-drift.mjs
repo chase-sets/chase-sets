@@ -144,7 +144,7 @@ export function checkTouchHover(sources) {
 }
 
 /** The apps whose statuses and tags are all the kit's. */
-const badgeApps = [`${governedPrefix}admin/`, `${governedPrefix}marketplace/`];
+const badgeApps = ["admin", "marketplace", "public"].map((app) => `${governedPrefix}${app}/`);
 /** The count on a navigation entry sits over its icon, so it is not one of the page's badges. */
 const ownBadgeFiles = new Set([`${governedPrefix}marketplace/src/views/market_nav.css`]);
 

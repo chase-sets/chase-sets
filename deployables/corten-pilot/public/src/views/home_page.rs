@@ -18,6 +18,7 @@ use platform::{
     glyphs,
     surface::{Elevation, Surface},
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button as KitButton, ButtonSize, ButtonVariant},
         icon::Icon as KitIcon,
         motion::{Effect, Motion},
@@ -320,7 +321,7 @@ fn SampleOrder(t: HomeMsg) -> impl Render {
                         <th scope="row">{t.home_collection_total()}</th>
                         <td>{&split}</td>
                         <td>
-                            <span class={(Badge, Solid)} data-tone="success">{&together}</span>
+                            <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Solid }}>{&together}</span>
                         </td>
                     </tr>
                 </tbody>
@@ -406,7 +407,7 @@ fn SignupPanel<'a>(t: HomeMsg, screen: &'a Screen, panel: Panel) -> impl Render 
         <div class={(Panel, hero.then_some(PanelHero))} id={id} data-panel={panel.as_str()}>
             if let Some(game) = prefill.filter(|_| hero) {
                 <p class={Prefill}>
-                    <span class={Badge} data-tone="info">{game}</span>
+                    <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>{game}</span>
                     <span class={Note}>{t.waitlist_game_prefill()}</span>
                 </p>
             }
@@ -661,7 +662,7 @@ fn Fees(t: HomeMsg) -> impl Render {
                         <tr>
                             <th scope="row">{t.home_seller_economics_comparison_row_you_keep_label()}</th>
                             <td>
-                                <span class={(Badge, Solid)} data-tone="success">
+                                <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Solid }}>
                                     {t.home_seller_economics_comparison_row_you_keep_chase_sets()}
                                 </span>
                             </td>
@@ -672,7 +673,12 @@ fn Fees(t: HomeMsg) -> impl Render {
                 </table>
             </div>
             <section class={Draft} data-section="founders_offer" aria-labelledby="founders-offer">
-                <h3 class={(Badge, DraftTitle)} data-tone="info" id="founders-offer">{t.home_founders_offer_title()}</h3>
+                <h3
+                    class={(Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }, DraftTitle)}
+                    id="founders-offer"
+                >
+                    {t.home_founders_offer_title()}
+                </h3>
                 <p class={Note}>{t.home_founders_offer_description()}</p>
                 <a
                     class={KitButton { variant: ButtonVariant::Link, size: ButtonSize::Sm }}

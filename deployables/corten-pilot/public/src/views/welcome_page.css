@@ -142,14 +142,6 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
-.badge {
-  justify-self: start;
-  padding: 0.125rem var(--space-2);
-  border-radius: 999px;
-  background: var(--color-success-soft);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
 .actions {
   display: flex;
   flex-wrap: wrap;
