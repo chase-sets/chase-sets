@@ -100,7 +100,7 @@ function createDeadlineDb(
   paymentIdOnRecheck: (orderId: string) => string | null | "no longer due" = () => paymentId,
   captureReceived: (orderId: string, recheck: boolean) => boolean = () => false,
 ) {
-  return {
+  const db = {
     query: vi.fn(async (text: string, values?: readonly unknown[]) => {
       queryCalls.push({ text, values });
       if (text.includes("page.order_id = $2")) {
@@ -156,7 +156,9 @@ function createDeadlineDb(
 
       return { rows: [], rowCount: 0 };
     }),
+    connect: async () => ({ query: db.query, release: () => {} }),
   };
+  return db;
 }
 
 const shippingQuotePolicy = {
@@ -558,6 +560,7 @@ describe("ordering order runtime: payment deadlines", () => {
       eventStore,
       checkpointStore: createCheckpointStore(),
       db: {
+        ...db,
         query: async (text: string, values?: readonly unknown[]) => {
           const result = await db.query(text, values);
           return {

@@ -85,6 +85,7 @@ counter fallback is used.
 5. Self-service purchase cancellation refunds include the cancelled order total plus the allocated Marketplace Checkout Fee.
 6. A processor write that gets no answer has an unknown outcome. Only a refusal from the processor records a failure; everything else is repeated with the same idempotency key.
 7. A refund's id is derived from the cancelled order, support request or remedy it belongs to, so every delivery of that fact names the same refund.
+8. The processor can still capture a payment after it reported a failure, and Payments then records the capture. It waits for an operator instead while the orders have another payment, or when the payment used account balance, which went back to the buyer at the failure.
 
 ## Tests
 
