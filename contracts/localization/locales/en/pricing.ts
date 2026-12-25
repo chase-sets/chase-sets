@@ -327,6 +327,8 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.editor.anchor.lowest": "Lowest competing listing",
   "pricing.features.repricingPolicies.ui.editor.anchor.percentile": "A percentile of listings priced by hand",
   "pricing.features.repricingPolicies.ui.editor.anchor.lastSold": "Last sold price",
+  "pricing.features.repricingPolicies.ui.editor.anchor.lastSold.help":
+    "The middle price of the last 3 sales, each to a different buyer. Your own sales and purchases don't count. With fewer than 3 recent sales, we skip this starting price.",
   "pricing.features.repricingPolicies.ui.editor.anchor.curveObjective": "Pricing goal",
   "pricing.features.repricingPolicies.ui.policyBody.anchor.curveObjective": "Pricing goal: {goal}",
   "pricing.features.repricingPolicies.ui.goal.fixedPercentile": "Price at the {percentile}th market percentile",
@@ -680,7 +682,7 @@ export const pricingEnglishTranslations = {
     "Lowest listing, never below {percent}% of the market estimate",
   "pricing.features.repricingPolicies.ui.policyBody.anchor.compPercentile":
     "{percentile}th percentile of listings priced by hand",
-  "pricing.features.repricingPolicies.ui.policyBody.anchor.lastSold": "Last sold price",
+  "pricing.features.repricingPolicies.ui.policyBody.anchor.lastSold": "Last sold price (middle of the last 3 sales)",
   "pricing.features.repricingPolicies.ui.policyBody.anchor.then": "{first}, then {rest}",
   "pricing.features.repricingPolicies.ui.policyBody.offset.percent": "{percent}% from the starting price",
   "pricing.features.repricingPolicies.ui.policyBody.offset.absolute": "{amount} from the starting price",
@@ -775,6 +777,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.column.evaluated": "Checked",
   "pricing.features.repricingPolicies.ui.activity.price.change": "{current} → {target}",
   "pricing.features.repricingPolicies.ui.activity.anchor.none": "No starting price",
+  "pricing.features.repricingPolicies.ui.activity.anchor.sale": "{amount} on {date}",
   "pricing.features.repricingPolicies.ui.activity.frozen": "Prices held · {count} listings",
   "pricing.features.repricingPolicies.ui.activity.frozen.until": "Resumes {frozenUntil}",
   "pricing.features.repricingPolicies.ui.activity.more": "Show more activity",
@@ -820,7 +823,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.stratum.marketEstimateNoManualListings":
     "Market estimate, as no listings are priced by hand",
   "pricing.features.repricingPolicies.ui.activity.stratum.marketEstimate": "Market estimate",
-  "pricing.features.repricingPolicies.ui.activity.stratum.lastSold": "Last sold price",
+  "pricing.features.repricingPolicies.ui.activity.stratum.lastSold": "Middle of the last 3 sales",
   "pricing.features.repricingPolicies.ui.activity.clamp.floor": "Floor",
   "pricing.features.repricingPolicies.ui.activity.clamp.ceiling": "Ceiling",
   "pricing.features.repricingPolicies.ui.activity.clamp.maxMove": "Largest change",

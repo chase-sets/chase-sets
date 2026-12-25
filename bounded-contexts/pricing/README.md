@@ -54,7 +54,7 @@ path. The same evaluator powers dry-run preview; live execution adds daily-budge
 `RepricingPolicyEvaluated` facts.
 
 Candidate Repricing Dry Runs use the same `planRepricingRound` as preview and live execution.
-The page loader captures listings, competing asks, estimates, and last sold in four set-based queries,
+The page loader captures listings, competing asks, estimates, and recent sales in four set-based queries,
 then plans in memory. Each nonempty page has at most 500 Product keys and seven base statements: keyset,
 four inputs, one idempotent trace insert, and a cursor/claim-generation-fenced advance. Goals and guardrails
 can additionally read Demand Curves, Economics and one page-wide basket query. Live admission,

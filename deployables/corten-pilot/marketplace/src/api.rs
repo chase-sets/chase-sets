@@ -7843,6 +7843,16 @@ pub struct RepricingTraceAnchor {
     pub source: String,
     /// `hard-ask`, `any-ask`, `market-estimate`, `last-sold` or `curve-objective`.
     pub stratum: String,
+    /// The sales a last sold price is the middle of, newest first. Nothing before Pricing recorded them.
+    #[serde(default)]
+    pub sales: Vec<RepricingTraceSale>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepricingTraceSale {
+    pub amount: String,
+    pub sold_at: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

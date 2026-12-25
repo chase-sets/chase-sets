@@ -846,6 +846,9 @@ fn AnchorFields<'a>(t: RepricingMsg, anchor: &'a Value, rule: u32, index: u32, a
                     </select>
                 </label>
             }
+            if source == "last-sold" {
+                <p class={Hint} data-repricing-last-sold="true">{t.editor_anchor_last_sold_help()}</p>
+            }
             if source == "comp-percentile" {
                 <label class={Field}>
                     <span class={Label}>{t.editor_percentile()}</span>

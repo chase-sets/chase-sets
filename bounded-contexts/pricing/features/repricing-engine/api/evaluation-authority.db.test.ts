@@ -1351,6 +1351,33 @@ describeDb("Pricing Evaluated Decision with separate owner stores", () => {
     expect(terminal.preparationDeadline).toBe(freshness < nextDay ? freshness : nextDay);
   });
 
+  it("shortens the evaluation deadline to when the first of its last-sold sales gets too old", async () => {
+    const [rule] = dryRunBody.rules;
+    const f = await fixture(dryRunBody.scope, 1, [
+      { ...rule!, directive: { ...rule!.directive, anchorChain: [{ source: "last-sold" }] } },
+    ]);
+    const request = await f.request("earlier-sale");
+    const freshness = (
+      await pools.pricing.query<{ fresh_until: Date }>(
+        `INSERT INTO pricing_market_trades (order_id, line_id, seller_account_id, buyer_account_id,
+           catalog_catalog_item_id, product_id, unit_price_amount, currency_code, quantity, sale_channel, sold_at, updated_at)
+         SELECT 'ord_' || n, 'line', 'acc_other', 'acc_buyer_' || n, $1, $2, 13 + n, 'USD', 1, 'listing',
+           CASE WHEN n = 3 THEN date_trunc('milliseconds', clock_timestamp()) - interval '720 hours' + interval '20 seconds'
+             ELSE now() - interval '1 day' END, now()
+         FROM generate_series(1, 3) AS n
+         RETURNING sold_at + interval '720 hours' AS fresh_until`,
+        [catalogItemId, productId],
+      )
+    ).rows
+      .map((row) => row.fresh_until.toISOString())
+      .sort()[0]!;
+    const { terminal } = await f.authority.prepare(request.binding, request.listing, context);
+    const nextDay = new Date(
+      Date.parse(`${terminal.preparationNotBefore!.slice(0, 10)}T00:00:00.000Z`) + 86_400_000,
+    ).toISOString();
+    expect(terminal.preparationDeadline).toBe(freshness < nextDay ? freshness : nextDay);
+  });
+
   it("classifies competitors from the last committed category while the Catalog write is pending", async () => {
     const f = await fixture();
     const competitor = "acc_competitor_synthetic";
