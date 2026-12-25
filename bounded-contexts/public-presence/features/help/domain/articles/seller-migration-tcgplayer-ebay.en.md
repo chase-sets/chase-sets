@@ -85,7 +85,13 @@ The importer also carries a `Seller SKU` when present. When it is absent in a TC
 
 ## Rows that have sold out
 
-With **Replace stock**, a row with quantity 0 sets that item's stock to 0, with or without a price, unless an order or hold is using some of it. It never creates a draft listing. If you already have a listing for that stock, buyers can no longer buy it.
+With **Replace stock**, a row with quantity 0 sets that item's stock to 0 at the storage location you chose, with or without a price. Stock at your other locations stays as it is. It never creates a draft listing. If you already have a listing for that stock, buyers can no longer buy it.
+
+If an order or hold is using some of the stock, that row is not imported and the review shows why. The other rows still import.
+
+## If some rows are not imported
+
+Fix those rows, then upload a file with only those rows. If you upload the whole file again with **Add stock**, the rows that were already imported are counted twice. With either choice, rows with a price can start a second draft listing.
 
 ## Reprice listings in bulk
 

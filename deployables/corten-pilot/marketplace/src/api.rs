@@ -9985,6 +9985,9 @@ pub struct ImportBatchDetail {
     /// Rows across the whole batch that wait on the TCGplayer listings review.
     #[serde(default)]
     pub held_count: u64,
+    /// Rows ready to import that add stock and have no price Inventory could read, so they start no draft.
+    #[serde(default)]
+    pub unpriced_count: u64,
     #[serde(default)]
     pub rows: Vec<ImportRow>,
 }

@@ -463,6 +463,249 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
     expect((await inventory.importBatches.getBatch(batchId, accountId))?.committed_count).toBe(1);
   });
 
+  /** A marketplace-style batch: each row is a card, a count and the row number it had in the file. */
+  async function checkRows(
+    quantityMode: "add" | "replace",
+    rows: readonly Readonly<{ rowNumber: number; catalogItemId: string; quantity: number }>[],
+  ) {
+    const inventory = createInventoryServices(pools.inventory);
+    for (const catalogItemId of new Set(rows.map((row) => row.catalogItemId))) {
+      await pools.inventory.query(
+        "INSERT INTO inventory_catalog_items (catalog_item_id, status) VALUES ($1, 'active') ON CONFLICT DO NOTHING",
+        [catalogItemId],
+      );
+    }
+    const createJob = await inventory.importBatches.enqueueCreateBatchJob(
+      {
+        accountId,
+        quantityMode,
+        parsedRows: rows.map(({ rowNumber, catalogItemId, quantity }) => ({
+          rowNumber,
+          values: { catalogItemId, storageLocationId: "loc_c51b_synthetic", totalQuantity: String(quantity) },
+        })),
+      },
+      withInventoryMutationAttempt(context, randomUUID()),
+    );
+    for (const _row of rows) expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(1);
+    return { inventory, createJob, batchId: createJob.payload.batchId! };
+  }
+
+  async function stockItem(
+    inventory: ReturnType<typeof createInventoryServices>,
+    itemId: string,
+    catalogItemId: string,
+    totalQuantity: number,
+  ) {
+    await inventory.items.createItem(
+      {
+        accountId,
+        catalogItemId,
+        selectedOptions: [],
+        storageLocationId: "loc_c51b_synthetic",
+        totalQuantity,
+        itemIdOverride: itemId as InventoryItemId,
+      },
+      withInventoryMutationAttempt(context, randomUUID()),
+    );
+    await drainInventory(inventory);
+  }
+
+  async function commitRows(inventory: ReturnType<typeof createInventoryServices>, batchId: string) {
+    return inventory.importBatches.enqueueCommitBatchJob(
+      { accountId, batchId },
+      withInventoryMutationAttempt(context, randomUUID()),
+    );
+  }
+
+  const stockByCard = async () =>
+    Object.fromEntries(
+      (
+        await pools.inventory.query<{ card: string; total: number }>(
+          "SELECT catalog_catalog_item_id AS card, total_quantity AS total FROM inventory_items WHERE account_id = $1",
+          [accountId],
+        )
+      ).rows.map((row) => [row.card, row.total]),
+    );
+
+  const unitStates = async (jobId: string) =>
+    (
+      await pools.inventory.query<{ state: string; status: string }>(
+        `SELECT state, result->>'status' AS status FROM inventory_import_batch_work_units
+         WHERE job_id = $1 ORDER BY (payload->>'rowNumber')::integer`,
+        [jobId],
+      )
+    ).rows.map((row) => [row.state, row.status]);
+
+  it.each([
+    { name: "already in the read model", projected: true },
+    { name: "only in its stream", projected: false },
+  ])("refuses only a sold-out row whose stock is held, with the hold $name", async ({ projected }) => {
+    const { inventory, batchId } = await checkRows("replace", [
+      { rowNumber: 2, catalogItemId: "cat_held", quantity: 0 },
+      { rowNumber: 3, catalogItemId: "cat_after", quantity: 4 },
+    ]);
+    await stockItem(inventory, "inv_c51b_held", "cat_held", 5);
+    const commitJob = await commitRows(inventory, batchId);
+    // The hold arrives after the seller pressed Import.
+    await inventory.holds.createHold(
+      { accountId, itemId: "inv_c51b_held", quantity: 2, reason: "Order", purpose: "manual", sourceRef: null },
+      withInventoryMutationAttempt(context, randomUUID()),
+    );
+    if (projected) await drainInventory(inventory);
+
+    expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(2);
+    await drainInventory(inventory);
+
+    expect(await inventory.importBatches.getImportBatchJob(commitJob.jobId)).toMatchObject({
+      status: "completed",
+      errorMessage: null,
+      progress: { phase: "completed", completed: 2, total: 2 },
+      result: { batch: { accepted_count: 1, rejected_count: 1, committed_count: 1, status: "committed" } },
+    });
+    expect(await unitStates(commitJob.jobId)).toEqual([
+      ["skipped", "rejected"],
+      ["completed", "committed"],
+    ]);
+    expect(await stockByCard()).toEqual({ cat_held: 5, cat_after: 4 });
+    const batch = (await inventory.importBatches.getBatch(batchId, accountId))!;
+    expect(batch).toMatchObject({ accepted_count: 1, rejected_count: 1, committed_count: 1, can_commit: false });
+    expect(batch.rows).toMatchObject([
+      {
+        status: "rejected",
+        committed_at: null,
+        committed_inventory_item_id: null,
+        validation_errors: [
+          "2 of this item are held, for example for an order, so stock can't go below 2. Nothing was changed. Use a higher quantity, or upload this row again when the hold ends.",
+        ],
+      },
+      { status: "committed", validation_errors: [] },
+    ]);
+    expect(
+      (
+        await pools.inventory.query(
+          "SELECT commit_generation, commit_claim_token FROM inventory_import_batch_rows WHERE batch_id = $1 AND row_number = 2",
+          [batchId],
+        )
+      ).rows,
+    ).toEqual([{ commit_generation: 0, commit_claim_token: null }]);
+  });
+
+  it("refuses only the Add rows that take away stock the seller does not have", async () => {
+    const { inventory, batchId } = await checkRows("add", [
+      { rowNumber: 2, catalogItemId: "cat_short", quantity: -3 },
+      { rowNumber: 3, catalogItemId: "cat_none", quantity: -1 },
+      { rowNumber: 4, catalogItemId: "cat_after", quantity: 4 },
+    ]);
+    await stockItem(inventory, "inv_c51b_short", "cat_short", 2);
+    const commitJob = await commitRows(inventory, batchId);
+
+    expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(3);
+    await drainInventory(inventory);
+
+    expect((await inventory.importBatches.getImportBatchJob(commitJob.jobId))?.status).toBe("completed");
+    expect(await stockByCard()).toEqual({ cat_short: 2, cat_after: 4 });
+    const reason =
+      "This row takes away more than you have at this location. Nothing was changed. Check the quantity, then upload this row again.";
+    expect((await inventory.importBatches.getBatch(batchId, accountId))!.rows).toMatchObject([
+      { status: "rejected", validation_errors: [reason] },
+      { status: "rejected", validation_errors: [reason] },
+      { status: "committed", validation_errors: [] },
+    ]);
+  });
+
+  it("finishes an import whose every row is refused", async () => {
+    const { inventory, batchId } = await checkRows("add", [{ rowNumber: 2, catalogItemId: "cat_none", quantity: -1 }]);
+    const commitJob = await commitRows(inventory, batchId);
+    expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(1);
+    expect((await inventory.importBatches.getImportBatchJob(commitJob.jobId))?.status).toBe("completed");
+    expect(await inventory.importBatches.getBatch(batchId, accountId)).toMatchObject({
+      status: "ready-to-commit",
+      can_commit: false,
+      accepted_count: 0,
+      rejected_count: 1,
+      committed_count: 0,
+    });
+  });
+
+  const sameStock = [
+    { rowNumber: 2, catalogItemId: "cat_twice", quantity: 3 },
+    { rowNumber: 3, catalogItemId: "cat_once", quantity: 4 },
+    { rowNumber: 10, catalogItemId: "cat_twice", quantity: 0 },
+  ] as const;
+  const sameStockReason =
+    "Rows 2 and 10 set the stock of the same item at the same location. Nothing was changed. Put the total in one row, then upload that row again.";
+
+  it("holds Replace rows that set the same stock as soon as the file is checked", async () => {
+    const { inventory, createJob, batchId } = await checkRows("replace", sameStock);
+    expect(await inventory.importBatches.getImportBatchJob(createJob.jobId)).toMatchObject({
+      status: "completed",
+      result: { batch: { accepted_count: 1, rejected_count: 2 } },
+    });
+    const checked = (await inventory.importBatches.getBatch(batchId, accountId))!;
+    expect(checked).toMatchObject({ status: "ready-to-commit", commit_ready_count: 1, rejected_count: 2 });
+    expect(checked.rows).toMatchObject([
+      { row_number: 2, status: "rejected", validation_errors: [sameStockReason] },
+      { row_number: 3, status: "accepted", validation_errors: [] },
+      { row_number: 10, status: "rejected", validation_errors: [sameStockReason] },
+    ]);
+  });
+
+  it("holds them at Import too, for a file checked by an earlier release", async () => {
+    const { inventory, batchId } = await checkRows("replace", sameStock);
+    await stockItem(inventory, "inv_c51b_twice", "cat_twice", 7);
+    await pools.inventory.query(
+      "UPDATE inventory_import_batch_rows SET status = 'accepted', validation_errors = '[]'::jsonb WHERE batch_id = $1",
+      [batchId],
+    );
+    await pools.inventory.query(
+      "UPDATE inventory_import_batches SET accepted_count = 3, rejected_count = 0 WHERE batch_id = $1",
+      [batchId],
+    );
+
+    const commitJob = await commitRows(inventory, batchId);
+    expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(1);
+    await drainInventory(inventory);
+
+    expect((await inventory.importBatches.getImportBatchJob(commitJob.jobId))?.status).toBe("completed");
+    expect(await stockByCard()).toEqual({ cat_twice: 7, cat_once: 4 });
+    expect((await inventory.importBatches.getBatch(batchId, accountId))!.rows.map((row) => row.status)).toEqual([
+      "rejected",
+      "committed",
+      "rejected",
+    ]);
+  });
+
+  it("counts the stocked rows of a marketplace file that have no price, until they are imported", async () => {
+    const inventory = createInventoryServices(pools.inventory);
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_external_product_references (provider_key, external_key, catalog_item_id)
+       SELECT 'ebay', 'listing:' || number, 'cat_c51b_synthetic' FROM generate_series(1, 4) AS number`,
+    );
+    const unpriced = async (sourceKey: "ebay-csv" | "native-csv", csvText: string, rowCount: number) => {
+      const job = await inventory.importBatches.enqueueCreateBatchJob(
+        { accountId, sourceKey, quantityMode: "add", defaultStorageLocationId: "loc_c51b_synthetic", csvText },
+        withInventoryMutationAttempt(context, randomUUID()),
+      );
+      for (let index = 0; index < rowCount; index += 1) {
+        expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(1);
+      }
+      return job.payload.batchId!;
+    };
+    const batchId = await unpriced(
+      "ebay-csv",
+      "Item number,Available quantity,Asking,Current price,Currency\n1,2,9.00,,USD\n2,1,9.00,,USD\n3,-1,9.00,,USD\n4,1,9.00,9.00,USD",
+      4,
+    );
+    const read = async (id: string) => (await inventory.importBatches.getBatch(id, accountId, { limit: 1 }))!;
+    expect(await read(batchId)).toMatchObject({ accepted_count: 4, unpriced_count: 2 });
+    const nativeId = await unpriced("native-csv", "catalogItemId,totalQuantity\ncat_c51b_synthetic,2", 1);
+    expect(await read(nativeId)).toMatchObject({ accepted_count: 1, unpriced_count: 0 });
+    await pools.inventory.query("UPDATE inventory_import_batch_rows SET status = 'committed' WHERE batch_id = $1", [
+      batchId,
+    ]);
+    expect(await read(batchId)).toMatchObject({ unpriced_count: 0 });
+  });
+
   it("F6 CPU probe indexes 10,000 committed rows within the one millisecond-per-row budget", () => {
     const rows = Array.from({ length: 10_000 }, (_, index) => ({
       row_id: `imr_c51b_probe_${index}`,

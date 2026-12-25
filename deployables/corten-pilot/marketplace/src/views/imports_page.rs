@@ -537,6 +537,9 @@ fn Review<'a>(
                             if count == 1 { {p.imports_accepted_row_ready()} } else { {t.page_accepted_rows_ready(count)} }
                         </p>
                         <p class={Muted}>{mode_effect(p, &batch.quantity_mode)}</p>
+                        if detail.unpriced_count > 0 {
+                            <p class={Muted} data-unpriced>{p.imports_unpriced(detail.unpriced_count)}</p>
+                        }
                         if batch.committed_count == 0 && !screen.writes_wait() {
                             <p class={Muted}>{t.page_review_row_outcomes_before_creating()}</p>
                         }
@@ -556,6 +559,10 @@ fn Review<'a>(
                 <div class={(Card, Commit)} data-imported>
                     <div class={Next}>
                         <p class={Strong}>{p.imports_imported(batch.committed_count)}</p>
+                        // Setting stock again does not count it twice; adding it again does.
+                        if batch.rejected_count > 0 && batch.quantity_mode == "add" {
+                            <p class={Muted}>{p.imports_upload_fixed_only()}</p>
+                        }
                     </div>
                     <p class={Actions}>
                         <a
@@ -725,7 +732,10 @@ fn Row<'a>(t: ImportsMsg, p: Pilot, m: InventoryMsg, row: &'a ImportRow, batch: 
                         <span class={Small}>{message}</span>
                     }
                 } else if row.committed_inventory_item_id.is_none() && row.committed_listing_id.is_none() {
-                    <span class={Small}>{t.page_no_outcome_yet()}</span>
+                    // Imported without an item: a count of 0 for something not stocked there.
+                    <span class={Small}>
+                        {if row.status == "committed" { p.imports_nothing_to_change() } else { t.page_no_outcome_yet() }}
+                    </span>
                 } else {
                     if row.committed_listing_id.is_some() {
                         <span class={Small}>{p.imports_draft_started()}</span>

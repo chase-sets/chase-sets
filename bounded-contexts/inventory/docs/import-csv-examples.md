@@ -68,9 +68,14 @@ These rules apply to TCGplayer, eBay, Shopify, Whatnot and CardTrader files, exc
 | --- | --- |
 | Stock, a price and a currency | Changes stock and creates a draft listing. The file's quantity is the listing's quantity cap. |
 | No price | Changes stock only. A currency on its own is ignored. |
-| Quantity 0 with `replace`, with or without a price | Sets stock to 0 and creates no draft. The price stays as source evidence. |
+| Quantity 0 with `replace`, with or without a price | Sets stock to 0 at the row's storage location only and creates no draft. The price stays as source evidence. An item with no stock there is left as it is. |
 | A negative quantity with `add`, with or without a price | Removes stock and creates no draft. The price stays as source evidence. |
 | Stock and a price, but a missing or invalid currency | Rejected. The message names the currency; imports never guess one. |
+| Stock and a price that is not an amount above 0, such as `N/A` | Rejected. A row that adds no stock ignores such a price. |
+
+When two columns could hold the same value, the first one that is not empty is used. A price column whose header is not recognized counts as no price, so the review says how many rows have no price before the import starts.
+
+A comma is read only as a thousands separator: `1,050.00` is accepted, and `10,50` is rejected instead of being read as 1050.
 
 ```csv
 Item number,Available quantity,Current price,Currency
@@ -85,6 +90,12 @@ With `replace`, the first row creates a draft, the second changes stock only, an
 
 - `add` treats `totalQuantity` as a signed adjustment.
 - `replace` treats `totalQuantity` as the exact stock count to sync to.
+
+Two or more `replace` rows for the same product at the same storage location are all rejected, and the message names the rows. Put the total in one row.
+
+A row that would take stock below what active holds need, or below zero, is rejected when it is imported and changes nothing. The other rows still import.
+
+After fixing rejected rows, upload only those rows. Uploading a whole `add` file again counts the rows that were already imported twice; `replace` does not, but in either mode rows with a price can start another draft.
 
 Current-inventory exports contain exact stock counts. Use `replace` when reuploading an edited export for repricing or restock sync; use `add` only when the rows are intentional stock adjustments.
 

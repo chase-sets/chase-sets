@@ -9,6 +9,7 @@ import type {
   InventoryImportQuantityMode,
   InventoryImportSourceKey,
 } from "../domain/import-source-adapters";
+import { listInventoryImportSourceProfiles } from "../domain/import-source-profiles";
 import { importBatchCommitReadiness, importRowNeedsSeller } from "../domain/import-batch-review";
 import {
   connectorShadowColumnSql,
@@ -107,6 +108,11 @@ export type InventoryImportBatchDetail = InventoryImportBatch &
     commit_ready_count: number;
     /** Rows across the whole batch that read back with a held_reason: rejected, uncommitted and held. */
     held_count: number;
+    /**
+     * Rows ready to import that add stock from a marketplace file and have no price we could read, so they start no
+     * listing. A TCGplayer pricing export never starts one, so its rows don't count.
+     */
+    unpriced_count: number;
     rows: readonly InventoryImportBatchRow[];
   }>;
 
@@ -142,6 +148,10 @@ type RawImportBatchRow = Omit<
   }>;
 
 const IMPORT_BATCH_CREATE_JOB_KINDS_SQL = INVENTORY_IMPORT_CREATE_JOB_KINDS.map((kind) => `'${kind}'`).join(", ");
+const MARKETPLACE_FILE_SOURCE_KEYS_SQL = listInventoryImportSourceProfiles()
+  .filter((profile) => !profile.nativePassthrough)
+  .map((profile) => `'${profile.sourceKey}'`)
+  .join(", ");
 const IMPORT_COMMIT_CENSUS_PAGE_SIZE = 100;
 const IMPORT_ITEM_NAMES_PAGE_SIZE = 500;
 const UNNAMED_ITEM: ImportBatchRowItemNames = {
@@ -292,7 +302,7 @@ export async function censusImportCommitParent(
       if (
         outcome.row_id !== row.row_id ||
         outcome.batch_id !== input.batchId ||
-        !["accepted", "committed"].includes(outcome.status)
+        !["accepted", "committed", "rejected"].includes(outcome.status)
       ) {
         return commitCensusReconciliationRequired();
       }
@@ -305,14 +315,20 @@ export async function censusImportCommitParent(
         sawNonterminal = true;
         continue;
       }
-      if (unit.state !== "completed") return commitCensusReconciliationRequired();
+      // A row settles as committed, or as refused because its item couldn't give up the stock.
+      const refused = unit.state === "skipped";
+      if (!refused && unit.state !== "completed") return commitCensusReconciliationRequired();
       if (!isRecord(unit.payload) || Number(unit.payload.rowNumber) !== rowNumber)
         return commitCensusReconciliationRequired();
-      if (!isRecord(unit.result) || unit.result.rowId !== row.row_id || unit.result.status !== "committed")
-        return commitCensusReconciliationRequired();
       if (
-        outcome.row_id !== row.row_id ||
-        outcome.batch_id !== input.batchId ||
+        !isRecord(unit.result) ||
+        unit.result.rowId !== row.row_id ||
+        unit.result.status !== (refused ? "rejected" : "committed")
+      )
+        return commitCensusReconciliationRequired();
+      if (refused) {
+        if (outcome.status !== "rejected" || outcome.committed_at !== null) return commitCensusReconciliationRequired();
+      } else if (
         outcome.status !== "committed" ||
         !Number.isSafeInteger(Number(outcome.commit_generation)) ||
         Number(outcome.commit_generation) < 1 ||
@@ -508,7 +524,10 @@ export async function getImportBatch(
     itemNames?: boolean;
   }>,
 ): Promise<InventoryImportBatchDetail | null> {
-  const batchResult = await db.query<InventoryImportBatch & Readonly<{ held_count?: number | string | null }>>(
+  const batchResult = await db.query<
+    InventoryImportBatch &
+      Readonly<{ held_count?: number | string | null; unpriced_count?: number | string | null }>
+  >(
     `SELECT
        batch_id,
        account_id,
@@ -528,7 +547,14 @@ export async function getImportBatch(
         WHERE held_row.batch_id = inventory_import_batches.batch_id
           AND held_row.status = 'rejected' AND held_row.committed_at IS NULL
           AND held_row.held_reason IN (${INVENTORY_IMPORT_ROW_HELD_REASONS.map((reason) => `'${reason}'`).join(", ")})
-       ) AS held_count
+       ) AS held_count,
+       (SELECT count(*)::integer FROM inventory_import_batch_rows AS unpriced_row
+        WHERE unpriced_row.batch_id = inventory_import_batches.batch_id
+          AND inventory_import_batches.source_key IN (${MARKETPLACE_FILE_SOURCE_KEYS_SQL})
+          AND unpriced_row.status = 'accepted' AND unpriced_row.total_quantity > 0
+          AND unpriced_row.source_price_amount IS NULL
+          AND unpriced_row.raw_row->>'pendingQuantityDelta' IS NULL
+       ) AS unpriced_count
      FROM inventory_import_batches
      WHERE batch_id = $1
        AND account_id = $2`,
@@ -538,7 +564,7 @@ export async function getImportBatch(
   if (!stored) {
     return null;
   }
-  const { held_count: heldCount, ...batch } = stored;
+  const { held_count: heldCount, unpriced_count: unpricedCount, ...batch } = stored;
 
   const rows = await db.query<RawImportBatchRow>(
     `SELECT
@@ -600,10 +626,39 @@ export async function getImportBatch(
   return {
     ...batch,
     held_count: Number(heldCount ?? 0),
+    unpriced_count: shadow ? 0 : Number(unpricedCount ?? 0),
     can_commit: readiness.canCommit && !shadow,
     commit_ready_count: shadow ? 0 : readiness.commitReadyCount,
     rows: options?.itemNames === false ? normalizedRows : await nameImportBatchRows(db, normalizedRows),
   };
+}
+
+/** The rows of a batch that set the same stock as another of its rows, and only those: a file can hold thousands. */
+export async function listRepeatedStockTargetRows(db: PgQueryable, batchId: string) {
+  const result = await db.query<
+    Pick<
+      InventoryImportBatchRow,
+      | "row_id"
+      | "row_number"
+      | "status"
+      | "quantity_mode"
+      | "catalog_item_id"
+      | "product_id"
+      | "storage_location_id"
+    >
+  >(
+    `SELECT row_id, row_number, status, quantity_mode, catalog_item_id, product_id, storage_location_id
+     FROM (
+       SELECT import_row.*, count(*) OVER (
+         PARTITION BY catalog_item_id, product_id, storage_location_id
+       ) AS same_target
+       FROM inventory_import_batch_rows AS import_row
+       WHERE batch_id = $1 AND quantity_mode = 'replace' AND status IN ('accepted', 'committed')
+     ) AS targeted
+     WHERE same_target > 1`,
+    [batchId],
+  );
+  return result.rows;
 }
 
 export async function listImportBatches(

@@ -193,14 +193,14 @@ describeDb("a sold-out row in a marketplace file", () => {
     return {
       listings,
       settle,
-      importFile: async (quantity: number) => {
+      importFile: async (quantity: number, price = "10.00,USD") => {
         const created = await importBatches.enqueueCreateBatchJob(
           {
             accountId,
             sourceKey: "ebay-csv",
             quantityMode: "replace",
             defaultStorageLocationId: "loc_sold_out",
-            csvText: `Item number,Available quantity,Current price,Currency\n123456,${quantity},10.00,USD`,
+            csvText: `Item number,Available quantity,Current price,Currency\n123456,${quantity},${price}`,
           },
           withInventoryMutationAttempt(context, randomUUID()),
         );
@@ -261,6 +261,24 @@ describeDb("a sold-out row in a marketplace file", () => {
       status: "paused",
       pauseReason: "inventory-capacity",
     });
+    expect(await shop.listingCount()).toBe(1);
+  });
+
+  it("puts the same listing back on sale when a later file brings the stock back", async () => {
+    const shop = seller();
+    const listingId = (await shop.importFile(3)).row.committed_listing_id!;
+    await shop.listings.publishListing(listingTestCommand("listing.publish", { accountId, listingId }), context);
+    await shop.settle();
+    await shop.importFile(0);
+    expect(await shop.stock()).toEqual([0]);
+    expect(await shop.buyable()).toEqual([]);
+
+    const restocked = await shop.importFile(3, ",");
+    expect(restocked.row).toMatchObject({ status: "committed", set_quantity: 3, committed_listing_id: null });
+    expect(restocked.delivery).toEqual({ outcome: "idle" });
+    expect(await shop.stock()).toEqual([3]);
+    expect(await shop.buyable()).toEqual([[listingId, 3]]);
+    expect(await shop.listings.loadListingState(listingId)).toMatchObject({ status: "active" });
     expect(await shop.listingCount()).toBe(1);
   });
 });

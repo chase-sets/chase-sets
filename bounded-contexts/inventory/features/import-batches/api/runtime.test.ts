@@ -28,7 +28,7 @@ import { inventoryImportSourceProfiles, type InventoryImportSourceKey } from "..
 import { readFileSync } from "node:fs";
 import { prepareInventoryImportSnapshot } from "./safe-snapshot";
 import { contractInventoryImportSources } from "./source-migration";
-import type { InventoryImportBatchStatus } from "../read-model/queries";
+import type { InventoryImportBatchDetail, InventoryImportBatchStatus } from "../read-model/queries";
 import { ImportRowResolveConflict } from "../domain/row-resolve-conflict";
 import { inventoryImportBatchRoutes } from "./route";
 import type { InventoryApiEnv } from "../../../api";
@@ -114,6 +114,7 @@ type StoredInventoryItem = Readonly<{
   selected_options: readonly InventorySelectedOptionEntry[];
   acquisition_cost_amount: string | null;
   acquisition_cost_currency_code: string | null;
+  held_quantity?: number;
   updated_at: string;
 }>;
 
@@ -314,7 +315,11 @@ class ImportBatchDb implements PgQueryable {
         .filter((item) => item.product_id === undefined || item.product_id === values[2])
         .filter((item) => JSON.stringify(item.selected_options) === selectedOptions)
         .filter((item) => item.storage_location_id === values[4])
-        .map((item) => ({ item_id: item.item_id, total_quantity: item.total_quantity, held_quantity: 0 }));
+        .map((item) => ({
+          item_id: item.item_id,
+          total_quantity: item.total_quantity,
+          held_quantity: item.held_quantity ?? 0,
+        }));
       return this.result(rows as Row[]);
     }
 
@@ -431,6 +436,20 @@ class ImportBatchDb implements PgQueryable {
           : row,
       );
       return this.result(matched ? ([{ row_id: rowId }] as unknown as Row[]) : []);
+    }
+
+    if (sql.includes("UPDATE inventory_import_batch_rows") && sql.includes("jsonb_to_recordset")) {
+      const refusals = JSON.parse(String(values[1])) as { row_id: string; message: string }[];
+      const refused = new Map(refusals.map((refusal) => [refusal.row_id, refusal.message]));
+      const matched = this.rows.filter(
+        (row) => row.batch_id === values[0] && row.status === "accepted" && refused.has(row.row_id),
+      );
+      this.rows = this.rows.map((row) =>
+        matched.includes(row)
+          ? { ...row, status: "rejected", validation_errors: [refused.get(row.row_id)!], updated_at: now }
+          : row,
+      );
+      return this.result(matched as Row[]);
     }
 
     if (sql.includes("UPDATE inventory_import_batch_rows")) {
@@ -2234,24 +2253,32 @@ describe("inventory import batch runtime", () => {
     const db = dbWithLocations();
     const adjustments: Array<Parameters<InventoryItemServices["adjustItem"]>[0]> = [];
     const services = runtime(db, [], adjustments);
-    const replaceBatch = await services.createBatch(
-      {
-        accountId: "acc_1" as AccountId,
-        quantityMode: "replace",
-        csvText: [
-          "catalogItemId,storageLocationId,totalQuantity,option:condition,acquisitionOccurredAt",
-          "cat_active,loc_active,12,near_mint,2026-05-01T10:00:00Z",
-          "cat_active,loc_active,8,near_mint,",
-          "cat_active,loc_active,10,near_mint,",
-        ].join("\n"),
-      },
-      context,
-    );
+    // One import per count: two Replace rows for the same stock in one file are refused.
+    const replaceBatches: InventoryImportBatchDetail[] = [];
+    for (const [quantity, occurredAt] of [
+      ["12", "2026-05-01T10:00:00Z"],
+      ["8", ""],
+      ["10", ""],
+    ]) {
+      replaceBatches.push(
+        await services.createBatch(
+          {
+            accountId: "acc_1" as AccountId,
+            quantityMode: "replace",
+            csvText: [
+              "catalogItemId,storageLocationId,totalQuantity,option:condition,acquisitionOccurredAt",
+              `cat_active,loc_active,${quantity},near_mint,${occurredAt}`,
+            ].join("\n"),
+          },
+          context,
+        ),
+      );
+    }
     db.items.set("inv_existing", {
       item_id: "inv_existing",
       account_id: "acc_1",
       catalog_catalog_item_id: "cat_active",
-      product_id: replaceBatch.rows[0]?.product_id ?? undefined,
+      product_id: replaceBatches[0]?.rows[0]?.product_id ?? undefined,
       storage_location_id: "loc_active",
       total_quantity: 10,
       selected_options: [{ dimensionId: "condition", optionId: "near_mint" }],
@@ -2260,7 +2287,9 @@ describe("inventory import batch runtime", () => {
       updated_at: now,
     });
 
-    await services.commitBatch({ accountId: "acc_1" as AccountId, batchId: replaceBatch.batch_id }, context);
+    for (const batch of replaceBatches) {
+      await services.commitBatch({ accountId: "acc_1" as AccountId, batchId: batch.batch_id }, context);
+    }
 
     const addBatch = await services.createBatch(
       {
@@ -3023,6 +3052,54 @@ describe("inventory import batch runtime", () => {
       });
     });
 
+    it.each(["N/A", "10,50", "sold"])("ignores the price %s of a row that stocks nothing", async (price) => {
+      const { services } = workspace();
+      const batch = await services.createBatch(
+        {
+          accountId,
+          sourceKey: "shopify-csv",
+          quantityMode: "replace",
+          defaultStorageLocationId: "loc_active",
+          parsedRows: [
+            {
+              rowNumber: 2,
+              values: { "Variant ID": "987", "Variant Inventory Qty": "0", "Variant Price": price, Currency: "USD" },
+            },
+          ],
+        },
+        context,
+      );
+      expect(batch.rows).toMatchObject([
+        { status: "accepted", validation_errors: [], set_quantity: 0, source_price_amount: null, ...noDraft },
+      ]);
+    });
+
+    it.each(["10,50", "N/A", "0.00"])("refuses the price %s of a stocked row once, in plain words", async (price) => {
+      const { services } = workspace();
+      const batch = await services.createBatch(
+        {
+          accountId,
+          sourceKey: "shopify-csv",
+          quantityMode: "replace",
+          defaultStorageLocationId: "loc_active",
+          parsedRows: [
+            {
+              rowNumber: 2,
+              values: { "Variant ID": "987", "Variant Inventory Qty": "4", "Variant Price": price, Currency: "USD" },
+            },
+          ],
+        },
+        context,
+      );
+      expect(batch.rows).toMatchObject([
+        {
+          status: "rejected",
+          validation_errors: ["We can't use this price. Write it as a number above 0, such as 10.50 or 1,050.00."],
+          listing_price_amount: null,
+        },
+      ]);
+    });
+
     it("keeps the listing rules of a Chase Sets CSV", async () => {
       const batch = await runtime(dbWithLocations()).createBatch(
         {
@@ -3067,6 +3144,154 @@ describe("inventory import batch runtime", () => {
       expect(batch.rows).toMatchObject([
         { status: "accepted", set_quantity: 3, source_price_amount: "4.26", ...noDraft },
         { status: "accepted", set_quantity: 0, source_price_amount: "4.26", ...noDraft },
+      ]);
+    });
+  });
+
+  describe("rows that cannot change stock", () => {
+    const accountId = "acc_1" as AccountId;
+    const nearMint = [{ dimensionId: "condition", optionId: "near_mint" }];
+
+    function workspace(existing: Readonly<{ total: number; held: number }> | null) {
+      const db = dbWithLocations();
+      if (existing) {
+        db.items.set("inv_existing", {
+          item_id: "inv_existing",
+          account_id: accountId,
+          catalog_catalog_item_id: "cat_active",
+          product_id: "cat_active::condition:near_mint",
+          storage_location_id: "loc_active",
+          total_quantity: existing.total,
+          held_quantity: existing.held,
+          selected_options: nearMint,
+          acquisition_cost_amount: null,
+          acquisition_cost_currency_code: null,
+          updated_at: now,
+        });
+      }
+      const adjustments: Array<Parameters<InventoryItemServices["adjustItem"]>[0]> = [];
+      const creations: Array<Parameters<InventoryItemServices["createItem"]>[0]> = [];
+      const services = runtime(db, [], adjustments, creations);
+      return {
+        services,
+        adjustments,
+        creations,
+        importRows: (quantityMode: "add" | "replace", rows: readonly (readonly [string, number])[]) =>
+          services.createBatch(
+            {
+              accountId,
+              quantityMode,
+              csvText: [
+                "catalogItemId,storageLocationId,totalQuantity,option:condition",
+                ...rows.map(([item, quantity]) => `${item},loc_active,${quantity},near_mint`),
+              ].join("\n"),
+            },
+            context,
+          ),
+      };
+    }
+
+    it.each([
+      {
+        name: "a Replace row below what is held",
+        existing: { total: 5, held: 2 },
+        mode: "replace",
+        quantity: 0,
+        reason:
+          "2 of this item are held, for example for an order, so stock can't go below 2. Nothing was changed. Use a higher quantity, or upload this row again when the hold ends.",
+      },
+      {
+        name: "an Add row that takes away more than there is",
+        existing: { total: 5, held: 0 },
+        mode: "add",
+        quantity: -6,
+        reason: "This row takes away more than you have at this location. Nothing was changed. Check the quantity, then upload this row again.",
+      },
+      {
+        name: "an Add row that takes away stock that isn't there",
+        existing: null,
+        mode: "add",
+        quantity: -1,
+        reason: "This row takes away more than you have at this location. Nothing was changed. Check the quantity, then upload this row again.",
+      },
+    ] as const)("refuses $name and imports the rest", async ({ existing, mode, quantity, reason }) => {
+      const { services, adjustments, creations, importRows } = workspace(existing);
+      const batch = await importRows(mode, [
+        ["cat_active", quantity],
+        ["cat_other", 4],
+      ]);
+      const committed = await services.commitBatch({ accountId, batchId: batch.batch_id }, context);
+      expect(committed).toMatchObject({
+        status: "committed",
+        accepted_count: 1,
+        rejected_count: 1,
+        committed_count: 1,
+      });
+      expect(committed.rows).toMatchObject([
+        { status: "rejected", validation_errors: [reason], committed_at: null, needs_seller: false },
+        { status: "committed", validation_errors: [] },
+      ]);
+      expect(adjustments).toEqual([]);
+      expect(creations).toMatchObject([{ catalogItemId: "cat_other", totalQuantity: 4 }]);
+    });
+
+    it("holds every Replace row that sets the same stock and names the rows", async () => {
+      const { services, adjustments, creations, importRows } = workspace({ total: 5, held: 0 });
+      const batch = await importRows("replace", [
+        ["cat_active", 3],
+        ["cat_other", 4],
+        ["cat_active", 0],
+      ]);
+      const [first, , last] = batch.rows;
+      const message = `Rows ${first!.row_number} and ${last!.row_number} set the stock of the same item at the same location. Nothing was changed. Put the total in one row, then upload that row again.`;
+      const committed = await services.commitBatch({ accountId, batchId: batch.batch_id }, context);
+      expect(committed.rows).toMatchObject([
+        { status: "rejected", validation_errors: [message] },
+        { status: "committed", validation_errors: [] },
+        { status: "rejected", validation_errors: [message] },
+      ]);
+      expect(adjustments).toEqual([]);
+      expect(creations).toMatchObject([{ catalogItemId: "cat_other" }]);
+    });
+
+    it("still adds every Add row for the same stock", async () => {
+      const { services, adjustments, importRows } = workspace({ total: 5, held: 0 });
+      const batch = await importRows("add", [
+        ["cat_active", 3],
+        ["cat_active", 2],
+      ]);
+      const committed = await services.commitBatch({ accountId, batchId: batch.batch_id }, context);
+      expect(committed).toMatchObject({ committed_count: 2, rejected_count: 0 });
+      expect(adjustments.map(({ quantityDelta }) => quantityDelta)).toEqual([3, 2]);
+    });
+
+    it("refuses a row fix that would set stock another row of the file already sets", async () => {
+      const { services, importRows } = workspace(null);
+      const batch = await importRows("replace", [
+        ["cat_active", 3],
+        ["cat_unknown", 7],
+      ]);
+      const [ready, unmatched] = batch.rows;
+      expect(unmatched).toMatchObject({ status: "rejected" });
+      await expect(
+        services.resolveRow(
+          {
+            accountId,
+            batchId: batch.batch_id,
+            rowId: unmatched!.row_id,
+            ...rowFacts(batch, unmatched!.row_id),
+            catalogItemId: "cat_active",
+            storageLocationId: "loc_active",
+            selectedOptions: nearMint,
+          },
+          context,
+        ),
+      ).rejects.toThrow(
+        `Rows ${ready!.row_number} and ${unmatched!.row_number} set the stock of the same item at the same location.`,
+      );
+      expect((await services.getBatch(batch.batch_id, accountId))?.rows).toMatchObject([
+        { status: "accepted" },
+        { status: "rejected" },
       ]);
     });
   });

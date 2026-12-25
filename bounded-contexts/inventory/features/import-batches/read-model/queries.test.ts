@@ -214,15 +214,28 @@ function censusRows(count: number): InventoryImportCommitCensusRow[] {
 
 function censusDb(
   acceptedRows: readonly InventoryImportCommitCensusRow[],
-  options: Readonly<{ missingRowId?: string; queuedCommittedRowId?: string }> = {},
+  options: Readonly<{
+    missingRowId?: string;
+    queuedCommittedRowId?: string;
+    refusedRowId?: string;
+    refusedOutcome?: Readonly<Record<string, unknown>>;
+  }> = {},
 ): PgQueryable & { pageSizes: number[] } {
   const pageSizes: number[] = [];
   const units = acceptedRows.map((row) => ({
     unit_id: row.row_id,
     unit_kind: "commit-row-v1",
-    state: options.queuedCommittedRowId === row.row_id ? "queued" : "completed",
+    state:
+      options.queuedCommittedRowId === row.row_id
+        ? "queued"
+        : options.refusedRowId === row.row_id
+          ? "skipped"
+          : "completed",
     payload: { rowNumber: row.row_number },
-    result: options.queuedCommittedRowId === row.row_id ? null : { rowId: row.row_id, status: "committed" },
+    result:
+      options.queuedCommittedRowId === row.row_id
+        ? null
+        : { rowId: row.row_id, status: options.refusedRowId === row.row_id ? "rejected" : "committed" },
     claim_owner_id: null,
     claim_token: null,
     claimed_until: null,
@@ -254,6 +267,9 @@ function censusDb(
                     status: "committed",
                     commit_generation: 1,
                     committed_at: "2026-10-31T00:00:00.000Z",
+                    ...(row.row_id === options.refusedRowId
+                      ? { status: "rejected", commit_generation: 0, committed_at: null, ...options.refusedOutcome }
+                      : {}),
                   },
           })) as Row[],
           rowCount: page.length,
@@ -675,6 +691,43 @@ describe("inventory import batch read model queries", () => {
         acceptedRows,
       }),
     ).resolves.toEqual({ total: 2, completed: 1, complete: false });
+  });
+
+  it("settles a row the commit refused, and only when the row says so too", async () => {
+    const acceptedRows = censusRows(3);
+    const census = (refusedOutcome?: Readonly<Record<string, unknown>>) =>
+      censusImportCommitParent(censusDb(acceptedRows, { refusedRowId: acceptedRows[1]!.row_id, refusedOutcome }), {
+        jobId: censusJobId,
+        inputId: "input",
+        batchId: censusBatchId,
+        accountId: "account",
+        acceptedRows,
+      });
+    await expect(census()).resolves.toEqual({ total: 3, completed: 3, complete: true });
+    for (const outcome of [
+      { status: "accepted" },
+      { status: "committed", commit_generation: 1, committed_at: "2026-10-31T00:00:00.000Z" },
+      { committed_at: "2026-10-31T00:00:00.000Z" },
+    ]) {
+      await expect(census(outcome)).rejects.toThrow("Import commit outcomes require reconciliation");
+    }
+  });
+
+  it("counts the rows of a marketplace file that change stock without a price", async () => {
+    const stored = new ImportBatchReadModelDb();
+    const detail = await getImportBatch(
+      {
+        query: async <Row>(sql: string, values?: readonly unknown[]) => {
+          const result = await stored.query<Record<string, unknown>>(sql, values);
+          if (!sql.includes("AS unpriced_count")) return result as PgQueryResult<Row>;
+          return { ...result, rows: result.rows.map((row) => ({ ...row, unpriced_count: "2" })) as Row[] };
+        },
+      },
+      "imb_rejected",
+      "acc_1",
+    );
+    expect(detail).toMatchObject({ unpriced_count: 2 });
+    expect((await getImportBatch(new ImportBatchReadModelDb(), "imb_rejected", "acc_1"))?.unpriced_count).toBe(0);
   });
 
   it("keeps production census on validated rows and gates it after pending units", () => {
