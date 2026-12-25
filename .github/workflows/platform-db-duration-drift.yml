@@ -33,6 +33,15 @@ jobs:
           path: artifacts/release-health/db-duration-drift.json
           if-no-files-found: error
 
+      # Scheduled first attempts only: a manual run can use another ref, and a re-run can finish after a newer failure.
+      - name: Close the recovered alert
+        if: ${{ github.event_name == 'schedule' && github.run_attempt == 1 }}
+        uses: ./.github/actions/report-scheduled-workflow-alert
+        with:
+          github-token: ${{ github.token }}
+          workflow-name: Platform DB Duration Drift
+          alert-status: success
+
   reporter:
     name: Report DB Duration Drift Failure
     needs: digest
