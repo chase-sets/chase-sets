@@ -178,7 +178,7 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
             if (existing.command_fingerprint !== commandFingerprint) {
               throw new InventoryOfflineSaleUnconfirmedError(
                 "Inventory adjustment idempotency key was reused for different input.",
-                { sentWithOtherDetails: true },
+                { reason: "other-details" },
               );
             }
             const completed = completedOfflineSaleResult(existing, params.requestedQuantity);

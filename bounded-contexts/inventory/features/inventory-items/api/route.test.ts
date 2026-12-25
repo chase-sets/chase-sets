@@ -568,12 +568,13 @@ describe("inventory item routes", () => {
   });
 
   it.each([
-    [false, "Press Record sale again without changing anything."],
-    [true, "You already sent this form with different details"],
-  ])("answers an offline sale that may be recorded with a retryable 503 (other details: %s)", async (other, says) => {
+    ["unknown", "If it isn't there, open the item again and enter the sale."],
+    ["other-details", "You already sent this form with different details"],
+    ["stock-changing", "The item's stock was still changing, so this try didn't go through."],
+  ] as const)("answers an offline sale that may be recorded with a retryable 503 (%s)", async (reason, says) => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const reduceItem = vi.fn<InventoryHoldCollisionServices["reduceItem"]>(async () => {
-      throw new InventoryOfflineSaleUnconfirmedError("Synthetic internal cause", { sentWithOtherDetails: other });
+      throw new InventoryOfflineSaleUnconfirmedError("Synthetic internal cause", { reason });
     });
     const app = buildApp(createItemServices(), { holdCollisions: { reduceItem, projectors: [] } });
     try {

@@ -732,6 +732,53 @@ describeDb("issue-7169-ac3-stock-invariants: PostgreSQL authority", () => {
       30_000,
     );
 
+    it("keeps the key after version conflicts, because an earlier copy can still record the sale", async () => {
+      const idempotencyKey = randomUUID();
+      let reached!: () => void;
+      let proceed!: () => void;
+      const beforeClaim = new Promise<void>((resolve) => (reached = resolve));
+      const mayClaim = new Promise<void>((resolve) => (proceed = resolve));
+      const waiting = servicesThrough(async ({ sql, send }) => {
+        if (sql.includes("INSERT INTO inventory_item_adjustment_idempotency")) {
+          reached();
+          await mayClaim;
+        }
+        return send();
+      });
+      let otherChanges = 0;
+      const outrun = servicesThrough(async ({ sql, send }) => {
+        // Every try has read the item by now, and another change commits before it writes.
+        if (sql.startsWith("SAVEPOINT inventory_write_")) {
+          otherChanges += 1;
+          await services.items.adjustItem(
+            {
+              accountId: context.audit.forAccountId,
+              itemId: "inv_c1_synthetic",
+              quantityDelta: 1,
+              reason: "Synthetic intake",
+            },
+            withInventoryMutationAttempt(context, randomUUID()),
+          );
+        }
+        return send();
+      });
+      const first = submit(idempotencyKey, {}, waiting);
+      await beforeClaim;
+      expect(await submit(idempotencyKey, {}, outrun)).toEqual(
+        unconfirmed("The item's stock was still changing, so this try didn't go through."),
+      );
+      expect(otherChanges).toBe(3);
+      expect(await readInventoryAdjustmentIdempotency(pool, idempotencyKey)).toBeNull();
+      proceed();
+      const recorded = await first;
+      expect(recorded).toMatchObject({ status: 200, body: { appliedQuantity: 1 } });
+      expect(await submit(idempotencyKey)).toEqual(recorded);
+      expect(await saleFacts()).toEqual([
+        { event_type: "inventory.item.adjusted", total: "4" },
+        { event_type: "inventory.item.offline-sale-recorded", total: "1" },
+      ]);
+    });
+
     it("keeps the key when its claim is replaced before the sale completes", async () => {
       const idempotencyKey = randomUUID();
       const replaced = servicesThrough(async ({ sql, send, client }) => {

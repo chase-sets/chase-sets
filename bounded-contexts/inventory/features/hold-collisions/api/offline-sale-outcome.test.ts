@@ -1,50 +1,67 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ConfigurationEpochError } from "@chase-sets/event-core/configuration-epoch";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { InventoryStockChangePending } from "../../inventory-items/api/stock-reservations";
-import { InventoryOfflineSaleUnconfirmedError, runOfflineSale } from "./offline-sale-outcome";
+import { OFFLINE_SALE_RECORDING_LIMIT_MS, runOfflineSale } from "./offline-sale-outcome";
 
-const rollBack = <T>(sale: () => Promise<T>) => sale();
+const run = <T>(sale: () => Promise<T>) => sale();
 const conflict = Object.assign(new Error("Synthetic version conflict"), { code: "concurrency_conflict" });
+const pending = new InventoryStockChangePending(["inventory.item-synthetic"]);
+const lost = new Error("Connection terminated unexpectedly");
+const refusal = new InventoryDomainError("Synthetic refusal");
+const unconfirmed = (reason: string, cause: unknown) => ({
+  name: "InventoryOfflineSaleUnconfirmedError",
+  reason,
+  cause,
+});
 
 describe("offline sale outcome", () => {
-  it.each([
-    ["a refusal", new InventoryDomainError("Synthetic refusal")],
-    ["a version conflict", conflict],
-  ])("keeps %s raised by the sale, which was not recorded", async (_name, error) => {
-    await expect(runOfflineSale(rollBack, () => Promise.reject(error))).rejects.toBe(error);
+  it("keeps a refusal raised by the sale", async () => {
+    await expect(runOfflineSale(run, () => Promise.reject(refusal))).rejects.toBe(refusal);
   });
 
   it.each([
-    ["a step without an answer", new ConfigurationEpochError("synthetic timeout")],
-    ["a database failure", new Error("Connection terminated unexpectedly")],
-  ])("does not call %s during the sale a refusal", async (_name, error) => {
-    await expect(runOfflineSale(rollBack, () => Promise.reject(error))).rejects.toMatchObject({
-      name: "InventoryOfflineSaleUnconfirmedError",
-      cause: error,
-    });
+    ["a version conflict", conflict, "stock-changing"],
+    ["a step without an answer", new ConfigurationEpochError("synthetic timeout"), "unknown"],
+    ["a database failure", lost, "unknown"],
+  ])("does not call %s during the sale a refusal", async (_name, error, reason) => {
+    await expect(runOfflineSale(run, () => Promise.reject(error))).rejects.toMatchObject(unconfirmed(reason, error));
   });
 
   it.each([
-    ["a refusal", new InventoryDomainError("Synthetic late refusal")],
-    ["a version conflict", conflict],
-    ["a database failure", new Error("Connection terminated unexpectedly")],
-  ])("does not trust %s that arrives after the sale succeeded", async (_name, error) => {
-    const commit = async <T>(sale: () => Promise<T>): Promise<T> => {
+    ["a pending stock change", pending, "stock-changing"],
+    ["a pending settlement", conflict, "stock-changing"],
+    ["a refusal", refusal, "unknown"],
+    ["a database failure", lost, "unknown"],
+  ])("does not call %s raised around the sale a refusal", async (_name, error, reason) => {
+    const around = async <T>(sale: () => Promise<T>): Promise<T> => {
       await sale();
       throw error;
     };
-    await expect(runOfflineSale(commit, async () => "sold")).rejects.toBeInstanceOf(
-      InventoryOfflineSaleUnconfirmedError,
-    );
+    await expect(runOfflineSale(around, async () => "sold")).rejects.toMatchObject(unconfirmed(reason, error));
   });
 
-  it("keeps a pending stock change, which rolled the sale back", async () => {
-    const pending = new InventoryStockChangePending(["inventory.item-synthetic"]);
-    const settle = async <T>(sale: () => Promise<T>): Promise<T> => {
-      await sale().catch(() => undefined);
-      throw pending;
+  it("does not commit a sale after the limit a seller is told to wait for", async () => {
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const commit = vi.fn();
+    const transaction = async <T>(sale: () => Promise<T>): Promise<T> => {
+      const result = await sale();
+      commit();
+      return result;
     };
-    await expect(runOfflineSale(settle, () => Promise.reject(new Error("Synthetic closure")))).rejects.toBe(pending);
+    const saleTaking = (ms: number) =>
+      runOfflineSale(transaction, async () => {
+        now += ms;
+        return "sold";
+      });
+    try {
+      await expect(saleTaking(OFFLINE_SALE_RECORDING_LIMIT_MS)).resolves.toBe("sold");
+      expect(commit).toHaveBeenCalledOnce();
+      await expect(saleTaking(OFFLINE_SALE_RECORDING_LIMIT_MS + 1)).rejects.toMatchObject({ reason: "unknown" });
+      expect(commit).toHaveBeenCalledOnce();
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
