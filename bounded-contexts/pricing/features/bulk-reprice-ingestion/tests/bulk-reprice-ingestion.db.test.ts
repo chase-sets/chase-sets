@@ -408,7 +408,9 @@ describeDb("pricing bulk reprice ingestion job engine (#4328)", () => {
     expect(calls[1]).toEqual({ batchId: calls[0]?.batchId, updates: [calls[0]?.updates[1]] });
     expect(await runtime.listJobRows(job.jobId)).toMatchObject([{ row_number: 1, outcome: "applied" }]);
     expect(await runtime.listJobRows(job.jobId)).toHaveLength(1);
-    const message = expect.stringMatching(/Later-wave transport failure.*1 .*remain unknown.*may already have applied/);
+    const message = expect.stringMatching(
+      /^We couldn't finish updating these prices\. Download the results.*1 .*remain unknown.*may already have applied/,
+    );
     expect(await runtime.getJob(job.jobId)).toMatchObject({
       status: "failed",
       progress: { phase: "failed", completed: 1, total: 3, message },

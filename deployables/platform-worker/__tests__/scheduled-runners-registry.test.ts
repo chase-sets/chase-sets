@@ -37,6 +37,11 @@ const supportReturnLabelRunner = {
   lease: "job:fulfillment.support-return-labels",
   intervalMs: 5_000,
 };
+const channelLabelPurchaseRunner = {
+  name: "fulfillment.channel-label-purchase-reconciliation",
+  lease: "job:fulfillment.channel-label-purchase-reconciliation",
+  intervalMs: 300_000,
+};
 const pricingMaintenanceRunners = [
   "pricing.market-estimates-closer",
   "pricing.demand-curve-closer",
@@ -89,6 +94,10 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
       ({ name }) => name === "fulfillment.return-label-purchase-reconciliation",
     );
     expected.scheduled.splice(labelsPredecessor + 1, 0, supportReturnLabelRunner);
+    const voidsPredecessor = expected.scheduled.findIndex(
+      ({ name }) => name === "fulfillment.postage-label-void-reconciliation",
+    );
+    expected.scheduled.splice(voidsPredecessor + 1, 0, channelLabelPurchaseRunner);
     const afterRollups = expected.scheduled.findIndex(({ name }) => name === "pricing.market-rollups-closer") + 1;
     if (afterRollups) expected.scheduled.splice(afterRollups, 0, ...pricingMaintenanceRunners, recoveryRunner);
     else {
@@ -111,6 +120,7 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
   expectedIntervals.add(sellerSetupRunner.name);
   expectedIntervals.add(ebayOrdersRunner.name);
   expectedIntervals.add(supportReturnLabelRunner.name);
+  expectedIntervals.add(channelLabelPurchaseRunner.name);
   expectedIntervals.add(displayIdentityRunner.name);
   for (const { name } of pricingMaintenanceRunners) expectedIntervals.add(name);
   for (const runner of groups.scheduled) if (expectedIntervals.has(runner.name)) await runner.runOnce();
@@ -155,10 +165,23 @@ describe("static worker job registry", () => {
     const reconcileOrderPaymentBeforeDeadline = vi.fn();
     const result = {
       checked: 3,
+      notReached: 0,
       progressed: 1,
       cancelled: 0,
       deferred: 2,
-      deferredByReason: { "payment-unverified": 1, "capture-not-recorded": 1 },
+      deferredByReason: {
+        "payment-unverified": 1,
+        "processor-unreachable": 0,
+        "payment-open": 0,
+        "capture-not-recorded": 1,
+        "capture-not-received": 0,
+        "capture-not-applied": 0,
+        "cancel-failed": 0,
+      },
+      deferredOrders: [
+        { orderId: "ord_1", reason: "payment-unverified" },
+        { orderId: "ord_2", reason: "capture-not-recorded" },
+      ],
       failed: 0,
     };
     const sweepBreachedPaymentDeadlines = vi.fn(async () => result);

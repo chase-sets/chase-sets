@@ -42,8 +42,19 @@ const otherAccountId = "acc_channel_other";
 const locationId = "loc_channel_shelf";
 const cardId = "cat_channel_card";
 
-type Way = "added on its page" | "counted in" | "imported from a file" | "held for an order";
-const ways: readonly Way[] = ["added on its page", "counted in", "imported from a file", "held for an order"];
+type Way =
+  | "added on its page"
+  | "counted in"
+  | "imported from a file"
+  | "held for an order"
+  | "sold on a channel before";
+const ways: readonly Way[] = [
+  "added on its page",
+  "counted in",
+  "imported from a file",
+  "held for an order",
+  "sold on a channel before",
+];
 
 // Stock goes in through the seller's own API and import job, and sales through the recorders the
 // deployed worker and API build, so a sale always meets an item its own process did not write.
@@ -156,6 +167,11 @@ describeDb("a channel sale of stock its seller added", () => {
     }
     const itemId = await addItem();
     if (way === "held for an order") await order(itemId);
+    // Channel sales were once stored under the Channels process that recorded them.
+    if (way === "sold on a channel before") {
+      await append(itemId, 1, "tnt_channels_worker", { itemId, quantityDelta: 1, reason: "Found one more" });
+      await append(itemId, 2, "tnt_channels_api", { itemId, quantityDelta: -1, reason: "External channel sale" });
+    }
     return itemId;
   }
 

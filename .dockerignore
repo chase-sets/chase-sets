@@ -212,6 +212,9 @@ infrastructure/**/target
 !bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/*.rs
 !bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/Cargo.toml
 !bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/Cargo.lock
+!bounded-contexts/discovery/features/google-shopping-operations/api/sync-job-runner/**/*.rs
+!bounded-contexts/discovery/features/google-shopping-operations/api/sync-job-runner/**/Cargo.toml
+!bounded-contexts/discovery/features/google-shopping-operations/api/sync-job-runner/**/Cargo.lock
 !bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/**/*.rs
 !bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/**/Cargo.toml
 !bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/**/Cargo.lock
@@ -233,6 +236,12 @@ infrastructure/**/target
 !bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner/**/*.rs
 !bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner/**/Cargo.toml
 !bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner/**/Cargo.lock
+!bounded-contexts/discovery/features/search/integrations/voyage-embeddings/**/*.rs
+!bounded-contexts/discovery/features/search/integrations/voyage-embeddings/**/Cargo.toml
+!bounded-contexts/discovery/features/search/integrations/voyage-embeddings/**/Cargo.lock
+!bounded-contexts/discovery/features/search/read-model/embedding-enrichment-runner/**/*.rs
+!bounded-contexts/discovery/features/search/read-model/embedding-enrichment-runner/**/Cargo.toml
+!bounded-contexts/discovery/features/search/read-model/embedding-enrichment-runner/**/Cargo.lock
 !bounded-contexts/discovery/features/search/read-model/search-projection-backend/**/*.rs
 !bounded-contexts/discovery/features/search/read-model/search-projection-backend/**/Cargo.toml
 !bounded-contexts/discovery/features/search/read-model/search-projection-backend/**/Cargo.lock
@@ -697,6 +706,9 @@ infrastructure/**/target
 !infrastructure/event-core-postgres/native-review-scoring/**/*.rs
 !infrastructure/event-core-postgres/native-review-scoring/**/Cargo.toml
 !infrastructure/event-core-postgres/native-review-scoring/**/Cargo.lock
+!infrastructure/google-merchant/native/**/*.rs
+!infrastructure/google-merchant/native/**/Cargo.toml
+!infrastructure/google-merchant/native/**/Cargo.lock
 !infrastructure/platform-policy/native-fresh-window/**/*.rs
 !infrastructure/platform-policy/native-fresh-window/**/Cargo.toml
 !infrastructure/platform-policy/native-fresh-window/**/Cargo.lock
@@ -775,6 +787,7 @@ bounded-contexts/customer-feedback/features/csat/read-model/csat-analytics-runne
 bounded-contexts/customer-feedback/features/csat/read-model/csat-outcome-fact-runner/**/target
 bounded-contexts/discovery/features/categories/read-model/category-projection-backend/**/target
 bounded-contexts/discovery/features/categories/read-model/category-projection-runner/**/target
+bounded-contexts/discovery/features/google-shopping-operations/api/sync-job-runner/**/target
 bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend/**/target
 bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-runner/**/target
 bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner/**/target
@@ -782,6 +795,8 @@ bounded-contexts/discovery/features/product-alerts/integrations/notifications/no
 bounded-contexts/discovery/features/product-alerts/read-model/alert-page-runner/**/target
 bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-projection/**/target
 bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner/**/target
+bounded-contexts/discovery/features/search/integrations/voyage-embeddings/**/target
+bounded-contexts/discovery/features/search/read-model/embedding-enrichment-runner/**/target
 bounded-contexts/discovery/features/search/read-model/search-projection-backend/**/target
 bounded-contexts/discovery/features/search/read-model/search-projection-runner/**/target
 bounded-contexts/discovery/support/market-support/listing-photo-runner/**/target
@@ -936,6 +951,7 @@ infrastructure/event-core-postgres/native-catalog-mirror/**/target
 infrastructure/event-core-postgres/native-read-model/**/target
 infrastructure/event-core-postgres/native-reported-content/**/target
 infrastructure/event-core-postgres/native-review-scoring/**/target
+infrastructure/google-merchant/native/**/target
 infrastructure/platform-policy/native-fresh-window/**/target
 infrastructure/platform-policy/native-projection-runner/**/target
 infrastructure/platform-runtime/native/**/target

@@ -29,12 +29,13 @@ export type LabelFundingSource =
  * label is never bought unpaid. `settle` turns the hold into the charge for the bought label and
  * `release` returns it after a purchase proven not to have happened. `refund` returns a charge
  * once the carrier refunded the label. Each is keyed by the purchase's operation, so repeating one
- * never charges or refunds twice.
+ * never charges or refunds twice. A bought label is charged even when its hold ended first, and
+ * `settle` then answers `unheld`, to the request that made that charge and to any that repeats it.
  */
 export type ChannelLabelFunding = Readonly<{
   source(sellerAccountId: string): Promise<LabelFundingSource>;
   reserve(hold: LabelFundingHold): Promise<"held" | "insufficient" | "unavailable">;
-  settle(hold: LabelFundingHold, label: BoughtPostageLabel): Promise<void>;
+  settle(hold: LabelFundingHold, label: BoughtPostageLabel): Promise<void | "unheld">;
   release(hold: LabelFundingHold): Promise<void>;
   refund(
     label: Pick<LabelFundingHold, "context" | "sellerAccountId" | "operationId" | "orderReferences">,
@@ -83,7 +84,12 @@ export type PostageSelection = Readonly<{
 }>;
 export type PostageConfirmation = PostageSelection & Readonly<{ attempt: string; digest: string }>;
 
-export type PostageOrderRef = Readonly<{ recordId: string; externalOrderReference: string }>;
+export type PostageOrderRef = Readonly<{
+  recordId: string;
+  externalOrderReference: string;
+  /** In a review: the order ships to the address the seller corrected, not the marketplace's. */
+  addressCorrected?: true;
+}>;
 
 type ShipTo = NonNullable<ChannelFulfillmentRecordSnapshot["shipTo"]>;
 export type ChannelAddressPort = Readonly<{
@@ -96,6 +102,15 @@ export type ChannelAddressPort = Readonly<{
     sellerAccountId: string,
     orders: readonly Pick<ChannelFulfillmentRecordSnapshot, "connectionId" | "externalOrderReference">[],
   ) => Promise<readonly (ShipTo | null)[]>;
+  /**
+   * The address Chase Sets keeps for one order, and when its read was received: the address is
+   * deleted 90 days after that, and a correction of it is kept no longer. Null when no address is
+   * kept here for the order. Rejects when it cannot be read right now.
+   */
+  channelKeptShipToResolver: (
+    sellerAccountId: string,
+    order: Pick<ChannelFulfillmentRecordSnapshot, "connectionId" | "externalOrderReference">,
+  ) => Promise<Readonly<{ shipTo: ShipTo; receivedAt: string }> | null>;
 }>;
 
 export type PostagePackageView = Readonly<{
@@ -130,7 +145,20 @@ export type PostagePackageView = Readonly<{
 export type PostageExclusion = Readonly<{
   recordId: string;
   externalOrderReference: string;
-  code: "labeled" | "busy" | "package" | "ship-from" | "insurance" | "rate" | "address" | "on-hold" | "channel-label";
+  code:
+    | "labeled"
+    | "busy"
+    | "package"
+    | "ship-from"
+    | "insurance"
+    | "rate"
+    | "address"
+    /** The marketplace's address changed after the seller corrected it: the seller chooses which to use. */
+    | "address-changed"
+    /** The seller's corrected address was deleted when its time ran out: the seller chooses again. */
+    | "address-expired"
+    | "on-hold"
+    | "channel-label";
   reason: string;
   nextAction: string;
 }>;
