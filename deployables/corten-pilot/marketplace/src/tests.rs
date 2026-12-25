@@ -4441,14 +4441,20 @@ async fn what_redraws_part_of_a_page_writes_its_times_in_the_pages_zone() {
     let shown = text(&html);
     assert!(html.contains("payment-content") && shown.contains("M CDT") && !shown.contains("M UTC"), "{html}");
     // An item's stream: the browser's zone, or the one its page was drawn in before the browser said.
-    let live = "/items/cat_charizard/live?market=sell&book=sales";
+    let page = "/items/charizard?book=sales&range=1y&dimension.dim_form=chc_raw";
+    let stream = |html: &str| {
+        let src = html.split(r#"<corten-live src=""#).nth(1).and_then(|s| s.split('"').next()).expect("the item's stream");
+        src.replace("&amp;", "&")
+    };
+    let (_, _, html) = pilot.send(get(page, None)).await;
+    let live = stream(&html).strip_suffix("&clock=UTC").expect("a page in UTC says so").to_owned();
+    let (_, _, html) = pilot.send(get_in(page, "shopper", "America/Chicago")).await;
+    assert_eq!(stream(&html), live, "the browser says it");
     let named = format!("{live}&clock=America%2FChicago");
-    for request in [get_in(live, "shopper", "America/Chicago"), get(&named, None)] {
+    for request in [get_in(&live, "shopper", "America/Chicago"), get(&named, None)] {
         let events = pilot.events(request, 1).await;
         assert!(events[0].2.contains("Oct 20, 2026, 10:00 AM CDT"), "{events:?}");
     }
-    let (_, _, html) = pilot.send(get_in("/items/charizard?market=sell&book=sales", "shopper", "America/Chicago")).await;
-    assert!(html.contains(r#"live?market=sell&amp;book=sales"></corten-live>"#), "the browser says it: {html}");
 }
 
 /// A location form's body with every required field, named `name`.
