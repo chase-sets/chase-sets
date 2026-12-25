@@ -1,4 +1,7 @@
-use corten::prelude::*;
+use corten::{
+    i18n::{DateStyle, TimeStyle, parse_timestamp},
+    prelude::*,
+};
 use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
 
 use super::{StatusBadge, keep};
@@ -7,6 +10,10 @@ use crate::{
     app::{Screen, url},
     text::{Msg, Pilot},
 };
+
+fn when(t: Msg, at: &str) -> String {
+    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
+}
 
 /// `Parcel: ..; Signature: ..; Insurance: ..`, as admin-web's list writes it: a value threshold is
 /// the amount as JavaScript writes the number (`500`, `1000.5`), with no grouping.
@@ -77,7 +84,7 @@ pub fn PolicyTable<'a>(
                                         </td>
                                         <td>
                                             <CellLabel>{t.list_updated()}</CellLabel>
-                                            {&policy.updated_at}
+                                            {when(t, &policy.updated_at)}
                                         </td>
                                         <td>
                                             <CellLabel>{t.list_actions()}</CellLabel>

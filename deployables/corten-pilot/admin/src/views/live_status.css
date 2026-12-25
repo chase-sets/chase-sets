@@ -2,30 +2,15 @@
   display: flex;
   justify-content: flex-end;
 }
-.badge,
+/* One of the kit's two badges, or the warning, shows at a time. */
+.live,
+.connecting,
 .stale {
   display: none;
 }
-.badge {
-  align-items: center;
-  gap: var(--space-1);
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-full);
-  font-size: 0.75rem;
-  font-weight: 600;
-  line-height: 1.5rem;
-}
-.live {
-  background: var(--color-info-soft);
-  color: var(--color-info);
-}
-.connecting {
-  background: var(--color-surface-3);
-  color: var(--color-text-secondary);
-}
 corten-live[status="live"] > .status .live,
 corten-live[status="connecting"] > .status .connecting {
-  display: inline-flex;
+  display: inline-block;
 }
 corten-live[status="reconnecting"] > .status,
 corten-live[status="closed"] > .status {

@@ -58,8 +58,14 @@
   align-items: center;
   justify-content: space-between;
   min-height: 2.75rem;
+  padding-block-end: var(--space-2);
   border-bottom: 1px solid var(--color-border);
   scroll-margin-block-start: calc(var(--shell-header-height) + var(--space-3));
+}
+/* The package's name takes the room, so its link and its button sit together at the end. */
+.labels li > span:first-child {
+  flex: 1 1 14rem;
+  min-width: 0;
 }
 .note,
 .void {
@@ -68,24 +74,16 @@
 .note {
   padding-block-end: var(--space-2);
 }
-.void form {
-  padding-block: var(--space-3);
+.void {
+  padding-block-end: var(--space-2);
 }
-.each summary {
-  cursor: pointer;
-  display: list-item;
-  min-height: 2.75rem;
-  line-height: 2.75rem;
-  font-weight: 600;
-}
-.void summary {
-  color: var(--color-text-secondary);
-  font-size: 0.875rem;
-  font-weight: 400;
+.void-body {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
 }
 .screen a,
-.screen button,
-.print {
+.screen button {
   min-height: 2.75rem;
 }
 .screen a {
@@ -224,8 +222,11 @@
   gap: var(--space-3);
   justify-items: start;
 }
-.ship-form .each {
+.chosen {
   width: 100%;
+}
+.choice:last-child {
+  border-bottom: 0;
 }
 .choice {
   display: flex;
