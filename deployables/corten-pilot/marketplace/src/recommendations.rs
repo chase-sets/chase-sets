@@ -114,6 +114,13 @@ impl RecommendationsScreen {
     pub fn unconfirmed(&self, row: &Recommendation) -> bool {
         !row.settled() && self.job.as_ref().is_some_and(|job| job.left_unconfirmed(&row.recommendation_id))
     }
+
+    /// Why `row` was not applied: what the job this page follows says, because the list can be read before it has the
+    /// job's outcome, or else what the list says.
+    pub fn refusal<'a>(&'a self, row: &'a Recommendation) -> Option<&'a str> {
+        let from_job = self.job.as_ref().filter(|_| !row.settled()).and_then(|job| job.refusal(&row.recommendation_id));
+        from_job.or(row.last_error.as_deref())
+    }
 }
 
 async fn read_job(config: &Shared, headers: &HeaderMap, id: Option<&str>) -> Result<Option<RecommendationJob>, ApiError> {

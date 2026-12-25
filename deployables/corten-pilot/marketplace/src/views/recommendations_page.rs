@@ -246,6 +246,7 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
                                         t={t}
                                         row={row}
                                         unconfirmed={screen.unconfirmed(row).then(|| p.recommendations_unconfirmed())}
+                                        refusal={screen.refusal(row)}
                                         manage={screen.manage}
                                         busy={busy}
                                         field={f.recommendation_id}
@@ -267,6 +268,7 @@ fn Row<'a>(
     t: RepricingMsg,
     row: &'a Recommendation,
     unconfirmed: Option<&'a str>,
+    refusal: Option<&'a str>,
     manage: bool,
     busy: bool,
     field: FieldName<String>,
@@ -336,8 +338,8 @@ fn Row<'a>(
                 </span>
                 if let Some(unconfirmed) = unconfirmed {
                     <span class={Hint} data-tone="danger" data-recommendation-unconfirmed>{unconfirmed}</span>
-                } else if let Some(error) = &row.last_error {
-                    <span class={Hint} data-tone="danger">{error}</span>
+                } else if let Some(refusal) = refusal {
+                    <span class={Hint} data-tone="danger">{refusal}</span>
                 }
             </td>
         </tr>

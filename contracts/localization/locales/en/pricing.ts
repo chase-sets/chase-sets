@@ -492,7 +492,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.create.a.price.alert": "Create a price alert",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.sell.yours": "Sell yours",
   "pricing.features.recommendations.api.route.approved.prices.required":
-    'Reload the page, check the prices, then apply again. The request needs an "approvedPrices" entry for each recommendation, with recommendationId, priceAmount, priceCurrencyCode and currentPriceAmount.',
+    "Reload the page, check the prices, then apply again.",
   "pricing.features.recommendations.api.route.authentication.context.missing": "Authentication context missing.",
   "pricing.features.recommendations.api.route.authentication.context.missing.2": "Authentication context missing.",
   "pricing.features.recommendations.api.route.authentication.context.missing.3": "Authentication context missing.",
@@ -502,6 +502,7 @@ export const pricingEnglishTranslations = {
   "pricing.features.recommendations.api.route.job.not.found": "Recommendation job not found.",
   "pricing.features.recommendations.api.route.recommendation.not.found": "Recommendation not found.",
   "pricing.features.recommendations.api.route.request.failed": "Request failed.",
+  "pricing.features.recommendations.api.route.too.many": "Choose up to {max} recommendations at a time.",
   "pricing.features.recommendations.api.runtime.recommendation.not.found": "Recommendation not found.",
   "pricing.features.recommendations.domain.domain.cannot.publish.recommendation.before.recording.a":
     "Cannot publish recommendation before recording a market price snapshot.",

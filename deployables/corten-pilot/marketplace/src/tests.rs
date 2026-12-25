@@ -18752,7 +18752,13 @@ fn recommendations(stand: &Stand, session: &str, method: &Method, path: &str, bo
     let job = |status: &str| {
         let message = if status == "completed" { "Applied 1 recommendation." } else { "Applying recommendations." };
         // Sent with each checkpoint too, before the job is done with the recommendation.
-        let result = json!({ "appliedCount": 1, "failedCount": 0, "unconfirmedRecommendationIds": ["rec_1", "rec_2"] });
+        let result = json!({
+            "appliedCount": 1, "failedCount": 1, "unconfirmedRecommendationIds": ["rec_1", "rec_2"],
+            "refusedRecommendations": [
+                { "recommendationId": "rec_4", "reason": "The listing's price has changed." },
+                { "recommendationId": "rec_3", "reason": "Not said on one that is applied." },
+            ],
+        });
         json!({ "jobId": "rjob_1", "status": status, "progress": { "phase": "processing", "completed": 0, "total": 1, "message": message }, "result": result, "errorMessage": null })
     };
     Some(match (method.as_str(), path) {
@@ -18769,6 +18775,8 @@ fn recommendations(stand: &Stand, session: &str, method: &Method, path: &str, bo
             ];
             if done() {
                 items.push(row("rec_3", "Mewtwo", "applied", "draft-listing-price-update", "competition"));
+                // Read before the list has the job's outcome.
+                items.push(row("rec_4", "Blastoise", "proposed", "active-listing-price-update", "competition"));
             }
             Json(json!({ "items": items, "total": items.len() })).into_response()
         }
@@ -18942,6 +18950,9 @@ async fn a_recommendation_job_is_followed_live_and_the_list_is_read_again_once_i
     let unconfirmed = "We couldn&#39;t confirm this one. Check your listing, then try again.";
     assert!(row("rec_1").contains(unconfirmed), "{}", row("rec_1"));
     assert!(!row("rec_2").contains(unconfirmed) && !row("rec_3").contains(unconfirmed), "{part}");
+    // One Pricing refused has its reason, although the list does not have it yet.
+    assert!(row("rec_4").contains("The listing&#39;s price has changed."), "{}", row("rec_4"));
+    assert!(!row("rec_3").contains("Not said"), "{}", row("rec_3"));
 
     // Without the prices the page showed, nothing is sent.
     let applies = || pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path.ends_with("/recommendations/apply")).count();
@@ -18954,7 +18965,7 @@ async fn a_recommendation_job_is_followed_live_and_the_list_is_read_again_once_i
         let (status, _, html) = pilot.send(post(RECS_SCREEN, "pricer", form, false)).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{form}");
         assert!(
-            text(&html).contains("Items without a suggested price can&#39;t be applied. Check the prices, then choose again."),
+            text(&html).contains("Check the prices below, then choose again.") && !html.contains("Items without"),
             "{form}: {html}"
         );
     }

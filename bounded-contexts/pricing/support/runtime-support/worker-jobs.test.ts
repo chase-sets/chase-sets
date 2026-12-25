@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import {
+  createBulkRepriceIngestionJobRunners,
   createPricingJobRunners,
   createPricingMaintenanceRunners,
   createPricingMarketRollupsCloserRunners,
@@ -132,6 +133,39 @@ describe("Pricing recommendation jobs", () => {
       type: "pricing.recommendation-jobs",
       jobId: "job_1",
       action: "apply",
+      error,
+    });
+  });
+
+  it("logs the error that stopped a bulk price job", async () => {
+    const error = new Error("synthetic job failure");
+    const processNextBulkRepriceJob = vi.fn(
+      async ({ onJobFailed }: { onJobFailed: (error: unknown, job: unknown) => void }) => {
+        onJobFailed(error, { jobId: "job_1" });
+        return 1;
+      },
+    );
+    const { logger } = jobInput({});
+    const [runner] = createBulkRepriceIngestionJobRunners({
+      services: {
+        pricing: { bulkRepriceIngestion: { processNextBulkRepriceJob } },
+        marketplace: { listings: {} },
+        inventory: { importBatches: {} },
+      },
+      config: {
+        workerId: "worker",
+        leaseTtlMs: 1_000,
+        pricingBulkRepriceJobLaneCount: 1,
+        pricingBulkRepriceJobWorkflowMaxActiveClaims: 1,
+        pricingBulkRepriceJobMaxActiveClaimsPerJob: 1,
+      },
+      logger,
+    });
+
+    await expect(runner!.runOnce()).resolves.toMatchObject({ processed: 1 });
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith("A Pricing bulk price job failed.", {
+      type: "pricing.bulk-reprice-jobs",
+      jobId: "job_1",
       error,
     });
   });

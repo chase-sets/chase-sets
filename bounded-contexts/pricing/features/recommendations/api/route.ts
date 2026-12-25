@@ -56,6 +56,9 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : t("pricing.features.recommendations.api.route.request.failed");
 }
 
+/** As many as one page of the list can hold. */
+const MAX_RECOMMENDATIONS_PER_REQUEST = 250;
+
 function parseRecommendationIds(value: unknown) {
   return Array.isArray(value)
     ? value
@@ -70,7 +73,25 @@ function parseAmount(value: unknown) {
   return /^\d+(\.\d+)?$/.test(amount) ? amount : null;
 }
 
-/** The prices the seller was shown for each recommendation, or null when the request does not give all of them. */
+/** The answer to a request that names more recommendations, or gives more prices, than one request may. */
+function tooManyRecommendations(...lists: readonly unknown[]) {
+  return lists.some((list) => Array.isArray(list) && list.length > MAX_RECOMMENDATIONS_PER_REQUEST)
+    ? {
+        error: {
+          code: "validation_failed",
+          message: t("pricing.features.recommendations.api.route.too.many", { max: MAX_RECOMMENDATIONS_PER_REQUEST }),
+        },
+      }
+    : null;
+}
+
+/**
+ * The prices the seller was shown for each recommendation, or null when the request does not give all of them.
+ * `approvedPrices` needs one entry for each id in `recommendationIds`:
+ * - `recommendationId`;
+ * - `priceAmount` and `priceCurrencyCode`, the suggested price;
+ * - `currentPriceAmount`, the listing's price in the same currency, or null for a listing still to be created.
+ */
 function parseApprovedPrices(
   value: unknown,
   recommendationIds: readonly string[],
@@ -224,12 +245,13 @@ export function createAccountRecommendationRoutes(services: PricingRecommendatio
       );
     }
 
-    const body = await c.req.json().catch(() => ({}));
-    const recommendationIds = parseRecommendationIds((body as { recommendationIds?: unknown }).recommendationIds);
-    const approvedPrices = parseApprovedPrices(
-      (body as { approvedPrices?: unknown }).approvedPrices,
-      recommendationIds,
-    );
+    const body = (await c.req.json().catch(() => ({}))) as { recommendationIds?: unknown; approvedPrices?: unknown };
+    const tooMany = tooManyRecommendations(body.recommendationIds, body.approvedPrices);
+    if (tooMany) {
+      return c.json(tooMany, 400);
+    }
+    const recommendationIds = parseRecommendationIds(body.recommendationIds);
+    const approvedPrices = parseApprovedPrices(body.approvedPrices, recommendationIds);
     if (!approvedPrices) {
       return c.json(
         {
@@ -272,14 +294,18 @@ export function createAccountRecommendationRoutes(services: PricingRecommendatio
       );
     }
 
-    const body = await c.req.json().catch(() => ({}));
+    const body = (await c.req.json().catch(() => ({}))) as { recommendationIds?: unknown };
+    const tooMany = tooManyRecommendations(body.recommendationIds);
+    if (tooMany) {
+      return c.json(tooMany, 400);
+    }
 
     try {
       const job = await services.enqueueRecommendationJob(
         {
           action: "dismiss",
           accountId: access.actor.accountId,
-          recommendationIds: parseRecommendationIds((body as { recommendationIds?: unknown }).recommendationIds),
+          recommendationIds: parseRecommendationIds(body.recommendationIds),
         },
         context,
       );

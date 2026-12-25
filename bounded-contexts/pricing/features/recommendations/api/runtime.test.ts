@@ -722,7 +722,11 @@ describe("pricing recommendation runtime", () => {
       context,
     );
 
-    expect(result).toEqual({ appliedCount: 0, failedCount: 1 });
+    expect(result).toEqual({
+      appliedCount: 0,
+      failedCount: 1,
+      refusedRecommendations: [{ recommendationId: "rec_active", reason: expect.any(String) }],
+    });
     // No retry dance -- one bulk call carries the outcome directly.
     expect(gateway.applyBulkListingPriceUpdates).toHaveBeenCalledTimes(1);
     expect(events.at(-1)?.eventType).toBe("pricing.recommendation.failed");
@@ -836,7 +840,11 @@ describe("pricing recommendation runtime", () => {
       context,
     );
 
-    expect(result).toEqual({ appliedCount: 0, failedCount: 1 });
+    expect(result).toEqual({
+      appliedCount: 0,
+      failedCount: 1,
+      refusedRecommendations: [{ recommendationId: "rec_active", reason: expect.any(String) }],
+    });
     expect(gateway.applyBulkListingPriceUpdates).not.toHaveBeenCalled();
     expect(events.at(-1)?.payload).toMatchObject({
       errorMessage: "Listing price is incomplete. A seller-authored currency is required.",

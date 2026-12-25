@@ -1333,7 +1333,7 @@
   },
   "recommendations": {
     "pages": "Recommendation pages",
-    "prices_needed": "Items without a suggested price can't be applied. Check the prices, then choose again.",
+    "prices_needed": "Check the prices below, then choose again.",
     "unconfirmed": "We couldn't confirm this one. Check your listing, then try again."
   },
   "health": {

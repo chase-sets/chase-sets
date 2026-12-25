@@ -158,14 +158,23 @@ export type PricingRecommendationJobResult = Readonly<{
   appliedCount?: number;
   failedCount?: number;
   alreadyHandledCount?: number;
+  refusedRecommendations?: readonly PricingRecommendationRefusal[];
   unconfirmedRecommendationIds?: readonly string[];
   dismissedCount?: number;
+}>;
+
+export type PricingRecommendationRefusal = Readonly<{
+  recommendationId: string;
+  /** What the seller reads. */
+  reason: string;
 }>;
 
 export type PricingRecommendationApplyResult = Readonly<{
   appliedCount: number;
   /** Refused, each with its reason on the recommendation. */
   failedCount: number;
+  /** The same reasons, for a reader whose list of recommendations does not have them yet. */
+  refusedRecommendations?: readonly PricingRecommendationRefusal[];
   /** Applied or dismissed by another request, so there was nothing left to do. */
   alreadyHandledCount?: number;
   /** Recommendations whose outcome is not known. They keep their status and can be applied again. */
@@ -190,7 +199,8 @@ type CurrentRecommendation = Readonly<{
 const RECORD_DECISION_ATTEMPTS = 3;
 /** How often a price is judged against its listing again after the listing changed while the price was sent. */
 const PRICE_UPDATE_ROUNDS = 3;
-const LISTING_PRICE_CHANGED = "The listing's price has changed since this was recommended.";
+const LISTING_PRICE_CHANGED =
+  "The listing's price has changed since this was recommended. Choose Refresh to update the suggestions, then choose again.";
 const SUGGESTED_PRICE_CHANGED = "The suggested price has changed. Check it, then apply it again.";
 const SUGGESTED_PRICE_NOT_SHOWN = "Check the suggested price, then apply it again.";
 const NEWER_RECOMMENDATION = "Another recommendation for this listing is newer, so this one was not used.";
@@ -199,6 +209,17 @@ const JOB_STOPPED: Readonly<Record<PricingRecommendationJobAction, string>> = {
   refresh: "We couldn't finish refreshing these. Try again.",
   apply: "We couldn't finish applying these. Check the list, then apply the rest again.",
   dismiss: "We couldn't finish dismissing these. Try again.",
+};
+/** The same for one recommendation of a request to dismiss several. */
+const DISMISS_FAILED = "We couldn't dismiss this one. Try again.";
+/**
+ * Queued under its own name, because workers of releases that know only `apply` do not look at the approved prices.
+ * They leave such a job for a worker that does.
+ */
+const JOB_KINDS: Readonly<Record<PricingRecommendationJobAction, string>> = {
+  refresh: "refresh",
+  apply: "apply-approved",
+  dismiss: "dismiss",
 };
 
 type PricingRecommendationWorkUnitPayload = Readonly<{
@@ -233,7 +254,7 @@ export type PricingRecommendationCommandSnapshot = Readonly<{
 }>;
 
 export function toPricingRecommendationJobStatus(job: PricingRecommendationJob): PricingRecommendationJobStatus {
-  return toDurableJobPublicSnapshot(job);
+  return { ...toDurableJobPublicSnapshot(job), jobKind: job.payload.action };
 }
 
 function moneyNumber(value: string | number | null) {
@@ -663,10 +684,14 @@ export function createPricingRecommendationRuntime(
     PricingRecommendationJobPayload,
     PricingRecommendationJobProgress,
     PricingRecommendationJobResult
-  >(deps.db, {
-    jobsTable: "pricing_recommendation_jobs",
-    eventsTable: "pricing_recommendation_job_events",
-  });
+  >(
+    deps.db,
+    {
+      jobsTable: "pricing_recommendation_jobs",
+      eventsTable: "pricing_recommendation_job_events",
+    },
+    { eventSnapshot: toPricingRecommendationJobStatus },
+  );
   const workUnitStore = createPostgresDurableJobWorkUnitStore<
     PricingRecommendationJobPayload,
     PricingRecommendationJobProgress,
@@ -798,6 +823,7 @@ export function createPricingRecommendationRuntime(
     const progressCheckpoint = jobContext ? createPricingJobProgressCheckpoint(jobContext) : null;
     const { marketplaceListings, firstRunAt, requestedAt } = params;
     const counts = { applied: 0, refused: 0, handled: 0 };
+    const refusals: PricingRecommendationRefusal[] = [];
     const unconfirmedIds: string[] = [];
     const unconfirmed = (error: unknown): RecommendationDecision => {
       if (isPricingRecommendationJobHandoff(error, jobContext)) {
@@ -808,14 +834,16 @@ export function createPricingRecommendationRuntime(
     };
 
     const recommendations = new Map<string, CurrentRecommendation>();
-    for (const { recommendation_id: recommendationId } of rows) {
-      jobContext?.throwIfCancelled();
-      try {
-        recommendations.set(recommendationId, await readRecommendation(recommendationId));
-      } catch (error) {
-        unconfirmed(error);
+    await runPricingJobSideEffect(jobContext, async (signal) => {
+      for (const { recommendation_id: recommendationId } of rows) {
+        signal.throwIfAborted();
+        try {
+          recommendations.set(recommendationId, await readRecommendation(recommendationId));
+        } catch (error) {
+          unconfirmed(error);
+        }
       }
-    }
+    });
 
     const openRows: AccountRecommendationListItem[] = [];
     for (const row of rows) {
@@ -1152,21 +1180,27 @@ export function createPricingRecommendationRuntime(
         });
         return "applied";
       }
+      let { reason } = decision;
       let status = await record(recommendationId, {
         type: "MarkRecommendationFailed",
-        errorMessage: decision.reason,
+        errorMessage: reason,
         failedAt: at,
         priceAmount,
       });
       if (status === "proposed") {
         // Another price was suggested meanwhile, and the reason above was not about that one.
+        reason = SUGGESTED_PRICE_CHANGED;
         status = await record(recommendationId, {
           type: "MarkRecommendationFailed",
-          errorMessage: SUGGESTED_PRICE_CHANGED,
+          errorMessage: reason,
           failedAt: at,
         });
       }
-      return isSettled(status) ? "handled" : "refused";
+      if (isSettled(status)) {
+        return "handled";
+      }
+      refusals.push({ recommendationId, reason });
+      return "refused";
     };
 
     const result = (): PricingRecommendationApplyResult => ({
@@ -1200,7 +1234,7 @@ export function createPricingRecommendationRuntime(
       );
     }
 
-    return result();
+    return refusals.length > 0 ? { ...result(), refusedRecommendations: refusals } : result();
   };
 
   const dismissRecommendations: PricingRecommendationServices["dismissRecommendations"] = async (
@@ -1288,7 +1322,7 @@ export function createPricingRecommendationRuntime(
       }
       const job = await jobStore.enqueue({
         jobId: createPricingRecommendationJobId(),
-        jobKind: params.action,
+        jobKind: JOB_KINDS[params.action],
         payload: {
           action: params.action,
           accountId: params.accountId,
@@ -1333,7 +1367,8 @@ export function createPricingRecommendationRuntime(
       const claimed = await jobStore.claimNext({
         claimOwnerId: input.claimOwnerId,
         claimTtlMs: input.claimTtlMs,
-        jobKinds: ["refresh", "apply"],
+        // `apply` is what earlier releases queued.
+        jobKinds: ["refresh", "apply", JOB_KINDS.apply],
       });
       if (!claimed) {
         return 0;
@@ -1416,7 +1451,7 @@ export function createPricingRecommendationRuntime(
               "completed",
               claimed.payload.recommendationIds.length,
               claimed.payload.recommendationIds.length,
-              "appliedCount" in result ? appliedRecommendationsMessage(result) : "Recommendation job completed.",
+              "appliedCount" in result ? appliedRecommendationsMessage(result) : "Suggestions refreshed.",
             ),
             result,
           }),
@@ -1463,6 +1498,7 @@ export function createPricingRecommendationRuntime(
     workflowMaxActiveClaims?: number;
     jobMaxActiveClaims?: number;
     laneName?: string | null;
+    onJobFailed?: (error: unknown, job: Readonly<{ jobId: string; action: PricingRecommendationJobAction }>) => void;
     signal?: AbortSignal;
     throwIfLeaseLost?: () => void;
   }): Promise<number> {
@@ -1471,7 +1507,7 @@ export function createPricingRecommendationRuntime(
       claimTtlMs: input.claimTtlMs,
       workflowMaxActiveClaims: input.workflowMaxActiveClaims ?? 1,
       jobMaxActiveClaims: input.jobMaxActiveClaims ?? 1,
-      jobKinds: ["dismiss"],
+      jobKinds: [JOB_KINDS.dismiss],
       laneName: input.laneName ?? null,
     });
     const claim = claimResult.claim;
@@ -1523,6 +1559,7 @@ export function createPricingRecommendationRuntime(
         });
         return 0;
       }
+      input.onJobFailed?.(error, { jobId: claim.job.jobId, action: "dismiss" });
       await requirePricingRecommendationJobClaim(
         workUnitStore.recordTerminal({
           jobId: claim.job.jobId,
@@ -1533,9 +1570,9 @@ export function createPricingRecommendationRuntime(
           unitResult: {
             recommendationId: claim.unit.payload.recommendationId,
             status: "failed",
-            message: error instanceof Error ? error.message : "Recommendation dismiss failed.",
+            message: DISMISS_FAILED,
           },
-          errorMessage: error instanceof Error ? error.message : "Recommendation dismiss failed.",
+          errorMessage: DISMISS_FAILED,
           parentProgress: claim.job.progress,
           parentResult: claim.job.result,
           resolveParentUpdate: (queryable) => pricingDismissParentUpdateFromWorkUnits(queryable, claim.job),
@@ -1562,15 +1599,23 @@ export function createPricingRecommendationRuntime(
     const outcomes = terminalUnits.flatMap((unit) => (unit.result ? [unit.result] : []));
     const total = Math.max(job.progress.total, units.length, outcomes.length);
     const completeJob = total > 0 && terminalUnits.length >= total;
-    const dismissedCount = outcomes.filter((outcome) => outcome.status === "dismissed").length;
+    const count = (status: PricingRecommendationWorkUnitResult["status"]) =>
+      outcomes.filter((outcome) => outcome.status === status).length;
+    const failedCount = count("failed");
+    const alreadyHandledCount = count("skipped");
+    const parentResult = {
+      dismissedCount: count("dismissed"),
+      ...(failedCount > 0 ? { failedCount } : {}),
+      ...(alreadyHandledCount > 0 ? { alreadyHandledCount } : {}),
+    };
     return {
       parentProgress: pricingJobProgress(
         completeJob ? "completed" : "processing",
         terminalUnits.length,
         total,
-        completeJob ? "Recommendation job completed." : "Dismissed recommendation.",
+        completeJob ? dismissedRecommendationsMessage(parentResult) : "Dismissing recommendations.",
       ),
-      parentResult: { dismissedCount },
+      parentResult,
       completeJob,
     };
   }
@@ -1638,6 +1683,21 @@ export function appliedRecommendationsMessage(result: PricingRecommendationApply
     handled > 0 && `${handled} ${handled === 1 ? "was" : "were"} already applied or dismissed.`,
     unconfirmed === 1 && "1 couldn't be confirmed. Check its price, then try again.",
     unconfirmed > 1 && `${unconfirmed} couldn't be confirmed. Check their prices, then try again.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** What the seller reads when a dismiss request ends. */
+export function dismissedRecommendationsMessage(
+  result: Readonly<{ dismissedCount: number; failedCount?: number; alreadyHandledCount?: number }>,
+): string {
+  const { dismissedCount: dismissed, failedCount: failed = 0, alreadyHandledCount: handled = 0 } = result;
+  return [
+    dismissed + failed === 0 && "Nothing to dismiss.",
+    dismissed > 0 && `${dismissed} ${dismissed === 1 ? "recommendation" : "recommendations"} dismissed.`,
+    failed > 0 && `${failed} couldn't be dismissed. Try again.`,
+    handled > 0 && `${handled} ${handled === 1 ? "was" : "were"} already applied or dismissed.`,
   ]
     .filter(Boolean)
     .join(" ");

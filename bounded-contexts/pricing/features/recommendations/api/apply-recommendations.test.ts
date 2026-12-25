@@ -229,14 +229,14 @@ function setup(prices: Record<string, string> = { lst_1: "20.00" }) {
         currentPriceAmount: currentPriceAmount?.toFixed(2) ?? null,
       };
     });
-  const run = (
+  const run = async (
     requestId: string,
     recommendationIds: string[],
     firstRunAt?: string,
     approvedPrices = shown(...recommendationIds),
     requestedAt?: string,
-  ) =>
-    services.applyRecommendations(
+  ) => {
+    const { refusedRecommendations = [], ...counts } = await services.applyRecommendations(
       {
         accountId: "acc_1",
         requestId,
@@ -249,6 +249,13 @@ function setup(prices: Record<string, string> = { lst_1: "20.00" }) {
       },
       context,
     );
+    // Each refusal is given with the result, in the words its row gets.
+    expect(refusedRecommendations).toHaveLength(counts.failedCount);
+    for (const { recommendationId, reason } of refusedRecommendations) {
+      expect(state(recommendationId)).toMatchObject({ status: "failed", lastError: reason });
+    }
+    return counts;
+  };
   return {
     ...marketplace,
     unconfirmed,
@@ -289,7 +296,8 @@ function setup(prices: Record<string, string> = { lst_1: "20.00" }) {
 }
 
 describe("applying price recommendations", () => {
-  const changed = "The listing's price has changed since this was recommended.";
+  const changed =
+    "The listing's price has changed since this was recommended. Choose Refresh to update the suggestions, then choose again.";
 
   it("sends a selection again when the seller asks again after a refusal", async () => {
     const f = setup();

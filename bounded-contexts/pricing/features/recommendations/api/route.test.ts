@@ -63,12 +63,12 @@ function createServices(): PricingRecommendationServices {
       publishedAt: "2026-05-09T01:00:00.000Z",
       version: 2,
     })),
-    enqueueRecommendationJob: vi.fn(async (params) =>
-      jobSnapshot({
-        jobId: `job_${params.action}`,
-        jobKind: params.action,
-      } as Partial<PricingRecommendationJobStatus>),
-    ),
+    enqueueRecommendationJob: vi.fn(async (params) => ({
+      ...jobSnapshot({ jobId: `job_${params.action}` }),
+      // The kind workers look for. Callers read the action.
+      jobKind: params.action === "apply" ? "apply-approved" : params.action,
+      payload: params,
+    })),
     listAccountRecommendations: vi.fn(async () => ({ items: [], total: 0 })),
     getAccountRecommendation: vi.fn(async () => null),
     getRecommendationJob: vi.fn(async () => jobSnapshot()),
@@ -132,8 +132,7 @@ describe("pricing recommendation API routes", () => {
       await expect(response.json()).resolves.toEqual({
         error: {
           code: "validation_failed",
-          message:
-            'Reload the page, check the prices, then apply again. The request needs an "approvedPrices" entry for each recommendation, with recommendationId, priceAmount, priceCurrencyCode and currentPriceAmount.',
+          message: "Reload the page, check the prices, then apply again.",
         },
       });
       expect(services.enqueueRecommendationJob).not.toHaveBeenCalled();
@@ -143,6 +142,44 @@ describe("pricing recommendation API routes", () => {
       const services = createServices();
       const body = { recommendationIds: ["rec_1", "rec_2"], approvedPrices: [price] };
       expect((await apply(services, body)).status).toBe(400);
+      expect(services.enqueueRecommendationJob).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("asking for many recommendations at once", () => {
+    const ids = (count: number) => Array.from({ length: count }, (_, index) => `rec_${index}`);
+    const prices = (count: number) =>
+      ids(count).map((recommendationId) => ({
+        recommendationId,
+        priceAmount: "17.99",
+        priceCurrencyCode: "USD",
+        currentPriceAmount: "20.00",
+      }));
+    const send = (services: PricingRecommendationServices, action: string, body: unknown) =>
+      buildApp(services).request(`/account/recommendations/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    it.each([
+      ["apply", { recommendationIds: ids(250), approvedPrices: prices(250) }],
+      ["dismiss", { recommendationIds: ids(250) }],
+    ])("takes as many to %s as one page of the list can hold", async (action, body) => {
+      expect((await send(createServices(), action, body)).status).toBe(202);
+    });
+
+    it.each([
+      ["ids to apply", "apply", { recommendationIds: ids(251), approvedPrices: prices(251) }],
+      ["prices", "apply", { recommendationIds: ids(1), approvedPrices: prices(251) }],
+      ["ids to dismiss", "dismiss", { recommendationIds: ids(251) }],
+    ])("refuses more %s than that", async (_case, action, body) => {
+      const services = createServices();
+      const response = await send(services, action, body);
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({
+        error: { code: "validation_failed", message: "Choose up to 250 recommendations at a time." },
+      });
       expect(services.enqueueRecommendationJob).not.toHaveBeenCalled();
     });
   });

@@ -311,7 +311,11 @@ type CreateBulkRepriceIngestionJobRunnersConfig = Readonly<{
 export function createBulkRepriceIngestionJobRunners({
   services,
   config: input,
-}: Pick<WorkerJobInput<CreateBulkRepriceIngestionJobRunnersConfig>, "services" | "config">): readonly WorkerRunner[] {
+  logger,
+}: Pick<
+  WorkerJobInput<CreateBulkRepriceIngestionJobRunnersConfig>,
+  "services" | "config" | "logger"
+>): readonly WorkerRunner[] {
   const pricing = services.pricing as PricingServices | undefined;
   const marketplace = services.marketplace as MarketplaceServices | undefined;
   const inventory = services.inventory as InventoryServices | undefined;
@@ -355,6 +359,8 @@ export function createBulkRepriceIngestionJobRunners({
               sellerSkus,
             }),
         }),
+        onJobFailed: (error, { jobId }) =>
+          logger.error("A Pricing bulk price job failed.", { type: "pricing.bulk-reprice-jobs", jobId, error }),
         signal: lane.runnerContext?.signal,
         throwIfLeaseLost: lane.runnerContext?.throwIfLeaseLost,
       }),

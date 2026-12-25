@@ -5,6 +5,8 @@ import { createPostgresDurableJobStore } from "@chase-sets/platform-runtime/dura
 import { createPostgresDurableJobWorkUnitStore } from "@chase-sets/platform-runtime/durable-job-work-units";
 import {
   createPricingRecommendationRuntime,
+  dismissedRecommendationsMessage,
+  toPricingRecommendationJobStatus,
   type PricingMarketplaceListingGateway,
   type PricingRecommendationJob,
   type PricingRecommendationJobPayload,
@@ -32,6 +34,7 @@ const approvedPrices = [
 async function setup() {
   const claims: PricingRecommendationJob[] = [];
   const jobStore = {
+    enqueue: vi.fn(async (input: unknown) => input),
     claimNext: vi.fn(async () => claims.shift() ?? null),
     updateProgress: vi.fn(async () => true),
     renewClaim: vi.fn(async () => true),
@@ -39,11 +42,24 @@ async function setup() {
     fail: vi.fn(async (_input: unknown) => true),
   };
   vi.mocked(createPostgresDurableJobStore).mockReturnValue(jobStore as never);
-  vi.mocked(createPostgresDurableJobWorkUnitStore).mockReturnValue({
-    claimNext: vi.fn(async () => ({ claim: null })),
-  } as never);
+  const unitClaims: unknown[] = [];
+  const workUnitStore = {
+    enqueue: vi.fn(async () => 1),
+    claimNext: vi.fn(async () => ({ claim: unitClaims.shift() ?? null })),
+    recordTerminal: vi.fn(async (_input: unknown) => "recorded"),
+  };
+  vi.mocked(createPostgresDurableJobWorkUnitStore).mockReturnValue(workUnitStore as never);
 
-  const { eventStore } = createInMemoryEventStore();
+  const { eventStore: memoryStore } = createInMemoryEventStore();
+  /** Told each stream that is read. */
+  const reading = vi.fn(async (_streamId: string) => {});
+  const eventStore: typeof memoryStore = {
+    ...memoryStore,
+    readStream: async (input) => {
+      await reading(input.streamId);
+      return memoryStore.readStream(input);
+    },
+  };
   const feed = { status: "proposed", failure: null as Error | null };
   const services = createPricingRecommendationRuntime({
     eventStore,
@@ -112,8 +128,33 @@ async function setup() {
     feed,
     jobFailures,
     jobStore,
+    listing,
+    reading,
     sent,
-    lastEvent: async () => (await eventStore.readStream({ streamId })).at(-1),
+    services,
+    workUnitStore,
+    lastEvent: async () => (await memoryStore.readStream({ streamId })).at(-1),
+    /** One worker's run of a request to dismiss the recommendation. */
+    runDismiss: () => {
+      unitClaims.push({
+        job: {
+          jobId: "job_1",
+          payload: { action: "dismiss", accountId: "acc_1", recommendationIds: ["rec_1"] },
+          progress: { phase: "queued", completed: 0, total: 1, message: null },
+          result: null,
+          eventContext: context,
+        },
+        unit: { unitId: "rec_1", payload: { recommendationId: "rec_1" } },
+        claimOwnerId: "worker",
+        claimToken: "token",
+      });
+      return services.processNextRecommendationJob({
+        claimOwnerId: "worker",
+        claimTtlMs: 60_000,
+        marketplaceListingGatewayForAccount: () => gateway,
+        onJobFailed: (error, job) => jobFailures.push({ error, job }),
+      });
+    },
     /** One worker's run of the job. */
     run: (
       jobId: string,
@@ -143,6 +184,57 @@ async function setup() {
 
 describe("running a price recommendation job", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it.each([
+    ["refresh", "refresh"],
+    ["apply", "apply-approved"],
+    ["dismiss", "dismiss"],
+  ] as const)("queues a request to %s as %s", async (action, jobKind) => {
+    const f = await setup();
+    const job = await f.services.enqueueRecommendationJob(
+      { action, accountId: "acc_1", recommendationIds: ["rec_1"], approvedPrices },
+      context,
+    );
+    expect(job).toMatchObject({ jobKind, payload: { action } });
+    // Callers see what was asked for, whatever the queue calls it.
+    expect(toPricingRecommendationJobStatus(job).jobKind).toBe(action);
+  });
+
+  it("takes requests to apply from this release and from the ones before it", async () => {
+    const f = await setup();
+    await f.run("job_1");
+    expect(f.jobStore.claimNext).toHaveBeenCalledWith(
+      expect.objectContaining({ jobKinds: ["refresh", "apply", "apply-approved"] }),
+    );
+  });
+
+  it("gives the reason for a refusal with the result", async () => {
+    const f = await setup();
+    f.listing.price = "25.00";
+    await f.run("job_1");
+    const reason =
+      "The listing's price has changed since this was recommended. Choose Refresh to update the suggestions, then choose again.";
+    expect(f.jobStore.complete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        result: {
+          appliedCount: 0,
+          failedCount: 1,
+          refusedRecommendations: [{ recommendationId: "rec_1", reason }],
+        },
+      }),
+    );
+    expect(await f.lastEvent()).toMatchObject({ payload: { errorMessage: reason } });
+  });
+
+  it("keeps its claim while it reads the recommendations", async () => {
+    const f = await setup();
+    let renewals = 0;
+    f.reading.mockImplementationOnce(async () => {
+      renewals = f.jobStore.renewClaim.mock.calls.length;
+    });
+    await f.run("job_1");
+    expect(renewals).toBe(1);
+  });
 
   it("applies at the prices the claimed job carries", async () => {
     const f = await setup();
@@ -227,5 +319,32 @@ describe("running a price recommendation job", () => {
       }),
     );
     expect(f.jobFailures).toEqual([{ error, job: { jobId: "job_1", action } }]);
+  });
+
+  it("says in plain words that one could not be dismissed, and hands the error to the log", async () => {
+    const f = await setup();
+    const error = new Error('relation "pricing_recommendation_feed" does not exist');
+    f.feed.failure = error;
+    await expect(f.runDismiss()).resolves.toBe(1);
+    const message = "We couldn't dismiss this one. Try again.";
+    expect(f.workUnitStore.recordTerminal).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        state: "failed",
+        errorMessage: message,
+        unitResult: { recommendationId: "rec_1", status: "failed", message },
+      }),
+    );
+    expect(f.jobFailures).toEqual([{ error, job: { jobId: "job_1", action: "dismiss" } }]);
+  });
+
+  it.each([
+    [{ dismissedCount: 1 }, "1 recommendation dismissed."],
+    [{ dismissedCount: 3 }, "3 recommendations dismissed."],
+    [{ dismissedCount: 2, failedCount: 1 }, "2 recommendations dismissed. 1 couldn't be dismissed. Try again."],
+    [{ dismissedCount: 0, failedCount: 2 }, "2 couldn't be dismissed. Try again."],
+    [{ dismissedCount: 1, alreadyHandledCount: 1 }, "1 recommendation dismissed. 1 was already applied or dismissed."],
+    [{ dismissedCount: 0, alreadyHandledCount: 2 }, "Nothing to dismiss. 2 were already applied or dismissed."],
+  ])("says what became of a request to dismiss: %j", (result, message) => {
+    expect(dismissedRecommendationsMessage(result)).toBe(message);
   });
 });

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPostgresDurableJobStore } from "@chase-sets/platform-runtime/durable-job-store";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -9,7 +10,11 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as pricingModule } from "../../../index";
-import { createPricingRecommendationRuntime, type PricingMarketplaceListingGateway } from "../api/runtime";
+import {
+  createPricingRecommendationRuntime,
+  toPricingRecommendationJobStatus,
+  type PricingMarketplaceListingGateway,
+} from "../api/runtime";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -208,7 +213,11 @@ describeDb("a queued price recommendation request", () => {
     expect(f.calls).toEqual([]);
     await expect(f.services.getRecommendationJob(job.jobId)).resolves.toMatchObject({
       status: "completed",
-      result: { appliedCount: 0, failedCount: 1 },
+      result: {
+        appliedCount: 0,
+        failedCount: 1,
+        refusedRecommendations: [{ recommendationId, reason: lastError }],
+      },
       progress: { message: "1 wasn't applied. The reason is next to it." },
     });
     await expect(f.services.getAccountRecommendation(recommendationId, "acc_seller")).resolves.toMatchObject({
@@ -230,6 +239,67 @@ describeDb("a queued price recommendation request", () => {
     await expect(f.run()).resolves.toBe(1);
     expect(f.calls).toHaveLength(2);
     expect(f.calls[1]).toEqual(f.calls[0]);
+  });
+
+  it("is left alone by a worker of an earlier release, which would not look at the prices", async () => {
+    const f = await setup();
+    await f.suggest(17.99);
+    const job = await f.request();
+    const earlierRelease = createPostgresDurableJobStore(pools.pricing, {
+      jobsTable: "pricing_recommendation_jobs",
+      eventsTable: "pricing_recommendation_job_events",
+    });
+    await expect(
+      earlierRelease.claimNext({ claimOwnerId: "earlier", claimTtlMs: 60_000, jobKinds: ["refresh", "apply"] }),
+    ).resolves.toBeNull();
+    await expect(f.run()).resolves.toBe(1);
+    expect(f.listing.price).toBe("17.99");
+    // Callers see what was asked for in the job and in each of its events.
+    expect(toPricingRecommendationJobStatus((await f.services.getRecommendationJob(job.jobId))!).jobKind).toBe("apply");
+    const events = await f.services.listRecommendationJobEvents(job.jobId);
+    expect(new Set(events.map((event) => event.job.jobKind))).toEqual(new Set(["apply"]));
+  });
+
+  it("is still taken when an earlier release queued it, and sends nothing without the prices", async () => {
+    const f = await setup();
+    await f.suggest(17.99);
+    const job = await f.request(null);
+    await pools.pricing.query("UPDATE pricing_recommendation_jobs SET job_kind = 'apply' WHERE job_id = $1", [
+      job.jobId,
+    ]);
+    await expect(f.run()).resolves.toBe(1);
+    expect(f.calls).toEqual([]);
+    await expect(f.services.getRecommendationJob(job.jobId)).resolves.toMatchObject({
+      status: "completed",
+      result: { appliedCount: 0, failedCount: 1 },
+    });
+  });
+
+  it("says how many could not be dismissed when some could", async () => {
+    const f = await setup();
+    await f.suggest(17.99);
+    // A row whose recommendation cannot be found.
+    await pools.pricing.query(
+      `INSERT INTO pricing_recommendation_pages
+       SELECT (jsonb_populate_record(page, '{"recommendation_id":"rec_broken"}')).*
+       FROM pricing_recommendation_pages AS page`,
+    );
+    const job = await f.services.enqueueRecommendationJob(
+      { action: "dismiss", accountId: "acc_seller", recommendationIds: [recommendationId, "rec_broken"] },
+      context,
+    );
+    await expect(f.run()).resolves.toBe(1);
+    await expect(f.run()).resolves.toBe(1);
+    await expect(f.services.getRecommendationJob(job.jobId)).resolves.toMatchObject({
+      status: "completed",
+      result: { dismissedCount: 1, failedCount: 1 },
+      progress: { completed: 2, message: "1 recommendation dismissed. 1 couldn't be dismissed. Try again." },
+    });
+    const units = await pools.pricing.query(
+      "SELECT error_message FROM pricing_recommendation_work_units WHERE job_id = $1 AND state = 'failed'",
+      [job.jobId],
+    );
+    expect(units.rows).toEqual([{ error_message: "We couldn't dismiss this one. Try again." }]);
   });
 
   it("counts what its first worker applied when another worker finishes the job", async () => {

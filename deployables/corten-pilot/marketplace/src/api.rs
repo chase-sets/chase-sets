@@ -8748,6 +8748,12 @@ impl RecommendationJob {
                 .as_ref()
                 .is_some_and(|result| result.unconfirmed_recommendation_ids.iter().any(|id| id == recommendation_id))
     }
+
+    /// Why the job, which ended, did not apply this recommendation.
+    pub fn refusal(&self, recommendation_id: &str) -> Option<&str> {
+        let refused = &self.result.as_ref().filter(|_| self.finished())?.refused_recommendations;
+        refused.iter().find(|refused| refused.recommendation_id == recommendation_id).map(|refused| refused.reason.as_str())
+    }
 }
 
 /// What a recommendation job has come to so far.
@@ -8755,6 +8761,15 @@ impl RecommendationJob {
 #[serde(rename_all = "camelCase", default)]
 pub struct RecommendationJobResult {
     pub unconfirmed_recommendation_ids: Vec<String>,
+    pub refused_recommendations: Vec<RecommendationRefusal>,
+}
+
+/// A recommendation a job did not apply, and why, in Pricing's words.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecommendationRefusal {
+    pub recommendation_id: String,
+    pub reason: String,
 }
 
 /// The prices the page showed for a recommendation the seller applies.
