@@ -1,5 +1,6 @@
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
+import { ConfigurationEpochError } from "@chase-sets/event-core/configuration-epoch";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -57,6 +58,8 @@ import {
   type InventoryHoldCollisionRecordedEvent,
 } from "../domain/domain";
 import { buildInventoryHoldCollisionProjectionHandlers } from "../read-model/projection";
+
+const OFFLINE_SALE_IN_PROGRESS = "Inventory adjustment idempotency key is already being processed.";
 
 export type InventoryHoldCollisionResult = InventoryOfflineSaleResult;
 export type { InventoryOfflineSaleResult } from "../../inventory-items/api/contracts";
@@ -171,6 +174,10 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
           itemId: params.itemId,
           commandFingerprint,
           claimGeneration,
+        }).catch((error: unknown) => {
+          // Another submission of this sale held the key for longer than one statement may wait. Nothing was claimed.
+          if (error instanceof ConfigurationEpochError) throw new InventoryDomainError(OFFLINE_SALE_IN_PROGRESS);
+          throw error;
         });
         if (existing) {
           if (existing.command_fingerprint !== commandFingerprint) {
@@ -197,7 +204,7 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
           if (recovered) {
             return recovered;
           }
-          throw new InventoryDomainError("Inventory adjustment idempotency key is already being processed.");
+          throw new InventoryDomainError(OFFLINE_SALE_IN_PROGRESS);
         }
         claimOwned = true;
       }

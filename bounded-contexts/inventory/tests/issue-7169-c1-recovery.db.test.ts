@@ -648,6 +648,31 @@ describeDb("issue-7169-ac3-stock-invariants: PostgreSQL authority", () => {
       expect(await saleFacts()).toEqual(oneSale);
     });
 
+    it("says a sale is still being processed when its first submission outlasts the wait", async () => {
+      const idempotencyKey = randomUUID();
+      const owner = await pool.connect();
+      try {
+        await owner.query("BEGIN");
+        await claimInventoryAdjustmentIdempotency(owner, {
+          idempotencyKey,
+          accountId: context.audit.forAccountId,
+          itemId: "inv_c1_synthetic",
+          commandFingerprint: "synthetic-fingerprint",
+          claimGeneration: "owner",
+        });
+        await expect(sell(idempotencyKey)).rejects.toThrow(
+          "Inventory adjustment idempotency key is already being processed.",
+        );
+      } finally {
+        await owner.query("ROLLBACK");
+        owner.release();
+      }
+      expect(await saleFacts()).toEqual([]);
+      const sale = await sell(idempotencyKey);
+      expect(await sell(idempotencyKey)).toEqual(sale);
+      expect(await saleFacts()).toEqual(oneSale);
+    }, 30_000);
+
     it("does not hand out a claim that another submission commits while it waits", async () => {
       const claim = {
         idempotencyKey: randomUUID(),
