@@ -27,6 +27,7 @@ import type { MoneyMovementGateway } from "@chase-sets/money-movement";
 import { createNoopSettlementOperationsRecorder, type SettlementOperationsRecorder } from "./operations";
 import type { PayoutDestinationFrictionPolicy, SensitiveActionVerifier } from "../../features/payouts/api/runtime";
 import type { ProviderWebhookTelemetry } from "@chase-sets/http/provider-errors";
+import type { WalletFundingRefundAttentionPort } from "../../features/wallets/api/funding-refund-attention-port";
 import {
   validateMarketplaceLabelPostageActivation,
   type MarketplaceLabelPostageActivation,
@@ -52,6 +53,8 @@ export type SettlementHostPorts = Readonly<{
   webhookTelemetry?: ProviderWebhookTelemetry;
   marketplaceLabelPostageActivation?: MarketplaceLabelPostageActivation;
   readCommittedManualPayoutReviewBadge?: CommittedManualPayoutReviewBadgeReader;
+  /** Payments' Wallet Funding Refunds that wait for a person, for the operator view of Prepaid Balance. */
+  walletFundingRefundAttention?: WalletFundingRefundAttentionPort;
 }>;
 
 export type SettlementServices = Readonly<{
@@ -69,6 +72,7 @@ export type SettlementServices = Readonly<{
   policies: PolicyRuntime;
   marketplaceLabelPostageActivation?: MarketplaceLabelPostageActivation;
   readCommittedManualPayoutReviewBadge?: CommittedManualPayoutReviewBadgeReader;
+  walletFundingRefundAttention?: WalletFundingRefundAttentionPort;
   projectors: readonly ProjectionHandlerSet[];
   pool: PgTransactionalPool;
   db: PgQueryable;
@@ -176,6 +180,7 @@ export function createSettlementServices(
     readCommittedManualPayoutReviewBadge: ports.readCommittedManualPayoutReviewBadge,
     policies,
     ...(activation === undefined ? {} : { marketplaceLabelPostageActivation: activation }),
+    ...(ports.walletFundingRefundAttention ? { walletFundingRefundAttention: ports.walletFundingRefundAttention } : {}),
     projectors: [
       ...wallets.projectors,
       ...protectionCoverage.projectors,

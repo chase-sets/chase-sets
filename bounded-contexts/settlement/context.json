@@ -459,6 +459,11 @@
       "purpose": "Read the current manual-payout-review badge from the committed Identity Account stream for payout review hold migration."
     },
     {
+      "portName": "walletFundingRefundAttention",
+      "providedBy": "payments",
+      "purpose": "List the Wallet Funding Refunds that wait for a person and have a held refused creation looked at again, for the operator view of Prepaid Balance."
+    },
+    {
       "portName": "termsAcceptanceResolver",
       "providedBy": "identity",
       "purpose": "Resolve whether a buyer has accepted the active Terms of Service version so wallet balance credit can be applied at checkout without Settlement querying Identity storage."

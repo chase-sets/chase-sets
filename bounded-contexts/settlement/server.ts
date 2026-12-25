@@ -35,6 +35,8 @@ export { createSettlementPrepaidRefundAuthority } from "./features/wallets/api/p
 export { applyKeptSettlementWalletFundingFacts } from "./features/wallets/api/prepaid-balance-start";
 export type { SettlementPrepaidRefundAuthority } from "./features/wallets/api/prepaid-refund-authority";
 export { createMountedSettlementPayoutReviewHoldPort } from "./features/wallets/api/payout-review-hold-port";
+export { createMountedWalletFundingRefundAttentionPort } from "./features/wallets/api/funding-refund-attention-port";
+export type { WalletFundingRefundAttentionPort } from "./features/wallets/api/funding-refund-attention-port";
 export {
   activateMarketplaceLabelPostage,
   MARKETPLACE_LABEL_POSTAGE_POLICY_VERSION,

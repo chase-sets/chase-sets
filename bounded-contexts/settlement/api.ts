@@ -102,7 +102,7 @@ export function buildSettlementApi(services: SettlementServices) {
     });
   });
 
-  app.route("/", createWalletRoutes(services.wallets));
+  app.route("/", createWalletRoutes(services.wallets, services.walletFundingRefundAttention));
   app.route("/", createPayoutReviewHoldRoutes(services.payoutReviewHold));
   app.route("/", createWalletAdjustmentRoutes(services.walletAdjustments, services.wallets));
   app.route("/", createStagingProofCreditRoutes(services.stagingProofCredits));

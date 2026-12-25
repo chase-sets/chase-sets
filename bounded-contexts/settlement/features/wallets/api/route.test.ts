@@ -1,6 +1,10 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { SettlementApiEnv } from "../../../api";
+import {
+  createMountedWalletFundingRefundAttentionPort,
+  type WalletFundingRefundAttentionPort,
+} from "./funding-refund-attention-port";
 import { createWalletRoutes } from "./route";
 import type { WalletServices } from "./runtime";
 
@@ -12,7 +16,11 @@ const context = {
   },
 };
 
-function createApp(services: unknown, permissions: readonly string[] | null) {
+function createApp(
+  services: unknown,
+  permissions: readonly string[] | null,
+  fundingRefunds?: WalletFundingRefundAttentionPort,
+) {
   const app = new Hono<SettlementApiEnv>();
   app.use("*", async (c, next) => {
     c.set(
@@ -32,7 +40,7 @@ function createApp(services: unknown, permissions: readonly string[] | null) {
     c.set("context", permissions ? context : null);
     await next();
   });
-  app.route("/", createWalletRoutes(services as WalletServices));
+  app.route("/", createWalletRoutes(services as WalletServices, fundingRefunds));
   return app;
 }
 
@@ -191,7 +199,178 @@ describe("settlement wallet reads for Prepaid Balance", () => {
       items: [item],
       total: 4,
       count: 1,
+      wallet_funding_refund_attention: null,
     });
+  });
+
+  it("adds the Wallet Funding Refunds that wait for a person, with their counts", async () => {
+    const listOpenPrepaidItems = vi.fn(async () => ({
+      items: [],
+      total: 0,
+      kept_funding_fact_count: 0,
+      held_funding_fact_count: 0,
+      held_funding_facts: [],
+      failing_funding_fact_count: 0,
+      failing_funding_facts: [],
+    }));
+    const listAttention = vi.fn(async () => ({
+      total: 3,
+      recordedTotal: 2,
+      items: [
+        {
+          kind: "recorded" as const,
+          fundingId: "wfp_1",
+          accountId: "acc_seller",
+          refundId: "wfr_1",
+          reason: "refund_terminal_outcome_conflict",
+          processorRefundReference: "re_1",
+          status: "succeeded",
+          at: "2026-12-02T03:00:00.000Z",
+        },
+      ],
+    }));
+    const app = createApp({ listOpenPrepaidItems, prepaidBalanceEnabled: () => true }, ["payouts.reconcile"], {
+      listAttention,
+      recheckRejectedRefund: vi.fn(),
+    });
+
+    const response = await app.request("/wallet/prepaid/attention?limit=1&offset=2");
+
+    expect(response.status).toBe(200);
+    expect(listAttention).toHaveBeenCalledWith({ limit: 1, offset: 2 });
+    await expect(response.json()).resolves.toMatchObject({
+      total: 0,
+      wallet_funding_refund_attention: {
+        total: 3,
+        recorded_count: 2,
+        count: 1,
+        items: [
+          {
+            kind: "recorded",
+            funding_id: "wfp_1",
+            account_id: "acc_seller",
+            refund_id: "wfr_1",
+            reason: "refund_terminal_outcome_conflict",
+            processor_refund_reference: "re_1",
+            status: "succeeded",
+            at: "2026-12-02T03:00:00.000Z",
+          },
+        ],
+      },
+    });
+  });
+
+  describe("looking again at a held refused Wallet Funding Refund", () => {
+    const fundingId = "wfp_01JZ0000000000000000000001";
+    const refundId = "wfr_01JZ0000000000000000000002";
+    const path = `/wallet/prepaid/funding-refunds/${fundingId}/${refundId}/recheck`;
+    const post = (body: unknown) => ({
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json" },
+    });
+    const port = (recheckRejectedRefund: WalletFundingRefundAttentionPort["recheckRejectedRefund"]) => ({
+      listAttention: vi.fn(),
+      recheckRejectedRefund,
+    });
+
+    it("passes the operator's reason and named refunds on and answers what the refund now is", async () => {
+      const recheck = vi.fn(async () => ({
+        refundId,
+        status: "released",
+        exception: null,
+        processorRefundReference: null,
+      }));
+      const app = createApp({}, ["payouts.reconcile"], port(recheck));
+
+      const response = await app.request(
+        path,
+        post({ reason: " Dashboard refund of another order ", acknowledged_refund_references: ["re_other"] }),
+      );
+
+      expect(response.status).toBe(200);
+      expect(recheck).toHaveBeenCalledWith(
+        {
+          fundingId,
+          refundId,
+          reason: "Dashboard refund of another order",
+          acknowledgedRefundReferences: ["re_other"],
+        },
+        context,
+      );
+      await expect(response.json()).resolves.toEqual({
+        refund_id: refundId,
+        status: "released",
+        exception: null,
+        processor_refund_reference: null,
+      });
+    });
+
+    it("takes no outcome from the operator and needs a reason", async () => {
+      const recheck = vi.fn();
+      const app = createApp({}, ["payouts.reconcile"], port(recheck));
+
+      expect((await app.request(path, post({ acknowledged_refund_references: ["re_other"] }))).status).toBe(400);
+      expect((await app.request(path, post({ reason: "  " }))).status).toBe(400);
+      expect((await app.request(path, post({ reason: "r", acknowledged_refund_references: "re_other" }))).status).toBe(
+        400,
+      );
+      expect(
+        (
+          await app.request(
+            "/wallet/prepaid/funding-refunds/usr_someone/wfr_x/recheck",
+            post({ reason: "r", acknowledged_refund_references: [] }),
+          )
+        ).status,
+      ).toBe(400);
+      expect(recheck).not.toHaveBeenCalled();
+    });
+
+    it("answers a refund that is not held this way, or is not there, without a server fault", async () => {
+      const refusal = (code: string) =>
+        vi.fn(async () => {
+          throw Object.assign(new Error(code), { code });
+        });
+      const body = post({ reason: "r", acknowledged_refund_references: [] });
+
+      const held = createApp({}, ["payouts.reconcile"], port(refusal("refund_recheck_not_applicable")));
+      const heldResponse = await held.request(path, body);
+      expect(heldResponse.status).toBe(409);
+      await expect(heldResponse.json()).resolves.toEqual({ error: { code: "refund_recheck_not_applicable" } });
+      const missing = createApp({}, ["payouts.reconcile"], port(refusal("refund_not_found")));
+      expect((await missing.request(path, body)).status).toBe(404);
+      expect((await createApp({}, ["payouts.reconcile"]).request(path, body)).status).toBe(503);
+    });
+
+    it("is kept from accounts that can only view or manage their own payouts", async () => {
+      const recheck = vi.fn();
+      const body = post({ reason: "r", acknowledged_refund_references: [] });
+
+      expect((await createApp({}, ["payouts.view", "payouts.manage"], port(recheck)).request(path, body)).status).toBe(
+        403,
+      );
+      expect((await createApp({}, null, port(recheck)).request(path, body)).status).toBe(401);
+      expect(recheck).not.toHaveBeenCalled();
+    });
+  });
+
+  it("binds the refund attention port to the Payments services mounted on the host", async () => {
+    const listRefundAttention = vi.fn(async () => ({ total: 0, recordedTotal: 0, items: [] }));
+    const recheckRejectedRefund = vi.fn(async () => ({
+      refundId: "wfr_1",
+      status: "unknown",
+      processorRefundReference: null,
+    }));
+    let services: unknown;
+    const port = createMountedWalletFundingRefundAttentionPort(() => services);
+
+    await expect(port.listAttention({})).rejects.toThrow("Payments services are not composed on this host.");
+    services = { walletFunding: { listRefundAttention, recheckRejectedRefund } };
+    await expect(port.listAttention({ limit: 5 })).resolves.toEqual({ total: 0, recordedTotal: 0, items: [] });
+    expect(listRefundAttention).toHaveBeenCalledWith({ limit: 5 });
+    const input = { fundingId: "wfp_1", refundId: "wfr_1", reason: "r", acknowledgedRefundReferences: [] };
+    await port.recheckRejectedRefund(input, context);
+    expect(recheckRejectedRefund).toHaveBeenCalledWith(input, context);
   });
 
   it("reads one account's Prepaid Balance for a reconciling operator", async () => {

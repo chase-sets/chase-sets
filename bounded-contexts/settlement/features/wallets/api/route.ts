@@ -2,6 +2,7 @@ import { parseTypedIdBoundary, TypedIdBoundaryDomainError } from "@chase-sets/ht
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { SettlementApiEnv } from "../../../api";
+import type { WalletFundingRefundAttentionPort } from "./funding-refund-attention-port";
 import type { WalletServices } from "./runtime";
 
 function requireWalletAccess(
@@ -47,7 +48,7 @@ function requireWalletAccess(
   return { actor, response: null };
 }
 
-export function createWalletRoutes(services: WalletServices) {
+export function createWalletRoutes(services: WalletServices, fundingRefunds?: WalletFundingRefundAttentionPort) {
   const app = new Hono<SettlementApiEnv>();
 
   app.get("/wallet", async (c) => {
@@ -66,16 +67,20 @@ export function createWalletRoutes(services: WalletServices) {
    * paid refunds the wallet did not debit, lost disputes not yet taken back, how many Wallet
    * Funding facts are still kept from a time Prepaid Balance was off, which of them are held for
    * an operator instead of being applied, and which keep failing and when they are tried again.
+   * `wallet_funding_refund_attention` adds the Wallet Funding Refunds that wait for a person in
+   * Payments; it is null on a host where Payments is not bound.
    */
   app.get("/wallet/prepaid/attention", async (c) => {
     const access = requireWalletAccess(c, "payouts.reconcile");
     if (access.response) {
       return access.response;
     }
-    const result = await services.listOpenPrepaidItems({
+    const page = {
       limit: Number(c.req.query("limit") ?? 50),
       offset: Number(c.req.query("offset") ?? 0),
-    });
+    };
+    const result = await services.listOpenPrepaidItems(page);
+    const refunds = fundingRefunds ? await fundingRefunds.listAttention(page) : null;
     return c.json({
       prepaid_balance_enabled: services.prepaidBalanceEnabled(),
       kept_funding_fact_count: result.kept_funding_fact_count,
@@ -86,7 +91,82 @@ export function createWalletRoutes(services: WalletServices) {
       items: result.items,
       total: result.total,
       count: result.items.length,
+      wallet_funding_refund_attention: refunds && {
+        total: refunds.total,
+        recorded_count: refunds.recordedTotal,
+        count: refunds.items.length,
+        items: refunds.items.map((item) => ({
+          kind: item.kind,
+          funding_id: item.fundingId,
+          account_id: item.accountId,
+          refund_id: item.refundId,
+          reason: item.reason,
+          processor_refund_reference: item.processorRefundReference,
+          status: item.status,
+          at: item.at,
+        })),
+      },
     });
+  });
+
+  /**
+   * Has a refused Wallet Funding Refund creation looked at again when it is held because its payment
+   * has refunds the funding did not make. The operator names those refunds and says why they are
+   * not this refund. Payments then reads the processor again and settles only on what it says; the
+   * operator cannot choose the outcome. The reason and the named refunds are kept with the refund.
+   */
+  app.post("/wallet/prepaid/funding-refunds/:fundingId/:refundId/recheck", async (c) => {
+    const access = requireWalletAccess(c, "payouts.reconcile");
+    if (access.response) {
+      return access.response;
+    }
+    const context = c.get("context");
+    if (!context) {
+      return c.json(
+        {
+          error: {
+            code: "authentication_required",
+            message: t("settlement.features.wallets.api.route.authentication.context.missing"),
+          },
+        },
+        401,
+      );
+    }
+    if (!fundingRefunds) return c.json({ error: { code: "wallet_funding_refunds_unavailable" } }, 503);
+    const body = await c.req.json().catch(() => ({}));
+    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    const references: unknown = body.acknowledged_refund_references ?? [];
+    if (
+      !reason ||
+      !Array.isArray(references) ||
+      references.length > 50 ||
+      !references.every((reference) => typeof reference === "string" && reference.trim())
+    )
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    try {
+      const refund = await fundingRefunds.recheckRejectedRefund(
+        {
+          fundingId: parseTypedIdBoundary(c.req.param("fundingId"), "wfp", "fundingId"),
+          refundId: parseTypedIdBoundary(c.req.param("refundId"), "wfr", "refundId"),
+          reason,
+          acknowledgedRefundReferences: references as readonly string[],
+        },
+        context,
+      );
+      return c.json({
+        refund_id: refund.refundId,
+        status: refund.status,
+        exception: refund.exception ?? null,
+        processor_refund_reference: refund.processorRefundReference,
+      });
+    } catch (error) {
+      if (error instanceof TypedIdBoundaryDomainError) return c.json(error.body, 400);
+      const code = error && typeof error === "object" && "code" in error ? error.code : null;
+      if (code === "refund_not_found") return c.json({ error: { code } }, 404);
+      if (code === "refund_recheck_not_applicable" || code === "refund_acknowledgement_reason_required")
+        return c.json({ error: { code } }, 409);
+      throw error;
+    }
   });
 
   /** Operator view of one account's Prepaid Balance, read from its wallet stream. */
