@@ -1,11 +1,11 @@
 //! `fulfillment.support-return-labels`: the return labels that support cases ask for and
 //! the voids of cancelled ones.
 use super::{
-    Bought, FULFILLMENT, Reserve, Sold, VOID_FAILED, VOID_REJECTED, fail, failed, refused,
-    returned, stream, succeed,
+    ACCOUNT_CHANGED, Bought, FULFILLMENT, PROVIDER_SUCCEEDED, Reserve, Sold, VOID_FAILED,
+    VOID_REJECTED, begins_void, fail, failed, record, refused, stream, succeed, void_key,
 };
 use crate::{
-    Event, Return,
+    Event, PROVIDER, Return,
     support::{
         CANCELLED, CONFLICT, Case, Directive, ENDED, LEFT_OVER, PROVIDER_ERROR, REJECTED, Source,
         UNLINKED, UNSUPPORTED, marks, remedy_id, return_id,
@@ -105,6 +105,11 @@ pub(crate) const SOURCE: &str = "SELECT source.order_id,
      LIMIT 1";
 const STANDING: &str = "SELECT status, error_message
      FROM fulfillment_return_shipment_label_operations WHERE operation_key = $1";
+/// `recordReturnShipmentLabelOperationUnanswered`
+pub(crate) const UNANSWERED: &str = "UPDATE fulfillment_return_shipment_label_operations
+     SET error_message = $2
+     WHERE operation_key = $1
+       AND status = 'pending'";
 
 const NOT_PURCHASED: &str = "The return label could not be purchased.";
 const UNASKABLE: &str = "The return's addresses or package cannot be sent to the carrier.";
@@ -268,7 +273,16 @@ async fn issue(
             // Any other error leaves the operation open, and the purchase
             // reconciliation finds out whether a label was bought.
             let Some((reason, detail)) = unsold(&error) else {
-                return Err(Fault::Failed(error.error().code()));
+                let said = unanswered(error.error());
+                let kept = steps.settle(FULFILLMENT, async |handler: &mut Handler<'_>| {
+                    let unanswered = handler.prepare(UNANSWERED).await?;
+                    handler.execute(&unanswered, &[&operation, &said]).await
+                });
+                // The words are not needed to go on.
+                return match kept.await.map_err(Fault::from) {
+                    Err(Fault::Ends(error)) => Err(Fault::Ends(error)),
+                    _ => Err(Fault::Failed(error.error().code())),
+                };
             };
             let mode = easypost.mode().as_str();
             steps
@@ -309,7 +323,13 @@ async fn issue(
                 let event = state.attach(&marks(&names), &sold, &at).map_err(refused)?;
                 append(handler, context, &stream, history.len(), event).await?;
             }
-            succeed(handler, &operation, &bought, &at).await?;
+            // A label the return cannot use stays with its purchase, and the purchase
+            // reconciliation gives it back.
+            if state.requested() || state.knows(&bought) {
+                succeed(handler, &operation, &bought, &at).await?;
+            } else {
+                record(handler, PROVIDER_SUCCEEDED, &operation, &bought, &at).await?;
+            }
             finish(handler, work).await?;
             Ok(if ready {
                 End::Settled(true)
@@ -377,9 +397,11 @@ async fn request<'a>(
         kind: "purchase-label",
         return_id: &directive.return_id,
         remedy: &directive.remedy,
+        provider: PROVIDER,
+        mode,
         request: directive.reservation(),
     };
-    if !reserve.pending(handler, easypost, &at).await? {
+    if !reserve.pending(handler, &at).await? {
         let (status, message) = standing(handler, &operation).await?;
         return match status.as_str() {
             "succeeded" => {
@@ -419,7 +441,7 @@ async fn void(
 ) -> Result<End, Fault> {
     let id = return_id(&work.support).map_err(|unready| Fault::Failed(unready.0.into()))?;
     let stream = stream(&id);
-    let operation = format!("return-shipment:{id}:void-label");
+    let operation = void_key(&id);
     let asked_by = asked_by(steps);
     let next = steps
         .on(FULFILLMENT, async |handler: &mut Handler<'_>| {
@@ -432,15 +454,13 @@ async fn void(
             if Instant::now() > asked_by {
                 return Ok(Next::Later(TOO_LATE));
             }
-            let void = Reserve {
-                operation: &operation,
-                kind: "void-label",
-                return_id: &id,
-                remedy: state.remedy().map_err(refused)?,
-                request: returned(label),
-            };
-            void.pending(handler, easypost, &now()?).await?;
-            Ok(Next::Ask(label.clone()))
+            // Another account may be back by the next turn.
+            let asks = begins_void(handler, easypost, &state, &id, &label, &now()?).await?;
+            Ok(if asks {
+                Next::Ask(label)
+            } else {
+                Next::Later(ACCOUNT_CHANGED)
+            })
         })
         .await?;
     let label = match next {
@@ -507,6 +527,17 @@ pub(crate) fn unsold(error: &Unsold) -> Option<(&'static str, String)> {
             format!("EasyPost refused the return label (status {status})."),
         )),
         Carrier::Refused(_) | Carrier::Unreachable | Carrier::Unreadable => None,
+    }
+}
+
+/// What the purchase's own record keeps while its label is looked for
+/// (`storablePurchaseFailure`), without the carrier's code, which is not read.
+pub(crate) fn unanswered(error: Carrier) -> String {
+    match error {
+        Carrier::Refused(status) => {
+            format!("The postage provider answered HTTP {status}, and no label was found.")
+        }
+        _ => "The postage provider's answer was lost, and no label was found.".into(),
     }
 }
 

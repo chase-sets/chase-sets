@@ -9,6 +9,9 @@ The opt-in `native-postgres` feature runs three of the worker's scheduled jobs.
   purchase that was started and never settled. It attaches a label it finds to a
   return that still waits for one. A purchase without one stays open until 30 minutes
   after it was started, since its label may still appear, and is then marked failed.
+  A label that its return can no longer use gets a void of its own
+  (`orphan-label-void`), and the job asks EasyPost for the money back. While EasyPost
+  decides, the job looks again once a day.
 - `fulfillment.support-return-labels` asks for the return a resolved support case is
   to have and buys its label, and asks for the money back on a cancelled case's label.
   Its work is queued by the projection of the support facts, and is recorded for
@@ -19,15 +22,24 @@ before EasyPost is asked, and a reserved purchase is never asked for again. A re
 only asked for after EasyPost says that none was asked for yet, so a pass that ends
 before it recorded the answer asks how the refund stands and not for another.
 
+A label can only be looked up, or its money asked for, with the postage account that
+bought it. The jobs ask EasyPost nothing about a label or a purchase of another account:
+
+- The sweep and the support label job mark the void failed and try again, since the
+  account may be back.
+- The reconciliation waits 48 hours for that account. Then it records on the return that
+  support has to check there, and closes the purchase or the void.
+
 This crate selects nothing. A host runs a job by naming it, and names the EasyPost
 account with `chase_sets_easypost::keep` before the first pass.
 
 ## Differences from the incumbent
 
 - A label and what follows from it are recorded together: the void and the expiry
-  with the refund's operation, and the attached label with its purchase. A purchase
-  is therefore never left at `provider-succeeded`, and one the incumbent left there is
-  settled like any other.
+  with the refund's operation, the attached label with its purchase, and the end of an
+  unused label's void with what support is told. Only the support label job leaves a
+  purchase at `provider-succeeded`, when its return cannot use the label. The
+  reconciliation settles it like any other.
 - A purchase that could not be settled, or whose label may still appear, goes behind
   the others, and is tried again after about ten minutes instead of five. The incumbent
   leaves it first in line, so a hundred of them would hold up every later one.
@@ -38,6 +50,8 @@ account with `chase_sets_easypost::keep` before the first pass.
 - A shipment that EasyPost lists under the purchase's key but without an id is
   `carrier-unreadable` and looked for again.
 - An answer that cannot be read asks for no refund.
+- An unused label found after the first ten seconds of a pass has its void written down,
+  and its money is asked for in a later pass, at least five minutes on.
 - A refund that failed is stored with one general sentence.
 - A pass starts no item after its first ten seconds. One whose every request takes its
   longest ends after about 55 seconds. If the database is slow as well, it can pass its
@@ -59,20 +73,30 @@ The support label job differs in these too:
   purchase once that is 30 minutes old. The incumbent looks for the label at once, and
   fails the purchase at once for some of the label's refusals too, such as one for want of
   funds.
-- A return and its purchase keep a general sentence about the failure.
+- A return and its purchase keep a general sentence about the failure. For a purchase
+  whose answer was lost it names the HTTP status at most, and not EasyPost's code.
 - A pass claims nothing after its first three seconds and asks nothing after five. What
   it did not reach waits for the next.
 - When a return is cancelled while its label is being bought, the work ends with
-  `label-left-over`. Ask EasyPost for that money back by hand: the purchase is in
-  `fulfillment_return_shipment_label_operations`.
+  `label-left-over`, and the purchase reconciliation gives the label back. It has to run
+  in one of the runtimes for that.
 
 As with the incumbent, a cancelled case's label whose parcel is already in custody is
 asked about again, up to once an hour, for as long as the work stands.
 
 A pass names each item it could not settle, by return and a short code:
 `record-refused`, `record-unavailable`, `carrier-unreachable`,
-`carrier-refused-<status>`, `carrier-unreadable`, `refund-refused` and
-`not-purchased`. The last is final. The others are tried again.
+`carrier-refused-<status>`, `carrier-unreadable`, `refund-refused`,
+`postage-account-changed` and `not-purchased`. The last is final. The others are tried
+again. Three more are final and mean that a label may stay paid for, so somebody has to
+look at it with the account that bought it:
+
+- `label-purchase-unconfirmed`: another account made the purchase, or its label can no
+  longer be looked up. The return's record says so too, unless it has a label of its own.
+- `unused-label-refund-refused` and `unused-label-account-changed`: the money for an
+  unused label was refused, or another account has to ask for it. A pass names these only
+  when the return has a label of its own, because its record then has no room for them.
+  Otherwise that record tells support, and the pass counts the label as done.
 
 The support label job names its work by support case and operation. These are final:
 `invalid-return-linkage`, `duplicate-authorization`, `policy-cancelled`,
