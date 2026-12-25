@@ -1090,19 +1090,44 @@ const stagingClusterLookups = new Map(
       "Configure staging Kubernetes context#6",
       true,
     ],
-  ].map(([workflow, jobId, step, terraform = false]) => [
+    ["platform-preview-cleanup-worker", "destroy-preview", "Configure preview Kubernetes context#7", true],
+    // The drills look the cluster up before they check out the release under test.
+    [
+      "platform-staging-bootstrap-hook-drill",
+      "staging-bootstrap-hook-drill",
+      "Configure staging Kubernetes context#7",
+      true,
+      { "name:Configure staging Kubernetes context#7": "name:Configure staging Kubernetes context#4" },
+    ],
+    [
+      "platform-staging-wake-drills",
+      "staging-wake-drill",
+      "Configure staging Kubernetes context#9",
+      true,
+      {
+        "name:Configure staging Kubernetes context#9": "name:Configure staging Kubernetes context#4",
+        "name:Resolve staging drill domains#8": "name:Resolve staging drill domains#9",
+      },
+    ],
+  ].map(([workflow, jobId, step, terraform = false, moved = {}]) => [
     `.github/workflows/${workflow}.yml#${jobId}`,
-    { step: `name:${step}`, terraform },
+    { step: `name:${step}`, terraform, moved },
   ]),
 );
 const stagingClusterLookupKeeps = new Set([
   "name:Resolve cleanup targets#8",
   "name:Converge staging preview DNS-01 token and renewal#6",
+  "name:Delete preview DNS records#9",
+  "name:Import live preview database cluster into cleanup state#13",
+  "name:Terraform destroy#14",
+  "name:Retire empty preview Terraform state#15",
+  "name:Resolve staging drill domains#8",
+  "name:Resolve staging smoke domains#8",
   "uses:./.github/actions/export-managed-postgres-authority",
 ]);
 
 function applyStagingClusterLookups(grants) {
-  const installed = new Set();
+  const granted = new Set();
   return grants.flatMap((record) => {
     const job = `${record.file}#${record.jobId}`;
     const lookup = stagingClusterLookups.get(job);
@@ -1110,14 +1135,15 @@ function applyStagingClusterLookups(grants) {
     if (!["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].includes(record.secretName)) {
       return [record];
     }
-    const token = record.secretName === "DIGITALOCEAN_ACCESS_TOKEN";
-    if (record.stepAnchor.startsWith("uses:digitalocean/action-doctl@")) {
-      if (!token || installed.has(job)) return [];
-      installed.add(job);
-      return [record];
+    if (record.stepAnchor === lookup.step || record.stepAnchor.startsWith("uses:digitalocean/action-doctl@")) {
+      const step = `${job}#${record.stepAnchor}`;
+      if (record.secretName !== "DIGITALOCEAN_ACCESS_TOKEN" || granted.has(step)) return [];
+      granted.add(step);
+    } else if (!stagingClusterLookupKeeps.has(record.stepAnchor)) {
+      return [];
     }
-    if (!stagingClusterLookupKeeps.has(record.stepAnchor) && !(token && record.stepAnchor === lookup.step)) return [];
-    if (lookup.terraform || !record.stepAnchor.startsWith("name:")) return [record];
+    if (lookup.terraform) return [{ ...record, stepAnchor: lookup.moved[record.stepAnchor] ?? record.stepAnchor }];
+    if (!record.stepAnchor.startsWith("name:")) return [record];
     return [{ ...record, stepAnchor: record.stepAnchor.replace(/\d+$/, (position) => String(Number(position) - 1)) }];
   });
 }

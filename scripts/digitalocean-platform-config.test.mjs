@@ -5158,14 +5158,8 @@ describe("DigitalOcean platform configuration", () => {
     expect(wakeDrillJob).toContain("digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f");
     expect(wakeDrillJob).toContain("token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}");
 
-    expect(kubeconfigStep).toContain("infrastructure/digitalocean/doks");
-    expect(kubeconfigStep).toContain("-backend-config=key=doks/staging.tfstate");
-    expect(kubeconfigStep).toContain("terraform output -raw kubeconfig");
+    expect(kubeconfigStep).toContain("run: ./scripts/use-staging-cluster.sh");
     expect(kubeconfigStep).toContain("DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}");
-    expect(kubeconfigStep).toContain("Terraform DOKS kubeconfig output did not contain a usable current-context");
-    expect(kubeconfigStep).toContain('doctl kubernetes cluster kubeconfig show "$cluster_id"');
-    expect(kubeconfigStep).toContain('doctl kubernetes cluster kubeconfig show "$cluster_name"');
-    expect(kubeconfigStep).toContain("KUBECONFIG=");
 
     expect(portForwardStep).toContain("app.kubernetes.io/component=platform-worker");
     expect(portForwardStep).toContain("app.kubernetes.io/instance=chase-sets-platform");
@@ -7553,8 +7547,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(drillJob).toContain("CHASE_SETS_HELM_RELEASE: chase-sets-platform");
     expect(drillJob).toContain("CHASE_SETS_KUBERNETES_NAMESPACE: chase-sets-platform");
     expect(drillJob).toContain("STAGING_BOOTSTRAP_HOOK_DRILL_OUT_DIR: artifacts/staging-bootstrap-hook-drill");
-    expect(kubeconfigStep).toContain("infrastructure/digitalocean/doks");
-    expect(kubeconfigStep).toContain("-backend-config=key=doks/staging.tfstate");
+    expect(kubeconfigStep).toContain("run: ./scripts/use-staging-cluster.sh");
     expect(smokeDomainsStep).toContain("-backend-config=key=landing/staging.tfstate");
     expect(smokeDomainsStep).toContain("LANDING_URL=https://${landing_domain}");
     expect(smokeDomainsStep).toContain("MARKETPLACE_ROOT_WEB_URL=https://${staging_root_marketplace_domain}");
