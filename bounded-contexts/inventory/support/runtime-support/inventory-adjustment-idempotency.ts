@@ -6,6 +6,7 @@ import type {
   InventoryAdjustmentSourceRef,
   InventoryOfflineSaleChannel,
 } from "@chase-sets/event-core/public-event-payloads";
+import { InventoryDomainError } from "./common";
 import type { InventoryRuntimeDeps } from "./index";
 import type { ReceiptCost } from "../../features/inventory-items/domain/receipt-cost";
 
@@ -167,8 +168,13 @@ export async function claimInventoryAdjustmentIdempotency<TCollision = unknown>(
      LIMIT 1`,
     [input.idempotencyKey, input.accountId, input.itemId, input.commandFingerprint, input.claimGeneration],
   );
-  const row = result.rows[0] ?? null;
-  return row?.inserted ? null : row;
+  const row = result.rows[0];
+  if (row) return row.inserted ? null : row;
+  // No row means the insert waited for another submission to commit. This statement's snapshot is older than that
+  // commit, so only a new statement can read the other claim. The caller must not take the key as its own.
+  const committed = await readInventoryAdjustmentIdempotency<TCollision>(db, input.idempotencyKey);
+  if (!committed) throw new InventoryDomainError("Inventory adjustment idempotency key is already being processed.");
+  return committed;
 }
 
 export async function recoverInventoryAdjustmentIdempotency(

@@ -702,6 +702,18 @@ async function panels(width, theme) {
     ["pricing-health-checking", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
     ["repricing", "pricer", "/account/desk/repricing"],
     ["repricing-create", "pricer", "/account/desk/repricing?create=1"],
+    [
+      "repricing-categories",
+      "pricer",
+      "/account/desk/repricing?create=1&scope=catalog-filter&categories=cat-1&categories=cat-8&categories=cat-9",
+      "Magic: The Gathering Singles",
+    ],
+    [
+      "repricing-categories-unread",
+      "pricer_unplaced",
+      "/account/desk/repricing?create=1&scope=catalog-filter&categories=cat-1",
+      "We couldn't load which game each category is in. Reload this page before you choose between categories with the same name.",
+    ],
     ["repricing-policy", "pricer", "/account/desk/repricing/pol_1"],
     ["repricing-activity", "pricer", "/account/desk/repricing/pol_1", "Charizard ex"],
     ["repricing-suggestions", "pricer", "/account/repricing"],
@@ -1227,7 +1239,10 @@ async function saleEarnings(width, theme, js) {
   await page.waitForLoadState();
   if (js) await audit(page, main, theme);
   await capture(page, "earnings", theme, js);
-  await main.getByText("How this is worked out", { exact: true }).click();
+  // At a phone's width the fixed bottom navigation can cover it where it stands.
+  const how = main.getByText("How this is worked out", { exact: true });
+  await how.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await how.click();
   await expect(main.getByText("Your oldest stock counts as sold first.", { exact: false })).toBeVisible();
   await page.getByRole("link", { name: "Last 7 days", exact: true }).click();
   await expect(main.getByText("No TCGplayer or eBay sales in the last 7 days.", { exact: true })).toBeVisible();
@@ -1235,7 +1250,34 @@ async function saleEarnings(width, theme, js) {
   await context.close();
 }
 
+// Packing slips print on their own paper and nothing else: no page of another size, none left over.
+async function printedSlips() {
+  const context = await browser.newContext({ baseURL: origin, serviceWorkers: "block" });
+  const page = await context.newPage();
+  const labels = sales + "/postage/documents?batch=123e4567-e89b-42d3-a456-426614174000";
+  const shipments = sales + "/packing-slips?shipmentIds=shp_done,shp_two";
+  // Each prints two slips. The first label's cards do not fit on one 4x6 sheet, so it goes on to a second.
+  for (const [session, path, format, paper, sheets] of [
+    ["stock_shipper", labels, "letter", "612x792", 2],
+    ["stock_shipper", labels, "thermal-4x6", "288x432", 3],
+    ["shipper", shipments, "letter", "612x792", 2],
+    ["shipper", shipments, "thermal-4x6", "288x432", 2],
+  ]) {
+    await context.addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
+    await visit(page, `${path}&format=${format}`);
+    await expect(page.locator("main [data-format] > article")).toHaveCount(2);
+    // Chromium writes each page's size in points, 72 to an inch.
+    const pdf = (await page.pdf({ preferCSSPageSize: true })).toString("latin1");
+    const pages = Array.from(
+      pdf.matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g),
+      ([, width, height]) => `${Math.round(width)}x${Math.round(height)}`,
+    );
+    assert.deepEqual(pages, Array(sheets).fill(paper), `${path} prints only its slips as ${format}`);
+  }
+  await context.close();
+}
 try {
+  await printedSlips();
   await saleEarnings(390, "dark", false);
   for (const width of [320, 390, 768, 1280]) {
     for (const theme of ["dark", "light"]) await saleEarnings(width, theme, true);
