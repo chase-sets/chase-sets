@@ -261,6 +261,8 @@ describeDb("durable Scope Sync sealed requests", () => {
     await h.pool.query(
       "UPDATE catalog_set_name_requests SET attempt_until = clock_timestamp() WHERE closed_at IS NULL",
     );
+    // One turn closes the child after the batch has looked at it, so the batch settles on the next.
+    expect(await h.settle()).toMatchObject({ status: "running" });
     expect(await h.settle()).toMatchObject({
       status: "failed",
       units: [{ state: "failed", errorMessage: "extension-unavailable" }],
