@@ -61,7 +61,7 @@ export function offlineSaleUnconfirmed(
  * rolled back leaves none behind.
  */
 export async function runOfflineSale<T>(
-  transaction: (work: () => Promise<T>) => Promise<T>,
+  transaction: <Result>(work: () => Promise<Result>) => Promise<Result>,
   sale: () => Promise<T>,
 ): Promise<T> {
   const startedAt = performance.now();
