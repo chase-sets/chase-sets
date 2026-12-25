@@ -241,7 +241,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
             }
         </section>
         if let Some(ending) = &request.return_ending {
-            <section class={(Banner, Next)} data-tone="warning" aria-labelledby="support-return-title">
+            <section class={(Callout::WARNING, Next)} aria-labelledby="support-return-title">
                 <h2 id="support-return-title" class={PartTitle}>{ending_title(t, ending)}</h2>
                 <p>{ending_reason(t, clock, ending, screen.viewer_role)}</p>
                 if screen.viewer_role == Role::Buyer {
