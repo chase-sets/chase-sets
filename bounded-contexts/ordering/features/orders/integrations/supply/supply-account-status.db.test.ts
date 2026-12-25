@@ -73,6 +73,132 @@ describeDb("Ordering supply account status on Postgres", () => {
     });
   });
 
+  /** Active sellers with one listing of the product each, stocking `total` and capped at `maxOpenOrders`. */
+  async function sellers(
+    rows: readonly Readonly<{ name: string; total: number; cap?: number; maxOpenOrders?: number | null }>[],
+  ) {
+    for (const { name, total, cap = 10, maxOpenOrders } of rows) {
+      const ids = [`acc_${name}`, `inv_${name}`, `lst_${name}`];
+      await pool.query(
+        "INSERT INTO ordering_account_pages (account_id, display_name, status) VALUES ($1, 'Seller', 'active')",
+        [ids[0]],
+      );
+      await pool.query(
+        `INSERT INTO ordering_inventory_item_inputs
+           (item_id, seller_account_id, catalog_catalog_item_id, product_id, total_quantity, updated_at, last_stream_version)
+         VALUES ($2, $1, 'cat_one', 'cat_one::', $3, now(), 1)`,
+        [ids[0], ids[1], total],
+      );
+      await pool.query(
+        `INSERT INTO ordering_market_listing_inputs
+           (listing_id, seller_account_id, inventory_item_id, catalog_catalog_item_id, product_id, item_title, ship_from_code,
+            ship_from_address, product_measure_snapshot, price_amount, price_currency_code, listing_stream_version,
+            marketplace_sales_fee_unit_amount, seller_net_unit_amount, terms_resolved_at, quantity_cap, status, updated_at,
+            seller_listing_availability_status)
+         VALUES ($3, $1, $2, 'cat_one', 'cat_one::', 'Item', 'CHI', '{}'::jsonb, '{}'::jsonb, 100,
+            'USD', 2, 0, 100, now(), $4, 'active', now(), 'available')`,
+        [...ids, cap],
+      );
+      if (maxOpenOrders !== undefined) {
+        await pool.query(
+          "INSERT INTO ordering_seller_order_capacity_inputs (seller_account_id, max_open_orders) VALUES ($1, $2)",
+          [ids[0], maxOpenOrders],
+        );
+      }
+    }
+  }
+
+  it("totals each item's own active holds and each seller's own open orders", async () => {
+    await sellers([
+      { name: "free", total: 4 },
+      { name: "held", total: 9 },
+      { name: "capped", total: 9, cap: 2 },
+      { name: "sold_out", total: 3 },
+      { name: "over_held", total: 3 },
+      { name: "uncapped", total: 5, maxOpenOrders: null },
+      { name: "below", total: 5, maxOpenOrders: 3 },
+      { name: "at", total: 5, maxOpenOrders: 2 },
+      { name: "closed", total: 5, maxOpenOrders: 0 },
+    ]);
+    await pool.query(`
+      INSERT INTO ordering_inventory_hold_inputs (hold_id, item_id, seller_account_id, quantity, status, updated_at, last_stream_version)
+      VALUES ('hld_1', 'inv_held', 'acc_held', 2, 'active', now(), 1), ('hld_2', 'inv_held', 'acc_held', 3, 'active', now(), 1),
+             ('hld_3', 'inv_held', 'acc_held', 4, 'released', now(), 2), ('hld_4', 'inv_capped', 'acc_capped', 1, 'active', now(), 1),
+             ('hld_5', 'inv_sold_out', 'acc_sold_out', 3, 'active', now(), 1), ('hld_6', 'inv_over_held', 'acc_over_held', 8, 'active', now(), 1),
+             ('hld_7', 'inv_elsewhere', 'acc_free', 4, 'active', now(), 1);
+      INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status)
+      VALUES ('ord_1', 'acc_below', 'claimed'), ('ord_2', 'acc_below', 'claimed'), ('ord_3', 'acc_below', 'released'),
+             ('ord_4', 'acc_below', 'released'), ('ord_5', 'acc_at', 'claimed'), ('ord_6', 'acc_at', 'claimed'),
+             ('ord_7', 'acc_uncapped', 'claimed'), ('ord_8', 'acc_free', 'claimed');
+    `);
+    const available = { lst_free: 4, lst_held: 4, lst_capped: 2, lst_uncapped: 5, lst_below: 5 };
+
+    const candidates = await listOrderingSupplyCandidates(pool, demand);
+    expect(Object.fromEntries(candidates.map((row) => [row.listingId, row.availableQuantity]))).toEqual(available);
+    expect(candidates).toHaveLength(Object.keys(available).length);
+
+    for (const name of ["free", "held", "capped", "sold_out", "over_held", "uncapped", "below", "at", "closed"]) {
+      const listingId = `lst_${name}`;
+      const expected = available[listingId as keyof typeof available] ?? null;
+      for (const options of [{}, { allowCommitted: true }]) {
+        const candidate = await getOrderingSupplyCandidateByListingId(pool, listingId, options);
+        expect([listingId, candidate?.availableQuantity ?? null]).toEqual([listingId, expected]);
+      }
+    }
+  });
+
+  it("does not read other items' holds or other sellers' open orders", async () => {
+    await sellers([{ name: "wanted", total: 9, maxOpenOrders: 5 }]);
+    await pool.query(`
+      INSERT INTO ordering_inventory_hold_inputs (hold_id, item_id, seller_account_id, quantity, status, updated_at, last_stream_version)
+      SELECT 'hld_' || n, 'inv_other_' || n, 'acc_other', 1, 'active', now(), 1 FROM generate_series(1, 5000) AS n;
+      INSERT INTO ordering_inventory_hold_inputs (hold_id, item_id, seller_account_id, quantity, status, updated_at, last_stream_version)
+      VALUES ('hld_a', 'inv_wanted', 'acc_wanted', 1, 'active', now(), 1), ('hld_b', 'inv_wanted', 'acc_wanted', 1, 'active', now(), 1);
+      INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status)
+      SELECT 'ord_' || n, 'acc_other_' || n, 'claimed' FROM generate_series(1, 5000) AS n;
+      INSERT INTO ordering_seller_open_order_claims (order_id, seller_account_id, status)
+      VALUES ('ord_a', 'acc_wanted', 'claimed'), ('ord_b', 'acc_wanted', 'claimed'), ('ord_c', 'acc_wanted', 'claimed');
+      ANALYZE ordering_inventory_hold_inputs;
+      ANALYZE ordering_seller_open_order_claims;
+    `);
+
+    type PlanNode = Readonly<{
+      "Relation Name"?: string;
+      "Actual Rows": number;
+      "Actual Loops": number;
+      "Rows Removed by Filter"?: number;
+      Plans?: readonly PlanNode[];
+    }>;
+    const rowsRead = async (read: (db: PgTransactionalPool) => Promise<unknown>) => {
+      const totals: Record<string, number> = {
+        ordering_inventory_hold_inputs: 0,
+        ordering_seller_open_order_claims: 0,
+      };
+      const visit = (node: PlanNode) => {
+        const table = node["Relation Name"];
+        if (table && table in totals)
+          totals[table]! += (node["Actual Rows"] + (node["Rows Removed by Filter"] ?? 0)) * node["Actual Loops"];
+        node.Plans?.forEach(visit);
+      };
+      const explaining = {
+        query: async (sql: string, values: unknown[]) => {
+          const plan = await pool.query<{ "QUERY PLAN": readonly { Plan: PlanNode }[] }>(
+            `EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`,
+            values,
+          );
+          visit(plan.rows[0]!["QUERY PLAN"][0]!.Plan);
+          return pool.query(sql, values);
+        },
+      };
+      await read(explaining as never);
+      return totals;
+    };
+
+    const own = { ordering_inventory_hold_inputs: 2, ordering_seller_open_order_claims: 3 };
+    expect(await rowsRead((db) => listOrderingSupplyCandidates(db, demand))).toEqual(own);
+    expect(await rowsRead((db) => getOrderingSupplyCandidateByListingId(db, "lst_wanted"))).toEqual(own);
+  });
+
   it("upgrades prior native fee constraints, retains channel-only rows and never offers them as supply", async () => {
     await pool.query(`ALTER TABLE ordering_market_listing_inputs
       ALTER COLUMN marketplace_sales_fee_unit_amount SET NOT NULL,
