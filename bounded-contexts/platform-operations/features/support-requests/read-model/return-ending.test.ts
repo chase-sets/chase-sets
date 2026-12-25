@@ -1,6 +1,7 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { describe, expect, it } from "vitest";
 import { createRemedyExecution } from "../domain/remedy";
+import { createRemedyApprovalWorkflow } from "../domain/remedy-approval";
 import { getAccountSupportRequest, getSupportOperationsRequest, listBuyerSupportRequests } from "./queries";
 
 const now = "2026-07-20T00:00:00.000Z";
@@ -61,6 +62,27 @@ function caseDb(shipping: Record<string, unknown>, overrides: Record<string, unk
 const buyer = async (shipping: Record<string, unknown>, overrides?: Record<string, unknown>) =>
   (await getAccountSupportRequest(caseDb(shipping, overrides), "sup_1", "acc_buyer", now))!;
 
+const terms = {
+  factSchemaVersion: 1,
+  supportRequestId: "sup_1",
+  remedyId: "rmd_1",
+  coverageId: null,
+  remedy: { kind: "full-refund", amount: "25.00", currencyCode: "usd" },
+  allocation: {
+    sellerFundedAmount: "25.00",
+    platformFundedAmount: "0.00",
+    currencyCode: "usd",
+    fundingKind: "seller-funded",
+  },
+  returnDirective: "return-to-seller",
+  refundTrigger: "delivered",
+  reasonCode: "customer-protection",
+  idempotencyKey: "rmd_1:authorized",
+  causationId: null,
+  policyVersion: "v1",
+  occurredAt: "2026-07-02T00:00:00.000Z",
+} as const;
+
 describe("a return that ended without the item coming back", () => {
   it.each([
     ["expired with a label", { status: "expired", label_status: "voided" }, "not-shipped"],
@@ -94,29 +116,52 @@ describe("a return that ended without the item coming back", () => {
   });
 
   it("never leaves the buyer waiting for a label or for support under an approved refund", async () => {
-    const remedy = createRemedyExecution({
-      factSchemaVersion: 1,
-      supportRequestId: "sup_1",
-      remedyId: "rmd_1",
-      coverageId: null,
-      remedy: { kind: "full-refund", amount: "25.00", currencyCode: "usd" },
-      allocation: {
-        sellerFundedAmount: "25.00",
-        platformFundedAmount: "0.00",
-        currencyCode: "usd",
-        fundingKind: "seller-funded",
-      },
-      returnDirective: "return-to-seller",
-      refundTrigger: "delivered",
-      reasonCode: "customer-protection",
-      idempotencyKey: "rmd_1:authorized",
-      causationId: null,
-      policyVersion: "v1",
-      occurredAt: "2026-07-02T00:00:00.000Z",
-    });
-    const detail = await buyer({}, { status: "resolved", remedy });
+    const overrides = { status: "resolved", remedy: createRemedyExecution(terms) };
+    const detail = await buyer({}, overrides);
     expect(detail.customerRemedyStatus).toMatchObject({ state: "return-ended", nextAction: null });
     expect(detail.returnEnding?.nextStep).toEqual({ kind: "ask-support", flowType: "refund-status" });
+    const support = await getSupportOperationsRequest(caseDb({}, overrides), "sup_1", now);
+    expect(support?.returnEnding?.supportAction).toBe("check-remedy");
+  });
+
+  it("has the buyer wait while support has a refund proposed", async () => {
+    const remedy_approval = createRemedyApprovalWorkflow({
+      type: "ProposeSupportRemedy",
+      terms,
+      proposedByAccountId: "acc_operator",
+      permissionUsed: "support.remedies.propose",
+      rationale: "The return ended.",
+      evidenceReferences: ["evidence:1"],
+      reservationExpiresAt: null,
+      requiredApprovalCount: 1,
+      requiresElevatedApproval: false,
+      returnOverrideUsed: false,
+      returnExceptionReasonCode: null,
+    });
+    const newer_request = { support_request_id: "sup_2", display_reference: "SUP-2" };
+    const db = caseDb({ newer_request }, { status: "resolved", remedy_approval });
+    const detail = await getAccountSupportRequest(db, "sup_1", "acc_buyer", now);
+    expect(detail?.returnEnding?.nextStep).toEqual({ kind: "wait-for-support" });
+    expect(detail?.customerRemedyStatus?.state).not.toBe("return-ended");
+    const support = await getSupportOperationsRequest(db, "sup_1", now);
+    expect(support?.returnEnding?.supportAction).toBe("finish-proposal");
+  });
+
+  it.each([
+    ["after its ship-by date", shipBy, "not-shipped"],
+    ["before its ship-by date", "2026-07-25 00:00:00+00", "cancelled"],
+  ])("ends a return whose label was voided %s", async (_name, ship_by_deadline_at, reason) => {
+    const detail = await buyer({ status: "ready-to-ship", label_status: "voided", ship_by_deadline_at });
+    expect(detail.returnEnding?.reason).toBe(reason);
+  });
+
+  it("keeps telling support to propose the refund after the buyer asked about it in a newer request", async () => {
+    const newer_request = { support_request_id: "sup_2", display_reference: "SUP-2" };
+    const action = async (status: string) =>
+      (await getSupportOperationsRequest(caseDb({ newer_request }, { status }), "sup_1", now))?.returnEnding
+        ?.supportAction;
+    expect(await action("resolved")).toBe("propose-refund");
+    expect(await action("closed")).toBe("see-newer-request");
   });
 
   it("tells the seller why, and no next step", async () => {

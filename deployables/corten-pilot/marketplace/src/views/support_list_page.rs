@@ -332,7 +332,7 @@ fn CaseRow<'a>(
                 } else {
                     <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
                         if let Some(status) = &row.customer_remedy_status {
-                            <RemedyStatus t={t} status={status} role={role} />
+                            <RemedyStatus t={t} status={status} role={role} ended={row.return_ending.is_some()} />
                         }
                         if let Some(ending) = &row.return_ending {
                             <EndedReturn t={t} clock={clock} ending={ending} order={&row.order_id} role={role} />
@@ -439,8 +439,10 @@ fn next_action(t: SupportMsg, status: &CustomerRemedyStatus) -> Option<&'static 
 /// A case's remedy as its buyer or seller sees it (`CustomerRemedyStatus`), from the list read's
 /// projection.
 #[component(css = SupportListPage)]
-fn RemedyStatus<'a>(t: SupportMsg, status: &'a CustomerRemedyStatus, role: Role) -> impl Render {
+fn RemedyStatus<'a>(t: SupportMsg, status: &'a CustomerRemedyStatus, role: Role, ended: bool) -> impl Render {
     let (title, tone) = remedy_title(t, status.state);
+    // Once the return ended nothing moves any more, unless a refund is proposed that asks for no return.
+    let over = status.state == RemedyState::ReturnEnded || ended && status.return_directive.as_deref() != Some("no-return");
     html! {
         <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
             <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{title}</span>
@@ -460,8 +462,7 @@ fn RemedyStatus<'a>(t: SupportMsg, status: &'a CustomerRemedyStatus, role: Role)
                     if status.no_fault_finding {
                         <p class={(Small, Muted)}>{t.remedy_coverage_no_fault_finding()}</p>
                     }
-                    // Neither the item nor the refund moves any more once the return ended.
-                    if status.state != RemedyState::ReturnEnded {
+                    if !over {
                         <p class={(Small, Muted)}>{return_copy(t, status, role)}</p>
                         <p class={(Small, Muted)}>{refund_timing(t, status)}</p>
                     }

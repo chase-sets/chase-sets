@@ -26033,12 +26033,18 @@ fn ended_return(id: &str, buyer: bool) -> Option<Value> {
     row["return_shipping"]["label_status"] = json!(label);
     row["returnEnding"] = json!({ "reason": reason, "shipByDeadlineAt": "2099-01-20 00:00:00+00",
         "nextStep": if buyer { next } else { Value::Null } });
-    if id == "sup_unsent" {
-        // A refund was approved for this one, and waits for the return.
+    // A refund was approved for the first and waits for the return; one is proposed for the second.
+    let approved = id == "sup_unsent";
+    if approved || id == "sup_reviewed" {
         let status = &mut support_row(if buyer { "buyer" } else { "seller" })["customerRemedyStatus"];
-        status["state"] = json!("return-ended");
-        status["nextAction"] = Value::Null;
+        status["state"] = json!(if approved { "return-ended" } else { "proposed-under-review" });
+        status["nextAction"] = if approved { Value::Null } else { json!("none") };
+        if !approved {
+            status["outcome"] = json!("underReview");
+        }
         row["customerRemedyStatus"] = status.take();
+    }
+    if approved {
         row["remedy"] = json!({ "status": "in-progress" });
         row["case_presentation"] = json!("remedy-in-progress");
     }

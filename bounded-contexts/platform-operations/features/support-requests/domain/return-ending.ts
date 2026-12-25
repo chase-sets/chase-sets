@@ -120,10 +120,11 @@ function buyerNextStep(
 function supportAction(request: SupportReturnEndingSource): SupportReturnEndingAction {
   if (remedyProposalPending(request)) return "finish-proposal";
   if (request.remedy) return "check-remedy";
-  if (request.return_shipping?.newer_request) return "see-newer-request";
-  return request.status === "resolved" && !request.remedy_approval && request.resolution?.refundAmount
-    ? "propose-refund"
-    : "none";
+  // Before the newer request: a buyer who only asked about the refund can still get it from this case alone.
+  if (request.status === "resolved" && !request.remedy_approval && request.resolution?.refundAmount) {
+    return "propose-refund";
+  }
+  return request.return_shipping?.newer_request ? "see-newer-request" : "none";
 }
 
 /**

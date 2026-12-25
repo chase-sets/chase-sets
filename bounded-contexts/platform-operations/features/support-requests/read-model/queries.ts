@@ -214,7 +214,8 @@ const contestedCaseSql = `(
 
 /**
  * The case's return, with what decides the buyer's next step if it ended: when the order arrived, and the
- * request that took over for this order, which the buyer opened later or which is still open.
+ * request that took over for this order, which the buyer opened later or which is still open. One that ended
+ * with no refund, return or replacement took over nothing.
  */
 const returnShippingSql = `(SELECT jsonb_build_object(
         'return_shipment_id', source.return_shipment_id,
@@ -241,7 +242,9 @@ const returnShippingSql = `(SELECT jsonb_build_object(
             AND newer.support_request_id <> support_request_pages.support_request_id
             AND newer.opened_at > support_request_pages.opened_at
             AND newer.status <> 'cancelled'
-            AND (newer.opened_by_role = 'buyer' OR newer.status NOT IN ('resolved', 'closed'))
+            AND (newer.status NOT IN ('resolved', 'closed')
+              OR (newer.opened_by_role = 'buyer'
+                AND COALESCE(newer.resolution->>'resolutionType', '') NOT IN ('no-action', 'support-reviewed')))
           ORDER BY newer.opened_at DESC, newer.support_request_id DESC
           LIMIT 1)
       ) FROM support_return_label_sources source

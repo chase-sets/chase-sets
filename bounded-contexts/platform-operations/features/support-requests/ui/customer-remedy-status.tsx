@@ -197,6 +197,9 @@ function nextActionCopy(action: CustomerRemedyStatusProjection["nextAction"]) {
 export function CustomerRemedyStatus({ request }: Readonly<{ request: CustomerSupportRequestListItem }>) {
   const status = request.customerRemedyStatus;
   if (!status) return null;
+  // Once the return ended nothing moves any more, unless a refund is proposed that asks for no return.
+  const returnOver =
+    status.state === "return-ended" || (request.returnEnding !== null && status.returnDirective !== "no-return");
   const view: CustomerRemedyStatusView = {
     state: status.state,
     ...statePresentation(status.state),
@@ -206,9 +209,8 @@ export function CustomerRemedyStatus({ request }: Readonly<{ request: CustomerSu
     faultExplanation: status.noFaultFinding
       ? t("support.features.supportRequests.ui.customerRemedyStatus.coverage.noFaultFinding")
       : null,
-    // Neither the item nor the refund moves any more once the return ended.
-    returnInstructions: status.state === "return-ended" ? null : returnCopy(status),
-    refundTiming: status.state === "return-ended" ? null : refundTimingCopy(status),
+    returnInstructions: returnOver ? null : returnCopy(status),
+    refundTiming: returnOver ? null : refundTimingCopy(status),
     nextAction: nextActionCopy(status.nextAction),
   };
 

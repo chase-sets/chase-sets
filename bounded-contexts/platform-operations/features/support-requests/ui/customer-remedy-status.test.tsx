@@ -108,21 +108,27 @@ function withFacts(...facts: readonly RemedyEffectFact[]) {
   return facts.reduce((remedy, entry) => applyRemedyEffectFact(remedy, entry), createRemedyExecution(authorizedTerms));
 }
 
+function proposal(terms: Parameters<typeof createRemedyApprovalWorkflow>[0]["terms"]) {
+  return createRemedyApprovalWorkflow({
+    type: "ProposeSupportRemedy",
+    terms,
+    proposedByAccountId: "acc_operator",
+    permissionUsed: "support.remedies.propose",
+    rationale: "The available evidence does not establish responsibility.",
+    evidenceReferences: ["evidence:1"],
+    reservationExpiresAt: "2026-07-15T12:00:00.000Z",
+    requiredApprovalCount: 1,
+    requiresElevatedApproval: false,
+    returnOverrideUsed: false,
+    returnExceptionReasonCode: null,
+  });
+}
+
+const returnEnding = { reason: "no-label", shipByDeadlineAt: "2026-07-29T00:00:00.000Z", nextStep: null } as const;
+
 describe("deriveCustomerRemedyStatus", () => {
   it("covers the customer-visible approval, return, refund, reconciliation, and exception states", () => {
-    const approval = createRemedyApprovalWorkflow({
-      type: "ProposeSupportRemedy",
-      terms: authorizedTerms,
-      proposedByAccountId: "acc_operator",
-      permissionUsed: "support.remedies.propose",
-      rationale: "The available evidence does not establish responsibility.",
-      evidenceReferences: ["evidence:1"],
-      reservationExpiresAt: "2026-07-15T12:00:00.000Z",
-      requiredApprovalCount: 1,
-      requiresElevatedApproval: false,
-      returnOverrideUsed: false,
-      returnExceptionReasonCode: null,
-    });
+    const approval = proposal(authorizedTerms);
 
     expect(deriveCustomerRemedyStatus(request({ remedy: null, remedy_approval: approval }), "buyer")?.state).toBe(
       "awaiting-coverage-approval",
@@ -235,10 +241,23 @@ describe("CustomerRemedyStatus", () => {
   it.each(["buyer", "seller"] as const)("stops describing the return to the %s once it ended", (role) => {
     const row = request();
     const customerRemedyStatus = deriveCustomerRemedyStatus(row, role, true);
-    render(<CustomerRemedyStatus request={{ ...row, returnEnding: null, customerRemedyStatus, nextDeadline: null }} />);
+    render(<CustomerRemedyStatus request={{ ...row, returnEnding, customerRemedyStatus, nextDeadline: null }} />);
 
     expect(screen.getByText("Refund not sent")).toBeTruthy();
     expect(screen.queryByText(/item to Chase Sets|being returned|can be submitted|Next action/)).toBeNull();
+  });
+
+  it.each([
+    ["return-to-platform", false],
+    ["no-return", true],
+  ] as const)("describes a refund proposed after the return ended: %s", (returnDirective, described) => {
+    const row = request({ remedy: null, remedy_approval: proposal({ ...authorizedTerms, returnDirective }) });
+    const customerRemedyStatus = deriveCustomerRemedyStatus(row, "buyer", true);
+    render(<CustomerRemedyStatus request={{ ...row, returnEnding, customerRemedyStatus, nextDeadline: null }} />);
+
+    expect(customerRemedyStatus?.state).toBe("awaiting-coverage-approval");
+    expect(screen.queryByText(/item to Chase Sets|being returned/)).toBeNull();
+    expect(screen.queryByText(/can be submitted/) !== null).toBe(described);
   });
 
   it("formats split allocations in the remedy currency", () => {

@@ -57,6 +57,7 @@ describeDb("support operations queue real-schema filtering", () => {
       orderId?: string;
       openedAt?: string;
       openedByRole?: string;
+      resolutionType?: string;
     }> = {},
   ) {
     const id = createId("sup");
@@ -85,7 +86,9 @@ describeDb("support operations queue real-schema filtering", () => {
         options.gate ?? null,
         options.presentation ?? "decision-pending",
         JSON.stringify(options.contested ? [{ responseType: "challenge-with-evidence" }] : []),
-        options.gate ? JSON.stringify({ resolutionType: "return-for-refund" }) : null,
+        options.gate || options.resolutionType
+          ? JSON.stringify({ resolutionType: options.resolutionType ?? "return-for-refund" })
+          : null,
         options.openedByRole ?? "buyer",
       ],
     );
@@ -234,14 +237,17 @@ describeDb("support operations queue real-schema filtering", () => {
     expect(await nextStep(inTime)).toEqual(reportAgain);
     expect(await nextStep("2026-06-24T00:00:00.001Z")).toEqual({ kind: "ask-support", flowType: "refund-status" });
 
-    // None of these took over: earlier, cancelled, another order's, or the seller's own and over.
+    // None of these took over: earlier, cancelled, another order's, the seller's own and over, or ended with nothing.
     await insertCase("closed", { buyer, orderId, openedAt: past });
     await insertCase("cancelled", { buyer, orderId, openedAt: future });
     await insertCase("open", { buyer, openedAt: future });
     await insertCase("closed", { buyer, orderId, openedAt: future, openedByRole: "seller" });
+    for (const resolutionType of ["no-action", "support-reviewed"]) {
+      await insertCase("resolved", { buyer, orderId, openedAt: future, flowType: "refund-status", resolutionType });
+    }
     expect(await nextStep(inTime)).toEqual(reportAgain);
 
-    const newer = await insertCase("resolved", { buyer, orderId, openedAt: future, flowType: "refund-status" });
+    const newer = await insertCase("resolved", { buyer, orderId, openedAt: future, resolutionType: "full-refund" });
     const newerRequest = { kind: "newer-request", supportRequestId: newer.id, displayReference: newer.reference };
     expect(await nextStep(inTime)).toEqual(newerRequest);
     expect((await getSupportOperationsRequest(pool, target.id, inTime))?.returnEnding).toMatchObject({
