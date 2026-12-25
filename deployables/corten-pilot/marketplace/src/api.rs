@@ -4738,8 +4738,12 @@ pub struct CommandCenterItem {
     pub buyer_display_name: Option<String>,
     pub current_exception_type: Option<String>,
     pub current_exception_notes: Option<String>,
+    /// The title of its first line, of `line_count`.
+    pub first_item_title: Option<String>,
     pub line_count: u64,
     pub total_quantity: u64,
+    /// When the shipment was created, which is when its order was paid.
+    pub observed_at: String,
     pub plan: ActionPlan,
 }
 
@@ -10169,6 +10173,9 @@ pub struct ImportBatchDetail {
     /// Rows across the whole batch that wait on the TCGplayer listings review.
     #[serde(default)]
     pub held_count: u64,
+    /// Rows ready to import that add stock and have no price Inventory could read, so they start no draft.
+    #[serde(default)]
+    pub unpriced_count: u64,
     #[serde(default)]
     pub rows: Vec<ImportRow>,
 }

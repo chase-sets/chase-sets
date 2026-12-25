@@ -11526,7 +11526,11 @@ fn packing(method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Opti
     }
 }
 
-/// The stand-in command center (`getSellerCommandCenter`): for `shipper`, an exception with its
+/// A title as long as a promotional card's, to wrap on the narrowest phone.
+const LONG_ITEM: &str = "Monkey D. Luffy (Alternate Art) (Manga) - Awakening of the New Era Booster Pack Promotional Card";
+
+/// The stand-in command center (`getSellerCommandCenter`), each shipment named by its first line and
+/// the older of the two in a bucket first: for `shipper`, an exception with its
 /// notes, a shipment ready to dispatch with its tracking, one awaiting its label (`shp_lbl`, a
 /// letter, and `shp_parcel`, a parcel) and one awaiting its package, in the API's bucket order; for `tracker`, nothing needs
 /// them. A read that waits for position 44 is still catching up. Its actions: `shp_rtd`
@@ -11537,11 +11541,19 @@ fn packing(method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Opti
 fn command_center(session: &str, method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Option<Response> {
     let rest = path.strip_prefix(SELLER_SHIPMENTS)?;
     let item = |id: &str, status: &str| {
+        let (title, lines, created) = match id {
+            "shp_ex" => ("Charizard ex", 2, "2026-11-02"),
+            "shp_rtd" => ("Monkey D. Luffy (Alternate Art)", 1, "2026-11-01"),
+            "shp_lbl" => (LONG_ITEM, 3, "2026-10-28"),
+            "shp_parcel" => ("Romance Dawn Booster Box", 1, "2026-10-31"),
+            _ => ("Pikachu", 2, "2026-11-03"),
+        };
         json!({
             "shipmentId": id, "orderId": "ord_1", "displayReference": format!("SHP-{}", id.to_uppercase()),
             "status": status, "labelStatus": "none", "trackingIdentifier": null, "carrierName": null,
             "buyerDisplayName": "Collector Zero", "currentExceptionType": null, "currentExceptionNotes": null,
-            "lineCount": 2, "totalQuantity": 3, "bucket": "", "severity": "normal", "observedAt": "2026-11-02T10:00:00.000Z",
+            "firstItemTitle": title, "lineCount": lines, "totalQuantity": 3, "bucket": "", "severity": "normal",
+            "observedAt": format!("{created}T10:00:00.000Z"),
             "conflicts": [], "plan": sale_plan(id), "attention": {},
         })
     };
@@ -12052,9 +12064,24 @@ async fn the_command_center_draws_the_apis_buckets_in_order_each_shipments_next_
     );
     assert!(ex < rtd && rtd < label && label < pack, "the API's order: {shown}");
     assert!(!shown.contains("awaiting-carrier"), "an empty bucket is not drawn: {shown}");
-    assert!(shown.contains("Shipment SHP-SHP_EX Problem Collector Zero · 3 items"), "{shown}");
+    // Each is named by what is in it; the day it was paid and its reference are under that.
+    assert!(
+        shown.contains(
+            "Charizard ex +1 more Problem Collector Zero · 3 items Paid Nov 2, 2026 · Shipment SHP-SHP_EX Carrier delay"
+        ),
+        "{shown}"
+    );
+    assert!(shown.contains("Monkey D. Luffy (Alternate Art) Ready to send"), "one line has no more: {shown}");
+    assert!(shown.contains(&format!("{LONG_ITEM} +2 more")), "{shown}");
+    // Two or more in a bucket say their order, which is the API's; one alone, or problems, do not.
+    assert!(shown.contains("Needs a label (2) Oldest first"), "{shown}");
+    assert_eq!(shown.matches("Oldest first").count(), 1, "{shown}");
+    assert!(shown.find("Paid Oct 28, 2026").unwrap() < shown.find("Paid Oct 31, 2026").unwrap(), "{shown}");
     assert!(shown.contains("Carrier delay Stuck at the hub."), "the exception and its notes: {shown}");
-    assert!(shown.contains("Tracking 9400TRACK"), "a title is its tracking once it has one: {shown}");
+    assert!(
+        shown.contains("Paid Nov 1, 2026 · Shipment SHP-SHP_RTD Tracking 9400TRACK"),
+        "its tracking once it has one, beside its reference: {shown}"
+    );
     // The next action: dispatch is a form, packing opens the packing page.
     assert!(html.contains(r#"name="intent" value="dispatch">Mark shipped</button>"#), "{html}");
     assert!(html.contains(r#"href="/account/sales/shipments/shp_new/packing">Pack shipment</a>"#), "{html}");
@@ -25545,7 +25572,13 @@ fn support_list_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
         .into_response(),
         ("GET", "purchases" | "sales") if session == "case_unread" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         ("GET", "purchases") if session == "case_buyer" => Json(json!({ "items": [support_row("buyer")], "total": 1, "count": 1 })).into_response(),
-        ("GET", "sales") if session == "case_seller" => Json(json!({ "items": [support_row("seller")], "total": 1, "count": 1 })).into_response(),
+        ("GET", "sales") if session == "case_seller" => {
+            // Its return ended before it had a label.
+            let mut closed = support_row("seller");
+            closed["support_request_id"] = json!("sup_3");
+            closed["return_shipping"] = json!({ "status": "cancelled", "label_status": "pending", "cost_payer": "seller" });
+            Json(json!({ "items": [support_row("seller"), closed], "total": 2, "count": 2 })).into_response()
+        }
         ("GET", "purchases" | "sales") => Json(json!({ "items": [], "total": 0, "count": 0 })).into_response(),
         ("GET", "orders/ord_two") => order("ord_two", json!([line("ln_1", "Charizard", "25.00"), line("ln_2", "Pikachu", "15.00")]), Value::Null),
         ("GET", "orders/ord_one") => order("ord_one", json!([line("ln_1", "Charizard", "25.00")]), Value::Null),
@@ -25690,6 +25723,8 @@ async fn the_support_page_lists_each_sides_cases_with_their_remedy_and_the_flows
         html.contains("No action is needed right now.") && !html.contains("Open return label"),
         "the label is the buyer's: {html}"
     );
+    assert!(html.contains("No return label") && !html.contains("Creating label"), "none is on its way: {html}");
+    assert_eq!(html.matches("Return postage will be deducted").count(), 1, "nobody pays for a label never made: {html}");
     let (status, _, html) = pilot.send(get(SUPPORT_LIST, Some("case_stranger"))).await;
     assert_eq!(status, StatusCode::OK, "anyone with support.view has a page, if no cases");
     assert_eq!(html.matches(">No support cases<").count(), 1, "said once, not for each side: {html}");
@@ -27204,7 +27239,8 @@ fn import_job(id: &str, status: &str) -> Value {
 /// The stand-in Inventory import API. Batches: `imb_1` (3 rows: one accepted, one rejected that
 /// needs the seller, one rejected with a product, which does not), `imb_big` (150 rows, 100 a page),
 /// `imb_done` (committed, nothing to commit), `imb_held` (accepted rows Inventory will not commit
-/// yet), `imb_names` (rows with and without their item's name), `imb_gone` unknown; a read that waits for 43 is
+/// yet), `imb_names` (rows with and without their item's name), `imb_added` and `imb_replaced` (imported, one row
+/// refused), `imb_gone` unknown; a read that waits for 43 is
 /// still catching up. Jobs: `job_run` running, `job_done` finished with `imb_1` and a receipt at
 /// 42, `job_fail` failed, `job_code` failed with only a code, `job_other` another account's. A create needs its attempt and refuses
 /// rows that say `bad`; a commit needs its attempt and refuses `imb_done`. A row's fix needs its
@@ -27284,7 +27320,11 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
                     ]);
                     detail
                 }
-                "imb_big" => import_batch("imb_big", "ready-to-commit", 150, 150, 0, 0),
+                "imb_big" => {
+                    let mut detail = import_batch("imb_big", "ready-to-commit", 150, 150, 0, 0);
+                    detail["unpriced_count"] = json!(1);
+                    detail
+                }
                 "imb_done" => {
                     let mut detail = import_batch("imb_done", "committed", 1, 1, 0, 1);
                     let mut row = import_row("row_1", 1, "committed", "resolved", Some("prd_1"), &[]);
@@ -27298,6 +27338,7 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
                 }
                 "imb_names" => {
                     let mut detail = import_batch("imb_names", "ready-to-commit", 8, 6, 2, 0);
+                    detail["unpriced_count"] = json!(3);
                     let named = |mut row: Value, printing: &str| {
                         row["catalog_item_id"] = json!("cat_card");
                         row["item_title"] = json!("Charizard");
@@ -27338,6 +27379,23 @@ fn imports_api(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> O
                         // The subtitle already says the printing.
                         named(accepted(8), "BASE set"),
                     ]);
+                    detail
+                }
+                // Imported, with a row that found nothing to change and one that was refused.
+                id @ ("imb_added" | "imb_replaced") => {
+                    let mut detail = import_batch(id, "committed", 3, 2, 1, 2);
+                    let mut stocked = import_row("row_1", 1, "committed", "resolved", Some("prd_1"), &[]);
+                    stocked["committed_inventory_item_id"] = json!("inv_done");
+                    let mut rows = vec![
+                        stocked,
+                        import_row("row_2", 2, "committed", "resolved", Some("prd_2"), &[]),
+                        import_row("row_3", 3, "rejected", "resolved", Some("prd_3"), &["2 of this item are held."]),
+                    ];
+                    if id == "imb_replaced" {
+                        detail["quantity_mode"] = json!("replace");
+                        rows.iter_mut().for_each(|row| row["quantity_mode"] = json!("replace"));
+                    }
+                    detail["rows"] = json!(rows);
                     detail
                 }
                 "imb_held" => {
@@ -27823,6 +27881,49 @@ async fn an_import_row_leads_with_its_matched_item_beside_the_sellers_own_text()
     let (_, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/imb_names?resolveRowId=row_5"), Some("seller"))).await;
     let drawer = text(html.split_once(r#"id="fix-dialog""#).unwrap().1.split_once("</dialog>").unwrap().0);
     assert!(drawer.contains("Item Alakazam 082/167 TCGplayer sku:7001 Quantity 2"), "{drawer}");
+}
+
+#[tokio::test]
+async fn an_import_says_which_rows_start_no_draft_and_which_found_nothing_to_change() {
+    let pilot = Pilot::new().await;
+    // Before Import: how many rows only change stock, above the button.
+    for (batch, said) in [
+        ("imb_big", Some("1 row has no price we can read. It only changes stock and won&#39;t start a draft listing.")),
+        ("imb_names", Some("3 rows have no price we can read. They only change stock and won&#39;t start draft listings.")),
+        ("imb_1", None),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/{batch}"), Some("seller"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        match said {
+            Some(said) => {
+                let above = html.split_once(&format!("action=\"/account/inventory/imports/{batch}/commit\"")).unwrap().0;
+                assert!(text(above).contains(said), "{batch}: {}", text(above));
+            }
+            None => assert!(!html.contains("data-unpriced"), "{batch}: {html}"),
+        }
+    }
+
+    // The upload form says what starts a draft before a file is chosen.
+    let (_, _, html) = pilot.send(get(IMPORTS_SCREEN, Some("seller"))).await;
+    assert!(text(&html).contains("A TCGplayer Live export only changes stock."), "{html}");
+
+    // After it: a row that set nothing says so, and refused rows warn what sending the whole file again would do.
+    let only_fixed = "If you fix the rows that weren&#39;t imported, upload only those rows.";
+    let twice = "Adding the whole file again would count the others twice.";
+    let drafts = "Uploading the whole file again can start second draft listings.";
+    for (batch, warning) in [("imb_added", Some(twice)), ("imb_replaced", Some(drafts)), ("imb_done", None)] {
+        let (status, _, html) = pilot.send(get(&format!("{IMPORTS_SCREEN}/{batch}"), Some("seller"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let shown = text(&html);
+        assert_eq!(shown.contains(only_fixed), warning.is_some(), "{batch}: {shown}");
+        for said in [twice, drafts] {
+            assert_eq!(shown.contains(&format!("{only_fixed} {said}")), warning == Some(said), "{batch}: {shown}");
+        }
+        assert!(!shown.contains("Not imported yet"), "{batch}: {shown}");
+        let nothing = shown.matches("You had none of this item at this location, so there was nothing to change.").count();
+        assert_eq!(nothing, usize::from(batch != "imb_done"), "{batch}: {shown}");
+        assert_eq!(shown.contains("2 of this item are held."), batch != "imb_done", "{batch}: {shown}");
+    }
 }
 
 #[tokio::test]
