@@ -3,6 +3,7 @@
 //! funnel dashboard's link. The tables stack on a phone, a row a block of labelled lines.
 use corten::prelude::*;
 use platform::ui::{
+    badge::BadgeTone,
     progress::{Progress as KitProgress, ProgressSize, ProgressTone},
     stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
     table::{CellLabel, Table as KitTable, TableLayout},
@@ -11,6 +12,7 @@ use platform::ui::{
 use crate::{
     growth::campaign::{Analytics, FUNNEL_DASHBOARD, INVENTORY_SIZES, progress},
     text::Gro,
+    views::toned,
 };
 
 /// A game's words, or the API's value.
@@ -90,7 +92,7 @@ pub fn CampaignPage<'a>(t: Gro, analytics: &'a Analytics) -> impl Render {
                     <h2 class={Heading} id="ca-bar">{t.admin_campaign_analytics_admission_bar_title()}</h2>
                     <p class={Muted}>{t.admin_campaign_analytics_admission_bar_description()}</p>
                 </div>
-                <span class={(Pill, if bar.admitted { Good } else { Neutral })}>
+                <span class={toned(if bar.admitted { BadgeTone::Success } else { BadgeTone::Neutral })}>
                     {if bar.admitted {
                         t.admin_campaign_analytics_admission_bar_status_admitted()
                     } else {
@@ -163,7 +165,9 @@ pub fn CampaignPage<'a>(t: Gro, analytics: &'a Analytics) -> impl Render {
                                             </td>
                                             <td>
                                                 <CellLabel>{t.admin_campaign_analytics_game_coverage_covered()}</CellLabel>
-                                                <span class={(Pill, if row.covered { Good } else { Neutral })}>
+                                                <span
+                                                    class={toned(if row.covered { BadgeTone::Success } else { BadgeTone::Neutral })}
+                                                >
                                                     {if row.covered {
                                                         t.admin_campaign_analytics_game_coverage_covered_yes()
                                                     } else {

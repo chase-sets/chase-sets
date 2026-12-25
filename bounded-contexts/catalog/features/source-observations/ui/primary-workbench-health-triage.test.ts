@@ -51,6 +51,44 @@ describe("Catalog primary workbench read model - health triage", () => {
     expect(Number.isFinite(Date.parse(missing.generatedAt))).toBe(true);
   });
 
+  it("asks for a rollout stop to be cleared only where one is in force", () => {
+    const overview = controlPlaneOverview();
+    const control = {
+      defaultState: "open" as const,
+      severity: "warning" as const,
+      capabilities: ["worker-job-processing" as const],
+      providerKeys: [],
+      profileKeys: [],
+      unitKeys: [],
+      message: "",
+      auditEventName: "rollout-control-evaluated" as const,
+      metricKey: "catalog.integration.rollout.test",
+    };
+    const health = healthTriageFor({
+      routeContext: parseCatalogPrimaryWorkbenchRouteContext("https://admin.example/catalog/integrations/health"),
+      importJobs: [],
+      overview: {
+        ...overview,
+        readiness: {
+          ...overview.readiness,
+          rolloutControls: {
+            generatedAt: overview.generatedAt,
+            controls: [
+              { ...control, controlId: "worker-processing-disabled", status: "blocked" },
+              { ...control, controlId: "worker-lane-limited", status: "degraded" },
+              { ...control, controlId: "activation-disabled", status: "open" },
+            ],
+          },
+        },
+      },
+    });
+    expect(health.rolloutControls.map((row) => [row.status, row.nextAction])).toEqual([
+      ["blocked", "Clear the rollout stop before restarting provider pulls."],
+      ["degraded", "Check what this control limits before you start provider work."],
+      ["open", "No operator action is needed for this rollout control."],
+    ]);
+  });
+
   it("retains the eight recent jobs and six audit preview bounds without replacing entity evidence", () => {
     const overview = controlPlaneOverview();
     const model = buildCatalogPrimaryWorkbenchReadModel({

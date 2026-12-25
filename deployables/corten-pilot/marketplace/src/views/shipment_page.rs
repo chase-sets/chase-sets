@@ -317,10 +317,11 @@ pub fn ShipmentPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &
                     if manages && next == Some(ShipmentAction::BuyLabel) {
                         <BuyLabel t={t} p={p} viewer={viewer} screen={screen} />
                     }
-                    <Inside t={t} s={s} />
+                    // What went wrong is what the reader came for, so it is above what the package holds.
                     if !s.exceptions.is_empty() {
                         <Problems t={t} s={s} />
                     }
+                    <Inside t={t} p={p} s={s} />
                 </div>
                 <div class={Column}>
                     if seller {
@@ -534,27 +535,32 @@ fn unused_label(p: Pilot, operation: &PostageOperation) -> Option<&'static str> 
     }
 }
 
-/// What the package holds.
+/// What the package holds. Each line leads with how many, where the hand that packs it looks first;
+/// more than one is marked, since that is the count that gets missed.
 #[component(css = ShipmentPage)]
-fn Inside<'a>(t: ShipmentsMsg, s: &'a ShipmentDetail) -> impl Render {
+fn Inside<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render {
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="shipment-lines">
             <h2 id="shipment-lines" class={PartTitle}>{t.detail_lines()}</h2>
-            <ul class={Lines}>
+            <ul class={(Lines, Packed)}>
                 for line in &s.lines {
                     <li>
-                        <p class={Strong}>{&line.item_title}</p>
-                        if let Some(subtitle) = &line.item_subtitle {
-                            <p class={Muted}>{subtitle}</p>
-                        }
-                        if line.product_summary.is_some() {
-                            <ul class={Chips}>
-                                for option in &options(line.product_summary.as_deref()) {
-                                    <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Outline }}>{option}</li>
-                                }
-                            </ul>
-                        }
-                        <p class={Muted}>{t.detail_quantity()}{line.quantity}</p>
+                        <p class={Count} data-many={(line.quantity > 1).then_some("")}>{p.shipment_line_count(line.quantity)}</p>
+                        <div class={What}>
+                            <p class={Strong}>{&line.item_title}</p>
+                            if let Some(subtitle) = &line.item_subtitle {
+                                <p class={Muted}>{subtitle}</p>
+                            }
+                            if line.product_summary.is_some() {
+                                <ul class={Chips}>
+                                    for option in &options(line.product_summary.as_deref()) {
+                                        <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                            {option}
+                                        </li>
+                                    }
+                                </ul>
+                            }
+                        </div>
                     </li>
                 }
             </ul>

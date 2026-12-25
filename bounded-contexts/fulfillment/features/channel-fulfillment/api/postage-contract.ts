@@ -84,7 +84,12 @@ export type PostageSelection = Readonly<{
 }>;
 export type PostageConfirmation = PostageSelection & Readonly<{ attempt: string; digest: string }>;
 
-export type PostageOrderRef = Readonly<{ recordId: string; externalOrderReference: string }>;
+export type PostageOrderRef = Readonly<{
+  recordId: string;
+  externalOrderReference: string;
+  /** In a review: the order ships to the address the seller corrected, not the marketplace's. */
+  addressCorrected?: true;
+}>;
 
 type ShipTo = NonNullable<ChannelFulfillmentRecordSnapshot["shipTo"]>;
 export type ChannelAddressPort = Readonly<{
@@ -97,6 +102,15 @@ export type ChannelAddressPort = Readonly<{
     sellerAccountId: string,
     orders: readonly Pick<ChannelFulfillmentRecordSnapshot, "connectionId" | "externalOrderReference">[],
   ) => Promise<readonly (ShipTo | null)[]>;
+  /**
+   * The address Chase Sets keeps for one order, and when its read was received: the address is
+   * deleted 90 days after that, and a correction of it is kept no longer. Null when no address is
+   * kept here for the order. Rejects when it cannot be read right now.
+   */
+  channelKeptShipToResolver: (
+    sellerAccountId: string,
+    order: Pick<ChannelFulfillmentRecordSnapshot, "connectionId" | "externalOrderReference">,
+  ) => Promise<Readonly<{ shipTo: ShipTo; receivedAt: string }> | null>;
 }>;
 
 export type PostagePackageView = Readonly<{
@@ -131,7 +145,20 @@ export type PostagePackageView = Readonly<{
 export type PostageExclusion = Readonly<{
   recordId: string;
   externalOrderReference: string;
-  code: "labeled" | "busy" | "package" | "ship-from" | "insurance" | "rate" | "address" | "on-hold" | "channel-label";
+  code:
+    | "labeled"
+    | "busy"
+    | "package"
+    | "ship-from"
+    | "insurance"
+    | "rate"
+    | "address"
+    /** The marketplace's address changed after the seller corrected it: the seller chooses which to use. */
+    | "address-changed"
+    /** The seller's corrected address was deleted when its time ran out: the seller chooses again. */
+    | "address-expired"
+    | "on-hold"
+    | "channel-label";
   reason: string;
   nextAction: string;
 }>;

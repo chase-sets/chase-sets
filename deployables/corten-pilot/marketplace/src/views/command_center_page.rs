@@ -1,17 +1,25 @@
 //! The seller's command center, after Fulfillment's `fulfillment-command-center-page.tsx`: the
-//! heading, what the last action did, what the sales-channel orders need, then each bucket with
-//! shipments in it, in the API's order, or that nothing needs the seller. Each shipment is a card with its title, status, summary and
-//! any exception, its one next action, the others under More actions, and Open shipment.
+//! heading, what the last action did, the shipments with a problem, what the sales-channel orders
+//! need, then each other bucket with shipments in it, in the API's order, or that nothing needs the
+//! seller. Each shipment is a card named by what is in it, with its status, buyer, the day it was
+//! paid, its reference and any exception, its one next action, the others under More actions, and
+//! Open shipment.
 //!
 //! Every action is a form, so the page works without a script; the script remembers each form's
 //! attempt before it is sent, and asks the page about a record it does not settle (`restoreAny`).
 //! The cards are a column on a phone and fill the width beside each other from 48rem; every
 //! control is at least 2.75rem tall.
-use corten::prelude::*;
+use corten::{
+    i18n::{DateStyle, parse_timestamp},
+    prelude::*,
+};
 use platform::{
+    buttons::{outline, primary},
+    glyphs,
     theme::gap_1,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        icon::Icon,
         stack::{Gap, StackStart},
     },
 };
@@ -22,7 +30,7 @@ use super::{
     postage_page::orders,
 };
 use crate::{
-    api::{CommandCenterBucket, CommandCenterItem, ShipmentAction},
+    api::{CommandCenter, CommandCenterBucket, CommandCenterItem, ShipmentAction},
     app::{FULFILLMENT_MANAGE, url},
     auth::Viewer,
     command_center::{ActionInput, CenterScreen, Place},
@@ -63,10 +71,18 @@ pub(super) fn action_label(t: ShipmentsMsg, action: ShipmentAction) -> Option<&'
     })
 }
 
+/// The bucket of shipments with a problem.
+const PROBLEMS: &str = "exceptions";
+
+/// The buckets with shipments in them: the one with problems (`urgent`), or the rest.
+fn waiting(center: &CommandCenter, urgent: bool) -> impl Iterator<Item = &CommandCenterBucket> {
+    center.buckets.iter().filter(move |bucket| bucket.count > 0 && (bucket.id == PROBLEMS) == urgent)
+}
+
 /// A bucket's words (`bucketTitle`); one the pilot does not know is named as the API names it.
 fn bucket_title(t: ShipmentsMsg, id: &str) -> &str {
     match id {
-        "exceptions" => t.center_bucket_exceptions(),
+        PROBLEMS => t.center_bucket_exceptions(),
         "ready-to-dispatch" => t.center_bucket_ready_to_dispatch(),
         "needs-label" => t.center_bucket_needs_label(),
         "needs-packing" => t.center_bucket_needs_packing(),
@@ -100,12 +116,26 @@ pub(super) fn exception_label(t: ShipmentsMsg, kind: &str) -> String {
     exception_types(t).iter().find(|(value, _)| *value == kind).map_or_else(|| kind.to_owned(), |(_, label)| (*label).to_owned())
 }
 
-/// The card's title (`itemTitle`): its tracking once it has one, else its reference.
-fn item_title(t: ShipmentsMsg, item: &CommandCenterItem) -> String {
-    match item.tracking_identifier.as_deref().filter(|id| !id.is_empty()) {
-        Some(tracking) => t.center_tracking_title(tracking).to_string(),
-        None => t.center_shipment(&item.display_reference).to_string(),
+/// The card's title: its first item and how many more lines it has, as a sale's card has it, or its
+/// reference when the API names no item.
+fn item_title(t: ShipmentsMsg, p: Pilot, item: &CommandCenterItem) -> String {
+    match (named(item), item.line_count) {
+        (None, _) => t.center_shipment(&item.display_reference).to_string(),
+        (Some(first), 0 | 1) => first.to_owned(),
+        (Some(first), lines) => format!("{first} {}", p.shipment_more_items(p.number(lines - 1))),
     }
+}
+
+/// The title of its first line, when the API has one.
+fn named(item: &CommandCenterItem) -> Option<&str> {
+    item.first_item_title.as_deref().map(str::trim).filter(|title| !title.is_empty())
+}
+
+/// The quiet line under it: the day its order was paid, and its reference unless that is the title.
+fn item_caption(t: ShipmentsMsg, p: Pilot, item: &CommandCenterItem) -> String {
+    let paid = parse_timestamp(&item.observed_at).map(|at| p.shipment_paid_on(p.date(at, DateStyle::Medium)).to_string());
+    let reference = named(item).map(|_| t.center_shipment(&item.display_reference).to_string());
+    paid.into_iter().chain(reference).collect::<Vec<_>>().join(" \u{b7} ")
 }
 
 /// The command center (`FulfillmentCommandCenterPage`), or while it is catching up with an
@@ -125,8 +155,8 @@ pub fn CommandCenterPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, scre
             />
             if links {
                 <div class={Actions}>
-                    <a class={Secondary} href={url::PickList}>{p.picks_title()}</a>
-                    <a class={Secondary} href={url::Postage{batch:None}}>{p.postage_title()}</a>
+                    <a class={outline()} href={url::PickList}>{p.picks_title()}</a>
+                    <a class={outline()} href={url::Postage{batch:None}}>{p.postage_title()}</a>
                 </div>
             }
             <CenterStatus t={t} p={p} viewer={viewer} screen={screen} />
@@ -135,6 +165,12 @@ pub fn CommandCenterPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, scre
                     <p class={Strong}>{p.channel_work_unknown()}</p>
                     <p class={Muted}>{p.channel_work_unknown_next()}</p>
                 </div>
+            }
+            // The page says the most urgent come first, so a shipment with a problem is above the channel orders.
+            if let Some(center) = &screen.center {
+                for bucket in waiting(center, true) {
+                    <Bucket t={t} p={p} viewer={viewer} bucket={bucket} writes={writes} />
+                }
             }
             if let Some(work) = work {
                 <ChannelWork p={p} work={work} manages={viewer.actor.can(FULFILLMENT_MANAGE)} />
@@ -156,7 +192,7 @@ pub fn CommandCenterPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, scre
                     }
                 }
                 Some(center) => {
-                    for bucket in center.buckets.iter().filter(|b| b.count > 0) {
+                    for bucket in waiting(center, false) {
                         <Bucket t={t} p={p} viewer={viewer} bucket={bucket} writes={writes} />
                     }
                 }
@@ -182,9 +218,9 @@ fn ChannelWork<'a>(p: Pilot, work: &'a Work, manages: bool) -> impl Render {
                         <p class={CardTitle}>{p.channel_work_ready(work.ready_count)}</p>
                         <p class={Muted}>{p.channel_work_units(work.ready_quantity)}</p>
                         <div class={Actions}>
-                            <a class={Primary} href={url::PickList}>{p.channel_work_pick()}</a>
+                            <a class={primary()} href={url::PickList}>{p.channel_work_pick()}</a>
                             if manages {
-                                <a class={Secondary} href={url::Postage{batch:None}}>{p.postage_title()}</a>
+                                <a class={outline()} href={url::Postage{batch:None}}>{p.postage_title()}</a>
                             }
                         </div>
                     </li>
@@ -194,7 +230,7 @@ fn ChannelWork<'a>(p: Pilot, work: &'a Work, manages: bool) -> impl Render {
                         <p class={CardTitle}>{p.channel_work_blocked(work.blocked_count)}</p>
                         <p class={Muted}>{p.channel_work_blocked_next()}</p>
                         <div class={Actions}>
-                            <a class={Secondary} href={url::PickList}>{p.channel_work_fix()}</a>
+                            <a class={outline()} href={url::PickList}>{p.channel_work_fix()}</a>
                         </div>
                     </li>
                 }
@@ -222,14 +258,14 @@ fn BatchCard<'a>(p: Pilot, batch: &'a Unfinished, manages: bool) -> impl Render 
             <div class={Actions}>
                 if ship {
                     <a
-                        class={Primary}
+                        class={primary()}
                         href={url::PostageDocuments{batch:Some(&batch.attempt),format:None}.at(ShipPackagesId)}
                     >
                         {p.postage_to_ship(batch.to_ship_count)}
                     </a>
-                    <a class={Secondary} href={url::Postage{batch:Some(&batch.attempt)}}>{p.postage_open_batch()}</a>
+                    <a class={outline()} href={url::Postage{batch:Some(&batch.attempt)}}>{p.postage_open_batch()}</a>
                 } else {
-                    <a class={Primary} href={url::Postage{batch:Some(&batch.attempt)}}>{p.postage_open_batch()}</a>
+                    <a class={primary()} href={url::Postage{batch:Some(&batch.attempt)}}>{p.postage_open_batch()}</a>
                 }
             </div>
         </li>
@@ -247,7 +283,11 @@ fn Bucket<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, bucket: &'a Command
         .to_string();
     html! {
         <section class={Bucket} aria-labelledby={&heading}>
-            <h2 id={&heading} class={SectionTitle}>{&title}</h2>
+            <div class={(StackStart { gap: Gap::App }, gap_1())}>
+                <h2 id={&heading} class={SectionTitle}>{&title}</h2>
+                // The API puts the gravest problem first, so only the other buckets are by age alone.
+                if bucket.id != PROBLEMS && bucket.items.len() > 1 { <p class={Muted}>{p.shipment_oldest_first()}</p> }
+            </div>
             <ul class={Cards}>
                 for item in &bucket.items {
                     <ItemCard t={t} p={p} viewer={viewer} item={item} writes={writes} />
@@ -263,17 +303,23 @@ fn ItemCard<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, item: &'a Command
     let id = item.shipment_id.as_str();
     let buyer = item.buyer_display_name.as_deref().filter(|b| !b.is_empty()).unwrap_or(t.center_buyer_unknown());
     let open = url::SaleShipment { id, place: Default::default() }.href();
+    let caption = item_caption(t, p, item);
+    let tracking = item.tracking_identifier.as_deref().filter(|tracking| !tracking.is_empty());
     let disclosed: Vec<(ShipmentAction, &str)> =
         item.plan.disclosed.iter().filter_map(|a| action_label(t, *a).map(|label| (*a, label))).collect();
     html! {
         <li class={Card}>
             <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                <p class={CardTitle}>{item_title(t, item)}</p>
+                <h3 class={CardTitle}>{item_title(t, p, item)}</h3>
                 <span class={Badge { tone: status_tone(&item.status), emphasis: BadgeEmphasis::Soft }}>
                     {status_label(t, &item.status)}
                 </span>
             </div>
-            <p class={Muted}>{buyer}{" · "}{p.shipment_items(item.total_quantity)}</p>
+            <div>
+                <p class={Muted}>{buyer}{" · "}{p.shipment_items(item.total_quantity)}</p>
+                if !caption.is_empty() { <p class={Muted}>{&caption}</p> }
+                if let Some(tracking) = tracking { <p class={Muted}>{t.center_tracking_title(tracking)}</p> }
+            </div>
             if let Some(kind) = item.current_exception_type.as_deref() {
                 <div class={(Banner, Warning)} role="note">
                     <p class={Strong}>{exception_label(t, kind)}</p>
@@ -283,7 +329,10 @@ fn ItemCard<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, item: &'a Command
             <Primary t={t} p={p} viewer={viewer} item={item} writes={writes} />
             if !disclosed.is_empty() {
                 <details class={More}>
-                    <summary class={Secondary}>{t.center_more_actions()}</summary>
+                    <summary class={outline()}>
+                        {t.center_more_actions()}
+                        <Icon glyph={glyphs::CHEVRON_DOWN} />
+                    </summary>
                     <div class={MoreActions}>
                         for (action, label) in disclosed {
                             <Disclosed t={t} p={p} viewer={viewer} id={id} action={action} label={label} writes={writes} />
@@ -291,7 +340,7 @@ fn ItemCard<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, item: &'a Command
                     </div>
                 </details>
             }
-            <a class={Secondary} href={&open}>{t.center_open_shipment()}</a>
+            <a class={outline()} href={&open}>{t.center_open_shipment()}</a>
         </li>
     }
 }
@@ -301,17 +350,17 @@ fn ItemCard<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, item: &'a Command
 #[component(css = CommandCenterPage)]
 fn Primary<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, item: &'a CommandCenterItem, writes: bool) -> impl Render {
     let id = item.shipment_id.as_str();
-    let primary = item.plan.primary.and_then(|a| action_label(t, a).map(|label| (a, label)));
+    let next = item.plan.primary.and_then(|a| action_label(t, a).map(|label| (a, label)));
     let packing = url::Packing { id, place: Default::default() }.href();
     let f = ActionInput::FIELDS;
     html! {
-        match primary {
+        match next {
             Some((ShipmentAction::StartPacking | ShipmentAction::CompletePacking, label)) => {
-                <a class={Primary} href={&packing}>{label}</a>
+                <a class={primary()} href={&packing}>{label}</a>
             }
             Some((action, label)) => {
                 <ActionForm p={p} viewer={viewer} id={id} writes={writes}>
-                    <button type="submit" class={Primary} name={f.intent} value={action_value(action)}>{label}</button>
+                    <button type="submit" class={primary()} name={f.intent} value={action_value(action)}>{label}</button>
                 </ActionForm>
             }
             None => {}
@@ -346,7 +395,7 @@ fn Disclosed<'a>(
                 <label class={Label} for={&notes}>{t.center_exception_notes()}</label>
                 <textarea class={Input} id={&notes} name={f.notes} rows="2"></textarea>
             }
-            <button type="submit" class={Secondary} name={f.intent} value={action_value(action)}>{label}</button>
+            <button type="submit" class={outline()} name={f.intent} value={action_value(action)}>{label}</button>
         </ActionForm>
     }
 }
@@ -404,10 +453,10 @@ fn CenterStatus<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a C
                         <p class={Strong}>{p.packing_center_unconfirmed_title()}</p>
                         <p class={Muted}>{p.packing_center_unconfirmed()}</p>
                         <p class={Actions}>
-                            <a class={Secondary} href={&again}>{p.packing_check()}</a>
+                            <a class={outline()} href={&again}>{p.packing_check()}</a>
                             <button
                                 type="button"
-                                class={Secondary}
+                                class={outline()}
                                 hidden
                                 on:connect={handlers::reveal(target)}
                                 on:click={handlers::discard(account, shipment, attempt.as_str(), p.packing_discard_confirmation(), &page)}
@@ -424,5 +473,35 @@ fn CenterStatus<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a C
                 <input type="hidden" ref={check_shipment} name={f.shipment} value="">
             </form>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use corten::i18n::Messages as _;
+
+    use super::{item_caption, item_title};
+    use crate::{
+        api::CommandCenterItem,
+        text::{Pilot, ShipmentsMsg},
+    };
+
+    #[test]
+    fn a_shipment_is_named_by_its_first_item_and_by_its_reference_only_without_one() {
+        let (t, p) = (ShipmentsMsg::for_locale("en"), Pilot::for_locale("en"));
+        let item = |first: Option<&str>, line_count: u64, observed_at: &str| CommandCenterItem {
+            display_reference: "SHP-1".to_owned(),
+            first_item_title: first.map(str::to_owned),
+            line_count,
+            observed_at: observed_at.to_owned(),
+            ..CommandCenterItem::default()
+        };
+        let paid = "2026-11-02T10:00:00.000Z";
+        let shown = |item: &CommandCenterItem| (item_title(t, p, item), item_caption(t, p, item));
+        let words = |title: &str, caption: &str| (title.to_owned(), caption.to_owned());
+        assert_eq!(shown(&item(Some("Pikachu"), 1, paid)), words("Pikachu", "Paid Nov 2, 2026 · Shipment SHP-1"));
+        assert_eq!(shown(&item(Some("Pikachu"), 3, paid)).0, "Pikachu +2 more");
+        assert_eq!(shown(&item(None, 0, paid)), words("Shipment SHP-1", "Paid Nov 2, 2026"));
+        assert_eq!(shown(&item(Some(" "), 1, "")), words("Shipment SHP-1", ""));
     }
 }

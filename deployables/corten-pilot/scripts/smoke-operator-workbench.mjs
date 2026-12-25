@@ -76,6 +76,63 @@ async function operator(width, theme, js) {
     const faint = await unreadableWhenHovered(page, page.locator(selector));
     assert.deepEqual(faint, [], `${surface} buttons read while a pointer is over them`);
   }
+  async function center(target) {
+    await expect(target).toBeVisible();
+    await target.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  }
+  // The records an operator opens from a list: every tab in view, times to the minute, no empty
+  // column, and one heading font.
+  async function records() {
+    await visit("/access/accounts/acc_1?tab=audit", "access-admin");
+    const strip = page.getByRole("tablist");
+    const tabs = strip.getByRole("tab");
+    await expect(tabs).toHaveCount(4);
+    await expect(page.getByRole("tab", { name: "Audit" })).toHaveAttribute("aria-selected", "true");
+    const edges = await strip.boundingBox();
+    for (const tab of await tabs.all()) {
+      const name = (await tab.textContent()).trim();
+      const box = await tab.boundingBox();
+      assert.ok(box.x >= edges.x && box.x + box.width <= edges.x + edges.width + 1, `${name} is cut off at ${width}`);
+      assert.ok(box.x + box.width <= width && box.height >= 44, `${name} is out of reach at ${width}`);
+    }
+    await inspect("account", "main");
+    await visit("/commerce/terms", "terms-viewer");
+    await center(page.getByText("Effective Jan 1, 2099, 12:00 AM UTC", { exact: true }));
+    await inspect("terms", "main");
+    await visit("/commerce/wallet-workbench/acc_1?accountName=Card%20Vault", "wallet-admin");
+    const main = await page.getByRole("main").boundingBox();
+    const room = await page.evaluate(() => document.documentElement.clientWidth);
+    assert.ok(Math.abs(main.x - (room - main.x - main.width)) <= 1, `an empty column beside the wallet at ${width}`);
+    await inspect("wallet", "main");
+    await visit("/catalog/integrations/health");
+    const stop = page.getByRole("alert").filter({ hasText: "Imports are stopped." });
+    await expect(stop).toContainText("stopped or limited until someone clears it");
+    // A metric key is one long word: it wraps inside its alert, over an id smaller than the words.
+    const signoff = page.getByRole("alert").filter({ hasText: "One Piece needs signoff." });
+    await expect(signoff).toContainText("catalog.integration.rollout.one_piece_production_signoff_required");
+    const alert = await signoff.evaluate((el) => {
+      const size = (part) => parseFloat(getComputedStyle(part).fontSize);
+      const color = (part) => getComputedStyle(part).color;
+      const [words, id] = [el.querySelector("p"), el.querySelector("small")];
+      return {
+        spill: el.scrollWidth - el.clientWidth,
+        smaller: size(id) < size(words),
+        muted: color(id) !== color(words),
+      };
+    });
+    assert.ok(alert.spill <= 0, `the metric key spills out of its alert at ${width} by ${alert.spill}`);
+    assert.ok(alert.smaller && alert.muted, "a control's id is as loud as the words above it");
+    const fonts = await page.locator("main :is(h1, h2, h3):visible").evaluateAll((headings) => {
+      const probe = document.body.appendChild(document.createElement("span"));
+      probe.style.fontFamily = "var(--font-display)";
+      const display = getComputedStyle(probe).fontFamily;
+      probe.remove();
+      return headings.filter((h) => getComputedStyle(h).fontFamily !== display).map((h) => h.textContent.trim());
+    });
+    assert.deepEqual(fonts, [], "headings outside the display font");
+    await center(stop);
+    await inspect("health", "main");
+  }
   // A page that could not be shown keeps the navigation, and offers another try only when one could help.
   async function failures() {
     const home = page.getByRole("main").getByRole("link", { name: "Go to admin home" });
@@ -97,11 +154,12 @@ async function operator(width, theme, js) {
   await visit(operations, "ops");
   await expect(page.getByRole("heading", { name: "What needs you" })).toBeVisible();
   const queue = page.locator("#attention-queue");
-  await expect(queue).toContainText("wake status unavailable");
+  await expect(queue).toContainText("did not return push-wake status");
   const rows = queue.locator("tbody tr");
-  await expect(rows).toHaveCount(4);
+  await expect(rows).toHaveCount(5);
   await expect(rows.first()).toContainText("OrderPlaced");
   await expect(rows.nth(1)).toContainText("SR-1042");
+  await expect(rows.nth(2)).toContainText("ORD-A1B2C3D4");
   const open = rows.first().getByRole("link", { name: "Open" });
   await expect(open).toHaveAccessibleDescription(/OrderPlaced/);
   if (phone) assert.ok((await open.boundingBox()).height >= 44);
@@ -117,6 +175,12 @@ async function operator(width, theme, js) {
   await expect(queue).not.toContainText("Nothing needs you");
   await visit(operations, "ops-empty");
   await expect(queue).toContainText("Nothing needs you");
+  // A reason the page has no words for stays readable, under words that say so.
+  await visit(operations, "ops-reasons");
+  await expect(queue).toContainText("Reload to try again");
+  await center(queue.getByText("Reason from the API: relation reported_content does not exist"));
+  await inspect("reasons", "main");
+  await records();
 
   await visit(scopes);
   const attention = page.locator("[data-attention-queue]");
@@ -130,6 +194,15 @@ async function operator(width, theme, js) {
     attention.locator("tr").filter({ hasText: "Glurak" }).getByRole("button", { name: "Accept" }),
   ).toBeDisabled();
   const review = alias.getByRole("button", { name: "Evidence" });
+  if (!phone) {
+    await page.setViewportSize({ width: 1024, height: 940 });
+    const tops = [];
+    for (const name of ["Evidence", "Accept", "Reject"]) {
+      tops.push((await alias.getByRole("button", { name, exact: true }).boundingBox()).y);
+    }
+    assert.ok(Math.max(...tops) - Math.min(...tops) < 2, `an item's commands take more than one row: ${tops}`);
+    await page.setViewportSize({ width, height: 940 });
+  }
   if (phone) await review.tap();
   else await review.click();
   const sheet = page.locator("#attention-sheet");
@@ -363,7 +436,7 @@ async function review() {
     for (const theme of ["dark", "light"]) await operator(width, theme, true);
   }
   assert.deepEqual(errors, []);
-  assert.equal(audits.length, 36);
+  assert.equal(audits.length, 56);
   assert.deepEqual(
     audits.filter(({ surface }) => surface === "partial").map(({ width, theme }) => [width, theme]),
     [

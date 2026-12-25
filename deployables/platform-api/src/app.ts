@@ -519,6 +519,11 @@ export function createPlatformApiHost(
               if (!isChannelsServices(services)) throw new Error("Channel addresses are unavailable.");
               return services.fulfillmentObservations.shippingAddresses(seller, orders);
             },
+            channelKeptShipToResolver: async (seller, order) => {
+              const services = runtime?.services.channels;
+              if (!isChannelsServices(services)) throw new Error("Channel addresses are unavailable.");
+              return services.fulfillmentObservations.keptShippingAddress(seller, order);
+            },
           } satisfies ChannelPickPorts & ChannelAddressPort)
         : {}),
       ...(catalogPool && orderingPool && inventoryPool
