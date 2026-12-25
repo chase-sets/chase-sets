@@ -235,6 +235,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::input::Input,
     platform::ui::input_group::InputGroup,
     platform::search::SearchBox,
+    platform::unit_box::UnitBox,
     Surface,
     MarketNav,
     market_nav::header::COMPONENT,

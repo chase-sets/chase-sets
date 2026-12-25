@@ -27,10 +27,11 @@ use platform::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
         input::Input,
-        input_group::{Adornment, InputGroup},
+        input_group::Adornment,
         progress::{Progress, ProgressSize, ProgressTone},
         select::Select,
     },
+    unit_box::UnitBox,
 };
 
 use super::Fold;
@@ -519,7 +520,7 @@ fn WeighRow<'a>(t: Pilot, package: &'a Package) -> impl Render {
         <label class={WeightRow}>
             <span>{t.postage_order(&name)}</span>
             <input type="hidden" name={f.weighed} value={&package.record_id}>
-            <span class={(InputGroup {}, WeightField)}>
+            <span class={(UnitBox {}, WeightField)}>
                 <input
                     class={Input {}}
                     type="text"

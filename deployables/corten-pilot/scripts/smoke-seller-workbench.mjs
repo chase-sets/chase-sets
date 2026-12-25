@@ -30,6 +30,9 @@ const item = "/account/inventory/items/inv_1";
 const sales = "/account/sales/shipments";
 const create = "/account/listings/new?inventoryItemId=";
 
+// The fields that share one drawn box with their unit.
+const unitBoxes = (page) => page.locator('main [class*="unit-box"] > input');
+
 async function capture(page, name, theme, js = true) {
   await page.evaluate(() => document.fonts.ready);
   const width = page.viewportSize().width;
@@ -718,6 +721,7 @@ function labelScreens(width) {
   return [
     ["labels", "shipper", sales + "/postage"],
     ["labels-review", "shipper", sales + "/postage"],
+    ["labels-settings", "shipper", sales + "/postage/settings"],
     ["labels-bought", "shipper", `${sales}/postage?${batch("000")}`],
     ["labels-print", "shipper", `${sales}/postage/documents?${batch("555")}`],
     ["labels-void", "shipper", `${sales}/postage/documents?${batch("666")}`],
@@ -876,20 +880,20 @@ async function panels(width, theme) {
         if (!(await fold.evaluate((details) => details.open))) await summary.click();
         await expect(fold.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
       }
-      const weightFields = page.locator('main input[name="weight"][type="text"]');
-      assert.equal(await weightFields.count(), 2, "a weight for each package");
-      const spill = await weightFields.evaluateAll(
-        (fields) =>
-          fields.filter((field) => {
-            const inner = field.getBoundingClientRect();
-            const box = field.parentElement.getBoundingClientRect();
-            return inner.top < box.top + 0.5 || inner.bottom > box.bottom - 0.5;
-          }).length,
-      );
-      assert.equal(spill, 0, `a weight stays inside its box at ${width}`);
+      assert.equal(await unitBoxes(page).count(), 2, "a weight for each package");
       await page.locator("summary").filter({ hasText: "Show each package" }).scrollIntoViewIfNeeded();
       await capture(page, "labels-packages", theme);
     }
+    if (name === "labels-settings") assert.ok((await unitBoxes(page).count()) > 0, "the settings' weights");
+    const spill = await unitBoxes(page).evaluateAll(
+      (fields) =>
+        fields.filter((field) => {
+          const inner = field.getBoundingClientRect();
+          const box = field.parentElement.getBoundingClientRect();
+          return field.checkVisibility() && (inner.top < box.top + 0.5 || inner.bottom > box.bottom - 0.5);
+        }).length,
+    );
+    assert.equal(spill, 0, `${name} fields stay inside the box they share with their unit at ${width}`);
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
     if (name === "listing") await foldedChange(page);
