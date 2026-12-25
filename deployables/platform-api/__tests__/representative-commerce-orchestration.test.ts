@@ -11,6 +11,7 @@ import {
 } from "@chase-sets/platform-runtime/api";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { publishRepresentativeListings } from "@chase-sets/catalog-seed";
+import { apiContextRegistry } from "../src/context-registry";
 import {
   runRepresentativeCommerceState,
   type RepresentativeCommerceStateRunOptions,
@@ -82,6 +83,12 @@ vi.mock("@chase-sets/catalog-seed", async (original) => {
     observeRepresentativeDiscoveryMarketState: vi.fn(async () => ({})),
   };
 });
+
+type SubscribingManifest = Readonly<{
+  contextName: string;
+  eventSubscriptions?: readonly Readonly<{ projectionName: string; eventTypes?: readonly string[] }>[];
+}>;
+const pictureEvent = /^catalog\.catalog-item\.(image-|product-asset-sets-)/;
 
 function deferred() {
   let resolve!: () => void;
@@ -400,16 +407,28 @@ describe("representative refresh phase isolation (synthetic runtime)", () => {
     expect(runtime.mountedContexts[0]?.projectionHandlerSets).toEqual([itemProjector, observationProjector]);
   });
 
-  it("leaves the replay of Marketplace's catalog pictures to workers, so a release never waits for it", async () => {
+  it("leaves every replay of Catalog's pictures to workers, so a release never waits for one", async () => {
     const state = harness();
+    // Read from the manifests, so a context that starts keeping catalog pictures fails here until it is listed.
+    const contexts: readonly Readonly<{ contextName: string; manifest: SubscribingManifest }>[] = apiContextRegistry;
+    const pictureRunners = contexts.flatMap(({ contextName, manifest }) =>
+      (manifest.eventSubscriptions ?? [])
+        .filter(({ eventTypes = [] }) => eventTypes.length > 0 && eventTypes.every((type) => pictureEvent.test(type)))
+        .map(({ projectionName }) => ({ targetContextName: contextName, projectionName })),
+    );
+    expect(pictureRunners).toEqual(
+      expect.arrayContaining([
+        { targetContextName: "checkout", projectionName: "checkout-catalog-picture-projection" },
+        { targetContextName: "marketplace", projectionName: "marketplace-catalog-picture-projection" },
+      ]),
+    );
     const listingRunner = { targetContextName: "marketplace", projectionName: "marketplace-listing-projection" };
-    const pictureRunner = { ...listingRunner, projectionName: "marketplace-catalog-picture-projection" };
     const listingGroup = { ...listingRunner, subscriptionRunners: [listingRunner] };
-    const pictureGroup = { ...pictureRunner, subscriptionRunners: [pictureRunner] };
+    const pictureGroups = pictureRunners.map((runner) => ({ ...runner, subscriptionRunners: [runner] }));
     const runtime = {
       ...state.options.runtime,
-      projectionGroups: [listingGroup, pictureGroup],
-      subscriptionRunners: [listingRunner, pictureRunner],
+      projectionGroups: [listingGroup, ...pictureGroups],
+      subscriptionRunners: [listingRunner, ...pictureRunners],
     } as unknown as NonNullable<RepresentativeCommerceStateRunOptions["runtime"]>;
 
     await runRepresentativeCommerceState({ ...state.options, runtime });
@@ -420,7 +439,7 @@ describe("representative refresh phase isolation (synthetic runtime)", () => {
       expect(scoped.projectionGroups).toEqual([listingGroup]);
       expect(scoped.subscriptionRunners).toEqual([listingRunner]);
     }
-    expect(runtime.projectionGroups).toEqual([listingGroup, pictureGroup]);
+    expect(runtime.projectionGroups).toEqual([listingGroup, ...pictureGroups]);
   });
 
   it("reports the capped remaining-drain failure after repair, never complete, then resumes without another price event", async () => {

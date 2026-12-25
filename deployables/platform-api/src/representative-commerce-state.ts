@@ -134,8 +134,10 @@ function scopeRepresentativeProjectionRuntime(
   const workerOwned = [
     // Source Observation review isn't a prerequisite for commerce.
     { targetContextName: "catalog", projectionName: sourceObservationProjection },
-    // Replays all of Catalog's picture history on its first deploy, and a listing without its picture still sells.
+    // Each replays all of Catalog's picture history on its first deploy, and a listing or a cart line
+    // without its picture still sells.
     { targetContextName: "marketplace", projectionName: "marketplace-catalog-picture-projection" },
+    { targetContextName: "checkout", projectionName: "checkout-catalog-picture-projection" },
   ];
   const isCommerceGroup = (group: Readonly<{ targetContextName: string; projectionName: string }>) =>
     !workerOwned.some(
