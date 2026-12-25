@@ -240,8 +240,10 @@ export const catalogSourceObservationsWorkbenchHealthCopyEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.clear.description":
     "No active kill switch or rollout stop applies to the selected provider and ingestion unit.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.clear.title": "Rollout controls are open",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.description":
-    "{message} {ownerMetric} {nextAction}",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.limited.metric":
+    "This control isn't fully open, so the work it covers may be limited. Metric: {metric}.",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.next.limited":
+    "Check what this control limits before you start provider work.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.next.open":
     "No operator action is needed for this rollout control.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.next.owner":

@@ -137,8 +137,8 @@ pub fn offers_support(readiness: &PayoutReadiness, failed: bool) -> bool {
     readiness.support_recommended || failed
 }
 
-/// When what is still needed is due, and whether that has passed. None without a date, and for
-/// details already overdue with a later one: "finish by" would say there is still time.
+/// When the first of what is still needed is due, and whether that has passed. None without a date,
+/// and for details already overdue with a later one: "finish by" would say there is still time.
 pub fn deadline(readiness: &PayoutReadiness, now: SystemTime) -> Option<(&str, bool)> {
     let at = readiness.requirements_deadline.as_deref()?;
     let passed = parse_timestamp(at).is_some_and(|at| at <= now);

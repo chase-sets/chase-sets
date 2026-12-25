@@ -107,6 +107,21 @@ async function operator(width, theme, js) {
     await visit("/catalog/integrations/health");
     const stop = page.getByRole("alert").filter({ hasText: "Imports are stopped." });
     await expect(stop).toContainText("stopped or limited until someone clears it");
+    // A metric key is one long word: it wraps inside its alert, over an id smaller than the words.
+    const signoff = page.getByRole("alert").filter({ hasText: "One Piece needs signoff." });
+    await expect(signoff).toContainText("catalog.integration.rollout.one_piece_production_signoff_required");
+    const alert = await signoff.evaluate((el) => {
+      const size = (part) => parseFloat(getComputedStyle(part).fontSize);
+      const color = (part) => getComputedStyle(part).color;
+      const [words, id] = [el.querySelector("p"), el.querySelector("small")];
+      return {
+        spill: el.scrollWidth - el.clientWidth,
+        smaller: size(id) < size(words),
+        muted: color(id) !== color(words),
+      };
+    });
+    assert.ok(alert.spill <= 0, `the metric key spills out of its alert at ${width} by ${alert.spill}`);
+    assert.ok(alert.smaller && alert.muted, "a control's id is as loud as the words above it");
     const fonts = await page.locator("main :is(h1, h2, h3):visible").evaluateAll((headings) => {
       const probe = document.body.appendChild(document.createElement("span"));
       probe.style.fontFamily = "var(--font-display)";

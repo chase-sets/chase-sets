@@ -9774,6 +9774,14 @@ fn workbench_surface(surface: &str, query: &str, cookie: &str) -> Response {
                 "rolloutControls": [
                     { "controlId": "import-kill-switch", "status": "blocked", "severity": "error", "metricKey": "catalog_import_kill_switch",
                         "message": "Imports are stopped.", "providerKeys": ["tcgplayer"], "unitKeys": [], "nextAction": "Clear the stop." },
+                    { "controlId": "one-piece-production-signoff-required", "status": "blocked", "severity": "error",
+                        "metricKey": "catalog.integration.rollout.one_piece_production_signoff_required",
+                        "message": "One Piece needs signoff.", "providerKeys": [], "unitKeys": [], "nextAction": "Record the signoff." },
+                    { "controlId": "worker-lane-limited", "status": "degraded", "severity": "warning",
+                        "metricKey": "catalog.integration.rollout.worker_lane_limited", "message": "Workers are lane-limited.",
+                        "providerKeys": [], "unitKeys": [], "nextAction": "Check the lanes." },
+                    { "controlId": "a-later-control", "status": "a-later-status", "severity": "warning", "metricKey": "later",
+                        "message": "A control this page does not know.", "providerKeys": [], "unitKeys": [], "nextAction": "Look into it." },
                     { "controlId": "promotion", "status": "open", "severity": "info", "metricKey": "m", "message": "Open.",
                         "providerKeys": [], "unitKeys": [], "nextAction": "None." }],
                 "recentJobs": [{ "jobId": "job_9", "providerKey": "tcgplayer", "unitKey": null, "operatorStatus": "Failed",
@@ -11161,7 +11169,21 @@ async fn integration_health_draws_the_apis_composed_surface_for_its_address() {
     let stop = "<strong>Imports are stopped.</strong><p>The work it covers is stopped or limited until someone clears it. \
                 Metric: catalog_import_kill_switch. Clear the stop.</p>";
     assert!(html.contains(stop), "a stop says what it means and what to do: {html}");
-    assert!(html.contains(">import-kill-switch</p>") && !html.contains("failing closed"), "its id is kept, small: {html}");
+    assert!(html.contains(">import-kill-switch</small>") && !html.contains("failing closed"), "its id is kept, small: {html}");
+    // Only a blocked control stops work: a degraded one, or a status this page does not know, warns.
+    let words = html.replace("&#39;", "'");
+    for (message, metric, next) in [
+        ("Workers are lane-limited.", "catalog.integration.rollout.worker_lane_limited", "Check the lanes."),
+        ("A control this page does not know.", "later", "Look into it."),
+    ] {
+        let warning =
+            format!("This control isn't fully open, so the work it covers may be limited. Metric: {metric}. {next}</p>");
+        let at = words.find(&format!("<strong>{message}</strong>")).unwrap_or_else(|| panic!("{message}: {words}"));
+        let after = &words[at..];
+        let end = after.find("</small>").expect("its id");
+        assert!(after[..end].contains(&warning) && !after[..end].contains("stopped"), "{message}: {}", &after[..end]);
+    }
+    assert_eq!(words.matches("stopped or limited until someone clears it").count(), 2, "the two blocked ones: {words}");
 }
 
 #[tokio::test]

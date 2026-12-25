@@ -686,16 +686,22 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
                     description={t.wb_health_rollout_clear_description()}
                 />
             } else {
-                // What stopped, what that means and what to do, then the control's id, small: someone
-                // may need it to find the stop.
+                // What the control says, what that means and what to do, then its id, small: someone
+                // may need it to find the control. Only a blocked one stops work.
                 for control in &active {
+                    let blocked = control.status == "blocked";
+                    let meaning = if blocked {
+                        t.wb_health_rollout_owner_metric(&control.metric_key).to_string()
+                    } else {
+                        t.wb_health_rollout_limited_metric(&control.metric_key).to_string()
+                    };
                     <Alert
-                        variant={if control.status == "blocked" { AlertVariant::Destructive } else { AlertVariant::Warning }}
+                        variant={if blocked { AlertVariant::Destructive } else { AlertVariant::Warning }}
                         emphasis={AlertEmphasis::Outline}
                     >
                         <strong>{&control.message}</strong>
-                        <p>{t.wb_health_rollout_owner_metric(&control.metric_key)}" "{&control.next_action}</p>
-                        <p class={(Muted, Words)}>{&control.control_id}</p>
+                        <p class={Words}>{&meaning}" "{&control.next_action}</p>
+                        <small class={(ControlId, Words)}>{&control.control_id}</small>
                     </Alert>
                 }
             }

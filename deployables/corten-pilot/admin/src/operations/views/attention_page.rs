@@ -87,7 +87,7 @@ fn source(t: Ops, id: &str) -> &str {
 }
 
 /// Why a source could not be read, in words, and the API's own text when the page has no words for
-/// it: it can be any error's message, which an operator may need to look for in the logs.
+/// it: it can be any error's message, which an operator may need to pass on.
 fn reason(t: Ops, p: Pilot, health: &SourceHealth) -> (&'static str, Option<&str>) {
     match health.reason.as_deref().unwrap_or("").trim() {
         "wake status unavailable" => (t.projections_wake_unavailable_description(), None),
