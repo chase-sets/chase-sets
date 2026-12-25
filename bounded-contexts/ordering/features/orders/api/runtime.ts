@@ -76,6 +76,7 @@ import {
   type ShippingQuotePolicy,
 } from "../domain/policies";
 import {
+  getPendingPaymentOrderPastDeadline,
   getPurchase,
   getPurchaseListSummary,
   getSale,
@@ -489,7 +490,7 @@ export type OrderingOrderCreationResult = Readonly<{
 export type ReconcileOrderPaymentBeforeDeadline = (
   order: Readonly<{ orderId: string; buyerAccountId: string; paymentId?: string }>,
   context: EventStoreContext,
-) => Promise<"captured" | "not-captured" | "capture-not-recorded">;
+) => Promise<"captured" | "not-captured" | "capture-not-recorded" | "payment-open" | "processor-unreachable">;
 
 export type OrderingOrderServices = Readonly<{
   commandHandler: CommandHandler<OrderingOrderCommand, OrderingOrderState, OrderingOrderEvent>;
@@ -1595,19 +1596,41 @@ async function getPurchaseWithDeliverySummary(
   return { ...purchase, delivery_summary: await getOrderingOrderDeliverySummary(db, orderId) };
 }
 
-const MAX_UNVERIFIED_PAYMENT_DEADLINE_DEFERRAL_MS = 5 * 60 * 1000;
+const paymentDeadlineDeferralReasons = [
+  "payment-unverified",
+  "processor-unreachable",
+  "payment-open",
+  /** Paid: the processor confirms it and Payments could not record it. */
+  "capture-not-recorded",
+  /** Paid: Payments recorded it and Ordering has not received it. */
+  "capture-not-received",
+  /** Paid: Ordering received it and has not applied it to the order. */
+  "capture-not-applied",
+  "cancel-failed",
+] as const;
+type PaymentDeadlineDeferralReason = (typeof paymentDeadlineDeferralReasons)[number];
+
+/** A pass starts no further order after this long, so other scheduled work gets its turn. */
+const PAYMENT_DEADLINE_PASS_BUDGET_MS = 30_000;
+/** How long a payment the processor is still handling is left alone before Ordering asks about it again. */
+const OPEN_PAYMENT_RECHECK_MS = 15 * 60 * 1000;
 
 type PaymentDeadlineSweepResult = Readonly<{
   checked: number;
+  /** Orders of this page left for the next pass, because this one used up its time. */
+  notReached: number;
   cancelled: number;
   progressed: number;
   deferred: number;
-  deferredByReason: Readonly<Record<"payment-unverified" | "capture-not-recorded", number>>;
+  deferredByReason: Readonly<Record<PaymentDeadlineDeferralReason, number>>;
+  /** Every checked order this pass kept. Operators find the ones that stay kept in Operations Attention. */
+  deferredOrders: readonly Readonly<{ orderId: string; reason: PaymentDeadlineDeferralReason }>[];
   failed: number;
 }>;
 
 export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrderServices {
   let paymentDeadlineCursor: Awaited<ReturnType<typeof listPendingPaymentOrdersPastDeadline>>["nextCursor"] = null;
+  const openPayments = new Map<string, Readonly<{ paymentKey: string; recheckAt: number }>>();
   const taxQuoteResolver = deps.taxQuoteResolver ?? zeroTaxQuoteResolver;
   const postagePolicyResolver = deps.postagePolicyResolver ?? defaultPostagePolicyResolver;
   const notificationOutbox = deps.notificationOutbox ?? createNoopNotificationOutbox();
@@ -3018,15 +3041,43 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         limit: params.limit,
         after: paymentDeadlineCursor,
       });
-      // Rotate through overdue orders without letting a full page of deferred captures consume every tick.
-      paymentDeadlineCursor = nextCursor;
-      const deferralCutoff = Date.parse(now) - MAX_UNVERIFIED_PAYMENT_DEADLINE_DEFERRAL_MS;
+      const passEndsAt = performance.now() + PAYMENT_DEADLINE_PASS_BUDGET_MS;
+      const nowMs = Date.parse(now);
+      for (const [orderId, { recheckAt }] of openPayments) {
+        if (recheckAt <= nowMs) openPayments.delete(orderId);
+      }
+      let checked = 0;
+      let unreachableAt: number | null = null;
       let cancelled = 0;
       let progressed = 0;
       let failed = 0;
-      const deferredByReason = { "payment-unverified": 0, "capture-not-recorded": 0 };
+      const deferredByReason = Object.fromEntries(
+        paymentDeadlineDeferralReasons.map((reason) => [reason, 0]),
+      ) as Record<PaymentDeadlineDeferralReason, number>;
+      const deferredOrders: { orderId: string; reason: PaymentDeadlineDeferralReason }[] = [];
+      const defer = (orderId: string, reason: PaymentDeadlineDeferralReason) => {
+        deferredByReason[reason] += 1;
+        deferredOrders.push({ orderId, reason });
+      };
 
       for (const candidate of candidates) {
+        if (performance.now() >= passEndsAt) break;
+        checked += 1;
+        if (candidate.capture_received) {
+          defer(candidate.order_id, "capture-not-applied");
+          continue;
+        }
+        // A new payment or a changed deadline is checked at once.
+        const paymentKey = `${candidate.payment_id} ${candidate.payment_deadline_at}`;
+        if (openPayments.get(candidate.order_id)?.paymentKey === paymentKey) {
+          defer(candidate.order_id, "payment-open");
+          continue;
+        }
+        if (unreachableAt !== null && candidate.payment_id) {
+          defer(candidate.order_id, "processor-unreachable");
+          continue;
+        }
+
         try {
           const payment = await params.reconcilePayment(
             {
@@ -3037,24 +3088,42 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
             context,
           );
           if (payment === "captured") {
-            progressed += 1;
+            defer(candidate.order_id, "capture-not-received");
             continue;
           }
-          if (payment === "capture-not-recorded") {
-            deferredByReason["capture-not-recorded"] += 1;
+          if (payment === "payment-open") {
+            openPayments.set(candidate.order_id, { paymentKey, recheckAt: nowMs + OPEN_PAYMENT_RECHECK_MS });
+          }
+          if (payment === "processor-unreachable") unreachableAt ??= checked - 1;
+          if (payment === "capture-not-recorded" || payment === "payment-open" || payment === "processor-unreachable") {
+            defer(candidate.order_id, payment);
             continue;
           }
           if (payment !== "not-captured") {
             throw new Error("Payment reconciliation did not return a deadline decision.");
           }
         } catch {
-          if (Date.parse(candidate.payment_deadline_at) > deferralCutoff) {
-            deferredByReason["payment-unverified"] += 1;
-            continue;
-          }
+          // Only an answer that nothing was or can still be captured cancels an order, however long it takes.
+          defer(candidate.order_id, "payment-unverified");
+          continue;
         }
 
+        let orderCancelled = false;
         try {
+          // Checking the payment takes time, so decide from the order as it is now.
+          const current = await getPendingPaymentOrderPastDeadline(deps.db, { now, orderId: candidate.order_id });
+          if (!current) {
+            progressed += 1;
+            continue;
+          }
+          if (current.capture_received) {
+            defer(candidate.order_id, "capture-not-applied");
+            continue;
+          }
+          if (current.payment_id !== candidate.payment_id) {
+            defer(candidate.order_id, "payment-unverified");
+            continue;
+          }
           const result = await commandHandler({
             streamId: `ordering.order-${candidate.order_id}`,
             command: {
@@ -3066,6 +3135,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           });
           if (result.storedEvents.length > 0) {
             cancelled += 1;
+            orderCancelled = true;
             const order = await getOrderPurchaseLimitReleaseInput(deps.db, candidate.order_id);
             if (order) {
               await releasePurchaseLimitClaimsForOrder(deps.db, order);
@@ -3079,11 +3149,24 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
             continue;
           }
           failed += 1;
+          if (!orderCancelled) defer(candidate.order_id, "cancel-failed");
         }
       }
+      // The next pass goes on after the order that got no answer, or after the last one checked, so no order holds
+      // back the ones behind it.
+      const resumeAfter = unreachableAt ?? checked - 1;
+      paymentDeadlineCursor = resumeAfter < candidates.length - 1 ? candidates[resumeAfter]! : nextCursor;
 
-      const deferred = deferredByReason["payment-unverified"] + deferredByReason["capture-not-recorded"];
-      return { checked: candidates.length, cancelled, progressed, deferred, deferredByReason, failed };
+      return {
+        checked,
+        notReached: candidates.length - checked,
+        cancelled,
+        progressed,
+        deferred: deferredOrders.length,
+        deferredByReason,
+        deferredOrders,
+        failed,
+      };
     },
     listPurchases: (params) => listPurchases(deps.db, params),
     getPurchase: (orderId, buyerAccountId) =>
