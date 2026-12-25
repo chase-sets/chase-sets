@@ -38,6 +38,8 @@ export interface FulfillmentPostageLabelOperationDiagnostic {
   provider_shipment_id: string | null;
   provider_label_id: string | null;
   tracking_identifier: string | null;
+  refund_status: string | null;
+  closed_reason: string | null;
   error_message: string | null;
   created_at: string;
   updated_at: string;
@@ -57,6 +59,12 @@ export interface FulfillmentPostageProviderEventDiagnostic {
   occurred_at: string;
   received_at: string;
 }
+
+/** What the buyer reads of a carrier scan. */
+export type FulfillmentCarrierScan = Pick<
+  FulfillmentPostageProviderEventDiagnostic,
+  "status" | "status_detail" | "occurred_at"
+>;
 
 export interface FulfillmentShipmentConflict {
   order_id: string;
@@ -146,6 +154,13 @@ export interface FulfillmentShipmentDetail extends FulfillmentShipmentListItem {
   postage_label_operations: readonly FulfillmentPostageLabelOperationDiagnostic[];
   postage_provider_events: readonly FulfillmentPostageProviderEventDiagnostic[];
 }
+
+export type FulfillmentBuyerShipmentDetail = Omit<
+  FulfillmentShipmentDetail,
+  "action_plan" | "postage_provider_events"
+> & {
+  postage_provider_events: readonly FulfillmentCarrierScan[];
+};
 
 export type FulfillmentPackingSlipFormat = "letter" | "thermal-4x6";
 

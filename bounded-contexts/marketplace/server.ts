@@ -12,7 +12,7 @@ export { marketplaceOfferCanonicalRequest } from "./features/mutation-recovery/d
 export { marketplaceListingCanonicalRequest } from "./features/mutation-recovery/domain/contracts";
 export { createMarketplaceOfferAcceptanceTermsSource } from "./features/offers/api/acceptance-terms-source";
 export { createMarketplaceChannelInboundClampCapability } from "./features/channel-inbound-clamp/api/capability";
-export type { MarketplaceListingServices } from "./features/listings/api/runtime";
+export { listingCommandRefusal, type MarketplaceListingServices } from "./features/listings/api/runtime";
 export {
   MARKETPLACE_CHANNEL_INBOUND_CLAMP_MAX_LISTINGS,
   MARKETPLACE_CHANNEL_INBOUND_CLAMP_PAGE_SIZE,

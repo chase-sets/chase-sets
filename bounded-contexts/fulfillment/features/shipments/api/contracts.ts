@@ -1,4 +1,5 @@
 export type {
+  FulfillmentBuyerShipmentDetail,
   FulfillmentShipmentDetail,
   FulfillmentShipmentException,
   FulfillmentLabelAddressOverrideAudit,

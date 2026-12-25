@@ -7,7 +7,8 @@ import {
 } from "@chase-sets/platform-runtime/worker-jobs";
 import type { InventoryServices } from "@chase-sets/inventory/server";
 import type { PricingServices } from "./services";
-import { listingCommandInput, type MarketplaceServices } from "@chase-sets/marketplace/server";
+import { listingCommandInput, listingCommandRefusal, type MarketplaceServices } from "@chase-sets/marketplace/server";
+import { PricingListingRefusedError } from "../../features/recommendations/api/runtime";
 import type { RepricingEngineServices } from "../../features/repricing-engine/api/runtime";
 
 export function createPricingDurableJobRetentionTasks(
@@ -203,7 +204,7 @@ export function createPricingJobRunners({
                       updates: body.updates.map((update) =>
                         listingCommandInput("listing.update-price", {
                           ...update,
-                          idempotencyKey: update.idempotencyKey ?? body.batchId ?? "",
+                          idempotencyKey: update.idempotencyKey ?? "",
                         }),
                       ),
                     },
@@ -218,13 +219,32 @@ export function createPricingJobRunners({
                       listingIdOverride: body.listingIdOverride as never,
                     }),
                     sellerSystemContext(accountId),
-                  );
+                  ).catch((error: unknown) => {
+                    const refusal = listingCommandRefusal(error);
+                    throw refusal === null ? error : new PricingListingRefusedError(refusal);
+                  });
                   return {
                     id: result.listingId,
                     listing_id: result.listingId,
                   };
                 },
+                readListing: async (listingId) => {
+                  const listing = await marketplace.listings!.loadOwnedListing!({ listingId, accountId });
+                  return listing && { ...listing.state, version: listing.version };
+                },
               }),
+              onUnconfirmed: (error) =>
+                logger.warn("Pricing could not confirm an applied recommendation.", {
+                  type: "pricing.recommendation-jobs",
+                  error,
+                }),
+              onJobFailed: (error, { jobId, action }) =>
+                logger.error("A Pricing recommendation job failed.", {
+                  type: "pricing.recommendation-jobs",
+                  jobId,
+                  action,
+                  error,
+                }),
               signal: lane.runnerContext?.signal,
               throwIfLeaseLost: lane.runnerContext?.throwIfLeaseLost,
             }),
@@ -291,7 +311,11 @@ type CreateBulkRepriceIngestionJobRunnersConfig = Readonly<{
 export function createBulkRepriceIngestionJobRunners({
   services,
   config: input,
-}: Pick<WorkerJobInput<CreateBulkRepriceIngestionJobRunnersConfig>, "services" | "config">): readonly WorkerRunner[] {
+  logger,
+}: Pick<
+  WorkerJobInput<CreateBulkRepriceIngestionJobRunnersConfig>,
+  "services" | "config" | "logger"
+>): readonly WorkerRunner[] {
   const pricing = services.pricing as PricingServices | undefined;
   const marketplace = services.marketplace as MarketplaceServices | undefined;
   const inventory = services.inventory as InventoryServices | undefined;
@@ -335,6 +359,8 @@ export function createBulkRepriceIngestionJobRunners({
               sellerSkus,
             }),
         }),
+        onJobFailed: (error, { jobId }) =>
+          logger.error("A Pricing bulk price job failed.", { type: "pricing.bulk-reprice-jobs", jobId, error }),
         signal: lane.runnerContext?.signal,
         throwIfLeaseLost: lane.runnerContext?.throwIfLeaseLost,
       }),

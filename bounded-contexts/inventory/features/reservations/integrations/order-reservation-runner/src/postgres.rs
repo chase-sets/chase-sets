@@ -45,7 +45,7 @@ const CANDIDATES: &str = "SELECT DISTINCT stream_id FROM event_store_events
                AND NOT (payload ? 'itemId')))
          ORDER BY stream_id";
 /// Whole histories, each with its stream's version as of the same snapshot.
-const HISTORIES: &str = "SELECT event.stream_id, event.stream_version, stream.current_version, event.event_type, event.payload, event.metadata, event.tenant_id = $2
+const HISTORIES: &str = "SELECT event.stream_id, event.stream_version, stream.current_version, event.event_type, event.payload, event.metadata, event.tenant_id = $2, event.tenant_id, event.for_account_id
      FROM event_store_events AS event
      LEFT JOIN event_store_streams AS stream ON stream.stream_id = event.stream_id
      WHERE event.stream_id = ANY($1::text[])
@@ -388,6 +388,8 @@ async fn histories(
                 kind: column(row, 3)?,
                 payload,
                 ours: column(row, 6)?,
+                tenant: column(row, 7)?,
+                account: column(row, 8)?,
             })
         })
         .collect()

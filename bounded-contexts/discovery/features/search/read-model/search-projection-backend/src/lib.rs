@@ -31,7 +31,7 @@ mod aliases;
 pub mod apply;
 mod contents;
 pub mod document;
-mod embedding;
+pub mod embedding;
 mod envelope;
 mod fields;
 mod items;

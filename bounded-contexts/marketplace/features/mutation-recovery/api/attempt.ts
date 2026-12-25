@@ -83,8 +83,9 @@ export class MarketplaceAttemptError extends Error {
     public readonly code: "attempt_conflict" | "history_incomplete" | "invalid_attempt",
     message: string,
     public readonly historyDisposition?: "unsafe",
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = "MarketplaceAttemptError";
   }
 }
