@@ -163,13 +163,46 @@ export function createProviderScopeDiscoveryRuntime(
 
   async function refreshProvider(input: {
     providerKey: string;
-    targets: readonly ProviderScopeDiscoveryTarget[];
+    profileVersions: readonly CatalogProviderIntegrationProfileVersionRecord[];
     scanId: string;
     context: EventStoreContext;
     triggeredBy: string;
     now: Date;
   }): Promise<ProviderScopeRefreshProviderResult> {
-    if (input.targets.length === 0) {
+    async function recordFailedRun(errorMessage: string): Promise<ProviderScopeRefreshProviderResult> {
+      await recordProviderRefreshRun(db, {
+        providerKey: input.providerKey,
+        status: "failed",
+        observationCount: 0,
+        errorMessage,
+        triggeredBy: input.triggeredBy,
+      });
+      return {
+        providerKey: input.providerKey,
+        status: "failed",
+        observationCount: 0,
+        newObservationCount: 0,
+        mappingsProposed: 0,
+        errorMessage,
+      };
+    }
+
+    // Read one provider at a time, so a profile that cannot be read fails its own provider only.
+    let targets: readonly ProviderScopeDiscoveryTarget[];
+    try {
+      targets = listProviderScopeDiscoveryTargets(
+        input.profileVersions.filter(
+          (version) => version.providerKey.trim().toLowerCase() === input.providerKey.trim().toLowerCase(),
+        ),
+        classifyProviderScopeDiscoveryTarget,
+      );
+    } catch (error) {
+      return recordFailedRun(
+        `An active provider profile could not be read: ${error instanceof Error ? error.message : "unknown reason"}`,
+      );
+    }
+
+    if (targets.length === 0) {
       await recordProviderRefreshRun(db, {
         providerKey: input.providerKey,
         status: "skipped-no-targets",
@@ -199,7 +232,7 @@ export function createProviderScopeDiscoveryRuntime(
       > = [];
       const durableObservationIdentities = new Set<string>();
 
-      for (const target of input.targets) {
+      for (const target of targets) {
         let parentValue: string | null = null;
         if (target.parentRequired) {
           const parentObservations = target.parentScope
@@ -255,22 +288,7 @@ export function createProviderScopeDiscoveryRuntime(
         errorMessage: null,
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : "Provider scope refresh failed.";
-      await recordProviderRefreshRun(db, {
-        providerKey: input.providerKey,
-        status: "failed",
-        observationCount: 0,
-        errorMessage,
-        triggeredBy: input.triggeredBy,
-      });
-      return {
-        providerKey: input.providerKey,
-        status: "failed",
-        observationCount: 0,
-        newObservationCount: 0,
-        mappingsProposed: 0,
-        errorMessage,
-      };
+      return recordFailedRun(error instanceof Error ? error.message : "Provider scope refresh failed.");
     }
   }
 
@@ -397,6 +415,8 @@ export function createProviderScopeDiscoveryRuntime(
       const scanId = createId("job");
 
       await reconcileProviderRefreshSchedules(db, cadenceConfig);
+      // Before any turn is taken: a claimed provider is not due again for its whole interval.
+      const profileVersions = await ports.listProfileVersions();
       const due = await claimDueProviderRefreshes(db, { now });
       if (due.length === 0) {
         return {
@@ -409,13 +429,12 @@ export function createProviderScopeDiscoveryRuntime(
         };
       }
 
-      const targetsByProvider = groupTargetsByProvider(await ports.listProfileVersions());
       const providers: ProviderScopeRefreshProviderResult[] = [];
       for (const schedule of due) {
         providers.push(
           await refreshProvider({
             providerKey: schedule.providerKey,
-            targets: targetsByProvider.get(schedule.providerKey) ?? [],
+            profileVersions,
             scanId,
             context: input.context,
             triggeredBy,
@@ -440,10 +459,9 @@ export function createProviderScopeDiscoveryRuntime(
       const scanId = createId("job");
       await reconcileProviderRefreshSchedules(db, cadenceConfig);
 
-      const targetsByProvider = groupTargetsByProvider(await ports.listProfileVersions());
       const result = await refreshProvider({
         providerKey,
-        targets: targetsByProvider.get(providerKey) ?? [],
+        profileVersions: await ports.listProfileVersions(),
         scanId,
         context: input.context,
         triggeredBy: input.triggeredBy ?? "manual",
@@ -491,21 +509,6 @@ export function createProviderScopeDiscoveryRuntime(
         input,
       ),
   };
-}
-
-function groupTargetsByProvider(
-  profileVersions: readonly CatalogProviderIntegrationProfileVersionRecord[],
-): ReadonlyMap<string, readonly ProviderScopeDiscoveryTarget[]> {
-  const grouped = new Map<string, ProviderScopeDiscoveryTarget[]>();
-  for (const target of listProviderScopeDiscoveryTargets(profileVersions, classifyProviderScopeDiscoveryTarget)) {
-    const bucket = grouped.get(target.providerKey);
-    if (bucket) {
-      bucket.push(target);
-    } else {
-      grouped.set(target.providerKey, [target]);
-    }
-  }
-  return grouped;
 }
 
 async function collectTargetOptions(
