@@ -162,7 +162,7 @@ fn drop_connection_headers(headers: &mut HeaderMap) {
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
-        .filter_map(|name| name.trim().parse().ok())
+        .filter_map(|name| name.trim().parse::<HeaderName>().ok())
         // A message's length and host are never one connection's to take away, and neither is where
         // it came from.
         .filter(|name| {
