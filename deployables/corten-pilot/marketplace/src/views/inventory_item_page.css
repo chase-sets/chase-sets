@@ -230,3 +230,6 @@
     gap: var(--space-3);
   }
 }
+.apart {
+  margin-block-end: var(--space-4);
+}
