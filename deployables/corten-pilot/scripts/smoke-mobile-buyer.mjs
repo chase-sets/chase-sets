@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
+import { looseFolds } from "./closed-folds.mjs";
 import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
@@ -1258,6 +1259,7 @@ async function signedInAppearance(js) {
 }
 
 async function auditPanel(page, panel, name, theme) {
+  assert.deepEqual(await looseFolds(panel), [], name + " keeps no gap under a closed fold");
   if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
   const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
   if (forced) assert.deepEqual(await paintedContrast(panel), [], name + " keeps text readable in forced colors");
