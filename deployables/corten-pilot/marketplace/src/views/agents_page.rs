@@ -179,12 +179,7 @@ pub fn AgentsPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a ListScreen, back: Opti
                     <p class={Label} id="connector-label">{t.list_connect_url_label()}</p>
                     <pre class={Code} aria-labelledby="connector-label"><code id={McpUrlId}>{url}</code></pre>
                     <div class={Links}>
-                        <CopyButton
-                            text={McpUrlId}
-                            label={t.list_connect_copy()}
-                            copied={t.list_connect_copied()}
-                            class={outline()}
-                        />
+                        <CopyButton text={McpUrlId} label={t.list_connect_copy()} copied={t.list_connect_copied()} class={outline()} />
                         <a
                             class={ghost()}
                             href="https://ucp.dev/latest/specification/overview"

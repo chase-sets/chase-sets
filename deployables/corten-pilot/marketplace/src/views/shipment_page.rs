@@ -517,9 +517,7 @@ fn Inside<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render {
                             if line.product_summary.is_some() {
                                 <ul class={Chips}>
                                     for option in &options(line.product_summary.as_deref()) {
-                                        <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
-                                            {option}
-                                        </li>
+                                        <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</li>
                                     }
                                 </ul>
                             }
