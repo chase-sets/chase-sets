@@ -1916,6 +1916,16 @@
     "limits_about": "These limits will apply when agents can pay for you. They don’t limit offers.",
     "mandate_unsupported": "Spending limits aren’t available yet.",
     "activity_unavailable": "Activity is not available yet.",
+    "reason_access_removed": "The access it needed had been removed.",
+    "reason_permission_not_granted": "It didn’t have permission to do this.",
+    "reason_account_mismatch": "It asked for a different account.",
+    "reason_confirmation_missing": "The action wasn’t confirmed.",
+    "reason_invalid_request": "The request was incomplete or incorrect.",
+    "reason_too_many_requests": "There were too many requests at the time.",
+    "reason_unavailable": "This wasn’t available at the time.",
+    "reason_repeated_request": "It repeated an earlier request, so nothing was done again.",
+    "reason_request_failed": "The request ended with an error.",
+    "reason_unknown": "The exact reason isn’t available.",
     "failed": "The change could not be confirmed. The connection is shown as it is now."
   },
   "start": {

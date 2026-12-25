@@ -54,6 +54,8 @@ const reviewedSites = {
   ".github/workflows/platform-seed-packs-apply.yml": 2,
   ".github/workflows/platform-staging-reset.yml": 1,
   ".github/workflows/platform-staging-route-matrix-evidence.yml": 3,
+  // Reads the production ref and the kept picture artifacts; its token cannot write.
+  ".github/workflows/release-route-pictures.yml": 2,
   "scripts/catalog-staging-count-lifecycle.mjs": 1,
   "scripts/catalog-staging-count-preparation.mjs": 1,
   "scripts/catalog-staging-scrydex-coordinate-preview.mjs": 1,
@@ -116,6 +118,7 @@ const reviewedSiteContexts = {
   ".github/workflows/platform-staging-reset.yml": "faba2302a5172c8c9b901b226c759a64cc28c51f54fb9d429be81565e877d6fe",
   ".github/workflows/platform-staging-route-matrix-evidence.yml":
     "1fba522423d44818b04cbf723508822fdd9bc4dfca9324fa48f22f0b459cf58b",
+  ".github/workflows/release-route-pictures.yml": "6a20472415d9f6ff1ea6f291615cf00f8879b00cc53e2a745c39760a0c863c3f",
   "scripts/catalog-staging-count-lifecycle.mjs": "743f308bf2b21cff783674ab9f69601a0ec04959d034253a3fe1d269257663bd",
   "scripts/catalog-staging-count-preparation.mjs": "441a612dbf19637932fb8436258593d7b521ab1da6c2606b557e3c240cd46f0a",
   "scripts/catalog-staging-scrydex-coordinate-preview.mjs":
@@ -138,7 +141,7 @@ const reviewedSiteContexts = {
   "scripts/provider-webhook-lifecycle.mjs": "60348f37a131d7b5e12d49396282334dd776a15bb4a75476efcb88cb774ea9f9",
   "scripts/release-health-db-duration-drift.mjs": "eac11de38cedc71c18765cc68ecf7c77d00b11e8c439e30d40cf0c58cb44f6ff",
   "scripts/release-health-delivery-health.mjs": "eb804a3b550056ac2ddcb4dc981b4e49bfe02679488c697606964c2051b1f6a8",
-  "scripts/release-health-flake-digest.mjs": "6186f4bb6c01332fb62dce076a3dcb25e1fd51f341a83dbf49d67bf3401b4629",
+  "scripts/release-health-flake-digest.mjs": "0930383f04e4e354b9d5be17f25cd3d146f398a981b98742df33071d05ad7888",
   "scripts/release-health-merge-group-failure-signatures.mjs":
     "92765463404b80ff4315af3f3f595635d7e5ee59cded199a44e18d522a6cedcb",
   "scripts/release-lock-monitor.mjs": "2b383c4870bdeba629901c995aa95cb7aabac8c3ff3b3a097a9157ae3b88a384",

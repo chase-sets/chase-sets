@@ -13411,6 +13411,37 @@ fn grant(id: &str, status: &str, name: Option<&str>, mandate: bool) -> Value {
     grant
 }
 
+/// Every reason Auth's activity read can send (`AGENT_ACTIVITY_REASONS`), and one it cannot yet: the
+/// code, its outcome, the tool called and what the page says.
+const ACTIVITY_REASONS: [(&str, &str, &str, &str); 11] = [
+    ("access-removed", "denied", "tool_access", "The access it needed had been removed."),
+    ("permission-not-granted", "denied", "tool_permission", "It didn\u{2019}t have permission to do this."),
+    ("account-mismatch", "denied", "tool_account", "It asked for a different account."),
+    ("confirmation-missing", "denied", "tool_confirmation", "The action wasn\u{2019}t confirmed."),
+    ("invalid-request", "denied", "tool_request", "The request was incomplete or incorrect."),
+    ("too-many-requests", "denied", "tool_limit", "There were too many requests at the time."),
+    ("unavailable", "denied", "tool_unavailable", "This wasn\u{2019}t available at the time."),
+    ("repeated-request", "allowed", "tool_repeat", "It repeated an earlier request, so nothing was done again."),
+    ("request-failed", "failed", "tool_failed", "The request ended with an error."),
+    ("other", "denied", "tool_other", "The exact reason isn\u{2019}t available."),
+    ("a-later-code", "denied", "tool_later", "The exact reason isn\u{2019}t available."),
+];
+
+/// A reason Auth can send and the page has no sentence for would read as one that is not available.
+#[test]
+fn every_agent_activity_reason_has_its_own_sentence() {
+    let source = include_str!("../../../../infrastructure/platform-runtime/mcp-activity-reasons.ts");
+    let (_, list) = source.split_once("export const AGENT_ACTIVITY_REASONS = [").expect("the list of reasons");
+    let (list, _) = list.split_once("] as const").expect("the end of the list");
+    let sent: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+    let (later, worded) = ACTIVITY_REASONS.split_last().unwrap();
+    assert_eq!(sent, worded.iter().map(|(code, ..)| *code).collect::<Vec<_>>());
+    let mut words = std::collections::HashSet::from([later.3]);
+    for (code, _, _, sentence) in worded.iter().filter(|(code, ..)| *code != "other") {
+        assert!(words.insert(*sentence), "{code} has no sentence of its own");
+    }
+}
+
 /// The stand-in UCP OAuth routes. Grants: `lpa_one` (active, with a mandate, a webhook and
 /// activity; revocation is an attempt), `lpa_old` (revoked, named by its address, cleanup done),
 /// `lpa_plain` (active; revocation is not an attempt, no activity or mandates are configured) and
@@ -13447,13 +13478,20 @@ fn ucp_oauth(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opt
         .into_response(),
         ("GET", "/authorizations/lpa_one/activity") => {
             assert_eq!(query, "limit=50&offset=0", "marketplace's page of activity");
-            Json(json!({ "total": 2, "activity": [
+            let mut activity = json!([
                 { "id": "act_1", "occurred_at": "2026-10-21T10:00:00.000Z", "outcome": "allowed", "method": "tools/call", "tool_name": "search_catalog",
-                  "resource_uri": null, "audit_event_name": null, "target_type": null, "reason": null, "limit_kind": null },
+                  "resource_uri": null, "audit_event_name": null, "target_type": null, "reason_code": null, "limit_kind": null },
                 { "id": "act_2", "occurred_at": "2026-10-21T11:00:00.000Z", "outcome": "denied", "method": "tools/call", "tool_name": null,
-                  "resource_uri": "ucp://orders/ord_1", "audit_event_name": null, "target_type": null, "reason": "daily_cap_exceeded", "limit_kind": "daily" },
-            ] }))
-            .into_response()
+                  "resource_uri": "ucp://orders/ord_1", "audit_event_name": null, "target_type": null, "reason_code": "unavailable", "limit_kind": "read" },
+            ]);
+            for (code, outcome, tool, _) in ACTIVITY_REASONS {
+                activity.as_array_mut().unwrap().push(json!({
+                    "id": tool, "occurred_at": "2026-10-21T09:00:00.000Z", "outcome": outcome, "method": "tools/call", "tool_name": tool,
+                    "resource_uri": null, "audit_event_name": null, "target_type": null,
+                    "reason_code": code, "limit_kind": null,
+                }));
+            }
+            Json(json!({ "total": activity.as_array().unwrap().len(), "activity": activity })).into_response()
         }
         ("GET", "/authorizations/lpa_plain/activity") => error(StatusCode::NOT_FOUND, "unsupported"),
         ("GET", path) if path.starts_with("/authorizations/lpa_") && path.ends_with("/activity") => {
@@ -13611,8 +13649,13 @@ async fn a_grant_shows_its_scopes_spend_mandate_webhook_and_activity() {
     assert!(html.contains(r#"value="handoff-only" checked"#) && !html.contains(r#"value="stored-pm" checked"#), "{html}");
     assert!(html.contains(r#"value="https://agent.example/hooks""#) && shown.contains("Signing secret whsec_...abcd"), "{shown}");
     assert!(html.contains(r#"formaction="/account/agents/lpa_one/webhook/disable""#), "{html}");
-    assert!(shown.contains("Tool search_catalog Outcome Allowed Reason \u{2014}"), "{shown}");
-    assert!(shown.contains("Tool ucp://orders/ord_1 Outcome Denied Reason daily_cap_exceeded"), "{shown}");
+    assert!(shown.contains("Tool search_catalog Outcome Allowed When"), "no reason, no Reason: {shown}");
+    assert!(shown.contains("Tool ucp://orders/ord_1 Outcome Denied Reason This wasn\u{2019}t available at the time."), "{shown}");
+    for (_, outcome, tool, words) in ACTIVITY_REASONS {
+        let outcome = format!("{}{}", outcome[..1].to_uppercase(), &outcome[1..]);
+        assert!(shown.contains(&format!("Tool {tool} Outcome {outcome} Reason {words}")), "{tool}: {shown}");
+    }
+    assert!(!html.contains("a-later-code"), "never a code the page does not know: {html}");
     assert!(html.contains(r#"action="/account/agents/lpa_one/revoke""#) && html.contains(r#"command="show-modal""#), "{html}");
     assert!(shown.contains("Synthetic Assistant immediately loses access"), "{shown}");
 
