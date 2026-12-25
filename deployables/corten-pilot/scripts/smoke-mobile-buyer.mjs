@@ -1788,6 +1788,18 @@ async function focusStaysInSight(js) {
       covered.push(...found.covered.map((stop) => `${name} at ${width}: ${stop}`));
     }
   }
+  // The same two working pages with room beside their bars.
+  await page.context().addCookies([{ name: "chase_sets_session", value: "shipper", url: origin }]);
+  for (const [width, height] of [
+    [768, 1024],
+    [1280, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await visit(page, shipping + "/shp_full/packing");
+    await opened.packing();
+    await visit(page, shipping + "/pick-list");
+    await opened["pick list"]();
+  }
   assert.deepEqual(covered, [], "a focused control is under a bar");
 
   // A phone draws only the bar's button to continue. Enter in the form's field still sends the form.
