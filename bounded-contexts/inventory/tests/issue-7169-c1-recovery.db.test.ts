@@ -17,6 +17,10 @@ import {
   withInventoryMutationAttempt,
   withInventoryMutationChildAttempt,
 } from "../support/runtime-support/mutation-attempt";
+import {
+  claimInventoryAdjustmentIdempotency,
+  readInventoryAdjustmentIdempotency,
+} from "../support/runtime-support/inventory-adjustment-idempotency";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI)
@@ -564,6 +568,41 @@ describeDb("issue-7169-ac3-stock-invariants: PostgreSQL authority", () => {
       if (order === "release-last") await expect(hold()).resolves.toMatchObject({ version: 1 });
     },
   );
+
+  describe("offline sale retries", () => {
+    it("does not hand out a claim that another submission commits while it waits", async () => {
+      const claim = {
+        idempotencyKey: randomUUID(),
+        accountId: context.audit.forAccountId,
+        itemId: "inv_c1_synthetic",
+        commandFingerprint: "synthetic-fingerprint",
+      };
+      const owner = await pool.connect();
+      try {
+        await owner.query("BEGIN");
+        expect(await claimInventoryAdjustmentIdempotency(owner, { ...claim, claimGeneration: "owner" })).toBeNull();
+        const waiting = claimInventoryAdjustmentIdempotency(pool, { ...claim, claimGeneration: "waiting" });
+        await vi.waitFor(
+          async () => {
+            const blocked = await pool.query(
+              `SELECT pid FROM pg_stat_activity
+               WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`,
+            );
+            expect(blocked.rows).toHaveLength(1);
+          },
+          { timeout: 10_000, interval: 25 },
+        );
+        await owner.query("COMMIT");
+        expect(await waiting).toMatchObject({ claim_generation: "owner", status: "in_progress" });
+      } finally {
+        await owner.query("ROLLBACK");
+        owner.release();
+      }
+      expect(await readInventoryAdjustmentIdempotency(pool, claim.idempotencyKey)).toMatchObject({
+        claim_generation: "owner",
+      });
+    });
+  });
 
   describe("issue-7169-ac2-single-target-replay", () => {
     const location = {

@@ -127,6 +127,8 @@ Notes:
 
 - The claim is authoritative for checkout retry idempotency while order projections catch up.
 - A pending claim prevents another caller from creating a different order set.
+- All orders of an ordinary checkout and its created claim commit together, so a pending claim of such a checkout has no orders.
+- A retry releases a pending claim whose process stopped, once it is a minute old and nobody is writing under it. An attempt that lost its claim can no longer write.
 - A created claim returns the original order ids without consulting a read model.
 
 ## Shipping Quote Policy

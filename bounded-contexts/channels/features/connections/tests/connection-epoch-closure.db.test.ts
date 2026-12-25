@@ -68,7 +68,7 @@ describeDb("Connection acknowledged epoch closure", () => {
     if (writer.name !== "activation") await activateFixture(services);
     if (writer.name === "resume") await services.pauseChannelConnection(target, testContext);
     const revokePairing = vi.fn(async () => {});
-    const disconnectEffect = vi.fn(async () => {});
+    const disconnectEffect = vi.fn(async () => undefined);
     const oauth = {
       ...createConnectorOAuthService(
         () => {
