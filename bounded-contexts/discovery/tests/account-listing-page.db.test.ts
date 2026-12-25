@@ -151,7 +151,9 @@ describeDb("Discovery account listing pages on Postgres", () => {
       if (listingsAfter) expect(page!.listings[0]!.listing_id).toBe("large_2501");
       const listingReads = reads.filter(({ sql }) => sql.includes("FROM discovery_market_listings AS listing"));
       expect(listingReads).toHaveLength(2);
-      const [cards, count] = listingReads;
+      // The reads run at once, so they are told apart by what they select, not by when they end.
+      const cards = listingReads.find(({ sql }) => sql.includes("AS listing_cursor"));
+      const count = listingReads.find(({ sql }) => sql.includes("AS count"));
       expect(cards!.listings, `${slug} page`).toBeLessThanOrEqual(2 * DISCOVERY_ACCOUNT_LISTING_PAGE_SIZE);
       expect(count!.listings, `${slug} count`).toBeLessThanOrEqual(DISCOVERY_ACCOUNT_LISTING_COUNT_BOUND + 1);
       if (slug === "away") expect(cards!.listings + count!.listings).toBe(0);
