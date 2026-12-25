@@ -65,7 +65,7 @@ function privateFiles(step, inherited, defaultDirectory) {
   const variables = new Map(inherited);
   for (const [name, value] of Object.entries(step.env ?? {})) variables.set(name, String(value));
   for (const [, name, value] of script.matchAll(
-    /(?:^|[\s;])(?:local\s+|export\s+)?(\w+)=("(?:\$\([^)]*\)|[^"])*"|'[^']*'|\$\([^)]*\)|[^\s;]+)/gm,
+    /(?:^|[\s;])(?:local\s+|export\s+)?(\w+)=("(?:\$\([^)]*\)|\$(?!\()|[^"$])*"|'[^']*'|\$\([^)]*\)|[^\s;]+)/gm,
   )) {
     if (name !== "GITHUB_WORKSPACE" && name !== "RUNNER_TEMP") variables.set(name, value.replace(/^["']|["']$/g, ""));
   }
