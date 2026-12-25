@@ -45,6 +45,12 @@ pub fn area(area: Area<url::Lookup>, shared: Shared) -> Area<url::Lookup> {
     url::area(area, shared).components(views::COMPONENTS)
 }
 
+/// The lookup of one typed id (`/support/reference-lookup?reference=ord_1`), which opens here.
+pub fn serves(path: &str) -> Option<String> {
+    let id = path.strip_prefix("/support/reference-lookup?reference=")?;
+    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))).then(|| path.to_owned())
+}
+
 /// The record a reference names (`SupportReferenceLookupResult`), redacted by the API to what an
 /// operator may see.
 #[derive(Clone, Debug, Deserialize, Serialize, ToJson)]

@@ -58,6 +58,14 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.address":
     "We couldn't get the address for order {order} from {channel}.",
   "fulfillment.features.channelFulfillment.postage.addressAction": "Review again in a moment.",
+  "fulfillment.features.channelFulfillment.postage.addressChanged":
+    "The address for order {order} changed on {channel} after it was corrected here.",
+  "fulfillment.features.channelFulfillment.postage.addressChangedAction":
+    "Open the order's address and choose which one to ship to.",
+  "fulfillment.features.channelFulfillment.postage.addressExpired":
+    "The corrected address for order {order} has been deleted. We keep a buyer's address for 90 days.",
+  "fulfillment.features.channelFulfillment.postage.addressExpiredAction":
+    "Open the order's address and enter it again, or ship to the address from {channel}.",
   "fulfillment.features.channelFulfillment.postage.onHold": "Order {order} is no longer ready to ship on {channel}.",
   "fulfillment.features.channelFulfillment.postage.onHoldAction": "Check the order on {channel}.",
   "fulfillment.features.channelFulfillment.postage.channelLabel": "Order {order} needs a label from {channel}.",
@@ -68,19 +76,27 @@ export const channelFulfillmentEnglishTranslations = {
     "You can review rates now. Buying opens when wallet funding is available.",
   "fulfillment.features.channelFulfillment.postage.nothing": "None of the selected orders can get a label here.",
   "fulfillment.features.channelFulfillment.postage.nothingAction": "Select orders that are ready to ship.",
-  "fulfillment.features.channelFulfillment.postage.noteValue": "Order {order} is $50.00 or more, so it ships tracked.",
+  "fulfillment.features.channelFulfillment.postage.noteValue":
+    "Order {order} is worth too much for a letter, so it ships tracked.",
   "fulfillment.features.channelFulfillment.postage.noteValueUnverified":
     "Order {order} cannot ship as a letter because its value could not be verified.",
   "fulfillment.features.channelFulfillment.postage.noteFaster":
     "Order {order} ships as a parcel because the buyer chose faster shipping.",
   "fulfillment.features.channelFulfillment.postage.noteProduct":
     "Order {order} ships as a parcel because of what it contains.",
-  "fulfillment.features.channelFulfillment.postage.noteSize":
-    "Order {order} ships as a parcel because it is too large or heavy for a letter.",
+  "fulfillment.features.channelFulfillment.postage.noteCards":
+    "Order {order} ships as a parcel because it has more cards than your letter limit.",
+  "fulfillment.features.channelFulfillment.postage.noteHeavy":
+    "Order {order} ships as a parcel because it is too heavy for a letter.",
+  "fulfillment.features.channelFulfillment.postage.noteThick":
+    "Order {order} ships as a parcel because it is too thick for a letter.",
+  "fulfillment.features.channelFulfillment.postage.noteChosen": "You chose how order {order} ships.",
+  "fulfillment.features.channelFulfillment.postage.noteServiceUnused":
+    "We couldn't use the service you chose for order {order}. It ships with the one shown here.",
   "fulfillment.features.channelFulfillment.postage.noteParcel": "Order {order} ships as a parcel.",
   "fulfillment.features.channelFulfillment.postage.noteTracked": "Order {order} is from eBay, so it ships tracked.",
   "fulfillment.features.channelFulfillment.postage.noteWeighed":
-    "Order {order} weighs more than 3.5 oz, so it ships as a parcel.",
+    "Order {order} weighs too much for a letter, so it ships as a parcel.",
   "fulfillment.features.channelFulfillment.postage.noteSignature": "Order {order} needs a signature on delivery.",
   "fulfillment.features.channelFulfillment.postage.checking":
     "We're confirming whether order {order}'s label was bought. You have not been charged twice.",
@@ -160,4 +176,18 @@ export const channelFulfillmentEnglishTranslations = {
     "One or more selected orders are no longer ready for labels.",
   "fulfillment.features.channelFulfillment.postage.tooMany": "Buy labels for at most 500 orders at a time.",
   "fulfillment.features.channelFulfillment.postage.tooManyAction": "Select fewer orders.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.invalid":
+    "These shipping settings aren't complete. Nothing was saved.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.invalidAction":
+    "Enter whole cards, and weights to a tenth of an ounce.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.overLimit":
+    "One of these settings is outside what letters and parcels allow. Nothing was saved.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.overLimitAction": "Check the limits for each setting.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.changed":
+    "Someone else changed these settings. Your change wasn't saved.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.changedAction":
+    "Check the current settings, then save again.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.unavailable":
+    "We couldn't load your shipping settings right now.",
+  "fulfillment.features.channelFulfillment.shippingPreferences.unavailableAction": "Try again in a moment.",
 } as const;

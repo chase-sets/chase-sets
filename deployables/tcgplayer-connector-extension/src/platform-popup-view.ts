@@ -1,3 +1,4 @@
+import type { OperatorFailureCode } from "@chase-sets/catalog/client";
 import type { ConnectorPairingFailure } from "@chase-sets/channels/client";
 
 /** What the seller reads when Pair did not finish, and what to do next. */
@@ -54,6 +55,12 @@ export function sellerView(value: unknown): SellerView {
   const state = typeof status?.state === "string" ? status.state : null;
   if (!state || !Object.hasOwn(sellerStates, state)) return { state: "Unavailable", detail: null, canPair: false };
   if (state === "paired-idle" && status?.workRefused === true) return { ...workRefusedView, canPair: true };
+  if (state === "paired-idle")
+    return {
+      state: sellerStates[state]!,
+      detail: typeof answer?.lastFailure === "string" ? answer.lastFailure : null,
+      canPair: false,
+    };
   const failure = status?.pairingFailure;
   const detail =
     typeof failure === "string" && Object.hasOwn(pairingFailureMessages, failure)
@@ -66,6 +73,54 @@ export function sellerView(value: unknown): SellerView {
 export function catalogState(value: unknown): string {
   const state = record(value)?.state;
   return typeof state === "string" ? state : "Unavailable";
+}
+
+const catalogEnvironments = ["staging", "production"] as const;
+
+/** Asks each Catalog environment for its status on its own, so one that does not answer never hides the other. */
+export function readCatalog(send: (message: { action: "status"; environment: string }) => Promise<unknown>) {
+  return Promise.all(
+    catalogEnvironments.map(async (environment) => {
+      try {
+        return await send({ action: "status", environment });
+      } catch {
+        return { state: "unavailable" };
+      }
+    }),
+  );
+}
+
+/**
+ * What the operator reads for each kind of failed check for work, or failed work. Catalog's own
+ * words, repeated here because importing them gives the background worker a shared chunk, which the
+ * build refuses. A test keeps the two the same.
+ */
+export const catalogFailureMessages: Readonly<Record<OperatorFailureCode, string>> = {
+  "poll-unavailable": "Chase Sets wasn't available, so no work was picked up.",
+  "poll-refused": "Chase Sets refused the check for work.",
+  "poll-invalid-response": "The answer from Chase Sets couldn't be read. The extension may need an update.",
+  "poll-exception": "The extension hit a problem while checking for work.",
+  "dispatch-unavailable": "Chase Sets didn't confirm it received the result.",
+  "dispatch-refused": "Chase Sets didn't accept the result.",
+  "dispatch-expired":
+    "The request ran out of time before a result was sent. Check this computer's clock if it keeps happening.",
+  "dispatch-exception": "The extension hit a problem while doing the work, so there is no result.",
+};
+const failureTime = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
+
+/** One line for each environment's failures, naming the environment and when it happened. */
+export function catalogFailures(values: readonly unknown[]): string[] {
+  return catalogEnvironments.flatMap((environment, index) => {
+    const failures = record(values[index])?.failures;
+    if (!Array.isArray(failures)) return [];
+    return failures.flatMap((value: unknown) => {
+      const { code, at } = record(value) ?? {};
+      if (typeof code !== "string" || !Object.hasOwn(catalogFailureMessages, code)) return [];
+      if (typeof at !== "string" || !Number.isFinite(Date.parse(at))) return [];
+      const message = catalogFailureMessages[code as OperatorFailureCode];
+      return [`${environment}, ${failureTime.format(new Date(at))}: ${message}`];
+    });
+  });
 }
 
 /** The popup's frame: a fixed width, and the height the sandboxed page reports, within these bounds. */

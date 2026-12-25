@@ -32,7 +32,7 @@ The current [marketplace sales fee schedule](/sales-fees) explains the standard 
 
 ## How does shipping work?
 
-Checkout shows the shipping method, estimate, items from the same seller, and any earned shipping allowance before payment. Sellers buy USPS labels in-product with tracking attached automatically; [Shipping requirements](/help/selling/shipping-requirements) covers evidence tiers, signature and insurance thresholds, and address handling.
+Checkout shows the shipping method, estimate, items from the same seller, and any earned shipping allowance before payment. Sellers buy USPS labels in-product. Parcels get tracking automatically; low-value cards sent as letter mail have no tracking. [Shipping requirements](/help/selling/shipping-requirements) covers evidence tiers, signature and insurance thresholds, and address handling.
 
 ## When do sellers get paid?
 
