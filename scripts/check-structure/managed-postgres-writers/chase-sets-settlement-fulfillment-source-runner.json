@@ -7,6 +7,6 @@
     "src/lib.rs": "2cf43f046870dc0b3743813522e2a1d82b54681028d6a1c64d991ee63a44f408",
     "src/postgres.rs": "2a0bebd47cd1692dafb76d1162d8dbe3e2c5dc1bb55717861defe2d6f947c117",
     "src/tests.rs": "f874c79d6abe27c1fef03be4685274fd17eaeb170f603d87a049b1f25056bad4",
-    "src/wallet.rs": "6df495e7ee88e2b8ed1cb7538f0c3b6ff69676b28658f894049fa08c802061c0"
+    "src/wallet.rs": "adb882d091135fbd449a7d01912d445cdda1adb209c79c5259acef7a8f425318"
   }
 }

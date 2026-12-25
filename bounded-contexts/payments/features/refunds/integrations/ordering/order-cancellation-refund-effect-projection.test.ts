@@ -471,6 +471,37 @@ describe("payments order cancellation refund effect projection", () => {
     );
   });
 
+  it.each([
+    ["ordering.order.cancelled", cancellationEvent()],
+    ["payments.payment-captured", paymentCapturedEvent()],
+  ] as const)("derives the refund id from the cancelled order on %s", async (eventType, event) => {
+    const issueRefund = vi.fn(async (params: { refundId: string }) => ({
+      outcome: "requested",
+      refundId: params.refundId,
+      version: 2,
+      amount: "10.33",
+    }));
+    const db = {
+      // No effect row is ever found, so each delivery claims from scratch.
+      query: vi.fn(async (sql: string, params: readonly unknown[] = []) => {
+        if (sql.includes("FROM payments_payment_pages")) return { rows: [paymentRow] };
+        if (sql.includes("FROM payments_order_inputs")) {
+          return { rows: [{ order_id: "ord_1", total_amount: "10.00", status: "cancelled" }] };
+        }
+        if (sql.includes("INSERT INTO payments_order_cancellation_refund_effects")) {
+          return { rowCount: 1, rows: [{ order_id: "ord_1", refund_id: params[2] }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
+
+    await handlers[eventType]?.(event);
+    await handlers[eventType]?.(event);
+
+    expect(issueRefund.mock.calls.map(([params]) => params.refundId)).toEqual(["rfd_cancelled_1", "rfd_cancelled_1"]);
+  });
+
   it("records a retryable failure and rethrows a transient error when the gateway fails", async () => {
     const issueRefund = vi.fn(async () => ({
       outcome: "gateway-failed",

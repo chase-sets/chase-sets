@@ -67,11 +67,7 @@ async function addRequest(ownerKey: string, attemptId: string): Promise<Checkout
       type: "add" as const,
       catalogItemId: "cat_synthetic_lookup",
       productId: "cat_synthetic_lookup::",
-      itemTitle: "Synthetic lookup item",
-      itemSubtitle: null,
-      itemImageUrl: null,
       selectedOptions: [],
-      productSummary: null,
       quantity: 1,
     },
   ];

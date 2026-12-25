@@ -804,6 +804,64 @@ describe("sell list checkout runtime readiness boundary", () => {
     expect(allEvents.some((event) => event.eventType === "checkout.sell-list.line-added")).toBe(false);
   });
 
+  it.each([
+    ["names the Offer's quantity", { quantity: 3 }],
+    ["leaves the quantity out", { quantity: null }],
+  ])("stores a selected-offer line at the Offer's quantity when the request %s", async (_label, change) => {
+    const { allEvents, eventStore } = createInMemoryEventStore();
+    const services = createCheckoutSellListRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createDb([], [airBalloonCatalogItem], [offerMatchRow({ quantity_requested: 3 })]) as never,
+    });
+
+    await services.addLine(
+      { ...selectedOfferRequest, attemptId: "sell-list-runtime-offer-quantity", ...change },
+      context,
+    );
+
+    const added = allEvents.find((event) => event.eventType === "checkout.sell-list.line-added");
+    expect(added?.payload).toMatchObject({ offerId: "off_ready", quantity: 3 });
+  });
+
+  it.each([1, 4, 0, Number.NaN])("refuses a selected-offer line for %s units of an Offer for 3", async (quantity) => {
+    const { allEvents, eventStore } = createInMemoryEventStore();
+    const services = createCheckoutSellListRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createDb([], [airBalloonCatalogItem], [offerMatchRow({ quantity_requested: 3 })]) as never,
+    });
+
+    await expect(
+      services.addLine({ ...selectedOfferRequest, attemptId: "sell-list-runtime-refuse-quantity", quantity }, context),
+    ).rejects.toThrow("has changed");
+    expect(allEvents.some((event) => event.eventType === "checkout.sell-list.line-added")).toBe(false);
+  });
+
+  it("still requires a quantity for a product line", async () => {
+    const { allEvents, eventStore } = createInMemoryEventStore();
+    const services = createCheckoutSellListRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createDb([], [airBalloonCatalogItem]) as never,
+    });
+
+    await expect(
+      services.addLine(
+        {
+          ...selectedOfferRequest,
+          attemptId: "sell-list-runtime-product-quantity",
+          lineType: "product",
+          offerId: null,
+          listingId: null,
+          quantity: null,
+        },
+        context,
+      ),
+    ).rejects.toThrow(/quantity/i);
+    expect(allEvents.some((event) => event.eventType === "checkout.sell-list.line-added")).toBe(false);
+  });
+
   it("refuses a selected-offer line for an Offer matched to another seller or a guest owner", async () => {
     for (const owner of ["acc_other", "anon_cmd_guest0000000000000000"]) {
       const { allEvents, eventStore } = createInMemoryEventStore();
@@ -2199,6 +2257,77 @@ describe("durable API-owned review plans", () => {
       f.memory.allEvents.filter((event) => event.eventType === "checkout.sell-list.handoff-prepared"),
     ).toHaveLength(1);
   });
+  it("prepares, confirms and retries a line stored with 7 units of an Offer for 3", async () => {
+    const f = checkoutOwnerRuntimeFixture();
+    const stored = { ...fixtureLine, quantity: 7 };
+    await seedSellListAggregate(f.services, [stored], f.memory.allEvents);
+    f.setLines([stored]);
+    f.setOfferQuantity(3);
+
+    const ready = await prepareSellerConfirmation(f.services, "slc_offer_quantity", context);
+    expect(ready.status).toBe("ready");
+
+    const request = {
+      sellerAccountId: "acc_seller" as never,
+      confirmationId: "slc_offer_quantity",
+      readinessDecisions: ready.decisions,
+      readinessSnapshotId: ready.snapshotId,
+      readinessSourceRevision: ready.sourceRevision,
+      ...choices,
+    };
+    const marketplace = marketplaceHandoffFixture();
+    const interrupted = createCheckoutSellListRuntime({
+      ...f.deps,
+      eventStore: {
+        ...f.deps.eventStore,
+        appendToStream: async (params) => {
+          if (params.events.some((event) => event.eventType === "checkout.sell-list.checkout-confirmed"))
+            throw new Error("synthetic loss after Marketplace accepted");
+          return f.deps.eventStore.appendToStream(params);
+        },
+      },
+    });
+    await expect(interrupted.confirmSellListCheckout(request, context, marketplace)).rejects.toThrow("synthetic loss");
+    expect(marketplace.acceptOfferMatch).toHaveBeenCalledTimes(1);
+
+    f.setOfferAvailable(false);
+    const confirmed = await f.services.confirmSellListCheckout(request, context, marketplace);
+    expect(confirmed.completedLineIds).toEqual(["sll_fixture"]);
+    expect(confirmed.confirmation.handoff_summary.lineOutcomes).toEqual([
+      expect.objectContaining({ lineId: "sll_fixture", status: "completed", quantity: 3, remainingQuantity: 0 }),
+    ]);
+    const count = f.memory.allEvents.length;
+    await expect(f.services.confirmSellListCheckout(request, context, marketplace)).resolves.toEqual(confirmed);
+    expect(f.memory.allEvents).toHaveLength(count);
+  });
+
+  it("still refuses to prepare a selected-offer line whose stored quantity lags its stream", async () => {
+    const f = checkoutOwnerRuntimeFixture();
+    await seedSellListAggregate(f.services, [{ ...fixtureLine, quantity: 7 }], f.memory.allEvents);
+    f.setLines([{ ...fixtureLine, quantity: 5 }]);
+    f.setOfferQuantity(3);
+
+    await expect(prepareSellerConfirmation(f.services, "slc_lagging", context)).rejects.toThrow(
+      "Sell List confirmation changed.",
+    );
+  });
+
+  it("moves a guest's selected-offer line to the account at the Offer's quantity", async () => {
+    const f = checkoutOwnerRuntimeFixture("anon_sell_1");
+    const stored = { ...fixtureLine, seller_account_id: "anon_sell_1", quantity: 7 };
+    await seedSellListAggregate(f.services, [stored], f.memory.allEvents);
+    f.setLines([stored]);
+    f.setOfferQuantity(3);
+
+    await f.services.mergeSellListIntoAccount(
+      { sourceOwnerId: "anon_sell_1", targetAccountId: "acc_seller" as never },
+      context,
+    );
+
+    const added = f.memory.allEvents.find((event) => event.eventType === "checkout.sell-list.line-added");
+    expect(added?.payload).toMatchObject({ sellerAccountId: "acc_seller", offerId: "off_fixture", quantity: 3 });
+  });
+
   it("refuses a persisted plan whose allocation was altered", async () => {
     const f = checkoutOwnerRuntimeFixture();
     const issued = await f.services.createReviewReadiness({ sellerAccountId: "acc_seller", selections }, context);
