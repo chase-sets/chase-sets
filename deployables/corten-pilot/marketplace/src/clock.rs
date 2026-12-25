@@ -53,17 +53,24 @@ pub struct Clock {
 
 impl Clock {
     /// The reader's zone: the one the browser says, else the one their account keeps when this request
-    /// already read it, else UTC. No read is made for it. A live stream writes in its page's.
+    /// already read it, else UTC. No read is made for it: that is the session's first page, and a
+    /// browser that never says its zone has UTC on the ones after.
     pub fn of(req: &Req) -> Self {
         let words = req.t();
-        if let Some(zone) = drawn_in(&Appearance::return_to(req)) {
-            return Clock { words, zone: Some(zone), told: false };
-        }
         let here = req.zone();
         if here.is_known() {
             return Clock { words, zone: named(DrawZone::from(here).name()), told: true };
         }
         Clock { words, zone: Appearance::fresh_zone(req).and_then(|zone| named(&zone)), told: false }
+    }
+
+    /// A live stream's: the zone its page was drawn in ([`Clock::keep`]), else the reader's. Only a
+    /// stream's handler asks here. A page would let a link choose the zone its reader sees a deadline in.
+    pub fn of_stream(req: &Req) -> Self {
+        match drawn_in(&Appearance::return_to(req)) {
+            Some(zone) => Clock { words: req.t(), zone: Some(zone), told: false },
+            None => Clock::of(req),
+        }
     }
 
     /// The same, in the zone a page's day forms are drawn in, so its text and its forms agree.
@@ -154,10 +161,9 @@ impl Clock {
     }
 }
 
-/// The zone a page says it was drawn in, from its live stream's address. A page's own address can't
-/// name one: a link would then choose the zone its reader sees a deadline in.
+/// The zone a page says it was drawn in, from its live stream's address.
 fn drawn_in(address: &str) -> Option<&'static TimeZone> {
-    let (_, query) = address.split_once('?').filter(|(path, _)| path.ends_with("/live"))?;
+    let (_, query) = address.split_once('?')?;
     let value = query.split('&').find_map(|field| field.strip_prefix(DRAWN_IN)?.strip_prefix('='))?;
     named(&percent_decode_str(value).decode_utf8().ok()?)
 }
@@ -243,13 +249,6 @@ mod tests {
         assert_eq!(Clock { told: true, ..chicago }.keep("/live".into()), "/live");
         for unknown in ["/live", "/live?clocks=UTC", "/live?clock=", "/live?clock=Mars%2FOlympus", "/live?clock=%FF"] {
             assert!(drawn_in(unknown).is_none(), "{unknown}");
-        }
-    }
-
-    #[test]
-    fn a_link_to_a_page_cannot_choose_its_readers_zone() {
-        for page in ["/account/orders?clock=Pacific%2FKiritimati", "/?clock=UTC", "/account/offers?page=/live&clock=UTC"] {
-            assert!(drawn_in(page).is_none(), "{page}");
         }
     }
 

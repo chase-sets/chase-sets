@@ -737,7 +737,7 @@ pub(crate) async fn live(
     since: corten::LiveSince,
     Params(route): Params<crate::app::url::seller_listings::SellerListingsLive>,
 ) -> LiveResponse {
-    let clock = Clock::of(&req);
+    let clock = Clock::of_stream(&req);
     let place = route.place;
     let (t, p): (SellerListingsMsg, Pilot) = (req.t(), req.t());
     let filters = Filters::read(&place);

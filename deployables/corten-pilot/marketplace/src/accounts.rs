@@ -246,7 +246,7 @@ pub(crate) async fn live(
     since: corten::LiveSince,
     Params(route): Params<crate::app::url::accounts::AccountLive<'_>>,
 ) -> LiveResponse {
-    let clock = Clock::of(&req);
+    let clock = Clock::of_stream(&req);
     let (t, p): (AccountMsg, Pilot) = (req.t(), req.t());
     let (id, place) = (route.id.to_owned(), route.query);
     let topic = format!("public-account:{id}");

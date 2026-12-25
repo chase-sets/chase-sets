@@ -125,7 +125,7 @@ pub(crate) async fn live(
     headers: HeaderMap,
     since: corten::LiveSince,
 ) -> LiveResponse {
-    let clock = Clock::of(&req);
+    let clock = Clock::of_stream(&req);
     let (t, p): (OfferMatchesMsg, Pilot) = (req.t(), req.t());
     let topic = format!("account:{}:offer-matches", viewer.actor.account_id);
     let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);

@@ -1004,7 +1004,7 @@ pub(crate) async fn live(
     headers: HeaderMap,
     Params(route): Params<crate::app::url::repricing::RepricingDryRunLive<'_>>,
 ) -> LiveResponse {
-    let clock = Clock::of(&req);
+    let clock = Clock::of_stream(&req);
     let (id, place) = (route.id, route.place);
     let (t, p): (RepricingMsg, Pilot) = (req.t(), req.t());
     let open = config

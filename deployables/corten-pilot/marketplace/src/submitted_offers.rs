@@ -462,7 +462,7 @@ pub(crate) async fn live(
     since: corten::LiveSince,
     Params(route): Params<crate::app::url::submitted_offers::SubmittedOffersLive>,
 ) -> LiveResponse {
-    let clock = Clock::of(&req);
+    let clock = Clock::of_stream(&req);
     let place = route.place;
     let (t, p): (SubmittedOffersMsg, Pilot) = (req.t(), req.t());
     let (manage, change) = (may_follow(&viewer.actor), may_change(&viewer.actor));

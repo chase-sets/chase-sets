@@ -1323,7 +1323,7 @@ pub(crate) async fn live(
     Params(route): Params<url::ItemLive<'_>>,
     Form(raw): Form<Raw>,
 ) -> LiveResponse {
-    let clock = Clock::of(&req);
+    let clock = Clock::of_stream(&req);
     let id = route.id;
     let session = session.as_deref();
     let (t, viewing, address): (ItemMsg, _, _) = (req.t(), Viewing::of(session), Address::read(&raw));

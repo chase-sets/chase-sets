@@ -4524,6 +4524,22 @@ async fn times_are_written_in_the_zone_the_browser_says() {
     }
 }
 
+/// A link must not choose the zone its reader sees a deadline in. Only a live stream's address names one.
+#[tokio::test]
+async fn a_link_to_a_page_cannot_choose_its_readers_zone() {
+    let pilot = Pilot::new().await;
+    let linked = format!("{SUPPORT_CASE}?clock=America%2FChicago");
+    for (request, says) in [
+        (get(&linked, Some("case_seller")), "Jan 1, 2099, 12:00 AM UTC"),
+        (get_in(&linked, "case_seller", "America/New_York"), "Dec 31, 2098, 7:00 PM EST"),
+    ] {
+        let (status, _, html) = pilot.send(request).await;
+        let shown = text(&html);
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(shown.contains(says) && !shown.contains("M CST"), "{shown}");
+    }
+}
+
 #[tokio::test]
 async fn what_redraws_part_of_a_page_writes_its_times_in_the_pages_zone() {
     let pilot = Pilot::new().await;
