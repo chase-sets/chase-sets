@@ -272,9 +272,9 @@ describe("commercial terms resolver", () => {
     });
 
     it("refuses a window it cannot read instead of charging the standard rate", async () => {
-      await expect(
-        resolveAt("2026-07-15T00:00:00.000Z", { ...foundersWindow, endsAt: "infinity" }),
-      ).rejects.toThrow("Founders window times are not readable for account acc_test.");
+      await expect(resolveAt("2026-07-15T00:00:00.000Z", { ...foundersWindow, endsAt: "infinity" })).rejects.toThrow(
+        "Founders window times are not readable for account acc_test.",
+      );
     });
   });
 

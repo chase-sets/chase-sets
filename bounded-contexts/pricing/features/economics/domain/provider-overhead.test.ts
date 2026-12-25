@@ -262,7 +262,8 @@ describe("seller overhead", () => {
     };
     const cents = (amount: string) => BigInt(amount.replace(".", ""));
     // Every cent for two dollars either side of where the cap begins, and prices well away from it.
-    const capBegins = cap === null || bps === 0 ? 500_00 : Math.round(((Number(cap) - Number(fixed)) * 1_000_000) / bps);
+    const capBegins =
+      cap === null || bps === 0 ? 500_00 : Math.round(((Number(cap) - Number(fixed)) * 1_000_000) / bps);
     const around = Array.from({ length: 401 }, (_, index) => capBegins - 200 + index);
     for (const price of [100, 999, 12_345, ...around, 999_999].filter((value) => value >= 100)) {
       const amount = (price / 100).toFixed(2);

@@ -18,7 +18,10 @@ import {
   loadRepricingRoundInputsPage,
   repricingProductKey,
 } from "../../repricing-engine/read-model/queries";
-import { readSellerMarketNames, type OwnMarketNamesReader } from "../../repricing-engine/read-model/seller-market-names";
+import {
+  readSellerMarketNames,
+  type OwnMarketNamesReader,
+} from "../../repricing-engine/read-model/seller-market-names";
 import { economicsNeverResolved } from "../../repricing-engine/tests/round-capture-fixture";
 import { goalDirective } from "../../repricing-engine/tests/curve-objective-fixture";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../../repricing-engine/domain/policy";
