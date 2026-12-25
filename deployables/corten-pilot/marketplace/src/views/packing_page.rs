@@ -7,7 +7,6 @@
 //! answer replaces only what it changed (`PackingParts`). Two columns from 64rem, one on a phone,
 //! where the footer stays at the bottom of the screen; every control is at least 2.75rem tall.
 use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
     view::{AttrValue, Id},
 };
@@ -18,6 +17,7 @@ use crate::{
     api::{AddressSnapshot, ShipmentDetail, ShipmentLine},
     app::url,
     auth::Viewer,
+    clock::Clock,
     packing::{AttemptInput, LineInput, LineState, Outcome, PackInput, PackingScreen, ScanInput, Scanned, short_reference},
     text::{Pilot, ShipmentsMsg},
 };
@@ -125,12 +125,19 @@ fn counted(s: &ShipmentDetail) -> (u64, bool) {
 /// The packing page (`FulfillmentShipmentPackingPage`), or while the shipment is catching up with
 /// a write, the route's pending page.
 #[component(css)]
-pub fn PackingPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, screen: &'a PackingScreen) -> impl Render {
+pub fn PackingPage<'a>(
+    t: ShipmentsMsg,
+    p: Pilot,
+    clock: Clock,
+    viewer: &'a Viewer,
+    id: &'a str,
+    screen: &'a PackingScreen,
+) -> impl Render {
     // The command center.
     let back = url::SaleShipments::default().href();
     html! {
         if let Some(s) = &screen.shipment {
-            <PackingView t={t} p={p} viewer={viewer} id={id} screen={screen} s={s} back={&back} />
+            <PackingView t={t} p={p} clock={clock} viewer={viewer} id={id} screen={screen} s={s} back={&back} />
         } else {
             <div class={Page}>
                 <platform::section::PageHeader
@@ -153,6 +160,7 @@ pub fn PackingPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a st
 fn PackingView<'a>(
     t: ShipmentsMsg,
     p: Pilot,
+    clock: Clock,
     viewer: &'a Viewer,
     id: &'a str,
     screen: &'a PackingScreen,
@@ -197,10 +205,7 @@ fn PackingView<'a>(
         },
     ];
     let started = s.packing_started_at.as_deref().unwrap_or(&s.updated_at);
-    let started = parse_timestamp(started).map_or_else(
-        || t.packing_not_recorded().to_owned(),
-        |at| t.date_time(at, DateStyle::Short, TimeStyle::Short).to_string(),
-    );
+    let started = clock.known_moment(started).unwrap_or_else(|| t.packing_not_recorded().to_owned());
     let writes = screen.outcome.writes();
     let start = url::PackingStart { id }.href();
     let shipment = url::SaleShipment { id, place: Default::default() }.href();

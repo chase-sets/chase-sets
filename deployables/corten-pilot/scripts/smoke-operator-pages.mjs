@@ -114,6 +114,7 @@ const PAGES = [
   ["observation", "/catalog/source-observations/obs_card", "staff"],
   ["provider", "/catalog/providers/tcgplayer", "catalog-admin"],
   ["health", "/catalog/integrations/health", "staff"],
+  ["health-unread", "/catalog/integrations/health?providerKey=down", "staff"],
 ];
 
 const folder = new URL("../../../artifacts/corten-pilot/", import.meta.url);
@@ -122,9 +123,11 @@ const recorder = createVisualEvidenceRecorder({
   producer: "smoke-operator-pages",
 });
 const problems = [];
+const NARROWEST = 320;
 
 /** Runs in the page: controls too small to tap, words cut off by their control, controls past the
- * edge of the box that scrolls or clips them, tables wider than their box, uneven rows. */
+ * edge of the box that scrolls or clips them, words broken in two, menu entries off the screen,
+ * tables wider than their box, uneven rows. */
 function measure({ phone, scope }) {
   const root = document.querySelector(scope);
   const visible = (el) => el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 1;
@@ -157,6 +160,27 @@ function measure({ phone, scope }) {
       const cut = getComputedStyle(held).overflowX !== "visible" && held.scrollWidth > held.clientWidth + 1;
       const spills = [box.left - words.left, words.right - box.right, box.top - words.top, words.bottom - box.bottom];
       if (cut || Math.max(...spills) > 1) found.push(`cut or spilling words: ${name(el)}`);
+    }
+  }
+  const entries = phone ? [...root.querySelectorAll("[data-admin-bottom-nav] > ul > li")].filter(visible) : [];
+  // The bar is fixed, so an entry past the screen's edge makes nothing scroll.
+  for (const el of entries) {
+    const { left, right } = el.getBoundingClientRect();
+    if (left < -1 || right > document.documentElement.clientWidth + 1)
+      found.push(`a menu entry off the screen: ${name(el)}`);
+  }
+  const whole = [...root.querySelectorAll('h1, [class*="badge__badge"]')].filter(visible);
+  for (const el of [...entries, ...whole]) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      // An email address or an id has to break somewhere, and a hyphen is a place to.
+      for (const word of walker.currentNode.data.matchAll(/(?<!\S)[^\s@]{1,20}(?!\S)/g)) {
+        if (word[0].includes("-")) continue;
+        const range = document.createRange();
+        range.setStart(walker.currentNode, word.index);
+        range.setEnd(walker.currentNode, word.index + word[0].length);
+        if (range.getClientRects().length > 1) found.push(`a word broken in two: ${word[0]}`);
+      }
     }
   }
   const inRows = [...root.querySelectorAll("td a, td select")].filter(visible);
@@ -246,8 +270,8 @@ async function review(browser, width, theme) {
     }
     await page.evaluate(() => document.fonts.ready);
     await inspect(name, "body");
-    // A dialog is drawn alike in both themes, so each width opens it in one.
-    if (theme !== (phone ? "light" : "dark")) continue;
+    // A dialog is drawn alike in both themes, so each width opens it in one. The narrowest has only dark.
+    if (width !== NARROWEST && theme !== (phone ? "light" : "dark")) continue;
     if (await page.locator("dialog:modal").count()) continue;
     const dialogs = await page
       .locator('main button[command="show-modal"]:not([disabled])')
@@ -271,6 +295,8 @@ async function review(browser, width, theme) {
 const browser = await chromium.launch();
 try {
   for (const width of [390, 1280]) for (const theme of ["light", "dark"]) await review(browser, width, theme);
+  // The narrowest phone, once: what stacks, and the bar at the bottom.
+  await review(browser, NARROWEST, "dark");
   await recorder.write();
   for (const problem of problems) console.log("Problem:", problem);
   console.log("Operator pages drawn:", recorder.entries.length, "problems:", problems.length);

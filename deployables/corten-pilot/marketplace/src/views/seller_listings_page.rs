@@ -12,7 +12,7 @@
 //! listing's facts beside it from 64rem.
 use corten::{
     SubmitKey,
-    i18n::{Currency, DateStyle, Day, Decimal, TimeStyle, parse_timestamp},
+    i18n::{Currency, Day, Decimal},
     prelude::*,
 };
 use platform::{
@@ -34,6 +34,7 @@ use super::{product_options::options, product_picture, srcset_on_marketplace};
 use crate::{
     api::{FeeLockRow, ListingPage, ListingRow, SellerMetrics, StatusCounts},
     app::url,
+    clock::Clock,
     seller_listings::{Filters, ListingsForm, ListingsScreen, Place, REASONS},
     text::{ListingRecoveryMsg, Pilot, SellerListingsMsg},
     views::{Fold, ListingRecoveryNotice},
@@ -69,15 +70,6 @@ fn money(t: SellerListingsMsg, amount: Option<&str>, currency: Option<&str>) -> 
     match (amount.and_then(platform::money::decimal), currency.and_then(|c| Currency::parse(c.trim()))) {
         (Some(amount), Some(currency)) => t.money(amount, currency).to_string(),
         _ => t.list_not_set().to_owned(),
-    }
-}
-
-/// A time the API sent, in UTC as marketplace's `formatDateTime` writes it, or "Not set".
-fn when(t: SellerListingsMsg, at: Option<&str>) -> String {
-    match at {
-        Some(at) => parse_timestamp(at)
-            .map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string()),
-        None => t.list_not_set().to_owned(),
     }
 }
 
@@ -187,6 +179,7 @@ fn sent_day(screen: &ListingsScreen, intent: &str, field: impl Fn(&ListingsForm)
 pub fn SellerListingsPage<'a>(
     t: SellerListingsMsg,
     p: Pilot,
+    clock: Clock,
     r: ListingRecoveryMsg,
     screen: &'a ListingsScreen,
     returning_to_settings: bool,
@@ -242,8 +235,8 @@ pub fn SellerListingsPage<'a>(
                     note={Some(if available {t.list_listings_available()} else {t.list_listings_unavailable()})}
                     open={show_controls}
                 >
-                    <AvailabilityPart t={t} screen={screen} />
-                    <AwayWindowPart t={t} screen={screen} />
+                    <AvailabilityPart t={t} clock={clock} screen={screen} />
+                    <AwayWindowPart t={t} clock={clock} screen={screen} />
                     <CapacityPart t={t} screen={screen} />
                 </Fold>
             </div>
@@ -271,17 +264,18 @@ pub fn SellerListingsPage<'a>(
                 data-surface-role="seller-fee-report"
                 aria-label={t.list_fee_lock_report()}
             >
-                <FeeReport t={t} p={p} fees={&screen.fees} />
+                <FeeReport t={t} p={p} clock={clock} fees={&screen.fees} />
             </section>
             // The counts, the rows and the report again on each change to the account's listings
             // (`seller_listings::live`).
-            <corten-live src={&live.href()}></corten-live>
+            <corten-live src={&clock.keep(live.href())}></corten-live>
         </div>
     }
 }
 
 /// The parts of the page `<corten-live>` draws again on a change to the account's listings.
 pub fn seller_listings_live_parts<'a>(
+    clock: Clock,
     t: SellerListingsMsg,
     p: Pilot,
     page: &'a ListingPage,
@@ -291,14 +285,14 @@ pub fn seller_listings_live_parts<'a>(
     html! {
         <Health t={t} counts={&page.status_counts} filters={filters} />
         <Rows t={t} p={p} page={page} filters={filters} />
-        <FeeReport t={t} p={p} fees={fees} />
+        <FeeReport t={t} p={p} clock={clock} fees={fees} />
     }
 }
 
 /// Whether listings are on, and the form that turns them off (or updates the away settings) or
 /// on (`AvailabilitySection`).
 #[component(css = SellerListingsPage)]
-fn AvailabilityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Render {
+fn AvailabilityPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a ListingsScreen) -> impl Render {
     let a = &screen.availability;
     let available = a.available();
     let f = ListingsForm::FIELDS;
@@ -324,13 +318,15 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> imp
                 if available {
                     {t.list_availability_available_description()}
                 } else {
-                    {t.list_availability_unavailable_description(crate::text::seller_listings_msg::ListAvailabilityUnavailableDescription { reason: reason_label(t, a.disabled_reason_category.as_deref()), date: a.available_again_on.as_deref().unwrap_or(t.list_no_return_date()) })}
+                    {t.list_availability_unavailable_description(crate::text::seller_listings_msg::ListAvailabilityUnavailableDescription { reason: reason_label(t, a.disabled_reason_category.as_deref()), date: &a.available_again_on.as_deref().map_or_else(|| t.list_no_return_date().to_owned(), |day| clock.calendar_day(day)) })}
                 }
             </p>
             if !available && a.available_again_at.is_some() {
                 <div class={Banner}>
                     <p class={Strong}>{t.list_scheduled_restore_title()}</p>
-                    <p>{t.list_scheduled_restore_notice(&when(t, a.available_again_at.as_deref()))}</p>
+                    <p>
+                        {t.list_scheduled_restore_notice(&a.available_again_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at)))}
+                    </p>
                 </div>
             }
             <div class={Grid}>
@@ -416,7 +412,7 @@ fn ReasonSelect<'a>(t: SellerListingsMsg, name: FieldName<String>, chosen: &'a s
 
 /// The scheduled away window and Cancel, or the form that schedules one (`AwayWindowSection`).
 #[component(css = SellerListingsPage)]
-fn AwayWindowPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl Render {
+fn AwayWindowPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a ListingsScreen) -> impl Render {
     let a = &screen.availability;
     let f = ListingsForm::FIELDS;
     let e = screen.errors.within(AwayFormId);
@@ -429,15 +425,15 @@ fn AwayWindowPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> impl 
             <h3 class={Strong}>{t.list_away_window()}</h3>
             if let Some(starts_at) = &a.away_window_starts_at {
                 <p class={Muted}>
-                    {t.list_away_window_scheduled_description(crate::text::seller_listings_msg::ListAwayWindowScheduledDescription { reason: reason_label(t, a.away_window_reason_category.as_deref()), start_date: &when(t, Some(starts_at)), end_date: &a.away_window_ends_at.as_deref().map_or_else(|| t.list_no_return_date().to_owned(), |at| when(t, Some(at))) })}
+                    {t.list_away_window_scheduled_description(crate::text::seller_listings_msg::ListAwayWindowScheduledDescription { reason: reason_label(t, a.away_window_reason_category.as_deref()), start_date: &clock.moment(starts_at), end_date: &a.away_window_ends_at.as_deref().map_or_else(|| t.list_no_return_date().to_owned(), |at| clock.moment(at)) })}
                 </p>
                 <div class={Banner}>
                     <p class={Strong}>{t.list_scheduled_restore_title()}</p>
                     <p>
                         if let Some(ends_at) = &a.away_window_ends_at {
-                            {t.list_scheduled_restore_notice_window(crate::text::seller_listings_msg::ListScheduledRestoreNoticeWindow { start_date: &when(t, Some(starts_at)), end_date: &when(t, Some(ends_at)) })}
+                            {t.list_scheduled_restore_notice_window(crate::text::seller_listings_msg::ListScheduledRestoreNoticeWindow { start_date: &clock.moment(starts_at), end_date: &clock.moment(ends_at) })}
                         } else {
-                            {t.list_scheduled_restore_notice_window_indefinite(&when(t, Some(starts_at)))}
+                            {t.list_scheduled_restore_notice_window_indefinite(&clock.moment(starts_at))}
                         }
                     </p>
                 </div>
@@ -961,7 +957,7 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
 
 /// The fee lock report, folded (`ProgressiveDisclosure`).
 #[component(css = SellerListingsPage)]
-fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, fees: &'a [FeeLockRow]) -> impl Patch {
+fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, fees: &'a [FeeLockRow]) -> impl Patch {
     let count = if fees.len() == 1 {
         p.seller_listings_one_fee_lock().to_owned()
     } else {
@@ -1003,7 +999,9 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, fees: &'a [FeeLockRow]) -> impl
                                         <dt>{t.list_terms_source()}</dt>
                                         <dd>
                                             <span>{terms_source(t, p, row)}</span>
-                                            <span class={Hint}>{when(t, row.terms_resolved_at.as_deref())}</span>
+                                            <span class={Hint}>
+                                                {row.terms_resolved_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at))}
+                                            </span>
                                         </dd>
                                     </div>
                                     <div>
@@ -1020,7 +1018,9 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, fees: &'a [FeeLockRow]) -> impl
                                     </div>
                                     <div>
                                         <dt>{t.list_updated()}</dt>
-                                        <dd>{when(t, row.updated_at.as_deref())}</dd>
+                                        <dd>
+                                            {row.updated_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at))}
+                                        </dd>
                                     </div>
                                 </dl>
                             </li>

@@ -20,10 +20,11 @@ use platform::{
 };
 use serde_json::{Map, Value};
 
-use super::money_page::{date, money};
+use super::money_page::money;
 use crate::{
     api::{AttentionItem, AttentionQueue, AttentionSource},
     app::url,
+    clock::Clock,
     desk::{DeskMoney, DeskScreen, Kpis, PayoutFigure},
     text::{DeskMsg, MoneyMsg, Pilot},
 };
@@ -289,19 +290,20 @@ fn Unchecked<'a>(t: DeskMsg, missing: &'a [&'a AttentionSource], all: bool) -> i
 }
 
 /// The next payout's value and its note.
-fn payout(t: DeskMsg, m: MoneyMsg, next: &PayoutFigure) -> (String, String) {
+fn payout(clock: Clock, t: DeskMsg, m: MoneyMsg, next: &PayoutFigure) -> (String, String) {
     match next {
         PayoutFigure::Unavailable => (t.kpis_unavailable().to_owned(), String::new()),
         PayoutFigure::NoneScheduled => (m.page_none_scheduled().to_owned(), String::new()),
-        PayoutFigure::Next(next) => {
-            (money(m, &next.amount, &next.currency_code), m.page_estimated_by(&date(m, &next.estimated_arrival_at)).to_string())
-        }
+        PayoutFigure::Next(next) => (
+            money(m, &next.amount, &next.currency_code),
+            m.page_estimated_by(&clock.calendar_day(&next.estimated_arrival_at)).to_string(),
+        ),
     }
 }
 
 /// The seller's figures; the money only for a seller who may see payouts.
 #[component(css = DeskPage)]
-fn Glance<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, kpis: &'a Kpis) -> impl Render {
+fn Glance<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, kpis: &'a Kpis) -> impl Render {
     let count = |value: Option<u64>| value.map_or_else(|| t.kpis_unavailable().to_owned(), |n| t.number(n).to_string());
     let balance = |held: &DeskMoney| {
         held.wallet
@@ -320,7 +322,7 @@ fn Glance<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, kpis: &'a Kpis) -> impl Render 
                 />
                 <Stat label={t.kpis_active_listings()} value={count(kpis.active_listings)} note="" tone={StatTone::Neutral} />
                 if let Some(held) = &kpis.money {
-                    let (value, note) = payout(t, m, &held.next_payout);
+                    let (value, note) = payout(clock, t, m, &held.next_payout);
                     // The figure and the page it comes from, by the names the Money page gives them.
                     <Stat label={p.money_balance()} value={balance(held)} note="" tone={StatTone::Neutral} />
                     <Stat label={t.kpis_next_payout()} value={value} note={note} tone={StatTone::Neutral} />
@@ -332,7 +334,7 @@ fn Glance<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, kpis: &'a Kpis) -> impl Render 
 
 /// The page.
 #[component(css)]
-pub fn DeskPage<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, screen: &'a DeskScreen) -> impl Render {
+pub fn DeskPage<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, clock: Clock, screen: &'a DeskScreen) -> impl Render {
     let queue = &screen.queue;
     let missing: Vec<_> = queue.sources.iter().filter(|s| s.status == "unavailable").collect();
     let failed = queue.items.is_empty() && !missing.is_empty() && missing.len() == queue.sources.len();
@@ -388,7 +390,7 @@ pub fn DeskPage<'a>(t: DeskMsg, m: MoneyMsg, p: Pilot, screen: &'a DeskScreen) -
                 }
             </section>
             <div class={Side}>
-                <Glance t={t} m={m} p={p} kpis={&screen.kpis} />
+                <Glance t={t} m={m} p={p} clock={clock} kpis={&screen.kpis} />
                 <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="desk-surfaces-title">
                     <h2 id="desk-surfaces-title" class={PartTitle}>{t.surfaces_title()}</h2>
                     <nav class={Places} aria-labelledby="desk-surfaces-title">

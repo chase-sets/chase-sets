@@ -33,6 +33,7 @@ use crate::{
     api::{ApiError, Caller as ApiCaller, ReviewCalls as _, ReviewItem},
     app::{LISTINGS_VIEW, ORDERS_VIEW, Shared, read_failed, sign_in, url},
     auth::{ReviewMember, Viewer},
+    clock::Clock,
     marketplace_attempt::{self, Locked, Observed},
     recovery::attempt_text,
     reviews::{self, ReportInput, Reported},
@@ -194,8 +195,9 @@ fn failed(req: &Req, viewer: &Viewer, error: ApiError) -> HtmlResult {
 }
 
 fn render(req: &Req, viewer: &Viewer, screen: &ReviewScreen, status: StatusCode) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: ReviewsMsg = req.t();
-    let view = html! { <views::ReviewPage t={t} p={req.t()} screen={screen} /> };
+    let view = html! { <views::ReviewPage t={t} p={req.t()} clock={clock} screen={screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_detail_review_marketplace()} head={()}>{view}</Layout>
     };

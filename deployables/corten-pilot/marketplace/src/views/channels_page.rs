@@ -8,7 +8,7 @@
 //! name on a phone, and the manual sync's facts wrap to as many columns as fit.
 use crate::text::channels_msg::EbayMatchesProgress;
 use corten::{
-    i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
+    i18n::{Currency, Decimal},
     prelude::*,
 };
 use platform::{
@@ -31,6 +31,7 @@ use crate::{
         ListPlace, ManualSaid, ManualSyncForm, OrderAnswerForm, PairingPanel, PublicationForm, PublicationPlace, PublicationSaid,
         PublicationScreen, STATUSES, SalesPanel, SalesRefusal, actions,
     },
+    clock::Clock,
     ebay::{
         EbayForm, EbayOrderForm, EbayPlace, EbaySalesScreen, EbayScreen, EbayState, MAX_PAIRS, POLICY_TYPES, SetupRefusal,
         SetupScreen, SetupState,
@@ -228,7 +229,7 @@ fn Badges<'a>(t: ChannelsMsg, connection: &'a ChannelConnection) -> impl Render 
 
 /// A connection's page.
 #[component(css = ChannelsPage)]
-pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ConnectionScreen) -> impl Render {
+pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a ConnectionScreen) -> impl Render {
     let connection = &screen.connection;
     let here = url::ChannelConnection { id: &connection.connection_id, place: Default::default() }.href();
     let allowed = if screen.manage { actions(connection) } else { Vec::new() };
@@ -276,7 +277,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                 </div>
             }
             if let Some(panel) = &screen.sales {
-                <OrdersToCheckPanel t={t} p={p} panel={panel} />
+                <OrdersToCheckPanel t={t} p={p} clock={clock} panel={panel} />
             }
             <section class={Section} id="channel-connection" aria-labelledby="channel-status">
                 <h2 id="channel-status" class={PartTitle}>{t.connections_status_title()}</h2>
@@ -314,10 +315,10 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                 </div>
             </section>
             if let Some(panel) = &screen.pairing {
-                <ExtensionPairingPanel p={p} panel={panel} />
+                <ExtensionPairingPanel p={p} clock={clock} panel={panel} />
             }
             if let Some(panel) = &screen.sales {
-                <AutomaticSalesPanel p={p} panel={panel} />
+                <AutomaticSalesPanel p={p} clock={clock} panel={panel} />
             }
             if screen.manage && connection.status == "pending-setup" {
                 <section class={Section} aria-labelledby="channel-setup">
@@ -362,6 +363,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Connectio
                     <ManualSync
                         t={t}
                         p={p}
+                        clock={clock}
                         id={&connection.connection_id}
                         panel={panel}
                         said={&screen.said}
@@ -392,7 +394,7 @@ pub struct ExtensionPairingId;
 /// (`ExtensionPairingWaiting`). Nothing is offered when the pairing could not be read, as asking
 /// again replaces a pairing.
 #[component(css = ChannelsPage)]
-pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patch {
+pub fn ExtensionPairingPanel<'a>(p: Pilot, clock: Clock, panel: &'a PairingPanel) -> impl Patch {
     let action = url::ChannelExtensionPairing { id: &panel.id }.href();
     let state = panel.pairing.as_ref().map(|pairing| pairing.state.as_str());
     let waiting = state == Some("code");
@@ -418,7 +420,7 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patc
                         <p class={Strong}>{p.extension_pairing_paired()}</p>
                         <p class={Muted}>
                             match &pairing.last_seen_at {
-                                Some(at) => { {p.extension_pairing_last_seen(&sales_when(p, at))} }
+                                Some(at) => { {p.extension_pairing_last_seen(&clock.moment(at))} }
                                 None => { {p.extension_pairing_not_seen()} }
                             }
                         </p>
@@ -428,7 +430,7 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Patc
                             <p class={Strong}>{p.extension_pairing_waiting()}</p>
                             <p>
                                 match &pairing.code_expires_at {
-                                    Some(at) => { {p.extension_pairing_waiting_until(&sales_when(p, at))} }
+                                    Some(at) => { {p.extension_pairing_waiting_until(&clock.moment(at))} }
                                     None => { {p.extension_pairing_waiting_soon()} }
                                 }
                             </p>
@@ -514,17 +516,12 @@ fn ExtensionPairingWaiting<'a>(p: Pilot, panel: &'a PairingPanel) -> impl Render
 #[derive(Id)]
 pub struct AutomaticSalesId;
 
-/// A moment in the seller's words, or as Channels wrote it when it is not one.
-fn sales_when(p: Pilot, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| p.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
-}
-
 /// A TCGplayer connection's automatic sales (`TcgplayerAutomaticSalesStatus`): one switch with
 /// what it does, how it works behind a disclosure, and, while it is on or orders wait, its order
 /// reads. A reader sees the words without the switch. The switch posts its other state and
 /// works without a script; with one, Channels' answer replaces this panel.
 #[component(css = ChannelsPage)]
-pub fn AutomaticSalesPanel<'a>(p: Pilot, panel: &'a SalesPanel) -> impl Patch {
+pub fn AutomaticSalesPanel<'a>(p: Pilot, clock: Clock, panel: &'a SalesPanel) -> impl Patch {
     let f = AutomaticSalesForm::FIELDS;
     let action = url::ChannelAutomaticSales { id: &panel.id }.href();
     html! {
@@ -543,7 +540,7 @@ pub fn AutomaticSalesPanel<'a>(p: Pilot, panel: &'a SalesPanel) -> impl Patch {
                                 <span id="automatic-sales-label" class={Strong}>{p.automatic_sales_switch()}</span>
                                 <span id="automatic-sales-state" class={Muted}>
                                     match (sales.enabled, &sales.absorb_from) {
-                                        (true, Some(at)) => { {p.automatic_sales_on_since(&sales_when(p, at))} }
+                                        (true, Some(at)) => { {p.automatic_sales_on_since(&clock.moment(at))} }
                                         _ => { {p.automatic_sales_off()} }
                                     }
                                 </span>
@@ -569,7 +566,7 @@ pub fn AutomaticSalesPanel<'a>(p: Pilot, panel: &'a SalesPanel) -> impl Patch {
                             </div>
                         </Fold>
                         if sales.enabled || sales.open_gaps > 0 {
-                            <SalesReads p={p} sales={sales} />
+                            <SalesReads p={p} clock={clock} sales={sales} />
                         }
                     }
                 }
@@ -581,7 +578,7 @@ pub fn AutomaticSalesPanel<'a>(p: Pilot, panel: &'a SalesPanel) -> impl Patch {
 /// What the order reads show: a sign-in to finish with its one place to do it, the last read, and
 /// the orders waiting to record. It never says every order was read.
 #[component(css = ChannelsPage)]
-fn SalesReads<'a>(p: Pilot, sales: &'a AutomaticSales) -> impl Render {
+fn SalesReads<'a>(p: Pilot, clock: Clock, sales: &'a AutomaticSales) -> impl Render {
     // Channels names the sign-in page; only an https address is a link.
     let recovery = sales.recovery_url.as_deref().filter(|url| url.starts_with("https://"));
     html! {
@@ -609,7 +606,7 @@ fn SalesReads<'a>(p: Pilot, sales: &'a AutomaticSales) -> impl Render {
                 <dt>{p.automatic_sales_last_read()}</dt>
                 <dd>
                     match &sales.last_read_at {
-                        Some(at) => { {sales_when(p, at)} }
+                        Some(at) => { {clock.moment(at)} }
                         None => { {p.automatic_sales_not_read()} }
                     }
                 </dd>
@@ -645,7 +642,7 @@ fn check_words(t: ChannelsMsg, p: Pilot, reason: &str) -> &'static str {
 /// A TCGplayer connection's orders whose stock Channels could not settle, latest first
 /// (`TcgplayerAutomaticSalesStatus.toCheck`). Empty while there are none.
 #[component(css = ChannelsPage)]
-pub fn OrdersToCheckPanel<'a>(t: ChannelsMsg, p: Pilot, panel: &'a SalesPanel) -> impl Patch {
+pub fn OrdersToCheckPanel<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a SalesPanel) -> impl Patch {
     let failed = matches!(panel.refused, Some(SalesRefusal::Order));
     let to_check = panel.sales.as_ref().map(|sales| &sales.to_check).filter(|to_check| to_check.count > 0);
     html! {
@@ -660,7 +657,7 @@ pub fn OrdersToCheckPanel<'a>(t: ChannelsMsg, p: Pilot, panel: &'a SalesPanel) -
                     if shown < to_check.count { <p class={Muted}>{t.ebay_sales_shown(shown)}</p> }
                     <ul class={Cards}>
                         for order in &to_check.orders {
-                            <li class={Card}><OrderCheck t={t} p={p} panel={panel} order={order} /></li>
+                            <li class={Card}><OrderCheck t={t} p={p} clock={clock} panel={panel} order={order} /></li>
                         }
                     </ul>
                 </section>
@@ -672,7 +669,7 @@ pub fn OrdersToCheckPanel<'a>(t: ChannelsMsg, p: Pilot, panel: &'a SalesPanel) -
 /// One order to check: its items (a link to their stock), the order, why, and the answers a seller
 /// who may change orders can give.
 #[component(css = ChannelsPage)]
-fn OrderCheck<'a>(t: ChannelsMsg, p: Pilot, panel: &'a SalesPanel, order: &'a OrderToCheck) -> impl Render {
+fn OrderCheck<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a SalesPanel, order: &'a OrderToCheck) -> impl Render {
     let f = OrderAnswerForm::FIELDS;
     let has = |reason: &str| order.reasons.iter().any(|given| given == reason);
     let in_check = has("in-check");
@@ -700,7 +697,7 @@ fn OrderCheck<'a>(t: ChannelsMsg, p: Pilot, panel: &'a SalesPanel, order: &'a Or
         if order.more_items > 0 { <p class={Muted}>{p.orders_to_check_more(p.number(order.more_items))}</p> }
         <p class={Muted}>
             {t.ebay_sales_order(&order.order_number)}
-            if let Some(at) = &order.sold_at { " · " {sales_when(p, at)} }
+            if let Some(at) = &order.sold_at { " · " {clock.moment(at)} }
         </p>
         for reason in &order.reasons {
             <p>{check_words(t, p, reason)}</p>
@@ -1098,7 +1095,7 @@ pub struct EbaySalesId;
 /// What a live connection's eBay orders show (`EbaySalesStatus`): access to renew, or how far the
 /// orders were read, then the orders to check. Empty while there is nothing to say.
 #[component(css = ChannelsPage)]
-pub fn EbaySalesPanel<'a>(t: ChannelsMsg, p: Pilot, panel: Option<&'a EbaySalesScreen>) -> impl Patch {
+pub fn EbaySalesPanel<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: Option<&'a EbaySalesScreen>) -> impl Patch {
     html! {
         <div id={EbaySalesId}>
             if let Some(panel) = panel.filter(|panel| panel.shown()) {
@@ -1110,10 +1107,10 @@ pub fn EbaySalesPanel<'a>(t: ChannelsMsg, p: Pilot, panel: Option<&'a EbaySalesS
                     if panel.needs_access() {
                         <EbaySalesAccess t={t} panel={panel} />
                     } else if panel.reads() {
-                        <EbaySalesRead t={t} p={p} panel={panel} />
+                        <EbaySalesRead t={t} p={p} clock={clock} panel={panel} />
                     }
                     if panel.sales.to_check.count > 0 {
-                        <EbayOrdersToCheck t={t} p={p} panel={panel} />
+                        <EbayOrdersToCheck t={t} p={p} clock={clock} panel={panel} />
                     }
                 </section>
             }
@@ -1143,7 +1140,7 @@ fn EbaySalesAccess<'a>(t: ChannelsMsg, panel: &'a EbaySalesScreen) -> impl Rende
 
 /// How far the orders were read, and that reads are failing while they are.
 #[component(css = ChannelsPage)]
-fn EbaySalesRead<'a>(t: ChannelsMsg, p: Pilot, panel: &'a EbaySalesScreen) -> impl Render {
+fn EbaySalesRead<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a EbaySalesScreen) -> impl Render {
     html! {
         <p class={Muted}>{t.ebay_sales_explain()}</p>
         <dl class={Facts}>
@@ -1151,7 +1148,7 @@ fn EbaySalesRead<'a>(t: ChannelsMsg, p: Pilot, panel: &'a EbaySalesScreen) -> im
                 <dt>{t.ebay_sales_read_through()}</dt>
                 <dd>
                     match &panel.sales.read_through {
-                        Some(at) => { {sales_when(p, at)} }
+                        Some(at) => { {clock.moment(at)} }
                         None => { {t.ebay_sales_not_read()} }
                     }
                 </dd>
@@ -1176,7 +1173,7 @@ fn order_words(t: ChannelsMsg, order: &crate::api::EbayOrderToCheck) -> &'static
 /// The orders to check, latest first: the item (a link to its stock), the order, why, and the
 /// answers a seller who may change orders can give.
 #[component(css = ChannelsPage)]
-fn EbayOrdersToCheck<'a>(t: ChannelsMsg, p: Pilot, panel: &'a EbaySalesScreen) -> impl Render {
+fn EbayOrdersToCheck<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a EbaySalesScreen) -> impl Render {
     let f = EbayOrderForm::FIELDS;
     let to_check = &panel.sales.to_check;
     let shown = to_check.orders.len() as u64;
@@ -1197,7 +1194,7 @@ fn EbayOrdersToCheck<'a>(t: ChannelsMsg, p: Pilot, panel: &'a EbaySalesScreen) -
                         }
                     </p>
                     <p class={Muted}>
-                        {t.ebay_sales_order(&order.order_id)} " · " {sales_when(p, &order.sold_at)}
+                        {t.ebay_sales_order(&order.order_id)} " · " {clock.moment(&order.sold_at)}
                         if let Some(quantity) = order.quantity { " · " {t.ebay_sales_quantity(quantity)} }
                     </p>
                     <p>{order_words(t, order)}</p>
@@ -1225,7 +1222,7 @@ fn EbayOrdersToCheck<'a>(t: ChannelsMsg, p: Pilot, panel: &'a EbaySalesScreen) -
 /// Continue (Renew for a live connection) where eBay is configured, Disconnect for a live
 /// connection, and Back to channels.
 #[component(css = ChannelsPage)]
-pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a EbayScreen, place: &'a EbayPlace) -> impl Render {
+pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a EbayScreen, place: &'a EbayPlace) -> impl Render {
     let here = url::EbayConnect { place: place.clone() }.href();
     let live = screen.live();
     let state = ebay_state_word(t, screen.state);
@@ -1246,7 +1243,7 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a EbayScreen, place: &'a
                     </p>
                 }
             </header>
-            <EbaySalesPanel t={t} p={p} panel={screen.sales.as_ref()} />
+            <EbaySalesPanel t={t} p={p} clock={clock} panel={screen.sales.as_ref()} />
             if let (Some(setup), Some(id)) = (&screen.setup, screen.connection_id.as_deref()) {
                 <EbaySetupPart t={t} setup={setup} connection_id={id} here={&here} test_account={screen.test_account} />
             }
@@ -2621,6 +2618,7 @@ fn sync_step(state: &str) -> usize {
 fn ManualSync<'a>(
     t: ChannelsMsg,
     p: Pilot,
+    clock: Clock,
     id: &'a str,
     panel: &'a ManualSyncPanel,
     said: &'a ManualSaid,
@@ -2737,13 +2735,13 @@ fn ManualSync<'a>(
                             if OPEN_RUN_STATES.contains(&run.state.as_str()) {
                                 <div>
                                     <dt>{t.manual_sync_lease_expires_at()}</dt>
-                                    <dd>{sales_when(p, &run.lease_expires_at)}</dd>
+                                    <dd>{clock.moment(&run.lease_expires_at)}</dd>
                                 </div>
                             }
                             if let Some(at) = &run.upload_attempted_at {
                                 <div>
                                     <dt>{t.manual_sync_lease_upload_attempted_at()}</dt>
-                                    <dd>{sales_when(p, at)}</dd>
+                                    <dd>{clock.moment(at)}</dd>
                                 </div>
                             }
                         }
@@ -2892,7 +2890,7 @@ fn ManualSync<'a>(
                                         <dl class={Facts}>
                                             <div>
                                                 <dt>{t.manual_sync_verify_captured_at()}</dt>
-                                                <dd>{sales_when(p, &candidate.captured_at)}</dd>
+                                                <dd>{clock.moment(&candidate.captured_at)}</dd>
                                             </div>
                                             <div>
                                                 <dt>{t.manual_sync_verify_parsed_row_count()}</dt>

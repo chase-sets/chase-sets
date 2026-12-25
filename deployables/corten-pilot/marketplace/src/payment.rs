@@ -57,6 +57,7 @@ use crate::{
     api::{AccountPayment, PaymentCalls as _, PaymentOrder},
     app::{Shared, read_failed, url},
     auth::{PaymentBuyer, Session, Viewer},
+    clock::Clock,
     text::{PaymentMsg, Pilot},
     views::{self, Layout, NoticeNext},
 };
@@ -325,8 +326,9 @@ async fn read(
 
 /// The page, drawn from the screen, with `status`.
 fn draw(req: &Req, viewer: &Viewer, screen: &PaymentScreen, status: StatusCode) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: PaymentMsg = req.t();
-    let view = html! { <views::PaymentPage t={t} p={req.t()} screen={screen} /> };
+    let view = html! { <views::PaymentPage t={t} p={req.t()} clock={clock} screen={screen} /> };
     let head = html! { <meta name="robots" content="noindex"> };
     let page = html! { <Layout req={req} viewer={Some(viewer)} title={t.payment_marketplace()} head={head}>{view}</Layout> };
     if status == StatusCode::OK { req.screen(screen, page) } else { req.page_with_status(status, page) }
@@ -385,8 +387,8 @@ async fn watch_part<P: corten::Href>(
         Ok(screen) => screen,
         Err(page) => return req.patch_or(views::PaymentWatch { again: None }, || async { *page }).await,
     };
-    let (t, p): (PaymentMsg, Pilot) = (req.t(), req.t());
-    req.patch_or(views::PaymentContent { t, p, screen: &screen }, back).await
+    let (t, p, clock): (PaymentMsg, Pilot, _) = (req.t(), req.t(), Clock::of(req));
+    req.patch_or(views::PaymentContent { t, p, clock, screen: &screen }, back).await
 }
 
 pub(crate) async fn status(
