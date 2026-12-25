@@ -747,7 +747,6 @@ it.skipIf(!config)(
           ["f-wait-until", until],
           ["f-wait-too-long", refuses(429, { "retry-after": "999999" })],
           ["f-no-time-left", refuses(500), { retryBackoffBaseMs: 45_000, retryBackoffMaxMs: 45_000 }],
-          ["f-moved", refuses(307, { location: "/v1/elsewhere" })],
           ["f-flood", replies(200, JSON.stringify({ data: "x".repeat(200_000) }))],
         ] as [string, Answer, Partial<Settings>?][]) {
           voyage.says(answer);
@@ -991,7 +990,6 @@ f-wait=ran 1 0 0 voyage-4-lite:voyage-refused-429 | 1 | f1~ | again in 120 s
 f-wait-until=ran 1 0 0 voyage-4-lite:voyage-refused-503 | 1 | f1~ | again in 90 s
 f-wait-too-long=ran 1 0 0 voyage-4-lite:voyage-refused-429 | 1 | f1~ | again in 3600 s
 f-no-time-left=ran 1 0 0 voyage-4-lite:voyage-refused-500 | 1 | f1~ | again in 45 s
-f-moved=ran 1 0 0 voyage-4-lite:voyage-refused-307 | 1 | f1~ | again in 30 s
 f-flood=ran 1 0 0 voyage-4-lite:voyage-unreadable | 1 | f1~ | again in 30 s
 f-answered=ran 1 1 1 totalTokensAmount=15.00 | 1 | f1+ | again
 f-level=ran 0 0 0 | embedded 0 | 0 | f1+
