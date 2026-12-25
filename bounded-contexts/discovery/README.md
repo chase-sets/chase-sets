@@ -121,11 +121,15 @@ builds it again. Earlier code ignores the function and the indexes, so a rollbac
 function returns must never change while an index holds them: a different encoding needs a new function and new
 indexes.
 
-A Search Index rebuild copies the indexes to the table it swaps in. A rebuild that began before the migration created
-them swaps in a table without them. Search stays correct but reads every candidate row. Delete the ledger rows of both
-migrations, `20261226_discovery_search_facet_token_indexes` and `20261226_discovery_search_facet_token_statistics`,
-and run the schema bootstrap again: it builds the indexes on the serving table and then analyzes it. With only the
-first row deleted the indexes come back without statistics, until `ANALYZE discovery_search_items` runs.
+A Search Index rebuild copies the indexes to the table it swaps in, but not their statistics. Until that table is
+analyzed, the planner may read through an index where walking the sort order is cheaper, so run
+`ANALYZE discovery_search_items` after a rebuild instead of waiting for autovacuum.
+
+A rebuild that began before the migration created the indexes swaps in a table without them. Search stays correct but
+reads every candidate row. Delete the ledger rows of both migrations, `20261226_discovery_search_facet_token_indexes`
+and `20261226_discovery_search_facet_token_statistics`, and run the schema bootstrap again: it builds the indexes on
+the serving table and then analyzes it. With only the first row deleted the indexes come back without statistics, until
+`ANALYZE discovery_search_items` runs.
 
 ## Search Index Rebuild
 
