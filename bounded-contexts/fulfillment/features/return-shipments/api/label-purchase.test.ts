@@ -521,7 +521,18 @@ describe("return-shipment label purchase", () => {
 
   it("gives up on an unanswered purchase after 30 minutes, and never buys again", async () => {
     const { service, provider, after, operation, facts } = unansweredPurchase(vi.fn(async () => null));
-    expect(await service.issueReturnLabel(directive(), context)).toEqual(waiting);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(await service.issueReturnLabel(directive(), context)).toEqual(waiting);
+      expect(warn.mock.calls).toEqual([
+        [
+          "A return label purchase returned no label.",
+          { returnShipmentId: "rsh_1", reason: expect.stringContaining("gateway timeout") },
+        ],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
 
     after(30 * minutes - 1);
     expect(await service.reconcileStaleReturnLabelPurchases()).toMatchObject({ checked: 1, failed: 0 });

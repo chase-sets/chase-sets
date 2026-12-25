@@ -649,6 +649,11 @@ export function createReturnShipmentLabelPurchaseService(
         // The provider may have created the label before the call failed, or may still be creating it.
         // Look it up under the same key rather than buying a second one. While there is none the purchase
         // stays pending, and the reconciliation attaches a label that appears later or ends the wait.
+        // That end only knows that no label was found, so the reason is kept here.
+        console.warn("A return label purchase returned no label.", {
+          returnShipmentId,
+          reason: errorMessage(error, "The return label could not be purchased."),
+        });
         const recovered = await recoverProviderLabel(reservation);
         if (recovered) return attachReadyLabel(directive, operationKey, recovered, context);
         return { outcome: "in-progress", returnShipmentId };

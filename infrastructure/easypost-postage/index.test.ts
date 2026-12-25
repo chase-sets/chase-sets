@@ -613,6 +613,45 @@ describe("EasyPost postage adapter", () => {
     await expect(failing(true).purchaseUspsLabel(sampleRequest)).rejects.not.toHaveProperty("nothingBought", true);
   });
 
+  it.each([
+    [402, "PAYMENT_REQUIRED", true],
+    [401, "UNAUTHORIZED", true],
+    [404, "NOT_FOUND", true],
+    [422, "SHIPMENT.MISSING_RATE", true],
+    [422, "SHIPMENT.RATE.CARRIER_ACCOUNT_INVALID", true],
+    // The carrier may have made a label, or still be making it.
+    [422, "SHIPMENT.PURCHASE.FAILURE", false],
+    [422, "SHIPMENT.POSTAGE.FAILURE", false],
+    [422, "SHIPMENT.POSTAGE.NO_RESPONSE", false],
+    [422, "SHIPMENT.POSTAGE.TIMED_OUT", false],
+    [422, "SHIPMENT.POSTAGE.EXISTS", false],
+    [422, "SHIPMENT.PURCHASE.IN_PROGRESS", false],
+    [500, "PAYMENT_REQUIRED", false],
+    // Something other than EasyPost's API may have answered.
+    [402, null, false],
+    [404, null, false],
+  ])("reads a %s answer to a return label's buy with code %s as nothing bought: %s", async (status, code, nothing) => {
+    const provider = createEasyPostPostageLabelProvider({
+      apiKey: "EZTK_test",
+      fetch: (async (input: RequestInfo | URL) =>
+        String(input).endsWith("/buy")
+          ? Response.json({ error: { ...(code ? { code } : {}), message: "The carrier's reason." } }, { status })
+          : Response.json({
+              id: "shp_provider_1",
+              mode: "test",
+              rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" }],
+            })) as typeof globalThis.fetch,
+    });
+    const returned = { ...sampleRequest, subjectKind: "return-shipment" } as const;
+    const refusal = { kind: "provider", message: "The carrier's reason." };
+    await expect(provider.purchaseUspsLabel(returned)).rejects.toMatchObject({ ...refusal, nothingBought: nothing });
+    // An order's label, and one with insurance, still wait for a lookup to say so.
+    await expect(provider.purchaseUspsLabel(sampleRequest)).rejects.toMatchObject({ ...refusal, nothingBought: false });
+    await expect(provider.purchaseUspsLabel({ ...returned, insuranceAmount: "50.00" })).rejects.toMatchObject({
+      nothingBought: false,
+    });
+  });
+
   it("never waits for a purchase or its lookup without an end", async () => {
     const waits: [string, boolean][] = [];
     const provider = createEasyPostPostageLabelProvider({
