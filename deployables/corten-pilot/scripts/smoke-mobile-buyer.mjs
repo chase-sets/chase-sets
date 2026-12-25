@@ -1720,6 +1720,8 @@ async function focusStaysInSight(js) {
     "pick list": async () => {
       await main.getByRole("button", { name: "Start picking", exact: true }).tap();
       await expect(main.locator("progress")).toBeVisible();
+      await main.locator('input[type="number"]').last().focus();
+      await capture(page, `pick-list-counting-${page.viewportSize().width}`, "light", js);
     },
     "buying labels": async () => {
       await main.getByRole("button", { name: "Review labels", exact: true }).tap();
@@ -1728,6 +1730,8 @@ async function focusStaysInSight(js) {
         if (!(await fold.evaluate((details) => details.open))) await fold.locator("summary").tap();
         await expect(fold.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
       }
+      await main.getByRole("button", { name: "Update total", exact: true }).first().focus();
+      await capture(page, `labels-weighing-${page.viewportSize().width}`, "light", js);
     },
     "adding stock": async () => {
       await main.getByRole("searchbox").fill("time");
