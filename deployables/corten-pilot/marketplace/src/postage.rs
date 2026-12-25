@@ -396,6 +396,11 @@ pub(crate) async fn act(
                 body["another"] = json!({ "reason": input.another });
             }
             match call(&config, &headers, "buy", &body).await {
+                // Another label's batch is shown at its own address once it is confirmed. Reloading
+                // the page then reads that batch, and never asks for a review of one more label.
+                Ok((status, value)) if status.is_success() && !input.another.is_empty() && value.get("batch").is_some() => {
+                    req.redirect(&url::Postage { batch: Some(&input.batch) })
+                }
                 Ok((status, value)) => answer(&req, &viewer, &input, status, value, Some(t.postage_unconfirmed())),
                 Err(()) => show(&req, &viewer, &input, &Screen::Unconfirmed),
             }

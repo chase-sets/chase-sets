@@ -32760,11 +32760,18 @@ fn postage_api(action: &str, body: &str) -> Response {
             }))
             .into_response()
         }
-        // The confirmed label, bought once: the same confirmation sent again reads the same batch.
-        "buy" if sent.get("another").is_some() => {
-            assert_eq!(sent["attempt"], "123e4567-e89b-42d3-a456-426614174888");
-            assert_eq!(sent["digest"], "a".repeat(64));
-            assert_eq!(sent["another"], json!({"reason":"replacement"}), "{sent}");
+        // The confirmed label, bought once: the same confirmation sent again reads the same batch,
+        // as reading the batch does.
+        "buy" | "batch"
+            if sent.get("another").is_some()
+                || (action == "batch" && sent["attempt"] == "123e4567-e89b-42d3-a456-426614174888") =>
+        {
+            if action == "buy" {
+                assert_eq!(sent["attempt"], "123e4567-e89b-42d3-a456-426614174888");
+                assert_eq!(sent["digest"], "a".repeat(64));
+                assert_eq!(sent["another"], json!({"reason":"replacement"}), "{sent}");
+            }
+            let records = vec![id('b')];
             let mut bought = package(&records[0]);
             bought["packageId"] = json!("cfp_2");
             bought["state"] = json!("bought");
@@ -33705,14 +33712,19 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
     assert_eq!(hidden(form, "digest"), "a".repeat(64));
     assert_eq!(form.matches(r#"name="order""#).count(), 1, "{form}");
 
-    // Confirming sends the reason with the attempt it reviewed; sent twice, it is the same batch.
+    // Confirming sends the reason with the attempt it reviewed, and the browser is sent to the label's
+    // batch: a reload reads that batch, not a review of one more label. Sent twice, it is the same batch.
     let confirm = format!(
         "order={}&step=buy&batch=123e4567-e89b-42d3-a456-426614174888&digest={}&another=replacement",
         id('b'),
         "a".repeat(64)
     );
     for _ in 0..2 {
-        let (status, _, bought) = pilot.send(post(uri, "shipper", &confirm, false)).await;
+        let (status, headers, _) = pilot.send(post(uri, "shipper", &confirm, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let batch = headers[header::LOCATION].to_str().unwrap().to_owned();
+        assert_eq!(batch, format!("{uri}?batch=123e4567-e89b-42d3-a456-426614174888"));
+        let (status, _, bought) = pilot.send(get(&batch, Some("shipper"))).await;
         assert_eq!(status, StatusCode::OK, "{bought}");
         let shown = text(&bought);
         assert!(shown.contains("Your 1 label is bought."), "{shown}");
@@ -33729,7 +33741,7 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
     assert_eq!(status, StatusCode::OK, "{blocked}");
     let shown = text(&blocked);
     assert!(shown.contains("We have not heard back about voiding a label for order SHOP-59."), "{shown}");
-    assert!(shown.contains("We have not heard back about voiding a label for order SHOP-59."), "{shown}");
+    assert!(shown.contains("then try again."), "{shown}");
     assert!(!blocked.contains(r#"name="step" value="buy""#) && !shown.contains("No money is charged"), "{blocked}");
 
     // A reason the API does not know, or more than one order, never reaches it.
@@ -33740,7 +33752,7 @@ async fn another_label_is_asked_for_from_a_bought_label_and_confirmed_on_its_own
     }
     // Only someone who may buy postage reviews or buys it.
     let (status, _, _) = pilot.send(post(uri, "tracker", &confirm, false)).await;
-    assert_ne!(status, StatusCode::OK);
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 /// The id of the first element that has one in `html`.
