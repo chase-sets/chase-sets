@@ -40,7 +40,13 @@ import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { UcpOAuthAuthServices } from "./oauth-services";
 import type { AgentWebhookOutbox } from "./agent-webhooks/agent-webhook-outbox";
 import { generateAgentWebhookSigningSecret, previewAgentWebhookSigningSecret } from "./agent-webhooks/webhook-signing";
-import { parseWebhookConfiguration, parseWebhookRegistration } from "./agent-webhooks/agent-webhook-registration";
+import {
+  agentWebhookLoopbackAllowed,
+  isAcceptedAgentWebhookCallbackUrl,
+  parseWebhookConfiguration,
+  parseWebhookRegistration,
+  type AgentWebhookCallbackPolicy,
+} from "./agent-webhooks/agent-webhook-registration";
 
 const consentSchemaStatements = [
   `CREATE TABLE IF NOT EXISTS identity_ucp_oauth_consent_requests (
@@ -131,6 +137,8 @@ export type UcpOAuthRoutesOptions = Readonly<{
   agentGrantActivity?: AgentGrantActivityDirectory;
   /** Auth-owned delivery summaries for the connected-agent endpoint and ops consumers. */
   agentWebhookOutbox?: AgentWebhookOutbox;
+  /** Accept loopback webhook callbacks. Defaults to the deployment environment: local development only. */
+  allowLoopbackWebhookCallbacks?: boolean;
 }>;
 
 export const MAX_CLIENT_METADATA_URL_LENGTH = 2048;
@@ -324,6 +332,9 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
       (marketplaceUrl.protocol === "http:" && isLocalHost(marketplaceUrl.hostname)))
       ? marketplaceUrl.origin
       : undefined;
+  const webhookCallbackPolicy: AgentWebhookCallbackPolicy = {
+    allowLoopback: options.allowLoopbackWebhookCallbacks ?? agentWebhookLoopbackAllowed(),
+  };
 
   // The continuation stays a path: sign-in only returns to paths on its own site, and the
   // marketplace ingress sends its /ucp/oauth/authorize to this API.
@@ -355,7 +366,7 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
       return c.json({ error: "invalid_client_metadata", error_description: metadataResult.error }, 400);
     }
 
-    const webhookResult = parseWebhookRegistration(body);
+    const webhookResult = parseWebhookRegistration(body, webhookCallbackPolicy);
     if (!webhookResult.ok) {
       return c.json({ error: "invalid_client_metadata", error_description: webhookResult.error }, 400);
     }
@@ -921,7 +932,7 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
     if (!client) {
       return c.json({ error: "not_found", error_description: "The OAuth client registration no longer exists." }, 404);
     }
-    return c.json({ webhook: webhookConfigurationToJson(client) });
+    return c.json({ webhook: webhookConfigurationToJson(client, webhookCallbackPolicy) });
   });
 
   app.put("/authorizations/:id/webhook", async (c) => {
@@ -935,7 +946,7 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
       return c.json({ error: "not_found", error_description: "No linked agent grant matches this account." }, 404);
     }
 
-    const parsed = parseWebhookConfiguration(readObject(await c.req.json().catch(() => null)));
+    const parsed = parseWebhookConfiguration(readObject(await c.req.json().catch(() => null)), webhookCallbackPolicy);
     if (!parsed.ok) {
       return c.json({ error: "invalid_request", error_description: parsed.error }, 400);
     }
@@ -1208,10 +1219,12 @@ async function resolveWebhookClient(
   return result.rows[0] ?? null;
 }
 
-function webhookConfigurationToJson(client: WebhookClientRow) {
+function webhookConfigurationToJson(client: WebhookClientRow, policy: AgentWebhookCallbackPolicy) {
   return client.webhook_callback_url
     ? {
         callback_url: client.webhook_callback_url,
+        // False for a stored callback the sender does not deliver to; saving an accepted URL replaces it.
+        callback_url_accepted: isAcceptedAgentWebhookCallbackUrl(client.webhook_callback_url, policy),
         signing_secret_preview: client.webhook_signing_secret
           ? previewAgentWebhookSigningSecret(client.webhook_signing_secret)
           : null,

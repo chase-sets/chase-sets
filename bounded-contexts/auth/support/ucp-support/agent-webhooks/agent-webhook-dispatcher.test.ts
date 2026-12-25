@@ -7,6 +7,7 @@ import type {
 } from "./agent-webhook-outbox";
 import {
   createAgentWebhookDispatcher,
+  createPinnedAgentWebhookSender,
   defaultAgentWebhookRetryDelayMs,
   type AgentWebhookSendRequest,
 } from "./agent-webhook-dispatcher";
@@ -257,6 +258,111 @@ describe("agent webhook dispatcher", () => {
 
     expect(failed[0].retryAt).toBeNull();
     expect(failed[0].error).toBe("delivery_outcome_unknown");
+  });
+
+  it("dead-letters at once, with a visible reason, when the callback URL is refused", async () => {
+    const { outbox, failed, sent } = fakeOutbox([claimed()]);
+    const dispatcher = createAgentWebhookDispatcher({
+      outbox,
+      withActiveGrants: allowedFence,
+      resolveSigningSecret: async () => "whsec_secret",
+      send: async () => ({ refused: "destination", retry: false }),
+      claimOwnerId: "worker-1",
+      now,
+    });
+
+    await expect(dispatcher.runOnce()).resolves.toMatchObject({ processed: 1 });
+
+    expect(sent).toHaveLength(0);
+    expect(failed).toEqual([
+      expect.objectContaining({
+        deliveryId: "ocl_1:evt_1:ord_1",
+        error: "callback_destination_refused",
+        retryAt: null,
+      }),
+    ]);
+  });
+
+  it("keeps the retry schedule when only the resolved address was refused", async () => {
+    const { outbox, failed } = fakeOutbox([
+      claimed({ attemptCount: 2 }),
+      claimed({ deliveryId: "delivery_last_attempt", attemptCount: 8, maxAttempts: 8 }),
+    ]);
+    const dispatcher = createAgentWebhookDispatcher({
+      outbox,
+      withActiveGrants: allowedFence,
+      resolveSigningSecret: async () => "whsec_secret",
+      send: async () => ({ refused: "destination", retry: true }),
+      claimOwnerId: "worker-1",
+      now,
+    });
+
+    await dispatcher.runOnce();
+
+    expect(failed).toEqual([
+      expect.objectContaining({
+        error: "callback_destination_refused",
+        responseStatus: null,
+        retryAt: new Date(now().getTime() + defaultAgentWebhookRetryDelayMs(2)).toISOString(),
+      }),
+      expect.objectContaining({
+        deliveryId: "delivery_last_attempt",
+        error: "callback_destination_refused",
+        retryAt: null,
+      }),
+    ]);
+  });
+
+  it("sends nothing for a stored loopback or private callback and records why", async () => {
+    const { outbox, failed, sent } = fakeOutbox([
+      claimed({ callbackUrl: "http://localhost:4000/hooks" }),
+      claimed({ deliveryId: "delivery_private", callbackUrl: "https://10.0.0.8/hooks" }),
+    ]);
+    const lookup = vi.fn(async () => [{ address: "8.8.8.8", family: 4 }]);
+    const request = vi.fn(() => {
+      throw new Error("the transport must not be reached");
+    });
+    const dispatcher = createAgentWebhookDispatcher({
+      outbox,
+      withActiveGrants: allowedFence,
+      resolveSigningSecret: async () => "whsec_secret",
+      send: createPinnedAgentWebhookSender({ lookup, request }),
+      claimOwnerId: "worker-1",
+      now,
+    });
+
+    await dispatcher.runOnce();
+
+    expect(lookup).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(0);
+    expect(failed.map(({ deliveryId, error, retryAt }) => ({ deliveryId, error, retryAt }))).toEqual([
+      { deliveryId: "ocl_1:evt_1:ord_1", error: "callback_destination_refused", retryAt: null },
+      { deliveryId: "delivery_private", error: "callback_destination_refused", retryAt: null },
+    ]);
+  });
+
+  it("treats a redirect answer as a failed attempt and retries later", async () => {
+    const { outbox, failed, sent } = fakeOutbox([claimed()]);
+    const dispatcher = createAgentWebhookDispatcher({
+      outbox,
+      withActiveGrants: allowedFence,
+      resolveSigningSecret: async () => "whsec_secret",
+      send: async () => ({ status: 307 }),
+      claimOwnerId: "worker-1",
+      now,
+    });
+
+    await dispatcher.runOnce();
+
+    expect(sent).toHaveLength(0);
+    expect(failed).toEqual([
+      expect.objectContaining({
+        error: "callback responded 307",
+        responseStatus: 307,
+        retryAt: new Date(now().getTime() + defaultAgentWebhookRetryDelayMs(1)).toISOString(),
+      }),
+    ]);
   });
 
   it("dead-letters immediately when the signing secret is gone", async () => {

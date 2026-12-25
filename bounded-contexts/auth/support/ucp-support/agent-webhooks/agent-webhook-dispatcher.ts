@@ -1,6 +1,16 @@
+import type { LookupAddress } from "node:dns";
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from "node:http";
+import { request as httpsRequest, type RequestOptions } from "node:https";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import type { ProjectorRunResult } from "@chase-sets/event-core/projector";
+import {
+  acceptsOutboundUrl,
+  pinnedRequestOptions,
+  resolveOutboundDestination,
+  type OutboundDestinationLookup,
+} from "@chase-sets/platform-runtime/outbound-destination";
 import type { AgentWebhookOutbox, ClaimedAgentWebhookDelivery } from "./agent-webhook-outbox";
+import { agentWebhookDestinationPolicy, type AgentWebhookCallbackPolicy } from "./agent-webhook-registration";
 import type { AgentGrantRevocations } from "@chase-sets/identity/server";
 import {
   AGENT_WEBHOOK_EVENT_TYPE_HEADER,
@@ -21,7 +31,18 @@ export type AgentWebhookSendRequest = Readonly<{
   body: string;
 }>;
 
-export type AgentWebhookSendResult = Readonly<{ status: number }>;
+/** Stored as the delivery's `last_error` when its callback URL is not a destination the platform sends to. */
+export const AGENT_WEBHOOK_DESTINATION_REFUSED = "callback_destination_refused";
+
+/**
+ * Either the callback's HTTP status, or a refusal: nothing was sent because the
+ * callback URL, or an address its host resolves to, is not an accepted
+ * destination. `retry` is false when the URL itself can never be accepted and
+ * true when only the current DNS answer was refused.
+ */
+export type AgentWebhookSendResult =
+  | Readonly<{ status: number }>
+  | Readonly<{ refused: "destination"; retry: boolean }>;
 
 export type AgentWebhookSender = (request: AgentWebhookSendRequest) => Promise<AgentWebhookSendResult>;
 
@@ -153,6 +174,20 @@ async function attemptDelivery(
       body: delivery.payloadJson,
     });
 
+    if ("refused" in result) {
+      if (result.retry) {
+        await failDelivery(options, delivery, retryDelayMs, now, AGENT_WEBHOOK_DESTINATION_REFUSED, null);
+      } else {
+        await options.outbox.markFailed({
+          deliveryId: delivery.deliveryId,
+          error: AGENT_WEBHOOK_DESTINATION_REFUSED,
+          retryAt: null,
+          now: now().toISOString(),
+        });
+      }
+      return;
+    }
+
     if (result.status >= 200 && result.status < 300) {
       await options.outbox.markDelivered({
         deliveryId: delivery.deliveryId,
@@ -201,27 +236,86 @@ async function failDelivery(
   });
 }
 
-/** Default HTTP sender: POST JSON, refuse redirects, bounded timeout. */
-export function createFetchAgentWebhookSender(
-  options: Readonly<{ timeoutMs?: number; fetchImpl?: typeof fetch }> = {},
-): AgentWebhookSender {
+/** The transport seam: `node:http` or `node:https` `request`, called with the callback URL and pinned options. */
+export type AgentWebhookRequest = (
+  url: URL,
+  options: RequestOptions,
+  callback: (response: IncomingMessage) => void,
+) => ClientRequest;
+
+export type AgentWebhookSenderOptions = Readonly<
+  AgentWebhookCallbackPolicy & {
+    timeoutMs?: number;
+    /** Test seams for DNS and the transport. Never wire these in a deployable. */
+    lookup?: OutboundDestinationLookup;
+    request?: AgentWebhookRequest;
+  }
+>;
+
+/**
+ * Default HTTP sender. It checks the callback URL with the registration rule,
+ * resolves the host once, requires every resolved address to be public, and
+ * connects to the address it checked. One POST is made per call: a redirect or
+ * any other non-2xx answer is returned as its status and never followed or
+ * repeated here. DNS and the request share one bounded timeout.
+ */
+export function createPinnedAgentWebhookSender(options: AgentWebhookSenderOptions = {}): AgentWebhookSender {
   const timeoutMs = options.timeoutMs ?? DEFAULT_SEND_TIMEOUT_MS;
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const policy = agentWebhookDestinationPolicy(options);
 
   return async (request) => {
+    const url = URL.parse(request.url);
+    if (!url || !acceptsOutboundUrl(url, policy)) return { refused: "destination", retry: false };
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetchImpl(request.url, {
-        method: "POST",
-        headers: { ...request.headers },
-        body: request.body,
-        redirect: "error",
-        signal: controller.signal,
-      });
-      return { status: response.status };
+      const address = await Promise.race([
+        resolveOutboundDestination(url, { lookup: options.lookup, allowLoopback: policy.allowLoopback }),
+        rejectOnAbort(controller.signal),
+      ]);
+      if (!address) return { refused: "destination", retry: true };
+      const transport = options.request ?? (url.protocol === "http:" ? httpRequest : httpsRequest);
+      return { status: await postPinned(url, address, request, controller.signal, transport) };
     } finally {
       clearTimeout(timer);
     }
   };
+}
+
+function rejectOnAbort(signal: AbortSignal): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    const abort = () => reject(new Error("agent_webhook_send_timeout"));
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+function postPinned(
+  url: URL,
+  address: LookupAddress,
+  request: AgentWebhookSendRequest,
+  signal: AbortSignal,
+  transport: AgentWebhookRequest,
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const body = Buffer.from(request.body, "utf8");
+    const client = transport(
+      url,
+      {
+        ...pinnedRequestOptions(url, address),
+        method: "POST",
+        signal,
+        headers: { ...request.headers, "content-length": String(body.byteLength) },
+      },
+      (response) => {
+        // Only the status decides the outcome; the response body is not read.
+        response.destroy();
+        if (response.statusCode === undefined) reject(new Error("agent_webhook_response_without_status"));
+        else resolve(response.statusCode);
+      },
+    );
+    client.on("error", reject);
+    client.end(body);
+  });
 }
