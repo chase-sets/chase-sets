@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { AggregateRepository } from "@chase-sets/event-core/aggregate-repository";
 import type { DomainEventCodec } from "@chase-sets/event-core/codec";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
@@ -31,6 +32,7 @@ import {
   decidePayout,
   evolvePayout,
   PAYOUT_COMPLETION_NAMES_ANOTHER_PROVIDER_PAYOUT,
+  PAYOUT_REFUSAL_CONTRADICTS_WHAT_WAS_SENT,
   payoutMonthStreamId,
   planPayoutMonthFailure,
   type PayoutCommand,
@@ -62,6 +64,9 @@ export type PayoutAggregates = Readonly<{
 export type PayoutPrimitives = ReturnType<typeof createPayoutPrimitives>;
 
 export type { PayoutFailureCause };
+
+/** The operation kind of a payout sent to review, both when it is reported and where its reason is kept. */
+const PAYOUT_REVIEW_OPERATION_KIND = "payout-review-required";
 
 export function payoutDebitLedgerEntryId(payoutId: string): LedgerEntryId {
   return `led_payout_${payoutId}` as LedgerEntryId;
@@ -196,15 +201,45 @@ export function createPayoutPrimitives(
 ) {
   const { commandHandler, repository, payoutMonthRepository, payoutCodec, payoutMonthCodec } = aggregates;
 
+  /**
+   * Reports an operation. A payout is sent to review once for each distinct reason: the reason is kept with the
+   * payout's provider operations, so a later pass, another process or a restart does not report it again.
+   */
   async function recordOperation(
     event: Omit<Parameters<SettlementOperationsRecorder["record"]>[0], "occurredAt"> &
       Partial<Pick<Parameters<SettlementOperationsRecorder["record"]>[0], "occurredAt">>,
   ) {
+    const providerName = event.providerName ?? deps.moneyMovementGateway.providerName;
+    const review =
+      event.kind === PAYOUT_REVIEW_OPERATION_KIND && event.payoutId && event.reason
+        ? {
+            payoutId: String(event.payoutId),
+            reason: event.reason,
+            operationKey: `payout:${event.payoutId}:review:${createHash("sha256").update(event.reason, "utf8").digest("hex").slice(0, 16)}`,
+          }
+        : null;
+    if (review) {
+      const operations = await listSettlementProviderOperationsForPayout(deps.db, review.payoutId);
+      if (operations.some((operation) => operation.operation_key === review.operationKey)) {
+        return;
+      }
+    }
     await operationsRecorder.record({
       ...event,
-      providerName: event.providerName ?? deps.moneyMovementGateway.providerName,
+      providerName,
       occurredAt: event.occurredAt ?? new Date().toISOString(),
     });
+    if (review) {
+      await recordSettlementProviderOperationPending(deps.db, {
+        operationKey: review.operationKey,
+        providerName,
+        operationKind: PAYOUT_REVIEW_OPERATION_KIND,
+        accountId: event.accountId ? String(event.accountId) : null,
+        payoutId: review.payoutId,
+        idempotencyKey: review.operationKey,
+        request: { reason: review.reason },
+      });
+    }
   }
 
   async function recordPayoutProviderReferences(
@@ -324,6 +359,8 @@ export function createPayoutPrimitives(
     return {
       status: payout.state.status,
       heldByWallet: compareMoneyAmounts(amounts("debit"), amounts("credit")) > 0,
+      providerTransferReference: payout.state.providerTransferReference,
+      providerPayoutReference: payout.state.providerPayoutReference,
     };
   }
 
@@ -541,7 +578,26 @@ export function createPayoutPrimitives(
     }
     const amounts = payoutAmounts(payout);
     const failedAt = params.failedAt ?? new Date().toISOString();
-    const result = await commitPayoutFailure({ ...params, failedAt }, context);
+    let result: Awaited<ReturnType<typeof commitPayoutFailure>>;
+    try {
+      result = await commitPayoutFailure({ ...params, failedAt }, context);
+    } catch (error) {
+      if (!(error instanceof SettlementDomainError) || error.message !== PAYOUT_REFUSAL_CONTRADICTS_WHAT_WAS_SENT) {
+        throw error;
+      }
+      // The payout stays as it is. What the provider reports for the payout it has on record settles it.
+      const current = await repository.load(`settlement.payout-${params.payoutId}`);
+      const kept = requirePayoutSnapshot(current.state, current.version);
+      await recordOperation({
+        kind: "payout-review-required",
+        accountId: payout.account_id,
+        payoutId: payout.payout_id,
+        providerTransferReference: kept.provider_transfer_reference,
+        providerPayoutReference: kept.provider_payout_reference,
+        reason: "The provider refused a payout that was already sent or has a provider payout on record.",
+      });
+      return { payoutId: params.payoutId, version: current.version, payout: kept, changed: false, needsReview: true };
+    }
     let changed = result.changed;
     const outcome = (needsReview: boolean) => ({
       payoutId: params.payoutId,

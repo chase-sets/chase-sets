@@ -212,6 +212,9 @@ export type PayoutEvent =
 
 export const PAYOUT_COMPLETION_NAMES_ANOTHER_PROVIDER_PAYOUT = "This completion names another provider payout.";
 
+export const PAYOUT_REFUSAL_CONTRADICTS_WHAT_WAS_SENT =
+  "A provider refusal cannot close a payout that was sent or has a provider payout on record.";
+
 export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEvent> = (state, command) => {
   switch (command.type) {
     case "RequestPayout": {
@@ -369,6 +372,13 @@ export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEv
       assert(
         reported === null || state.providerPayoutReference === null || reported === state.providerPayoutReference,
         "This failure names another provider payout.",
+      );
+      // A refusal means the provider created nothing. A payout already sent, or with a provider payout on record,
+      // says otherwise, so only what the provider reports for that payout may close it.
+      assert(
+        (command.cause !== "transfer-refused" && command.cause !== "payout-refused") ||
+          (state.status === "requested" && state.providerPayoutReference === null),
+        PAYOUT_REFUSAL_CONTRADICTS_WHAT_WAS_SENT,
       );
       // A bank can return a payout days after the provider reported it paid.
       assert(

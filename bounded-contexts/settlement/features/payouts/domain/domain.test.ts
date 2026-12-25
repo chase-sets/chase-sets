@@ -315,6 +315,49 @@ describe("settlement payout domain", () => {
     expect(evolvePayout(requested, recordedWithoutCause!)).toMatchObject({ status: "failed", failureCause: null });
   });
 
+  it("lets a refusal close only a payout that was not sent and has no provider payout on record", () => {
+    const at = "2026-04-02T01:00:00.000Z";
+    const requested = decidePayout(initialPayoutState, {
+      type: "RequestPayout",
+      payoutId: "pyo_refusal" as never,
+      accountId: "acc_seller" as never,
+      requestedAmount: "12.50",
+      feeAmount: "0.29",
+      netAmount: "12.21",
+      currencyCode: "usd",
+      requestedAt: "2026-04-02T00:00:00.000Z",
+    }).reduce(evolvePayout, initialPayoutState);
+    const withProviderPayout = decidePayout(requested, {
+      type: "RecordPayoutProviderReferences",
+      providerPayoutReference: "po_1",
+      recordedAt: at,
+    }).reduce(evolvePayout, requested);
+    const sent = decidePayout(requested, {
+      type: "MarkPayoutInTransit",
+      providerTransferReference: "tr_1",
+      providerPayoutReference: "po_1",
+      sentAt: at,
+    }).reduce(evolvePayout, requested);
+    const refusal = "A provider refusal cannot close a payout that was sent or has a provider payout on record.";
+
+    for (const cause of ["transfer-refused", "payout-refused"] as const) {
+      expect(decidePayout(requested, { type: "FailPayout", cause, failedAt: at })).toHaveLength(1);
+      for (const state of [withProviderPayout, sent]) {
+        expect(() => decidePayout(state, { type: "FailPayout", cause, failedAt: at })).toThrow(refusal);
+      }
+    }
+    // What the provider reports for the payout it has on record still closes it.
+    for (const state of [withProviderPayout, sent]) {
+      const [failed] = decidePayout(state, {
+        type: "FailPayout",
+        cause: "payout-failed",
+        providerPayoutReference: "po_1",
+        failedAt: at,
+      });
+      expect(evolvePayout(state, failed!)).toMatchObject({ status: "failed", failureCause: "payout-failed" });
+    }
+  });
+
   it("derives exact UTC calendar-month boundaries", () => {
     expect(payoutUtcMonthWindow("2026-12-31T23:59:59.999Z")).toEqual({
       startsAt: "2026-12-01T00:00:00.000Z",

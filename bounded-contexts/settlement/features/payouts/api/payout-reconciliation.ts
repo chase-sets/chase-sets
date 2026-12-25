@@ -76,6 +76,9 @@ const NO_EARLIER_ATTEMPT = { outcome: "none" } as const;
 /** How far the provider's clock may differ from ours when looking for what an earlier attempt created. */
 const PROVIDER_CLOCK_ALLOWANCE_MS = 24 * 60 * 60 * 1000;
 
+/** How long after its request a payout may keep being tried again before a person is asked to look at it. */
+const RETRY_REVIEW_AFTER_MS = 60 * 60 * 1000;
+
 function compactPayoutReconciliationJobResult(
   input: Readonly<{ checked: number; reconciled: number; ignored: number; skipped: number }>,
 ): PayoutReconciliationJobResult {
@@ -310,6 +313,26 @@ export function createPayoutReconciliation(
       return { received: true, ignored: true };
     };
 
+    /**
+     * Reads the payout again right before something is created for it, because the request or a provider event may
+     * have settled it while the provider was asked. Answers how this pass ends when it has moved on.
+     */
+    const movedOnBeforeCreating = async (created: "providerTransferReference" | "providerPayoutReference") => {
+      const latest = await loadCommittedPayoutFunds(payout.payout_id, payout.account_id);
+      if (latest.status === "failed" || !latest.heldByWallet) {
+        return closePayoutWithoutSending(payout, latest, context);
+      }
+      return latest.status !== funds.status || latest[created] !== null ? { received: true, ignored: true } : null;
+    };
+
+    /** The provider did not answer for good, so a later pass tries again. A payout tried for too long is reviewed. */
+    const tryAgainLater = async () => {
+      if (Date.now() - Date.parse(payout.requested_at) > RETRY_REVIEW_AFTER_MS) {
+        await requireReview("A payout has not been sent after repeated attempts.");
+      }
+      return { received: true, ignored: true };
+    };
+
     if (!providerTransferReference) {
       const transferOperationKey = transferOperation?.operation_key ?? `payout:${payout.payout_id}:transfer`;
       const transferIdempotencyKey =
@@ -354,6 +377,10 @@ export function createPayoutReconciliation(
       }
       let transfer: CreatedProviderTransfer | null = earlierTransfer.outcome === "found" ? earlierTransfer : null;
       if (!transfer) {
+        const movedOn = await movedOnBeforeCreating("providerTransferReference");
+        if (movedOn) {
+          return movedOn;
+        }
         await recordSettlementProviderOperationPending(deps.db, {
           operationKey: transferOperationKey,
           providerName: deps.moneyMovementGateway.providerName,
@@ -380,7 +407,7 @@ export function createPayoutReconciliation(
           });
           if (isTerminalProviderFailure(error)) {
             const failedAmounts = payoutAmounts(payout);
-            await failPayoutAndReverseWallet(
+            const closed = await failPayoutAndReverseWallet(
               {
                 payoutId: payout.payout_id,
                 accountId: payout.account_id,
@@ -395,9 +422,9 @@ export function createPayoutReconciliation(
               },
               context,
             );
-            return { received: true, ignored: false };
+            return { received: true, ignored: !closed.changed };
           }
-          return { received: true, ignored: true };
+          return tryAgainLater();
         }
       }
       providerTransferReference = transfer.providerTransferReference;
@@ -473,6 +500,10 @@ export function createPayoutReconciliation(
     }
     let providerPayout: CreatedProviderPayout | null = earlierPayout.outcome === "found" ? earlierPayout : null;
     if (!providerPayout) {
+      const movedOn = await movedOnBeforeCreating("providerPayoutReference");
+      if (movedOn) {
+        return movedOn;
+      }
       await recordSettlementProviderOperationPending(deps.db, {
         operationKey: payoutOperationKey,
         providerName: deps.moneyMovementGateway.providerName,
@@ -498,11 +529,11 @@ export function createPayoutReconciliation(
           errorMessage: providerFailureMessage,
         });
         if (!isTerminalProviderFailure(error)) {
-          return { received: true, ignored: true };
+          return tryAgainLater();
         }
         // The provider will not pay this out. The transfer goes back to the platform and the money to the wallet.
         const failedAmounts = payoutAmounts(payout);
-        await failPayoutAndReverseWallet(
+        const closed = await failPayoutAndReverseWallet(
           {
             payoutId: payout.payout_id,
             accountId: payout.account_id,
@@ -517,7 +548,7 @@ export function createPayoutReconciliation(
           },
           context,
         );
-        return { received: true, ignored: false };
+        return { received: true, ignored: !closed.changed };
       }
     }
     await keepProviderPayout(providerPayout);
