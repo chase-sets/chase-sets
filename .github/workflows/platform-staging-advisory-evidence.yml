@@ -427,8 +427,8 @@ jobs:
               failed_lists+=("$system")
             fi
             (
-              cd "$reporter"
-              node scripts/staging-kept-spec-report.mjs "$system" "$report" "$progress" "$@"
+              cd "$reporter" &&
+                node scripts/staging-kept-spec-report.mjs "$system" "$report" "$progress" "$@"
             ) 2>/dev/null ||
               echo "${system}: the Playwright report was unreadable; details withheld."
             echo "::endgroup::"
