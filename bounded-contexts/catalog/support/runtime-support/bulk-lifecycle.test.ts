@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { DomainEvent } from "@chase-sets/event-core/domain";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createBulkLifecycleOperations } from "./bulk-lifecycle";
+import { CatalogDomainError } from "./common";
 
 const context: EventStoreContext = {
   tenantId: "tnt_test" as never,
@@ -91,6 +92,32 @@ describe("bulk lifecycle operations", () => {
       failed_count: 0,
     });
     expect(result.candidates.map((candidate) => candidate.outcome)).toEqual(["succeeded", "skipped"]);
+  });
+
+  it("gives Catalog's own reason for a refusal, and fixed words for any other failure", async () => {
+    const bulkLifecycle = createBulkLifecycleOperations<unknown, TestCommand, TestState, TestEvent>({
+      actions: [
+        {
+          action: "publish",
+          readyStatus: "draft",
+          command: { type: "Publish" },
+          streamId: (id) => id,
+          blockedReason: (status) => status,
+        },
+      ],
+      commandHandler: async ({ streamId }) => {
+        throw streamId === "one" ? new CatalogDomainError("Needs a name.") : new Error("synthetic database failure");
+      },
+      resolveIds: async (selection) => (selection.mode === "ids" ? selection.ids : []),
+      loadRows: async (ids) => ids.map((id) => ({ id, label: id, status: "draft" })),
+    });
+
+    const result = await bulkLifecycle.execute({ mode: "ids", ids: ["one", "two"] }, "publish", context);
+
+    expect(result.candidates.map(({ outcome, reason }) => [outcome, reason])).toEqual([
+      ["failed", "Needs a name."],
+      ["failed", "Bulk action failed."],
+    ]);
   });
 
   it("turns a filter into the records it matches now, and refuses one that matches none", async () => {

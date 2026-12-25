@@ -155,7 +155,7 @@ export function createBulkLifecycleOperations<Query, Command, State, Event exten
         candidates.push({
           ...candidate,
           outcome: "failed",
-          reason: error instanceof Error ? error.message : "Bulk action failed.",
+          reason: error instanceof CatalogDomainError ? error.message : "Bulk action failed.",
         });
         completed += 1;
         await options.onProgress?.({
