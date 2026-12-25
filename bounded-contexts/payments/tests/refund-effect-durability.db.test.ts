@@ -28,6 +28,7 @@ import { buildPaymentsOrderInputProjectionHandlers } from "../features/payments/
 import { buildPaymentProjectionHandlers } from "../features/payments/read-model/projection";
 import { listParkedRefundEffectOperations, reservePaymentCreation } from "../features/payments/read-model/queries";
 import { refundIdForCancelledOrder, refundIdForSupportRequest } from "../features/refunds/domain/causation";
+import { buildPaymentsSupportRefundEffectHandlers } from "../features/refunds/integrations/support/support-refund-effect-projection";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const contextNames = ["payments", "ordering", "fulfillment", "platform-operations", "settlement"] as const;
@@ -1729,6 +1730,119 @@ describe("refund reservations survive a processor that fails or does not answer 
     await scan(services);
     expect(await cancellationEffect(unread)).toBeUndefined();
     expect(sends).toEqual([]);
+  });
+
+  it.each([
+    ["ready", "2.75"],
+    ["voided", "0.00"],
+  ] as const)(
+    "keeps the buyer's return postage right when the label is reported %s while the return is being decided",
+    async (reported, deduction) => {
+      const orderId = "ord_synthetic_label_race";
+      const supportRequestId = "sup_synthetic_label_race";
+      const label = { returnShipmentId: "rsh_synthetic_label_race" };
+      await prepareOrder(orderId, "10.00");
+      const { services } = mount();
+      const event = { id: "evt_synthetic_label_race", ...context, trace: undefined, timing: { recordedAt: now } };
+      const deliver = (
+        db: Parameters<typeof buildPaymentsSupportRefundEffectHandlers>[0],
+        type: string,
+        data: object,
+      ) => buildPaymentsSupportRefundEffectHandlers(db, services.refunds)[type]!({ ...event, type, data } as never);
+      const labelReady = { ...label, postageAmountCents: 275, postageCurrency: "usd", readyAt: now };
+      await deliver(pools.payments, "fulfillment.return-shipment.requested.v2", {
+        ...label,
+        supportRequestId,
+        costPayer: "buyer",
+        requestedAt: now,
+      });
+
+      const deciding = await pools.payments.connect();
+      const reporting = await pools.payments.connect();
+      try {
+        if (reported === "voided") {
+          await reporting.query("BEGIN");
+          await deliver(reporting, "fulfillment.return-shipment.label-ready.v1", labelReady);
+          await reporting.query("COMMIT");
+        }
+        await deciding.query("BEGIN");
+        await deliver(deciding, "support.support-request.resolved", {
+          supportRequestId,
+          orderId,
+          resolution: {
+            resolutionType: "return-for-refund",
+            refundAmount: null,
+            summary: "Synthetic",
+            resolvedAt: now,
+          },
+        });
+
+        // The label is reported before the decision has committed.
+        await reporting.query("BEGIN");
+        const report =
+          reported === "ready"
+            ? deliver(reporting, "fulfillment.return-shipment.label-ready.v1", labelReady)
+            : deliver(reporting, "fulfillment.return-shipment.label-voided.v1", {
+                ...label,
+                refundStatus: "refunded",
+                voidedAt: now,
+              });
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        await deciding.query("COMMIT");
+        await report;
+        await reporting.query("COMMIT");
+      } finally {
+        for (const client of [deciding, reporting]) {
+          await client.query("ROLLBACK").catch(() => undefined);
+          client.release();
+        }
+      }
+
+      const row = await pools.payments.query(
+        `SELECT status, return_shipping_deduction_amount::text AS deduction
+         FROM payments_support_refund_effects
+         WHERE support_request_id = $1`,
+        [supportRequestId],
+      );
+      expect(row.rows).toEqual([{ status: "awaiting-return", deduction }]);
+    },
+  );
+
+  it("says that deciding a waiting refund failed, moves it to the back and still decides the others", async () => {
+    const broken = "ord_synthetic_take_up_broken";
+    const waiting = "ord_synthetic_take_up_waiting";
+    const table = "payments_support_refund_effects";
+    const applyBroken = await prepareOrder(broken, "10.00", false);
+    const applyWaiting = await prepareOrder(waiting, "10.00", false);
+    await resolveSupportRequest("sup_synthetic_take_up_broken", broken);
+    await resolveSupportRequest("sup_synthetic_take_up_waiting", waiting);
+    const { pass, services } = mount();
+    await pass("support");
+    await applyBroken();
+    await applyWaiting();
+    // An event that cannot be read any more, which no read model catching up can cure.
+    await pools.payments.query(
+      `UPDATE ${table} SET waiting_events = jsonb_set(waiting_events, '{0,data}', '{}'::jsonb), updated_at = $2 WHERE order_id = $1`,
+      [broken, "2026-01-01T00:00:00.000Z"],
+    );
+
+    await scan(services);
+
+    expect(sends.map((send) => send.refundId)).toEqual([refundIdForSupportRequest("sup_synthetic_take_up_waiting")]);
+    expect(await waitingOn(table, broken)).toEqual({
+      status: "awaiting-source",
+      waiting: 1,
+      reason: "Deciding the refund failed unexpectedly (TypeError). It is tried again on every run.",
+    });
+    const moved = await pools.payments.query<{ moved: boolean }>(
+      `SELECT updated_at > '2026-06-01' AS moved FROM ${table} WHERE order_id = $1`,
+      [broken],
+    );
+    expect(moved.rows).toEqual([{ moved: true }]);
+    await ageWait(table, broken);
+    expect((await scan(services)).attention_items).toContainEqual(
+      expect.objectContaining({ order_id: broken, reason: expect.stringContaining("failed unexpectedly") }),
+    );
   });
 
   it("refunds a waiting order once when two workers take it up at the same time", async () => {

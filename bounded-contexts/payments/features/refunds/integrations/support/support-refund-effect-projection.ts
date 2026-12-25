@@ -13,6 +13,7 @@ import {
   reserveRefundForEffect,
 } from "../refund-effect-retry";
 import {
+  decideRefundEffectInTurn,
   deliverRefundEffectEvent,
   type RefundEffectDecider,
   type RefundEffectDecisionEvent,
@@ -412,6 +413,22 @@ async function issueClaimedRefund(
   );
 }
 
+/**
+ * Waits until no refund decision of the label's support request is under way. A decision copies the
+ * postage of a label that is ready, and Payment reconciliation can make one while a label report is
+ * delivered. Without a turn each could miss what the other wrote, and the buyer's postage with it.
+ */
+async function takeReturnLabelTurn(db: PgQueryable, returnShipmentId: string): Promise<void> {
+  const source = await db.query<{ support_request_id: string }>(
+    `SELECT support_request_id
+     FROM payments_return_label_sources
+     WHERE return_shipment_id = $1`,
+    [returnShipmentId],
+  );
+  const supportRequestId = source.rows[0]?.support_request_id;
+  if (supportRequestId) await decideRefundEffectInTurn(db, "support", supportRequestId);
+}
+
 /** What a return label costs the buyer is kept as it is reported. These never decide a refund. */
 function supportReturnLabelHandlers(db: PgQueryable): ProjectorHandlerMap {
   return {
@@ -438,6 +455,7 @@ function supportReturnLabelHandlers(db: PgQueryable): ProjectorHandlerMap {
         readyAt: string;
       };
       const amount = centsToMoneyAmount(data.postageAmountCents ?? 0);
+      await takeReturnLabelTurn(db, data.returnShipmentId);
       await db.query(
         `WITH source AS (
            UPDATE payments_return_label_sources
@@ -460,6 +478,7 @@ function supportReturnLabelHandlers(db: PgQueryable): ProjectorHandlerMap {
     "fulfillment.return-shipment.label-voided.v1": async (event) => {
       const data = event.data as { returnShipmentId: string; refundStatus: string; voidedAt: string };
       if (data.refundStatus.trim().toLowerCase() !== "refunded") return;
+      await takeReturnLabelTurn(db, data.returnShipmentId);
       await db.query(
         `WITH source AS (
            UPDATE payments_return_label_sources

@@ -114,7 +114,7 @@ describe("payments support refund effect projection", () => {
         ...baseEvent(),
         data: { returnShipmentId: "rsh_synthetic_money", postageAmountCents: cents },
       } as never);
-      expect(db.query.mock.calls[0]![1]).toContain(expected);
+      expect(db.query.mock.calls.at(-1)![1]).toContain(expected);
     }
     for (const cents of [-1, 12.5, Number.MAX_SAFE_INTEGER + 1, 1000000000000, NaN, Infinity, -Infinity]) {
       const db = { query: vi.fn(async () => ({ rows: [] })) };

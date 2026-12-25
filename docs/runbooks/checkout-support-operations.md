@@ -325,14 +325,16 @@ open. Resume the recorded refund instead (step 4).
 11. A cancellation or support refund is decided from what Payments has read
     of the order and of its payment. While the order, its cancellation or a
     recorded capture has not been read yet, the refund effect projection
-    tries the decision a few more times within about two seconds. If it
-    still cannot be made, the event is kept on the refund effect row
+    tries the decision again for up to 1.5 seconds. After one such wait in
+    vain it does not pause again for 15 seconds. If the decision still
+    cannot be made, the event is kept on the refund effect row
     (`waiting_events`, with the row `awaiting-source` when nothing was
     decided for it before) and the projection goes on, so the refunds of
     other orders are not held and a release's projection sync ends normally.
-    - Every Payment reconciliation run tries the waiting decisions again, in
-      the order their events were recorded, and the refund is then reserved
-      and submitted as usual. No one has to do anything once
+    - Every Payment reconciliation run tries up to 50 waiting decisions per
+      effect table again, longest untried first, and the refund is then
+      reserved and submitted as usual. The events of one refund are decided
+      in the order they were delivered. No one has to do anything once
       `payments-order-input-projection` and `payments-payment-projection`
       have caught up. A wait is never recorded as `skipped`.
     - A decision that has waited more than ten minutes is reported by every
@@ -344,7 +346,10 @@ open. Resume the recorded refund instead (step 4).
       says how many more are waiting.
     - A reason that starts with "The refund could not be reserved" means the
       read models have caught up and the refund itself is refused as things
-      stand, as in step 8. It stays listed. Escalate to the Payments owner.
+      stand, as in step 8. It stays listed, with later events of the same
+      refund behind it, and no command clears it yet. Escalate to the
+      Payments owner. Do the same for a reason that starts with "Deciding the
+      refund failed unexpectedly".
     - An effect that is `skipped` with "Captured payment was not found" had
       no capture recorded when it was decided; a payment of a cancelled order
       that is captured later is refunded when its capture is delivered.
@@ -353,7 +358,8 @@ open. Resume the recorded refund instead (step 4).
     reconciliation, ten per run, longest unchecked first. Nothing is sent and
     nothing is recorded from the answer. A refund still under way at the
     processor is left alone. The run reports an attention item for the
-    refund's provider operation when the processor no longer holds it, holds
+    refund's provider operation when the processor no longer holds it (also
+    when it failed or cancelled it), holds
     it for another amount, or has completed it while its report was never
     applied here; and, once a day has passed, when the processor could not be
     asked. Escalate each to the Payments owner, who has the processor event

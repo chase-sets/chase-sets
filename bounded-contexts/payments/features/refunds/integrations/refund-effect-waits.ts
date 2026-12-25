@@ -102,6 +102,14 @@ export async function decideRefundEffectInTurn(db: PgQueryable, kind: RefundEffe
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`${effectTables[kind].lock}${key}`]);
 }
 
+/** What kind of error it was, without its message, which can hold data of the refund. */
+function failureKind(error: unknown): string {
+  if (!(error instanceof Error)) return "unknown error";
+  const code =
+    "code" in error && typeof error.code === "string" && /^[0-9A-Z_]{1,40}$/.test(error.code) ? error.code : null;
+  return code ? `${error.name} ${code}` : error.name;
+}
+
 async function readWaitingEvents(
   db: PgQueryable,
   target: Readonly<{ kind: RefundEffectKind; key: string }>,
@@ -335,7 +343,8 @@ export async function deliverRefundEffectEvent(
  * Decides the events waiting on refund effects whose read models may have caught up since. Each
  * effect is decided in a transaction of its own, the way a delivery decides it, so one that still
  * waits or fails does not stop the others. An effect another worker is deciding is left to it.
- * Those tried and still waiting move to the back, so every waiting effect gets its turn.
+ * Those tried and still waiting move to the back, and so do those that failed, so every waiting effect
+ * gets its turn.
  */
 export async function takeUpWaitingRefundEffects(
   pool: PgTransactionalPool,
@@ -370,8 +379,23 @@ export async function takeUpWaitingRefundEffects(
             if (effect.waiting.length > 0) await decideWaitingEvents(client, decider, target, effect.waiting);
           }),
         );
-      } catch {
-        // The effect keeps its waiting events and is tried again on the next pass.
+      } catch (error) {
+        // The effect keeps its waiting events. It says that deciding it failed, for the list an
+        // operator sees. When not even that can be recorded, it is only tried again.
+        await pool
+          .query(
+            `UPDATE ${table}
+             SET waiting_events = jsonb_set(waiting_events, '{0,reason}', to_jsonb($2::text)),
+                 updated_at = $3
+             WHERE ${key} = $1
+               AND waiting_events IS NOT NULL`,
+            [
+              row.key,
+              `Deciding the refund failed unexpectedly (${failureKind(error)}). It is tried again on every run.`,
+              new Date().toISOString(),
+            ],
+          )
+          .catch(() => undefined);
       }
     }
   }
