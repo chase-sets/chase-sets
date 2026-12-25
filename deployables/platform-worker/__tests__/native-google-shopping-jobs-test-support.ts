@@ -28,8 +28,6 @@ const schemas = {
   incumbent: "google_shopping_sync_incumbent",
   incumbentControl: "incumbent_control",
 };
-/** Where the job store tells of each event. */
-const channel = "discovery_google_shopping_sync_job_events";
 
 export type JobConfiguration = Readonly<{ url: URL; marker: string; binary: string; major: number }>;
 
@@ -236,43 +234,6 @@ export async function putFeedRows(db: PgQueryable, rows: readonly FeedRow[], now
       ),
     ],
   );
-}
-
-/** Hears of each job event as those who wait for one do. */
-export async function hearJobs(raw: PgTransactionalPool) {
-  const listener = (await raw.connect()) as Awaited<ReturnType<PgTransactionalPool["connect"]>> & {
-    on: (event: "notification", listener: (message: { payload?: string }) => void) => void;
-  };
-  const heard: { payload?: { jobId: string }; drain?: number; emittedAt?: string }[] = [];
-  let wake = () => {};
-  listener.on("notification", (message) => {
-    heard.push(JSON.parse(message.payload ?? "null") as (typeof heard)[number]);
-    wake();
-  });
-  await listener.query("LISTEN " + channel);
-  let drains = 0;
-  return {
-    /** What the runtime of these tables notified since the last look, its jobs by their place. */
-    since: async (db: PgQueryable) => {
-      // Notifications arrive in the order of their commits, so those before this one have arrived with it.
-      const drain = ++drains;
-      await raw.query("SELECT pg_notify($1,$2)", [channel, JSON.stringify({ drain })]);
-      while (!heard.some((message) => message.drain === drain))
-        await new Promise<void>((resolve) => {
-          wake = resolve;
-        });
-      const ids = await all(db, "SELECT job_id FROM discovery_google_shopping_sync_jobs ORDER BY created_at,job_id");
-      return heard
-        .splice(0)
-        .filter((message) => message.drain === undefined)
-        .map(({ emittedAt, payload, ...message }) => ({
-          ...message,
-          payload: { ...payload, jobId: ids.findIndex(({ job_id }) => job_id === payload?.jobId) },
-          iso: new Date(String(emittedAt)).toISOString() === emittedAt,
-        }));
-    },
-    close: () => listener.release(),
-  };
 }
 
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
