@@ -172,11 +172,14 @@ async function checkCheckoutInset(page) {
   const actions = bar.locator("button:visible");
   assert((await actions.count()) > 0);
   for (const button of await actions.all()) {
-    // What is at the button's middle instead of it, so a failure names what covers it.
+    // What is at the button's middle instead of it, so a failure names what covers it. The shared
+    // Button takes no pointer while it is disabled (Pay now until the card form is ready), so
+    // there the bar it sits in is what must be under the finger.
     const over = await button.evaluate((el) => {
       const rect = el.getBoundingClientRect();
       const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
-      if (hit && el.contains(hit)) return null;
+      const open = el.disabled ? el.parentElement : el;
+      if (hit && open.contains(hit)) return null;
       const at = `${Math.round(rect.y)} to ${Math.round(rect.bottom)} of ${innerHeight}`;
       return hit ? `${hit.localName}.${hit.className} at ${at}` : `nothing at ${at}`;
     });

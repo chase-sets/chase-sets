@@ -10,8 +10,19 @@
 .checkout:has(> .bar) {
   padding-block-end: 7rem;
 }
-@media (--md) {
+/* A bar with a second row (an offer's sentence, or both buttons where no script puts one away)
+   is taller, so the page leaves more room under its last line. */
+.checkout:has(> .bar > .step-description) {
+  padding-block-end: 10rem;
+}
+@media (scripting: none) {
   .checkout:has(> .bar) {
+    padding-block-end: 10rem;
+  }
+}
+@media (--md) {
+  .checkout:has(> .bar),
+  .checkout:has(> .bar > .step-description) {
     padding-block-end: 0;
   }
 }
@@ -96,10 +107,14 @@
 [data-stale] .drawn {
   display: none;
 }
-/* Without a script nothing marks the form stale, so Update totals is always offered. */
+/* Without a script nothing marks the form stale, so Update totals is always offered. In the
+   phone's bar it takes the row under the total and Pay now. */
 @media (scripting: none) {
   button.stale-only {
     display: inline-flex;
+  }
+  .bar > .stale-only {
+    grid-column: 1 / -1;
   }
 }
 
