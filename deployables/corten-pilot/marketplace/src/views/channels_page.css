@@ -124,7 +124,8 @@
   }
 }
 /* The kit's row of steps wraps by each name's length, so on a phone two could share a line and the
-   others not. Four names don't fit one there: a step a line, with no line left leading nowhere. */
+   others not. Four names don't fit one there: a step a line, with no line left leading nowhere,
+   until https://github.com/corten-run/corten/issues/3696 closes. */
 @media not (--md) {
   .sync-steps nav > ol {
     flex-direction: column;
