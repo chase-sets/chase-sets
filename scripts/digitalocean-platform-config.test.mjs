@@ -1303,6 +1303,7 @@ async function executeAdvisoryWait({
     ...declared,
     GITHUB_API_URL: apiUrl,
     ADVISORY_WAIT_POLL_MS: "1",
+    ADVISORY_JOB_REREAD_MS: "1",
     HELM_STUB_JSON: image,
     KUBECTL_STUB: kubectl,
     ...(identityMismatch ? { PLATFORM_IMAGE_DIGEST: "sha256:" + "c".repeat(64) } : {}),
