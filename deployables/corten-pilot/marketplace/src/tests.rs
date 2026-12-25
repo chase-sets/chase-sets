@@ -641,6 +641,11 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
                 actor(&["orders.view", "listings.view", "channels.view"])
             }
             "looker" => actor(&["orders.view"]),
+            // Buyers who may open the order an accepted offer became, which Ordering names
+            // (`offer_buyer`), does not have yet (`offer_buyer_early`) or cannot say (`offer_buyer_dark`).
+            "offer_buyer" | "offer_buyer_early" | "offer_buyer_dark" => {
+                actor(&["offers.view", "listings.view", "offers.manage", "orders.view", "orders.manage"])
+            }
             // The account's shipments, as a buyer and as the seller who sends them.
             "shipper" => actor(&["fulfillment.view", "fulfillment.manage"]),
             // A seller who prints slips and may open the storage locations their sender comes from.
@@ -1950,6 +1955,24 @@ fn account_payments(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
         "created_at": "2026-10-28T17:00:00.000Z", "updated_at": "2026-10-28T17:00:00.000Z",
         "captured_at": null, "failed_at": null, "cancelled_at": null, "provider_events": [],
     });
+    // What the orders' own payments came to (`ordering`): one for `ord_paid` alone, one for `ord_packed`
+    // and two more, one with no fee, and one for `ord_new` whose money has not been taken.
+    let paid_for = |amount: &str, fee: &str, orders: &[&str]| {
+        json!({ "amount": amount, "marketplace_checkout_fee_amount": fee, "order_ids": orders, "status": "captured",
+            "processor_client_secret": null, "captured_at": "2026-10-25T14:12:00.000Z" })
+    };
+    let of_order = match id {
+        "pay_alone" => Some(paid_for("59.35", "2.03", &["ord_paid"])),
+        "pay_together" => Some(paid_for("178.52", "5.48", &["ord_packed", "ord_b", "ord_c"])),
+        "pay_together_free" => Some(paid_for("114.64", "0.00", &["ord_free_pair", "ord_b"])),
+        "pay_free" => Some(paid_for("57.32", "0.00", &["ord_free"])),
+        "pay_untaken" => Some(json!({ "order_ids": ["ord_new"], "amount": "59.35" })),
+        _ => None,
+    };
+    if let Some(Value::Object(fields)) = of_order {
+        payment.as_object_mut().unwrap().extend(fields);
+        return Some(Json(payment).into_response());
+    }
     match id {
         "pay_1" => {}
         "pay_cs" => payment["processor_client_secret"] = json!("cs_test_1_secret"),
@@ -7334,7 +7357,10 @@ async fn a_guest_sees_what_an_offer_pays_and_saves_it_or_its_product_to_a_sell_l
     // 380.00 x 2: a 5% fee, the rest paid out, and 5% of the offer's value for shipping.
     assert!(page.contains("$760.00 offer"), "{page}");
     assert!(page.contains("Requested 2 requested"), "{page}");
-    assert!(page.contains("You get $722.00 after the $38.00 sales fee, before shipping and order protection"), "{page}");
+    assert!(
+        page.contains("You get (estimated) $722.00 after the $38.00 sales fee, before shipping and order protection"),
+        "{page}"
+    );
     assert!(page.contains("Shipping allowance $38.00 (5%)"), "{page}");
     let calls = sell_calls(&pilot);
     assert_eq!(calls.len(), 1, "the terms for the offer shown, once");
@@ -10474,6 +10500,11 @@ fn order(id: &str, status: &str, unavailable: Option<&str>) -> Value {
 /// `ord_lost`'s cancellation fails, `ord_dropped` is cancelled already and `ord_gone` is not found. A read after
 /// a cancellation at 42 has caught up (the purchase is cancelled); one at 43 has not. The sale
 /// `ord_sold` has a held case and a refund.
+///
+/// Payments (`account_payments`): `ord_paid`, `ord_free` and, with others, `ord_packed` and
+/// `ord_free_pair` were paid with theirs; `ord_new`'s has not been taken, `ord_part`'s cannot be read
+/// and `ord_unshipped`'s is for another order. `ord_paying` names the payment it started and
+/// `ord_unnamed` does not. The offer `off_taken` became `ord_open`.
 fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response> {
     let path = uri.path();
     let (side, rest) = match (path.strip_prefix(PURCHASES_API), path.strip_prefix(SALES_API)) {
@@ -10519,6 +10550,16 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
         );
     }
     let rest = rest.strip_prefix('/')?;
+    if (side, rest) == ("buyer", "accepted-offers") {
+        let cookie = headers.get(header::COOKIE).and_then(|c| c.to_str().ok()).unwrap_or_default();
+        if cookie.contains("chase_sets_session=offer_buyer_dark") {
+            return Some(StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
+        let asked = query.get("offerIds").map(String::as_str).unwrap_or_default();
+        let known = asked == "off_taken" && !cookie.contains("chase_sets_session=offer_buyer_early");
+        let items = if known { json!([{ "offer_id": "off_taken", "order_id": "ord_open" }]) } else { json!([]) };
+        return Some(Json(json!({ "count": items.as_array().map_or(0, Vec::len), "items": items })).into_response());
+    }
     if *method == Method::POST {
         let id = rest.strip_suffix("/cancel")?;
         return Some(match id {
@@ -10545,7 +10586,8 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
         "ord_open" if waits.as_deref() == Some("42") => order(rest, "cancelled", Some("already-cancelled")),
         "ord_dropped" => order(rest, "cancelled", Some("already-cancelled")),
         "ord_open" => order(rest, "pending-payment", Some("payment-pending")),
-        "ord_paying" => order(rest, "pending-payment", Some("payment-unresolved")),
+        "ord_paying" | "ord_unnamed" => order(rest, "pending-payment", Some("payment-unresolved")),
+        "ord_free" | "ord_free_pair" => order(rest, "ready-for-fulfillment", Some("fulfillment-started")),
         "ord_held" => order(rest, "pending-reservation", None),
         "ord_paid" => {
             let mut paid = order(rest, "ready-for-fulfillment", None);
@@ -10560,6 +10602,7 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
             sent["ready_for_fulfillment_at"] = "2026-10-25T14:12:00.000Z".into();
             sent["money_timeline"]["refunds"] = json!([{ "refund_id": "rfd_2", "amount": "5.00", "currency_code": "USD",
                 "status": "issued", "requested_at": "2026-10-27T10:00:00.000Z", "issued_at": "2026-10-27T11:00:00.000Z" }]);
+            sent["money_timeline"]["refunded_amount"] = "5.00".into();
             sent["money_timeline"]["support_cases"] = json!([
                 { "support_request_id": "sup_01M5SPB8DCX26R20QVHASPF77D", "status": "resolved", "active_hold": false },
             ]);
@@ -10578,6 +10621,17 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
         _ => return Some(refusal(StatusCode::NOT_FOUND, "order_not_found", "Order not found.")),
     };
     if side == "buyer" {
+        detail["payment_id"] = match rest {
+            "ord_paying" => "pay_1".into(),
+            "ord_paid" => "pay_alone".into(),
+            "ord_packed" => "pay_together".into(),
+            "ord_free" => "pay_free".into(),
+            "ord_free_pair" => "pay_together_free".into(),
+            "ord_new" => "pay_untaken".into(),
+            "ord_part" => "pay_broken".into(),
+            "ord_unshipped" => "pay_paid".into(),
+            _ => Value::Null,
+        };
         let (sent, arrived) = match rest {
             "ord_packed" => (1, 0),
             "ord_part" => (2, 1),
@@ -10665,17 +10719,97 @@ async fn pay_now_is_offered_only_to_a_buyer_who_may_pay_and_the_others_are_told_
 }
 
 #[tokio::test]
-async fn a_purchase_whose_payment_was_started_says_it_is_being_confirmed_and_cannot_be_cancelled() {
+async fn a_purchase_whose_payment_was_started_says_so_and_cannot_be_cancelled() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/purchases/ord_paying", Some("shopper"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Payment is still being confirmed"), "{shown}");
+    assert!(shown.contains("This payment isn&#39;t finished yet"), "{shown}");
     assert!(shown.contains("A payment was started for this purchase."), "{shown}");
     assert!(!shown.contains("Cancel purchase") && !html.contains("/cancel\""), "{html}");
-    // The start page cannot resume that payment, so the link promises nothing and does not lead.
-    assert!(shown.contains("Go to payment") && !shown.contains("Pay now"), "{shown}");
-    assert!(html.contains(r#"href="/account/payments/new?orderIds=ord_paying""#), "{html}");
+    // Waiting is the next step, so the link to that payment does not lead.
+    assert!(!shown.contains("Pay now"), "{shown}");
+    assert_eq!(hrefs(&html, "Go to payment"), ["/account/payments/pay_1"], "{html}");
+    // Nothing has been paid yet, so the page does not ask what the payment came to.
+    assert!(!shown.contains("You paid"), "{shown}");
+    assert!(payments_read(&pilot).is_empty());
+    // An order that does not name its payment links to where one is started.
+    let (_, _, html) = pilot.send(get("/account/purchases/ord_unnamed", Some("shopper"))).await;
+    assert_eq!(hrefs(&html, "Go to payment"), ["/account/payments/new?orderIds=ord_unnamed"], "{html}");
+}
+
+/// The payments the pilot read one by one.
+fn payments_read(pilot: &Pilot) -> Vec<String> {
+    let calls = pilot.stand.calls.lock().unwrap();
+    let ids = calls.iter().filter_map(|c| c.path.strip_prefix("/api/marketplace/account/payments/"));
+    ids.map(str::to_owned).collect()
+}
+
+#[tokio::test]
+async fn a_paid_purchase_says_what_was_paid_with_the_fee_and_links_the_payment() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/purchases/ord_paid", Some("shopper"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(&html);
+    assert!(shown.contains("Total $57.32 Marketplace Checkout Fee $2.03 You paid $59.35 View payment"), "{shown}");
+    assert!(!shown.contains("This total leaves out"), "the fee is there: {shown}");
+    assert!(!shown.contains("You were refunded"), "nothing went back: {shown}");
+    assert_eq!(hrefs(&html, "View payment"), ["/account/payments/pay_alone"], "{html}");
+    // Money that went back is said beside what was paid, whether or not the payment can be read.
+    let (_, _, html) = pilot.send(get("/account/purchases/ord_part", Some("shopper"))).await;
+    assert!(text(&html).contains("You were refunded $5.00 for this purchase."), "{html}");
+
+    // With no fee there is no row for it.
+    let (_, _, html) = pilot.send(get("/account/purchases/ord_free", Some("shopper"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("Total $57.32 You paid $57.32 View payment"), "{shown}");
+    assert!(!shown.contains("Marketplace Checkout Fee"), "{shown}");
+
+    // One payment for several purchases is said as that, and its fee is not divided between them.
+    let (_, _, html) = pilot.send(get("/account/purchases/ord_packed", Some("shopper"))).await;
+    let shown = text(&html);
+    assert!(
+        shown.contains(
+            "Total $57.32 You paid for 3 purchases together. That payment was $178.52, including a Marketplace Checkout Fee of $5.48. View payment"
+        ),
+        "{shown}"
+    );
+    assert_eq!(hrefs(&html, "View payment"), ["/account/payments/pay_together"], "{html}");
+    let (_, _, html) = pilot.send(get("/account/purchases/ord_free_pair", Some("shopper"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("You paid for 2 purchases together. That payment was $114.64. View payment"), "{shown}");
+
+    // A data client gets the same figures and nothing else of the payment.
+    let mut req = get("/account/purchases/ord_paid", Some("shopper"));
+    req.headers_mut().insert(header::ACCEPT, "application/json".parse().unwrap());
+    let (_, _, body) = pilot.send(req).await;
+    let data = &serde_json::from_str::<Value>(&body).unwrap()["data"];
+    assert_eq!(
+        data["paid"],
+        json!({ "payment_id": "pay_alone", "amount": "59.35", "fee_amount": "2.03", "currency_code": "usd", "orders": 1 }),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_purchase_whose_payment_is_not_known_keeps_its_total_and_shows_no_other_amount() {
+    let pilot = Pilot::new().await;
+    // Not taken yet, unreadable now, another order's, and none named.
+    for id in ["ord_new", "ord_part", "ord_unshipped", "ord_arrived"] {
+        let (status, _, html) = pilot.send(get(&format!("/account/purchases/{id}"), Some("shopper"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        let shown = text(&html);
+        assert!(shown.contains("Total $57.32 This total leaves out the Marketplace Checkout Fee."), "{id}: {shown}");
+        assert!(!shown.contains("You paid") && !shown.contains("View payment"), "{id}: {shown}");
+    }
+    assert_eq!(payments_read(&pilot), ["pay_untaken", "pay_broken", "pay_paid"]);
+    // The payment is the buyer's: a sale never asks for it, whoever opens it.
+    let (_, _, html) = pilot.send(get("/account/sales/ord_paid", Some("merchant"))).await;
+    assert!(!text(&html).contains("You paid") && !html.contains("/account/payments/"), "{html}");
+    assert_eq!(payments_read(&pilot).len(), 3);
+    // A cancel that is refused draws the page again with the same figures.
+    let (_, _, html) = pilot.send(post("/account/purchases/ord_packed/cancel", "shopper", "", false)).await;
+    assert!(text(&html).contains("You paid for 3 purchases together."), "{html}");
 }
 
 #[tokio::test]
@@ -10765,12 +10899,13 @@ async fn the_purchases_are_cards_with_their_counts_and_pages_as_links() {
         shown.contains("Twilight Masquerade Elite Trainer Box +1 more Purchase \u{b7} Oct 25, 2026 \u{b7} ORD-OPEN Payment due"),
         "{shown}"
     );
-    // The one that still needs paying leads with that. One whose payment is being confirmed has
-    // nothing to pay, so it only opens, like the rest.
-    assert!(shown.contains("Quantity 2 Total $57.32 View and pay"), "{shown}");
+    // The one that still needs paying leads with that. One whose payment was started
+    // says so and only opens, like the rest: its page links to that payment.
+    assert!(shown.contains("Quantity 2 Total $57.32 Pay by Oct 25, 2026, 3:10 PM UTC View and pay"), "{shown}");
+    assert_eq!(shown.matches("Pay by").count(), 1, "only on the one to pay: {shown}");
     assert!(!shown.contains("You get") && !shown.contains("Buyer’s total"), "a buyer sees no seller figure: {shown}");
     assert_eq!(hrefs(&html, "View and pay"), ["/account/purchases/ord_open"], "{html}");
-    assert!(shown.contains("ORD-PAYING Confirming payment") && !shown.contains("ORD-PAYING Payment due"), "{shown}");
+    assert!(shown.contains("ORD-PAYING Payment started") && !shown.contains("ORD-PAYING Payment due"), "{shown}");
     assert_eq!(hrefs(&html, "Open order"), ["/account/purchases/ord_paying", "/account/purchases/ord_packed"], "{html}");
     // Page 2 of 3, as links that work without a script.
     assert!(html.contains(r#"href="/account/purchases?limit=100&amp;offset=0">Previous page</a>"#), "{html}");
@@ -17745,6 +17880,46 @@ async fn the_submitted_offers_show_each_offer_with_its_status_and_changes() {
         html.contains(r#"name="lifecycleAction" value="pause""#) && html.contains(r#"name="lifecycleAction" value="withdraw""#)
     );
     assert!(html.contains(r#"id="offers-form""#), "{html}");
+}
+
+#[tokio::test]
+async fn an_accepted_offer_links_to_the_order_it_became() {
+    let pilot = Pilot::new().await;
+    let ordered = "A seller accepted it. If you haven&#39;t paid yet, open the order and pay before the deadline or it is cancelled. Open order";
+    for (path, name) in [(SUBMITTED_OFFERS, "the list"), ("/account/offers/submitted/off_taken", "the offer")] {
+        let (status, _, html) = pilot.send(get(path, Some("offer_buyer"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains(ordered), "{name}: {html}");
+        assert_eq!(hrefs(&html, "Open order"), ["/account/purchases/ord_open"], "{name}: {html}");
+        assert!(!text(&html).contains("Go to purchases"), "{name}: {html}");
+        // Not there yet, or not known now: the purchases, as before.
+        for session in ["offer_buyer_early", "offer_buyer_dark"] {
+            let (status, _, html) = pilot.send(get(path, Some(session))).await;
+            assert_eq!(status, StatusCode::OK, "{session}: {html}");
+            assert_eq!(hrefs(&html, "Go to purchases"), ["/account/purchases"], "{name}, {session}: {html}");
+            assert!(!text(&html).contains("Open order"), "{name}, {session}: {html}");
+        }
+    }
+    // On the list the link names its item, as a page may have several.
+    let (_, _, html) = pilot.send(get(SUBMITTED_OFFERS, Some("offer_buyer"))).await;
+    assert!(html.contains(r#"aria-label="Open order for Mewtwo""#), "{html}");
+    // The rows a change draws again keep the link.
+    let events = pilot.events(get("/account/offers/submitted/live", Some("offer_buyer")), 1).await;
+    assert!(events[0].2.contains("/account/purchases/ord_open"), "{}", events[0].2);
+    // Asked once a page, for the accepted offers only; not with none on it, nor for a reader who may
+    // not open orders.
+    let asked = || order_calls(&pilot).len();
+    assert!(order_calls(&pilot).iter().all(|c| c.path.ends_with("/accepted-offers?offerIds=off_taken")));
+    let before = asked();
+    for (path, session) in [
+        ("/account/offers/submitted?status=paused", "offer_buyer"),
+        ("/account/offers/submitted/off_open", "offer_buyer"),
+        (SUBMITTED_OFFERS, "trader"),
+        ("/account/offers/submitted/off_taken", "trader"),
+    ] {
+        assert_eq!(pilot.send(get(path, Some(session))).await.0, StatusCode::OK, "{path}");
+    }
+    assert_eq!(asked(), before);
 }
 
 #[tokio::test]
