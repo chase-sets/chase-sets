@@ -610,10 +610,14 @@ describe("Channel Fulfillment Record committed authority", () => {
     });
     const shipments: readonly (readonly [string, string, string | null])[] = [
       [accepted.accountId, "awaiting-package", null],
+      [accepted.accountId, "packing", null],
+      [accepted.accountId, "awaiting-label", null],
       [accepted.accountId, "label-attached", null],
       [accepted.accountId, "exception", null],
       [accepted.accountId, "exception", "2026-12-22T10:00:00.000Z"],
-      [accepted.accountId, "in-transit", "2026-12-22T10:00:00.000Z"],
+      [accepted.accountId, "dispatched", "2026-12-22T10:00:00.000Z"],
+      [accepted.accountId, "delivered", "2026-12-22T10:00:00.000Z"],
+      [accepted.accountId, "returned", "2026-12-22T10:00:00.000Z"],
       [accepted.accountId, "cancelled", null],
       ["acc_other", "awaiting-package", null],
     ];
@@ -622,7 +626,7 @@ describe("Channel Fulfillment Record committed authority", () => {
         `INSERT INTO fulfillment_shipment_pages (
            shipment_id, tenant_id, order_id, buyer_account_id, seller_account_id, shipping_option,
            display_reference, status, package_status, dispatched_at, created_at, updated_at
-         ) VALUES ($1, 'tnt_1', $1, 'acc_buyer', $2, 'standard', $1, $3, 'pending', $4, now(), now())`,
+         ) VALUES ($1, 'tnt_1', $1, 'acc_buyer', $2, 'standard', $1, $3, 'awaiting-package', $4, now(), now())`,
         [`shp_${index}`, seller, status, dispatchedAt],
       );
     expect(await unshippedOrders(accepted.accountId)).toEqual({
@@ -630,7 +634,7 @@ describe("Channel Fulfillment Record committed authority", () => {
         { providerKey: "ebay", orders: 1 },
         { providerKey: "tcgplayer", orders: 1 },
       ],
-      shipments: 3,
+      shipments: 5,
     });
     expect(await unshippedOrders("acc_other")).toEqual({ channels: [], shipments: 1 });
     expect(await unshippedOrders("acc_none")).toEqual({ channels: [], shipments: 0 });
