@@ -23,9 +23,8 @@ on:
         default: ""
         type: string
       release_ref:
-        description: Ref to check out. Defaults to main.
-        required: false
-        default: main
+        description: Exact lowercase 40-character commit SHA at the head of main. Mutable refs are rejected.
+        required: true
         type: string
       confirm:
         description: Type "repair catalog-assets cdn state <environment> <repair_action>".
@@ -53,6 +52,10 @@ jobs:
     steps:
       - name: Confirm catalog-assets CDN state repair
         env:
+          REQUEST_CONFIRM: ${{ inputs.confirm }}
+          REQUEST_LIVE_CDN_ID: ${{ inputs.live_cdn_id }}
+          REQUEST_RELEASE_REF: ${{ inputs.release_ref }}
+          REQUEST_REPAIR_ACTION: ${{ inputs.repair_action }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -61,21 +64,29 @@ jobs:
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
           set -euo pipefail
-          expected="repair catalog-assets cdn state ${{ inputs.environment }} ${{ inputs.repair_action }}"
-          if [ "${{ inputs.confirm }}" != "$expected" ]; then
+          expected="repair catalog-assets cdn state ${TF_VAR_environment} ${REQUEST_REPAIR_ACTION}"
+          if [ "$REQUEST_CONFIRM" != "$expected" ]; then
             echo "Confirmation text did not match exactly; expected '${expected}'." >&2
             exit 1
           fi
+          if ! printf '%s' "$REQUEST_RELEASE_REF" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "release_ref must be an exact lowercase 40-character commit SHA; mutable refs are rejected." >&2
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != "refs/heads/main" ] || [ "$GITHUB_SHA" != "$REQUEST_RELEASE_REF" ]; then
+            echo "Repair runs must execute the reviewed workflow from main at the exact release_ref commit." >&2
+            exit 1
+          fi
 
-          case "${{ inputs.repair_action }}" in
+          case "$REQUEST_REPAIR_ACTION" in
             import-live)
-              if ! printf '%s' "${{ inputs.live_cdn_id }}" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'; then
+              if ! printf '%s' "$REQUEST_LIVE_CDN_ID" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'; then
                 echo "live_cdn_id must be a DigitalOcean CDN UUID for import-live." >&2
                 exit 1
               fi
               ;;
             recreate-missing)
-              if [ -n "${{ inputs.live_cdn_id }}" ]; then
+              if [ -n "$REQUEST_LIVE_CDN_ID" ]; then
                 echo "live_cdn_id must stay empty for recreate-missing." >&2
                 exit 1
               fi
@@ -117,6 +128,7 @@ jobs:
           TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         with:
+          version: 2.19.0
           token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
 
       - name: Terraform init catalog assets
@@ -131,7 +143,7 @@ jobs:
         run: |
           terraform init \
             -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config=key=catalog-assets/${{ inputs.environment }}.tfstate \
+            -backend-config=key="catalog-assets/${TF_VAR_environment}.tfstate" \
             -backend-config=region=us-east-1 \
             -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
             -backend-config=skip_credentials_validation=true \
@@ -165,6 +177,8 @@ jobs:
 
       - name: Repair catalog-assets CDN state
         env:
+          REQUEST_LIVE_CDN_ID: ${{ inputs.live_cdn_id }}
+          REQUEST_REPAIR_ACTION: ${{ inputs.repair_action }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -176,7 +190,7 @@ jobs:
           set -euo pipefail
 
           mkdir -p ../../../artifacts/catalog-assets
-          case "${{ inputs.environment }}" in
+          case "$TF_VAR_environment" in
             staging) custom_domain="assets.staging.chasesets.com" ;;
             production) custom_domain="assets.chasesets.com" ;;
             *)
@@ -185,11 +199,11 @@ jobs:
               ;;
           esac
 
-          requested_action="${{ inputs.repair_action }}"
-          supplied_live_cdn_id="${{ inputs.live_cdn_id }}"
+          requested_action="$REQUEST_REPAIR_ACTION"
+          supplied_live_cdn_id="$REQUEST_LIVE_CDN_ID"
           live_cdns="$(doctl compute cdn list --output json)"
 
-          state_backup="${RUNNER_TEMP}/catalog-assets-${{ inputs.environment }}-state-before.json"
+          state_backup="${RUNNER_TEMP}/catalog-assets-${TF_VAR_environment}-state-before.json"
           repair_started="false"
           restore_state_on_error() {
             if [ "$repair_started" = "true" ]; then
@@ -297,7 +311,7 @@ jobs:
               ;;
           esac
 
-          terraform show -no-color tfplan > "../../../artifacts/catalog-assets/${{ inputs.environment }}-catalog-assets-post-repair-plan.txt"
+          terraform show -no-color tfplan > "../../../artifacts/catalog-assets/${TF_VAR_environment}-catalog-assets-post-repair-plan.txt"
           repair_started="false"
           trap - ERR
 
@@ -325,13 +339,13 @@ jobs:
           fi
 
           jq -n \
-            --arg environment "${{ inputs.environment }}" \
+            --arg environment "$TF_VAR_environment" \
             --arg custom_domain "$custom_domain" \
             --arg previous_cdn_id "${current_cdn_id:-}" \
             --arg requested_action "$requested_action" \
             --arg live_cdn_id "$resulting_live_cdn_id" \
             --arg repair_result "$repair_result" \
-            --arg plan_artifact "${{ inputs.environment }}-catalog-assets-post-repair-plan.txt" \
+            --arg plan_artifact "${TF_VAR_environment}-catalog-assets-post-repair-plan.txt" \
             '{
               environment: $environment,
               customDomain: $custom_domain,
@@ -340,7 +354,7 @@ jobs:
               liveCdnId: $live_cdn_id,
               repairResult: $repair_result,
               planArtifact: $plan_artifact
-            }' > "../../../artifacts/catalog-assets/${{ inputs.environment }}-catalog-assets-state-repair-summary.json"
+            }' > "../../../artifacts/catalog-assets/${TF_VAR_environment}-catalog-assets-state-repair-summary.json"
 
       - name: Upload catalog-assets state repair artifacts
         env:
@@ -359,6 +373,9 @@ jobs:
 
       - name: Summarize catalog-assets CDN state repair
         env:
+          REQUEST_LIVE_CDN_ID: ${{ inputs.live_cdn_id }}
+          REQUEST_RELEASE_REF: ${{ inputs.release_ref }}
+          REQUEST_REPAIR_ACTION: ${{ inputs.repair_action }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -370,11 +387,11 @@ jobs:
           {
             echo "## Catalog Assets CDN State Repair"
             echo ""
-            echo "- Environment: ${{ inputs.environment }}"
-            echo "- Requested action: ${{ inputs.repair_action }}"
-            echo "- Release ref: ${{ inputs.release_ref }}"
-            if [ -n "${{ inputs.live_cdn_id }}" ]; then
-              echo "- Supplied live CDN id: ${{ inputs.live_cdn_id }}"
+            echo "- Environment: ${TF_VAR_environment}"
+            echo "- Requested action: ${REQUEST_REPAIR_ACTION}"
+            echo "- Release ref: ${REQUEST_RELEASE_REF}"
+            if [ -n "$REQUEST_LIVE_CDN_ID" ]; then
+              echo "- Supplied live CDN id: ${REQUEST_LIVE_CDN_ID}"
             fi
-            echo "- Artifact: catalog-assets-${{ inputs.environment }}-state-repair-${{ github.run_id }}-${{ github.run_attempt }}"
+            echo "- Artifact: catalog-assets-${TF_VAR_environment}-state-repair-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           } >> "$GITHUB_STEP_SUMMARY"

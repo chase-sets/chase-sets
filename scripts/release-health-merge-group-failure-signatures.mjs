@@ -675,7 +675,7 @@ export async function collectMergeGroupFailureSignatures(options) {
 
 async function analyzeRun(options, run, recorded) {
   const workflow = run.name || options.sourceWorkflow;
-  if (!isEligibleRun(workflow, run.event)) return [];
+  if (!isEligibleRun(options, workflow, run)) return [];
   if (workflow !== "Platform Deploy") {
     const jobs = (await fetchRunJobs(options, run.id)).slice(0, options.maxJobs ?? DEFAULT_MAX_JOBS);
     return [await analyzeAttempt(options, run, jobs, jobs.filter(isFailedJob))];
@@ -942,7 +942,7 @@ async function fetchEligibleRuns(options) {
   url.searchParams.set("created", `${window.start}..${window.end}`);
   url.searchParams.set("per_page", "100");
   const runs = await fetchPaginated(options, url, (body) => body?.workflow_runs, options.maxRuns);
-  return runs.filter((run) => isEligibleRun(run.name, run.event));
+  return runs.filter((run) => isEligibleRun(options, run.name, run));
 }
 
 /**
@@ -1029,11 +1029,23 @@ async function fetchDeployJobs(options, runId) {
   return fetchPaginated(options, url, (body) => body?.jobs, MAX_DEPLOY_JOBS);
 }
 
-function isEligibleRun(workflow, event) {
+// Any branch can carry a workflow with one of these names, so the name alone does not identify a run.
+const ELIGIBLE_WORKFLOWS = new Map([
+  ["Platform PR", { path: ".github/workflows/platform-pr.yml", event: "merge_group" }],
+  ["Platform Deploy", { path: ".github/workflows/platform-production.yml", event: "workflow_dispatch" }],
+  [
+    "Platform Ephemeral Verification",
+    { path: ".github/workflows/platform-ephemeral-verification.yml", event: "workflow_dispatch" },
+  ],
+]);
+
+function isEligibleRun(options, workflow, run) {
+  const expected = ELIGIBLE_WORKFLOWS.get(workflow);
   return (
-    (workflow === "Platform PR" && event === "merge_group") ||
-    (workflow === "Platform Deploy" && event === "workflow_dispatch") ||
-    workflow === "Platform Ephemeral Verification"
+    expected !== undefined &&
+    run.path === expected.path &&
+    run.event === expected.event &&
+    run.head_repository?.full_name === options.repository
   );
 }
 

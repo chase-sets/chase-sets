@@ -931,6 +931,8 @@ const reviewedStepInsertions = [
     uses: uploadArtifact,
     occurrence: 6,
   },
+  // The decommission plan validates its dispatch before checkout; no grant moves to the new step.
+  { file: workflowPath, jobId: "decommission-live-plan", position: 1 },
 ];
 // #11174: cache preparation and restore shift only anchors, including the existing staging cache occurrence.
 const reviewedTerraformProviderCacheStepInsertions = [
@@ -1011,6 +1013,47 @@ function removeDeploymentBuilders(grants) {
       if (!named || Number(named[2]) < (record.jobId === "deploy-staging" ? 21 : 16)) return record;
       return { ...record, stepAnchor: named[1] + (Number(named[2]) - 2) };
     });
+}
+
+// Each deploy job stores Terraform's errored state with the Spaces credentials only. The store step takes the capture
+// step's position, a step without secrets takes the upload's, and later uploads move up one occurrence. The finished
+// observability state migration workflow is retired with all of its grants.
+function applyErroredStateStorage(grants) {
+  const migration = ".github/workflows/platform-observability-state-migration.yml";
+  const upload = "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a";
+  const jobs = [
+    { jobId: "deploy-staging", environment: "staging", position: 25, retiredUpload: 3 },
+    { jobId: "deploy-production", environment: "production", position: 31, retiredUpload: 2 },
+  ];
+  const secrets = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"];
+  expect(grants.filter((record) => record.file === migration)).toHaveLength(67);
+  let current = grants.filter((record) => record.file !== migration);
+  for (const { jobId, environment, position, retiredUpload } of jobs) {
+    const inJob = (record) => record.file === workflowPath && record.jobId === jobId;
+    const capture = `name:Capture ${environment} Terraform errored state#${position}`;
+    const retired = (record) =>
+      inJob(record) &&
+      (record.stepAnchor === `${upload}#${retiredUpload}` ||
+        (record.stepAnchor === capture && record.secretName === "DIGITALOCEAN_ACCESS_TOKEN"));
+    const grantsFor = (stepAnchor, names) =>
+      names.map((secretName) => ({ file: workflowPath, jobId, stepAnchor, secretName, purpose: "terraform-infra" }));
+    expect(multiset(current.filter(retired))).toEqual(
+      multiset([...grantsFor(`${upload}#${retiredUpload}`, secrets), ...grantsFor(capture, secrets.slice(0, 1))]),
+    );
+    current = current
+      .filter((record) => !retired(record))
+      .map((record) => {
+        if (!inJob(record)) return record;
+        if (record.stepAnchor === capture) {
+          return { ...record, stepAnchor: `name:Store ${environment} Terraform errored state#${position}` };
+        }
+        const occurrence = record.stepAnchor.startsWith(`${upload}#`)
+          ? Number(record.stepAnchor.slice(upload.length + 1))
+          : 0;
+        return occurrence > retiredUpload ? { ...record, stepAnchor: `${upload}#${occurrence - 1}` } : record;
+      });
+  }
+  return current;
 }
 
 function movePreviewCleanupWorker(record) {
@@ -1588,7 +1631,7 @@ describe("managed Postgres authority source generator", () => {
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
     );
-    expected.grants = removeDeploymentBuilders(expected.grants)
+    expected.grants = applyErroredStateStorage(removeDeploymentBuilders(expected.grants))
       .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
       .map(moveReviewedPreviewCleanupAnchors);
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.

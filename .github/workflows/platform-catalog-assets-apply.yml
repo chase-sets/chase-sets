@@ -19,9 +19,8 @@ on:
           - plan
           - apply
       release_ref:
-        description: Ref to check out. Defaults to main.
-        required: false
-        default: main
+        description: Exact lowercase 40-character commit SHA at the head of main. Mutable refs are rejected.
+        required: true
         type: string
       catalog_asset_object_path:
         description: Optional known public object path to verify through the CDN after apply. Do not use private or unreleased assets.
@@ -54,6 +53,9 @@ jobs:
     steps:
       - name: Confirm catalog-assets operation
         env:
+          REQUEST_CONFIRM: ${{ inputs.confirm }}
+          REQUEST_MODE: ${{ inputs.mode }}
+          REQUEST_RELEASE_REF: ${{ inputs.release_ref }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -61,9 +63,17 @@ jobs:
           TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
           set -euo pipefail
-          expected="${{ inputs.mode }} catalog-assets ${{ inputs.environment }}"
-          if [ "${{ inputs.confirm }}" != "$expected" ]; then
+          expected="${REQUEST_MODE} catalog-assets ${TF_VAR_environment}"
+          if [ "$REQUEST_CONFIRM" != "$expected" ]; then
             echo "Confirmation text did not match exactly; expected '${expected}'." >&2
+            exit 1
+          fi
+          if ! printf '%s' "$REQUEST_RELEASE_REF" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "release_ref must be an exact lowercase 40-character commit SHA; mutable refs are rejected." >&2
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != "refs/heads/main" ] || [ "$GITHUB_SHA" != "$REQUEST_RELEASE_REF" ]; then
+            echo "Catalog-assets runs must execute the reviewed workflow from main at the exact release_ref commit." >&2
             exit 1
           fi
 
@@ -98,7 +108,7 @@ jobs:
         run: |
           terraform init \
             -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config=key=catalog-assets/${{ inputs.environment }}.tfstate \
+            -backend-config=key="catalog-assets/${TF_VAR_environment}.tfstate" \
             -backend-config=region=us-east-1 \
             -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
             -backend-config=skip_credentials_validation=true \
@@ -140,7 +150,7 @@ jobs:
           set -euo pipefail
           terraform plan -out=tfplan
           mkdir -p ../../../artifacts/catalog-assets
-          terraform show -no-color tfplan > ../../../artifacts/catalog-assets/${{ inputs.environment }}-catalog-assets-plan.txt
+          terraform show -no-color tfplan > "../../../artifacts/catalog-assets/${TF_VAR_environment}-catalog-assets-plan.txt"
 
       - name: Upload catalog-assets Terraform plan
         env:
@@ -189,6 +199,7 @@ jobs:
 
       - name: Verify CDN object delivery
         env:
+          REQUEST_OBJECT_PATH: ${{ inputs.catalog_asset_object_path }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -199,7 +210,7 @@ jobs:
         run: |
           set -euo pipefail
           public_base_url="$(terraform output -raw public_base_url)"
-          object_path="${{ inputs.catalog_asset_object_path }}"
+          object_path="$REQUEST_OBJECT_PATH"
           object_path="${object_path#/}"
           if printf '%s' "$object_path" | grep -Eq '(^|/)\.\.(/|$)'; then
             echo "Catalog asset object path must not contain traversal segments." >&2
@@ -214,6 +225,9 @@ jobs:
 
       - name: Summarize catalog-assets operation
         env:
+          REQUEST_MODE: ${{ inputs.mode }}
+          REQUEST_OBJECT_PATH: ${{ inputs.catalog_asset_object_path }}
+          REQUEST_RELEASE_REF: ${{ inputs.release_ref }}
           AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
@@ -224,13 +238,13 @@ jobs:
           {
             echo "## Catalog Assets Terraform"
             echo ""
-            echo "- Environment: ${{ inputs.environment }}"
-            echo "- Mode: ${{ inputs.mode }}"
-            echo "- Release ref: ${{ inputs.release_ref }}"
-            echo "- Plan artifact: catalog-assets-${{ inputs.environment }}-terraform-plan-${{ github.run_id }}-${{ github.run_attempt }}"
-            if [ "${{ inputs.mode }}" = "apply" ]; then
+            echo "- Environment: ${TF_VAR_environment}"
+            echo "- Mode: ${REQUEST_MODE}"
+            echo "- Release ref: ${REQUEST_RELEASE_REF}"
+            echo "- Plan artifact: catalog-assets-${TF_VAR_environment}-terraform-plan-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+            if [ "$REQUEST_MODE" = "apply" ]; then
               echo "- Bucket root privacy check: required and executed"
-              if [ -n "${{ inputs.catalog_asset_object_path }}" ]; then
+              if [ -n "$REQUEST_OBJECT_PATH" ]; then
                 echo "- CDN object delivery check: required and executed"
               else
                 echo "- CDN object delivery check: skipped; provide a support-safe known object path before closing #3586"

@@ -31,6 +31,7 @@ jobs:
         env:
           NODE_OPTIONS: --no-deprecation
         with:
+          version: 2.19.0
           token: ${{ secrets.DIGITALOCEAN_READONLY_TOKEN }}
 
       - name: Build drift digest
