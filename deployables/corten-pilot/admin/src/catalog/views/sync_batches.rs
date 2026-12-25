@@ -3,6 +3,7 @@
 //! progress with its commands. Every command is a plain form, so the page works without
 //! JavaScript; on a phone the form's fields stack and each table row is a card.
 use corten::prelude::*;
+use platform::callout::Callout;
 use platform::buttons::{destructive, outline, primary};
 
 use super::{Tone, TonePill};
@@ -68,13 +69,13 @@ fn Heading<'a>(t: Cat, back: &'a str) -> impl Render {
 #[component(css = SyncBatchPage)]
 fn Notice<'a>(tone: Tone, title: &'a str, text: &'a str) -> impl Render {
     let (hue, role) = match tone {
-        Tone::Danger => (Danger, "alert"),
-        Tone::Warning => (Warning, "status"),
-        Tone::Success => (Success, "status"),
-        Tone::Info | Tone::Neutral => (Info, "status"),
+        Tone::Danger => (Callout::DANGER, "alert"),
+        Tone::Warning => (Callout::WARNING, "status"),
+        Tone::Success => (Callout::SUCCESS, "status"),
+        Tone::Info | Tone::Neutral => (Callout::INFO, "status"),
     };
     html! {
-        <div class={(Banner, hue)} role={role}>
+        <div class={hue} role={role}>
             <p class={Strong}>{title}</p>
             <p>{text}</p>
         </div>

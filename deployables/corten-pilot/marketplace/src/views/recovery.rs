@@ -1,7 +1,7 @@
 use corten::{prelude::*, view::AttrValue};
 use platform::{
     buttons::{outline, primary},
-    callout::Callout,
+    callout::{Callout, CalloutApart},
 };
 
 use crate::{
@@ -121,5 +121,5 @@ pub fn WriteForm<'a, I: Id + AttrValue, A: AttrValue, C: Render>(
 /// A message about the list (marketplace's tinted card).
 #[component(css = Recovery)]
 pub fn Notice<'a>(text: &'a str) -> impl Render {
-    html! { <p class={(Callout::INFO, Apart)}>{text}</p> }
+    html! { <p class={(Callout::INFO, CalloutApart {})}>{text}</p> }
 }

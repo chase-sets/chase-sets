@@ -8,6 +8,7 @@ use corten::{
     prelude::*,
 };
 
+use platform::callout::Callout;
 use platform::{
     glyphs,
     surface::{Elevation, Surface},
@@ -145,7 +146,7 @@ fn QueueParts<'a>(t: Ops, p: Pilot, queue: &'a Queue) -> impl Render {
         let incomplete = queue.degraded || !unavailable.is_empty();
         if incomplete {
             <section class={Part} aria-labelledby="attention-degraded-title">
-                <div class={Degraded} role="status">
+                <div class={(Callout::DANGER, Degraded)} role="status">
                     <h2 class={Heading} id="attention-degraded-title">
                         <Icon glyph={glyphs::WARNING} />
                         {t.attention_degraded_title()}
@@ -153,7 +154,7 @@ fn QueueParts<'a>(t: Ops, p: Pilot, queue: &'a Queue) -> impl Render {
                     <p class={Muted}>{t.attention_degraded_description()}</p>
                     for health in &unavailable {
                         let (words, code) = reason(t, p, health);
-                        <p class={Unavailable}>
+                        <p>
                             {t.attention_source_unavailable(crate::text::ops::AttentionSourceUnavailable { source: source(t, &health.id), reason: words })}
                             if let Some(code) = code {
                                 " "

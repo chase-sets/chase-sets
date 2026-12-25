@@ -18,6 +18,7 @@ use crate::{
     text::{Ops, Pilot},
     views::{Here, small, toned_by_name},
 };
+use platform::callout::Callout;
 use platform::buttons::{outline, primary};
 
 /// The selector kinds whose values the API lists; a kind with no values listed is typed.
@@ -201,7 +202,7 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
                 <p class={Muted}>{o.lep_description()}</p>
             </header>
             if let Some(refusal) = &screen.refusal {
-                <p class={Alert} role="alert">{refusal}</p>
+                <p class={Callout::DANGER} role="alert">{refusal}</p>
             }
             <div class={Panels}>
                 <section class={Card} aria-labelledby="lep-current">
@@ -261,7 +262,7 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
                         {o.lep_diff(crate::text::ops::LepDiff { added: &ids(&validation.semantic_diff.added_rule_ids), changed: &ids(&validation.semantic_diff.changed_rule_ids), removed: &ids(&validation.semantic_diff.removed_rule_ids) }).to_string()}
                     </p>
                     if !validation.diagnostics.is_empty() {
-                        <ul class={(Alert, Diagnostics)} role="alert">
+                        <ul class={Callout::DANGER} role="alert">
                             for diagnostic in &validation.diagnostics {
                                 <li class={Words}>{format!("{}: {}", diagnostic.path, diagnostic.message)}</li>
                             }

@@ -5,6 +5,7 @@
 //! `dialog::modalClosedBy` makes it modal and sends Escape to that link. Each case and remedy action
 //! is its own form, so none needs a script; the remedy lifecycle, Other actions and the full case
 //! context are `<details>`.
+use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{destructive, outline, primary},
     theme::gap_1,
@@ -204,36 +205,32 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
             <p class={Muted}>{t.ops_description()}</p>
         </header>
         if screen.unavailable {
-            <div class={Note} role="alert">
-                <Tag words={t.ops_unavailable()} tone="warning" />
-                <p class={Muted}>{t.ops_route_request_failed()}</p>
+            <div class={(Callout::WARNING, CalloutApart {})} role="alert">
+                <strong>{t.ops_unavailable()}</strong>
+                <p>{t.ops_route_request_failed()}</p>
             </div>
         }
         if screen.selected_failed {
-            <p class={Alert} role="alert">{t.ops_error()}": "{t.ops_route_request_failed()}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{t.ops_error()}": "{t.ops_route_request_failed()}</p>
         }
         if screen.selected.is_none() {
             if let Some(refusal) = &screen.refusal {
-                <p class={Alert} role="alert">{refusal}</p>
+                <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
             }
         }
         if let Some(e) = &screen.escalation {
-            <div class={Note} role="status">
-                if e.capped {
-                    <Tag words={t.ops_partial()} tone="warning" />
-                } else {
-                    <Tag words={t.ops_success()} tone="success" />
-                }
-                <p class={Strong}>
+            <div class={(if e.capped { Callout::WARNING } else { Callout::SUCCESS }, CalloutApart {})} role="status">
+                <strong>{if e.capped { t.ops_partial() } else { t.ops_success() }}</strong>
+                <p>
                     {t.ops_escalation_result(crate::text::sup::OpsEscalationResult { escalated: e.escalated, skipped: e.skipped })}
                 </p>
                 if e.capped {
-                    <p class={Muted}>{t.ops_escalation_capped(e.total)}</p>
+                    <p>{t.ops_escalation_capped(e.total)}</p>
                 }
             </div>
         }
         if screen.catching_up && screen.selected.is_none() {
-            <p class={Note} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
         }
         <section class={Part}>
             <h2 class={Heading}>{t.ops_queue_title()}</h2>
@@ -439,13 +436,13 @@ fn RequestSheet<'a>(
                 <a ref={back} class={Close} href={&close} aria-label={t.ops_drawer_close()}>"×"</a>
             </header>
             if let Some(words) = screen.action.as_deref().and_then(|a| done(t, a)) {
-                <p class={Note} role="status">{words}</p>
+                <p class={(Callout::SUCCESS, CalloutApart {})} role="status">{words}</p>
             }
             if screen.catching_up {
-                <p class={Note} role="status">{p.error_pending()}</p>
+                <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
             }
             if let Some(refusal) = &screen.refusal {
-                <p class={Alert} role="alert">{refusal}</p>
+                <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
             }
             <dl class={Facts}>
                 <div>

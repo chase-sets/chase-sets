@@ -1,6 +1,7 @@
 use corten::{form::Within, prelude::*, view::Id};
 
 use super::Draft;
+use platform::callout::Callout;
 use platform::buttons::{outline, primary};
 
 use crate::{api::Payload, app::url, form::PolicyInput, text::Msg};
@@ -64,7 +65,7 @@ pub fn FlagsNoLongerOffered<'a>(t: Msg, policy: &'a Payload) -> impl Render {
     let values = stored_flags_no_longer_offered(t, policy);
     (!values.is_empty()).then(|| {
         html! {
-            <div class={Warning} role="alert">
+            <div class={Callout::WARNING} role="alert">
                 <p class={WarningTitle}>{t.form_flags_no_longer_offered_title()}</p>
                 <p>{t.form_flags_no_longer_offered_description(values.join("; "))}</p>
             </div>

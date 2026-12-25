@@ -18,6 +18,12 @@ impl Callout {
     pub const DANGER: Self = Self { variant: AlertVariant::Destructive };
 }
 
+/// Beside a `Callout` that something follows, on a page whose parts have no gap of their own.
+#[component(css = Callout)]
+pub fn CalloutApart() -> impl ClassList {
+    Apart
+}
+
 /// Beside a `Callout`: what it says and its action share a row where both fit. Put more than one
 /// line of text in one element.
 #[component(css = Callout)]

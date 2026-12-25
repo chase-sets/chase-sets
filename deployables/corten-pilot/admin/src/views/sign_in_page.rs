@@ -4,6 +4,7 @@
 //! No script: each step is an address, each method a link and each action a form. One narrow
 //! column on every screen, every control at least --control-height tall.
 use corten::prelude::*;
+use platform::callout::Callout;
 use platform::{
     auth::{Kind, Membership, Method, passkey},
     buttons::{outline, primary},
@@ -26,20 +27,20 @@ pub fn SignInPage<'a>(t: SignInMsg, screen: &'a SignInScreen, workspace: &'a Wor
                 <p class={Muted}>{t.page_use_social_email_or_phone()}</p>
             </header>
             if let Some(error) = screen.error {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.page_sign_in_failed()}</p>
                     <p>{error}</p>
                 </div>
             } else {
                 if let Some(error) = screen.social_error {
-                    <div class={Banner} data-tone="danger" role="alert">
+                    <div class={Callout::DANGER} role="alert">
                         <p class={Strong}>{t.page_sign_in_failed()}</p>
                         <p>{error}</p>
                     </div>
                 }
             }
             if let Some(notice) = &screen.notice {
-                <div class={Banner} data-tone="success" role="status">
+                <div class={Callout::SUCCESS} role="status">
                     if *notice == Notice::MagicLinkSent {
                         <p class={Strong}>{t.page_magic_link_sent()}</p>
                         <p>{t.page_magic_link_ready_check_your_email()}</p>
@@ -208,7 +209,7 @@ fn PasskeyForm<'a>(t: SignInMsg, ask: &'a Ask, identifier: &'a str) -> impl Rend
             <input type="hidden" ref={challenge} name={f.challenge} value="">
             <input type="hidden" ref={credential_id} name={f.external_credential_id} value="">
             <input type="hidden" ref={response} name={f.webauthn_response} value="">
-            <div ref={warning} class={Banner} data-tone="warning" role="alert" tabindex="-1" hidden>
+            <div ref={warning} class={Callout::WARNING} role="alert" tabindex="-1" hidden>
                 <p class={Strong}>{t.page_passkey_unavailable()}</p>
                 <p>{t.page_passkey_sign_in_failed()}</p>
             </div>
@@ -228,7 +229,7 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
                 <p class={Muted}>{t.select_this_user_can_act_for_more()}</p>
             </header>
             if let Some(error) = error {
-                <div class={Banner} data-tone="danger" role="alert"><p>{error}</p></div>
+                <div class={Callout::DANGER} role="alert"><p>{error}</p></div>
             }
             for membership in memberships {
                 <form

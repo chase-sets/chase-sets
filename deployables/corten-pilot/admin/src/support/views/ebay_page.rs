@@ -5,6 +5,7 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::callout::{Callout, CalloutApart};
 use platform::buttons::primary;
 
 use crate::{
@@ -36,7 +37,7 @@ pub fn EbayPage<'a>(t: Sup, screen: &'a EbayScreen) -> impl Render {
             </form>
         </section>
         if screen.failed {
-            <p class={Alert} role="alert">{t.ebay_error()}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{t.ebay_error()}</p>
         }
         if let Some(matches) = &screen.matches {
             <section class={Part}>

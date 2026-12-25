@@ -8,6 +8,7 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{destructive, outline, primary},
     ui::{
@@ -296,10 +297,10 @@ pub fn ItemPage<'a>(t: Ops, p: Pilot, screen: &'a ItemScreen) -> impl Render {
             }
         </div>
         if let Some(refusal) = &screen.refusal {
-            <p class={Alert} role="alert">{refusal}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={Note} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
         }
         <div class={Panels}>
             <section class={Panel}>
@@ -600,10 +601,10 @@ pub fn AlertPage<'a>(t: Ops, p: Pilot, screen: &'a AlertScreen) -> impl Render {
             <a class={outline()} href={risk_url::Risks::default()}>{t.risk_back()}</a>
         </div>
         if let Some(refusal) = &screen.refusal {
-            <p class={Alert} role="alert">{refusal}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={Note} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
         }
         <div class={Panels}>
             <section class={Panel}>

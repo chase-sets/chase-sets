@@ -7,6 +7,7 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{outline, primary},
     ui::{
@@ -112,10 +113,10 @@ pub fn FeedbackPage<'a>(t: Sup, p: Pilot, screen: &'a ListScreen) -> impl Render
     html! {
         <crate::views::PageHeader eyebrow={t.fb_eyebrow()} title={t.fb_title()} description={t.fb_description()} />
         if let Some(refusal) = &screen.refusal {
-            <p class={Alert} role="alert">{refusal}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={Note} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
         }
         <dl class={(KitStats { surface: StatsSurface::Cards }, Counts)}>
             <Stat label={t.fb_total()} value={m.total_count} note="" tone={StatTone::Neutral} />
@@ -291,10 +292,10 @@ pub fn FeedbackItemPage<'a>(t: Sup, p: Pilot, screen: &'a ItemScreen) -> impl Re
             }
         </div>
         if let Some(refusal) = &screen.refusal {
-            <p class={Alert} role="alert">{refusal}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={Note} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
         }
         <div class={Panels}>
             <section class={Panel}>

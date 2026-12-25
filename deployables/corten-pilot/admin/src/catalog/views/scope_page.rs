@@ -4,6 +4,7 @@
 //! jobs and the language editions. Every write is a plain form; a reject or revoke's reason is folded under its
 //! button (`<details>`), and Propose mapping is a dialog, so the page works without JavaScript.
 use corten::prelude::*;
+use platform::callout::Callout;
 use platform::{
     buttons::outline,
     theme::gap_1,
@@ -128,7 +129,7 @@ fn ScopeHeader<'a>(t: Cat, p: Pilot, screen: &'a ScopeScreen, refused: Option<&'
         </div>
         <p class={Lead}>{t.scope_detail_description()}</p>
         if let Some(message) = refused {
-            <div class={(Banner, Danger)} role="alert">
+            <div class={Callout::DANGER} role="alert">
                 <p class={BannerTitle}>{p.scope_refused()}</p>
                 <p>{message}</p>
             </div>
@@ -179,7 +180,7 @@ fn WorkspacePart<'a>(t: Cat, p: Pilot, req: &'a Req, screen: &'a ScopeScreen, hr
                     />
                 }
                 None => {
-                    <div class={(Banner, Warning)} role="status">
+                    <div class={Callout::WARNING} role="status">
                         <p>{p.scope_workspace_unread()}</p>
                     </div>
                     <a class={Link} href={href}>{p.scope_workspace_open()}</a>
@@ -344,42 +345,42 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, journey: &'a Journey) -> impl Render {
         Condition::Empty => (
             t.scope_detail_journey_status_empty(),
             Tone::Neutral,
-            Info,
+            Callout::INFO,
             t.scope_detail_journey_banner_empty_title(),
             t.scope_detail_journey_banner_empty_description(),
         ),
         Condition::PartialFailure => (
             t.scope_detail_journey_status_partial_failure(),
             Tone::Warning,
-            Warning,
+            Callout::WARNING,
             t.scope_detail_journey_banner_partial_failure_title(),
             t.scope_detail_journey_banner_partial_failure_description(),
         ),
         Condition::Blocked => (
             t.scope_detail_journey_status_blocked(),
             Tone::Danger,
-            Danger,
+            Callout::DANGER,
             t.scope_detail_journey_banner_blocked_title(),
             t.scope_detail_journey_banner_blocked_description(),
         ),
         Condition::Conflict => (
             t.scope_detail_journey_status_conflict(),
             Tone::Warning,
-            Warning,
+            Callout::WARNING,
             t.scope_detail_journey_banner_conflict_title(),
             t.scope_detail_journey_banner_conflict_description(),
         ),
         Condition::ProjectionLag => (
             t.scope_detail_journey_status_projection_lag(),
             Tone::Warning,
-            Warning,
+            Callout::WARNING,
             t.scope_detail_journey_banner_projection_lag_title(),
             t.scope_detail_journey_banner_projection_lag_description(),
         ),
         Condition::Ready => (
             t.scope_detail_journey_status_ready(),
             Tone::Success,
-            Success,
+            Callout::SUCCESS,
             t.scope_detail_journey_banner_ready_title(),
             t.scope_detail_journey_banner_ready_description(),
         ),
@@ -396,7 +397,7 @@ fn JourneyPart<'a>(t: Cat, p: Pilot, journey: &'a Journey) -> impl Render {
                 <TonePill text={status} tone={tone} />
             </div>
             <p class={Muted}>{t.scope_detail_journey_description()}</p>
-            <div class={(Banner, banner)} role="status">
+            <div class={banner} role="status">
                 <p class={BannerTitle}>{title}</p>
                 <p>{description}</p>
             </div>
@@ -550,14 +551,14 @@ pub fn CoveragePart<'a>(
             }
             match coverage {
                 None => {
-                    <div class={(Banner, Warning)} role="status">
+                    <div class={Callout::WARNING} role="status">
                         <p class={BannerTitle}>{t.scope_detail_coverage_partial_title()}</p>
                         <p>{t.scope_detail_coverage_partial_description()}</p>
                     </div>
                 }
                 Some(_) => {
                     if draft {
-                        <div class={(Banner, Warning)} role="status">
+                        <div class={Callout::WARNING} role="status">
                             <p class={BannerTitle}>{t.coverage_draft_banner_title()}</p>
                             <p>{t.coverage_draft_banner_description()}</p>
                         </div>
@@ -729,7 +730,7 @@ fn ProposeDialog<'a>(t: Cat, p: Pilot, action: &'a str, back: Option<&'a (Propos
         >
             <form method="post" action={action} class={Propose}>
                 if let Some(message) = message.filter(|m| !m.is_empty()) {
-                    <p class={FormError} role="alert">{message}</p>
+                    <p class={Callout::DANGER} role="alert">{message}</p>
                 }
                 <label class={Field}>
                     <span class={Label}>{t.coverage_provider_key()}</span>
@@ -795,7 +796,7 @@ fn JobsPart<'a>(t: Cat, p: Pilot, id: &'a str, jobs: Option<&'a Jobs>, cursor: O
             <p class={Muted}>{t.scope_detail_candidate_review_jobs_description()}</p>
             match jobs {
                 None => {
-                    <div class={(Banner, Warning)} role="status">
+                    <div class={Callout::WARNING} role="status">
                         <p class={BannerTitle}>{t.scope_detail_candidate_review_jobs_unavailable_title()}</p>
                         <p>{t.scope_detail_candidate_review_jobs_unavailable_description()}</p>
                     </div>
@@ -879,7 +880,7 @@ fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Ren
                     <span>{kind}</span>
                     <span class={Muted}>{&job.job_id}</span>
                     if failed {
-                        <span class={(Banner, Danger)} role="note">
+                        <span class={Callout::DANGER} role="note">
                             <span class={BannerTitle}>{t.scope_detail_candidate_review_jobs_failure_title()}</span>
                             <span>
                                 {job.error_message.as_deref().unwrap_or(t.scope_detail_candidate_review_jobs_failure_unknown())}
@@ -1027,7 +1028,7 @@ pub fn AliasReviewPart<'a>(
         match review {
             None => {
                 if failed {
-                    <div class={(Banner, Warning, AllScopes)} role="status" data-alias-review="all-scopes">
+                    <div class={(Callout::WARNING, AllScopes)} role="status" data-alias-review="all-scopes">
                         <p class={BannerTitle}>{t.alias_review_title()}</p>
                         <p>{t.alias_review_unavailable()}</p>
                     </div>
@@ -1337,11 +1338,11 @@ pub enum InboxTone {
 /// The title, what the inbox is for, and how much waits.
 #[component(css = ScopePage)]
 pub fn InboxHeader<'a>(t: Cat, summary: &'a str, tone: InboxTone) -> impl Render {
-    let tone = if tone == InboxTone::Warning { Warning } else { Success };
+    let tone = if tone == InboxTone::Warning { Callout::WARNING } else { Callout::SUCCESS };
     html! {
         <h1 class={PageTitle}>{t.inbox_unmapped_scope_inbox()}</h1>
         <p class={Lead}>{t.inbox_description()}</p>
-        <div class={(Banner, tone)} role="status">
+        <div class={tone} role="status">
             <p class={BannerTitle}>{t.inbox_summary_title()}</p>
             <p>{summary}</p>
         </div>
@@ -1380,7 +1381,7 @@ pub fn InboxRow<'a>(t: Cat, group: &'a crate::catalog::coverage::Group) -> impl 
 #[component(css = ScopePage)]
 pub fn Refused<'a>(p: Pilot, message: &'a str) -> impl Render {
     html! {
-        <div class={(Banner, Danger)} role="alert">
+        <div class={Callout::DANGER} role="alert">
             <p class={BannerTitle}>{p.scope_refused()}</p>
             <p>{message}</p>
         </div>

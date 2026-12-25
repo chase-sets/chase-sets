@@ -11,6 +11,7 @@ use corten::{
     prelude::*,
     view::{AttrValue, Id},
 };
+use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
     ui::table::{CellLabel, TableLayout},
@@ -840,10 +841,10 @@ pub fn ContentsPart<'a>(
         <div id={ids::CONTENTS}>
             <ItemPage title={t.item_product_contents()}>
                 if screen.contents.is_none() || screen.containers.is_none() {
-                    <p class={Alert} role="alert">{p.item_contents_unavailable()}</p>
+                    <p class={Callout::WARNING} role="alert">{p.item_contents_unavailable()}</p>
                 }
                 if changed {
-                    <p class={Alert} role="alert">{p.item_contents_changed()}</p>
+                    <p class={Callout::WARNING} role="alert">{p.item_contents_changed()}</p>
                 }
                 <Disclosure title={t.item_contents()} summary={&summary} tone={tone(!lines.is_empty(), "info")} open={open}>
                     if editable && screen.contents.is_some() {
@@ -1207,7 +1208,7 @@ pub fn PublishForm<'a>(t: Cat, id: &'a str, form: &'a Draft<PublishInput>, readi
             {form.errors.form_message()}
             <KeyValues items={&status} />
             if !readiness.missing_tokens.is_empty() {
-                <p class={Alert}>{t.item_display_identity_missing_tokens(&missing)}</p>
+                <p class={Callout::WARNING}>{t.item_display_identity_missing_tokens(&missing)}</p>
             }
             <div class={Footer}>
                 if readiness.retryable || !form.errors.is_empty() {

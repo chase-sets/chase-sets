@@ -2,6 +2,7 @@
 //! the article cards. No script: the contents are links, and the article's sticky contents column
 //! is CSS.
 use corten::prelude::*;
+use platform::callout::Callout;
 use platform::buttons::outline;
 
 use crate::{
@@ -128,7 +129,7 @@ pub fn HelpArticlePage<'a>(
             </header>
             <p class={Note}>{t.last_reviewed(&help::long_date(t, &article.reviewed_at))}</p>
             for change in &values.changes {
-                <div class={Banner} role="status">
+                <div class={Callout::INFO} role="status">
                     <p class={BannerTitle}>{t.changing_on(&help::long_date(t, change))}</p>
                     <p>{p.help_change()}</p>
                 </div>

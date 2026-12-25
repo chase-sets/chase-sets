@@ -7,6 +7,7 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{outline, primary},
     ui::{
@@ -184,7 +185,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
         <section class={Part}>
             <h2 class={Heading}>{t.csat_filters()}</h2>
             if let Some(reason) = &screen.refused {
-                <p class={Alert} role="alert">
+                <p class={(Callout::DANGER, CalloutApart {})} role="alert">
                     <strong>{t.csat_refused_title()}</strong>
                     {" "}
                     {refusal(t, reason)}
@@ -390,7 +391,7 @@ pub fn CsatPage<'a>(t: Sup, p: Pilot, screen: &'a CsatScreen) -> impl Render {
                 <p class={Muted}>{t.csat_safe_export()}</p>
             </section>
         } else if screen.refused.is_none() {
-            <p class={Alert} role="alert">{p.error_failed()}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{p.error_failed()}</p>
         }
     }
 }

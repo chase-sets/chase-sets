@@ -5,6 +5,7 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::callout::Callout;
 use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
 
 use crate::{
@@ -115,7 +116,7 @@ fn Part<'a>(o: Ops, req: &'a Req, which: &'static str, section: &'a Section) -> 
                 </div>
             } else {
                 if section.state == "partial" {
-                    <p class={Note} role="status">{o.pc_partial()}</p>
+                    <p class={Callout::WARNING} role="status">{o.pc_partial()}</p>
                 }
                 if section.rows.is_empty() {
                     <div class={Nothing}>

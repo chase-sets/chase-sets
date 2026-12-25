@@ -44,33 +44,6 @@
 .words {
   overflow-wrap: anywhere;
 }
-.warn,
-.alert,
-.note {
-  display: grid;
-  gap: var(--space-1);
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid transparent;
-  border-radius: var(--radius-lg);
-}
-.warn p,
-.alert p {
-  margin: 0;
-}
-.warn {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-.alert {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
-.note {
-  border-color: var(--color-info);
-  background: var(--color-info-soft);
-}
 .panel {
   display: grid;
   gap: var(--space-3);

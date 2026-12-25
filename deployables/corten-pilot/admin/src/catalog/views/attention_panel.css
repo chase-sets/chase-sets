@@ -212,40 +212,8 @@
 .banner button {
   scroll-margin-block: 6rem;
 }
-.banner {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: center;
-  justify-content: space-between;
-  margin-block-end: var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid;
-  border-radius: var(--radius-lg);
-}
-.banner p,
-.unavailable p {
-  margin: 0;
-}
 .banner-title {
   font-weight: 600;
-}
-.done {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-}
-.failed,
-.unavailable {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-.unavailable {
-  display: grid;
-  gap: var(--space-1);
-  margin-block-end: var(--space-5);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-warning);
-  border-radius: var(--radius-lg);
 }
 .sheet {
   display: grid;

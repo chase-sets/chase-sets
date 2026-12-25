@@ -9,6 +9,7 @@ use corten::{
     prelude::*,
     view::{AttrValue, Id},
 };
+use platform::callout::{Callout, CalloutApart, CalloutBeside};
 use platform::{
     glyphs,
     ui::{
@@ -68,7 +69,7 @@ pub fn AttentionPanel<'a>(t: Cat, query: &'a ScopeQuery, queue: Option<&'a Atten
     html! {
         match queue {
             None => {
-                <div class={Unavailable} role="status">
+                <div class={(Callout::WARNING, CalloutApart {})} role="status">
                     <p class={BannerTitle}>{t.attention_unavailable_title()}</p>
                     <p>{t.attention_unavailable_description()}</p>
                 </div>
@@ -571,7 +572,7 @@ pub fn AttentionBanner<'a>(
     html! {
         match done {
             AttentionDone::Queued => {
-                <div class={(Banner, Done)} role="status">
+                <div class={(Callout::SUCCESS, CalloutApart {}, CalloutBeside {}, Banner)} role="status">
                     <div>
                         <p class={BannerTitle}>{t.feedback_queued_title()}</p>
                         <p>{t.feedback_queued_description()}</p>
@@ -596,7 +597,7 @@ pub fn AttentionBanner<'a>(
                     AttentionDone::AliasRevoked => AliasDone::Revoked,
                     _ => AliasDone::Deferred,
                 };
-                <div class={(Banner, Done)} role="status">
+                <div class={(Callout::SUCCESS, CalloutApart {}, CalloutBeside {}, Banner)} role="status">
                     <div>
                         <p class={BannerTitle}>{alias.title(t)}</p>
                         <p>{alias.description(t)}</p>
@@ -604,7 +605,7 @@ pub fn AttentionBanner<'a>(
                 </div>
             }
             AttentionDone::Failed => {
-                <div class={(Banner, Failed)} role="alert">
+                <div class={(Callout::WARNING, CalloutApart {})} role="alert">
                     <div>
                         <p class={BannerTitle}>{t.feedback_error_title()}</p>
                         <p>{t.feedback_failed()}</p>

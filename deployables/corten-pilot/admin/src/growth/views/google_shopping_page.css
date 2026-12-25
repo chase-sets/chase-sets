@@ -144,21 +144,6 @@
   flex-wrap: wrap;
   gap: var(--space-1);
 }
-.alert {
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-danger);
-  border-radius: var(--radius-lg);
-  background: var(--color-danger-soft);
-}
-.done {
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-success);
-  border-radius: var(--radius-lg);
-  background: var(--color-success-soft);
-  font-weight: 600;
-}
 .scroll {
   overflow-x: auto;
   border: 1px solid var(--color-border);
