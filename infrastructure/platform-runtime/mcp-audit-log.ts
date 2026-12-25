@@ -1,6 +1,9 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { McpAuditRecord } from "./mcp";
+import { agentActivityReason, type AgentActivityReason } from "./mcp-activity-reasons";
+
+export type { AgentActivityReason } from "./mcp-activity-reasons";
 
 // A durable, queryable read model built directly off the existing MCP audit sink
 // (`McpAuditSink`, `infrastructure/platform-runtime/mcp.ts`). Every native MCP
@@ -44,7 +47,10 @@ export type AgentGrantActivityRecord = Readonly<{
   resourceUri: string | null;
   auditEventName: string | null;
   targetType: string | null;
+  /** Diagnostic text as the audit log stored it: an open set that can hold a handler's error. Never send it to a client. */
   reason: string | null;
+  /** The closed reason to show; null when the call has none. */
+  reasonCode: AgentActivityReason | null;
   limitKind: string | null;
 }>;
 
@@ -143,16 +149,18 @@ export function createPostgresMcpAuditLog(pool: PgQueryable): PostgresMcpAuditLo
 }
 
 function mapAuditLogRow(row: AuditLogRow): AgentGrantActivityRecord {
+  const outcome = isAuditOutcome(row.outcome) ? row.outcome : "failed";
   return {
     id: row.id,
     occurredAt: row.occurred_at,
-    outcome: isAuditOutcome(row.outcome) ? row.outcome : "failed",
+    outcome,
     method: row.method,
     toolName: row.tool_name,
     resourceUri: row.resource_uri,
     auditEventName: row.audit_event_name,
     targetType: row.target_type,
     reason: row.reason,
+    reasonCode: agentActivityReason(outcome, row.reason),
     limitKind: row.limit_kind,
   };
 }
