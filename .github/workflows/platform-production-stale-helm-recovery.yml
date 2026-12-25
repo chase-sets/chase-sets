@@ -211,6 +211,7 @@ jobs:
             --repository "$PLATFORM_IMAGE_REPOSITORY" \
             --tag "$RECOVERY_MARKER_COMMIT" \
             --digest "$RECOVERY_OCI_INDEX_DIGEST" \
+            --platform-digest "$RECOVERY_PLATFORM_DIGEST" \
             --index-manifest "$RECOVERY_INDEX_PATH" \
             --platform linux/amd64 \
             --last-known-good-commit "$RECOVERY_MARKER_COMMIT" \

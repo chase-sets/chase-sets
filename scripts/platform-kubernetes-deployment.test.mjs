@@ -4098,6 +4098,7 @@ describe("platform Kubernetes deployment", () => {
       sourceDescription: "Upgrade complete",
       pendingDescription: "Preparing upgrade",
       issueNumber: 7504,
+      platformDigest: rollbackDigest,
       registryName: "chase-sets",
       repository: "chase-sets-platform",
       tag: rollbackTag,
@@ -4157,6 +4158,7 @@ describe("platform Kubernetes deployment", () => {
       sourceDescription: "Upgrade complete",
       pendingDescription: "Preparing upgrade",
       issueNumber: 7504,
+      platformDigest: rollbackDigest,
       registryName: "chase-sets",
       repository: "chase-sets-platform",
       tag: rollbackTag,
@@ -4207,6 +4209,7 @@ describe("platform Kubernetes deployment", () => {
       sourceDescription: "Upgrade complete",
       pendingDescription: "Preparing upgrade",
       issueNumber: 7504,
+      platformDigest: rollbackDigest,
       registryName: "chase-sets",
       repository: "chase-sets-platform",
       tag: rollbackTag,
@@ -4363,7 +4366,10 @@ describe("platform Kubernetes deployment", () => {
     });
     const quiesced = () => rollbackWorkloadList(rollbackImageRef, { replicas: 0 });
 
-    async function recover(history, { values = rollbackValues, live = rollbackWorkloadList(), after } = {}) {
+    async function recover(
+      history,
+      { values = rollbackValues, live = rollbackWorkloadList(), after, platformDigest = rollbackDigest } = {},
+    ) {
       const calls = [];
       const rollback = vi.fn(async () => ({
         action: "rollback",
@@ -4378,6 +4384,7 @@ describe("platform Kubernetes deployment", () => {
         repository: "chase-sets-platform",
         tag: rollbackTag,
         digest: rollbackDigest,
+        platformDigest,
         lastKnownGoodCommit: rollbackTag,
         releaseTag: "release-synthetic-proof",
         env: { GITHUB_RUN_ID: "9001" },
@@ -4463,6 +4470,64 @@ describe("platform Kubernetes deployment", () => {
     });
 
     const failedWith = (description) => [pendingRollback[0], at(802, "failed", description), pendingRollback[2]];
+    const liveWith = (kind, component, annotations = {}) => {
+      const list = JSON.parse(rollbackWorkloadList());
+      const labels = component ? { "app.kubernetes.io/component": component } : {};
+      list.items.push({
+        kind,
+        metadata: { name: `proof-chase-sets-platform-${component ?? "unlabeled"}`, labels, annotations },
+        spec: { template: { spec: { containers: [{ name: component ?? "unlabeled", image: rollbackImageRef }] } } },
+      });
+      return JSON.stringify(list);
+    };
+    const withDisabledComponent = {
+      ...rollbackValues,
+      components: { ...rollbackValues.components, added: { enabled: false, kind: "service", replicas: 1 } },
+    };
+
+    it.each([
+      ["Deployment that the source does not declare", "Deployment", "added", rollbackValues],
+      ["Deployment that the source has disabled", "Deployment", "added", withDisabledComponent],
+      ["Rollout", "Rollout", "added", rollbackValues],
+      ["Job", "Job", "added", rollbackValues],
+      ["Deployment without a component label", "Deployment", undefined, rollbackValues],
+      ["collector while the source has observability off", "Deployment", "observability-cluster", rollbackValues],
+    ])("refuses a live %s, even on the source image", async (_label, kind, component, values) => {
+      for (const history of [pendingUpgrade, pendingRollback]) {
+        const { result, rollback } = await recover(history, { values, live: liveWith(kind, component) });
+        expect(result).toMatchObject({
+          result: "refused",
+          reason: expect.stringContaining(
+            `do not exist in Helm revision 801: ${kind}/proof-chase-sets-platform-${component ?? "unlabeled"}`,
+          ),
+        });
+        expect(rollback).not.toHaveBeenCalled();
+      }
+    });
+
+    it.each([
+      ["hook Job", liveWith("Job", "added", { "helm.sh/hook": "pre-upgrade" }), rollbackValues],
+      [
+        "collector of the source",
+        liveWith("Deployment", "observability-cluster"),
+        { ...rollbackValues, observability: { enabled: true } },
+      ],
+    ])("still recovers beside a %s", async (_label, live, values) => {
+      const { result, rollback } = await recover(pendingUpgrade, { live, values });
+      expect(result).toMatchObject({ result: "success" });
+      expect(rollback).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["another digest", failedCandidateDigest, "not the reviewed"],
+      ["no digest", undefined, "platformDigest"],
+      ["a malformed digest", "sha256:abc", "platformDigest must be a sha256 digest"],
+    ])("refuses before the rollback when the reviewed record has %s", async (_label, digest, reason) => {
+      const { result, rollback } = await recover(pendingUpgrade, { platformDigest: digest ?? null });
+      expect(result).toMatchObject({ result: "refused", reason: expect.stringContaining(reason) });
+      expect(rollback).not.toHaveBeenCalled();
+    });
+
     it.each([
       ["an upgrade that failed while patching", failedWith('Upgrade "proof" failed: cannot patch "x"')],
       [
@@ -5562,6 +5627,7 @@ describe("platform Kubernetes deployment", () => {
           "--revision=308",
           "--pending-revision=309",
           "--pending-status=pending-rollback",
+          `--platform-digest=${rollbackDigest}`,
           "--source-description=Upgrade complete",
           "--pending-description=Preparing upgrade",
           "--issue-number=7504",
@@ -5574,6 +5640,7 @@ describe("platform Kubernetes deployment", () => {
       sourceRevision: "308",
       pendingRevision: "309",
       pendingStatus: "pending-rollback",
+      platformDigest: rollbackDigest,
       sourceDescription: "Upgrade complete",
       pendingDescription: "Preparing upgrade",
       issueNumber: "7504",

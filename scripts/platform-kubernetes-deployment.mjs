@@ -2083,10 +2083,18 @@ export async function recoverStableStalePendingUpgrade(options = {}) {
       `Helm revision ${sourceRevision}`,
       options,
     );
+    // The reviewer approved this digest. The index check above admits any image the release tag contains.
+    const reviewedDigest = requiredSha256Digest(options.platformDigest, "platformDigest");
+    if (observedIdentity.digest !== reviewedDigest) {
+      throw new Error(
+        `Helm revision ${sourceRevision} has platform digest ${observedIdentity.digest}, not the reviewed ${reviewedDigest}.`,
+      );
+    }
     const workloadIdentities = await readApplicationWorkloadIdentities({
       ...options,
       values,
       expectedImageRef: observedIdentity.imageRef,
+      refuseWorkloadsOutsideRevision: true,
     });
     const workloadReplicas = await readApplicationWorkloadReplicas({ ...options, values });
 
@@ -2655,6 +2663,9 @@ async function readApplicationWorkloadIdentities(options) {
   }
 
   const expected = expectedPersistentApplicationWorkloads(options.values, options.release ?? defaultRelease);
+  if (options.refuseWorkloadsOutsideRevision) {
+    assertNoWorkloadsOutsideRevision(list.items, expected, options);
+  }
   const declaredComponents = new Set(
     Object.entries(options.values?.components ?? {})
       .filter(([, component]) => component?.enabled)
@@ -2744,6 +2755,23 @@ async function readApplicationWorkloadReplicas(options) {
         readyReplicas: item.status?.readyReplicas ?? 0,
       };
     });
+}
+
+// A workload that the source revision does not have shows that a later release already changed the cluster,
+// even when every workload the source does have still runs its image.
+function assertNoWorkloadsOutsideRevision(items, expected, options) {
+  const known = new Set(expected.map(workloadIdentityKey));
+  if (options.values?.observability?.enabled) {
+    known.add(`Deployment/${kubernetesComponentName(options.release ?? defaultRelease, "observability-cluster")}`);
+  }
+  const outside = items
+    .filter((item) => !Object.hasOwn(item?.metadata?.annotations ?? {}, "helm.sh/hook"))
+    .map((item) => `${item?.kind}/${item?.metadata?.name}`)
+    .filter((key) => !known.has(key))
+    .sort();
+  if (outside.length > 0) {
+    throw new Error(`Live workloads do not exist in Helm revision ${options.sourceRevision}: ${outside.join(", ")}.`);
+  }
 }
 
 function assertWorkloadReplicasRestored(workloads, sourceRevision) {
@@ -4490,7 +4518,7 @@ export function parseArgs(argv, env = process.env) {
     ].includes(command)
   ) {
     throw new Error(
-      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|scenario-seed|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--rollouts-enabled true|false] [--quiesce-workers true|false] [--preview-postgres true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>] [--github-summary <path>]",
+      "Usage: node ./scripts/platform-kubernetes-deployment.mjs <deploy|reconcile-managed-postgres-ca|scenario-seed|promote|abort|rollback|diagnostics|preview-postgres-snapshot|plan|capture-rollback-target|verify-deployment-transition|recover-stale-pending-upgrade|teardown> [--image <ref>] [--namespace <name>] [--release <name>] [--timeout <duration>] [--revision <n>] [--pending-revision <n>] [--pending-status <status>] [--platform-digest <digest>] [--source-description <text>] [--pending-description <text>] [--issue-number <n>] [--admission-out <path>] [--rollback-target <path>] [--attempts-out <path>] [--admission-retry-rollback-target <path>] [--deploy-attempts <path>] [--index-manifest <path>] [--platform <os/architecture>] [--rollouts-enabled true|false] [--quiesce-workers true|false] [--preview-postgres true|false] [--beta-wave-size <n>] [--beta-wave-rollout-exposure <10|25|50>] [--observability-exporter-endpoint <url>] [--managed-postgres-ca-sha256 <digest>] [--runtime-env NAME=VALUE] [--out <path>] [--github-output <path>] [--github-summary <path>]",
     );
   }
 
@@ -4524,6 +4552,7 @@ export function parseArgs(argv, env = process.env) {
     sourceDescription: readOption(rest, "--source-description", env.CHASE_SETS_HELM_SOURCE_DESCRIPTION),
     pendingDescription: readOption(rest, "--pending-description", env.CHASE_SETS_HELM_PENDING_DESCRIPTION),
     pendingStatus: readOption(rest, "--pending-status"),
+    platformDigest: readOption(rest, "--platform-digest"),
     issueNumber: readOption(rest, "--issue-number", env.RECOVERY_ISSUE_NUMBER),
     helmPath: readOption(rest, "--helm", env.HELM_PATH ?? "helm"),
     kubectlPath: readOption(rest, "--kubectl", env.KUBECTL_PATH ?? "kubectl"),

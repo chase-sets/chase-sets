@@ -7000,6 +7000,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(recoverStep).toContain('--revision "$RECOVERY_SOURCE_REVISION"');
     expect(recoverStep).toContain('--pending-revision "$RECOVERY_PENDING_REVISION"');
     expect(recoverStep).toContain('--pending-status "$RECOVERY_PENDING_STATUS"');
+    expect(recoverStep).toContain('--platform-digest "$RECOVERY_PLATFORM_DIGEST"');
     expect(recoverStep).toContain('--source-description "$RECOVERY_SOURCE_DESCRIPTION"');
     expect(recoverStep).toContain('--pending-description "$RECOVERY_PENDING_DESCRIPTION"');
     expect(recoverStep).toContain('--admission-out "$evidence_dir/admission.json"');
