@@ -27,18 +27,18 @@ export function quoteSellerOverhead(
   const units = requirePositiveInteger(quantity, "quantity", Number.MAX_SAFE_INTEGER);
   const currency = marketUnitPrice.currency;
   const unitPriceCents = moneyToCents(marketUnitPrice.amount);
-  const platformFeeCents = cappedRelativePlusFixed(
-    unitPriceCents,
-    requireBasisPoints(terms.platformFeeRelativeBps, "platformFeeRelativeBps"),
-    checkedMoneyCents(terms.platformFeeFixedPerUnitAmount, currency, "platformFeeFixedPerUnitAmount"),
+  // Commercial Terms caps the whole platform fee, fixed part included. A seller's handling cap limits only its
+  // relative part.
+  const platformFeeCents = capped(
+    relativeCents(unitPriceCents, requireBasisPoints(terms.platformFeeRelativeBps, "platformFeeRelativeBps")) +
+      checkedMoneyCents(terms.platformFeeFixedPerUnitAmount, currency, "platformFeeFixedPerUnitAmount"),
     checkedOptionalMoneyCents(terms.platformFeeCapPerUnitAmount, currency, "platformFeeCapPerUnitAmount"),
   );
-  const handlingCents = cappedRelativePlusFixed(
-    unitPriceCents,
-    requireBasisPoints(terms.sellerHandlingRelativeBps, "sellerHandlingRelativeBps"),
-    checkedMoneyCents(terms.sellerHandlingFixedPerUnitAmount, currency, "sellerHandlingFixedPerUnitAmount"),
-    checkedOptionalMoneyCents(terms.sellerHandlingCapPerUnitAmount, currency, "sellerHandlingCapPerUnitAmount"),
-  );
+  const handlingCents =
+    capped(
+      relativeCents(unitPriceCents, requireBasisPoints(terms.sellerHandlingRelativeBps, "sellerHandlingRelativeBps")),
+      checkedOptionalMoneyCents(terms.sellerHandlingCapPerUnitAmount, currency, "sellerHandlingCapPerUnitAmount"),
+    ) + checkedMoneyCents(terms.sellerHandlingFixedPerUnitAmount, currency, "sellerHandlingFixedPerUnitAmount");
   const unitOverheadCents = platformFeeCents + handlingCents;
   const orderOverheadCents = unitOverheadCents * BigInt(units);
   const grossCents = unitPriceCents * BigInt(units);
@@ -54,16 +54,12 @@ export function quoteSellerOverhead(
   };
 }
 
-function cappedRelativePlusFixed(
-  unitPriceCents: bigint,
-  relativeBps: number,
-  fixedCents: bigint,
-  relativeCapCents: bigint | null,
-): bigint {
-  const relativeCents = divideCeil(unitPriceCents * BigInt(relativeBps), 10_000n);
-  return (
-    (relativeCapCents === null || relativeCents < relativeCapCents ? relativeCents : relativeCapCents) + fixedCents
-  );
+function relativeCents(unitPriceCents: bigint, relativeBps: number): bigint {
+  return divideCeil(unitPriceCents * BigInt(relativeBps), 10_000n);
+}
+
+function capped(cents: bigint, capCents: bigint | null): bigint {
+  return capCents === null || cents < capCents ? cents : capCents;
 }
 
 function divideCeil(numerator: bigint, denominator: bigint): bigint {

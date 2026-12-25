@@ -69,6 +69,7 @@ export type CreateCheckoutOrdersRequest = Readonly<{
   optimizationGoal?: "lowest-total" | "fewest-shipments";
   fulfillmentPreviewRevision?: string | null;
   acknowledgedMaterialChanges?: boolean;
+  /** Accepted because Checkout still sends it; Ordering reads the holds from Checkout's own record. */
   checkoutReservations?: readonly OrderingCheckoutReservationInput[];
   /** The buyer's authenticity-check opt-in (m109). */
   authenticityCheckOptIn?: Readonly<{ selected: true; quoteFingerprint: string }>;
