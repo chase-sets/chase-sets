@@ -516,6 +516,10 @@ describe("work signal store", () => {
     expect(calls[1].sql).toContain("expires_at = GREATEST(expires_at, $6::timestamptz)");
     expect(calls[1].values[4]).toBe(JSON.stringify({ code: "projection_conflict" }));
     expect(calls[1].values[5]).toBe("2026-06-10T12:00:10.250Z");
+    // Attempts count failures in a row: success and progress start over.
+    expect(calls[0].sql).toContain("attempt_count = 0");
+    expect(calls[1].sql).toContain("attempt_count = CASE WHEN $7::boolean THEN 0 ELSE attempt_count END");
+    expect(calls[1].values[6]).toBe(false);
   });
 
   it("defers a fenced wake claim back to queued without consuming the transient claim attempt", async () => {
@@ -1324,6 +1328,49 @@ describe("work signal store read-consistency gateway", () => {
     });
 
     await expect(wait).resolves.toBe("notified");
+  });
+
+  it("listens for readiness on its own pool while every query stays on the store's pool", async () => {
+    const listened: string[] = [];
+    const queried: string[] = [];
+    const listenerQuery = vi.fn();
+    const store = createPostgresWorkSignalStore(
+      {
+        query: async (sql: string) => {
+          queried.push(sql);
+          return { rows: [], rowCount: 0 };
+        },
+        connect: async () => {
+          throw new Error("The readiness listener connected to the query pool.");
+        },
+      },
+      {
+        readConsistencyGateway: {
+          waitForReadinessNotifications: true,
+          readinessListenerPool: {
+            query: listenerQuery,
+            connect: async () => ({
+              query: async (sql: string) => {
+                listened.push(sql);
+                return { rows: [], rowCount: 0 };
+              },
+              on: () => undefined,
+              off: () => undefined,
+              release: () => undefined,
+            }),
+          },
+        },
+      },
+    );
+
+    await expect(
+      store.readConsistencyGateway?.waitForReadiness?.({ requests: [WAKE_REQUEST], timeoutMs: 100 }),
+    ).resolves.toBe("timeout");
+    await store.summarizeProjectionWakeIntentBreakdown();
+
+    expect(listened).toEqual(["LISTEN platform_projection_checkpoint_readiness"]);
+    expect(queried).toHaveLength(1);
+    expect(listenerQuery).not.toHaveBeenCalled();
   });
 
   it("registers checkpoint waiters with a bounded expiry when explicitly enabled", async () => {
