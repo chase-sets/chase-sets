@@ -93,6 +93,30 @@ Each feature owns its request endpoints, route tests, English catalog, and manif
 The public `routes/` modules only re-export the feature routes; `context.source.mjs` composes the generated `context.json`.
 The context client and server compose the feature clients using the transport and request forwarding shared by all three features.
 
+## More Than One Label for a Channel Order
+
+A later release lets a seller buy one more label for a channel order that already has one. This
+release buys none. It reads what such a label leaves in the postage ledger, and refuses safely:
+
+- A purchase of another label holds a label target of its own, which starts with the order's
+  first-label target (`<first target>:another:<labels>`). It ships as a package of its own
+  (`packageId` on the purchase) and, when it replaces a label, names that label (`replaces`).
+- An order with any held or standing label is not ready for a first label, and its address cannot
+  be corrected. Every first-label purchase reads the labels of every order in its package again
+  once it is claimed and fenced, and closes without buying if another purchase holds one.
+- A label that a recorded purchase replaces does not ship, from the moment that purchase is
+  recorded until it closes without buying or its label is given up. Its batch's label count and
+  sheets leave it out, and its place in the batch says so.
+- A void, and the count of packages still to ship, look for the label's own package.
+
+This release cannot read a batch of another label
+(`fulfillment.channel-postage-batch.confirmed-another`). After a rollback from the later release
+to this one, such a batch is not found. A purchase in it that was not settled stays that way,
+because only its seller's batch page settles a channel label purchase and no scheduled job does. A
+label bought in it cannot be printed here, and the label it replaces does not ship meanwhile. A
+rollback must stop at this release: an API from before it would buy a first label for an order
+whose only standing label is another label, and would ship a replaced label.
+
 ## Tests
 
 Run `pnpm --filter @chase-sets/fulfillment run test:watch` for the sub-second watch-mode inner loop. Run `pnpm --filter @chase-sets/fulfillment run test` before opening a PR.
