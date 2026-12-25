@@ -988,3 +988,245 @@ describe("searchDiscoveryItems exact identity tier", () => {
     expect(offsetPage.total).toBe(EXACT_TIER_ITEMS.length);
   });
 });
+
+// Field, reference and dimension filters ask each column to contain one small
+// document per selected value, which its GIN index can answer (#13779). They used
+// to compare every stored element's text. Both forms must select the same items
+// whenever ids and values are stored as JSON strings, as both projections do.
+const FACET_KINDS = [
+  { column: "field_filter_values", idKey: "fieldId", valueKey: "value", lowerCase: true },
+  { column: "reference_filter_values", idKey: "typeKey", valueKey: "referenceId", lowerCase: true },
+  { column: "dimension_filter_values", idKey: "dimensionId", valueKey: "optionId", lowerCase: false },
+] as const;
+const FACET_IDS = ["rarity", "card type", 'quo"te', "back\\slash", "n\u00famero", "Finish"] as const;
+const FACET_TEXTS = [
+  "rare",
+  "Rare",
+  "5",
+  "true",
+  "null",
+  'say "hi"',
+  "back\\slash",
+  "na\u00efve caf\u00e9",
+  "\u65e5\u672c\u8a9e",
+  "a,b",
+  "{curly}",
+  "100%",
+  "under_score",
+  "it's",
+  "tab\there",
+  "\ud83d\ude00",
+  " padded ",
+  "bad\ufffdpair",
+] as const;
+// Text a visitor could send that is stored nowhere, differs only by case or
+// padding, or carries an unpaired surrogate (sent to PostgreSQL as U+FFFD).
+const FACET_SELECTION_EXTRAS = [
+  "missing",
+  " RARE ",
+  "TRUE",
+  "",
+  "bad\ud800pair",
+  "rare,5",
+  '{"value":"rare"}',
+] as const;
+
+type FacetPair = readonly [id: string, value: string];
+type FacetSelection = Readonly<{ fields: FacetPair[]; references: FacetPair[]; dimensions: FacetPair[] }>;
+
+function facetRandom(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return state / 4_294_967_296;
+  };
+}
+
+function facetPick<T>(random: () => number, values: readonly T[]): T {
+  return values[Math.floor(random() * values.length)]!;
+}
+
+function facetGroups(pairs: readonly FacetPair[], lowerCase: boolean): Map<string, string[]> {
+  const grouped = new Map<string, string[]>();
+  for (const [rawId, rawValue] of pairs) {
+    const id = rawId.trim();
+    const value = lowerCase ? rawValue.trim().toLowerCase() : rawValue.trim();
+    if (id && value) grouped.set(id, [...new Set([...(grouped.get(id) ?? []), value])]);
+  }
+  return grouped;
+}
+
+describe("searchDiscoveryItems field, reference and dimension filters", () => {
+  let filterPool: PgTransactionalPool;
+
+  // The comparison this change replaced, kept here as the reference answer.
+  async function itemsMatchingElementText(selection: FacetSelection): Promise<string[]> {
+    const conditions = ["status = 'active'"];
+    const values: unknown[] = [];
+    const selected = [selection.fields, selection.references, selection.dimensions];
+    FACET_KINDS.forEach((kind, index) => {
+      for (const [id, texts] of facetGroups(selected[index]!, kind.lowerCase)) {
+        values.push(id, texts);
+        conditions.push(
+          `EXISTS (
+             SELECT 1
+             FROM jsonb_array_elements(${kind.column}) AS facet(value)
+             WHERE facet.value->>'${kind.idKey}' = $${values.length - 1}
+               AND facet.value->>'${kind.valueKey}' = ANY($${values.length}::text[])
+           )`,
+        );
+      }
+    });
+    const result = await filterPool.query<{ catalog_item_id: string }>(
+      `SELECT catalog_item_id FROM discovery_search_items WHERE ${conditions.join(" AND ")} ORDER BY catalog_item_id`,
+      values,
+    );
+    return result.rows.map((row) => row.catalog_item_id);
+  }
+
+  function searchParams(selection: FacetSelection): DiscoverySearchParams {
+    return {
+      fieldFilters: selection.fields.map(([fieldId, value]) => ({ fieldId, value })),
+      referenceFilters: selection.references.map(([typeKey, referenceId]) => ({ typeKey, referenceId })),
+      dimensionFilters: selection.dimensions.map(([dimensionId, optionId]) => ({ dimensionId, optionId })),
+    };
+  }
+
+  beforeAll(async () => {
+    if (!databaseBaseUrl) throw new Error("TEST_DATABASE_URL is required for the Discovery facet filter DB lane.");
+    const databaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl, ["discovery"], "facet_filters");
+    await ensureMultiContextTestDatabases(databaseBaseUrl, databaseUrls);
+    const pools = createMultiContextTestPools(databaseUrls);
+    filterPool = pools.discovery;
+    await resetMultiContextTestSchemas(pools);
+    await bootstrapContextDatabase(discoveryModule, filterPool);
+
+    const random = facetRandom(13_779);
+    const elements = (idKey: string, valueKey: string) =>
+      Array.from({ length: Math.floor(random() * 4) }, () => ({
+        [idKey]: facetPick(random, FACET_IDS),
+        [valueKey]: facetPick(random, FACET_TEXTS),
+        label: "Label",
+      }));
+    const rows: Array<
+      readonly [id: string, status: string, fields: unknown, references: unknown, dimensions: unknown]
+    > = Array.from({ length: 160 }, (_, index) => [
+      `facet_${String(index).padStart(3, "0")}`,
+      index % 20 === 19 ? "archived" : "active",
+      elements("fieldId", "value"),
+      elements("typeKey", "referenceId"),
+      elements("dimensionId", "optionId"),
+    ]);
+    rows.push(
+      // The id and the value each appear, but never on one element.
+      [
+        "facet_split",
+        "active",
+        [
+          { fieldId: "rarity", value: "true" },
+          { fieldId: "card type", value: "rare" },
+        ],
+        [],
+        [],
+      ],
+      ["facet_partial", "active", [{ fieldId: "rarity" }, { value: "rare" }, {}], [{ typeKey: "rarity" }], []],
+      [
+        "facet_all",
+        "active",
+        [{ fieldId: "rarity", value: "rare", valueLabel: "Rare", sortKind: "text", sortValue: "rare" }],
+        [{ typeKey: "rarity", referenceId: "rare", referenceLabel: "Rare" }],
+        [{ dimensionId: "Finish", optionId: "Rare", optionLabel: "Rare", displayOrder: "1" }],
+      ],
+    );
+    for (const [id, status, fields, references, dimensions] of rows) {
+      await filterPool.query(
+        `INSERT INTO discovery_search_items
+           (catalog_item_id, slug, title, status, field_filter_values, reference_filter_values,
+            dimension_filter_values, search_text, search_text_simple)
+         VALUES ($1, $1, $1, $2, $3::jsonb, $4::jsonb, $5::jsonb,
+                 to_tsvector('english', 'facet'), to_tsvector('simple', 'facet'))`,
+        [id, status, JSON.stringify(fields), JSON.stringify(references), JSON.stringify(dimensions)],
+      );
+    }
+  }, 120_000);
+
+  afterAll(async () => {
+    if (filterPool) await closeMultiContextTestPools({ discovery: filterPool });
+  });
+
+  it("selects the same items as comparing each stored element's text", async () => {
+    const random = facetRandom(2_026);
+    const ids = [...FACET_IDS, " rarity ", "unknown"];
+    const texts = [...FACET_TEXTS, ...FACET_SELECTION_EXTRAS];
+    const pairs = (most: number): FacetPair[] =>
+      Array.from({ length: Math.floor(random() * (most + 1)) }, () => [
+        facetPick(random, ids),
+        facetPick(random, texts),
+      ]);
+    const selections: FacetSelection[] = [
+      { fields: [["rarity", "rare"]], references: [["rarity", "rare"]], dimensions: [["Finish", "Rare"]] },
+      { fields: [["rarity", "bad\ud800pair"]], references: [], dimensions: [] },
+      ...FACET_IDS.flatMap((id) =>
+        FACET_TEXTS.flatMap((text): FacetSelection[] => [
+          { fields: [[id, text]], references: [], dimensions: [] },
+          { fields: [], references: [[id, text]], dimensions: [] },
+          { fields: [], references: [], dimensions: [[id, text]] },
+        ]),
+      ),
+      ...Array.from({ length: 240 }, () => ({ fields: pairs(4), references: pairs(3), dimensions: pairs(3) })),
+    ];
+
+    const matched = new Set<string>();
+    let selectionsWithItems = 0;
+    for (const selection of selections) {
+      const expected = await itemsMatchingElementText(selection);
+      const found = await walkAllPages(searchParams(selection), 50, filterPool);
+      expect([...found].sort(), JSON.stringify(selection)).toEqual(expected);
+      if (expected.length > 0) selectionsWithItems += 1;
+      for (const id of expected) matched.add(id);
+    }
+
+    // Guard against a comparison that passes because nothing ever matches.
+    expect(selectionsWithItems).toBeGreaterThan(150);
+    expect(matched.size).toBeGreaterThan(100);
+    expect(matched.has("facet_all")).toBe(true);
+    expect(matched.has("facet_partial")).toBe(false);
+  }, 120_000);
+
+  it.each([
+    { name: "field", params: { fieldFilters: [{ fieldId: "rarity", value: "rare" }] }, index: "field" },
+    {
+      name: "reference",
+      params: { referenceFilters: [{ typeKey: "rarity", referenceId: "rare" }] },
+      index: "reference",
+    },
+    {
+      name: "dimension",
+      params: { dimensionFilters: [{ dimensionId: "Finish", optionId: "Rare" }] },
+      index: "dimension",
+    },
+  ] as const)("lets a $name filter use its GIN index", async ({ params, index }) => {
+    const statements: Array<{ sql: string; values: readonly unknown[] | undefined }> = [];
+    const recording: PgQueryable = {
+      query: (sql: string, values?: readonly unknown[]) => {
+        statements.push({ sql, values });
+        return filterPool.query(sql, values as unknown[]);
+      },
+    } as PgQueryable;
+    await searchDiscoveryItems(recording, params, { queryVocabulary, loadFacets: false, loadMarketSummaries: false });
+    const list = statements.find((statement) => statement.sql.includes("SELECT catalog_item_id"));
+    if (!list) throw new Error("The search issued no list statement.");
+
+    // A few hundred rows never justify an index, so take the sequential scan away
+    // and require the planner to find the filter's own index usable.
+    const plan = await withPgTransaction(filterPool, async (transaction) => {
+      await transaction.query("SET LOCAL enable_seqscan = off", []);
+      const explained = await transaction.query<{ "QUERY PLAN": unknown }>(
+        `EXPLAIN (FORMAT JSON) ${list.sql}`,
+        list.values as unknown[],
+      );
+      return JSON.stringify(explained.rows[0]?.["QUERY PLAN"]);
+    });
+    expect(plan).toContain(`discovery_search_items_${index}_filter_values_idx`);
+  });
+});

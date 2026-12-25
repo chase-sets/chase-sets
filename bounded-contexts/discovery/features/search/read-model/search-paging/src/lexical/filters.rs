@@ -82,16 +82,20 @@ impl BaseFilter {
     ) {
         let column = self.scope.column(column);
         for (id, selections) in groups {
-            let key_index = self.text(id);
-            let value_index = self.array(selections.clone());
-            self.conditions.push(format!(
-                "EXISTS (
-                   SELECT 1
-                   FROM jsonb_array_elements({column}) AS facet(value)
-                   WHERE facet.value->>'{name}' = ${key_index}
-                     AND facet.value->>'{value}' = ANY(${value_index}::text[])
-                 )"
-            ));
+            // The incumbent's parameter snapshot keeps the group's key before its value.
+            let id = serde_json::to_string(id).expect("text is serializable");
+            let matches: Vec<String> = selections
+                .iter()
+                .map(|selection| {
+                    let selection =
+                        serde_json::to_string(selection).expect("text is serializable");
+                    let index = self.bind(Binding::Jsonb(format!(
+                        r#"[{{"{name}":{id},"{value}":{selection}}}]"#
+                    )));
+                    format!("{column} @> ${index}::jsonb")
+                })
+                .collect();
+            self.conditions.push(format!("({})", matches.join(" OR ")));
         }
     }
 }

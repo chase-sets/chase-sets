@@ -370,16 +370,9 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
       continue;
     }
 
-    conditions.push(
-      `EXISTS (
-         SELECT 1
-         FROM jsonb_array_elements(${itemColumn("field_filter_values")}) AS facet(value)
-         WHERE facet.value->>'fieldId' = $${paramIndex}
-           AND facet.value->>'value' = ANY($${paramIndex + 1}::text[])
-       )`,
-    );
-    values.push(fieldId, selectedValues);
-    paramIndex += 2;
+    conditions.push(facetValueMatchSql(itemColumn("field_filter_values"), selectedValues.length, paramIndex));
+    values.push(...facetValueMatchValues("fieldId", fieldId, "value", selectedValues));
+    paramIndex += selectedValues.length;
   }
 
   for (const [typeKey, selectedReferenceIds] of groupReferenceFilters(params.referenceFilters).entries()) {
@@ -387,16 +380,9 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
       continue;
     }
 
-    conditions.push(
-      `EXISTS (
-         SELECT 1
-         FROM jsonb_array_elements(${itemColumn("reference_filter_values")}) AS facet(value)
-         WHERE facet.value->>'typeKey' = $${paramIndex}
-           AND facet.value->>'referenceId' = ANY($${paramIndex + 1}::text[])
-       )`,
-    );
-    values.push(typeKey, selectedReferenceIds);
-    paramIndex += 2;
+    conditions.push(facetValueMatchSql(itemColumn("reference_filter_values"), selectedReferenceIds.length, paramIndex));
+    values.push(...facetValueMatchValues("typeKey", typeKey, "referenceId", selectedReferenceIds));
+    paramIndex += selectedReferenceIds.length;
   }
 
   for (const [dimensionId, selectedOptionIds] of dimensionFilterGroups.entries()) {
@@ -404,16 +390,9 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
       continue;
     }
 
-    conditions.push(
-      `EXISTS (
-         SELECT 1
-         FROM jsonb_array_elements(${itemColumn("dimension_filter_values")}) AS facet(value)
-         WHERE facet.value->>'dimensionId' = $${paramIndex}
-           AND facet.value->>'optionId' = ANY($${paramIndex + 1}::text[])
-       )`,
-    );
-    values.push(dimensionId, selectedOptionIds);
-    paramIndex += 2;
+    conditions.push(facetValueMatchSql(itemColumn("dimension_filter_values"), selectedOptionIds.length, paramIndex));
+    values.push(...facetValueMatchValues("dimensionId", dimensionId, "optionId", selectedOptionIds));
+    paramIndex += selectedOptionIds.length;
   }
 
   if (params.marketActivity) {
@@ -589,6 +568,25 @@ function selectedOptionMatchValues(dimensionFilters: ReadonlyMap<string, readonl
   return [...dimensionFilters.entries()].flatMap(([dimensionId, optionIds]) =>
     optionIds.map((optionId) => JSON.stringify([{ dimensionId, optionId }])),
   );
+}
+
+// One containment test per selected value, so each group can use its column's GIN
+// index. It selects the same items as comparing the elements' text because both
+// projections store ids and values as JSON strings.
+function facetValueMatchSql(column: string, valueCount: number, firstParamIndex: number): string {
+  const clauses = Array.from({ length: valueCount }, (_, offset) => `${column} @> $${firstParamIndex + offset}::jsonb`);
+
+  return `(${clauses.join(" OR ")})`;
+}
+
+function facetValueMatchValues(idKey: string, id: string, valueKey: string, values: readonly string[]): string[] {
+  return values.map((value) => JSON.stringify([{ [idKey]: wellFormedText(id), [valueKey]: wellFormedText(value) }]));
+}
+
+// A text parameter reaches PostgreSQL with every unpaired surrogate replaced by
+// U+FFFD. A jsonb parameter that still carried one would be refused instead.
+function wellFormedText(value: string): string {
+  return value.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD");
 }
 
 function groupFieldFilters(filters: readonly DiscoveryFieldFilter[] | undefined): Map<string, string[]> {
