@@ -44,7 +44,12 @@ const manifest = z
 const failure = z
   .strictObject({
     kind: z.literal("failure"),
-    code: z.enum(["provider-request-failed", "provider-response-unqualified", "provider-collection-incomplete"]),
+    code: z.enum([
+      "provider-request-failed",
+      "provider-response-unqualified",
+      "provider-collection-incomplete",
+      "extension-unavailable",
+    ]),
     endpointCode: z.enum(sealedAnswerEndpointCodes).nullable(),
     responseShape: z
       .array(

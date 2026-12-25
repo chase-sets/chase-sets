@@ -13928,28 +13928,30 @@
     {
       "file": ".github/workflows/platform-production-marker-recovery-receipt.yml",
       "name": "Platform Production Marker Recovery Receipt",
-      "triggers": ["workflow_dispatch", "workflow_run"],
-      "permissions": {
-        "actions": "read",
-        "contents": "read"
-      },
+      "triggers": ["schedule", "workflow_dispatch", "workflow_run"],
+      "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
-        "group": "platform-production-marker-recovery-receipt-${{ github.event.workflow_run.id || inputs.source_run_id }}"
+        "group": "platform-production-marker-recovery-receipt-${{ github.event_name == 'workflow_dispatch' && inputs.source_run_id || github.event_name == 'workflow_run' && github.event.workflow_run.name != 'Platform Deploy' && github.event.workflow_run.event != 'merge_group' && format('ignored-{0}', github.run_id) || 'automatic' }}"
       },
       "jobs": [
         {
-          "id": "receipt",
-          "name": "Publish Production Marker Recovery Receipt",
+          "id": "find",
+          "name": "Find Deploys Without A Receipt",
           "needs": [],
-          "if": "github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure'",
+          "if": "github.event_name != 'workflow_run' || github.event.workflow_run.name == 'Platform Deploy' || github.event.workflow_run.event == 'merge_group'",
           "uses": null,
           "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 10,
+          "timeoutMinutes": 5,
           "environment": null,
-          "permissions": null,
+          "permissions": {
+            "actions": "read",
+            "contents": "read"
+          },
           "strategyKeys": [],
-          "outputs": null,
+          "outputs": {
+            "sources": "${{ steps.find.outputs.sources }}"
+          },
           "steps": [
             {
               "id": null,
@@ -13961,20 +13963,39 @@
               "artifact": null
             },
             {
-              "id": null,
-              "name": "Write workflow event for manual inspection",
+              "id": "find",
+              "name": "Find deploy attempts",
               "uses": null,
               "run": true,
-              "if": "github.event_name == 'workflow_dispatch'",
+              "if": null,
               "outputReferences": [],
               "artifact": null
-            },
+            }
+          ],
+          "secretReferences": []
+        },
+        {
+          "id": "receipt",
+          "name": "Publish Production Marker Recovery Receipt",
+          "needs": ["find"],
+          "if": "needs.find.outputs.sources != '[]'",
+          "uses": null,
+          "runsOn": "ubuntu-latest",
+          "timeoutMinutes": 10,
+          "environment": null,
+          "permissions": {
+            "actions": "read",
+            "contents": "read"
+          },
+          "strategyKeys": ["fail-fast", "matrix"],
+          "outputs": null,
+          "steps": [
             {
               "id": null,
-              "name": "Write workflow event",
-              "uses": null,
-              "run": true,
-              "if": "github.event_name == 'workflow_run'",
+              "name": null,
+              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+              "run": false,
+              "if": null,
               "outputReferences": [],
               "artifact": null
             },
@@ -13992,12 +14013,12 @@
               "name": "Upload receipt",
               "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
               "run": false,
-              "if": "always()",
+              "if": null,
               "outputReferences": [],
               "artifact": {
                 "direction": "upload",
                 "action": "actions/upload-artifact",
-                "name": "production-marker-recovery-${{ github.run_id }}-${{ github.run_attempt }}",
+                "name": "production-marker-recovery-${{ matrix.source.runId }}-${{ matrix.source.attempt }}",
                 "path": "artifacts/production-marker-recovery/receipt.json",
                 "ifNoFilesFound": "error",
                 "runId": null
@@ -21949,11 +21970,11 @@
     {
       "file": ".github/workflows/release-route-pictures.yml",
       "name": "Release Route Pictures",
-      "triggers": ["workflow_dispatch", "workflow_run"],
+      "triggers": ["schedule", "workflow_dispatch"],
       "permissions": {},
       "concurrency": {
         "cancel-in-progress": false,
-        "group": "release-route-pictures${{ github.event_name == 'workflow_run' && !(github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.display_title == 'Platform Deploy') && format('-{0}', github.run_id) || '' }}"
+        "group": "release-route-pictures"
       },
       "jobs": [
         {
@@ -22093,7 +22114,7 @@
           "id": "released",
           "name": "Find the Released Commit",
           "needs": [],
-          "if": "github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.display_title == 'Platform Deploy')",
+          "if": null,
           "uses": null,
           "runsOn": "ubuntu-24.04",
           "timeoutMinutes": 5,
