@@ -23,6 +23,7 @@ describe("fulfillment host ports", () => {
       channelPickReadyResolver: "platform-api",
       channelPickProductResolver: "platform-api",
       channelSoldSkuResolver: "platform-api",
+      channelItemSetResolver: "platform-api",
       channelPickHeldResolver: "platform-api",
       channelShipToResolver: "platform-api",
       postagePolicyResolver: "platform-api",

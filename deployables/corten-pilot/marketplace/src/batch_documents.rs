@@ -177,6 +177,9 @@ pub struct Documents {
     pub test_label_count: u64,
     pub labels_ready: bool,
     pub omitted_count: u64,
+    /// Some card details could not be read just now, so the slips may show only titles.
+    #[serde(default)]
+    pub card_details_incomplete: bool,
     /// Shipped orders the seller still has to get marked shipped.
     #[serde(default)]
     pub to_mark_shipped_count: u64,

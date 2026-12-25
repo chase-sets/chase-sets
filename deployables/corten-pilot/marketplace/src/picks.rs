@@ -63,10 +63,16 @@ impl PickInput {
         if self.keeps_applied() { &self.applied_view } else { &self.view }
     }
 
-    /// The sort this post asks for, when it is not the one the rows already had.
+    /// The sort Update list or Print asks for. It is sent even when the rows already had it, as this
+    /// person may have chosen another in a different tab since.
     pub fn asked_sort(&self) -> Option<&str> {
         let asked = self.apply.is_some() || self.detail == "all";
-        Some(self.sort.as_str()).filter(|sort| asked && *sort != self.applied_sort && matches!(*sort, "set" | "name"))
+        Some(self.sort.as_str()).filter(|sort| asked && matches!(*sort, "set" | "name"))
+    }
+
+    /// Whether it asks for another sort than the rows had.
+    pub fn changes_sort(&self) -> bool {
+        self.asked_sort().is_some_and(|sort| sort != self.applied_sort)
     }
 
     /// The sort the page's control shows: one chosen but not asked for yet, or else the list's own.

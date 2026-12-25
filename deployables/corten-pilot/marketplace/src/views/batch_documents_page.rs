@@ -255,6 +255,9 @@ pub fn BatchDocumentsPage<'a>(
                 </section>
                 <section class={Panel}>
                     <h2>{t.postage_docs_slips()}</h2>
+                    if documents.card_details_incomplete {
+                        <p class={Attention}>{t.postage_docs_cards_missing()}</p>
+                    }
                     <div class={Actions}>
                         <form class={Chooser} method="get" action={url::PostageDocuments{batch:None,format:None}}>
                             <input type="hidden" name={fields.batch} value={&documents.attempt}>
@@ -404,9 +407,18 @@ fn channel_note(t: Pilot, c: ChannelsMsg, channel: &SlipOrderChannel) -> String 
     }
 }
 
+/// Heads an order's lines with its number and its package's. The table repeats it on every page the
+/// lines run on to, so a loose page still says which package it belongs to.
+fn order_heading(t: Pilot, order: &SlipOrder, number: u64, total: u64) -> String {
+    let order = t.postage_order(&order.external_order_reference).to_string();
+    let package = package_title(t, number, total);
+    t.picks_variant(pilot::PicksVariant { first: &order, second: &package }).to_string()
+}
+
 fn slip_details(t: Pilot, line: &SlipLine) -> Option<String> {
     card_details(
         t,
+        &line.item_title,
         line.set_name.as_deref(),
         line.number.as_deref(),
         [line.condition.as_deref(), line.printing.as_deref(), line.language.as_deref()],
@@ -439,9 +451,11 @@ fn PackageSlip<'a>(t: Pilot, slip: &'a Slip, total: u64) -> impl Render {
             </section>
             for order in &slip.orders {
                 <section>
-                    <h3 class={SectionTitle}>{t.postage_order(&order.external_order_reference)}</h3>
                     <table class={Items}>
                         <thead>
+                            <tr>
+                                <th colspan="2" class={SectionTitle}>{order_heading(t, order, slip.number, total)}</th>
+                            </tr>
                             <tr>
                                 <th scope="col">{t.postage_docs_item()}</th>
                                 <th scope="col" class={Qty}>{t.postage_docs_qty()}</th>

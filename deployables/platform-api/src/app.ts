@@ -51,6 +51,7 @@ import {
   createCatalogProviderConnectionsReadSource,
   createCatalogSavedListProductLookup,
   listResolvedProductMeasuresByProductIds,
+  readChannelItemSets,
   readChannelPickProducts,
   readCatalogProviderReadiness,
   type CatalogOperatorAuthority,
@@ -506,6 +507,7 @@ export function createPlatformApiHost(
               const skus = await readSellerSkus({ accountId, skuIds: sold.map((product) => product.sku) });
               return readChannelPickProducts(catalogPool, products, skus);
             },
+            channelItemSetResolver: (catalogItemIds) => readChannelItemSets(catalogPool, catalogItemIds),
             channelPickHeldResolver: (seller) => listHeldChannelPickOrders(channelsPool, seller),
             channelShipToResolver: async (seller, orders) => {
               const services = runtime?.services.channels;

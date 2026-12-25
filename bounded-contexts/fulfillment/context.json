@@ -384,6 +384,11 @@
       "purpose": "Match each accepted channel SKU to its exact Catalog product, option labels, set and number."
     },
     {
+      "portName": "channelItemSetResolver",
+      "providedBy": "platform-api",
+      "purpose": "Name the set and number of a sold line's Catalog item when its channel SKU no longer resolves."
+    },
+    {
       "portName": "channelPickHeldResolver",
       "providedBy": "platform-api",
       "purpose": "List the seller's channel orders that need them before they can be prepared here."

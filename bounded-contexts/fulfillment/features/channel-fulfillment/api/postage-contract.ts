@@ -304,6 +304,8 @@ export type PostageDocuments = Readonly<{
   labelsReady: boolean;
   /** Packages whose orders can no longer be read, so they have no slip here. */
   omittedCount: number;
+  /** Some card details could not be read just now, so the slips may show only titles and quantities. */
+  cardDetailsIncomplete?: true;
   /** Shipped orders here whose channel still needs the seller to mark them shipped. */
   toMarkShippedCount: number;
   packages: readonly PackageSlip[];

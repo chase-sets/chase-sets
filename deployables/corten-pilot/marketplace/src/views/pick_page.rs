@@ -290,7 +290,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
     let last = matching.len().saturating_sub(1) / PAGE * PAGE;
     // A newly asked-for search or sort starts at its first page.
     let searched = input.apply.is_some() && input.applied.is_some() && input.applied_query != input.query;
-    let first = if searched || input.asked_sort().is_some() { None } else { input.start };
+    let first = if searched || input.changes_sort() { None } else { input.start };
     let sort = input.chosen_sort(list);
     let start = if printing { 0 } else { (input.turn.or(first).unwrap_or_default() / PAGE * PAGE).min(last) };
     let end = if printing { matching.len() } else { (start + PAGE).min(matching.len()) };
@@ -547,9 +547,19 @@ fn Picture<'a>(row: &'a Row) -> impl Render {
 }
 
 /// Which card it is, in the order a seller looks for it: `Fossil · #2/62 · Near Mint · Holofoil ·
-/// English`. A detail that is not known, or that the item does not have, is left out.
-pub(crate) fn card_details(t: Pilot, set_name: Option<&str>, number: Option<&str>, others: [Option<&str>; 3]) -> Option<String> {
+/// English`. A detail that is not known, or that the item does not have, is left out, as is a number
+/// the title already ends with.
+pub(crate) fn card_details(
+    t: Pilot,
+    title: &str,
+    set_name: Option<&str>,
+    number: Option<&str>,
+    others: [Option<&str>; 3],
+) -> Option<String> {
     let known = |detail: Option<&str>| detail.filter(|detail| !detail.is_empty()).map(str::to_owned);
+    let last = title.split_whitespace().next_back().unwrap_or_default().trim_start_matches('#');
+    let titled = |number: &str| last.strip_prefix(number).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    let number = number.filter(|number| !titled(number));
     [known(set_name), known(number).map(|number| t.picks_number(&number).to_string())]
         .into_iter()
         .chain(others.map(known))
@@ -561,6 +571,7 @@ pub(crate) fn card_details(t: Pilot, set_name: Option<&str>, number: Option<&str
 fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
     let details = card_details(
         t,
+        &row.item_title,
         row.set_name.as_deref(),
         row.number.as_deref(),
         [Some(&row.condition), row.printing.as_deref(), row.language.as_deref()],

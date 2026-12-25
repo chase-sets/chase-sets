@@ -2082,6 +2082,32 @@ describe("combined packages and batch documents", () => {
     expect(await lines()).toEqual([card]);
   });
 
+  it("still gives the labels and ships them when the card details cannot be read", async () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { accept, postage, packages, buyReal } = setup({
+        cards: {
+          channelSoldSkuResolver: (_, lines) => lines.map(() => "101"),
+          channelPickProductResolver: () => Promise.reject(new Error("Catalog is unavailable.")),
+        },
+      });
+      const id = await accept();
+      const { preview } = await buyReal([id]);
+      const documents = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+      expect(documents).toMatchObject({ cardDetailsIncomplete: true, labelsReady: true, labelCount: 1 });
+      expect(documents.packages[0]).toMatchObject({ canShip: true, labelUrl: expect.any(String) });
+      expect(documents.packages[0]!.orders[0]!.lines).toMatchObject([
+        { itemTitle: "Synthetic item", quantity: 2, setName: null, condition: null },
+      ]);
+      expect(await packages.ship(actor, context, { attempt: preview.attempt, packageIds: [id] })).toMatchObject({
+        shipped: 1,
+      });
+      expect(warned).toHaveBeenCalled();
+    } finally {
+      warned.mockRestore();
+    }
+  });
+
   it("ships a whole bought batch at once, packed and with every order's channel update, and only once", async () => {
     const { accept, postage, packages, buyReal, store } = setup({ combine: true });
     const letter = await accept();

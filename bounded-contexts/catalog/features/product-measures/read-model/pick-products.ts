@@ -1,5 +1,10 @@
 import { catalogSeedIds } from "@chase-sets/catalog-seed";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { CATALOG_ALIAS_PUBLISHABLE_REVIEW_STATES } from "../../alias-equivalence/domain/alias";
+import {
+  composeDisplayWithNativeSecondary,
+  selectDisplayAlias,
+} from "../../catalog-items/read-model/display-alias-policy";
 import { tcgplayerAutomationClientProviderProfile } from "../../source-observations/api/providers/tcgplayer/profiles";
 
 const conditionCodes = Object.fromEntries(
@@ -44,7 +49,8 @@ export async function readChannelPickProducts(
       return { ...row, printing, language: link?.language ?? row.language };
     }),
   ];
-  const cards = await readSetsAndNumbers(db, [...new Set(rows.map((row) => row.catalogItemId))]);
+  const sets = await readChannelItemSets(db, [...new Set(rows.map((row) => row.catalogItemId))]);
+  const cards = new Map(sets.map((card) => [card.catalogItemId, card]));
   return rows.map((row) => ({
     ...row,
     setName: cards.get(row.catalogItemId)?.setName ?? null,
@@ -57,28 +63,48 @@ export async function readChannelPickProducts(
   }));
 }
 
-/** The set each item came in and its number there. Null when Catalog has none, as with a sealed product's number. */
-async function readSetsAndNumbers(db: PgQueryable, catalogItemIds: readonly string[]) {
-  if (!catalogItemIds.length) return new Map<string, { setName: string | null; number: string | null }>();
+type ItemSet = Readonly<{ catalogItemId: string; setName: string | null; number: string | null }>;
+
+/**
+ * The set each item came in and its number there. Null when Catalog has none, as with a sealed product's number.
+ * A set with an accepted English name leads with it, as Catalog's own titles do: `English (native)`.
+ */
+export async function readChannelItemSets(
+  db: PgQueryable,
+  catalogItemIds: readonly string[],
+): Promise<readonly ItemSet[]> {
+  if (!catalogItemIds.length) return [];
   const { cardNumber, set, expansion } = catalogSeedIds.fields;
-  const { rows } = await db.query<{ catalogItemId: string; setName: string | null; number: string | null }>(
-    `SELECT item.catalog_item_id AS "catalogItemId",released.name AS "setName",card.number
+  const { rows } = await db.query<ItemSet & { aliases: Parameters<typeof selectDisplayAlias>[0] | null }>(
+    `SELECT item.catalog_item_id AS "catalogItemId",released.name AS "setName",card.number,english.aliases
      FROM catalog_items item
      LEFT JOIN LATERAL (
        SELECT nullif(btrim(field->>'value'),'') AS number FROM jsonb_array_elements(item.field_values) AS field
        WHERE field->>'fieldId'=$2 LIMIT 1
      ) card ON true
      LEFT JOIN LATERAL (
-       SELECT nullif(btrim(reference.name),'') AS name FROM jsonb_array_elements(item.field_values) AS field
+       SELECT reference.reference_record_id AS id,nullif(btrim(reference.name),'') AS name FROM jsonb_array_elements(item.field_values) AS field
        JOIN catalog_reference_records reference ON reference.reference_record_id=
          coalesce(field->'value'->>'referenceId',field->'value'->>'reference_record_id')
        WHERE field->>'fieldId'=ANY($3::text[])
        ORDER BY array_position($3::text[],field->>'fieldId') LIMIT 1
      ) released ON true
+     LEFT JOIN LATERAL (
+       SELECT jsonb_agg(jsonb_build_object('aliasText',alias.alias_text,'normalizedAliasText',alias.normalized_alias_text,
+         'aliasLanguageCode',alias.alias_language_code,'aliasType',alias.alias_type,'confidence',alias.confidence)) AS aliases
+       FROM catalog_reference_record_aliases alias
+       WHERE alias.reference_record_id=released.id AND alias.review_status=ANY($4::text[])
+     ) english ON true
      WHERE item.catalog_item_id=ANY($1::text[])`,
-    [catalogItemIds, cardNumber, [set, expansion]],
+    [catalogItemIds, cardNumber, [set, expansion], [...CATALOG_ALIAS_PUBLISHABLE_REVIEW_STATES]],
   );
-  return new Map(rows.map((row) => [row.catalogItemId, row]));
+  return rows.map(({ aliases, setName, ...card }) => {
+    const alias = selectDisplayAlias(aliases ?? []);
+    return {
+      ...card,
+      setName: alias && setName ? composeDisplayWithNativeSecondary(alias.aliasText, setName) : setName,
+    };
+  });
 }
 
 const languageNames = new Intl.DisplayNames(["en"], { type: "language", fallback: "code" });

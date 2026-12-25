@@ -48,6 +48,10 @@ export type ChannelPickPorts = Readonly<{
     sellerAccountId: string,
     products: readonly PickProduct[],
   ) => Promise<readonly PickVariant[]>;
+  /** Each item's set and number, for a sold line whose SKU no longer names its exact product. */
+  channelItemSetResolver: (
+    catalogItemIds: readonly string[],
+  ) => Promise<readonly (Readonly<{ catalogItemId: string }> & Pick<CardDetails, "setName" | "number">)[]>;
   /** Orders that cannot be prepared here until the seller does something about them. */
   channelPickHeldResolver?: (
     sellerAccountId: string,

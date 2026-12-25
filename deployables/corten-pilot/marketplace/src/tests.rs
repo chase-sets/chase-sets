@@ -11398,6 +11398,12 @@ async fn pick_list_names_each_card_and_sorts_by_set_and_number_or_by_name() {
     assert!(view.contains(by_name), "{view}");
     let (_, _, remembered) = pilot.send(post(uri, "shipper", "order=first&order=by-name", false)).await;
     assert!(remembered.contains(by_name) && !remembered.contains(by_set), "{remembered}");
+    // What the page shows is what it asks for, though another tab has chosen a different sort since.
+    let same = "order=first&order=by-name&sort=set&applied_sort=set&applied=1";
+    for ask in ["apply=1", "detail=all"] {
+        let (_, _, shown) = pilot.send(post(uri, "shipper", &format!("{same}&{ask}"), false)).await;
+        assert!(shown.contains(by_set) && !shown.contains(by_name), "{ask}: {shown}");
+    }
     // An API that cannot sort offers no choice.
     let (_, _, legacy) = pilot.send(post(uri, "shipper", "order=first&order=legacy", false)).await;
     assert!(!legacy.contains(r#"name="sort""#) && text(&legacy).contains("Near Mint · Normal · English"), "{legacy}");
@@ -11408,6 +11414,8 @@ async fn pick_list_names_each_card_and_sorts_by_set_and_number_or_by_name() {
     let (status, _, kept) = pilot.send(post(uri, "shipper", &format!("{far}&sort=price"), false)).await;
     assert_eq!(status, StatusCode::OK);
     assert!(text(&kept).contains("Items 49901–50000 of 50000"), "an unknown sort changes nothing");
+    let (_, _, again) = pilot.send(post(uri, "shipper", &format!("{far}&sort=set"), false)).await;
+    assert!(text(&again).contains("Items 49901–50000 of 50000"), "the same sort keeps the page");
 }
 
 #[tokio::test]
@@ -32167,7 +32175,7 @@ fn postage_api(action: &str, body: &str) -> Response {
         // A batch of two hundred and fifty letters prints in three sheets of up to a hundred packages.
         "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174222" => Json(json!({
             "attempt":"123e4567-e89b-42d3-a456-426614174222","packageCount":250,"labelCount":0,"testLabelCount":250,
-            "labelsReady":false,"omittedCount":250,"packages":[],
+            "labelsReady":false,"omittedCount":250,"packages":[],"cardDetailsIncomplete":true,
             "sheets":[
                 {"size":"7x3","mode":"test","count":100,"testCount":100,"part":1,"firstPackage":1,"lastPackage":100},
                 {"size":"7x3","mode":"test","count":100,"testCount":100,"part":2,"firstPackage":101,"lastPackage":200},
@@ -32261,6 +32269,9 @@ fn postage_api(action: &str, body: &str) -> Response {
                     {"number":1,"shipTo":to,"shipFrom":from,"state":"bought","labelUrl":"https://labels.test/1.pdf","testLabel":true,"orders":[
                         {"externalOrderReference":"SHOP-51","lines":[
                             {"itemTitle":"Charizard ex","setName":"Obsidian Flames","number":"125/197","condition":"Near Mint","printing":"Holofoil","language":"English","quantity":2},
+                            {"itemTitle":"Mewtwo 10/102","setName":"Base Set","number":"10/102","condition":"Near Mint","quantity":1},
+                            {"itemTitle":"Raichu 14/62","setName":"Fossil","number":"14","condition":"Near Mint","quantity":1},
+                            {"itemTitle":"Porygon 139","setName":"Base Set","number":"39","condition":"Near Mint","quantity":1},
                             {"itemTitle":"Booster Box","setName":"Obsidian Flames","number":null,"condition":null,"printing":null,"language":"English","quantity":1}
                         ]},
                         {"externalOrderReference":"SHOP-55","lines":lines("Pikachu")}
@@ -32511,6 +32522,15 @@ async fn printing_a_label_batch_lists_labels_in_package_order_and_one_slip_per_p
     // Each line says which card it is, as far as that is known; an older API's lines still print.
     assert!(shown.contains("Charizard ex Obsidian Flames · #125/197 · Near Mint · Holofoil · English 2"), "{shown}");
     assert!(shown.contains("Booster Box Obsidian Flames · English 1") && shown.contains("Pikachu 2"), "{shown}");
+    // A number the title ends with is not said twice.
+    assert!(shown.contains("Mewtwo 10/102 Base Set · Near Mint 1") && shown.contains("Raichu 14/62 Fossil · Near Mint 1"));
+    assert!(shown.contains("Porygon 139 Base Set · #39 · Near Mint 1"), "{shown}");
+    // Print repeats a table's head on every page, so each order's head names its package too.
+    assert!(
+        page.contains("Order SHOP-55 · Package 1 of 2</th>") && page.contains("Order SHOP-52 · Package 2 of 2</th>"),
+        "{page}"
+    );
+    assert!(!shown.contains("load the card details"), "{shown}");
     // The second package's channel did not give its address, so only its label shows it.
     assert_eq!(shown.matches("Ship to").count(), 1, "{shown}");
     assert!(page.contains(r#"data-format="thermal-4x6""#) && shown.contains("Print packing slips"), "{page}");
@@ -32858,6 +32878,9 @@ async fn printing_hundreds_of_labels_offers_one_sheet_per_hundred_packages() {
     assert!(shown.contains("Print 100 7x3 test labels, packages 1 to 100"), "{shown}");
     assert!(shown.contains("Print 100 7x3 test labels, packages 101 to 200"), "{shown}");
     assert!(shown.contains("Print 50 7x3 test labels, packages 201 to 250"), "{shown}");
+    // Labels stay printable when the card details could not be read, and the slips say to wait.
+    let wait = "We couldn’t load the card details. Refresh this page before you print the packing slips.";
+    assert!(shown.contains(wait), "{shown}");
     // The first sheet's link names no part, so it reads as it always has; the later ones name theirs.
     assert!(page.contains("part=2") && page.contains("part=3") && !page.contains("part=1"), "{page}");
 

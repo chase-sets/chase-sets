@@ -6,6 +6,10 @@ import type { CardDetails, ChannelPickPorts, PickProduct } from "../api/pick-con
 import { productKey } from "./pick-list";
 
 type UnlinkedLine = Extract<ChannelOrderFulfillmentLinePayload, { productId: null }>;
+type LinkedLine = Exclude<ChannelOrderFulfillmentLinePayload, { productId: null }>;
+type SlipPorts = Partial<
+  Pick<ChannelPickPorts, "channelSoldSkuResolver" | "channelPickProductResolver" | "channelItemSetResolver">
+>;
 export type SlipLine = CardDetails & Readonly<{ quantity: number }>;
 
 /**
@@ -23,47 +27,27 @@ export function listedCard({ itemTitle, listing }: Pick<UnlinkedLine, "itemTitle
 /**
  * What each line of these records says it is, as the pick list says it, whatever became of the order
  * since. A detail nobody recorded or confirmed is null. Never a location, SKU, price or id.
+ * The same answer carries labels and shipping, so a source that fails leaves lines with only what
+ * the order recorded, and `incomplete` says so.
  */
 export async function readSlipLines(
   records: readonly ChannelFulfillmentRecordSnapshot[],
   sellerAccountId: string,
-  ports: Partial<Pick<ChannelPickPorts, "channelSoldSkuResolver" | "channelPickProductResolver">>,
-): Promise<ReadonlyMap<string, readonly SlipLine[]>> {
-  const products = new Map<string, PickProduct>();
-  const read = records.map((record) => {
-    const skus = ports.channelSoldSkuResolver?.(
-      sellerAccountId,
-      record.lines.map((line) => ({
-        connectionId: record.connectionId,
-        externalOrderReference: record.externalOrderReference,
-        saleKey: line.saleKey,
-        storageLocationId: line.storageLocationId,
-        inventoryItemId: line.inventoryItemId,
-        quantity: line.quantity,
-      })),
-    );
-    return {
-      record,
-      keys: record.lines.map((line, index) => {
-        const sku = skus?.[index] ?? null;
-        if (line.productId === null || sku === null) return null;
-        const { catalogItemId, productId } = line;
-        const product = { providerKey: record.providerKey, sku, catalogItemId, productId };
-        const key = productKey(product);
-        products.set(key, product);
-        return key;
-      }),
-    };
-  });
-  const cards = new Map(
-    ((products.size && (await ports.channelPickProductResolver?.(sellerAccountId, [...products.values()]))) || []).map(
-      (card) => [productKey(card), card],
-    ),
-  );
-  return new Map(
-    read.map(({ record, keys }) => [
+  ports: SlipPorts,
+): Promise<Readonly<{ lines: ReadonlyMap<string, readonly SlipLine[]>; incomplete: boolean }>> {
+  const found = new Map<LinkedLine, Partial<CardDetails>>();
+  let incomplete = false;
+  try {
+    await findCards(records, sellerAccountId, ports, found);
+  } catch (error) {
+    incomplete = true;
+    const { name, code } = (error ?? {}) as Partial<Record<"name" | "code", unknown>>;
+    console.warn("Packing slip card details could not be read.", { name, code });
+  }
+  const lines = new Map(
+    records.map((record) => [
       record.channelFulfillmentRecordId,
-      record.lines.map((line, index): SlipLine => {
+      record.lines.map((line): SlipLine => {
         const { quantity } = line;
         if (line.productId === null)
           return {
@@ -73,7 +57,7 @@ export async function readSlipLines(
             language: null,
             quantity,
           };
-        const card = cards.get(keys[index] ?? "");
+        const card = found.get(line);
         return {
           itemTitle: line.itemTitle,
           setName: card?.setName || null,
@@ -86,4 +70,55 @@ export async function readSlipLines(
       }),
     ]),
   );
+  return { lines, incomplete };
+}
+
+/** Adds what is known of each linked line's card to `found` as each source answers. */
+async function findCards(
+  records: readonly ChannelFulfillmentRecordSnapshot[],
+  sellerAccountId: string,
+  ports: SlipPorts,
+  found: Map<LinkedLine, Partial<CardDetails>>,
+) {
+  const linked: LinkedLine[] = [];
+  const keys = new Map<LinkedLine, string>();
+  const products = new Map<string, PickProduct>();
+  for (const { providerKey, connectionId, externalOrderReference, lines } of records) {
+    const skus = ports.channelSoldSkuResolver?.(
+      sellerAccountId,
+      lines.map(({ saleKey, storageLocationId, inventoryItemId, quantity }) => ({
+        connectionId,
+        externalOrderReference,
+        saleKey,
+        storageLocationId,
+        inventoryItemId,
+        quantity,
+      })),
+    );
+    for (const [index, line] of lines.entries()) {
+      if (line.productId === null) continue;
+      linked.push(line);
+      const sku = skus?.[index] ?? null;
+      if (sku === null) continue;
+      const { catalogItemId, productId } = line;
+      const product = { providerKey, sku, catalogItemId, productId };
+      const key = productKey(product);
+      products.set(key, product);
+      keys.set(line, key);
+    }
+  }
+  const cards = products.size
+    ? await ports.channelPickProductResolver?.(sellerAccountId, [...products.values()])
+    : undefined;
+  const byKey = new Map(cards?.map((card) => [productKey(card), card]));
+  for (const line of linked) {
+    const card = byKey.get(keys.get(line) ?? "");
+    if (card) found.set(line, card);
+  }
+  // The order still names the item, which has one set and number whichever of its products sold.
+  const rest = linked.filter((line) => !found.has(line));
+  if (!rest.length) return;
+  const sets = await ports.channelItemSetResolver?.([...new Set(rest.map((line) => line.catalogItemId))]);
+  const byItem = new Map(sets?.map((card) => [card.catalogItemId, card]));
+  for (const line of rest) found.set(line, byItem.get(line.catalogItemId) ?? {});
 }
