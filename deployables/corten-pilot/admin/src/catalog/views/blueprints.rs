@@ -18,8 +18,7 @@ use super::{
     RemoveForm, Search, Table, Toasts, Transition, Trigger, bulk_dialogs,
     components::{applicability, refused, unlisted},
     detail_page::Opener,
-    ids,
-    pages_around, statuses, value,
+    ids, pages_around, statuses, value,
 };
 use crate::{
     catalog::{

@@ -75,8 +75,8 @@ pub use item_list::{
     item_list, item_live, item_operations, item_rows,
 };
 pub use item_page::{
-    ContentChoices, ContentDialog, ContentForm, ContentsPart, FallbackForm, FieldChoices, FieldDialog, FieldValueForm,
-    IdForm, ItemBack, ItemFold, ItemPage, ItemScreen, Labels, ListForm, MetadataForm, PublishForm, ReferenceForm, RowForm, choice_label,
+    ContentChoices, ContentDialog, ContentForm, ContentsPart, FallbackForm, FieldChoices, FieldDialog, FieldValueForm, IdForm,
+    ItemBack, ItemFold, ItemPage, ItemScreen, Labels, ListForm, MetadataForm, PublishForm, ReferenceForm, RowForm, choice_label,
     item_page, item_transitions,
 };
 pub use job_status_filter::JobStatusFilter;

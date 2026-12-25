@@ -2495,7 +2495,8 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
         (Method::GET, "/cat_full") => {
             let mut full = item("cat_full", "active");
             full["image_urls"] = json!(["https://cdn.example/front.jpg", "https://cdn.example/back.jpg"]);
-            full["image_fallback"] = json!({ "url": "https://cdn.example/set.jpg", "alt": "Set logo", "usage": "loading-only", "variants": {} });
+            full["image_fallback"] =
+                json!({ "url": "https://cdn.example/set.jpg", "alt": "Set logo", "usage": "loading-only", "variants": {} });
             full["external_product_references"] = json!([{ "providerKey": "tcgplayer", "externalKey": "p/1" }]);
             full["external_catalog_item_references"] =
                 json!([{ "providerKey": "tcgplayer", "externalKey": "k/1" }, { "providerKey": "pokemon", "externalKey": "k/2" }]);
@@ -4525,7 +4526,14 @@ async fn an_items_page_folds_only_what_it_holds_and_counts_it() {
     assert_eq!(status, StatusCode::OK, "{html}");
     assert_eq!(
         folds(&html),
-        ["Contents: 1 line", "Unresolved provider evidence: 1 line", "Included In: 1 product", "2 image URLs", "2 references", "1 reference"],
+        [
+            "Contents: 1 line",
+            "Unresolved provider evidence: 1 line",
+            "Included In: 1 product",
+            "2 image URLs",
+            "2 references",
+            "1 reference"
+        ],
         "{html}"
     );
     assert_eq!(html.matches(r#"<details class="fold__fold" open>"#).count(), 1, "what somebody has to match is open: {html}");

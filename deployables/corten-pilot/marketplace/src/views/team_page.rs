@@ -14,11 +14,11 @@ use platform::{
 };
 
 use super::{
+    Fold,
     account_frame::{
         AccountHeader, AskFirst, ConfirmDialog, LastWrite, RecordActions, outcome, role_does, role_name, to_account,
     },
     account_home_page::humanized,
-    Fold,
     form_fields::{FormBody, FormChoice, FormField, FormFields, FormRefusal, Kind},
     record_card::{RecordCard, RecordList},
 };

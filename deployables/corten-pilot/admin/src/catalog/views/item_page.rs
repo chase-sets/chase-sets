@@ -971,12 +971,7 @@ fn ImageUrls<'a>(t: Cat, p: Pilot, item: &'a ItemDetail, editable: bool, open: b
 }
 
 #[component(css = ItemPage)]
-fn ImageFallback<'a>(
-    t: Cat,
-    item: &'a ItemDetail,
-    editable: bool,
-    refused: Option<&'a (String, Errors)>,
-) -> impl Render {
+fn ImageFallback<'a>(t: Cat, item: &'a ItemDetail, editable: bool, refused: Option<&'a (String, Errors)>) -> impl Render {
     let id = item.catalog_item_id.as_str();
     let clear = at::FallbackClear { id }.href();
     html! {
