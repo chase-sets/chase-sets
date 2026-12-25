@@ -466,7 +466,9 @@ describe("Playwright Chromium installer primitive", () => {
     const advisory = workflows.advisory.jobs["staging-advisory-evidence"];
     const preflightAt = advisory.steps.findIndex((step) => step.id === "advisory_preflight");
     const admissionMinutes = Number(
-      advisory.steps[preflightAt].run.match(/const deadline = startedAt \+ (\d+) \* 60 \* 1000/)?.[1],
+      readFileSync("scripts/staging-advisory-evaluator.mjs", "utf8").match(
+        /const deadline = startedAt \+ (\d+) \* 60 \* 1000/,
+      )?.[1],
     );
     const later = advisory.steps.slice(preflightAt + 1);
     expect(later.find((step) => step.id === "staging-playwright-chromium")["timeout-minutes"]).toBe(2);

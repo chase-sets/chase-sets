@@ -258,14 +258,28 @@ function operatorGuard(run, name) {
   return run.slice(start, end + 2);
 }
 
-function extractAdvisoryEvaluator() {
-  const block = workflowStep(platformStagingAdvisoryEvidenceWorkflow, "Configure staging Kubernetes context");
-  const match = String(block).match(/node --input-type=module - wait-admit <<'NODE'\n([\s\S]*?)\n\s*NODE/);
-  if (!match) throw new Error("Missing advisory evaluator heredoc");
-  return match[1]
-    .split("\n")
-    .map((line) => line.replace(/^ {10}/, ""))
-    .join("\n");
+const advisoryEvaluatorSource = readFileSync(resolve("scripts/staging-advisory-evaluator.mjs"), "utf8");
+
+// Answers only the one Helm read the evaluator may make: the applied values of the staging platform release.
+function advisoryHelmStub(values) {
+  const args = ["get", "values", "chase-sets-platform", "--namespace", "chase-sets-platform", "--output", "json"];
+  return `if (JSON.stringify(process.argv.slice(2)) !== ${JSON.stringify(JSON.stringify(args))}) process.exit(64);
+process.stdout.write(${JSON.stringify(JSON.stringify(values))});\n`;
+}
+
+// Points the evaluator's helm and kubectl calls at Node stubs; everything else runs as written.
+function stubbedAdvisoryEvaluator() {
+  return [
+    ['execFileAsync("helm", [', "execFileAsync(process.execPath, [process.env.HELM_STUB, "],
+    ["import { execFile }", "import { execFile, spawn }"],
+    [
+      "readHelmOperationCensus(target)",
+      "readHelmOperationCensus({ ...target, kubectlPath: process.execPath, spawn: (command, args, options) => spawn(command, [process.env.KUBECTL_STUB, ...args], options) })",
+    ],
+  ].reduce((source, [from, to]) => {
+    expect(source.split(from), from).toHaveLength(2);
+    return source.replace(from, () => to);
+  }, advisoryEvaluatorSource);
 }
 
 // The staging advisory's kept-spec step from its repo-root cd onward: everything after the Terraform reads.
@@ -429,7 +443,7 @@ process.exit(failures.length ? 1 : 0);
     });
     writeFileSync(
       join(bin, "git"),
-      '#!/usr/bin/env bash\ncase "$1 $2" in\n  "rev-parse --verify") printf "synthetic-tree\\n" ;;\n  "show -s") printf "synthetic-base\\n" ;;\n  *) exit 1 ;;\nesac\n',
+      '#!/usr/bin/env bash\ncase "$1 $2" in\n  "rev-parse --verify") printf "synthetic-tree\\n" ;;\n  "show -s") printf "synthetic-base\\n" ;;\n  "archive $GITHUB_SHA") exec tar -c -C "$STUB_REPOSITORY" "$3" ;;\n  *) exit 1 ;;\nesac\n',
       { mode: 0o755 },
     );
     const bash = process.platform === "win32" ? "C:\\Program Files\\Git\\usr\\bin\\bash.exe" : "bash";
@@ -450,6 +464,9 @@ process.exit(failures.length ? 1 : 0);
         ...env,
         RUNNER_TEMP: root.replaceAll("\\", "/"),
         RELEASE_COMMIT: "a".repeat(40),
+        GITHUB_SHA: "b".repeat(40),
+        GITHUB_WORKSPACE: root,
+        STUB_REPOSITORY: resolve(".").replaceAll("\\", "/"),
         GITHUB_RUN_ID: "synthetic-run",
         GITHUB_RUN_ATTEMPT: "1",
         GITHUB_REPOSITORY: "chase-sets/chase-sets",
@@ -471,16 +488,6 @@ process.exit(failures.length ? 1 : 0);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-}
-
-function extractAdvisoryPostWindowEvaluator() {
-  const block = workflowStep(platformStagingAdvisoryEvidenceWorkflow, "Run post-window evaluator");
-  const match = String(block).match(/node --input-type=module - post-window <<'NODE'\n([\s\S]*?)\n\s*NODE/u);
-  if (!match) throw new Error("Missing post-window evaluator heredoc");
-  return match[1]
-    .split("\n")
-    .map((line) => line.replace(/^ {10}/u, ""))
-    .join("\n");
 }
 
 function extractWorkflowRun(stepName) {
@@ -597,12 +604,8 @@ async function executeAdvisoryPostWindow({
     },
   };
   if (unreadable) image.global.image = { registry: "registry.digitalocean.com", tag: "not-a-release" };
-  const evaluator = extractAdvisoryPostWindowEvaluator().replace(
-    'execFileAsync("helm", [',
-    "execFileAsync(process.execPath, [process.env.HELM_STUB, ",
-  );
-  writeFileSync(script, evaluator);
-  writeFileSync(helm, `process.stdout.write(${JSON.stringify(JSON.stringify(image))});\n`);
+  writeFileSync(script, stubbedAdvisoryEvaluator());
+  writeFileSync(helm, advisoryHelmStub(image));
   const members = [
     "platform-preview-wildcard-tls.yml",
     "platform-production.yml",
@@ -1123,25 +1126,15 @@ async function executeAdvisoryWait({
   oversizedCensus = false,
   shortJobReads = 0,
   uncountableJobs = false,
-  source = null,
+  rateLimited = false,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "advisory-wait-"));
   const script = join(root, "advisory-window.mjs");
   const output = join(root, "output");
-  let workflowSource = source ?? extractAdvisoryEvaluator();
-  workflowSource = workflowSource
-    .replace(
-      '(await execFileAsync("helm", ["get", "values", "chase-sets-platform", "--namespace", "chase-sets-platform", "--output", "json"])).stdout',
-      "process.env.HELM_STUB_JSON",
-    )
-    .replace("import { execFile }", "import { execFile, spawn }")
-    .replace(
-      "readHelmOperationCensus({ release:",
-      "readHelmOperationCensus({ kubectlPath: process.execPath, spawn: (command, args, options) => spawn(command, [process.env.KUBECTL_STUB, ...args], options), release:",
-    );
-  writeFileSync(script, workflowSource);
+  writeFileSync(script, stubbedAdvisoryEvaluator());
   const kubectl = join(root, "kubectl.mjs");
-  const image = JSON.stringify({
+  const helm = join(root, "helm.mjs");
+  const image = {
     global: {
       image: {
         registry: "registry.digitalocean.com",
@@ -1151,7 +1144,7 @@ async function executeAdvisoryWait({
         digest: `sha256:${"b".repeat(64)}`,
       },
     },
-  });
+  };
   const hookItems = helmHook
     ? [
         {
@@ -1162,6 +1155,7 @@ async function executeAdvisoryWait({
       ]
     : [];
   writeFileSync(kubectl, `process.stdout.write(${JSON.stringify(JSON.stringify({ items: hookItems }))});`);
+  writeFileSync(helm, advisoryHelmStub(image));
   let jobReads = 0;
   let memberCensusPasses = 0;
   const activeRun = (
@@ -1187,6 +1181,7 @@ async function executeAdvisoryWait({
       response.end(JSON.stringify(body));
     };
     if (request.headers.authorization !== "Bearer synthetic-token") return send({ message: "Bad credentials" }, 401);
+    if (rateLimited) return send({ message: "Slow down" }, 429);
     const runs = route.match(/^actions\/workflows\/([^/]+)\/runs\?status=([^&]+)/u);
     if (runs) {
       if (runs[1] === "platform-preview-wildcard-tls.yml" && runs[2] === "requested") memberCensusPasses += 1;
@@ -1306,7 +1301,7 @@ async function executeAdvisoryWait({
     GITHUB_API_URL: apiUrl,
     ADVISORY_WAIT_POLL_MS: "1",
     ADVISORY_JOB_REREAD_MS: "1",
-    HELM_STUB_JSON: image,
+    HELM_STUB: helm,
     KUBECTL_STUB: kubectl,
     ...(identityMismatch ? { PLATFORM_IMAGE_DIGEST: "sha256:" + "c".repeat(64) } : {}),
   };
@@ -7956,6 +7951,24 @@ cat "$GITHUB_OUTPUT"`,
     );
   });
 
+  it("runs both advisory evaluator modes from the workflow's own commit", () => {
+    const { steps } = parse(platformStagingAdvisoryEvidenceWorkflow).jobs["staging-advisory-evidence"];
+    for (const [id, mode] of [
+      ["advisory_preflight", "wait-admit"],
+      ["post_window", "post-window"],
+    ]) {
+      expect(steps.find((step) => step.id === id).run, id).toContain(
+        [
+          'evaluator="$RUNNER_TEMP/staging-advisory-evaluator"',
+          'mkdir -p "$evaluator"',
+          'git archive "$GITHUB_SHA" scripts/staging-advisory-evaluator.mjs | tar -x -C "$evaluator"',
+          'cd "$evaluator"',
+          `node scripts/staging-advisory-evaluator.mjs ${mode}\n`,
+        ].join("\n"),
+      );
+    }
+  });
+
   it("executes real advisory admission, bounded wait and declared-token controls", async () => {
     const missingToken = await executeAdvisoryWait({ token: false });
     expect(missingToken.status, missingToken.stderr).not.toBe(0);
@@ -8022,6 +8035,12 @@ cat "$GITHUB_OUTPUT"`,
     expect(uncountable.status, uncountable.stderr).not.toBe(0);
     expect(uncountable.outputs.freshness_reason).toBe(incompleteJobs);
     expect(uncountable.jobReads).toBe(1);
+
+    const rateLimited = await executeAdvisoryWait({ rateLimited: true });
+    expect(rateLimited.status, rateLimited.stderr).not.toBe(0);
+    expect(rateLimited.outputs.freshness_reason).toBe(
+      "advisory preflight authority unknown: GitHub authority rate limit",
+    );
 
     const timeout = await executeAdvisoryWait({ dispatcherDoneAfter: Number.POSITIVE_INFINITY, anchorMinutesAgo: 46 });
     expect(timeout.status, timeout.stderr).not.toBe(0);
@@ -8405,7 +8424,7 @@ cat "$GITHUB_OUTPUT"`,
     const preflightIndex = job.steps.findIndex((step) => step.id === "advisory_preflight");
     const preflight = job.steps[preflightIndex];
     const cap = Number(
-      extractAdvisoryEvaluator().match(
+      advisoryEvaluatorSource.match(
         /const deadline = (?:startedAt|\(startedAt \?\? Date.now\(\)\)) \+ (\d+) \* 60 \* 1000/u,
       )?.[1],
     );
