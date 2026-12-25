@@ -41,7 +41,7 @@ const ROOT_CAUSES = Object.freeze({
   "terraform-provider-or-state": {
     summary: "Terraform provider execution or state handling failed.",
     remediation:
-      "Inspect the Terraform diagnostics and protected errored-state artifact before applying a recovery plan.",
+      "Inspect the Terraform diagnostics and any errored state in private storage before applying a recovery plan.",
     phase: "terraform",
     affectedComponent: "terraform",
   },

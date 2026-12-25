@@ -54,6 +54,12 @@ export function sellerView(value: unknown): SellerView {
   const state = typeof status?.state === "string" ? status.state : null;
   if (!state || !Object.hasOwn(sellerStates, state)) return { state: "Unavailable", detail: null, canPair: false };
   if (state === "paired-idle" && status?.workRefused === true) return { ...workRefusedView, canPair: true };
+  if (state === "paired-idle")
+    return {
+      state: sellerStates[state]!,
+      detail: typeof answer?.lastFailure === "string" ? answer.lastFailure : null,
+      canPair: false,
+    };
   const failure = status?.pairingFailure;
   const detail =
     typeof failure === "string" && Object.hasOwn(pairingFailureMessages, failure)

@@ -45,11 +45,8 @@ jobs:
     name: Change Scope
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: known-failure-guard
-    if: >
-      !cancelled() &&
-      ((github.event_name == 'pull_request' && needs['known-failure-guard'].result == 'skipped') ||
-       (github.event_name == 'merge_group' && needs['known-failure-guard'].result == 'success'))
+    # Runs beside the Known Failure Guard. PR Required fails unless the guard passed, and
+    # every job with a secret, a write permission or an environment waits for the guard.
     outputs:
       affected_workspaces: ${{ steps.scope.outputs.affected_workspaces }}
       build: ${{ steps.scope.outputs.build }}
@@ -165,7 +162,7 @@ jobs:
         if: github.event_name == 'pull_request' && steps.gate-plan.outputs.static_required == 'true'
         run: node ./scripts/check-structure/guard-candidate-provenance.mjs
 
-  # Scope consumers need an explicit status check: the guard is a skipped ancestor on PRs.
+  # Scope consumers keep an explicit status check, so none depends on which ancestors are skipped.
   static-source:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
@@ -1315,8 +1312,15 @@ jobs:
       contents: read
       actions: write
       pull-requests: read
-    needs: change-scope
-    if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.docker_image_required == 'true'
+    # Merge groups push this image, so the Known Failure Guard must pass first. It is skipped on PRs.
+    needs:
+      - known-failure-guard
+      - change-scope
+    if: >
+      !cancelled() &&
+      (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') &&
+      needs['change-scope'].result == 'success' &&
+      needs['change-scope'].outputs.docker_image_required == 'true'
     outputs:
       image_digest: ${{ steps.push.outputs.image_digest }}
       image_pushed: ${{ steps.push.outputs.image_pushed }}
@@ -2068,6 +2072,7 @@ jobs:
       queue: max
     if: >
       always() &&
+      (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') &&
       needs['change-scope'].result == 'success' &&
       needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' &&
       (needs['change-scope'].outputs.static_required != 'true' ||
@@ -2089,6 +2094,7 @@ jobs:
         needs['terraform-production-plan'].result == 'success'))
     environment: preview
     needs:
+      - known-failure-guard
       - change-scope
       - static-source
       - static

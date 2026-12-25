@@ -18,6 +18,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
+import type { ChannelOrderFulfillmentAcceptedPayload } from "@chase-sets/event-core/public-event-payloads";
 import {
   createPostgresEventStore,
   withPgTransaction,
@@ -32,15 +33,16 @@ import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-se
 import { defaultPostagePolicy, type PostagePolicy, type ProductMeasureSnapshot } from "@chase-sets/product-measures";
 import { module as fulfillment } from "../../../index";
 import { channelFulfillmentRecordId } from "../domain/record";
-import { accepted, largeObservation, unlinkedLine } from "../tests/fixtures";
+import { accepted, acceptedInParts, largeObservation, unlinkedLine } from "../tests/fixtures";
 
 const name = "fulfillment_order_observation_runner_parity";
 const projectionName = "fulfillment-channel-observation-subscription";
 const key = projectionName + ":channels:v1";
 const leaseName = "projection-group:fulfillment." + projectionName;
 const ACCEPTED = "channels.order-fulfillment-observation.accepted";
+const ACCEPTED_PART = "channels.order-fulfillment-observation.accepted-part";
 const STATUS_CHANGED = "channels.order-fulfillment-observation.status-changed";
-const eventTypes = [ACCEPTED, STATUS_CHANGED];
+const eventTypes = [ACCEPTED, ACCEPTED_PART, STATUS_CHANGED];
 const channel = "platform_event_store_commits";
 const roles = [
   "fulfillment_order_observation_source_reader",
@@ -498,14 +500,17 @@ it.skipIf(!config)(
       const observations = (id: string) => "channels.order-fulfillment-observation-" + id;
       const recordStream = (id: string) =>
         "fulfillment.channel-fulfillment-record-" + channelFulfillmentRecordId(order(id));
-      const appendFact = async (stream: string, eventType: string, payload: object, eventContext = context()) => {
+      type Reported = Readonly<{ eventType: string; payload: JsonObject }>;
+      const append = async (stream: string, reported: readonly Reported[], eventContext = context()) => {
         await channels.appendToStream({
           streamId: observations(stream),
           expectedVersion: "any",
           context: eventContext,
-          events: [{ eventType, payload: payload as JsonObject }],
+          events: reported,
         });
       };
+      const appendFact = (stream: string, eventType: string, payload: object, eventContext?: EventStoreContext) =>
+        append(stream, [{ eventType, payload: payload as JsonObject }], eventContext);
       const accept = (id: string, data: object = {}, stream = id, eventContext?: EventStoreContext) =>
         appendFact(stream, ACCEPTED, { ...accepted, ...order(id), ...data }, eventContext);
       const report = (id: string, status: string, data: object = {}, stream = id, eventContext?: EventStoreContext) =>
@@ -1054,6 +1059,52 @@ it.skipIf(!config)(
         ]);
         console.info("u: cards that are not linked to stock");
 
+        // An order too large for one event is reported in parts, and its record
+        // is created by the acceptance that completes them.
+        const inParts = (
+          id: string,
+          data: Partial<ChannelOrderFulfillmentAcceptedPayload> = small,
+          partBytes = 300,
+        ) => {
+          const { parts, completed } = acceptedInParts({ ...accepted, ...data, externalOrderReference: id }, partBytes);
+          return [...parts, completed].map(
+            (event): Reported => ({
+              eventType: event.type,
+              payload: event.data as JsonObject,
+            }),
+          );
+        };
+        await append("p-large", inParts("p-large", largeObservation(500), 48_000));
+        await report("p-large", "cancelled");
+        // One whose acceptance comes in a later pass than its parts.
+        const late = inParts("p-late", small, 100);
+        await append("p-late", late.slice(0, -1));
+        note("p-parts", await probe());
+        await ts();
+        await parity();
+        expect(await recorded("p-late")).toEqual([]);
+        await append("p-late", late.slice(-1));
+        // The whole order is the same report, and a status that counts parts is
+        // still a status.
+        await accept("p-late", small, "p-late-whole");
+        await report("p-late", "refunded", { partCount: 1 });
+        // Its stream may hold other events before the parts. Parts with other
+        // lines than the record's quarantine it.
+        await appendFact("p-other", "channels.order-fulfillment-observation.other", {});
+        await append("p-other", inParts("p-other"));
+        await append("p-other-lines", inParts("p-other", { ...small, lines: [line("card", 3)] }));
+        note("p", await probe());
+        await ts();
+        await parity();
+        expect((await recorded("p-large")).slice(-2)).toEqual(["p-large created 8", "p-large cancelled 9"]);
+        expect(await recorded("p-late", "p-other")).toEqual([
+          "p-late created 1",
+          "p-late cancelled 2",
+          "p-other created 1",
+          "p-other quarantined 2",
+        ]);
+        console.info("p: orders in parts");
+
         // What the handler throws, each on its own stream: a line with no sale
         // key (deferring a later status), lines that are text, and a record
         // whose versions have a gap. Order k moves on.
@@ -1069,6 +1120,49 @@ it.skipIf(!config)(
         await report("q1", "cancelled");
         await accept("q2", { lines: "card" });
         for (const id of ["q3", "k"]) await report(id, "cancelled");
+        // An acceptance that does not directly follow exactly its own parts: each
+        // is whole but for one damage. The last two are stored for another
+        // account and by another tenant.
+        type InParts = readonly [first: Reported, second: Reported, third: Reported, completed: Reported];
+        const changed = ({ eventType, payload }: Reported, data: JsonObject): Reported => ({
+          eventType,
+          payload: { ...payload, ...data },
+        });
+        const part =
+          (data: JsonObject) =>
+          ([first, ...rest]: InParts) => [changed(first, data), ...rest];
+        const completed =
+          (data: JsonObject) =>
+          ([first, second, third, last]: InParts) => [first, second, third, changed(last, data)];
+        const damages: Record<string, (reported: InParts) => readonly Reported[]> = {
+          "v-missing": ([, ...rest]) => rest,
+          "v-twice": ([first, , ...rest]) => [first, first, ...rest],
+          "v-order": ([first, second, ...rest]) => [second, first, ...rest],
+          "v-bytes": part({ bytes: null }),
+          "v-seller": part({ accountId: "acc_other" }),
+          "v-count": completed({ partCount: 2 }),
+          "v-digest": completed({ orderSha256: "0".repeat(64) }),
+          "v-status": completed({ status: "cancelled" }),
+          "v-named": (reported) => reported.map((event) => changed(event, { externalOrderReference: "v-another" })),
+          "v-account": (reported) => reported,
+          "v-tenant": (reported) => reported,
+        };
+        for (const [id, damage] of Object.entries(damages)) {
+          const reported = inParts(id);
+          expect(reported).toHaveLength(4);
+          await append(id, damage(reported as unknown as InParts));
+        }
+        const restamp = async (id: string, column: "for_account_id" | "tenant_id", value: string) => {
+          await source.query(`UPDATE event_store_events SET ${column}=$2 WHERE stream_id=$1 AND stream_version=1`, [
+            observations(id),
+            value,
+          ]);
+        };
+        await restamp("v-account", "for_account_id", "acc_other");
+        await restamp("v-tenant", "tenant_id", "tnt_other");
+        await report("v-account", "cancelled");
+        // Even for a record that is quarantined, which changes no more.
+        await append("v-taken", inParts("taken").slice(1));
         note("d", await probe());
         await ts();
         await parity();
@@ -1102,11 +1196,20 @@ it.skipIf(!config)(
         note("d-late", await probe({ retry: observations("q1") }));
         note("d-late-incumbent", await retryIncumbent("q1"));
         await parity();
+        // So does the account of a part.
+        await restamp("v-account", "for_account_id", accepted.accountId);
+        note("d-parts", await probe({ retry: observations("v-account") }));
+        note("d-parts-incumbent", await retryIncumbent("v-account"));
+        await parity();
         expect(await recorded("k", "q1", "q2")).toEqual([
           "k created 1",
           "k cancelled 2",
           "q1 created 1",
           "q1 cancelled 2",
+        ]);
+        expect(await recorded(...Object.keys(damages), "v-another")).toEqual([
+          "v-account created 1",
+          "v-account cancelled 2",
         ]);
         console.info("d: the throws quarantine the same streams; a retry appends");
 
@@ -1164,14 +1267,18 @@ it.skipIf(!config)(
         "s-list-incumbent=stalled",
         "s-listed=applied 48 1",
         "u=applied 51 3",
-        "d-ready=applied 53 2",
-        "d=applied 58 5",
-        'd-blocked=[["q1",1],["q2",0],["q3",0]]',
+        "p-parts=applied 67 16",
+        "p=applied 79 11",
+        "d-ready=applied 81 2",
+        "d=applied 133 52",
+        'd-blocked=[["q1",1],["q2",0],["q3",0],["v-account",1],["v-bytes",0],["v-count",0],["v-digest",0],["v-missing",0],["v-named",0],["v-order",0],["v-seller",0],["v-status",0],["v-taken",0],["v-tenant",0],["v-twice",0]]',
         "d-retry=still blocked",
         "d-retry-incumbent=still-blocked",
         "d-retry-none=already resolved",
         "d-late=resolved",
         "d-late-incumbent=resolved",
+        "d-parts=resolved",
+        "d-parts-incumbent=resolved",
         "e-steps=reset,recovery stalled",
         "e-incumbent=Projection group 'fulfillment.fulfillment-channel-observation-subscription' cannot complete rebuild with blocked streams.",
         'e-generation={"state":"rebuilding","rebuilding":true,"projection_revision":1}',

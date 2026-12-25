@@ -196,6 +196,7 @@ jobs:
             )
 
             state_file="${RUNNER_TEMP}/environment-dns-${environment}.tfstate"
+            plan_json="${RUNNER_TEMP}/${environment}-environment-dns-plan.json"
             terraform -chdir="$root" state pull > "$state_file"
             target="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_record" and .name == "doks_ingress_shadow") | .instances[]?.attributes.value) // empty' "$state_file")"
             project_id="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_project_resources") | .instances[]?.attributes.project) // empty' "$state_file")"
@@ -207,10 +208,10 @@ jobs:
 
             TF_VAR_environment="$environment"             TF_VAR_environment_project_id="$project_id"             TF_VAR_doks_ingress_target="$target"             TF_VAR_google_workspace_dkim_txt_value="$google_dkim"             TF_VAR_production_marketplace_public_enabled="$marketplace_enabled"               terraform -chdir="$root" plan -lock=false -out="${environment}-environment-dns.tfplan"
             terraform -chdir="$root" show -no-color "${environment}-environment-dns.tfplan"               > "$artifact_root/${environment}-environment-dns-plan.txt"
-            terraform -chdir="$root" show -json "${environment}-environment-dns.tfplan"               > "$artifact_root/${environment}-environment-dns-plan.json"
-            node scripts/terraform-plan-inspection.mjs list-destructive-changes               "$artifact_root/${environment}-environment-dns-plan.json"               > "$artifact_root/${environment}-environment-dns-delete-set.txt"
+            terraform -chdir="$root" show -json "${environment}-environment-dns.tfplan"               > "$plan_json"
+            node scripts/terraform-plan-inspection.mjs list-destructive-changes               "$plan_json"               > "$artifact_root/${environment}-environment-dns-delete-set.txt"
             test ! -s "$artifact_root/${environment}-environment-dns-delete-set.txt"
-            rm -f "$state_file" "$root/${environment}-environment-dns.tfplan"
+            rm -f "$state_file" "$plan_json" "$root/${environment}-environment-dns.tfplan"
           done
 
       - name: Plan retired staging and production applications
@@ -236,6 +237,7 @@ jobs:
             )
 
             state_file="${RUNNER_TEMP}/platform-${environment}.tfstate"
+            plan_json="${RUNNER_TEMP}/${environment}-platform-plan.json"
             terraform -chdir="$root" state pull > "$state_file"
             target="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_record" and (.name == "app_serving" or .name == "doks_apex")) | .instances[]?.attributes.value) // empty' "$state_file")"
             project_id="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_project_resources") | .instances[]?.attributes.project) // empty' "$state_file")"
@@ -265,12 +267,12 @@ jobs:
 
             TF_VAR_environment="$environment"             TF_VAR_environment_project_id="$project_id"             TF_VAR_doks_ingress_target="$target"             TF_VAR_alert_emails="$alert_emails"             TF_VAR_production_runtime_profile="$runtime_profile"             TF_VAR_production_marketplace_served="$marketplace_served"             TF_VAR_production_marketplace_public_enabled="$marketplace_public"             TF_VAR_observability_otlp_headers=plan-only-placeholder               terraform -chdir="$root" plan -lock=false -out="${environment}-platform.tfplan"
             terraform -chdir="$root" show -no-color "${environment}-platform.tfplan"               > "$artifact_root/${environment}-platform-plan.txt"
-            terraform -chdir="$root" show -json "${environment}-platform.tfplan"               > "$artifact_root/${environment}-platform-plan.json"
-            node scripts/terraform-plan-inspection.mjs list-destructive-changes               "$artifact_root/${environment}-platform-plan.json"               > "$artifact_root/${environment}-platform-delete-set.txt"
+            terraform -chdir="$root" show -json "${environment}-platform.tfplan"               > "$plan_json"
+            node scripts/terraform-plan-inspection.mjs list-destructive-changes               "$plan_json"               > "$artifact_root/${environment}-platform-delete-set.txt"
             test "$(cat "$artifact_root/${environment}-platform-delete-set.txt")" = "$expected_delete"
-            node scripts/terraform-plan-inspection.mjs fingerprint-destructive-changes               "$artifact_root/${environment}-platform-plan.json"               > "$artifact_root/${environment}-platform-fingerprint.txt"
+            node scripts/terraform-plan-inspection.mjs fingerprint-destructive-changes               "$plan_json"               > "$artifact_root/${environment}-platform-fingerprint.txt"
             test "$(cat "$artifact_root/${environment}-platform-fingerprint.txt")" = "$expected_fingerprint"
-            rm -f "$state_file" "$root/${environment}-platform.tfplan"
+            rm -f "$state_file" "$plan_json" "$root/${environment}-platform.tfplan"
           done
 
       - name: Summarize and upload decommission plans
@@ -302,7 +304,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         with:
           name: app-platform-decommission-live-plans
-          path: artifacts/decommission-live-plans/*
+          path: artifacts/decommission-live-plans/*.txt
           if-no-files-found: error
           retention-days: 30
 
@@ -2101,43 +2103,19 @@ jobs:
             exit 1
           fi
 
-      - name: Capture staging Terraform errored state
+      - name: Store staging Terraform errored state
+        if: (failure() || cancelled()) && env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        if: failure() && env.SHOULD_DEPLOY != 'false'
-        id: capture_staging_terraform_errored_state
-        working-directory: infrastructure/digitalocean/platform
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
-          set -euo pipefail
+          node ./scripts/store-terraform-errored-state.mjs \
+            --environment=staging \
+            --state-path=infrastructure/digitalocean/platform/errored.tfstate
 
-          state_path="errored.tfstate"
-          artifact_path="artifacts/terraform-errored-state/staging-errored.tfstate"
-          if [ -f "$state_path" ]; then
-            mkdir -p "$(dirname "$artifact_path")"
-            cp "$state_path" "$artifact_path"
-            echo "captured=true" >> "$GITHUB_OUTPUT"
-            echo "### Staging Terraform errored state" >> "$GITHUB_STEP_SUMMARY"
-            echo "Captured sensitive recovery artifact \`sensitive-staging-terraform-errored-state-recovery-only\` with 1-day retention. Do not print or share its contents." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "captured=false" >> "$GITHUB_OUTPUT"
-            echo "### Staging Terraform errored state" >> "$GITHUB_STEP_SUMMARY"
-            echo "No \`errored.tfstate\` file was present. Check whether apply completed before the failure." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: Upload staging Terraform errored state
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        if: failure() && env.SHOULD_DEPLOY != 'false' && steps.capture_staging_terraform_errored_state.outputs.captured == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: sensitive-staging-terraform-errored-state-recovery-only
-          path: infrastructure/digitalocean/platform/artifacts/terraform-errored-state/staging-errored.tfstate
-          if-no-files-found: error
-          retention-days: 1
+      - name: Remove local staging Terraform errored state
+        if: always()
+        run: rm -f -- infrastructure/digitalocean/platform/errored.tfstate
 
       - name: Configure staging Kubernetes context
         if: env.SHOULD_DEPLOY != 'false'
@@ -4351,43 +4329,19 @@ jobs:
           terraform apply -auto-approve tfplan \
             2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/production-terraform-diagnostics.txt" >&2)
 
-      - name: Capture production Terraform errored state
+      - name: Store production Terraform errored state
+        if: (failure() || cancelled()) && env.SHOULD_DEPLOY != 'false'
         env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        if: failure() && env.SHOULD_DEPLOY != 'false'
-        id: capture_production_terraform_errored_state
-        working-directory: infrastructure/digitalocean/platform
+          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
         run: |
-          set -euo pipefail
+          node ./scripts/store-terraform-errored-state.mjs \
+            --environment=production \
+            --state-path=infrastructure/digitalocean/platform/errored.tfstate
 
-          state_path="errored.tfstate"
-          artifact_path="artifacts/terraform-errored-state/production-errored.tfstate"
-          if [ -f "$state_path" ]; then
-            mkdir -p "$(dirname "$artifact_path")"
-            cp "$state_path" "$artifact_path"
-            echo "captured=true" >> "$GITHUB_OUTPUT"
-            echo "### Production Terraform errored state" >> "$GITHUB_STEP_SUMMARY"
-            echo "Captured sensitive recovery artifact \`sensitive-production-terraform-errored-state-recovery-only\` with 1-day retention. Do not print or share its contents." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "captured=false" >> "$GITHUB_OUTPUT"
-            echo "### Production Terraform errored state" >> "$GITHUB_STEP_SUMMARY"
-            echo "No \`errored.tfstate\` file was present after Terraform apply failed." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: Upload production Terraform errored state
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-        if: failure() && env.SHOULD_DEPLOY != 'false' && steps.capture_production_terraform_errored_state.outputs.captured == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: sensitive-production-terraform-errored-state-recovery-only
-          path: infrastructure/digitalocean/platform/artifacts/terraform-errored-state/production-errored.tfstate
-          if-no-files-found: error
-          retention-days: 1
+      - name: Remove local production Terraform errored state
+        if: always()
+        run: rm -f -- infrastructure/digitalocean/platform/errored.tfstate
 
       - name: Export production Kubernetes database URLs
         if: env.SHOULD_DEPLOY != 'false'

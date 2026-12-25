@@ -178,6 +178,14 @@ export type RunWithRenewedLeaseInput = Readonly<{
   metadata?: Record<string, unknown>;
 }>;
 
+/** The lease expired, another owner took it, or the run holding it was told to stop. */
+export class WorkerLeaseLostError extends Error {
+  constructor(leaseName: string) {
+    super(`Lost lease '${leaseName}'.`);
+    this.name = "WorkerLeaseLostError";
+  }
+}
+
 export async function tryRunWithRenewedLease<T>(
   controlPlane: WorkerLeasePort,
   input: RunWithRenewedLeaseInput,
@@ -211,7 +219,7 @@ export async function tryRunWithRenewedLease<T>(
   }
   const throwIfLeaseLost = () => {
     if (!leaseActive || abortController.signal.aborted) {
-      throw new Error(`Lost lease '${lease.leaseName}'.`);
+      throw new WorkerLeaseLostError(lease.leaseName);
     }
   };
   let renewalInFlight = false;
@@ -279,7 +287,18 @@ export async function tryRunWithRenewedLease<T>(
       clearInterval(abortPollTimer);
     }
     input.signal?.removeEventListener("abort", abortLease);
-    await controlPlane.releaseLease(lease);
+    try {
+      await controlPlane.releaseLease(lease);
+    } catch (error) {
+      // The lease expires by itself, so this must not replace the work's own
+      // result or error.
+      console.warn("A lease could not be released after its work ended; it stays held until it expires.", {
+        type: "worker_lease.release_failed",
+        leaseName: lease.leaseName,
+        ownerId: lease.ownerId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 }
 

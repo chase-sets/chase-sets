@@ -516,6 +516,19 @@ export function listingSiteInventory({ root = repoRoot, sources } = {}) {
   ];
 }
 
+// Workspace tests list the repository too, and Node's default limit fails them the same way. Only a file that names a
+// listing command can produce a row, so the rest of the workspaces need no parsing.
+export function workspaceListingSources(root = repoRoot) {
+  const patterns = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"].map((extension) => `*.${extension}`);
+  return execFileSync(
+    "git",
+    ["-C", root, "grep", "-lzF", "-e", "ls-files", "-e", "ls-tree", "--", ...patterns, ":(exclude,top)scripts"],
+    gitListingOptions({ encoding: "utf8" }),
+  )
+    .split("\0")
+    .filter(Boolean);
+}
+
 function plant(name, source, relativePath = `scripts/q7x/${name}.mjs`) {
   const root = mkdtempSync(path.join(os.tmpdir(), "cs-git-listing-plant-"));
   const relative = relativePath;
@@ -531,6 +544,39 @@ describe("Git listing buffer contract", () => {
     expect(inventory.length).toBeGreaterThan(0);
     expect(inventory.filter((site) => site.status !== "compliant")).toEqual([]);
   }, 60_000);
+  it("finds no workspace source that lists the repository without the shared capacity", () => {
+    const sources = workspaceListingSources();
+    expect(sources).toContain("bounded-contexts/channels/features/publication-port/tests/source-evidence.ts");
+    expect(sources).toContain("packages/design-system/src/__tests__/surface-hierarchy.test.tsx");
+    expect(sources.filter((file) => file.startsWith("scripts/"))).toEqual([]);
+
+    const inventory = listingSiteInventory({ sources });
+    expect(inventory.length).toBeGreaterThan(0);
+    // This lister passes a 256 MiB limit through two wrappers, which the scanner cannot follow. Published policy
+    // evidence cites its text, so it stays as written and its limit is checked here instead.
+    const unfollowed =
+      "bounded-contexts/public-presence/features/policies/integrations/privacy-product-truth-inventory.mjs";
+    expect(
+      inventory.filter((site) => site.status !== "compliant").map(({ line: _line, kind: _kind, ...site }) => site),
+    ).toEqual([{ file: unfollowed, status: "ambiguous", reason: "wrapper-depth" }]);
+    expect(readFileSync(path.join(repoRoot, unfollowed), "utf8")).toContain("maxBuffer: 1 << 28,");
+  }, 60_000);
+  it.each([
+    "bounded-contexts/channels/features/publication-port/tests/source-evidence.ts",
+    "packages/design-system/src/__tests__/surface-hierarchy.test.tsx",
+  ])("reports %s once its limit is removed", (relative) => {
+    const source = readFileSync(path.join(repoRoot, relative), "utf8");
+    const unlimited = source.replaceAll(/,?\s*maxBuffer: 8 \* 1024 \* 1024/g, "");
+    expect(unlimited).not.toBe(source);
+    const { root } = plant("workspace", unlimited, relative);
+    try {
+      const rows = listingSiteInventory({ root, sources: [relative] });
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) expect(row).toMatchObject({ status: "noncompliant", reason: "missing-maxBuffer" });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
   it("classifies Git listing invocations by their behavior rather than names or paths", () => {
     const injected = (parameter) =>
       `export function list(${parameter}) {\n  return ${parameter}(["ls-files", "-z", "--others"]);\n}\n`;

@@ -103,7 +103,6 @@ async function readSupportRequest(
       pendingOffer: supportRequest.pending_offer,
       resolution: supportRequest.resolution,
       closedAt: supportRequest.closed_at,
-      cancellationReason: supportRequest.cancellation_reason,
     },
   };
 }

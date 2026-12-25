@@ -128,6 +128,7 @@ export type {
   ConnectorBackgroundPorts,
   ConnectorPairingFailure,
 } from "./features/connector-client/domain/connector-background-contract";
+export type { ConnectorFailureKind } from "./features/connector-client/domain/connector-failure";
 export {
   composeChannelOrderFulfillmentInbound,
   translateOrderShippingType,

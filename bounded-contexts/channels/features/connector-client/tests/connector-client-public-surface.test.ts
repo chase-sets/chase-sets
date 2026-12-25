@@ -113,6 +113,7 @@ describe("connector-client-public-surface", () => {
       "ConnectorStatus",
       "ConnectorBackgroundPorts",
       "ConnectorPairingFailure",
+      "ConnectorFailureKind",
       "composeTcgplayerOrderInbound",
       "assertTcgplayerOrderRecord",
       "tcgplayerSaleKey",

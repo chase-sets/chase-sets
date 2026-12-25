@@ -5,7 +5,11 @@ import type { WebContextRegistry } from "./web";
 
 export function loadLinkIntentContexts(): WebContextRegistry {
   const root = fileURLToPath(new URL("../../", import.meta.url));
-  return execFileSync("git", ["ls-files", "-z", "bounded-contexts/*/context.json"], { cwd: root, encoding: "utf8" })
+  return execFileSync("git", ["ls-files", "-z", "bounded-contexts/*/context.json"], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 8 * 1024 * 1024,
+  })
     .split("\0")
     .filter(Boolean)
     .map((path) => {

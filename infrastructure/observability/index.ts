@@ -116,13 +116,9 @@ const eventStoreAppendAdvisoryLockHoldDuration = lazyHistogram(
 const platformPolicyStaleServedAge = lazyHistogram("chase_sets_platform_policy_stale_served_age_ms", {
   unit: "ms",
 });
-const projectorCounter = lazyCounter("chase_sets_projection_runs_total");
 const projectionBlockedStreams = lazyGauge("chase_sets_projection_blocked_streams");
 const projectionPoisonEvents = lazyGauge("chase_sets_projection_poison_events");
 const projectionStatusObservedTimestamp = lazyGauge("chase_sets_projection_status_observed_timestamp_seconds");
-const projectorDuration = lazyHistogram("chase_sets_projection_run_duration_ms", {
-  unit: "ms",
-});
 const workerCounter = lazyCounter("chase_sets_worker_runs_total");
 const workerDuration = lazyHistogram("chase_sets_worker_run_duration_ms", {
   unit: "ms",
@@ -577,6 +573,101 @@ export function recordProjectionStatus(
   projectionStatusObservedTimestamp.record(Date.now() / 1_000, attributes);
 }
 
+/** What became of a projection group's pass. `ended`: no verdict, because the worker stopped or lost the lease. */
+export type ProjectionPassStep = "started" | "completed" | "failed" | "ended";
+
+type ProjectionPassGroup = Readonly<{
+  targetContextName: string;
+  projectionName: string;
+  subscriptionRunners: readonly Readonly<{
+    order: number;
+    getStatus: () => SubscriptionPosition;
+  }>[];
+}>;
+type SubscriptionPosition = Readonly<{
+  /** Whether a checkpoint was read; until then the positions mean nothing. */
+  initialized: boolean;
+  lastGlobalPosition: string;
+  sourceHeadGlobalPosition: string;
+}>;
+
+// A failing group is tried again within its backoff (60 s at most) plus one native pass or
+// recovery step (165 s at most). After a longer silence the worker is no longer trying it:
+// the group is caught up, or another holder has it, such as an operator's rebuild.
+const PROJECTION_PASS_RETRY_GAP_MS = 240_000;
+
+/**
+ * Whether the subscription that keeps a group from completing moved between two looks.
+ * Subscriptions run in order, so it is the first that did not get as far as its source
+ * was at the earlier look. Those before it advance with every new event, which says
+ * nothing about the one that is stuck.
+ */
+function heldSubscriptionMoved(before: readonly SubscriptionPosition[], after: readonly SubscriptionPosition[]) {
+  const known = (index: number) => before[index]!.initialized && after[index]!.initialized;
+  const moved = (index: number) =>
+    known(index) && BigInt(after[index]!.lastGlobalPosition) > BigInt(before[index]!.lastGlobalPosition);
+  const held = after.findIndex(
+    (now, index) => !known(index) || BigInt(now.lastGlobalPosition) < BigInt(before[index]!.sourceHeadGlobalPosition),
+  );
+  return held < 0 ? after.some((_, index) => moved(index)) : moved(held);
+}
+
+/**
+ * Publishes, for each projection group, whether this worker is trying to complete a pass
+ * and when it last saw the group progress: a completed pass, or a moved checkpoint. Both
+ * are read at export, so a pass that never ends still shows. How long a group has gone
+ * without progress is for the alert to work out from their history, which outlives a
+ * worker. Call once, after observability has started; the result takes each step of a
+ * group's passes by its runner name.
+ */
+export function trackProjectionPasses(
+  groups: readonly ProjectionPassGroup[],
+): (runnerName: string, step: ProjectionPassStep) => void {
+  const environment = runtime?.config.deploymentEnvironment ?? loadObservabilityConfig().deploymentEnvironment;
+  const passes = new Map(
+    groups.map((group) => [
+      `${group.targetContextName}.${group.projectionName}`,
+      {
+        attributes: {
+          environment,
+          target_context: boundedMetricLabel(group.targetContextName),
+          projection: boundedMetricLabel(group.projectionName),
+        },
+        subscriptions: [...group.subscriptionRunners].sort((left, right) => left.order - right.order),
+        positions: undefined as readonly SubscriptionPosition[] | undefined,
+        running: false,
+        failedAt: Number.NEGATIVE_INFINITY,
+        progressedAt: 0,
+      },
+    ]),
+  );
+  const meter = metrics.getMeter(OBSERVABILITY_SCOPE_NAME);
+  meter.createObservableGauge("chase_sets_projection_pass_unfinished").addCallback((result) => {
+    for (const pass of passes.values()) {
+      const trying = pass.running || Date.now() - pass.failedAt <= PROJECTION_PASS_RETRY_GAP_MS;
+      result.observe(trying ? 1 : 0, pass.attributes);
+    }
+  });
+  meter.createObservableGauge("chase_sets_projection_pass_progress_timestamp_seconds").addCallback((result) => {
+    for (const pass of passes.values()) result.observe(pass.progressedAt / 1_000, pass.attributes);
+  });
+
+  return (runnerName, step) => {
+    const pass = passes.get(runnerName);
+    if (!pass) return;
+    pass.running = step === "started";
+    if (step === "completed") {
+      pass.failedAt = Number.NEGATIVE_INFINITY;
+      pass.progressedAt = Date.now();
+    } else if (step === "failed") {
+      pass.failedAt = Date.now();
+      const positions = pass.subscriptions.map((subscription) => subscription.getStatus());
+      if (pass.positions && heldSubscriptionMoved(pass.positions, positions)) pass.progressedAt = Date.now();
+      pass.positions = positions;
+    }
+  };
+}
+
 export function lazyCounter(name: string, options?: CounterOptions): Counter {
   let instrument: Counter | undefined;
   return {
@@ -958,26 +1049,6 @@ export function recordPlatformPolicyStaleServed(event: PlatformPolicyStaleServed
     policy_key: boundedMetricLabel(event.policyKey),
     context: boundedMetricLabel(event.contextName),
   });
-}
-
-export function observeProjectors<TProjector extends { runOnce: () => Promise<{ processed: number }> }>(
-  projectors: readonly TProjector[],
-  attributes: Attributes = {},
-): readonly TProjector[] {
-  return projectors.map((projector, index) => ({
-    ...projector,
-    runOnce: () =>
-      observeOperation({
-        name: "projection.run_once",
-        attributes: {
-          ...attributes,
-          projector_index: String(index),
-        },
-        counter: projectorCounter,
-        duration: projectorDuration,
-        work: projector.runOnce,
-      }),
-  }));
 }
 
 export function observeWorker<T>(name: string, attributes: Attributes, work: () => Promise<T>): Promise<T> {

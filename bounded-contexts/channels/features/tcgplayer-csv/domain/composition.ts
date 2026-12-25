@@ -18,6 +18,7 @@ export type ComposeTcgplayerReservationInput = Readonly<{
   reservation: ClaimedOperationReservation;
   basisSnapshotId: string;
   basisSnapshotGeneration: number;
+  /** At least every row for the SKUs in `externalListingIds`; other rows do not change the result. */
   basisRows: readonly ChannelInventorySnapshotRow[];
   header: readonly string[];
   /** The TCGplayer listing each Channel Listing is linked to; none when it has no link. */
@@ -72,8 +73,20 @@ export function composeTcgplayerReservation(input: ComposeTcgplayerReservationIn
   ) {
     throw new Error("Every composition basis row must belong to the exact Staged snapshot.");
   }
+  const rowsByExternalKey = new Map<string, ChannelInventorySnapshotRow[]>();
+  for (const row of input.basisRows) {
+    const rows = rowsByExternalKey.get(row.externalKey);
+    if (rows) rows.push(row);
+    else rowsByExternalKey.set(row.externalKey, [row]);
+  }
   const members = input.reservation.operations.map((operation, ordinal) =>
-    composeOperation(input, operation, ordinal, input.externalListingIds.get(operation.channelListingId) ?? null),
+    composeOperation(
+      input,
+      rowsByExternalKey,
+      operation,
+      ordinal,
+      input.externalListingIds.get(operation.channelListingId) ?? null,
+    ),
   );
   const rows = members.flatMap((member) => (member.memberKind === "composed" ? [member.csvRow] : []));
   return {
@@ -137,8 +150,19 @@ export function parseTcgplayerExternalListingId(
     : null;
 }
 
+/** The SKU keys these listing identities name: the only basis rows a composition reads. */
+export function linkedTcgplayerExternalKeys(externalListingIds: Iterable<string | null>): readonly string[] {
+  const keys = new Set<string>();
+  for (const externalListingId of externalListingIds) {
+    const linked = externalListingId === null ? null : parseTcgplayerExternalListingId(externalListingId);
+    if (linked) keys.add(linked.externalKey);
+  }
+  return [...keys];
+}
+
 function composeOperation(
   input: ComposeTcgplayerReservationInput,
+  rowsByExternalKey: ReadonlyMap<string, readonly ChannelInventorySnapshotRow[]>,
   operation: ClaimedOutboundOperation,
   ordinal: number,
   externalListingId: string | null,
@@ -160,8 +184,8 @@ function composeOperation(
   if (externalListingId === null) return refused(common, "provider-product-reference-unlinked");
   const linked = parseTcgplayerExternalListingId(externalListingId);
   if (!linked) return refused(common, "provider-reference-wrong-family");
-  const rows = input.basisRows.filter(
-    (row) => row.externalKey === linked.externalKey && row.conditionText === linked.conditionText,
+  const rows = (rowsByExternalKey.get(linked.externalKey) ?? []).filter(
+    (row) => row.conditionText === linked.conditionText,
   );
   if (rows.length > 1) return refused(common, "condition-identity-ambiguous", linked.externalKey);
   const basis = rows[0];

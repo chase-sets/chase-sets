@@ -3,6 +3,8 @@ apiVersion: 1
 deleteRules:
   - orgId: 1
     uid: checkout-operator-alert-events
+  - orgId: 1
+    uid: platform-api-projection-errors
 
 groups:
   - orgId: 1
@@ -40,38 +42,6 @@ groups:
               refId: C
               type: classic_conditions
         for: 5m
-        labels:
-          severity: warning
-      - uid: platform-api-projection-errors
-        title: Platform API projection or subscription failures
-        condition: C
-        data:
-          - refId: A
-            datasourceUid: Prometheus
-            relativeTimeRange:
-              from: 300
-              to: 0
-            model:
-              expr: sum(rate(chase_sets_projection_runs_total{status="error"}[5m]))
-              instant: true
-              refId: A
-          - refId: C
-            datasourceUid: __expr__
-            model:
-              conditions:
-                - evaluator:
-                    params: [0]
-                    type: gt
-                  operator:
-                    type: and
-                  query:
-                    params: [A]
-                  reducer:
-                    type: last
-                  type: query
-              refId: C
-              type: classic_conditions
-        for: 2m
         labels:
           severity: warning
       - uid: commercial-terms-policy-overlap
@@ -247,7 +217,7 @@ groups:
               from: 1800
               to: 0
             model:
-              expr: histogram_quantile(0.95, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_bucket{route_path="/account/checkout-sessions/:sessionId",target_context="checkout",projection="checkout.session-projection",source_context="checkout",outcome="fresh"}[30m])))
+              expr: histogram_quantile(0.95, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_milliseconds_bucket{route_path="/account/checkout-sessions/:sessionId",target_context="checkout",projection="checkout.session-projection",source_context="checkout",outcome="fresh"}[30m])))
               instant: true
               refId: A
           - refId: C
@@ -280,7 +250,7 @@ groups:
               from: 1800
               to: 0
             model:
-              expr: histogram_quantile(0.99, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_bucket{route_path="/account/checkout-sessions/:sessionId",target_context="checkout",projection="checkout.session-projection",source_context="checkout",outcome="fresh"}[30m])))
+              expr: histogram_quantile(0.99, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_milliseconds_bucket{route_path="/account/checkout-sessions/:sessionId",target_context="checkout",projection="checkout.session-projection",source_context="checkout",outcome="fresh"}[30m])))
               instant: true
               refId: A
           - refId: C
@@ -438,6 +408,45 @@ groups:
         annotations:
           summary: Durable projection attention in {{ $labels.environment }} for {{ $labels.target_context }}.{{ $labels.projection }}
           description: Active blocked-stream or poison-event counts stayed positive for two minutes. Missing or stale telemetry is not healthy recovery. See Projection Operations, Durable Stream Alert.
+        labels:
+          severity: warning
+          runbook: projection-operations
+      - uid: projection-pass-stalled
+        title: Projection or reaction keeps trying without progress
+        condition: C
+        data:
+          - refId: A
+            datasourceUid: Prometheus
+            relativeTimeRange:
+              from: 1800
+              to: 0
+            model:
+              expr: sum_over_time(max by (environment, target_context, projection) (chase_sets_projection_pass_unfinished{environment=~"production|staging"})[30m:1m]) and max by (environment, target_context, projection) (max_over_time(chase_sets_projection_pass_progress_timestamp_seconds[30m])) < time() - 1800
+              instant: true
+              refId: A
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              expression: A
+              reducer: last
+              type: reduce
+              refId: B
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              expression: B
+              conditions:
+                - evaluator:
+                    params: [20]
+                    type: gt
+              type: threshold
+              refId: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: No progress in {{ $labels.environment }} for {{ $labels.target_context }}.{{ $labels.projection }}
+          description: Workers tried to run this group for most of the last 30 minutes, and no pass completed and no checkpoint moved. See Projection Operations, Stalled Pass Alert.
         labels:
           severity: warning
           runbook: projection-operations
