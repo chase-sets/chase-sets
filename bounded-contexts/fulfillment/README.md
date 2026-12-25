@@ -111,8 +111,10 @@ release buys none. It reads what such a label leaves in the postage ledger, and 
 
 This release cannot read a batch of another label
 (`fulfillment.channel-postage-batch.confirmed-another`). After a rollback from the later release
-to this one, such a batch is not found. A purchase in it that was not settled stays that way,
-because only its seller's batch page settles a channel label purchase and no scheduled job does. A
+to this one, such a batch is not found. A purchase in it that was not settled stays that way: its
+seller's batch page cannot open it, and the worker's follow-up of unfinished label purchases
+(`fulfillment.channel-label-purchase-reconciliation`) cannot read its confirmation, so it charges
+nothing, buys nothing, leaves the purchase open and names it `confirmation-unreadable`. A
 label bought in it cannot be printed here, and the label it replaces does not ship meanwhile. A
 rollback must stop at this release: an API from before it would buy a first label for an order
 whose only standing label is another label, and would ship a replaced label.

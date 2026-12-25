@@ -5718,4 +5718,49 @@ describe("labels bought beside an order's first label", () => {
     expect(test.ledger.rows.get(other.operation_id)).toMatchObject({ status: "ambiguous" });
     expect((await test.store.readAll()).filter((event) => event.eventType === confirmedType)).toHaveLength(1);
   });
+
+  it.each(["provider-succeeded", "ambiguous", "invoking"] as const)(
+    "leaves another label's unfinished purchase (%s) to the later release: the worker charges and buys nothing, and names it",
+    async (status) => {
+      const money = wallet(100_000);
+      const test = setup({ funding: money.funding });
+      const id = await test.accept("parcel");
+      await test.buyAll([id]);
+      const attempt = "123e4567-e89b-42d3-a456-426614174122";
+      const batch = postageBatchId(seller, attempt);
+      await test.store.appendToStream({
+        streamId: `fulfillment.channel-postage-batch-${batch}`,
+        expectedVersion: "no_stream",
+        context,
+        events: [
+          {
+            eventType: "fulfillment.channel-postage-batch.confirmed-another",
+            payload: { batch, attempt, recordIds: [id] },
+          } as never,
+        ],
+      });
+      const other = beside(test, id, status);
+      test.ledger.rows.set(other.operation_id, {
+        ...other,
+        request_json: { ...(other.request_json as object), batch },
+        provider_shipment_id: "shp_later",
+        claim_token: null,
+        claim_expires_at: status === "invoking" ? other.updated_at : null,
+      });
+      const charged = money.settled.size;
+      test.advance(11 * 60_000);
+
+      const pass = await test.postage.settlePurchases();
+      expect(pass).toMatchObject({ checked: 1, finished: 0, waiting: 0, failed: 1 });
+      expect(pass.problems).toMatchObject([{ operationId: other.operation_id, problem: "confirmation-unreadable" }]);
+      // It stays open, so its order still gets no first label and a label it replaces does not ship.
+      expect(test.ledger.rows.get(other.operation_id)).toMatchObject({
+        status: status === "invoking" ? "ambiguous" : status,
+        claim_token: null,
+      });
+      expect(money.settled.size).toBe(charged);
+      expect(test.provider.charges).toEqual([id]);
+      expect(test.provider.provider.retrieveUspsShipment).not.toHaveBeenCalled();
+    },
+  );
 });
