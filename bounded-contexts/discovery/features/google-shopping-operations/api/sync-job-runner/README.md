@@ -49,6 +49,7 @@ The host binds Discovery and the control plane. The target role needs:
 - SELECT and INSERT on `discovery_google_shopping_sync_jobs`
 - INSERT on `discovery_google_shopping_sync_job_events`
 
-The worker runs these jobs only while `GOOGLE_MERCHANT_SYNC_ENABLED` is on and the job's
-own interval is set, so a host needs both conditions too. The mode is live only when
-`GOOGLE_MERCHANT_DRY_RUN` is `false`.
+The worker schedules these jobs only while `GOOGLE_MERCHANT_SYNC_ENABLED` is on and the
+job's own interval is set, and it hands them over on the same conditions. With the sync
+off a listed job is refused with the reason `google-shopping`; without an interval it runs
+in neither runtime. The mode is live only when `GOOGLE_MERCHANT_DRY_RUN` is `false`.

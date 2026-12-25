@@ -9,6 +9,11 @@ This crate selects nothing. A host runs the job by naming it, and names the Voya
 account with `chase_sets_discovery_voyage::keep` before the first pass. The worker's
 native host does both when `WORKER_NATIVE_JOBS` lists the job, which is empty by default.
 
+The worker hands the job over only where it would schedule the incumbent: with a Voyage
+key, and while `DISCOVERY_SEARCH_EMBEDDINGS` does not switch the enrichment off (`disabled`,
+`off`, `false`, `0` or `kill`). Otherwise the job is refused with the reason `voyage`, and
+the host is never given the key.
+
 ## Sharing the table
 
 The search projection, its rebuild and the market refresh write the same rows. Every
@@ -30,6 +35,10 @@ No transaction is open while Voyage is asked.
   to half a minute, and each worker for itself.
 - A request is made only when it can end in the first 48 seconds of the pass. If every
   request takes its longest at the default settings, three fit and not four.
+- The hash of each changed text is written on its row before Voyage is asked, but no more
+  of them once the pass is ten seconds old. The items still without theirs are left for a
+  later pass, and the others are asked for. The incumbent writes them all, however long
+  that takes.
 - An item the database refuses, or whose row is held for more than five seconds, is named
   and the others are stored. The incumbent stops at the first, and pays for the rest
   again. If a row is held while its text's hash is written, before Voyage is asked, the
@@ -47,9 +56,10 @@ A pass counts the items it read, those Voyage answered for and the vectors it st
 A pass can take most of its minute when Voyage is slow. Until it ends it holds back the
 other native jobs that wait on another service, and no projection.
 
-The worker asks Discovery whether a text waits before it takes the host, and while none
-does it asks again at each poll (`WORKER_POLL_INTERVAL_MS`). That reads the active items
-as the incumbent's select does: no index narrows either.
+Once the schedule is due (`DISCOVERY_SEARCH_EMBEDDING_INTERVAL_MS`, one second by default),
+the worker asks Discovery whether a text waits before it takes the host. While none does
+the schedule stays due, so it asks again at each poll (`WORKER_POLL_INTERVAL_MS`). That
+reads the active items as the incumbent's select does: no index narrows either.
 
 ## Evidence and cutover
 

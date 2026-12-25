@@ -11,6 +11,8 @@ import {
 } from "@chase-sets/platform-runtime/retention-sweep";
 import { WORK_SIGNAL_CLEANUP_RUNNER_NAME } from "@chase-sets/platform-runtime/projection-wake-scheduler";
 import { jobHostFingerprint } from "@chase-sets/platform-runtime/worker";
+import { module as discoveryModule } from "@chase-sets/discovery";
+import { createDiscoverySearchHostPorts } from "@chase-sets/discovery/server";
 import {
   admitDiscoveryCategoryStartup,
   categoryHostEnvironment,
@@ -22,6 +24,7 @@ import {
   startDiscoveryCategoryHost,
   startDiscoveryCategoryNative,
 } from "../src/discovery-category-host";
+import { nativeGoogleShopping, nativeVoyageAccount } from "../src/native-discovery-jobs";
 import {
   loadNativeJobs,
   NATIVE_JOBS,
@@ -48,6 +51,8 @@ import {
 import { hostContexts, NATIVE_HOST_CONTEXTS } from "../src/native-shared-groups";
 import { workerContextRegistry } from "../src/context-registry";
 import { collectNotificationOutboxContextNames } from "@chase-sets/notifications/server";
+import { livenessConfig } from "./channels-liveness-config";
+import type { RegisteredScheduledRunnerConfig } from "./scheduled-job-test-support";
 
 const RESTORES = "marketplace.seller-availability-restore-sweep";
 const STARTS = "marketplace.seller-away-window-start-sweep";
@@ -82,6 +87,27 @@ const GOOGLE_SHOPPING: NativeGoogleShopping = {
   maintenanceBatchSize: 100,
   refreshWindowDays: 25,
   diagnosticsBatchSize: 200,
+};
+/** The settings of a worker that schedules all three of Discovery's jobs itself. */
+const DISCOVERY_SETTINGS: RegisteredScheduledRunnerConfig = {
+  ...livenessConfig,
+  discoverySearchEmbeddings: { ...livenessConfig.discoverySearchEmbeddings, ...VOYAGE, rolloutValue: null },
+  googleMerchant: {
+    syncEnabled: true,
+    dryRun: true,
+    merchantAccountId: "1",
+    apiDataSourceId: "2",
+    targetCountry: "US",
+    contentLanguage: "en",
+    feedLabel: "US",
+    credentialSecretName: "GOOGLE_FIXTURE",
+    productionSyncApprovalReference: null,
+  },
+  googleShoppingMaintenanceIntervalMs: 86_400_000,
+  googleShoppingMaintenanceBatchSize: GOOGLE_SHOPPING.maintenanceBatchSize,
+  googleShoppingRefreshWindowDays: GOOGLE_SHOPPING.refreshWindowDays,
+  googleShoppingDiagnosticsIntervalMs: 86_400_000,
+  googleShoppingDiagnosticsBatchSize: GOOGLE_SHOPPING.diagnosticsBatchSize,
 };
 const SES: Extract<NativeEmail, { provider: "amazon-ses" }> = {
   provider: "amazon-ses",
@@ -1220,6 +1246,68 @@ describe("a job on the native host at boot", () => {
     }
   });
 
+  it("runs a listed Discovery job only where this worker would schedule it, and gives the host nothing for another", async () => {
+    const { discoverySearchEmbeddings: embeddings } = DISCOVERY_SETTINGS;
+    const all = [EMBEDDING, MAINTENANCE, DIAGNOSTICS] as const;
+    const unembedded = refusal("host", "voyage", EMBEDDING);
+    const unqueued = [
+      ...refusal("host", "google-shopping", MAINTENANCE),
+      ...refusal("host", "google-shopping", DIAGNOSTICS),
+    ];
+    const cases: readonly (readonly [Partial<RegisteredScheduledRunnerConfig>, readonly NativeJobName[], unknown[]])[] =
+      [
+        [{}, all, []],
+        [{ discoverySearchEmbeddings: { ...embeddings, rolloutValue: "on" } }, all, []],
+        // The key is set and the job listed, but the enrichment is switched off.
+        [
+          { discoverySearchEmbeddings: { ...embeddings, rolloutValue: " Off " } },
+          [MAINTENANCE, DIAGNOSTICS],
+          unembedded,
+        ],
+        [{ discoverySearchEmbeddings: { ...embeddings, apiKey: null } }, [MAINTENANCE, DIAGNOSTICS], unembedded],
+        // Both schedules are set and listed, but the merchant sync is off.
+        [{ googleMerchant: { syncEnabled: false, dryRun: true } }, [EMBEDDING], unqueued],
+        [{ googleMerchant: { syncEnabled: false, dryRun: false } }, [EMBEDDING], unqueued],
+        [{ googleShoppingMaintenanceIntervalMs: null }, [EMBEDDING, DIAGNOSTICS], []],
+      ];
+    for (const [changes, scheduled, refusals] of cases) {
+      const settings = { ...DISCOVERY_SETTINGS, ...changes };
+      const input = {
+        services: {
+          discovery: discoveryModule.createServices(
+            { query: async () => ({ rows: [] }), connect: async () => ({}) } as never,
+            createDiscoverySearchHostPorts(settings.discoverySearchEmbeddings),
+          ),
+        },
+        config: { ...settings, googleShoppingDiagnosticsPreviousIssueChunkSize: 100 },
+        controlPlane: {} as never,
+        logger: { info: () => {}, warn: () => {}, error: () => {} },
+      };
+      const { workerJobFactories: own } = discoveryModule;
+      const incumbents = [
+        ...own.createDiscoverySearchEmbeddingEnrichmentRunners(input),
+        ...own.createGoogleShoppingScheduledRunners(input),
+      ];
+      expect(
+        incumbents.map(({ name }) => name),
+        JSON.stringify(changes),
+      ).toEqual(scheduled);
+      if (process.platform === "win32") continue;
+      const voyage = nativeVoyageAccount(settings.discoverySearchEmbeddings);
+      const googleShopping = nativeGoogleShopping(settings);
+      const { started, env, errors } = await start({
+        jobs: nativeJobSchedules(all, { ...settings, workSignalCleanupIntervalMs: 60_000 }),
+        ...(voyage ? { voyage } : {}),
+        ...(googleShopping ? { googleShopping } : {}),
+      });
+      expect(Object.keys(started.jobRunners), JSON.stringify(changes)).toEqual(scheduled);
+      expect(errors).toEqual(refusals);
+      const given = JSON.stringify(env);
+      expect(given.includes(VOYAGE.apiKey)).toBe(scheduled.includes(EMBEDDING));
+      expect(given.includes("GOOGLE")).toBe(scheduled.includes(DIAGNOSTICS));
+    }
+  });
+
   it("never configures the host for a job without its binding or wake decision", async () => {
     if (process.platform === "win32") return;
     for (const [options, reason] of [
@@ -1259,12 +1347,12 @@ describe("platform-worker native job wiring", () => {
       '...(config.moneyMovement.kind==="stripe"?{stripe:{secretKey:config.moneyMovement.secretKey,',
     );
     expect(flat).toContain('...(config.postage.kind==="easypost"?{easyPost:{apiKey:config.postage.apiKey,');
-    // Without a key this worker embeds nothing, and the host is given nothing to embed with.
-    expect(flat).toContain(
-      "...(config.discoverySearchEmbeddings.apiKey===null?{}:{voyage:{...config.discoverySearchEmbeddings,apiKey:config.discoverySearchEmbeddings.apiKey}}),",
-    );
+    // What Discovery's jobs need is given only where this worker would schedule them.
+    expect(flat).toContain("constnativeJobVoyage=nativeVoyageAccount(config.discoverySearchEmbeddings);");
+    expect(flat).toContain("...(nativeJobVoyage?{voyage:nativeJobVoyage}:{}),");
+    expect(flat).toContain("constnativeJobGoogleShopping=nativeGoogleShopping(config);");
+    expect(flat).toContain("...(nativeJobGoogleShopping?{googleShopping:nativeJobGoogleShopping}:{}),");
     // The mode is the one this worker's own Google Shopping schedules queue.
-    expect(flat).toContain('googleShopping:{mode:config.googleMerchant.dryRun?"dry-run":"live",');
     const own = readFileSync(
       new URL(
         "../../../bounded-contexts/discovery/support/runtime-support/google-shopping-worker-jobs.ts",
@@ -1273,6 +1361,13 @@ describe("platform-worker native job wiring", () => {
       "utf8",
     ).replace(/\s+/gu, "");
     expect(own.split('mode:input.googleMerchant.dryRun?"dry-run":"live",').length).toBeGreaterThan(2);
+    for (const dryRun of [true, false])
+      expect(
+        nativeGoogleShopping({
+          ...DISCOVERY_SETTINGS,
+          googleMerchant: { ...DISCOVERY_SETTINGS.googleMerchant, dryRun },
+        }),
+      ).toEqual({ ...GOOGLE_SHOPPING, mode: dryRun ? "dry-run" : "live" });
   });
 
   it("runs a hosted notification dispatcher in its incumbent's place", () => {
