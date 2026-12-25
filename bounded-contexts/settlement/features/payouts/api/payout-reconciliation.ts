@@ -81,6 +81,11 @@ const PROVIDER_CLOCK_ALLOWANCE_MS = 24 * 60 * 60 * 1000;
 
 /** How long after its request a payout may keep being tried again before a person is asked to look at it. */
 const RETRY_REVIEW_AFTER_MS = 60 * 60 * 1000;
+/**
+ * How long after a transfer attempt that left no answer the provider's "no such transfer" is taken as final. It is
+ * far longer than a request to the provider or a caller's hold on a payout can last.
+ */
+const UNANSWERED_TRANSFER_SETTLES_AFTER_MS = 15 * 60 * 1000;
 
 const DIFFERENT_PROVIDER_ACCOUNTS = "A payout's transfer and provider payout name different provider accounts.";
 
@@ -317,6 +322,80 @@ export function createPayoutReconciliation(
       }
     }
 
+    // A failed payout whose transfer attempt left no answer: the provider says whether the transfer was made, so the
+    // money is neither left with the provider nor credited while a transfer is out.
+    let transferNotMade = false;
+    if (funds.status === "failed" && funds.heldByWallet && funds.failureCause !== "transfer-refused") {
+      const operations = await listSettlementProviderOperationsForPayout(deps.db, payout.payout_id);
+      const transferOperation = providerOperationByKind(operations, "platform-transfer-create");
+      if (
+        transferOperation &&
+        !(funds.providerTransferReference ?? transferOperation.provider_object_reference) &&
+        providerOperationByKind(operations, "platform-transfer-reversal")?.status !== "succeeded"
+      ) {
+        const account =
+          recordedProviderAccount(transferOperation) ??
+          (await deps.payoutReadiness.getPayoutReadiness(payout.account_id)).provider_reference;
+        if (!account) {
+          return requireReview(
+            "A failed payout has a transfer attempt on record and no provider account to check it against. Look for a transfer in the payout's transfer group at the provider.",
+            null,
+          );
+        }
+        const request = providerOperationRequest(transferOperation, payout, account);
+        let earlierTransfer: Awaited<ReturnType<typeof deps.moneyMovementGateway.findPlatformTransferForPayout>>;
+        try {
+          earlierTransfer = await deps.moneyMovementGateway.findPlatformTransferForPayout({
+            payoutId: request.payoutId as PayoutId,
+            accountId: request.accountId as AccountId,
+            providerReference: request.providerReference,
+            amount: request.amount,
+            currencyCode: request.currencyCode,
+          });
+        } catch (error) {
+          if (Date.now() - Date.parse(payout.requested_at) <= RETRY_REVIEW_AFTER_MS) {
+            throw error;
+          }
+          return requireReview(
+            "The provider could not be asked whether a failed payout's transfer was made. Look for a transfer in the payout's transfer group at the provider.",
+            null,
+          );
+        }
+        if (earlierTransfer.outcome === "unclear") {
+          return requireReview(`An earlier transfer attempt could not be confirmed. ${earlierTransfer.reason}`, null);
+        }
+        if (earlierTransfer.outcome === "found") {
+          // Kept on record, so closing the payout returns this transfer before the wallet is credited.
+          await recordSettlementProviderOperationSucceeded(deps.db, {
+            operationKey: transferOperation.operation_key,
+            providerObjectReference: earlierTransfer.providerTransferReference,
+          });
+          await recordSettlementProviderIdempotencyKey(deps.db, {
+            operationKey: transferOperation.operation_key,
+            providerName: deps.moneyMovementGateway.providerName,
+            operationKind: "platform-transfer-create",
+            accountId: request.accountId,
+            payoutId: request.payoutId,
+            providerObjectReference: earlierTransfer.providerTransferReference,
+            idempotencyKey: transferOperation.idempotency_key,
+            createdAt: new Date().toISOString(),
+          });
+        } else if (
+          Date.now() - new Date(transferOperation.updated_at).getTime() <=
+          UNANSWERED_TRANSFER_SETTLES_AFTER_MS
+        ) {
+          // The attempt is recent: its request may still reach the provider. A later pass asks again.
+          return { received: true, ignored: true };
+        } else {
+          await recordSettlementProviderOperationFailed(deps.db, {
+            operationKey: transferOperation.operation_key,
+            errorMessage: "The provider has no transfer for this payout.",
+          });
+          transferNotMade = true;
+        }
+      }
+    }
+
     const { netAmount, feeAmount } = payoutAmounts(payout);
     const closed = await failPayoutAndReverseWallet(
       {
@@ -328,6 +407,7 @@ export function createPayoutReconciliation(
         feeAmount,
         currencyCode: payout.currency_code,
         attemptId,
+        transferNotMade,
       },
       context,
     );

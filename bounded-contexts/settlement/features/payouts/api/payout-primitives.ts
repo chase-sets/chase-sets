@@ -397,6 +397,7 @@ export function createPayoutPrimitives(
       heldByWallet: compareMoneyAmounts(amounts("debit"), amounts("credit")) > 0,
       providerTransferReference: payout.state.providerTransferReference,
       providerPayoutReference: payout.state.providerPayoutReference,
+      failureCause: payout.state.failureCause,
     };
   }
 
@@ -522,12 +523,14 @@ export function createPayoutPrimitives(
     payout: PayoutCommandSnapshot,
     transfer: Awaited<ReturnType<typeof loadPayoutTransfer>>,
     cause: PayoutFailureCause | undefined,
+    transferNotMade: boolean,
   ): Promise<string | null> {
     if (transfer.returned) {
       return null;
     }
     if (!transfer.reference) {
-      const nothingSent = cause === "transfer-refused" || (!transfer.attempted && cause === undefined);
+      const nothingSent =
+        cause === "transfer-refused" || transferNotMade || (!transfer.attempted && cause === undefined);
       return nothingSent ? null : "A payout that must not be sent has a transfer on record.";
     }
     // A refused payout left its transfer in the connected account; any provider payout on record contradicts that.
@@ -576,7 +579,8 @@ export function createPayoutPrimitives(
   /**
    * Records the failure, then gives the wallet its money back once the platform has it. `changed` says whether this
    * call recorded anything; `needsReview` that money is still unaccounted for, which reconciliation tries again.
-   * `attemptId` names the provider attempt the caller holds for the payout, when it holds one.
+   * `attemptId` names the provider attempt the caller holds for the payout, when it holds one. `transferNotMade`
+   * says the caller asked the provider and it has no transfer for a transfer attempt that left no answer.
    */
   async function failPayoutAndReverseWallet(
     params: Readonly<{
@@ -593,6 +597,7 @@ export function createPayoutPrimitives(
       currencyCode?: string;
       cause?: PayoutFailureCause;
       attemptId?: string;
+      transferNotMade?: boolean;
     }>,
     context: EventStoreContext,
   ) {
@@ -677,7 +682,7 @@ export function createPayoutPrimitives(
       (await getCommittedPayoutLedgerEntry(payout.account_id, payoutDebitLedgerEntryId(payout.payout_id))) !== null &&
       (await getCommittedPayoutLedgerEntry(payout.account_id, payoutReversalLedgerEntryId(payout.payout_id))) === null;
     const reviewReason = awaitsCredit
-      ? await returnPayoutTransfer(result.payout, transfer, cause)
+      ? await returnPayoutTransfer(result.payout, transfer, cause, params.transferNotMade === true)
       : transfer.reference && !transfer.returned
         ? "A closed payout still has a transfer that was not returned."
         : null;

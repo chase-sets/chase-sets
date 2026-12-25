@@ -3865,7 +3865,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       );
     });
 
-    it("asks for review instead of refunding when the transfer's outcome is unknown", async () => {
+    it("asks the provider instead of refunding when the transfer's outcome is unknown", async () => {
       let payoutRow: Record<string, unknown> | null = null;
       const harness = createRelocationHarness({
         payoutRows: () => (payoutRow ? [payoutRow] : []),
@@ -3887,11 +3887,12 @@ describe("payout relocation preserves ordered effects and transaction rollback",
 
       await harness.payouts.reconcilePayoutsNeedingAttention({ accountId: "acc_seller", limit: 1 }, context);
 
+      // The attempt was moments ago, so the provider's "no such transfer" is not taken as final yet.
       const effects = harness.takeEffects(payoutId);
       expect(sends(effects)).toEqual([]);
-      expect(effects).toContain(
-        "operation payout-review-required: A payout that must not be sent has a transfer on record.",
-      );
+      expect(effects.filter((effect) => effect.startsWith("gateway ")).map((effect) => effect.split(" ")[1])).toEqual([
+        "findPlatformTransferForPayout",
+      ]);
       expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
     });
 
@@ -5373,6 +5374,121 @@ describe("payout relocation preserves ordered effects and transaction rollback",
         await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 1, errors: [] });
         expect(gatewayCalls(harness, payoutId).filter((call) => call === creation[step])).toHaveLength(1);
         expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+        expect(walletEntries(harness, payoutId)).toEqual(debited);
+      },
+    );
+
+    /**
+     * A payout that another path closed while its request sent the transfer, and whose request got no answer for
+     * that transfer. `made` says whether the provider made the transfer.
+     */
+    async function closedWithTransferUnanswered(made: boolean, overrides: Partial<MoneyMovementGateway> = {}) {
+      let closed = false;
+      const left = await request(
+        "transfer",
+        {
+          ...creating("transfer", async (_, send) => {
+            if (made) {
+              await send();
+            }
+            throw unanswered();
+          }),
+          ...overrides,
+        },
+        async (requesting, id) => {
+          if (!closed) {
+            closed = true;
+            await close(requesting, id);
+          }
+        },
+      );
+      expect(payoutEvents(left.harness, left.payoutId).at(-1)).toBe("settlement.payout.failed");
+      expect(walletEntries(left.harness, left.payoutId)).toEqual(debited);
+      const attempt = left.harness.operations.get(`payout:${left.payoutId}:transfer`)!;
+      expect(attempt.provider_object_reference ?? null).toBeNull();
+      return {
+        ...left,
+        /** Moves the time of the transfer attempt, as its record has it. */
+        attemptedAgo: (ms: number) => {
+          attempt.updated_at = new Date(Date.now() - ms).toISOString();
+        },
+      };
+    }
+
+    function reviewsAndCalls(harness: Harness, payoutId: string) {
+      const effects = harness.takeEffects(payoutId);
+      return {
+        reviews: effects
+          .filter((effect) => effect.startsWith("operation payout-review-required"))
+          .map((effect) => effect.slice("operation payout-review-required: ".length)),
+        calls: effects.filter((effect) => effect.startsWith("gateway ")).map((effect) => effect.split(" ")[1]!),
+      };
+    }
+
+    it("returns the transfer an unanswered attempt made for a payout closed meanwhile, and credits it once", async () => {
+      const { harness, payoutId, row } = await closedWithTransferUnanswered(true);
+
+      for (let run = 0; run < 3; run += 1) {
+        await expect(reconcile(harness, row)).resolves.toMatchObject({ errors: [] });
+      }
+
+      expect(reviewsAndCalls(harness, payoutId)).toEqual({
+        reviews: [],
+        calls: ["findPlatformTransferForPayout", "reversePlatformTransfer"],
+      });
+      expect(harness.operations.get(`payout:${payoutId}:transfer`)).toMatchObject({
+        status: "succeeded",
+        provider_object_reference: `tr_${payoutId}`,
+      });
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+    });
+
+    it("credits a closed payout once the provider has had time to show the transfer and has none", async () => {
+      const { harness, payoutId, row, attemptedAgo } = await closedWithTransferUnanswered(false);
+
+      // The attempt is recent, so its request may still reach the provider.
+      attemptedAgo(14 * 60 * 1000);
+      await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+      expect(reviewsAndCalls(harness, payoutId)).toEqual({ reviews: [], calls: ["findPlatformTransferForPayout"] });
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+
+      attemptedAgo(16 * 60 * 1000);
+      for (let run = 0; run < 3; run += 1) {
+        await expect(reconcile(harness, row)).resolves.toMatchObject({ errors: [] });
+      }
+
+      expect(reviewsAndCalls(harness, payoutId)).toEqual({ reviews: [], calls: ["findPlatformTransferForPayout"] });
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+    });
+
+    it.each([
+      [
+        "cannot say what the attempt left",
+        async () => ({ outcome: "unclear", reason: "The list is incomplete." }) as const,
+        "An earlier transfer attempt could not be confirmed. The list is incomplete.",
+      ],
+      [
+        "cannot be asked",
+        async () => {
+          throw new ProviderAdapterError("provider_unavailable", "The provider is down.", 503);
+        },
+        "The provider could not be asked whether a failed payout's transfer was made. Look for a transfer in the payout's transfer group at the provider.",
+      ],
+    ] as const)(
+      "asks for a review of a closed payout when the provider %s, and credits nothing",
+      async (_, find, reason) => {
+        const { harness, payoutId, row, attemptedAgo } = await closedWithTransferUnanswered(true, {
+          findPlatformTransferForPayout: find,
+        });
+        attemptedAgo(60 * 60 * 1000);
+
+        for (let run = 0; run < 2; run += 1) {
+          await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+        }
+
+        const { reviews, calls } = reviewsAndCalls(harness, payoutId);
+        expect(reviews).toEqual([reason]);
+        expect(calls).not.toContain("reversePlatformTransfer");
         expect(walletEntries(harness, payoutId)).toEqual(debited);
       },
     );
