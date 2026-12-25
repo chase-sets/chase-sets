@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { CollectionsApiEnv } from "../../../api";
 import { createSavedListRecoveryRoutes } from "./recovery-route";
+import { SavedListRecoveryError } from "./recovery-runtime";
+import { SavedListAuthorizationError } from "./runtime";
+import { savedListCanonicalIdentifier } from "./anonymous-owner";
 import { createCollectionsApiClient } from "./client";
 import { createCollectionsRequestApiClient } from "./request-client";
 import type { SavedListRecoveryServices } from "./recovery-runtime";
@@ -102,5 +105,91 @@ describe("recovery-route-authority-and-callers", () => {
     get.mockRejectedValueOnce(new Error("synthetic_cookie_secret_snapshot_error_marker"));
     const response = await app.request("/api/collections/account/list-operations/slo_test");
     expect(await response.text()).not.toContain("synthetic_cookie_secret_snapshot_error_marker");
+  });
+});
+
+describe("recovery-route error answers", () => {
+  const failing = (error: unknown) => async (): Promise<never> => {
+    throw error;
+  };
+  function recoveryApp(service: () => Promise<never>) {
+    const app = new Hono<CollectionsApiEnv>();
+    app.use("*", async (c, next) => {
+      c.set("actor", { accountId: "acc_one", permissions: ["accounts.view"] });
+      c.set("context", {
+        tenantId: "tnt_test" as never,
+        audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_one" as never },
+      });
+      await next();
+    });
+    app.route(
+      "/",
+      createSavedListRecoveryRoutes({
+        get: service,
+        list: service,
+        prepare: service,
+        confirm: service,
+        beginSend: service,
+        apply: service,
+        expire: service,
+        reserveAnonymous: service,
+      }),
+    );
+    return app;
+  }
+  const base = "/account/list-operations";
+  const writes = [
+    base,
+    `${base}/slo_1/confirm`,
+    `${base}/slo_1/begin-send`,
+    `${base}/slo_1/apply`,
+    `${base}/anonymous`,
+  ];
+  const post = (body: string) => ({ method: "POST", headers: { "content-type": "application/json" }, body });
+
+  it.each(writes)("answers 400 for a body %s cannot read", async (path) => {
+    const service = vi.fn(failing(new Error("synthetic_unexpected_call")));
+    const app = recoveryApp(service);
+    for (const body of ["", "{", "null", "[]", "7"]) {
+      const response = await app.request(path, post(body));
+      expect(response.status, body).toBe(400);
+      expect(await response.json()).toEqual({ error: { code: "saved-list-recovery-invalid-request" } });
+    }
+    expect(service).not.toHaveBeenCalled();
+  });
+
+  it("answers 500 without details when a service fails for a reason other than the request", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const app = recoveryApp(failing(new Error("synthetic_database_failure")));
+    for (const response of [
+      await app.request(base),
+      await app.request(`${base}/slo_1`),
+      ...(await Promise.all(writes.map((path) => app.request(path, post("{}"))))),
+    ]) {
+      expect(response.status).toBe(500);
+      expect(await response.text()).not.toContain("synthetic_database_failure");
+    }
+    log.mockRestore();
+  });
+
+  it("keeps the answers for refused requests", async () => {
+    let canonical: unknown;
+    try {
+      savedListCanonicalIdentifier(" padded ");
+    } catch (error) {
+      canonical = error;
+    }
+    for (const [error, status, code] of [
+      [new SavedListAuthorizationError(), 400, "invalid-request"],
+      [canonical, 400, "invalid-request"],
+      [new SavedListRecoveryError("not-found"), 404, "not-found"],
+      [new SavedListRecoveryError("expired"), 410, "expired"],
+      [new SavedListRecoveryError("conflict"), 409, "conflict"],
+      [new SavedListRecoveryError("disabled"), 503, "disabled"],
+    ] as const) {
+      const response = await recoveryApp(failing(error)).request(`${base}/slo_1`);
+      expect(response.status).toBe(status);
+      expect(await response.json()).toEqual({ error: { code: `saved-list-recovery-${code}` } });
+    }
   });
 });

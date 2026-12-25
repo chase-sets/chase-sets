@@ -248,6 +248,7 @@ describe("Payment reader roots and locks over Postgres", () => {
       createPaymentSession: unsupported,
       cancelPayment: unsupported,
       retrievePaymentResult: unsupported,
+      closePayment: unsupported,
       createRefund: unsupported,
       parseWebhook: async () => ({
         eventId: "evt_after_command",

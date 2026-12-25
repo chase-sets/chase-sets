@@ -5,7 +5,7 @@ import type { EventStore } from "@chase-sets/event-core/event-store";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { createPostgresAggregateSnapshotStore, type PgQueryable } from "@chase-sets/event-core-postgres";
 import type { PolicyRuntime } from "@chase-sets/platform-policy/runtime";
 import type { NotificationOutbox } from "@chase-sets/outbound-messaging";
 import type { AccountId, LedgerEntryId, OrderId, PaymentId, PayoutId } from "@chase-sets/primitives/typed-ids";
@@ -229,6 +229,19 @@ export type WalletServices = Readonly<{
 /** Bounded compare-and-set attempts for Wallet commits (matches the commercial-terms policy-window commit). */
 const WALLET_MAX_COMMIT_ATTEMPTS = 5;
 
+/**
+ * Raise this for any change to what `evolveWallet` makes of a history: a new event type, a new or renamed
+ * state member, a different calculation. A snapshot of another version is ignored and the wallet is
+ * replayed in full, so an image never decides money from a state another image folded differently.
+ */
+export const WALLET_SNAPSHOT_SCHEMA_VERSION = 1;
+/**
+ * A wallet keeps every ledger entry, and folding one event copies them all, so a full replay grows with the
+ * square of the history. A command folds only the events since the last snapshot. The snapshot holds every
+ * entry too, so it is rewritten for one event in a hundred, not for each.
+ */
+const WALLET_SNAPSHOT_EVERY_N_EVENTS = 100;
+
 function isConcurrencyConflict(error: unknown): boolean {
   return Boolean(error && typeof error === "object" && "code" in error && error.code === "concurrency_conflict");
 }
@@ -260,6 +273,11 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
     initialState: () => initialWalletState,
     evolve: evolveWallet,
     decide: decideWallet,
+    snapshots: {
+      store: createPostgresAggregateSnapshotStore<WalletState>({ db: deps.db }),
+      schemaVersion: WALLET_SNAPSHOT_SCHEMA_VERSION,
+      everyNEvents: WALLET_SNAPSHOT_EVERY_N_EVENTS,
+    },
   });
 
   /**

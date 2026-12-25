@@ -107,6 +107,43 @@ recovery or checkout incident triage using the support-safe checkout reference.
    support-refund effect row and Settlement hold/hold-release evidence before
    closing the request.
 
+## Unpaid Order Past Its Payment Deadline
+
+Operations Attention lists an order as `Unpaid order` 15 minutes after its
+payment deadline, and as critical after a day. The order keeps its stock until
+Payments answers that nothing was captured and nothing can be. Ordering checks
+overdue orders every minute and picks up where it stopped, so there is nothing
+to retry by hand.
+
+1. Find the order id in `deferredOrders` of a recent
+   `ordering.payment-deadline-sweep` worker result, which gives the reason. One
+   result covers up to 100 orders and can end early, so look through the last
+   few when the order is not in the newest one.
+
+   These orders are paid. A reason that is gone a few minutes later needs
+   nothing. If it stays, do not cancel the order or ask the buyer to pay again:
+   - `capture-not-recorded`: the processor holds the money and Payments could
+     not record it. Escalate to Payments.
+   - `capture-not-received`: Payments recorded the payment and Ordering has not
+     received it. Check that Ordering's payment capture reaction is running and
+     has no blocked stream for the payment.
+   - `capture-not-applied`: Ordering received the payment and the order still
+     waits for it. Check the same reaction for a failure on the order.
+
+   These orders are not known to be paid:
+   - `payment-open`: the processor is still handling the payment. A bank debit
+     can take days. Leave the order alone. Ordering asks again after 15 minutes,
+     or at once when the payment changes.
+   - `processor-unreachable`: the processor does not answer. Check its status.
+     Orders without a payment are still cancelled meanwhile.
+   - `payment-unverified`: Payments cannot say yet what happened to a payment.
+     Check unresolved payment creations first.
+   - `cancel-failed`: nothing was or can be captured, but cancelling the order
+     failed. Ordering tries again on a later pass. If it stays, escalate to
+     Ordering with the order id.
+2. Cancel the order through support only when Payments confirms that the
+   processor holds no payment that can still be captured.
+
 ## Missing Or Failed Downstream Handoff Procedure
 
 1. Start from Checkout confirmation/handoff evidence:

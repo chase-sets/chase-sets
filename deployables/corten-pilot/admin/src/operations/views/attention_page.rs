@@ -81,6 +81,7 @@ fn source(t: Ops, id: &str) -> &str {
         "support-request-deadline" => t.attention_source_support_request_deadline(),
         "platform-feedback-unreviewed" => t.attention_source_platform_feedback_unreviewed(),
         "reported-content-response" => t.attention_source_reported_content_response(),
+        "order-payment-overdue" => t.attention_source_order_payment_overdue(),
         other => other,
     }
 }

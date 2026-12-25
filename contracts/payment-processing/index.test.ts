@@ -41,6 +41,7 @@ describe("payment processing contract", () => {
       cancelSetupSession: async () => ({ outcome: "already-terminal", processorStatus: "canceled" }),
       retrieveSavedPaymentMethod: async () => null,
       detachSavedPaymentMethod: async () => null,
+      closePayment: async () => null,
       cancelPayment: async (processorPaymentReference: string) => ({
         processorName: "stripe",
         processorPaymentKind: "payment-intent",

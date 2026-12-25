@@ -135,7 +135,7 @@ The **Daily Return Hurdle** is Pricing's finite per-day return target derived fr
 
 ## Net Proceeds
 
-**Net Proceeds** is a price less its unit overhead from the Economics fee terms: each term's relative part, capped, plus its fixed part. It is signed, so a loss stays visible: goal solving takes the least loss when no price clears overhead, and the Daily Return Hurdle requires it to be positive. The Economics order quote's `netProceedsAmount` is floored at zero and is not this signed value.
+**Net Proceeds** is a price less its unit overhead from the Economics fee terms: the platform fee, whose cap covers its relative and fixed parts together as Commercial Terms charges it, and seller handling, whose cap covers only its relative part. It is signed, so a loss stays visible: goal solving takes the least loss when no price clears overhead, and the Daily Return Hurdle requires it to be positive. The Economics order quote's `netProceedsAmount` is floored at zero and is not this signed value.
 
 ## Price Signal
 

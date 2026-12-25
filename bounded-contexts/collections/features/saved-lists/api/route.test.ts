@@ -8,6 +8,8 @@ import { additionAnalytics } from "./analytics-telemetry";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import { createSavedListRuntime } from "./runtime";
 import { createSavedListDiscoveryRuntime } from "./discovery-runtime";
+import { SavedListDiscoveryError } from "./discovery-runtime";
+import { SavedListAuthorizationError, SavedListIdempotencyConflictError } from "./runtime";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { attachWriteConsistencyMiddleware } from "@chase-sets/bounded-context-runtime";
 import {
@@ -17,7 +19,15 @@ import {
   getMutationResultCommandReceipt,
 } from "@chase-sets/http/responses";
 
+function typedId(prefix: string, value: number) {
+  return `${prefix}_01K0A${String(value).padStart(21, "0")}`;
+}
+
 function additionApp(addProduct: ReturnType<typeof vi.fn>, recorder?: SavedListAnalyticsRecorder) {
+  return accountApp({ addProduct }, recorder);
+}
+
+function accountApp(services: Record<string, unknown>, recorder?: SavedListAnalyticsRecorder) {
   const app = new Hono<CollectionsApiEnv>();
   app.use("*", async (c, next) => {
     c.set("actor", { accountId: "acc_synthetic", permissions: ["accounts.view"] });
@@ -28,7 +38,7 @@ function additionApp(addProduct: ReturnType<typeof vi.fn>, recorder?: SavedListA
     await next();
   });
   attachWriteConsistencyMiddleware(app, [{ mountPath: "/account" }], [], { enabled: false });
-  app.route("/", createSavedListRoutes({ addProduct } as never, recorder));
+  app.route("/", createSavedListRoutes(services as never, recorder));
   return app;
 }
 
@@ -38,12 +48,12 @@ const additionRequest = {
   body: JSON.stringify({
     destination: {
       kind: "new",
-      listId: "svl_synthetic",
+      listId: typedId("svl", 1),
       createCommandId: "slc_synthetic",
       title: "synthetic_private_marker_7137",
     },
     addCommandId: "slc_synthetic",
-    lineId: "sll_synthetic",
+    lineId: typedId("sll", 1),
     product: { catalogItemId: "cit_synthetic", productId: "prd_synthetic", selectedOptions: [] },
     trackedQuantity: 7137,
     sourceSurface: "search",
@@ -61,7 +71,7 @@ function additionResult(replayed = false, status = "added", count = 5, created =
         },
         savedList: { lines: Array.from({ length: count }, () => ({ note: "synthetic_private_marker_7137" })) },
       },
-      listId: "svl_synthetic",
+      listId: typedId("svl", 1),
       title: "synthetic_private_marker_7137",
       lineStatus: status,
       alreadyClaimed: false,
@@ -107,13 +117,13 @@ describe("Saved List discovery routes", () => {
             destination === "new"
               ? {
                   kind: "new",
-                  listId: "svl_real",
+                  listId: typedId("svl", 2),
                   createCommandId: "slc_create",
                   title: "synthetic_private_marker_7137",
                 }
-              : { kind: "existing", listId: "svl_real" },
+              : { kind: "existing", listId: typedId("svl", 2) },
           addCommandId: command,
-          lineId: `sll_${index}`,
+          lineId: typedId("sll", index),
           product: {
             catalogItemId: `cat_${product}`,
             productId: `cat_${product}::condition:near-mint`,
@@ -193,14 +203,14 @@ describe("Saved List discovery routes", () => {
     const replayedAdd = await savedLists.applyLineChanges(
       {
         commandId: "slc_add_6" as never,
-        listId: "svl_real" as never,
+        listId: typedId("svl", 2) as never,
         ownerAccountId: "acc_synthetic" as never,
         expectedVersion: 6,
         operations: [
           {
             operationId: "discovery-add",
             kind: "add",
-            lineId: "sll_6" as never,
+            lineId: typedId("sll", 6) as never,
             product: {
               catalogItemId: "cat_6" as never,
               productId: "cat_6::condition:near-mint" as never,
@@ -342,5 +352,133 @@ describe("Saved List discovery routes", () => {
         message: "This Saved List addition is no longer available. Save the Product again.",
       },
     });
+  });
+});
+
+describe("Saved List request boundaries", () => {
+  const additionBody = JSON.parse(additionRequest.body) as Record<string, unknown>;
+  const claimBody = {
+    destination: { kind: "existing", listId: typedId("svl", 1) },
+    trackedQuantity: 1,
+    sourceSurface: "search",
+  };
+  const captureBody = {
+    sourcePath: "/search",
+    sourceSurface: "search",
+    product: additionBody.product,
+    productSummary: "Card",
+  };
+  const post = (body: string): RequestInit => ({
+    method: "POST",
+    headers: { "content-type": "application/json", "x-collections-anonymous-saved-list-id": "anon_owner" },
+    body,
+  });
+  const malformedIds = ["", "svl_synthetic", "other", `svl_${"a".repeat(26)}`, `${typedId("svl", 1)}-x`, null, 7, {}];
+
+  it.each(malformedIds)("refuses a destination List id of %j before calling a service", async (listId) => {
+    const addProduct = vi.fn();
+    const claimAnonymousIntent = vi.fn();
+    const app = accountApp({ addProduct, claimAnonymousIntent });
+    for (const destination of [
+      { kind: "existing", listId },
+      { kind: "new", listId, createCommandId: "slc_create", title: "List" },
+    ]) {
+      const addition = await app.request(
+        "/account/list-additions",
+        post(JSON.stringify({ ...additionBody, destination })),
+      );
+      const claim = await app.request(
+        "/account/saved-list-intents/sli_1/claim",
+        post(JSON.stringify({ ...claimBody, destination })),
+      );
+      for (const response of [addition, claim]) {
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({ error: { code: "invalid-request" } });
+      }
+    }
+    expect(addProduct).not.toHaveBeenCalled();
+    expect(claimAnonymousIntent).not.toHaveBeenCalled();
+  });
+
+  it.each(["", "sll_1", typedId("svl", 1), null, 7])("refuses a line id of %j", async (lineId) => {
+    const addProduct = vi.fn();
+    const response = await additionApp(addProduct).request(
+      "/account/list-additions",
+      post(JSON.stringify({ ...additionBody, lineId })),
+    );
+    expect(response.status).toBe(400);
+    expect(addProduct).not.toHaveBeenCalled();
+  });
+
+  it.each(["null", "[]", "7", "{", ""])("answers 400 for a request body of %j", async (body) => {
+    const service = vi.fn();
+    const app = accountApp({ addProduct: service, claimAnonymousIntent: service });
+    const guest = createGuestSavedListRoutes({ createAnonymousIntent: service } as never);
+    expect((await app.request("/account/list-additions", post(body))).status).toBe(400);
+    expect((await app.request("/account/saved-list-intents/sli_1/claim", post(body))).status).toBe(400);
+    expect((await guest.request("/saved-list-intents", post(body))).status).toBe(400);
+    expect(service).not.toHaveBeenCalled();
+  });
+
+  it("answers 400 for text the database cannot store", async () => {
+    const service = vi.fn();
+    const app = accountApp({ addProduct: service, claimAnonymousIntent: service, prepareAnonymousClaim: service });
+    const guest = createGuestSavedListRoutes({ createAnonymousIntent: service } as never);
+    expect(
+      (
+        await app.request("/account/saved-list-intents/sli%00", {
+          headers: { "x-collections-anonymous-saved-list-id": "anon_owner" },
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (await app.request("/account/saved-list-intents/sli%00/claim", post(JSON.stringify(claimBody)))).status,
+    ).toBe(400);
+    expect(
+      (
+        await app.request(
+          "/account/list-additions",
+          post(JSON.stringify({ ...additionBody, addCommandId: "slc_\u0000" })),
+        )
+      ).status,
+    ).toBe(400);
+    for (const change of [{ sourcePath: "/search\u0000" }, { productSummary: "Card\u0000" }]) {
+      expect(
+        (await guest.request("/saved-list-intents", post(JSON.stringify({ ...captureBody, ...change })))).status,
+      ).toBe(400);
+    }
+    expect(service).not.toHaveBeenCalled();
+  });
+
+  const calls = (error: Error) => {
+    const service = vi.fn().mockRejectedValue(error);
+    const app = accountApp({ addProduct: service, claimAnonymousIntent: service, prepareAnonymousClaim: service });
+    const guest = createGuestSavedListRoutes({ createAnonymousIntent: service } as never);
+    return Promise.all([
+      app.request("/account/list-additions", additionRequest),
+      app.request("/account/saved-list-intents/sli_1/claim", post(JSON.stringify(claimBody))),
+      app.request("/account/saved-list-intents/sli_1", {
+        headers: { "x-collections-anonymous-saved-list-id": "anon_owner" },
+      }),
+      guest.request("/saved-list-intents", post(JSON.stringify(captureBody))),
+    ]);
+  };
+
+  it("answers 500 without details when a service fails for a reason other than the request", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const response of await calls(new Error("synthetic_database_failure"))) {
+      expect(response.status).toBe(500);
+      expect(await response.text()).not.toContain("synthetic_database_failure");
+    }
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    [new SavedListAuthorizationError(), 400],
+    [new SavedListIdempotencyConflictError("slc_used" as never), 400],
+    [new SavedListDiscoveryError("list-not-found", "Saved List was not found."), 404],
+    [new SavedListDiscoveryError("catalog-unavailable", "Catalog is unavailable."), 503],
+  ])("keeps the answer for %s", async (error, status) => {
+    for (const response of await calls(error)) expect(response.status).toBe(status);
   });
 });

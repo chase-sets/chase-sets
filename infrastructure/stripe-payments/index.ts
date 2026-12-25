@@ -2206,6 +2206,65 @@ export function createStripePaymentProcessorGateway(
       }
       return result;
     },
+    async closePayment(processorPaymentReference: string) {
+      const reference = normalizeOptionalText(processorPaymentReference);
+      if (!reference) return null;
+      const waitsOnBuyer = (status: string | null | undefined) =>
+        status === "requires_payment_method" || status === "requires_confirmation" || status === "requires_action";
+      const read = async () => {
+        const session = reference.startsWith("cs_")
+          ? await stripeRequest<StripeCheckoutSessionResponse>(
+              `/v1/checkout/sessions/${encodeURIComponent(reference)}`,
+              { method: "GET" },
+            )
+          : null;
+        const intentReference = session ? paymentIntentReferenceFromSession(session) : reference;
+        const intent = intentReference
+          ? await stripeRequest<StripePaymentIntentResponse>(
+              `/v1/payment_intents/${encodeURIComponent(intentReference)}`,
+              { method: "GET" },
+            )
+          : null;
+        const result = session
+          ? mapCheckoutSessionReconciliationResult(session, intent)
+          : intent && mapPaymentIntentReconciliationResult(intent);
+        return result?.processorPaymentReference === reference ? { session, intent, result } : null;
+      };
+
+      let current = await read();
+      if (!current) return null;
+      // Stripe expires an open session and cancels a direct intent. The intent of a completed session can only
+      // finish or fail there.
+      const path = current.session
+        ? current.session.status === "open"
+          ? `/v1/checkout/sessions/${encodeURIComponent(reference)}/expire`
+          : null
+        : waitsOnBuyer(current.intent?.status)
+          ? `/v1/payment_intents/${encodeURIComponent(reference)}/cancel`
+          : null;
+      // An evidence window accounts for every write made while it is open, and this one is not part of it.
+      if (path && !(await resolveWriteWindow())) {
+        try {
+          await stripeRequest(path, { method: "POST" });
+        } catch {
+          // Refused or unanswered: the read below says what the processor holds.
+        }
+        current = await read();
+        if (!current) return null;
+      }
+
+      const { session, intent, result } = current;
+      const closed =
+        result.outcome !== "captured" &&
+        (intent?.status === "canceled" ||
+          (session?.status === "expired" && (!intent || waitsOnBuyer(intent.status))) ||
+          // The buyer cannot give a completed session another payment method.
+          (session?.status === "complete" && intent?.status === "requires_payment_method"));
+      return {
+        closed,
+        result: closed && result.outcome !== "failed" ? { ...result, outcome: "cancelled" as const } : result,
+      };
+    },
     async cancelSetupSession(
       processorSetupReference: string,
       governance: ProviderCancelGovernance,

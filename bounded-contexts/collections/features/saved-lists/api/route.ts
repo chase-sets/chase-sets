@@ -9,11 +9,13 @@ import type {
 } from "./discovery-contracts";
 import { SavedListDiscoveryError, type SavedListDiscoveryServices } from "./discovery-runtime";
 import type { SavedListProductSelection } from "../domain/contracts";
-import type { AccountId } from "@chase-sets/primitives/typed-ids";
+import { parseStrictTypedUlid, type AccountId } from "@chase-sets/primitives/typed-ids";
+import { requireAccess } from "./account-access";
 import { additionAnalytics, recordSavedListAnalytics, type SavedListAnalyticsRecorder } from "./analytics-telemetry";
 import { savedListCanonicalIdentifier, savedListCanonicalProduct } from "./anonymous-owner";
 import { createSavedListRecoveryRoutes } from "./recovery-route";
 import type { SavedListRecoveryServices } from "./recovery-runtime";
+import { isSavedListRequestError } from "./request-errors";
 import { t } from "./localization/translator";
 
 const CAPTURE_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
@@ -57,14 +59,16 @@ export function createGuestSavedListRoutes(
     if (ownerRateLimit.limited) return rateLimitedResponse(ownerRateLimit.retryAfterSeconds);
     const surfaceRateLimit = await surfaceCaptureRateLimiter.check("all");
     if (surfaceRateLimit.limited) return rateLimitedResponse(surfaceRateLimit.retryAfterSeconds);
-    const body = await c.req.json().catch(() => ({}));
     try {
-      const request: CreateAnonymousSavedListIntentRequest = {
-        sourcePath: String(body.sourcePath ?? ""),
-        sourceSurface: parseSurface(body.sourceSurface),
-        product: parseProduct(body.product),
-        productSummary: body.productSummary == null ? null : String(body.productSummary),
-      };
+      const request = await parseBody(
+        c,
+        (body): CreateAnonymousSavedListIntentRequest => ({
+          sourcePath: parseText(body.sourcePath),
+          sourceSurface: parseSurface(body.sourceSurface),
+          product: parseProduct(body.product),
+          productSummary: body.productSummary == null ? null : parseText(body.productSummary),
+        }),
+      );
       return c.json(
         {
           intent: await services.createAnonymousIntent({ ...request, anonymousOwnerId }),
@@ -100,9 +104,8 @@ export function createSavedListRoutes(
     if (access.response) return access.response;
     const context = c.get("context");
     if (!context) return missingContextResponse();
-    const body = await c.req.json().catch(() => ({}));
     try {
-      const request = parseAdditionRequest(body);
+      const request = await parseBody(c, parseAdditionRequest);
       const { response, createReceipt } = await services.addProduct(
         { ...request, ownerAccountId: access.actor.accountId as AccountId },
         context,
@@ -133,7 +136,7 @@ export function createSavedListRoutes(
       return c.json(
         await services.prepareAnonymousClaim({
           anonymousOwnerId,
-          intentId: c.req.param("id"),
+          intentId: savedListCanonicalIdentifier(c.req.param("id")),
           accountId: access.actor.accountId as AccountId,
         }),
       );
@@ -159,18 +162,16 @@ export function createSavedListRoutes(
         400,
       );
     }
-    const body = await c.req.json().catch(() => ({}));
     try {
+      const request = await parseBody(c, (body) => ({
+        intentId: savedListCanonicalIdentifier(c.req.param("id")),
+        destination: parseDestination(body.destination),
+        trackedQuantity: Number(body.trackedQuantity),
+        sourceSurface: parseSurface(body.sourceSurface),
+      }));
       return c.json(
         await services.claimAnonymousIntent(
-          {
-            anonymousOwnerId,
-            intentId: c.req.param("id"),
-            accountId: access.actor.accountId as AccountId,
-            destination: parseDestination(body.destination),
-            trackedQuantity: Number(body.trackedQuantity),
-            sourceSurface: parseSurface(body.sourceSurface),
-          },
+          { ...request, anonymousOwnerId, accountId: access.actor.accountId as AccountId },
           context,
         ),
       );
@@ -194,39 +195,6 @@ function rateLimitedResponse(retryAfterSeconds: number) {
   );
 }
 
-function requireAccess(c: { get(key: "actor"): CollectionsApiEnv["Variables"]["actor"] }) {
-  const actor = c.get("actor");
-  if (!actor) {
-    return {
-      actor: null,
-      response: Response.json(
-        {
-          error: {
-            code: "authentication_required",
-            message: t("collections.features.savedLists.api.route.sign.in.required"),
-          },
-        },
-        { status: 401 },
-      ),
-    };
-  }
-  if (!actor.permissions.includes("accounts.view")) {
-    return {
-      actor: null,
-      response: Response.json(
-        {
-          error: {
-            code: "authorization_forbidden",
-            message: t("collections.features.savedLists.api.route.account.forbidden"),
-          },
-        },
-        { status: 403 },
-      ),
-    };
-  }
-  return { actor, response: null };
-}
-
 function missingContextResponse() {
   return Response.json(
     {
@@ -239,11 +207,25 @@ function missingContextResponse() {
   );
 }
 
+/** Reads the request, answering any part it cannot read as an invalid request. */
+async function parseBody<T>(
+  c: { req: { json(): Promise<unknown> } },
+  parse: (body: Record<string, unknown>) => T,
+): Promise<T> {
+  const body = asRecord(await c.req.json().catch(() => null));
+  try {
+    return parse(body);
+  } catch (error) {
+    if (error instanceof SavedListDiscoveryError) throw error;
+    throw new SavedListDiscoveryError("invalid-request", "Saved List request is invalid.");
+  }
+}
+
 function parseAdditionRequest(value: Record<string, unknown>): AddProductToSavedListRequest {
   return {
     destination: parseDestination(value.destination),
-    addCommandId: String(value.addCommandId ?? "") as AddProductToSavedListRequest["addCommandId"],
-    lineId: String(value.lineId ?? "") as AddProductToSavedListRequest["lineId"],
+    addCommandId: parseCommandId(value.addCommandId),
+    lineId: parseStrictTypedUlid(parseText(value.lineId), "sll") as AddProductToSavedListRequest["lineId"],
     product: parseProduct(value.product),
     trackedQuantity: Number(value.trackedQuantity),
     sourceSurface: parseSurface(value.sourceSurface),
@@ -252,18 +234,27 @@ function parseAdditionRequest(value: Record<string, unknown>): AddProductToSaved
 
 function parseDestination(value: unknown): SavedListDestination {
   const destination = asRecord(value);
+  const listId = parseStrictTypedUlid(parseText(destination.listId), "svl") as SavedListDestination["listId"];
   if (destination.kind === "new") {
     return {
       kind: "new",
-      listId: String(destination.listId ?? "") as SavedListDestination["listId"],
-      createCommandId: String(destination.createCommandId ?? "") as AddProductToSavedListRequest["addCommandId"],
-      title: String(destination.title ?? ""),
+      listId,
+      createCommandId: parseCommandId(destination.createCommandId),
+      title: parseText(destination.title),
     };
   }
-  return {
-    kind: "existing",
-    listId: String(destination.listId ?? "") as SavedListDestination["listId"],
-  };
+  return { kind: "existing", listId };
+}
+
+function parseCommandId(value: unknown) {
+  return savedListCanonicalIdentifier(value) as AddProductToSavedListRequest["addCommandId"];
+}
+
+function parseText(value: unknown): string {
+  const text = String(value ?? "");
+  // PostgreSQL text cannot hold a NUL.
+  if (text.includes("\u0000")) throw new SavedListDiscoveryError("invalid-request", "Saved List text is invalid.");
+  return text;
 }
 
 function parseProduct(value: unknown): SavedListProductSelection {
@@ -294,6 +285,7 @@ function asRecord(value: unknown): Record<string, unknown> {
 }
 
 function errorResponse(error: unknown) {
+  if (!(error instanceof SavedListDiscoveryError) && !isSavedListRequestError(error)) throw error;
   const detail = localizedError(error);
   return Response.json({ error: { code: detail.code, message: detail.message } }, { status: detail.status });
 }

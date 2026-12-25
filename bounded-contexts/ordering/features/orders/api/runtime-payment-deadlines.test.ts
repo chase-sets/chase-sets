@@ -97,10 +97,30 @@ function createDeadlineDb(
   candidateOrderIds: readonly string[],
   queryCalls: QueryCall[],
   paymentId: string | null = null,
+  paymentIdOnRecheck: (orderId: string) => string | null | "no longer due" = () => paymentId,
+  captureReceived: (orderId: string, recheck: boolean) => boolean = () => false,
 ) {
   return {
     query: vi.fn(async (text: string, values?: readonly unknown[]) => {
       queryCalls.push({ text, values });
+      if (text.includes("page.order_id = $2")) {
+        const orderId = String(values?.[1]);
+        const current = paymentIdOnRecheck(orderId);
+        return current === "no longer due"
+          ? { rows: [], rowCount: 0 }
+          : {
+              rows: [
+                {
+                  order_id: orderId,
+                  buyer_account_id: "acc_buyer",
+                  payment_id: current,
+                  payment_deadline_at: deadline.now,
+                  capture_received: captureReceived(orderId, true),
+                },
+              ],
+              rowCount: 1,
+            };
+      }
       if (text.includes("FROM ordering_order_pages AS page") && text.includes("payment_deadline_at")) {
         const [now, limit, afterDeadline, afterOrderId] = values as [string, number, string?, string?];
         const rows = candidateOrderIds
@@ -109,6 +129,7 @@ function createDeadlineDb(
             buyer_account_id: "acc_buyer",
             payment_id: paymentId,
             payment_deadline_at: orderId === "ord_newer" ? "2026-03-31T01:01:00.000Z" : deadline.now,
+            capture_received: captureReceived(orderId, false),
           }))
           .filter(
             (row) =>
@@ -149,6 +170,15 @@ const shippingQuotePolicy = {
 
 const deadline = { now: "2026-03-31T01:00:00.000Z", limit: 10 };
 const unpaid = async () => "not-captured" as const;
+const noneDeferred = {
+  "payment-unverified": 0,
+  "processor-unreachable": 0,
+  "payment-open": 0,
+  "capture-not-recorded": 0,
+  "capture-not-received": 0,
+  "capture-not-applied": 0,
+  "cancel-failed": 0,
+};
 
 describe("ordering order runtime: payment deadlines", () => {
   it.each([
@@ -283,8 +313,9 @@ describe("ordering order runtime: payment deadlines", () => {
     ).resolves.toMatchObject({
       checked: 1,
       cancelled: 0,
-      progressed: 1,
-      deferred: 0,
+      progressed: 0,
+      deferred: 1,
+      deferredOrders: [{ orderId: "ord_deadline", reason: "capture-not-received" }],
       failed: 0,
     });
 
@@ -292,6 +323,30 @@ describe("ordering order runtime: payment deadlines", () => {
       { orderId: "ord_deadline", buyerAccountId: "acc_buyer" },
       context,
     );
+    expect(readAllEvents().some((event) => event.eventType === "ordering.order.cancelled")).toBe(false);
+  });
+
+  it.each([
+    ["is no longer due", "no longer due", { progressed: 1, deferred: 0 }],
+    ["has another payment", "pay_2", { progressed: 0, deferred: 1 }],
+  ] as const)("keeps an order that %s once its payment has been checked", async (_, current, expected) => {
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    let paymentChecked = false;
+    const services = createOrderingOrderRuntimeForTest({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createDeadlineDb(["ord_deadline"], [], "pay_1", () => (paymentChecked ? current : "pay_1")) as never,
+      shippingQuotePolicy,
+    });
+    await createPendingPaymentOrder(services);
+    const reconcilePayment = vi.fn(async () => {
+      paymentChecked = true;
+      return "not-captured" as const;
+    });
+
+    await expect(
+      services.sweepBreachedPaymentDeadlines({ ...deadline, reconcilePayment }, context),
+    ).resolves.toMatchObject({ checked: 1, cancelled: 0, failed: 0, ...expected });
     expect(readAllEvents().some((event) => event.eventType === "ordering.order.cancelled")).toBe(false);
   });
 
@@ -309,10 +364,12 @@ describe("ordering order runtime: payment deadlines", () => {
 
     await expect(services.sweepBreachedPaymentDeadlines({ ...deadline, reconcilePayment }, context)).resolves.toEqual({
       checked: 2,
+      notReached: 0,
       cancelled: 1,
       progressed: 0,
       deferred: 1,
-      deferredByReason: { "payment-unverified": 1, "capture-not-recorded": 0 },
+      deferredByReason: { ...noneDeferred, "payment-unverified": 1 },
+      deferredOrders: [{ orderId: "ord_deadline", reason: "payment-unverified" }],
       failed: 0,
     });
     expect(reconcilePayment).toHaveBeenNthCalledWith(
@@ -327,10 +384,12 @@ describe("ordering order runtime: payment deadlines", () => {
     ).toEqual([expect.objectContaining({ orderId: "ord_unpaid" })]);
   });
 
-  it("cancels at the deferral limit even when every reconciliation attempt throws", async () => {
+  it("keeps an order for as long as its payment cannot be verified and cancels it once it can", async () => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
+    let processorAvailable = false;
     const reconcilePayment = vi.fn(async () => {
-      throw new Error("processor unavailable");
+      if (!processorAvailable) throw new Error("processor unavailable");
+      return "not-captured" as const;
     });
     const services = createOrderingOrderRuntimeForTest({
       eventStore,
@@ -340,22 +399,231 @@ describe("ordering order runtime: payment deadlines", () => {
     });
     await createPendingPaymentOrder(services);
 
-    await expect(
-      services.sweepBreachedPaymentDeadlines(
-        { ...deadline, now: "2026-03-31T01:04:59.999Z", reconcilePayment },
-        context,
-      ),
-    ).resolves.toMatchObject({ checked: 1, deferred: 1, cancelled: 0, failed: 0 });
+    for (const now of ["2026-03-31T01:04:59.999Z", "2026-03-31T01:05:00.000Z", "2026-04-07T01:00:00.000Z"]) {
+      await expect(
+        services.sweepBreachedPaymentDeadlines({ ...deadline, now, reconcilePayment }, context),
+      ).resolves.toMatchObject({
+        checked: 1,
+        deferred: 1,
+        deferredOrders: [{ orderId: "ord_deadline", reason: "payment-unverified" }],
+        cancelled: 0,
+        failed: 0,
+      });
+    }
     expect(readAllEvents().some((event) => event.eventType === "ordering.order.cancelled")).toBe(false);
 
+    processorAvailable = true;
     await expect(
       services.sweepBreachedPaymentDeadlines(
-        { ...deadline, now: "2026-03-31T01:05:00.000Z", reconcilePayment },
+        { ...deadline, now: "2026-04-07T01:01:00.000Z", reconcilePayment },
         context,
       ),
     ).resolves.toMatchObject({ checked: 1, deferred: 0, cancelled: 1, failed: 0 });
-    expect(reconcilePayment).toHaveBeenCalledTimes(2);
     expect(readAllEvents().filter((event) => event.eventType === "ordering.order.cancelled")).toHaveLength(1);
+  });
+
+  it("keeps an order while the processor is still handling its payment", async () => {
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    const services = createOrderingOrderRuntimeForTest({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createDeadlineDb(["ord_deadline"], []) as never,
+      shippingQuotePolicy,
+    });
+    await createPendingPaymentOrder(services);
+    const reconcilePayment = vi.fn(async () => "payment-open" as const);
+
+    await expect(
+      services.sweepBreachedPaymentDeadlines(
+        { ...deadline, now: "2026-04-07T01:00:00.000Z", reconcilePayment },
+        context,
+      ),
+    ).resolves.toEqual({
+      checked: 1,
+      notReached: 0,
+      cancelled: 0,
+      progressed: 0,
+      deferred: 1,
+      deferredByReason: { ...noneDeferred, "payment-open": 1 },
+      deferredOrders: [{ orderId: "ord_deadline", reason: "payment-open" }],
+      failed: 0,
+    });
+    expect(readAllEvents().some((event) => event.eventType === "ordering.order.cancelled")).toBe(false);
+  });
+
+  it("asks again about a payment the processor is handling after 15 minutes, or once its deadline changes", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    let paymentId = "pay_1";
+    const db = createDeadlineDb(["ord_deadline"], []);
+    const services = createOrderingOrderRuntimeForTest({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: {
+        query: async (text: string, values?: readonly unknown[]) => {
+          const result = await db.query(text, values);
+          return {
+            ...result,
+            rows: result.rows.map((row) => ("payment_id" in row ? { ...row, payment_id: paymentId } : row)),
+          };
+        },
+      } as never,
+      shippingQuotePolicy,
+    });
+    await createPendingPaymentOrder(services);
+    const reconcilePayment = vi.fn(async () => "payment-open" as const);
+    const sweepAt = (time: string) =>
+      expect(
+        services.sweepBreachedPaymentDeadlines({ ...deadline, now: `2026-04-07T${time}Z`, reconcilePayment }, context),
+      ).resolves.toMatchObject({
+        checked: 1,
+        cancelled: 0,
+        deferredOrders: [{ orderId: "ord_deadline", reason: "payment-open" }],
+      });
+
+    await sweepAt("01:00:00.000");
+    await sweepAt("01:01:00.000");
+    await sweepAt("01:14:59.999");
+    expect(reconcilePayment).toHaveBeenCalledTimes(1);
+    await sweepAt("01:15:00.000");
+    expect(reconcilePayment).toHaveBeenCalledTimes(2);
+    paymentId = "pay_2";
+    await sweepAt("01:16:00.000");
+    expect(reconcilePayment).toHaveBeenCalledTimes(3);
+  });
+
+  it("ends a pass at its time budget and starts the next one after the last order it checked", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    const services = createOrderingOrderRuntimeForTest({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createDeadlineDb(["ord_a", "ord_b", "ord_c", "ord_d"], [], "pay_1") as never,
+      shippingQuotePolicy,
+    });
+    const asked: string[] = [];
+    const reconcilePayment = async ({ orderId }: { orderId: string }) => {
+      asked.push(orderId);
+      vi.advanceTimersByTime(15_000);
+      throw new Error("no answer about this payment");
+    };
+    vi.useFakeTimers({ toFake: ["performance"] });
+    try {
+      const sweep = () => services.sweepBreachedPaymentDeadlines({ ...deadline, reconcilePayment }, context);
+      await expect(sweep()).resolves.toMatchObject({ checked: 2, notReached: 2, deferred: 2 });
+      await expect(sweep()).resolves.toMatchObject({ checked: 2, notReached: 0, deferred: 2 });
+      expect(asked).toEqual(["ord_a", "ord_b", "ord_c", "ord_d"]);
+      await sweep();
+      expect(asked.slice(4)).toEqual(["ord_a", "ord_b"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks about one payment per pass while the processor is unreachable, a different one each time", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    const services = createOrderingOrderRuntimeForTest({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createDeadlineDb(["ord_a", "ord_b", "ord_c"], [], "pay_1") as never,
+      shippingQuotePolicy,
+    });
+    const asked: string[] = [];
+    const sweep = () =>
+      services.sweepBreachedPaymentDeadlines(
+        {
+          ...deadline,
+          reconcilePayment: async ({ orderId }) => {
+            asked.push(orderId);
+            return "processor-unreachable";
+          },
+        },
+        context,
+      );
+
+    await expect(sweep()).resolves.toMatchObject({
+      checked: 3,
+      cancelled: 0,
+      failed: 0,
+      deferredOrders: ["ord_a", "ord_b", "ord_c"].map((orderId) => ({ orderId, reason: "processor-unreachable" })),
+    });
+    await sweep();
+    await sweep();
+    await sweep();
+    expect(asked).toEqual(["ord_a", "ord_b", "ord_c", "ord_a"]);
+  });
+
+  it("still cancels an order without a payment while the processor is unreachable", async () => {
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    const db = createDeadlineDb(["ord_deadline", "ord_unpaid"], []);
+    const services = createOrderingOrderRuntimeForTest({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: {
+        query: async (text: string, values?: readonly unknown[]) => {
+          const result = await db.query(text, values);
+          return {
+            ...result,
+            rows: result.rows.map((row) =>
+              "order_id" in row && row.order_id === "ord_deadline" ? { ...row, payment_id: "pay_1" } : row,
+            ),
+          };
+        },
+      } as never,
+      shippingQuotePolicy,
+    });
+    await createPendingPaymentOrder(services);
+    await createPendingPaymentOrder(services, "ord_unpaid");
+
+    await expect(
+      services.sweepBreachedPaymentDeadlines(
+        {
+          ...deadline,
+          reconcilePayment: async ({ paymentId }) => (paymentId ? "processor-unreachable" : "not-captured"),
+        },
+        context,
+      ),
+    ).resolves.toMatchObject({
+      checked: 2,
+      cancelled: 1,
+      deferredOrders: [{ orderId: "ord_deadline", reason: "processor-unreachable" }],
+    });
+    expect(
+      readAllEvents()
+        .filter((event) => event.eventType === "ordering.order.cancelled")
+        .map((event) => event.payload),
+    ).toEqual([expect.objectContaining({ orderId: "ord_unpaid" })]);
+  });
+
+  it.each([
+    ["before its payment is checked", false, 0],
+    ["while its payment is checked", true, 1],
+  ] as const)("keeps an order whose capture Ordering received %s", async (_, onlyOnRecheck, asked) => {
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    const reconcilePayment = vi.fn(unpaid);
+    const services = createOrderingOrderRuntimeForTest({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createDeadlineDb(
+        ["ord_deadline"],
+        [],
+        "pay_1",
+        undefined,
+        (_id, recheck) => recheck || !onlyOnRecheck,
+      ) as never,
+      shippingQuotePolicy,
+    });
+    await createPendingPaymentOrder(services);
+
+    await expect(
+      services.sweepBreachedPaymentDeadlines({ ...deadline, reconcilePayment }, context),
+    ).resolves.toMatchObject({
+      checked: 1,
+      cancelled: 0,
+      progressed: 0,
+      deferredOrders: [{ orderId: "ord_deadline", reason: "capture-not-applied" }],
+      failed: 0,
+    });
+    expect(reconcilePayment).toHaveBeenCalledTimes(asked);
+    expect(readAllEvents().some((event) => event.eventType === "ordering.order.cancelled")).toBe(false);
   });
 
   it("reaches a newer overdue order past a full page of confirmed captures that cannot be recorded", async () => {
@@ -375,10 +643,12 @@ describe("ordering order runtime: payment deadlines", () => {
     const sweep = { now: "2026-03-31T02:00:00.000Z", limit: 100, reconcilePayment };
     await expect(services.sweepBreachedPaymentDeadlines(sweep, context)).resolves.toEqual({
       checked: 100,
+      notReached: 0,
       cancelled: 0,
       progressed: 0,
       deferred: 100,
-      deferredByReason: { "payment-unverified": 0, "capture-not-recorded": 100 },
+      deferredByReason: { ...noneDeferred, "capture-not-recorded": 100 },
+      deferredOrders: stuckOrderIds.slice(0, 100).map((orderId) => ({ orderId, reason: "capture-not-recorded" })),
       failed: 0,
     });
     await expect(services.sweepBreachedPaymentDeadlines(sweep, context)).resolves.toMatchObject({
@@ -424,7 +694,13 @@ describe("ordering order runtime: payment deadlines", () => {
 
     await expect(
       services.sweepBreachedPaymentDeadlines({ ...deadline, reconcilePayment: unpaid }, context),
-    ).resolves.toMatchObject({ checked: 2, cancelled: 1, deferred: 0, failed: 1 });
+    ).resolves.toMatchObject({
+      checked: 2,
+      cancelled: 1,
+      deferred: 1,
+      deferredOrders: [{ orderId: "ord_deadline", reason: "cancel-failed" }],
+      failed: 1,
+    });
     expect(
       readAllEvents()
         .filter((event) => event.eventType === "ordering.order.cancelled")

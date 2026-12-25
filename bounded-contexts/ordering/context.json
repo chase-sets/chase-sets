@@ -382,6 +382,11 @@
       "purpose": "Resolves the authenticity-check fee policy (m109 #4275) so Ordering can offer and freeze the buyer opt-in fee at checkout preview and order-creation time."
     },
     {
+      "portName": "checkoutHoldReader",
+      "providedBy": "platform-api",
+      "purpose": "Read a checkout's own unexpired holds from Checkout's record, so the stock it holds stays available to it."
+    },
+    {
       "portName": "inventoryCleanupAuthority",
       "providedBy": "platform-api, platform-worker",
       "purpose": "Required available|not-mounted capability supplying Inventory's read-only reservation and Hold cleanup authority (#7222) so Ordering can decide cleanup from complete Inventory source streams without importing Inventory or reading a projection."

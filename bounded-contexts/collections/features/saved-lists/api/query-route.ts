@@ -4,6 +4,7 @@ import type { SavedListId, SavedListLifecycleState, SavedListVisibility } from "
 import { SavedListQueryError } from "../read-model/queries";
 import type { SavedListReadModelServices } from "../read-model/runtime";
 import type { CollectionsApiEnv } from "../../../api";
+import { requireAccess } from "./account-access";
 
 const visibilities = new Set<SavedListVisibility>(["private", "unlisted", "public"]);
 const lifecycles = new Set<SavedListLifecycleState | "all">(["active", "archived", "all"]);
@@ -12,7 +13,8 @@ export function savedListQueryRoutes(services: SavedListReadModelServices) {
   const app = new Hono<CollectionsApiEnv>();
 
   app.get("/", async (c) => {
-    const actor = c.get("actor");
+    const access = requireAccess(c);
+    if (access.response) return access.response;
     const parsed = parseSummaryQuery(c.req.query());
     if (!parsed.ok) {
       return c.json({ error: { code: "invalid_query" } }, 400);
@@ -21,7 +23,7 @@ export function savedListQueryRoutes(services: SavedListReadModelServices) {
     try {
       return c.json(
         await services.loadMyCollectionModule({
-          ownerAccountId: actor.accountId as AccountId,
+          ownerAccountId: access.actor.accountId as AccountId,
           ...parsed.value,
         }),
       );
@@ -34,9 +36,10 @@ export function savedListQueryRoutes(services: SavedListReadModelServices) {
   });
 
   app.get("/:listId", async (c) => {
-    const actor = c.get("actor");
+    const access = requireAccess(c);
+    if (access.response) return access.response;
     const savedList = await services.loadDetail({
-      ownerAccountId: actor.accountId as AccountId,
+      ownerAccountId: access.actor.accountId as AccountId,
       listId: c.req.param("listId") as SavedListId,
     });
     if (!savedList) {
