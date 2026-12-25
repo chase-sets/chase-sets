@@ -25,6 +25,7 @@ import { createNoopNotificationOutbox, type NotificationOutbox } from "@chase-se
 import {
   createNoopPostageProviderWebhookGateway,
   PostageLabelProviderError,
+  type BoughtLabelReference,
   type PostageAddress,
   type PostageLabelProvider,
   type PostageOperationSubjectKind,
@@ -127,6 +128,9 @@ const providerNotPurchased = "provider-not-purchased";
 const postageAccountChanged = "postage-account-changed";
 const unboughtReasons: ReadonlySet<string> = new Set([refusedBeforeBuying, providerNotPurchased]);
 const labelNotNeeded = "This shipment no longer needs the label from this purchase. You were not charged for it.";
+const labelUninsured = "label-uninsured";
+const labelUninsuredMessage =
+  "The carrier sold this label without the insurance this shipment needs, so it was not used and is being returned for a refund. You were not charged for it. You can buy a new label.";
 
 type ShipmentRuntimeDeps = Readonly<{
   eventStore: EventStore;
@@ -1432,6 +1436,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       return new FulfillmentDomainError(`Postage label ${action} outcome is ambiguous; reconciliation is required.`);
     }
     if (operation.closed_reason === "label-voided") return new FulfillmentDomainError(labelNotNeeded);
+    if (operation.closed_reason === labelUninsured) return new FulfillmentDomainError(labelUninsuredMessage);
     if (operation.status === "failed-safe" && unboughtReasons.has(operation.closed_reason ?? "")) {
       return new FulfillmentDomainError("The carrier sold no label for this purchase. Start a new one.");
     }
@@ -1867,6 +1872,52 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     return error instanceof PostageLabelProviderError && error.nothingBought ? error : null;
   }
 
+  /** The label a purchase bought without the insurance it asked for, or null when the error names none. */
+  function uninsuredBoughtLabel(error: unknown) {
+    return error instanceof PostageLabelProviderError && error.capability === "insurance" ? error.boughtLabel : null;
+  }
+
+  /**
+   * Ends a purchase whose label came without the insurance asked for. The label is never used: the
+   * purchase closes and, in the same statement, the label gets the one void it can have, so no stop
+   * in between leaves it bought and unclaimed. The shipment keeps the reason and can have another
+   * label. False when the claim lapsed first and nothing changed.
+   */
+  async function giveBackUninsuredLabel(
+    claim: ClaimedPostageOperation,
+    from: "invoking" | "ambiguous",
+    label: BoughtLabelReference,
+    context: EventStoreContext,
+  ) {
+    const unused = await voidUnusedPurchasedLabel(deps.db, {
+      claim,
+      from,
+      closedReason: labelUninsured,
+      request: { purchaseOperationId: claim.operation_id, ...label },
+    });
+    if (!unused) return false;
+    try {
+      await commandHandler({
+        streamId: `fulfillment.shipment-${claim.subject_id}`,
+        command: {
+          type: "RecordShipmentLabelPurchaseFailed",
+          postageProviderName: claim.provider_name,
+          postageProviderMode: claim.provider_mode,
+          errorCode: "postage_label_uninsured",
+          errorMessage: labelUninsuredMessage,
+          failedAt: new Date().toISOString(),
+        },
+        context,
+      });
+    } catch (error) {
+      // A shipment that no longer waits for a label has no use for the reason.
+      if (!(error instanceof FulfillmentDomainError)) throw error;
+    }
+    // While the carrier cannot be asked the void stays open, and the reconciliation asks.
+    await settleUnusedLabelVoid(unused).catch(() => undefined);
+    return true;
+  }
+
   /**
    * Finds out what became of a purchase whose answer never came, by asking the carrier for the label
    * bought with its key. It never buys: a label found is attached, or voided when the shipment no
@@ -1883,10 +1934,20 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       return "ambiguous";
     }
     const { insuranceAmount } = postageOperationRequestRecord(operation);
-    const label = await postageLabelProvider.recoverPurchasedUspsLabel({
-      idempotencyKey: operation.provider_idempotency_key,
-      insuranceAmount: typeof insuranceAmount === "string" ? insuranceAmount : null,
-    });
+    let label: PurchasedPostageLabel | null;
+    try {
+      label = await postageLabelProvider.recoverPurchasedUspsLabel({
+        idempotencyKey: operation.provider_idempotency_key,
+        insuranceAmount: typeof insuranceAmount === "string" ? insuranceAmount : null,
+      });
+    } catch (error) {
+      const uninsured = uninsuredBoughtLabel(error);
+      if (!uninsured) throw error;
+      const found = await claimAmbiguousPostageOperation(deps.db, operation);
+      if (!found) return "pending";
+      const context = systemContextForOperation(operation);
+      return (await giveBackUninsuredLabel(found, "ambiguous", uninsured, context)) ? "closed" : "pending";
+    }
     if (!label && Date.now() - new Date(operation.updated_at).getTime() < unknownPurchaseWaitMs) return "ambiguous";
     const claim = await claimAmbiguousPostageOperation(deps.db, operation);
     if (!claim) return "pending";
@@ -2042,6 +2103,13 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           { reason: refusedBeforeBuying, errorCode: unbought.name, message: unbought.message },
           systemContextForOperation(operation),
         ))
+      ) {
+        return null;
+      }
+      const uninsured = operation.operation_kind === "purchase-usps-label" ? uninsuredBoughtLabel(error) : null;
+      if (
+        uninsured &&
+        (await giveBackUninsuredLabel(claim, "invoking", uninsured, systemContextForOperation(operation)))
       ) {
         return null;
       }
@@ -2807,6 +2875,10 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             ))
           ) {
             throw new FulfillmentDomainError(unbought.message);
+          }
+          const uninsured = uninsuredBoughtLabel(error);
+          if (uninsured && (await giveBackUninsuredLabel(claim, "invoking", uninsured, context))) {
+            throw new FulfillmentDomainError(labelUninsuredMessage);
           }
           await transitionPostageOperation(deps.db, {
             claim,

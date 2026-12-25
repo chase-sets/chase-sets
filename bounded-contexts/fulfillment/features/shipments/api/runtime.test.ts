@@ -762,6 +762,185 @@ function createAuthoritativeVoidOperationDb(
   return db;
 }
 
+/** The operations table for one shipment's label purchases and the voids of labels it never used. */
+function createPurchaseOperationsDb(seed?: "reserved" | "ambiguous") {
+  type Row = Record<string, unknown> & {
+    operation_id: string;
+    operation_key: string;
+    operation_kind: string;
+    key_digest: string;
+    status: string;
+    lifecycle_generation: number;
+    claim_token: string | null;
+    claim_expires_at: string | null;
+  };
+  const blank = {
+    subject_kind: "shipment",
+    subject_id: "shp_1",
+    tenant_id: "tnt_test",
+    seller_account_id: "acc_seller",
+    provider_name: "synthetic-postage",
+    provider_mode: "test",
+    provider_result_json: null,
+    lifecycle_generation: 0,
+    claim_token: null,
+    claim_expires_at: null,
+    closed_reason: null,
+    provider_invoked: false,
+    provider_shipment_id: null,
+    provider_label_id: null,
+    tracking_identifier: null,
+    completed_at: null,
+  };
+  const operations: Row[] = [];
+  if (seed) {
+    operations.push({
+      ...blank,
+      operation_key: "postage-operation/v1:tnt_test:acc_seller:synthetic_digest_P",
+      operation_id: "pop_synthetic_purchase_A",
+      operation_kind: "purchase-usps-label",
+      key_digest: "synthetic_digest_P",
+      request_hash: "synthetic_request_hash_P",
+      target_key: "purchase:shp_1:initial",
+      provider_idempotency_key: "synthetic_idempotency_P",
+      request_json: { serviceLevel: "USPS_GROUND_ADVANTAGE", insuranceAmount: "500.00" },
+      status: seed,
+      closed_reason: seed === "ambiguous" ? "invocation-outcome-unknown" : null,
+      provider_invoked: seed === "ambiguous",
+      created_at: "2026-09-10T00:01:00.000Z",
+      updated_at: "2026-09-10T00:02:00.000Z",
+    });
+  }
+  const byId = (id: unknown) => operations.find((operation) => operation.operation_id === id);
+  /** The operation its claim still holds: every write but a claim names the token and generation. */
+  const held = (values: readonly unknown[]) => {
+    const operation = byId(values[0]);
+    return operation !== undefined &&
+      operation.claim_token === values[2] &&
+      operation.lifecycle_generation === values[3]
+      ? operation
+      : undefined;
+  };
+  const rows = (...found: readonly (Row | undefined)[]) => ({
+    rows: found.filter((row) => row !== undefined).map((row) => ({ ...row })),
+  });
+  const db = {
+    query: vi.fn(async (sql: string, values: readonly unknown[] = []) => {
+      if (sql.includes("FROM fulfillment_shipment_pages AS page")) {
+        return {
+          rows: [createPackedShipmentRow({ tenant_id: "tnt_test", shipping_plan_snapshot: insuredShippingPlan })],
+        };
+      }
+      if (sql.includes("WITH closed AS")) {
+        const purchase = held(values);
+        if (!purchase || purchase.status !== (values[14] ?? "provider-succeeded")) return rows();
+        Object.assign(purchase, {
+          status: "failed-safe",
+          closed_reason: values[15] ?? "label-voided",
+          completed_at: values[4],
+          updated_at: values[4],
+        });
+        if (operations.some((operation) => operation.operation_key === values[5])) return rows();
+        operations.push({
+          ...blank,
+          operation_key: String(values[5]),
+          operation_id: String(values[6]),
+          operation_kind: "orphan-label-void",
+          key_digest: String(values[7]),
+          request_hash: values[7],
+          target_key: values[8],
+          provider_idempotency_key: values[9],
+          provider_shipment_id: values[10],
+          provider_label_id: values[11],
+          tracking_identifier: values[12],
+          request_json: JSON.parse(String(values[13])),
+          status: "reserved",
+          created_at: values[4],
+          updated_at: values[4],
+        });
+        return rows(operations.at(-1));
+      }
+      if (sql.includes("INSERT INTO fulfillment_postage_label_operations")) {
+        const taken = operations.some(
+          (operation) =>
+            operation.operation_key === values[0] ||
+            (operation.operation_kind === values[2] &&
+              operation.target_key === values[9] &&
+              operation.status !== "failed-safe"),
+        );
+        if (taken || sql.includes("'active-target-conflict'")) return rows();
+        operations.push({
+          ...blank,
+          operation_key: String(values[0]),
+          operation_id: String(values[1]),
+          operation_kind: String(values[2]),
+          key_digest: String(values[7]),
+          request_hash: values[8],
+          target_key: values[9],
+          provider_idempotency_key: values[12],
+          request_json: JSON.parse(String(values[13])),
+          status: "reserved",
+          created_at: values[14],
+          updated_at: values[14],
+        });
+        return rows(operations.at(-1));
+      }
+      if (sql.includes("operation.key_digest = $3")) {
+        return rows(operations.find((operation) => operation.key_digest === values[2]));
+      }
+      if (sql.includes("operation.operation_id = $1")) return rows(byId(values[0]));
+      if (sql.includes("SET claim_token = $4")) {
+        const operation = byId(values[0]);
+        const claimed =
+          sql.includes("claim_token IS NULL OR") &&
+          operation?.claim_token != null &&
+          String(operation.claim_expires_at) > String(values[5]);
+        if (
+          !operation ||
+          claimed ||
+          operation.lifecycle_generation !== values[2] ||
+          !sql.includes(`status = '${operation.status}'`)
+        ) {
+          return rows();
+        }
+        Object.assign(operation, {
+          lifecycle_generation: operation.lifecycle_generation + 1,
+          claim_token: String(values[3]),
+          claim_expires_at: String(values[4]),
+        });
+        return rows(operation);
+      }
+      if (sql.includes("SET claim_token = NULL, claim_expires_at = NULL")) {
+        const operation = held(values);
+        if (operation) Object.assign(operation, { claim_token: null, claim_expires_at: null });
+        return rows();
+      }
+      if (sql.includes("SET status = $6")) {
+        const operation = held(values);
+        if (!operation || operation.status !== values[13]) return rows();
+        Object.assign(operation, {
+          status: values[5],
+          provider_invoked: values[6] ?? operation.provider_invoked,
+          provider_shipment_id: values[7] ?? operation.provider_shipment_id,
+          provider_label_id: values[8] ?? operation.provider_label_id,
+          tracking_identifier: values[9] ?? operation.tracking_identifier,
+          provider_result_json: values[10] == null ? operation.provider_result_json : JSON.parse(String(values[10])),
+          closed_reason: values[11] ?? operation.closed_reason,
+          completed_at: values[12] ?? operation.completed_at,
+          updated_at: values[4],
+        });
+        return rows(operation);
+      }
+      return { rows: [], rowCount: 0 };
+    }),
+    /** Each operation's kind, status and closing reason, oldest first. */
+    operations: () =>
+      operations.map(({ operation_kind, status, closed_reason }) => [operation_kind, status, closed_reason]),
+    voidId: () => operations.find((operation) => operation.operation_kind === "orphan-label-void")?.operation_id,
+  };
+  return db;
+}
+
 type RaceStatus =
   | "awaiting-package"
   | "packing"
@@ -2950,6 +3129,174 @@ describe("fulfillment shipment runtime", () => {
         expect(labelFacts).toEqual([]);
         expect(recordedOnVoid).toHaveBeenCalledOnce();
       });
+    });
+  });
+
+  describe("a label the carrier sold without the insurance asked for", () => {
+    const context = {
+      tenantId: "tnt_test" as never,
+      audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_seller" as never },
+    };
+    const purchase = {
+      operationId: "pop_synthetic_purchase_A",
+      tenantId: "tnt_test",
+      subjectKind: "shipment",
+      subjectId: "shp_1",
+    } as const;
+    const told = "without the insurance this shipment needs";
+    const givenBack = [
+      ["purchase-usps-label", "failed-safe", "label-uninsured"],
+      ["orphan-label-void", "effect-applied", null],
+    ];
+    const uninsured = () =>
+      new PostageLabelProviderError({
+        kind: "capability",
+        capability: "insurance",
+        message: "The carrier did not confirm the requested insurance amount.",
+        providerName: "synthetic-postage",
+        providerMode: "test",
+        boughtLabel: {
+          providerShipmentId: "synthetic_shipment_U",
+          providerLabelId: "synthetic_label_U",
+          trackingIdentifier: "synthetic_tracking_U",
+        },
+      });
+
+    async function soldUninsured(seed?: "reserved" | "ambiguous") {
+      const { eventStore, readAllEvents } = createInMemoryEventStore();
+      const db = createPurchaseOperationsDb(seed);
+      const provider = {
+        providerName: "synthetic-postage",
+        providerMode: "test" as const,
+        purchaseUspsLabel: vi.fn<PostageLabelProvider["purchaseUspsLabel"]>(async () => {
+          throw uninsured();
+        }),
+        recoverPurchasedUspsLabel: vi.fn<NonNullable<PostageLabelProvider["recoverPurchasedUspsLabel"]>>(async () => {
+          throw uninsured();
+        }),
+        refundUspsShipment: vi.fn(
+          async (_request: Readonly<{ providerShipmentId: string }>): Promise<UspsShipmentRefund> => ({
+            status: "submitted",
+            refundReference: "synthetic_refund_U",
+          }),
+        ),
+        voidLabel: vi.fn(),
+      };
+      const services = createFulfillmentShipmentRuntime({
+        eventStore,
+        checkpointStore: createCheckpointStore(),
+        db: db as never,
+        postageLabelProvider: provider,
+      });
+      await seedPackedShipmentAggregate(services, context);
+      const labelFacts = () =>
+        readAllEvents()
+          .map((event) => toTransportEvent(event).type.split(".").at(-1)!)
+          .filter((type) => type.startsWith("label-"));
+      const buy = (mutationAttemptId: string) =>
+        services.purchaseUspsLabel(
+          {
+            shipmentId: "shp_1",
+            sellerAccountId: "acc_seller",
+            serviceLevel: "USPS_GROUND_ADVANTAGE",
+            mutationAttemptId,
+          },
+          context,
+        );
+      return { db, provider, services, labelFacts, buy };
+    }
+
+    it("is given back as soon as the seller's purchase is answered, and the seller can buy another", async () => {
+      const { db, provider, labelFacts, buy } = await soldUninsured();
+      const first = "018f47d2-9d2a-4d68-8f33-6fb718c7829a";
+
+      await expect(buy(first)).rejects.toThrow(told);
+
+      expect(provider.refundUspsShipment).toHaveBeenCalledExactlyOnceWith({
+        providerShipmentId: "synthetic_shipment_U",
+      });
+      expect(db.operations()).toEqual(givenBack);
+      // The shipment keeps why it has no label, and never had this one.
+      expect(labelFacts()).toEqual(["label-purchase-failed"]);
+
+      // Asked again, the same purchase says the same and buys nothing.
+      await expect(buy(first)).rejects.toThrow(told);
+      expect(provider.purchaseUspsLabel).toHaveBeenCalledOnce();
+
+      provider.purchaseUspsLabel.mockResolvedValueOnce({ ...purchasedSandboxLabel, providerName: "synthetic-postage" });
+      await expect(buy("118f47d2-9d2a-4d68-8f33-6fb718c7829b")).resolves.toMatchObject({
+        trackingIdentifier: purchasedSandboxLabel.trackingIdentifier,
+      });
+      expect(labelFacts()).toEqual(["label-purchase-failed", "label-attached"]);
+      expect(provider.refundUspsShipment).toHaveBeenCalledOnce();
+    });
+
+    it("is given back when the reconciliation makes the purchase its caller left behind", async () => {
+      const { db, provider, services, labelFacts } = await soldUninsured("reserved");
+
+      await expect(services.reconcilePostageOperationLocator(purchase)).resolves.toEqual({ outcome: "closed" });
+
+      expect(provider.refundUspsShipment).toHaveBeenCalledExactlyOnceWith({
+        providerShipmentId: "synthetic_shipment_U",
+      });
+      expect(db.operations()).toEqual(givenBack);
+      expect(labelFacts()).toEqual(["label-purchase-failed"]);
+    });
+
+    it("is given back when it is found later, and is never put on the shipment", async () => {
+      const { db, provider, services, labelFacts } = await soldUninsured("ambiguous");
+
+      await expect(services.reconcilePostageOperationLocator(purchase)).resolves.toEqual({ outcome: "closed" });
+
+      expect(provider.recoverPurchasedUspsLabel).toHaveBeenCalledExactlyOnceWith({
+        idempotencyKey: "synthetic_idempotency_P",
+        insuranceAmount: "500.00",
+      });
+      expect(provider.purchaseUspsLabel).not.toHaveBeenCalled();
+      expect(provider.refundUspsShipment).toHaveBeenCalledExactlyOnceWith({
+        providerShipmentId: "synthetic_shipment_U",
+      });
+      expect(db.operations()).toEqual(givenBack);
+      expect(labelFacts()).toEqual(["label-purchase-failed"]);
+    });
+
+    it("keeps one void when the refund's answer is lost, and settles it on the next pass", async () => {
+      const { db, provider, services, buy } = await soldUninsured();
+      provider.refundUspsShipment.mockRejectedValueOnce(new Error("connection lost"));
+
+      // The seller is told the same whether or not the carrier could be asked yet.
+      await expect(buy("018f47d2-9d2a-4d68-8f33-6fb718c7829a")).rejects.toThrow(told);
+      expect(db.operations()).toEqual([givenBack[0], ["orphan-label-void", "reserved", null]]);
+
+      const unused = { ...purchase, operationId: db.voidId()! };
+      await expect(services.reconcilePostageOperationLocator(unused)).resolves.toEqual({
+        outcome: "effect-applied",
+      });
+      expect(db.operations()).toEqual(givenBack);
+      // The provider reads how the refund stands before it asks, so the repeat asks the carrier nothing twice.
+      expect(provider.refundUspsShipment).toHaveBeenCalledTimes(2);
+      await services.reconcilePostageOperationLocator(unused);
+      expect(provider.refundUspsShipment).toHaveBeenCalledTimes(2);
+    });
+
+    it("is given back for a shipment that stopped waiting for a label meanwhile", async () => {
+      const { db, provider, services, labelFacts } = await soldUninsured("ambiguous");
+      for (const cancellationSignal of [
+        { orderId: "ord_1" as never, origin: "order-cancelled", reason: "buyer-cancelled" } as const,
+        undefined,
+      ]) {
+        await services.commandHandler({
+          streamId: "fulfillment.shipment-shp_1",
+          command: { type: "CancelShipment", cancelledAt: "2026-09-10T00:03:00.000Z", cancellationSignal },
+          context,
+        });
+      }
+
+      await expect(services.reconcilePostageOperationLocator(purchase)).resolves.toEqual({ outcome: "closed" });
+
+      expect(provider.refundUspsShipment).toHaveBeenCalledOnce();
+      expect(db.operations()).toEqual(givenBack);
+      expect(labelFacts()).toEqual([]);
     });
   });
 
