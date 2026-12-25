@@ -479,6 +479,99 @@ async function emptyCatalog(page, js, theme) {
   if (js) await capture(page, "catalog-product-unlisted", theme);
 }
 
+// An outline button is filled with `--background`. In the page that is a card's color, in both modes
+// and also in the feature that is always dark, where the theme sets the name again.
+async function outlineFill(page, theme) {
+  await visit(page, "/");
+  const [main, dark] = await page.evaluate(() =>
+    ["main", 'main [data-theme="dark"]'].map((at) => {
+      const style = getComputedStyle(document.querySelector(at));
+      return ["--background", "--color-surface"].map((name) => style.getPropertyValue(name).trim());
+    }),
+  );
+  for (const [fill, card] of [main, dark]) assert(fill && fill === card, "outline fill " + fill + ", card " + card);
+  if (theme === "light") assert.notEqual(dark[0], main[0], "the dark feature keeps a dark fill on a light page");
+}
+
+const WIDTHS = [
+  [320, 640],
+  [390, 844],
+  [768, 1024],
+  [1280, 900],
+];
+
+// Games name their categories alike ("Singles"), so each place says which game's one is.
+async function categoryNames(page, js, theme) {
+  const sheet = page.locator("#search-filters");
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+  for (const [width, height] of WIDTHS) {
+    await page.setViewportSize({ width, height });
+    const at = async (name) => {
+      assert(await fits(), name + " fits at " + width);
+      if (js) await capture(page, name + "-" + width, theme);
+    };
+    await visit(page, "/");
+    await at("category-home");
+    const featured = page.getByRole("region", { name: "Featured categories" });
+    await expect(featured.getByRole("heading", { level: 3 })).toHaveText([
+      /^\s*Pokemon TCG\s+Singles\s*$/,
+      /^\s*Magic: The Gathering\s+Singles\s*$/,
+      /^\s*Pokemon TCG\s*$/,
+      /^\s*Pokemon TCG\s+Booster Packs\s*$/,
+    ]);
+    await featured.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    const cut = await featured
+      .locator("li a")
+      .evaluateAll((links) => links.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+    assert.deepEqual(cut, [], "a featured category's link is whole at " + width);
+    await at("category-featured");
+
+    await visit(page, "/categories/singles-magic");
+    await expect(page.locator("main h1")).toHaveText("Search results in Magic: The Gathering Singles");
+    await at("category-page");
+    if (width < 1024) await page.locator("#search-filter-trigger").click();
+    const games = sheet.locator("ul[aria-labelledby^=game-name]:visible");
+    await expect(games).toHaveCount(6);
+    await expect(games.nth(1).locator("[aria-current=page]")).toHaveText(/Magic: The Gathering\s+Singles \(602\)/);
+    const heights = await sheet
+      .locator("p[id^=game-name]:visible")
+      .evaluateAll((names) => names.map((el) => Math.round(el.getBoundingClientRect().height)));
+    assert.equal(heights.length, 6);
+    assert.equal(new Set(heights).size, 1, "game names with and without a page take the same space: " + heights);
+    await expect(sheet.getByRole("link", { name: "Pokemon TCG Sealed Products (3)", exact: true })).toBeHidden();
+    await at("category-filters");
+    await sheet.getByText("Show more", { exact: true }).first().click();
+    await expect(sheet.getByRole("link", { name: "Pokemon TCG Sealed Products (3)", exact: true })).toBeVisible();
+    await games.nth(0).evaluate((el) => el.parentElement.scrollIntoView({ block: "start", behavior: "instant" }));
+    await at("category-filters-all");
+    if (width < 1024) await sheet.locator('[command="close"]').click();
+
+    // A typed name that games share asks which.
+    await visit(page, "/search?category=singles");
+    assert.equal(new URL(page.url()).pathname, "/categories/Singles");
+    const which = page.getByRole("list", { name: "There's more than one Singles category" });
+    await expect(which.getByRole("link")).toHaveCount(5);
+    await at("category-shared");
+
+    await visit(page, "/search?q=absent-print");
+    await expect(page.getByRole("list", { name: "Browse categories" }).getByRole("link")).toHaveCount(3);
+    await at("category-none-empty");
+
+    await visit(page, "/items/charizard?book=details");
+    await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("listitem")).toHaveText([
+      "Home",
+      "Pokemon TCG",
+      "Singles",
+      "Charizard",
+    ]);
+    await at("category-item");
+    const named = page.getByText("Pokemon TCG Singles, Fire", { exact: true });
+    await named.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await at("category-item-details");
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+}
+
 // Inspect the public gallery independently of the catalog and the purchase form.
 async function listingEvidence(page, js, theme) {
   await visit(page, "/listings/halo-signal");
@@ -2086,7 +2179,7 @@ try {
       assert(await filters.evaluate((el) => el.open));
       const content = filters.locator(".search-page__facet").first();
       assert(await filters.evaluate((el) => el.scrollHeight > el.clientHeight));
-      await swipe(page, content.locator("summary"), 0, -140);
+      await swipe(page, content.locator("summary").first(), 0, -140);
       await page.waitForFunction(() => document.querySelector("#search-filters").scrollTop > 0);
       assert(await filters.evaluate((el) => el.open));
       await swipe(page, grip, 0, 150);
@@ -2122,6 +2215,8 @@ try {
     await photos.first().press("ArrowRight");
     assert(await photos.nth(1).isChecked());
     await emptyCatalog(page, js, theme);
+    await outlineFill(page, theme);
+    await categoryNames(page, js, theme);
     await visit(page, "/items/luna-plush");
     await expect(page.getByText("Catalog reference, not seller photos")).toBeVisible();
     assert.equal(await page.locator("h1").innerText(), "Luna plush");

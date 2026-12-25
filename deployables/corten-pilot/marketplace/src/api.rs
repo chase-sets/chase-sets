@@ -3444,6 +3444,16 @@ pub struct SearchCategory {
     /// The home page features the first four by this order.
     #[serde(default)]
     pub display_order: i64,
+    /// The category it is under.
+    pub parent_category_id: Option<String>,
+    /// That category's name, which the list may not have: it leaves out one with no items.
+    pub parent_category: Option<ParentCategory>,
+}
+
+/// The category another is under, by its name.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ParentCategory {
+    pub name: String,
 }
 
 #[derive(Deserialize)]

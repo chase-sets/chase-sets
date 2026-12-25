@@ -19,6 +19,7 @@ mod bulk_reprice;
 mod buying;
 mod cart;
 mod cart_attempt;
+mod category_names;
 mod channels;
 mod checkout;
 mod checkout_entry;

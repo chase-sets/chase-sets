@@ -31,6 +31,7 @@ use crate::{
     api::{FieldValue, Item, Listing, MarketAggregate, MarketState, Offer, Reference, RollupPoint, SimilarItem},
     app::url,
     buying::{BuyFields, BuyNotice, Intent as BuyIntent, RailForm, field},
+    category_names::CategoryName,
     items::{
         Address, Book, History, ItemScreen, ListingSetup, Market, OptionMarket, Picks, Range, active_dimensions, available,
         normalize, option_label, ordered_options,
@@ -196,7 +197,7 @@ pub(super) fn production(canonical: &str) -> bool {
 
 /// The item as a schema.org Product (`buildItemDetailProductJsonLd`): only an active item with a
 /// description, a picture and a price, on the production marketplace.
-pub fn product_json_ld(item: &Item, canonical: &str) -> Option<Value> {
+pub fn product_json_ld(item: &Item, categories: &[CategoryName], canonical: &str) -> Option<Value> {
     let description = item.description.as_deref().map(str::trim).filter(|d| !d.is_empty())?;
     let image = item_picture(item)?;
     let summary = item.market_summary.as_ref()?;
@@ -220,22 +221,26 @@ pub fn product_json_ld(item: &Item, canonical: &str) -> Option<Value> {
             "availability": if summary.total_visible_quantity > 0 { "https://schema.org/InStock" } else { "https://schema.org/OutOfStock" },
         },
     });
-    if let Some(category) = item.categories.first() {
-        product["category"] = json!(category.name);
+    if let Some(category) = categories.first() {
+        product["category"] = json!(category.path());
     }
     Some(product)
 }
 
-/// Home, the item's first category and the item, as a schema.org BreadcrumbList, on the
-/// production marketplace (`buildItemDetailBreadcrumbListJsonLd`).
-pub fn breadcrumb_json_ld(t: ItemMsg, item: &Item, canonical: &str) -> Option<Value> {
+/// Home, the categories above the item's first one, that one and the item, as a schema.org
+/// BreadcrumbList, on the production marketplace (`buildItemDetailBreadcrumbListJsonLd`). Each needs
+/// an address, so a category above without a page is named with the first one instead.
+pub fn breadcrumb_json_ld(t: ItemMsg, item: &Item, categories: &[CategoryName], canonical: &str) -> Option<Value> {
     if !production(canonical) {
         return None;
     }
     let origin = format!("https://{PRODUCTION_HOST}");
     let mut trail = vec![(t.page_home().to_owned(), format!("{origin}/"))];
-    if let Some(category) = item.categories.first() {
-        trail.push((category.name.clone(), format!("{origin}/categories/{}", category.slug)));
+    if let Some(category) = categories.first() {
+        let page = |slug: &str| format!("{origin}/categories/{slug}");
+        trail.extend(category.ancestors.iter().filter_map(|a| Some((a.name.clone(), page(a.slug.as_deref()?)))));
+        let named = category.ancestors.iter().all(|a| a.slug.is_some());
+        trail.push((if named { category.name.clone() } else { category.label() }, page(&category.slug)));
     }
     trail.push((item.title.clone(), canonical.to_owned()));
     let items: Vec<Value> = trail
@@ -392,7 +397,7 @@ pub fn ItemDetail<'a>(
     notice: Option<&'a BuyNotice>,
 ) -> impl Render {
     let item = &screen.item;
-    let category = item.categories.first();
+    let category = screen.categories.first();
     let image = item_image(item);
     let shots = item_shots(t, item);
     let p = Pilot::default();
@@ -407,7 +412,17 @@ pub fn ItemDetail<'a>(
             <ol>
                 <li><a href={&on_marketplace("/")}>{t.page_home()}</a></li>
                 match category {
-                    Some(c) => { <li><a href={&on_marketplace(&format!("/categories/{}", c.slug))}>{&c.name}</a></li> }
+                    Some(c) => {
+                        for above in &c.ancestors {
+                            <li>
+                                match &above.slug {
+                                    Some(slug) => { <a href={&on_marketplace(&format!("/categories/{slug}"))}>{&above.name}</a> }
+                                    None => { <span>{&above.name}</span> }
+                                }
+                            </li>
+                        }
+                        <li><a href={&on_marketplace(&format!("/categories/{}", c.slug))}>{&c.name}</a></li>
+                    }
                     None => { <li><a href={&on_marketplace("/search")}>{t.page_search()}</a></li> }
                 }
                 <li aria-current="page">{&item.title}</li>
@@ -2313,7 +2328,7 @@ fn MarketBook<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug
                     <Offers t={t} screen={screen} address={address} slug={slug} clear={clear.as_deref().filter(|_| filtered)} />
                 }
                 Book::Sales => { <Sales t={t} screen={screen} address={address} slug={slug} /> }
-                Book::Details => { <Details t={t} item={&screen.item} /> }
+                Book::Details => { <Details t={t} item={&screen.item} categories={&screen.categories} /> }
             }
         </section>
     }
@@ -2541,12 +2556,9 @@ fn Row<'a, W: Render>(
 /// The item's description and details: its fields, the records they relate to, its language,
 /// categories, tags and when it changed.
 #[component(css = ItemDetail)]
-fn Details<'a>(t: ItemMsg, item: &'a Item) -> impl Render {
+fn Details<'a>(t: ItemMsg, item: &'a Item, categories: &'a [CategoryName]) -> impl Render {
     let rows = detail_rows(&item.field_values);
-    let categories: Vec<&str> = {
-        let mut seen = std::collections::BTreeSet::new();
-        item.categories.iter().filter(|c| seen.insert(c.category_id.as_str())).map(|c| c.name.as_str()).collect()
-    };
+    let categories: Vec<String> = categories.iter().map(CategoryName::label).collect();
     let tags: Vec<&str> = {
         let mut seen = std::collections::BTreeSet::new();
         item.tags.iter().map(|t| t.trim()).filter(|t| !t.is_empty() && seen.insert(*t)).collect()

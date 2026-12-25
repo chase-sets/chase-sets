@@ -67,6 +67,18 @@
 .remove {
   margin-left: var(--space-2);
 }
+/* The game before a category's name: read first, but the name is what stands out. */
+.lead {
+  color: var(--color-text-secondary);
+  font-weight: 400;
+}
+.choose {
+  display: grid;
+  gap: var(--space-2);
+}
+.choose p {
+  margin: 0;
+}
 .chip[aria-current] {
   border-color: var(--color-primary);
   background: var(--color-primary-soft);
@@ -474,7 +486,8 @@
   .words input {
     font-size: 1rem;
   }
-  .filters .choices a {
+  .filters .choices a,
+  .filters .game-name:not(:has(a)) {
     min-height: var(--control-height);
     display: flex;
     align-items: center;
@@ -581,6 +594,37 @@
   background: var(--color-primary-soft);
   color: var(--color-primary);
   font-weight: 600;
+}
+/* A game's categories under its name. The name lines up with the choices, which it only labels. */
+.game-group {
+  display: grid;
+  margin-top: var(--space-2);
+}
+.game-name {
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+/* A game with a page of its own is a link with a choice's padding, so every name is as tall. On a
+   phone a name without one takes a link's height too (above). */
+.game-name:has(a) {
+  padding: 0;
+}
+.game-name a {
+  color: inherit;
+}
+.game-choices {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.game-choices [data-nested] {
+  padding-inline-start: var(--space-4);
 }
 /* A group's choices past the first six wait behind its Show more (`ShowMore`), unless a search of
    the facet's values is under way (`data-finding`, set by `handlers::find`), which shows every
@@ -893,7 +937,8 @@
   padding: var(--space-1);
   margin: calc(-1 * var(--space-1));
 }
-/* Three tiles fill the shelf. One or two keep a tile's size instead of stretching across it. */
+/* Tiles share the shelf's width up to a largest size: a few keep a tile's shape on a wide screen
+   and leave the rest of the row empty instead of stretching across it. */
 .shelf-section .card {
   flex: 1 0 clamp(9rem, 41vw, 13rem);
   max-inline-size: min(23rem, 75%);
@@ -930,6 +975,12 @@
 .feature .card-title {
   font: 600 1.125rem/1.4 var(--font-display);
   overflow-wrap: anywhere;
+}
+/* Its game, on a line of its own over the category's name. */
+.place-name {
+  display: block;
+  color: var(--color-text-secondary);
+  font: 500 0.8125rem/1.4 var(--font-body);
 }
 .description {
   margin: 0;
