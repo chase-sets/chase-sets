@@ -98,12 +98,14 @@ function runInertScriptsPhases(canonicalExit, remainderExit, args = []) {
     );
     const launcher = pathToFileURL(path.join(repoRoot, "scripts/run-script-tests.mjs")).href;
     const program = [
-      `import { runScriptTests } from ${JSON.stringify(launcher)};`,
+      "const [launcher, phaseRecorder, ...args] = process.argv.slice(1);",
+      "const { runScriptTests } = await import(launcher);",
       "const acquire = (slot) => console.log(`slot ${slot}`);",
-      `const buildInvocation = (phase) => ({ command: process.execPath, args: [${JSON.stringify(phaseRecorder)}, ...phase] });`,
-      "process.exitCode = runScriptTests(process.argv.slice(1), { acquire, buildInvocation });",
+      "const buildInvocation = (phase) => ({ command: process.execPath, args: [phaseRecorder, ...phase] });",
+      "process.exitCode = runScriptTests(args, { acquire, buildInvocation });",
     ].join("\n");
-    const result = spawnSync(process.execPath, ["--input-type=module", "-e", program, "--", ...args], {
+    const programArgs = ["--input-type=module", "-e", program, "--", launcher, phaseRecorder, ...args];
+    const result = spawnSync(process.execPath, programArgs, {
       cwd: repoRoot,
       encoding: "utf8",
       windowsHide: true,
