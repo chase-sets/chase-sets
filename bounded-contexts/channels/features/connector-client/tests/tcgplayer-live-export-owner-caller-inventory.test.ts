@@ -97,6 +97,7 @@ describe("tcgplayer-live-export-owner-caller-inventory", () => {
       "compose.ts",
       "executors.ts",
       "host-registry.ts",
+      "last-failure.ts",
       "platform-background.ts",
       "platform-operator-transport.ts",
       "platform-popup-view.ts",

@@ -27,6 +27,28 @@ const PLATFORM_API_DEFAULT_POOL = {
   connectionTimeoutMillis: 5_000,
 };
 
+/**
+ * The LISTEN sessions one API process can hold on the direct PLATFORM_WORK_SIGNAL_DATABASE_URL:
+ * the control plane's projection-operation waiter and, when readiness notifications are on, the
+ * work-signal store's checkpoint-readiness waiter. LISTEN cannot ride a PgBouncer transaction
+ * pool. The store's own queries are single statements or short transactions with
+ * transaction-local settings, so they run on the pooled control pool.
+ */
+export const WORK_SIGNAL_LISTENER_POOL_MAX = 2;
+
+/**
+ * The LISTEN sessions one API process can hold on each direct DATABASE_URL_<CONTEXT>_WAITER, one
+ * per listener. Catalog: the realtime wake signal, bulk review jobs and integration jobs.
+ * Discovery and Marketplace: the realtime wake signal. Inventory: import batch jobs. A listener
+ * beyond its cap never connects and its caller polls instead, so a new one must raise the cap.
+ */
+export const CONTEXT_WAITER_POOL_MAX = {
+  catalog: 3,
+  discovery: 1,
+  inventory: 1,
+  marketplace: 1,
+} as const satisfies Partial<Record<ApiHostContextName<typeof apiContextRegistry>, number>>;
+
 export function createPlatformApiPools(
   config: PlatformApiBaseConfig,
 ): ContextPools<ApiHostContextName<typeof apiContextRegistry>> {
@@ -34,6 +56,7 @@ export function createPlatformApiPools(
     contextNames: getPlatformApiContextsForRuntimeProfile(config.runtimeProfile),
     getContextDatabaseEnvName,
     defaultPool: PLATFORM_API_DEFAULT_POOL,
+    listenerPoolMax: { workSignal: WORK_SIGNAL_LISTENER_POOL_MAX, contextWaiters: CONTEXT_WAITER_POOL_MAX },
     resolveControlDatabaseUrl: ({ config, contextNames, resolveContextDatabaseUrl }) => {
       const firstContextName = contextNames[0];
       if (config.controlDatabaseUrl) {

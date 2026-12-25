@@ -1020,10 +1020,13 @@ export async function listCheckoutSellOfferMatches(
   return result.rows.map(mapOfferMatch);
 }
 
+/** The seller's available stock of the given products, most recently updated first. */
 export async function listCheckoutSellListInventoryItems(
   db: PgQueryable,
   sellerAccountId: string,
+  productIds: readonly string[],
 ): Promise<CheckoutSellListInventoryItemOption[]> {
+  if (productIds.length === 0) return [];
   const result = await db.query<SellInventoryItemRow>(
     `SELECT
        item.item_id,
@@ -1047,19 +1050,19 @@ export async function listCheckoutSellListInventoryItems(
       AND location.is_archived = false
      LEFT JOIN checkout_catalog_items AS catalog
        ON catalog.catalog_item_id = item.catalog_catalog_item_id
-     LEFT JOIN (
-       SELECT item_id, SUM(quantity)::integer AS held_quantity
-       FROM checkout_supply_holds
-       WHERE status = 'active'
-       GROUP BY item_id
+     LEFT JOIN LATERAL (
+       SELECT SUM(hold.quantity)::integer AS held_quantity
+       FROM checkout_supply_holds AS hold
+       WHERE hold.item_id = item.item_id
+         AND hold.status = 'active'
      ) AS active_holds
-       ON active_holds.item_id = item.item_id
+       ON true
      WHERE item.account_id = $1
+       AND item.product_id = ANY($2::text[])
        AND item.catalog_catalog_item_id IS NOT NULL
-       AND item.product_id IS NOT NULL
        AND GREATEST(item.total_quantity - COALESCE(active_holds.held_quantity, 0), 0) > 0
      ORDER BY item.updated_at DESC, item.item_id ASC`,
-    [sellerAccountId],
+    [sellerAccountId, [...new Set(productIds)]],
   );
 
   return result.rows.map(mapInventoryItem);
@@ -1209,7 +1212,11 @@ export async function loadCheckoutSellListRawReview(
   return {
     offerReviews,
     productOfferReviews,
-    inventoryItems: productLines.length > 0 ? await listCheckoutSellListInventoryItems(db, params.sellerAccountId) : [],
+    inventoryItems: await listCheckoutSellListInventoryItems(
+      db,
+      params.sellerAccountId,
+      productLines.map((line) => line.product_id),
+    ),
   };
 }
 
