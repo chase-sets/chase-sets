@@ -4,7 +4,7 @@
 //! jobs and the language editions. Every write is a plain form; a reject or revoke's reason is folded under its
 //! button (`<details>`), and Propose mapping is a dialog, so the page works without JavaScript.
 use corten::prelude::*;
-use platform::callout::Callout;
+use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::outline,
     theme::gap_1,
@@ -129,7 +129,7 @@ fn ScopeHeader<'a>(t: Cat, p: Pilot, screen: &'a ScopeScreen, refused: Option<&'
         </div>
         <p class={Lead}>{t.scope_detail_description()}</p>
         if let Some(message) = refused {
-            <div class={Callout::DANGER} role="alert">
+            <div class={(Callout::DANGER, CalloutApart {})} role="alert">
                 <p class={BannerTitle}>{p.scope_refused()}</p>
                 <p>{message}</p>
             </div>
@@ -1342,7 +1342,7 @@ pub fn InboxHeader<'a>(t: Cat, summary: &'a str, tone: InboxTone) -> impl Render
     html! {
         <h1 class={PageTitle}>{t.inbox_unmapped_scope_inbox()}</h1>
         <p class={Lead}>{t.inbox_description()}</p>
-        <div class={tone} role="status">
+        <div class={(tone, CalloutApart {})} role="status">
             <p class={BannerTitle}>{t.inbox_summary_title()}</p>
             <p>{summary}</p>
         </div>
@@ -1381,7 +1381,7 @@ pub fn InboxRow<'a>(t: Cat, group: &'a crate::catalog::coverage::Group) -> impl 
 #[component(css = ScopePage)]
 pub fn Refused<'a>(p: Pilot, message: &'a str) -> impl Render {
     html! {
-        <div class={Callout::DANGER} role="alert">
+        <div class={(Callout::DANGER, CalloutApart {})} role="alert">
             <p class={BannerTitle}>{p.scope_refused()}</p>
             <p>{message}</p>
         </div>
