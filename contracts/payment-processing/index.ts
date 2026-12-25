@@ -292,7 +292,29 @@ export type CreateProcessorRefundInput = Readonly<{
 export type CreatedProcessorRefund = Readonly<{
   processorName: PaymentProcessorName;
   processorRefundReference: string;
+  /** Where the refund stands in the answer. `failed` or `canceled` means it did not reach the buyer. */
   processorStatus: string;
+  /** The processor's reason for a refund it failed or cancelled at once, when it gave one. */
+  failureReason?: string | null;
+}>;
+
+export type ProcessorPaymentRefundsInput = Readonly<{
+  refundId: string;
+  paymentId: ProcessorPaymentId;
+  processorPaymentReference: string;
+}>;
+/**
+ * Every refund the processor holds on the payment, whoever asked for it and however it was made.
+ * Refunds the processor failed or cancelled are left out, because they moved no money.
+ */
+export type ProcessorPaymentRefunds = Readonly<{
+  refunds: readonly Readonly<{
+    /** The refund id the refund's request carried. Null for a refund made without one. */
+    refundId: string | null;
+    processorRefundReference: string;
+    amount: string;
+    processorStatus: string;
+  }>[];
 }>;
 
 export type ProcessorRefundLookupInput = Readonly<{
@@ -309,6 +331,26 @@ export type ProcessorRefundResult = Readonly<{
   amount: string;
   currencyCode: PaymentCurrencyCode;
   status: "succeeded" | "failed" | "cancelled" | "pending" | "unknown";
+}>;
+
+/**
+ * One refund as the processor last reported it: its own ids, its amount and where it stands. A
+ * refund the processor failed or cancelled did not reach the buyer, and carries the processor's
+ * reason when it gave one.
+ */
+export type ProcessorRefundUpdate = Readonly<{
+  eventId: string;
+  processorName: PaymentProcessorName;
+  /** The refund id its request carried, when the processor still reports it. */
+  refundId: string | null;
+  processorRefundReference: string;
+  processorPaymentReference: string;
+  internalPaymentId: ProcessorPaymentId | null;
+  amount: string | null;
+  currencyCode: PaymentCurrencyCode | null;
+  status: ProcessorRefundResult["status"];
+  failureReason: string | null;
+  occurredAt: string;
 }>;
 
 export type ProcessorDisputeEvidence = Readonly<{
@@ -391,6 +433,45 @@ export type PaymentProcessorWebhookEvent = Readonly<{
   setupIntentReference?: string | null;
 }>;
 
+/**
+ * Reads a refund update out of a processor event. Null when the event is not about a refund or
+ * names no refund. A status this contract does not know reads as `unknown`, never as a success or
+ * a failure.
+ */
+export function processorRefundUpdate(event: PaymentProcessorWebhookEvent): ProcessorRefundUpdate | null {
+  if (event.kind !== "payment-refunded") return null;
+  const processorRefundReference = event.processorRefundReference ?? event.providerObjectReference ?? null;
+  if (!processorRefundReference) return null;
+  const status = processorRefundStatus(event.processorStatus);
+  return {
+    eventId: event.eventId,
+    processorName: event.processorName,
+    refundId: event.refundId ?? null,
+    processorRefundReference,
+    processorPaymentReference: event.processorPaymentReference,
+    internalPaymentId: event.internalPaymentId ?? null,
+    amount: event.amount ?? null,
+    currencyCode: event.currencyCode ?? null,
+    status,
+    failureReason: status === "failed" || status === "cancelled" ? event.failureCode : null,
+    occurredAt: event.occurredAt,
+  };
+}
+
+function processorRefundStatus(processorStatus: string): ProcessorRefundUpdate["status"] {
+  switch (processorStatus) {
+    case "succeeded":
+    case "failed":
+    case "pending":
+      return processorStatus;
+    case "canceled":
+    case "cancelled":
+      return "cancelled";
+    default:
+      return "unknown";
+  }
+}
+
 export type ProcessorPaymentClosure = Readonly<{
   closed: boolean;
   result: ProcessorPaymentReconciliationResult;
@@ -452,6 +533,8 @@ export interface PaymentProcessorGateway {
     created: Readonly<{ from: Date; until: Date }>,
   ): Promise<string | null>;
   createRefund(input: CreateProcessorRefundInput): Promise<CreatedProcessorRefund>;
+  /** Null when the processor's answer does not settle what it holds. */
+  retrievePaymentRefunds?(input: ProcessorPaymentRefundsInput): Promise<ProcessorPaymentRefunds | null>;
   retrieveWalletFundingRefund?(input: ProcessorRefundLookupInput): Promise<ProcessorRefundResult | null>;
   submitDisputeEvidence?(input: SubmitProcessorDisputeEvidenceInput): Promise<SubmittedProcessorDisputeEvidence>;
   parseWebhook(
