@@ -54,9 +54,9 @@ incumbent's.
   rolls back and nothing is quarantined.
 - A database failure while a listing recovers is transient. The incumbent
   records `publication-unavailable` on the listing and goes on.
-- The incumbent stores an aggregate snapshot of a listing at every hundredth
-  event. This port always reads the whole stream and stores none. A snapshot is
-  a cache.
+- The incumbent stores an aggregate snapshot of a listing when the last one is
+  a hundred events old. This port always reads the whole stream and stores none.
+  A snapshot is a cache.
 - The commit notification for the wake relay is sent only when the worker says
   its own Marketplace event store would send one. The host takes that decision
   beside the group's socket as `NATIVE_HOST_INVENTORY_SUPPLY_WAKES`. It is not
