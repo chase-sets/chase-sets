@@ -457,6 +457,8 @@ it.skipIf(!config)(
         deliveredBy?: string;
         /** Whether its order counts towards trust, or null when nothing says. */
         signal?: boolean | null;
+        /** The entry whose order and payment it shares, when they are not its own. */
+        of?: string;
         /** A row alone, whose wallet's stream has no such entry. */
         rowOnly?: true;
       };
@@ -465,6 +467,7 @@ it.skipIf(!config)(
       const entry = async (account: string, id: string, given: Entry = {}) => {
         const { amount = "40.00", kind = "sale", direction = "credit", funds = "pending" } = given;
         const { posted = 3, delivered = 3, status = "delivered", deliveredBy = account, signal = true } = given;
+        const { of = id } = given;
         if (!given.rowOnly)
           await stored(stream(account), "settlement.wallet.ledger-entry-posted", {
             accountId: account,
@@ -474,8 +477,8 @@ it.skipIf(!config)(
             amount,
             currencyCode: "usd",
             fundsStatus: funds,
-            orderId: "ord_" + id,
-            paymentId: "pay_" + id,
+            orderId: "ord_" + of,
+            paymentId: "pay_" + of,
             payoutId: null,
             description: null,
             postedAt: ago(posted),
@@ -488,14 +491,14 @@ it.skipIf(!config)(
           amount,
           currency_code: "usd",
           funds_status: funds,
-          order_id: "ord_" + id,
-          payment_id: "pay_" + id,
+          order_id: "ord_" + of,
+          payment_id: "pay_" + of,
           posted_at: ago(posted),
           updated_at: ago(posted),
         });
         await insert("settlement_order_fulfillment_sources", {
           shipment_id: "shp_" + id,
-          order_id: "ord_" + id,
+          order_id: "ord_" + of,
           buyer_account_id: "acc_buyer",
           seller_account_id: deliveredBy,
           status,
@@ -505,7 +508,7 @@ it.skipIf(!config)(
         });
         if (signal !== null)
           await insert("settlement_order_trust_signal_sources", {
-            order_id: "ord_" + id,
+            order_id: "ord_" + of,
             seller_account_id: account,
             trust_signal_eligible: signal,
             updated_at: at(0),
@@ -754,6 +757,47 @@ it.skipIf(!config)(
         await both("f-overdrawn", "funds");
         await gone();
         console.info("f: an overdrawn wallet");
+
+        // Proceeds of an order refunded in full at the seller's cost are due at
+        // once, undelivered, new or held as it may be. One refunded in part, or
+        // by the platform, waits as any other does.
+        await seller("acc_t1");
+        await seller("acc_t2");
+        const unsent = { status: "dispatched", delivered: null, signal: null } as const;
+        const refund = (account: string, id: string, of: string, amount: string) =>
+          entry(account, id, { ...unsent, of, amount, kind: "refund", direction: "debit", funds: "available", posted: 0 });
+        await entry("acc_t1", "t_funds", { ...unsent, kind: "adjustment", amount: "500.00", funds: "available" });
+        await entry("acc_t2", "t_other_funds", { ...unsent, kind: "adjustment", amount: "500.00", funds: "available" });
+        await entry("acc_t1", "t_full", { ...unsent, amount: "47.00", posted: 0.5 });
+        await entry("acc_t1", "t_shipping", { ...unsent, of: "t_full", kind: "rebate", amount: "3.00", posted: 0.4 });
+        await supportHold("t_full", "acc_t1", true);
+        await refund("acc_t1", "t_first_refund", "t_full", "20.00");
+        await refund("acc_t1", "t_last_refund", "t_full", "30.00");
+        await entry("acc_t1", "t_partly", { ...unsent });
+        await refund("acc_t1", "t_part_refund", "t_partly", "39.99");
+        // Part of these proceeds had paid a debt when they were posted.
+        await entry("acc_t1", "t_offset", { ...unsent, amount: "10.00", funds: "available", posted: 0.3 });
+        await entry("acc_t1", "t_rest", { ...unsent, of: "t_offset", amount: "30.00", posted: 0.3 });
+        await refund("acc_t1", "t_offset_refund", "t_offset", "40.00");
+        await entry("acc_t1", "t_short", { ...unsent, amount: "10.00", funds: "available" });
+        await entry("acc_t1", "t_short_rest", { ...unsent, of: "t_short", amount: "30.00" });
+        await refund("acc_t1", "t_short_refund", "t_short", "30.00");
+        // Another seller's debit, and a chargeback's, are not this sale's refund.
+        await entry("acc_t1", "t_elsewhere", { ...unsent });
+        await refund("acc_t2", "t_other_refund", "t_elsewhere", "40.00");
+        await entry("acc_t1", "t_chargeback", {
+          ...unsent,
+          of: "t_elsewhere",
+          kind: "adjustment",
+          direction: "debit",
+          funds: "available",
+        });
+        await comeDue();
+        await both("t-refunded", "funds");
+        await comeDue();
+        await both("t-stale-rows", "funds");
+        await gone();
+        console.info("t: refunded sales");
 
         // An entry the wallet does not have stops the sweep where it stands.
         await seller("acc_g");
@@ -1171,6 +1215,8 @@ const RECEIPTS = [
   "e-eight-days=ran 17 17 12 | processed 17 | e_address 40.00; e_instrument 40.00; e_newer_review 40.00; e_reviewed 40.00; e_unreviewed 40.00; e_untrusted 40.00; e_at_threshold 250.00; e_just_delivered 40.00; e_no_risk_row 40.00; e_no_signal 40.00; e_untrusted_order 40.00; e_just_posted 40.00",
   "e-stale-rows=ran 17 17 0 | processed 17 | ",
   "f-overdrawn=ran 3 3 3 | processed 3 | f_not_enough 10.00; f_enough 30.00; acc_f at 25.00; f_more 1.00",
+  "t-refunded=ran 3 3 3 | processed 3 | t_full 47.00; t_shipping 3.00; t_rest 30.00",
+  "t-stale-rows=ran 3 3 0 | processed 3 | ",
   "g-refused=item refused | failed | g_first 40.00",
   "g-mended=ran 1 1 1 | processed 1 | g_last 40.00",
   "h-launch=ran 0 0 0 | processed 0 | ",

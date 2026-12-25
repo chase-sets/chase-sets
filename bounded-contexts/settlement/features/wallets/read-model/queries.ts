@@ -207,6 +207,14 @@ export async function listWalletEntries(
   };
 }
 
+/**
+ * The pending sale proceeds and shipping allowances whose funds are due: those
+ * whose clearance window has passed with no active hold, and those of an order
+ * refunded in full at the seller's cost. The refund already debited the
+ * seller's available balance, so nothing is left to hold, and until its own
+ * credits clear the seller's other sales pay for it. A refund the platform
+ * paid for posts no seller debit and so clears nothing early.
+ */
 export async function listPendingCreditEntriesMaturedBy(
   db: PgQueryable,
   params: Readonly<{
@@ -231,7 +239,7 @@ export async function listPendingCreditEntriesMaturedBy(
        WHERE direction = 'credit'
          AND funds_status = 'pending'
          AND kind IN ('sale', 'rebate')
-         AND posted_at <= ($1::timestamptz - ($2::text || ' days')::interval)
+         AND (posted_at <= ($1::timestamptz - ($2::text || ' days')::interval)
          AND EXISTS (
            SELECT 1
            FROM settlement_order_fulfillment_sources fulfillment
@@ -297,6 +305,18 @@ export async function listPendingCreditEntriesMaturedBy(
              AND support_hold.seller_account_id = settlement_ledger_entry_pages.account_id
              AND support_hold.active = TRUE
          )
+         OR (account_id, order_id, payment_id, currency_code) IN (
+           SELECT entry.account_id, entry.order_id, entry.payment_id, entry.currency_code
+           FROM settlement_ledger_entry_pages entry
+           WHERE entry.order_id IN (
+             SELECT refund.order_id
+             FROM settlement_ledger_entry_pages refund
+             WHERE refund.direction = 'debit' AND refund.kind = 'refund'
+           )
+           GROUP BY entry.account_id, entry.order_id, entry.payment_id, entry.currency_code
+           HAVING SUM(entry.amount) FILTER (WHERE entry.direction = 'debit' AND entry.kind = 'refund')
+             >= SUM(entry.amount) FILTER (WHERE entry.direction = 'credit' AND entry.kind IN ('sale', 'rebate'))
+         ))
          ORDER BY posted_at ASC, ledger_entry_id ASC
          LIMIT $5
        ),
@@ -379,7 +399,7 @@ export async function listPendingCreditEntriesMaturedBy(
      WHERE direction = 'credit'
        AND funds_status = 'pending'
        AND kind IN ('sale', 'rebate')
-       AND posted_at <= ($1::timestamptz - ($2::text || ' days')::interval)
+       AND (posted_at <= ($1::timestamptz - ($2::text || ' days')::interval)
        AND EXISTS (
          SELECT 1
          FROM settlement_order_fulfillment_sources fulfillment
@@ -445,6 +465,18 @@ export async function listPendingCreditEntriesMaturedBy(
            AND support_hold.seller_account_id = settlement_ledger_entry_pages.account_id
            AND support_hold.active = TRUE
        )
+       OR (account_id, order_id, payment_id, currency_code) IN (
+         SELECT entry.account_id, entry.order_id, entry.payment_id, entry.currency_code
+         FROM settlement_ledger_entry_pages entry
+         WHERE entry.order_id IN (
+           SELECT refund.order_id
+           FROM settlement_ledger_entry_pages refund
+           WHERE refund.direction = 'debit' AND refund.kind = 'refund'
+         )
+         GROUP BY entry.account_id, entry.order_id, entry.payment_id, entry.currency_code
+         HAVING SUM(entry.amount) FILTER (WHERE entry.direction = 'debit' AND entry.kind = 'refund')
+           >= SUM(entry.amount) FILTER (WHERE entry.direction = 'credit' AND entry.kind IN ('sale', 'rebate'))
+       ))
      ORDER BY posted_at ASC, ledger_entry_id ASC
      LIMIT $5`,
     [params.now, params.baseClearanceDays, params.extendedClearanceDays, params.highValueThresholdAmount, limit],
@@ -512,21 +544,26 @@ export async function listExpiredActiveSpendHolds(
   return result.rows;
 }
 
+/** What active holds withhold of the available balance: each held order's credits less its refund debits. */
 export async function getAccountActiveSupportHoldAmount(db: PgQueryable, accountId: string): Promise<string> {
   const result = await db.query<{ amount: string }>(
-    `SELECT COALESCE(SUM(entry.amount), 0)::text AS amount
-     FROM settlement_ledger_entry_pages entry
-     WHERE entry.account_id = $1
-       AND entry.direction = 'credit'
-       AND entry.funds_status = 'available'
-       AND entry.kind IN ('sale', 'rebate')
-       AND EXISTS (
-         SELECT 1
-         FROM settlement_support_holds support_hold
-         WHERE support_hold.order_id = entry.order_id
-           AND support_hold.seller_account_id = entry.account_id
-           AND support_hold.active = TRUE
-       )`,
+    `SELECT COALESCE(SUM(held.amount), 0)::text AS amount
+     FROM (
+       SELECT GREATEST(SUM(CASE entry.direction WHEN 'credit' THEN entry.amount ELSE -entry.amount END), 0) AS amount
+       FROM settlement_ledger_entry_pages entry
+       WHERE entry.account_id = $1
+         AND entry.funds_status = 'available'
+         AND (entry.direction = 'credit' AND entry.kind IN ('sale', 'rebate')
+           OR entry.direction = 'debit' AND entry.kind = 'refund')
+         AND EXISTS (
+           SELECT 1
+           FROM settlement_support_holds support_hold
+           WHERE support_hold.order_id = entry.order_id
+             AND support_hold.seller_account_id = entry.account_id
+             AND support_hold.active = TRUE
+         )
+       GROUP BY entry.order_id, entry.payment_id, entry.currency_code
+     ) held`,
     [accountId],
   );
 
