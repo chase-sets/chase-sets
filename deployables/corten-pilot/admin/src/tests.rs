@@ -5476,7 +5476,7 @@ async fn a_source_that_cannot_be_read_says_why_in_words_and_keeps_a_reason_it_do
     for words in [
         "It could not be read. Reload to try again.",
         "The API host did not return push-wake status.",
-        "so none of its work is listed",
+        "The API refused what it sent, so none of its work is listed.",
         "The API host isn't set up to read it",
         "The API gave its own reason, below.",
     ] {

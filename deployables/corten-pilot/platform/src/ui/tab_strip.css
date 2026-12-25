@@ -1,4 +1,5 @@
-/* Listed after the kit's tabs.css: only how the tabs share the width. */
+/* Listed after the kit's tabs.css: only how the tabs share the width, until
+   https://github.com/corten-run/corten/issues/3716 closes. */
 .tab-strip {
   display: contents;
 }
