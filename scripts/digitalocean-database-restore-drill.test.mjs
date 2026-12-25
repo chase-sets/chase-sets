@@ -1,7 +1,10 @@
-import { execFile as execFileCallback } from "node:child_process";
-import { describe, expect, it } from "vitest";
-import { resolve } from "node:path";
-import { promisify } from "node:util";
+import { execFile as execFileCallback, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { inspect, promisify } from "node:util";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_STAGING_DATABASE_CHECKS,
   DEFAULT_STAGING_RESTORE_DRILL_FORK_TIMEOUT_MS,
@@ -9,6 +12,7 @@ import {
   buildStagingRestoreDrillName,
   databaseUrlForDatabase,
   discoverForkDatabaseChecks,
+  main,
   parseDigitalOceanDatabaseRestoreDrillArgs,
   parseRecoveredDatabaseValidationArgs,
   performDigitalOceanDatabaseRestoreDrill,
@@ -36,18 +40,13 @@ const baseOptions = {
   ],
 };
 
-const recoveredOptions = Object.freeze({
-  doctlPath: SYNTHETIC_DOCTL_PATH,
-  clusterId: "db-recovered",
-  digitalOceanToken: "token-value",
-  caPath: "/runner/temp/recovery-ca.pem",
-  environment: "production",
-});
+const TEST_CA_CERTIFICATE = "-----BEGIN CERTIFICATE-----\ntest-ca\n-----END CERTIFICATE-----\n";
+const RECOVERED_CONNECTION_URI = "postgresql://doadmin:super-secret@fork.example.com:25060/defaultdb?sslmode=require";
 
 function trustedDependencies(overrides = {}) {
   const fakeExecFile = overrides.execFile;
   return {
-    fetchManagedPostgresCa: async () => "-----BEGIN CERTIFICATE-----\ntest-ca\n-----END CERTIFICATE-----\n",
+    fetchManagedPostgresCa: async () => TEST_CA_CERTIFICATE,
     writeManagedPostgresCa: async () => undefined,
     rm: async () => undefined,
     ...overrides,
@@ -745,6 +744,7 @@ describe("digitalocean database restore drill", () => {
       { database_name: "chase_sets_production_auth" },
       { database_name: "chase_sets_production_control" },
       { database_name: "chase_sets_production_platform_ops" },
+      { database_name: "chase_sets_production_reputation" },
       { database_name: "chase_sets_staging_auth" },
     ];
     const discover = (environment) =>
@@ -763,44 +763,90 @@ describe("digitalocean database restore drill", () => {
         databaseName: "chase_sets_production_platform_ops",
         eventStoreTables: true,
       },
+      { contextName: "reputation", databaseName: "chase_sets_production_reputation", eventStoreTables: false },
     ]);
     expect(await discover(undefined)).toEqual([
       { contextName: "auth", databaseName: "chase_sets_staging_auth", eventStoreTables: true },
     ]);
     await expect(discover("preview")).rejects.toThrow("supports only staging and production");
   });
+});
 
-  it("validates an existing production recovery cluster over verified TLS without creating or deleting anything", async () => {
+describe("recovered database cluster validation", () => {
+  let directory;
+  let recoveredOptions;
+
+  beforeEach(() => {
+    directory = mkdtempSync(join(tmpdir(), "recovered-cluster-"));
+    recoveredOptions = {
+      doctlPath: SYNTHETIC_DOCTL_PATH,
+      clusterId: "db-recovered",
+      digitalOceanToken: "token-value",
+      caPath: join(directory, "recovery-ca.pem"),
+      environment: "production",
+    };
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  function recoveredDependencies({
+    databases = ["chase_sets_production_catalog"],
+    queryOverrides = {},
+    onConstruct,
+    ...overrides
+  } = {}) {
+    return trustedDependencies({
+      execFile: connectionOnlyDoctl,
+      Client: fakeClientClass({
+        onConstruct,
+        queryOverrides: {
+          "FROM pg_database": databases.map((database_name) => ({ database_name })),
+          ...queryOverrides,
+        },
+      }),
+      ...overrides,
+    });
+  }
+
+  async function runMain(argv, dependencies) {
+    const output = [];
+    vi.spyOn(console, "log").mockImplementation((...values) => output.push(...values));
+    vi.spyOn(console, "error").mockImplementation((...values) => output.push(...values));
+    const exitCode = await main(argv, { DIGITALOCEAN_ACCESS_TOKEN: "token-value" }, dependencies);
+    return { exitCode, output: output.map((value) => (typeof value === "string" ? value : inspect(value))).join("\n") };
+  }
+
+  const recoveredArgs = () => [
+    "validate-recovered",
+    "--doctl",
+    SYNTHETIC_DOCTL_PATH,
+    "--cluster-id",
+    "db-recovered",
+    "--environment",
+    "production",
+    "--ca-path",
+    recoveredOptions.caPath,
+  ];
+
+  it("validates an existing production cluster over verified TLS without creating or deleting a cluster", async () => {
     const doctlCalls = [];
-    const configs = [];
-    const caWrites = [];
-    const caRemovals = [];
+    const connections = [];
     const result = await validateRecoveredDatabaseCluster(
-      { ...recoveredOptions },
-      trustedDependencies({
+      recoveredOptions,
+      recoveredDependencies({
+        databases: ["chase_sets_production_catalog", "chase_sets_production_control"],
         fetchManagedPostgresCa: async (request) => {
           expect(request).toEqual({ clusterId: "db-recovered", digitalOceanToken: "token-value" });
-          return "-----BEGIN CERTIFICATE-----\ntest-ca\n-----END CERTIFICATE-----\n";
+          return TEST_CA_CERTIFICATE;
         },
-        writeManagedPostgresCa: async (caPath) => caWrites.push(caPath),
-        rm: async (caPath, options) => caRemovals.push([caPath, options]),
-        execFile: async (_command, args) => {
-          doctlCalls.push(args.slice(0, 2).join(" "));
-          if (args[1] === "connection") {
-            expect(args).toEqual(["databases", "connection", "db-recovered", "--format", "URI", "--no-header"]);
-            return { stdout: "postgresql://doadmin:super-secret@fork.example.com:25060/defaultdb?sslmode=require\n" };
-          }
-          throw new Error(`Unexpected command: ${args.join(" ")}`);
+        execFile: async (command, args) => {
+          doctlCalls.push(args);
+          return await connectionOnlyDoctl(command, args);
         },
-        Client: fakeClientClass({
-          onConstruct: (config) => configs.push(config),
-          queryOverrides: {
-            "FROM pg_database": [
-              { database_name: "chase_sets_production_catalog" },
-              { database_name: "chase_sets_production_control" },
-            ],
-          },
-        }),
+        onConstruct: (config) => connections.push({ config, ca: readFileSync(recoveredOptions.caPath, "utf8") }),
       }),
     );
 
@@ -814,38 +860,56 @@ describe("digitalocean database restore drill", () => {
       errors: [],
       result: "success",
     });
-    expect(doctlCalls).toEqual(["databases connection"]);
-    expect(caWrites).toEqual([recoveredOptions.caPath]);
-    expect(caRemovals).toEqual([[recoveredOptions.caPath, { force: true }]]);
-    expect(configs).toHaveLength(3);
-    for (const config of configs) {
-      expect(config.connectionString).toContain("sslmode=verify-full");
-      expect(config.connectionString).toContain("sslrootcert=%2Frunner%2Ftemp%2Frecovery-ca.pem");
+    expect(doctlCalls).toEqual([["databases", "connection", "db-recovered", "--format", "URI", "--no-header"]]);
+    expect(connections).toHaveLength(3);
+    for (const { config, ca } of connections) {
+      const { searchParams } = new URL(config.connectionString);
+      expect(searchParams.get("sslmode")).toBe("verify-full");
+      expect(searchParams.get("sslrootcert")).toBe(recoveredOptions.caPath);
+      expect(ca).toContain("test-ca");
       expect(config.ssl).toEqual({ rejectUnauthorized: true, ca: expect.stringContaining("BEGIN CERTIFICATE") });
     }
-    expect(JSON.stringify(result.record)).not.toContain("super-secret");
+    expect(existsSync(recoveredOptions.caPath)).toBe(false);
   });
 
-  it("fails a recovered cluster whose database is missing event-store tables, and one with no context databases", async () => {
-    const execFile = async (_command, args) => {
-      if (args[1] === "connection") {
-        return { stdout: "postgresql://doadmin:super-secret@fork.example.com:25060/defaultdb?sslmode=require\n" };
-      }
-      throw new Error(`Unexpected command: ${args.join(" ")}`);
-    };
-    const missingTables = await validateRecoveredDatabaseCluster(
-      { ...recoveredOptions },
-      trustedDependencies({
-        execFile,
-        Client: fakeClientClass({
-          queryOverrides: {
-            "FROM pg_database": [{ database_name: "chase_sets_production_catalog" }],
-            to_regclass: [{ streams_table: "event_store_streams", events_table: null }],
-          },
-        }),
+  it.each([
+    ["without event-store tables", [{ streams_table: null, events_table: null }]],
+    ["with event-store tables", [{ streams_table: "event_store_streams", events_table: "event_store_events" }]],
+  ])("accepts the retired reputation database %s", async (_label, tables) => {
+    const { passesValidation, record } = await validateRecoveredDatabaseCluster(
+      recoveredOptions,
+      recoveredDependencies({
+        databases: ["chase_sets_production_reputation"],
+        queryOverrides: { to_regclass: tables },
       }),
     );
 
+    expect(record.errors).toEqual([]);
+    expect(record.failures).toEqual([]);
+    expect(record.checkedDatabaseCount).toBe(1);
+    expect(passesValidation).toBe(true);
+  });
+
+  it("still fails when the retired reputation database answers as another database", async () => {
+    const { passesValidation, record } = await validateRecoveredDatabaseCluster(
+      recoveredOptions,
+      recoveredDependencies({
+        databases: ["chase_sets_production_reputation"],
+        queryOverrides: { "current_database()": [{ database_name: "defaultdb" }] },
+      }),
+    );
+
+    expect(record.failures.map(({ contextName }) => contextName)).toEqual(["reputation"]);
+    expect(passesValidation).toBe(false);
+  });
+
+  it("fails when a database is missing event-store tables, and when no context database exists", async () => {
+    const missingTables = await validateRecoveredDatabaseCluster(
+      recoveredOptions,
+      recoveredDependencies({
+        queryOverrides: { to_regclass: [{ streams_table: "event_store_streams", events_table: null }] },
+      }),
+    );
     expect(missingTables.passesValidation).toBe(false);
     expect(missingTables.record.result).toBe("failure");
     expect(missingTables.record.failures).toEqual([
@@ -857,27 +921,144 @@ describe("digitalocean database restore drill", () => {
     ]);
 
     const stagingOnly = await validateRecoveredDatabaseCluster(
-      { ...recoveredOptions },
-      trustedDependencies({
-        execFile,
-        Client: fakeClientClass({
-          queryOverrides: { "FROM pg_database": [{ database_name: "chase_sets_staging_catalog" }] },
-        }),
+      recoveredOptions,
+      recoveredDependencies({ databases: ["chase_sets_staging_catalog"] }),
+    );
+    expect(stagingOnly.passesValidation).toBe(false);
+    expect(stagingOnly.record.errors).toEqual([JSON.stringify({ classification: "context-databases-not-discovered" })]);
+  });
+
+  it("reports a failing doctl without its output and removes the CA file", async () => {
+    let caDuringCall;
+    const { exitCode, output } = await runMain(
+      recoveredArgs(),
+      recoveredDependencies({
+        execFile: async () => {
+          caDuringCall = existsSync(recoveredOptions.caPath);
+          throw Object.assign(new Error(`Command failed: ${RECOVERED_CONNECTION_URI}`), {
+            code: 1,
+            stdout: RECOVERED_CONNECTION_URI,
+            stderr: `Error: ${RECOVERED_CONNECTION_URI}`,
+          });
+        },
       }),
     );
 
-    expect(stagingOnly.passesValidation).toBe(false);
-    expect(stagingOnly.record.errors).toEqual([JSON.stringify({ classification: "context-databases-not-discovered" })]);
-    expect(JSON.stringify(stagingOnly.record)).not.toContain("super-secret");
+    expect(exitCode).toBe(1);
+    expect(JSON.parse(output).errors).toEqual([
+      JSON.stringify({ classification: "recovered-database-validation-failed" }),
+    ]);
+    expect(output).not.toContain("super-secret");
+    expect(caDuringCall).toBe(true);
+    expect(existsSync(recoveredOptions.caPath)).toBe(false);
   });
 
-  it("refuses recovered-cluster validation before any provider call when its inputs are incomplete", async () => {
-    const untouched = () => {
-      throw new Error("no provider call expected");
+  it("reports a database error by code, never by its message", async () => {
+    const Client = class extends fakeClientClass({
+      queryOverrides: { "FROM pg_database": [{ database_name: "chase_sets_production_catalog" }] },
+    }) {
+      async connect() {
+        if (this.databaseName !== "defaultdb") {
+          throw Object.assign(new Error(`cannot reach ${RECOVERED_CONNECTION_URI}`), { code: "28P01" });
+        }
+      }
     };
+    const { exitCode, output } = await runMain(recoveredArgs(), recoveredDependencies({ Client }));
+
+    expect(exitCode).toBe(1);
+    expect(JSON.parse(output).failures[0].errors).toEqual([
+      JSON.stringify({ classification: "restore-drill-database-validation-failed", code: "28P01" }),
+    ]);
+    expect(output).not.toContain("super-secret");
+  });
+
+  it("refuses a CA path that already exists and leaves that file alone", async () => {
+    writeFileSync(recoveredOptions.caPath, "someone else's file");
+    const doctl = vi.fn();
+    const { passesValidation, record } = await validateRecoveredDatabaseCluster(
+      recoveredOptions,
+      recoveredDependencies({ execFile: doctl }),
+    );
+
+    expect(passesValidation).toBe(false);
+    expect(record.errors).toEqual([
+      JSON.stringify({ classification: "recovery-ca-path-already-exists", code: "EEXIST" }),
+    ]);
+    expect(doctl).not.toHaveBeenCalled();
+    expect(readFileSync(recoveredOptions.caPath, "utf8")).toBe("someone else's file");
+  });
+
+  it("prints only the record and exits 0 when the cluster passes", async () => {
+    const { exitCode, output } = await runMain(recoveredArgs(), recoveredDependencies());
+
+    expect(exitCode).toBe(0);
+    expect(JSON.parse(output)).toMatchObject({ clusterId: "db-recovered", checkedDatabaseCount: 1, result: "success" });
+    expect(output).not.toContain("super-secret");
+  });
+
+  it("refuses an unrecognised command instead of starting the staging fork drill", async () => {
+    const doctl = vi.fn();
+    const { exitCode, output } = await runMain(
+      ["validate-recoverd", ...recoveredArgs().slice(1)],
+      recoveredDependencies({ execFile: doctl }),
+    );
+
+    expect(exitCode).toBe(2);
+    expect(JSON.parse(output)).toEqual({ classification: "unsupported-command" });
+    expect(doctl).not.toHaveBeenCalled();
+  });
+
+  it("prints a thrown error as safe fields only", async () => {
+    const { exitCode, output } = await runMain(
+      [...recoveredArgs(), "--database-checks", "catalog"],
+      recoveredDependencies(),
+    );
+
+    expect(exitCode).toBe(2);
+    expect(JSON.parse(output)).toEqual({ classification: "postgres-query-failed" });
+  });
+
+  // Windows ends a signalled process without running its handlers.
+  it.skipIf(process.platform === "win32")(
+    "removes the CA file when the run is interrupted",
+    async () => {
+      const preload = join(directory, "stub-fetch.mjs");
+      writeFileSync(
+        preload,
+        `globalThis.fetch = async () => Response.json({ ca: { certificate: ${JSON.stringify(
+          Buffer.from(TEST_CA_CERTIFICATE).toString("base64"),
+        )} } });`,
+      );
+      const hangingDoctl = join(directory, "doctl");
+      writeFileSync(hangingDoctl, "#!/bin/sh\nexec sleep 20\n", { mode: 0o700 });
+      const child = spawn(
+        process.execPath,
+        [
+          "--import",
+          pathToFileURL(preload).href,
+          fileURLToPath(new URL("./digitalocean-database-restore-drill.mjs", import.meta.url)),
+          ...recoveredArgs().map((value) => (value === SYNTHETIC_DOCTL_PATH ? hangingDoctl : value)),
+        ],
+        { env: { PATH: process.env.PATH, DIGITALOCEAN_ACCESS_TOKEN: "token-value" }, stdio: "ignore" },
+      );
+      const exited = new Promise((resolveExit) => child.once("exit", (code, signal) => resolveExit({ code, signal })));
+      try {
+        await vi.waitFor(() => expect(existsSync(recoveredOptions.caPath)).toBe(true), { timeout: 15_000 });
+        child.kill("SIGTERM");
+        expect(await exited).toEqual({ code: null, signal: "SIGTERM" });
+        expect(existsSync(recoveredOptions.caPath)).toBe(false);
+      } finally {
+        child.kill("SIGKILL");
+      }
+    },
+    30_000,
+  );
+
+  it("refuses incomplete inputs before any provider call", async () => {
+    const untouched = vi.fn();
     const result = await validateRecoveredDatabaseCluster(
       { doctlPath: SYNTHETIC_DOCTL_PATH, environment: "preview" },
-      { execFile: untouched, fetchManagedPostgresCa: untouched, writeManagedPostgresCa: untouched, rm: untouched },
+      { execFile: untouched, fetchManagedPostgresCa: untouched },
     );
 
     expect(result.passesValidation).toBe(false);
@@ -887,6 +1068,7 @@ describe("digitalocean database restore drill", () => {
       "DIGITALOCEAN_ACCESS_TOKEN is required.",
       "MANAGED_POSTGRES_CA_PATH or --ca-path is required.",
     ]);
+    expect(untouched).not.toHaveBeenCalled();
   });
 
   it("parses recovered-cluster validation options without defaulting the environment", () => {
@@ -941,6 +1123,13 @@ function fakeClientClass(options = {}) {
 
     async end() {}
   };
+}
+
+async function connectionOnlyDoctl(_command, args) {
+  if (args[1] === "connection") {
+    return { stdout: `${RECOVERED_CONNECTION_URI}\n` };
+  }
+  throw new Error(`Unexpected command: ${args.join(" ")}`);
 }
 
 function clock(values) {

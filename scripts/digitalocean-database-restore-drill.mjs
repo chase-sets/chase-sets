@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFile as execFileCallback } from "node:child_process";
+import { rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -31,6 +32,10 @@ const CONTEXT_DATABASE_PREFIXES = Object.freeze({
   production: "chase_sets_production_",
 });
 const DATABASE_CONTEXT_TOKEN_OVERRIDES = new Map([["platform_ops", "platform-operations"]]);
+// Reputation merged into Marketplace; Terraform retains its production
+// database, which no release bootstraps any more.
+const CONTEXTS_WITHOUT_EVENT_STORE = new Set(["control", "reputation"]);
+const INTERRUPT_SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"];
 // godo formats API failures as "METHOD URL: <status> <message>"; retain only the matched status token.
 const DOCTL_STATUS_READ_FAILURE_MATCHES = Object.freeze([
   {
@@ -186,15 +191,13 @@ export function parseRecoveredDatabaseValidationArgs(argv, env = process.env) {
 }
 
 // Read-only check of a cluster that already exists, such as a production
-// restore point or point-in-time fork. It creates and deletes nothing: it
+// restore point or point-in-time fork. It creates and deletes no cluster: it
 // reads the cluster's CA and connection, then runs the drill's per-database
 // checks over a verified TLS connection.
 export async function validateRecoveredDatabaseCluster(options, dependencies = {}) {
   const exec = dependencies.execFile ?? execFile;
   const ClientClass = dependencies.Client ?? Client;
   const fetchCa = dependencies.fetchManagedPostgresCa ?? fetchDigitalOceanManagedPostgresCa;
-  const writeCa = dependencies.writeManagedPostgresCa ?? writeManagedPostgresCa;
-  const removeCa = dependencies.rm ?? rm;
   const record = {
     environment: options.environment ?? null,
     clusterId: options.clusterId ?? null,
@@ -205,12 +208,13 @@ export async function validateRecoveredDatabaseCluster(options, dependencies = {
   };
 
   if (record.errors.length === 0) {
+    let removeCaFile;
     try {
       const certificate = await fetchCa(
         { clusterId: options.clusterId, digitalOceanToken: options.digitalOceanToken },
         dependencies,
       );
-      await writeCa(options.caPath, certificate);
+      removeCaFile = createCaFile(options.caPath, certificate);
       const connectionUri = managedPostgresConnectionUrl(
         await readConnectionUri(options.doctlPath, options.clusterId, exec),
         options.caPath,
@@ -233,7 +237,7 @@ export async function validateRecoveredDatabaseCluster(options, dependencies = {
       record.errors.push(JSON.stringify(recoveredDatabaseFailureFields(error)));
     } finally {
       try {
-        await removeCa(options.caPath, { force: true });
+        removeCaFile?.();
       } catch (error) {
         record.errors.push(...describeFailure(error, "managed-postgres-ca-cleanup-failed"));
       }
@@ -246,6 +250,30 @@ export async function validateRecoveredDatabaseCluster(options, dependencies = {
     record.expectedDatabaseCount > 0 &&
     record.checkedDatabaseCount === record.expectedDatabaseCount;
   return { record: { ...record, result: passesValidation ? "success" : "failure" }, passesValidation };
+}
+
+// Writes the CA to a path that must not exist yet, so only this run's own file
+// is ever removed, and returns the cleanup. The write and the signal
+// registration are synchronous so that no interrupt can land between them.
+function createCaFile(caPath, certificate) {
+  try {
+    writeFileSync(caPath, certificate, { flag: "wx", mode: 0o600 });
+  } catch (error) {
+    throw error.code === "EEXIST" ? Object.assign(error, { classification: "recovery-ca-path-already-exists" }) : error;
+  }
+  const remove = () => {
+    for (const signal of INTERRUPT_SIGNALS) process.removeListener(signal, onInterrupt);
+    rmSync(caPath, { force: true });
+  };
+  const onInterrupt = (signal) => {
+    try {
+      remove();
+    } finally {
+      process.kill(process.pid, signal);
+    }
+  };
+  for (const signal of INTERRUPT_SIGNALS) process.once(signal, onInterrupt);
+  return remove;
 }
 
 export async function runDigitalOceanDatabaseRestoreDrill(options, dependencies = {}) {
@@ -516,7 +544,10 @@ async function validateForkDatabase(options) {
 
     const eventStore = options.databaseCheck.eventStoreTables
       ? await validateEventStoreTables(client)
-      : { skipped: true, reason: "control database does not own bounded-context event-store tables." };
+      : {
+          skipped: true,
+          reason: `${options.databaseCheck.contextName} database does not own bounded-context event-store tables.`,
+        };
     return {
       ...base,
       status: "success",
@@ -729,7 +760,7 @@ function contextDatabaseCheckFromName(databaseName, prefix) {
   return {
     contextName,
     databaseName,
-    eventStoreTables: contextName !== "control",
+    eventStoreTables: !CONTEXTS_WITHOUT_EVENT_STORE.has(contextName),
   };
 }
 
@@ -802,16 +833,24 @@ function isPositiveNumber(value) {
   return Number.isFinite(value) && value > 0;
 }
 
-async function main(argv, env = process.env) {
+export async function main(argv, env = process.env, dependencies = {}) {
   try {
     if (argv[0] === "validate-recovered") {
       const validation = await validateRecoveredDatabaseCluster(
         parseRecoveredDatabaseValidationArgs(argv.slice(1), env),
+        dependencies,
       );
       console.log(JSON.stringify(validation.record, null, 2));
       return validation.passesValidation ? 0 : 1;
     }
-    const result = await runDigitalOceanDatabaseRestoreDrill(parseDigitalOceanDatabaseRestoreDrillArgs(argv, env));
+    // The default action forks staging, so a mistyped command must not reach it.
+    if (argv[0] && !argv[0].startsWith("--")) {
+      throw Object.assign(new Error("Unsupported command."), { classification: "unsupported-command" });
+    }
+    const result = await runDigitalOceanDatabaseRestoreDrill(
+      parseDigitalOceanDatabaseRestoreDrillArgs(argv, env),
+      dependencies,
+    );
     console.log(JSON.stringify(result.record, null, 2));
     return result.passesRestoreDrillGate ? 0 : 1;
   } catch (error) {
