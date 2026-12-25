@@ -147,7 +147,8 @@
   color: var(--color-text);
   font: 400 1rem/1.4 var(--font-body);
 }
-.number {
+/* Outweighs the shared style, which gives every number field its row's whole width. */
+.input.number {
   width: 5.5rem;
 }
 .feedback {
