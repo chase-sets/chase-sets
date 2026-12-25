@@ -561,8 +561,8 @@ export async function getImportBatch(
        storage_location_id,
        total_quantity,
        -- A row stored before such dates were refused still imports its stock, without a purchase date.
-       CASE WHEN acquisition_occurred_at >= '${EARLIEST_ACQUISITION_AT}'::timestamptz
-            THEN acquisition_occurred_at::text END AS acquisition_occurred_at,
+       (SELECT acquisition_occurred_at::text
+         WHERE acquisition_occurred_at >= '${EARLIEST_ACQUISITION_AT}'::timestamptz) AS acquisition_occurred_at,
        acquisition_cost_amount::text,
        NULLIF(raw_row->>'acquisitionCostCurrencyCode', '') AS acquisition_cost_currency_code,
        seller_sku,
