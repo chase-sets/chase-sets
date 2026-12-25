@@ -64,8 +64,13 @@ describe("channel-publication-port-scope-fence", () => {
       },
       {
         portName: "connectorOAuth",
-        providedBy: "platform-api, platform-worker",
+        providedBy: "platform-api",
         purpose: "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority.",
+      },
+      {
+        portName: "connectorPairingRevocation",
+        providedBy: "platform-worker",
+        purpose: "End a disconnected connection's connector grant in Auth. It cannot issue, read or resolve one.",
       },
       {
         portName: "marketplaceChannelInboundClamp",

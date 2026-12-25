@@ -18,6 +18,7 @@ export { fenceAgentGrantActor, fenceAgentGrantSpendPolicy } from "./features/age
 export {
   createConnectorOAuthService,
   createMountedConnectorOAuthService,
+  createMountedConnectorPairingRevocation,
   ConnectorOAuthError,
   connectorRecord,
   connectorString,
@@ -26,6 +27,7 @@ export {
   type ConnectorOAuthService,
   type ConnectorGrant,
   type ConnectorGrantBinding,
+  type ConnectorPairingRevocation,
 } from "./support/ucp-support/connector-oauth";
 export {
   bootstrapPlatformAdminPassword,

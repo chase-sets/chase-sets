@@ -250,7 +250,7 @@ import {
   channelAttentionSchemaSql,
   channelAttentionSchemaMigrations,
 } from "./features/connection-attention/read-model/schema";
-import type { ConnectorOAuthService } from "./support/request-support/connector-oauth";
+import type { ConnectorOAuthService, ConnectorPairingRevocation } from "./support/request-support/connector-oauth";
 import { createConnectorFeedRuntime } from "./features/connector-feed/api/runtime";
 import {
   createConnectionEpochs,
@@ -326,6 +326,8 @@ type ChannelsHostPorts = ChannelConnectionHostPorts &
     channelSaleRecorder: RecordExternalChannelSale;
     readChannelHealthHold?: (connectionId: string) => Promise<boolean>;
     connectorOAuth?: ConnectorOAuthService;
+    /** For a host that ends pairings but never serves an extension. */
+    connectorPairingRevocation?: ConnectorPairingRevocation;
     readyToShipCanaryOwnerUserId?: string;
     connectionConsumers?: ConnectionConsumerTopology;
     /** Governed TCGplayer order-pull authority; absent until bound, which denies scheduling. */
@@ -424,6 +426,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       db: pool,
       eventStore,
       oauth: ports?.connectorOAuth,
+      pairingRevocation: ports?.connectorPairingRevocation,
       readyToShipCanaryOwnerUserId: ports.readyToShipCanaryOwnerUserId,
       connectionEpochs,
       beforeConnectionLock: ebayConnection.beforeConnectionLock,

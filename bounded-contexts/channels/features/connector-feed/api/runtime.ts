@@ -22,6 +22,7 @@ import {
   connectorSecretDigest,
   connectorString,
   type ConnectorOAuthService,
+  type ConnectorPairingRevocation,
 } from "../../../support/request-support/connector-oauth";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { channelConnectionEventCodec } from "../../connections/domain/codec";
@@ -71,6 +72,8 @@ export function createConnectorFeedRuntime(
     db: PgTransactionalPool;
     eventStore: PostgresEventStore;
     oauth?: ConnectorOAuthService;
+    /** Enough to end a pairing, for a host that never serves an extension. */
+    pairingRevocation?: ConnectorPairingRevocation;
     readyToShipCanaryOwnerUserId?: string;
     now?: () => Date;
     connectionEpochs?: ConnectionEpochs;
@@ -132,7 +135,7 @@ export function createConnectorFeedRuntime(
     if (pairing.state === "closed") return;
     await changeConnectorLivenessPairing(db, pairing.connection_id, null);
     // Auth commits first. A Channels rollback may retain a revoked pairing, never a usable replacement.
-    await oauth().revokePairing({
+    await (deps.pairingRevocation ?? oauth()).revokePairing({
       connectionId: pairing.connection_id,
       accountId: pairing.account_id,
       pairingId: pairing.pairing_id,

@@ -17,7 +17,6 @@ import {
 } from "@chase-sets/marketplace/server";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
-import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
 import { createChannelsWorkerExternalChannelSaleRecorder, isChannelsServices } from "@chase-sets/channels/server";
 import { createBuyerOfferPricing, createOpeningPriceReader, createPricingHostPorts } from "@chase-sets/pricing/server";
 import {
@@ -154,7 +153,7 @@ import {
   type ProjectionWakeIntentOutcomeSignal,
 } from "@chase-sets/observability";
 import { loadConfig } from "./config";
-import { createAgentWebhookOrderResolvers, createMountedConnectorOAuthService } from "@chase-sets/auth/server";
+import { createAgentWebhookOrderResolvers, createMountedConnectorPairingRevocation } from "@chase-sets/auth/server";
 import {
   createTaxQuoteHostPort,
   getActivePolicy,
@@ -418,9 +417,7 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       channelCredentialKeyring: config.channelCredentialKeyring,
       ebayOAuthConfiguration: config.ebayOAuthConfiguration,
       // Closing an account here ends its TCGplayer extension's grant in Auth.
-      connectorOAuth: createMountedConnectorOAuthService(() => runtime?.services.auth, {
-        connectorRedirectUris: [TCGPLAYER_CONNECTOR_REDIRECT_URI],
-      }),
+      connectorPairingRevocation: createMountedConnectorPairingRevocation(() => runtime?.services.auth),
       ...(pools.inventory
         ? { channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace) }
         : {}),
