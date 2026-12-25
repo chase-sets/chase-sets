@@ -12,6 +12,7 @@ Fulfillment owns the physical execution of shipping and delivery.
 - Packing start and completion
 - Packing slip preparation
 - Shipping method selection
+- Channel Shipping Preferences, one set per seller account, applied within the active postage policy's limits
 - Label purchase references
 - Tracking identifiers
 - A seller's corrected ship-to address for a channel order, kept beside the marketplace's address and no longer than it

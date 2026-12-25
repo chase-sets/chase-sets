@@ -31,6 +31,16 @@ a seller consumes a one-use, ten-minute pairing code. Channels owns its identity
 and lifecycle. Unpairing, replacement, expiry, and disconnect invalidate authority;
 closed pairing identities never reopen.
 
+## Connector Last Failure
+
+A **Connector Last Failure** is the closed kind and time of the last piece of work
+a paired extension could not finish, or whose result was not confirmed. Only the
+extension keeps it, for one connection, until a later success, the seller's own
+check of an unconfirmed change, or the end of the pairing. One the seller has to
+settle is kept over a later one that passes by itself. It holds nothing from a
+page, a credential or an order, and it is not a sync outcome: the platform's own
+records decide what happened to the work.
+
 ## Connector Raw Export Retention
 
 `createConnectorRetentionStore` owns encrypted raw-export custody and cleanup.

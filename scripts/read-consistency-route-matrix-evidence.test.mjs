@@ -382,7 +382,7 @@ describe("read consistency route matrix evidence", () => {
     expect(queries.sampleCount).toContain('receipt="present"');
     expect(queries.sampleCount).toContain('wait_mode="exact-dependency"');
     expect(queries.p95Ms).toContain("histogram_quantile(0.95");
-    expect(queries.p99Ms).toContain("chase_sets_projection_freshness_wait_duration_ms_bucket");
+    expect(queries.p99Ms).toContain("chase_sets_projection_freshness_wait_duration_ms_milliseconds_bucket");
     expect(queries.missingReceiptCount).toContain('receipt="missing"');
     expect(queries.missingReceiptCount).toContain('outcome!="missing-receipt"');
     expect(queries.diagnosticMissingReceiptCount).toContain('outcome="missing-receipt"');
