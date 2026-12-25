@@ -702,6 +702,18 @@ async function panels(width, theme) {
     ["pricing-health-checking", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
     ["repricing", "pricer", "/account/desk/repricing"],
     ["repricing-create", "pricer", "/account/desk/repricing?create=1"],
+    [
+      "repricing-categories",
+      "pricer",
+      "/account/desk/repricing?create=1&scope=catalog-filter&categories=cat-1&categories=cat-8&categories=cat-9",
+      "Magic: The Gathering Singles",
+    ],
+    [
+      "repricing-categories-unread",
+      "pricer_unplaced",
+      "/account/desk/repricing?create=1&scope=catalog-filter&categories=cat-1",
+      "We couldn't load which game each category is in. Reload this page before you choose between categories with the same name.",
+    ],
     ["repricing-policy", "pricer", "/account/desk/repricing/pol_1"],
     ["repricing-activity", "pricer", "/account/desk/repricing/pol_1", "Charizard ex"],
     ["repricing-suggestions", "pricer", "/account/repricing"],
@@ -1227,7 +1239,10 @@ async function saleEarnings(width, theme, js) {
   await page.waitForLoadState();
   if (js) await audit(page, main, theme);
   await capture(page, "earnings", theme, js);
-  await main.getByText("How this is worked out", { exact: true }).click();
+  // At a phone's width the fixed bottom navigation can cover it where it stands.
+  const how = main.getByText("How this is worked out", { exact: true });
+  await how.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await how.click();
   await expect(main.getByText("Your oldest stock counts as sold first.", { exact: false })).toBeVisible();
   await page.getByRole("link", { name: "Last 7 days", exact: true }).click();
   await expect(main.getByText("No TCGplayer or eBay sales in the last 7 days.", { exact: true })).toBeVisible();
