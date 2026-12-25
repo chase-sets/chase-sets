@@ -288,6 +288,11 @@ details:not([open]):has([aria-current="page"]) > .item {
   align-items: center;
   margin-inline-start: auto;
 }
+/* Sign in and the cart keep their words on one line: with many sections the search gives up the
+   room, and a name broken in two would make the whole bar taller. */
+.ends > .items .item {
+  white-space: nowrap;
+}
 .account {
   position: relative;
 }

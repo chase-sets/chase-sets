@@ -85,6 +85,29 @@ describe("settlement wallet MCP handlers", () => {
     expect(fakeServices.listWalletEntries).toHaveBeenCalledWith({ accountId: "acc_1", limit: 10, offset: 5 });
   });
 
+  it("gives an agent entries without an operator's explanation or the payout provider's words", async () => {
+    const items = [
+      ledgerEntry(),
+      ledgerEntry({ ledger_entry_id: "led_2", kind: "adjustment", description: "Operator words" }),
+      ledgerEntry({
+        ledger_entry_id: "led_3",
+        kind: "payout-reversal",
+        payout_id: "pyo_1",
+        description: "Provider words",
+      }),
+    ];
+    const handlers = createSettlementWalletMcpHandlers({
+      ...services(),
+      listWalletEntries: vi.fn(async () => ({ items, total: 3 })),
+    } as unknown as WalletServices);
+
+    await expect(
+      handlers.toolHandlers["settlement.list-ledger-entries"]?.(mcpRequest({ accountId: "acc_1" })),
+    ).resolves.toMatchObject({
+      items: [{ description: "Sale proceeds" }, { description: null }, { description: null }],
+    });
+  });
+
   it("reads wallet resources by URI", async () => {
     const handlers = createSettlementWalletMcpHandlers(services());
 

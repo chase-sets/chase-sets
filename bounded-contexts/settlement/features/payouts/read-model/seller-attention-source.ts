@@ -13,7 +13,11 @@ import {
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { SettlementPayoutRow } from "./queries";
 import { listPayoutSummaryRows } from "./queries";
-import { selectBlockedPayoutSummaryRows, type PayoutSummaryBlockedPayout } from "./payout-summary";
+import {
+  selectBlockedPayoutSummaryRows,
+  unexplainedPayoutFailure,
+  type PayoutSummaryBlockedPayout,
+} from "./payout-summary";
 import { payoutUnavailableReasonLabel } from "../domain/reason-codes";
 
 export type BlockedPayoutKind = "failed" | "missing-provider-reference" | "stale-requested";
@@ -38,32 +42,21 @@ export function selectBlockedPayoutAttentionRows(
   payouts: readonly SettlementPayoutRow[],
   context: SellerAttentionContext,
 ): readonly BlockedPayoutAttentionRow[] {
-  const payoutsById = new Map(payouts.map((payout) => [payout.payout_id, payout]));
   return selectBlockedPayoutSummaryRows(payouts, context.now).map((row) => ({
     payoutId: row.payout_id,
     reference: row.reference,
-    blockReason: sellerBlockReason(row, payoutsById.get(row.payout_id)),
+    blockReason: sellerBlockReason(row),
     kind: row.kind,
     nextAction: row.next_action,
     observedAt: row.observed_at,
   }));
 }
 
-// The shared block_reason is the machine code the API, dashboard and MCP publish.
-// Sellers instead see the labelled failure_reason, which the payout read already
-// shows them, else a generic fallback; reconciliation kinds read as their label.
-function sellerBlockReason(row: PayoutSummaryBlockedPayout, payout: SettlementPayoutRow | undefined) {
+// A failed payout's block_reason is already the seller's sentence, or a code when
+// nothing gives a reason; reconciliation kinds read as their label.
+function sellerBlockReason(row: PayoutSummaryBlockedPayout) {
   if (row.kind !== "failed") return payoutUnavailableReasonLabel(row.block_reason);
-  const failureReason = payout?.failure_reason ?? null;
-  if (failureReason !== null) return codedReasonLabel(failureReason);
-  return "Payout failed";
-}
-
-// Coded reasons read as their Settlement label; human failure text passes through.
-function codedReasonLabel(reason: string) {
-  return /^[a-z0-9]+(?:[-_][a-z0-9]+)+$/.test(reason)
-    ? payoutUnavailableReasonLabel(reason.replaceAll("_", "-"))
-    : reason;
+  return row.block_reason === unexplainedPayoutFailure ? "Payout failed" : row.block_reason;
 }
 
 // Pure mapping: blocked payout rows → attention items.

@@ -1,31 +1,30 @@
 //! The connected agents pages (Auth's `AgentGrantListPage`, `AgentGrantDetailPage` and
-//! `AgentConsentPage`). The list: the title, how to connect an assistant (the connector URL with
-//! Copy, Learn more and each assistant's steps), then one card per grant (its name and status, scope
-//! count, spend and when it was connected) linking to its page. A grant's page: the breadcrumb,
-//! the name with its status, what the last write did, Revoke access (a dialog that asks first) and
+//! `AgentConsentPage`). The list: the title with the way back to the account, how to connect an
+//! assistant (the connector URL with Copy, Learn more and each assistant's steps; folded once one is
+//! connected, so the ones connected are not a screen down), then one card per grant (its name and
+//! status, scope count, spend and when it was connected) linking to its page. A grant's page: the
+//! breadcrumb, the name with its status, what the last write did, Revoke access (a dialog that asks first) and
 //! the revoke's state, then its agent, scopes by family, spend, the spending mandate's form, the
 //! webhook's form (a new secret shown once, with Copy) and its activity. The consent: who asks,
 //! where the answer goes and as which account, the access by family, Approve and Deny, and Use
 //! for each other account. One column on a phone, every control at least 2.75rem tall; from 48rem a
 //! card's facts sit side by side and the forms' fields in two columns.
-use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::prelude::*;
 use corten_ui::CopyButton;
 use platform::{
     buttons::{destructive, ghost, outline, primary},
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
-use super::account_home_page::humanized;
+use super::{account_home_page::humanized, fold::Fold};
 use crate::{
     agents::{
         ConsentAsk, ConsentScreen, DecideInput, GrantScreen, ListScreen, MandateInput, Place, Posted, RAILS, Revocation,
         RevokeInput, SwitchInput, WebhookInput, cap_field, cap_words, dollars, granted, said_words,
     },
-    api::{AgentGrant, GrantSpend},
+    api::{AgentGrant, GrantSpend, WebhookProblem},
     app::url,
+    clock::Clock,
     text::{AgentsMsg, Pilot},
 };
 
@@ -114,12 +113,15 @@ fn outcome_tone(outcome: &str) -> BadgeTone {
     }
 }
 
-/// A time as the pages show it, or Date unavailable.
-fn when(t: AgentsMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(
-        || t.value_date_unavailable().to_owned(),
-        |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string(),
-    )
+/// Why the last order update to the saved address failed and what to change, for a reason the page knows.
+fn problem_words(p: Pilot, problem: &WebhookProblem) -> Option<String> {
+    Some(match (problem.reason.as_str(), problem.response_status) {
+        ("redirected", _) => p.agents_webhook_redirected().to_owned(),
+        ("destination-refused", _) => p.agents_webhook_unreachable().to_owned(),
+        ("no-answer", _) => p.agents_webhook_no_answer().to_owned(),
+        ("error-status", Some(status)) => p.agents_webhook_error_status(&status.to_string()).to_string(),
+        _ => return None,
+    })
 }
 
 /// What a grant has spent, once it has: until then an agent cannot pay, whatever its limits say.
@@ -152,7 +154,13 @@ fn rail_words(t: AgentsMsg, rail: &str) -> &'static str {
 
 /// The list.
 #[component(css)]
-pub fn AgentsPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
+pub fn AgentsPage<'a>(
+    t: AgentsMsg,
+    p: Pilot,
+    clock: Clock,
+    screen: &'a ListScreen,
+    back: Option<(String, &'a str)>,
+) -> impl Render {
     let url = screen.mcp_url.as_str();
     let assistants = [
         (
@@ -183,36 +191,47 @@ pub fn AgentsPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a ListScreen) -> impl Re
     html! {
         <header class={Header}>
             <h1 class={Title}>{t.list_connected_agents()}</h1>
+            if let Some((href, label)) = &back {
+                <a class={outline()} href={href}>{*label}</a>
+            }
         </header>
-        <section class={Part} aria-labelledby="connect-title">
-            <h2 id="connect-title" class={PartTitle}>{t.list_connect_title()}</h2>
-            <p class={Muted}>{t.list_connect_description()}</p>
-            <p class={Label} id="connector-label">{t.list_connect_url_label()}</p>
-            <pre class={Code} aria-labelledby="connector-label"><code id={McpUrlId}>{url}</code></pre>
-            <div class={Links}>
-                <CopyButton text={McpUrlId} label={t.list_connect_copy()} copied={t.list_connect_copied()} class={outline()} />
-                <a
-                    class={ghost()}
-                    href="https://ucp.dev/latest/specification/overview"
-                    target="_blank"
-                    rel="noreferrer"
-                >
-                    {t.list_connect_learn_more()}
-                </a>
-            </div>
-            <div class={Assistants}>
-                for (name, steps) in &assistants {
-                    <div>
-                        <h3 class={Name}>{*name}</h3>
-                        <ol class={Steps}>
-                            for step in steps {
-                                <li>{step}</li>
-                            }
-                        </ol>
+        <div class={How}>
+            <Fold title={t.list_connect_title()} note={None} open={screen.grants.is_empty()}>
+                <div class={Connect}>
+                    <p class={Muted}>{t.list_connect_description()}</p>
+                    <p class={Label} id="connector-label">{t.list_connect_url_label()}</p>
+                    <pre class={Code} aria-labelledby="connector-label"><code id={McpUrlId}>{url}</code></pre>
+                    <div class={Links}>
+                        <CopyButton
+                            text={McpUrlId}
+                            label={t.list_connect_copy()}
+                            copied={t.list_connect_copied()}
+                            class={outline()}
+                        />
+                        <a
+                            class={ghost()}
+                            href="https://ucp.dev/latest/specification/overview"
+                            target="_blank"
+                            rel="noreferrer"
+                        >
+                            {t.list_connect_learn_more()}
+                        </a>
                     </div>
-                }
-            </div>
-        </section>
+                    <div class={Assistants}>
+                        for (name, steps) in &assistants {
+                            <div>
+                                <h3 class={Name}>{*name}</h3>
+                                <ol class={Steps}>
+                                    for step in steps {
+                                        <li>{step}</li>
+                                    }
+                                </ol>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </Fold>
+        </div>
         if screen.grants.is_empty() {
             <p class={Muted}>{t.list_no_agents_yet()}</p>
         } else {
@@ -235,7 +254,9 @@ pub fn AgentsPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a ListScreen) -> impl Re
                                 </div>
                                 <div>
                                     <dt>{t.list_granted()}</dt>
-                                    <dd>{&when(t, &grant.granted_at)}</dd>
+                                    <dd>
+                                        {&clock.known_moment(&grant.granted_at).unwrap_or_else(|| t.value_date_unavailable().to_owned())}
+                                    </dd>
                                 </div>
                             </dl>
                         </a>
@@ -272,7 +293,7 @@ fn Scopes<'a>(scopes: &'a [String], none: &'a str) -> impl Render {
 
 /// A grant's page.
 #[component(css = AgentsPage)]
-pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Render {
+pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScreen) -> impl Render {
     let grant = &screen.detail.authorization;
     let id = grant.id.as_str();
     let name = grant.name();
@@ -334,7 +355,9 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Re
         <section class={Part} aria-labelledby="agent-title">
             <h2 id="agent-title" class={PartTitle}>{t.detail_agent()}</h2>
             <p class={Muted}>{&grant.platform_profile_url}</p>
-            <p class={Muted}>{t.detail_connected_on(&when(t, &grant.granted_at))}</p>
+            <p class={Muted}>
+                {t.detail_connected_on(&clock.known_moment(&grant.granted_at).unwrap_or_else(|| t.value_date_unavailable().to_owned()))}
+            </p>
         </section>
         <section class={Part} aria-labelledby="scopes-title">
             <h2 id="scopes-title" class={PartTitle}>{t.detail_scopes()}</h2>
@@ -364,7 +387,7 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Re
             }
         </section>
         <MandateForm t={t} p={p} screen={screen} />
-        <WebhookForm t={t} p={p} screen={screen} />
+        <WebhookForm t={t} p={p} clock={clock} screen={screen} />
         <section class={Part} aria-labelledby="activity-title">
             <h2 id="activity-title" class={PartTitle}>{t.detail_activity()}</h2>
             match &screen.activity {
@@ -377,7 +400,9 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Re
                                 <dl class={Facts}>
                                     <div>
                                         <dt>{t.detail_activity_when()}</dt>
-                                        <dd>{&when(t, &call.occurred_at)}</dd>
+                                        <dd>
+                                            {&clock.known_moment(&call.occurred_at).unwrap_or_else(|| t.value_date_unavailable().to_owned())}
+                                        </dd>
                                     </div>
                                     <div>
                                         <dt>{t.detail_activity_tool()}</dt>
@@ -504,7 +529,7 @@ fn MandateForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Rend
 
 /// The webhook's form, its secret's preview, and a new secret once.
 #[component(css = AgentsPage)]
-fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Render {
+fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScreen) -> impl Render {
     let id = screen.detail.authorization.id.as_str();
     let f = WebhookInput::FIELDS;
     let posted = match &screen.posted {
@@ -513,10 +538,28 @@ fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Rend
     };
     let current = screen.webhook.as_ref();
     let address = posted.map_or_else(|| current.map_or("", |w| w.callback_url.as_str()), |i| i.callback_url.as_str());
+    let paused = current.is_some_and(|w| w.callback_url_accepted == Some(false));
+    // A revoked connection gets no updates and its address cannot be changed here.
+    let problem = current
+        .filter(|_| !paused && screen.detail.authorization.status == "active")
+        .and_then(|w| w.delivery_problem.as_ref())
+        .and_then(|problem| {
+            Some((
+                problem_words(p, problem)?,
+                clock.known_moment(&problem.at).unwrap_or_else(|| t.value_date_unavailable().to_owned()),
+            ))
+        });
     html! {
         <section class={Part} aria-labelledby="webhook-title">
             <h2 id="webhook-title" class={PartTitle}>{t.detail_webhook()}</h2>
             <p class={Muted}>{t.detail_webhook_description()}</p>
+            if paused {
+                <p class={Error}>{p.agents_webhook_paused()}</p>
+            }
+            if let Some((words, at)) = &problem {
+                <p class={Error}>{words}</p>
+                <p class={Muted}>{p.agents_webhook_tried(at)}</p>
+            }
             // Sent by the runtime when it runs (`data-patch`): the answer, with the new secret, replaces
             // the page and the address stays the grant's, so a reload reads it again instead of posting
             // the save again, which would rotate the secret.
@@ -567,7 +610,7 @@ fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Rend
 
 /// An agent's consent request.
 #[component(css = AgentsPage)]
-pub fn AgentConsentPage<'a>(t: AgentsMsg, screen: &'a ConsentScreen) -> impl Render {
+pub fn AgentConsentPage<'a>(t: AgentsMsg, clock: Clock, screen: &'a ConsentScreen) -> impl Render {
     let d = DecideInput::FIELDS;
     let s = SwitchInput::FIELDS;
     let token = screen.token.as_str();
@@ -601,8 +644,8 @@ pub fn AgentConsentPage<'a>(t: AgentsMsg, screen: &'a ConsentScreen) -> impl Ren
                 <section class={Part} aria-labelledby="access-title">
                     <h2 id="access-title" class={PartTitle}>{t.consent_scopes()}</h2>
                     <Scopes scopes={&consent.scopes} none={t.detail_no_scopes()} />
-                    if let Some(at) = consent.operator_grant_expires_at.as_deref().and_then(parse_timestamp) {
-                        <p>{t.consent_operator_expiry(&t.date(at, DateStyle::Medium).to_string())}</p>
+                    if let Some(day) = consent.operator_grant_expires_at.as_deref().and_then(|at| clock.known_day(at)) {
+                        <p>{t.consent_operator_expiry(&day)}</p>
                     }
                 </section>
                 <div class={Decisions}>

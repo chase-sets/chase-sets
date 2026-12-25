@@ -26,6 +26,7 @@ use crate::{
     },
     app::{PAYOUTS_VIEW, Shared, sign_in},
     auth::DeskSeller,
+    clock::Clock,
     text::DeskMsg,
     views::{self, Layout},
 };
@@ -111,6 +112,7 @@ pub(crate) async fn page(
     State(config): State<Shared>,
     headers: HeaderMap,
 ) -> HtmlResult {
+    let clock = Clock::of(&req);
     let caller = config.platform.caller(&headers, config.proto, None);
     let money = async {
         if !viewer.actor.can(PAYOUTS_VIEW) {
@@ -147,7 +149,7 @@ pub(crate) async fn page(
         &screen,
         html! {
             <Layout req={req} viewer={Some(&viewer)} title={t.title()} head={head}>
-                <views::DeskPage t={t} m={req.t()} screen={shown} />
+                <views::DeskPage t={t} m={req.t()} p={req.t()} clock={clock} screen={shown} />
             </Layout>
         },
     )

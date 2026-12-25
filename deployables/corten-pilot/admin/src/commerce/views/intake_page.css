@@ -1,5 +1,5 @@
 /* Return Intake's station: figures are the kit's Stats (two on a phone); the
-   scanned package beside its form from 64rem; each table scrolls on its own. The connection pills
+   scanned package beside its form from 64rem; each table stacks on a phone. The connection pills
    follow the station's data-offline, which the script sets; without it the station reads online. */
 .station {
   display: grid;
@@ -40,34 +40,6 @@
   gap: var(--space-1);
   justify-items: start;
 }
-.pill {
-  display: inline-flex;
-  align-items: center;
-  justify-self: start;
-  max-inline-size: 100%;
-  padding: 0.125rem 0.5rem;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  font-size: 0.75rem;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.online,
-.done {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-  border-color: var(--color-success);
-}
-.offline {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-  border-color: var(--color-danger);
-}
-.warning {
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-  border-color: var(--color-warning);
-}
 .offline,
 .offline-note {
   display: none;
@@ -76,7 +48,7 @@
   display: none;
 }
 .station[data-offline] .offline {
-  display: inline-flex;
+  display: inline-block;
 }
 .station[data-offline] .offline-note {
   display: block;
@@ -136,7 +108,7 @@
   gap: var(--space-3);
   margin: 0;
 }
-.inline .button {
+.inline button {
   justify-self: start;
 }
 .form {
@@ -145,7 +117,7 @@
   min-width: 0;
   margin: 0;
 }
-.form .button {
+.form button {
   justify-self: start;
 }
 .grid {
@@ -154,7 +126,9 @@
 }
 .field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1);
+  align-content: start;
   min-width: 0;
   font-size: 0.875rem;
   font-weight: 600;
@@ -179,31 +153,6 @@
 }
 .field input[type="file"] {
   padding-block: var(--space-2);
-}
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-align: center;
-  text-decoration: none;
-  cursor: pointer;
-}
-.button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
 }
 .workstation {
   display: grid;
@@ -286,5 +235,19 @@
 @media print {
   .station > :not(.workstation) {
     display: none;
+  }
+}
+
+/* Stacked on a phone, a row is one block: a line between rows, not under each of its cells. */
+@media not (--md) {
+  .table tbody td {
+    padding-block: var(--space-1);
+    border-bottom: 0;
+  }
+  .table tbody tr:not(:last-child) {
+    border-bottom: 1px solid var(--color-border);
+  }
+  .table td .form {
+    min-inline-size: 0;
   }
 }

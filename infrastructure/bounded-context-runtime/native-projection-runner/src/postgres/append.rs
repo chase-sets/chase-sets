@@ -5,12 +5,13 @@
 //! pool runs them in a savepoint of it, so the events, the ledger row and the
 //! checkpoint commit or roll back together.
 //!
-//! An append to a listing, or to an item's stock, first closes its owner keys, as
-//! Marketplace's and Inventory's event stores do (see `predicate`).
+//! An append to a listing, to an item's stock, or that moves a Catalog Item in or
+//! out of a category, first closes its owner keys, as Marketplace's, Inventory's
+//! and Catalog's event stores do (see `predicate`).
 //!
-//! Not here: the owner predicates of the Catalog and Pricing event stores,
-//! configuration grants and request terminals. A command that uses one needs it
-//! added before a reaction dispatches that command.
+//! Not here: the owner predicate of the Pricing event store, configuration grants
+//! and request terminals. A command that uses one needs it added before a reaction
+//! dispatches that command.
 use super::{
     Error, Handler,
     handler::{STREAM_PAGE, next_version},
@@ -80,13 +81,47 @@ pub struct Append<'a> {
     pub events: &'a [Decided],
 }
 
-/// How `store` records the events of its appends.
+/// What a command chose for the events of one stream before it decided them: the
+/// incumbent's `eventId` and `occurredAt` of events to store. No time is the
+/// time they are recorded.
+#[derive(Debug, Clone, Copy)]
+pub struct Named<'a> {
+    /// One for each event, in their order (see `Handler::mint`).
+    pub ids: &'a [String],
+    pub occurred: Option<&'a str>,
+}
+
+/// How `store` records the events of one append.
 #[derive(Clone, Copy, Default)]
 struct Stamp<'a> {
+    /// The events' ids, one for each, when their command made them.
+    ids: Option<&'a [String]>,
     occurred: Option<&'a str>,
-    attempt: Option<&'a Attempt>,
-    /// The metadata of events that carry no attempt's ids.
+    /// The attempt that has the events from this index on.
+    attempt: Option<(&'a Attempt, usize)>,
+    /// The metadata of the events that are no attempt's.
     metadata: Option<&'a Value>,
+}
+
+impl<'a> Stamp<'a> {
+    /// The attempt the event at `index` is one of, and its index there.
+    fn attempted(&self, index: usize) -> Option<(&'a Attempt, usize)> {
+        let (attempt, first) = self.attempt?;
+        Some((attempt, index.checked_sub(first)?))
+    }
+
+    /// The id of the event at `index`, unless the store makes it.
+    fn id(&self, index: usize) -> Option<String> {
+        match self.attempted(index) {
+            Some((attempt, index)) => Some(format!("{}:{index}", attempt.prefix)),
+            None => self.ids?.get(index).cloned(),
+        }
+    }
+
+    fn metadata(&self, index: usize) -> Option<&'a Value> {
+        let attempted = self.attempted(index);
+        attempted.map_or(self.metadata, |(attempt, _)| Some(&attempt.metadata))
+    }
 }
 
 /// The `EventStoreContext` a handler gives its command: the applied fact's
@@ -205,7 +240,7 @@ impl Handler<'_> {
             loaded,
             events,
         };
-        self.store(context, Stamp::default(), &[write]).await
+        self.store(context, &[(write, Stamp::default())]).await
     }
 
     /// The incumbent's `appendToStreams`: `append` to several streams, whose
@@ -217,11 +252,69 @@ impl Handler<'_> {
         context: &Context,
         writes: &[Append<'_>],
     ) -> Result<(), Error> {
-        let streams: HashSet<_> = writes.iter().map(|write| write.stream).collect();
-        if streams.len() != writes.len() || writes.iter().any(|write| write.events.is_empty()) {
+        let plain = writes.iter().map(|write| (*write, Stamp::default()));
+        self.store_all(context, &plain.collect::<Vec<_>>()).await
+    }
+
+    /// `append_all` for a command that made the ids of some of its events before
+    /// it decided them, as one whose events refer to each other does.
+    pub async fn append_named(
+        &mut self,
+        context: &Context,
+        writes: &[(Append<'_>, Option<Named<'_>>)],
+    ) -> Result<(), Error> {
+        let mut stamped = Vec::with_capacity(writes.len());
+        for (write, named) in writes {
+            if named.is_some_and(|named| named.ids.len() != write.events.len()) {
+                return Err(Error::State);
+            }
+            let stamp = Stamp {
+                ids: named.map(|named| named.ids),
+                occurred: named.and_then(|named| named.occurred),
+                ..Stamp::default()
+            };
+            stamped.push((*write, stamp));
+        }
+        self.store_all(context, &stamped).await
+    }
+
+    /// `append_all` where the events of one stream, from the given one on, are an
+    /// attempt's (see `append_attempt`). What goes before them there, and what the
+    /// other streams are given, carries none of it.
+    pub async fn append_all_attempt(
+        &mut self,
+        context: &Context,
+        attempt: &Attempt,
+        (stream, first): (&str, usize),
+        writes: &[Append<'_>],
+    ) -> Result<(), Error> {
+        let holds = |write: &Append<'_>| write.stream == stream && first < write.events.len();
+        if !writes.iter().any(holds) {
             return Err(Error::State);
         }
-        self.store(context, Stamp::default(), writes).await
+        let mut stamped = Vec::with_capacity(writes.len());
+        for write in writes {
+            let stamp = Stamp {
+                attempt: holds(write).then_some((attempt, first)),
+                ..Stamp::default()
+            };
+            stamped.push((*write, stamp));
+        }
+        self.store_all(context, &stamped).await
+    }
+
+    /// `store` for streams that each appear once and are given something.
+    async fn store_all(
+        &mut self,
+        context: &Context,
+        writes: &[(Append<'_>, Stamp<'_>)],
+    ) -> Result<(), Error> {
+        let streams: HashSet<_> = writes.iter().map(|(write, _)| write.stream).collect();
+        let idle = |(write, _): &(Append<'_>, Stamp<'_>)| write.events.is_empty();
+        if streams.len() != writes.len() || writes.iter().any(idle) {
+            return Err(Error::State);
+        }
+        self.store(context, writes).await
     }
 
     /// `append` for events whose record names when they happened: the
@@ -245,7 +338,7 @@ impl Handler<'_> {
             loaded,
             events,
         };
-        self.store(context, stamp, &[write]).await
+        self.store(context, &[(write, stamp)]).await
     }
 
     /// `append` for events that keep the metadata their command gives them.
@@ -266,7 +359,7 @@ impl Handler<'_> {
             loaded,
             events,
         };
-        self.store(context, stamp, &[write]).await
+        self.store(context, &[(write, stamp)]).await
     }
 
     /// `append` for the events of an attempt, which carry its ids and metadata.
@@ -280,7 +373,7 @@ impl Handler<'_> {
         events: &[Decided],
     ) -> Result<(), Error> {
         let stamp = Stamp {
-            attempt: Some(attempt),
+            attempt: Some((attempt, 0)),
             ..Stamp::default()
         };
         let write = Append {
@@ -288,34 +381,34 @@ impl Handler<'_> {
             loaded,
             events,
         };
-        self.store(context, stamp, &[write]).await
+        self.store(context, &[(write, stamp)]).await
     }
 
     async fn store(
         &mut self,
         context: &Context,
-        stamp: Stamp<'_>,
-        writes: &[Append<'_>],
+        appends: &[(Append<'_>, Stamp<'_>)],
     ) -> Result<(), Error> {
+        let writes: Vec<_> = appends.iter().map(|(write, _)| *write).collect();
         if !self.may_append() || writes.iter().any(|write| write.loaded < 0) {
             return Err(Error::State);
         }
         let mut rendered = Vec::with_capacity(writes.len());
-        for write in writes.iter().filter(|write| !write.events.is_empty()) {
+        for (write, stamp) in appends.iter().filter(|(write, _)| !write.events.is_empty()) {
             let payloads = write.events.iter().map(|e| js::stringify(&e.payload));
             let payloads: Vec<String> = payloads.collect();
             if payloads.iter().any(|payload| payload.len() > PAYLOAD_LIMIT) {
                 return Err(Error::Handler);
             }
-            rendered.push((*write, payloads));
+            rendered.push((write, *stamp, payloads));
         }
         if rendered.is_empty() {
             return Ok(());
         }
-        let keys = self.owner_keys(writes).await?;
+        let keys = self.owner_keys(&writes).await?;
         self.enrol(&keys).await?;
-        for (write, payloads) in &rendered {
-            self.write_stream(context, stamp, write, payloads).await?;
+        for (write, stamp, payloads) in &rendered {
+            self.write_stream(context, *stamp, write, payloads).await?;
         }
         Ok(())
     }
@@ -324,11 +417,7 @@ impl Handler<'_> {
     async fn write_stream(
         &mut self,
         context: &Context,
-        Stamp {
-            occurred,
-            attempt,
-            metadata,
-        }: Stamp<'_>,
+        stamp: Stamp<'_>,
         &Append {
             stream,
             loaded,
@@ -354,22 +443,22 @@ impl Handler<'_> {
         let ids = randoms
             .iter()
             .enumerate()
-            .map(|(index, row)| match attempt {
-                Some(attempt) => Some(format!("{}:{index}", attempt.prefix)),
+            .map(|(index, row)| match stamp.id(index) {
+                Some(named) => Some(named),
                 None => id("evt", ms, row.try_get(0).ok()?),
             })
             .collect::<Option<Vec<_>>>()
             .ok_or(Error::State)?;
-        let metadata = attempt.map(|a| &a.metadata).or(metadata);
-        let metadata = metadata.map_or_else(|| "{}".into(), js::stringify);
 
         self.rows(SHARE_APPEND, &[&APPEND_LOCK]).await?;
         let insert = self.prepare(INSERT).await?;
         let audit = &context.audit;
         let mut positions = Vec::with_capacity(events.len());
         let mut version = loaded;
-        for ((event, payload), id) in events.iter().zip(payloads).zip(&ids) {
+        for (index, ((event, payload), id)) in events.iter().zip(payloads).zip(&ids).enumerate() {
             version = version.checked_add(1).ok_or(Error::State)?;
+            let metadata = stamp.metadata(index);
+            let metadata = metadata.map_or_else(|| "{}".into(), js::stringify);
             let rows = self
                 .query(
                     &insert,
@@ -389,13 +478,13 @@ impl Handler<'_> {
                         &context.span_id,
                         &context.parent_span_id,
                         &context.trace_state,
-                        &occurred,
+                        &stamp.occurred,
                         &metadata,
                     ],
                 )
                 .await
                 .map_err(|error| match error {
-                    Error::Handler if occurred.is_some() => Error::Database,
+                    Error::Handler if stamp.occurred.is_some() => Error::Database,
                     error => error,
                 })?;
             let [row] = rows.as_slice() else {
@@ -420,7 +509,8 @@ impl Handler<'_> {
         Ok(())
     }
 
-    pub(super) async fn run(
+    /// `execute` of a statement prepared for this one use.
+    pub async fn run(
         &self,
         sql: &'static str,
         params: &[&(dyn ToSql + Sync)],
@@ -429,7 +519,8 @@ impl Handler<'_> {
         self.execute(&statement, params).await
     }
 
-    pub(super) async fn rows(
+    /// `query` of a statement prepared for this one use.
+    pub async fn rows(
         &self,
         sql: &'static str,
         params: &[&(dyn ToSql + Sync)],
@@ -575,6 +666,43 @@ mod tests {
         ] {
             assert_eq!(id(ms, uuid), None);
         }
+    }
+
+    #[test]
+    fn an_attempt_has_the_events_from_its_first_on_and_the_others_keep_their_own() {
+        let attempt = Attempt {
+            prefix: "cmd_1".into(),
+            metadata: json!({"attempt": 1}),
+        };
+        let (own, ids) = (json!({"own": true}), ["evt_a", "evt_b", "evt_c"]);
+        let ids = ids.map(str::to_owned);
+        let stamp = Stamp {
+            ids: Some(&ids),
+            attempt: Some((&attempt, 1)),
+            metadata: Some(&own),
+            occurred: None,
+        };
+        let named = |stamp: Stamp<'_>| [0, 1, 2].map(|index| stamp.id(index));
+        let carried = |stamp: Stamp<'_>| [0, 1, 2].map(|index| stamp.metadata(index).cloned());
+        let text = |ids: [&str; 3]| ids.map(|id| Some(id.to_owned()));
+        assert_eq!(named(stamp), text(["evt_a", "cmd_1:0", "cmd_1:1"]));
+        let theirs = Some(attempt.metadata.clone());
+        assert_eq!(carried(stamp), [Some(own), theirs.clone(), theirs]);
+
+        // All of a stream's events are the attempt's, or none is and each has
+        // the id its command made or gets one.
+        let whole = Stamp {
+            attempt: Some((&attempt, 0)),
+            ..Stamp::default()
+        };
+        assert_eq!(named(whole), text(["cmd_1:0", "cmd_1:1", "cmd_1:2"]));
+        let named_only = Stamp {
+            ids: Some(&ids),
+            ..Stamp::default()
+        };
+        assert_eq!(named(named_only), text(["evt_a", "evt_b", "evt_c"]));
+        assert_eq!(named(Stamp::default()), [None, None, None]);
+        assert_eq!(carried(Stamp::default()), [None, None, None]);
     }
 
     #[test]

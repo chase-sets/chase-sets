@@ -22,65 +22,11 @@
   align-items: start;
   justify-content: space-between;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-}
-.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-}
-.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
-  color: var(--color-danger-contrast);
-}
-.small {
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
-}
 .pills {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
   margin: 0 0 var(--space-4);
-}
-.pill {
-  display: inline-block;
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  background: var(--color-surface);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.badge {
-  border-color: transparent;
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-}
-.good {
-  border-color: transparent;
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.warn {
-  border-color: transparent;
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
 }
 .alert {
   margin: 0 0 var(--space-4);
@@ -99,34 +45,10 @@
   background: var(--color-info-soft);
   color: var(--color-text);
 }
-.tabs [role="tablist"] {
-  display: flex;
-  gap: var(--space-1);
-  margin-block-end: var(--space-4);
-  overflow-x: auto;
-  border-bottom: 1px solid var(--color-border);
-}
-.tabs [role="tab"] {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border-bottom: 2px solid transparent;
-  color: var(--color-text-secondary);
-  font-weight: 600;
-  text-decoration: none;
-  white-space: nowrap;
-}
-.tabs [role="tab"][aria-selected="true"] {
-  border-bottom-color: var(--color-primary);
-  color: var(--color-text);
-}
-.tabs [role="tabpanel"] {
+.panels [role="tabpanel"] {
   display: grid;
   gap: var(--space-4);
-}
-.tabs [role="tabpanel"][hidden] {
-  display: none;
+  font-size: 1rem;
 }
 .card,
 .secret {
@@ -137,6 +59,10 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   background: var(--color-surface-2);
+}
+/* A tab's panel spaces its cards; a session's stand in the page. */
+:not([role="tabpanel"]) > .card + .card {
+  margin-block-start: var(--space-4);
 }
 .secret {
   border-color: var(--color-warning);
@@ -181,6 +107,10 @@
 @media (min-width: 40rem) {
   .row {
     grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  }
+  /* Beside its fields, a form's button is as wide as its words. */
+  .row > button {
+    justify-self: start;
   }
 }
 .field {
@@ -239,10 +169,26 @@
   color: var(--color-text-secondary);
   white-space: nowrap;
 }
-/* A table scrolls on a phone, so its row's actions stay on one line instead of stacking. */
-.table .actions,
-.table .inline {
-  flex-wrap: nowrap;
+/* A row's actions share one line where the table has columns; stacked on a phone, they wrap. */
+@media (--md) {
+  .table .actions,
+  .table .inline {
+    flex-wrap: nowrap;
+  }
+  .table .inline button {
+    white-space: nowrap;
+  }
+}
+.table .inline select {
+  min-inline-size: 7rem;
+}
+@media not (--md) {
+  .table .inline:has(select) {
+    flex: 1 1 100%;
+  }
+  .table .inline select {
+    flex: 1 1 7rem;
+  }
 }
 .table tbody tr:last-child td {
   border-bottom: 0;
@@ -289,6 +235,23 @@
 .confirm p {
   margin: 0 0 var(--space-4);
   color: var(--color-text-secondary);
+}
+.caution {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-lg);
+  background: var(--color-warning-soft);
+}
+.caution p,
+.caution ul {
+  margin: 0;
+  color: var(--color-text);
+}
+.caution ul {
+  padding-inline-start: var(--space-5);
 }
 .buttons {
   display: flex;

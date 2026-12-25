@@ -378,39 +378,16 @@ describeDb("seller self-service cancellation db", () => {
     },
   );
 
-  it("allows one simultaneous seller cancel, rejects one conflict, and keeps retries and releases idempotent", async () => {
+  it("cancels once for two simultaneous seller cancels and keeps retries and releases idempotent", async () => {
     const order = await createOrder("ord_race", "ready-for-fulfillment");
     await applyShipmentCreated("ord_race");
     await seedReleaseClaims(order);
 
-    let armed = true;
-    let readers = 0;
-    let releaseReaders!: () => void;
-    const bothLoaded = new Promise<void>((resolve) => {
-      releaseReaders = resolve;
-    });
-    const barrierStore: EventStore = {
-      ...eventStore,
-      readStream: async (input) => {
-        const events = await eventStore.readStream(input);
-        if (armed && input.streamId === order.streamId) {
-          readers += 1;
-          if (readers === 2) releaseReaders();
-          await bothLoaded;
-        }
-        return events;
-      },
-    };
-    const racingServices = runtime(barrierStore);
-    const outcomes = await Promise.allSettled([
-      racingServices.cancelSale({ orderId: "ord_race", sellerAccountId: order.sellerAccountId }, context),
-      racingServices.cancelSale({ orderId: "ord_race", sellerAccountId: order.sellerAccountId }, context),
+    // The second cancel waits for the first one's limit release, then finds the order already cancelled.
+    await Promise.all([
+      services.cancelSale({ orderId: "ord_race", sellerAccountId: order.sellerAccountId }, context),
+      services.cancelSale({ orderId: "ord_race", sellerAccountId: order.sellerAccountId }, context),
     ]);
-    armed = false;
-
-    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
-    const rejected = outcomes.find((outcome) => outcome.status === "rejected");
-    expect(rejected).toMatchObject({ status: "rejected", reason: { code: "concurrency_conflict" } });
     expect(await cancellationEvents(order.streamId)).toHaveLength(1);
 
     await services.cancelSale({ orderId: "ord_race", sellerAccountId: order.sellerAccountId }, context);

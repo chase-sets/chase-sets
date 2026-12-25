@@ -10,6 +10,8 @@ import {
 import { aggregateSellerAttentionQueue, isSellerAttentionItem } from "@chase-sets/seller-attention-queue";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as fulfillmentModule } from "../../../index";
+import { buildFulfillmentCommandCenter } from "./command-center";
+import { listSellerCommandCenterShipments } from "./queries";
 import { createShipByAttentionSourceFromReadModel } from "./seller-attention-source";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
@@ -56,5 +58,39 @@ describeDb("Fulfillment's Seller Desk ship-by source against PostgreSQL", () => 
     const queue = await aggregateSellerAttentionQueue([source], context);
     expect(queue.sources).toEqual([{ id: "fulfillment-ship-by", status: "available", itemCount: 1 }]);
     expect(queue.items.map((item) => item.id)).toEqual(["fulfillment-ship-by:shp_attention"]);
+  });
+
+  it("names each shipment's first line and counts its lines, and still reads one without lines", async () => {
+    await pool.query(
+      `INSERT INTO fulfillment_shipment_pages (
+         shipment_id, tenant_id, order_id, buyer_account_id, seller_account_id, shipping_option,
+         display_reference, status, package_status, created_at, updated_at
+       ) VALUES ('shp_older', 'tnt_1', 'ord_older', 'acc_buyer', 'acc_seller', 'standard',
+                 'SHP-OLDER', 'packing', 'packing', '2026-07-12T00:00:00.000Z', '2026-07-14T00:00:00.000Z'),
+                ('shp_other', 'tnt_1', 'ord_other', 'acc_buyer', 'acc_other', 'standard',
+                 'SHP-OTHER', 'packing', 'packing', '2026-07-11T00:00:00.000Z', '2026-07-11T00:00:00.000Z')`,
+    );
+    // The line ids sort the other way, so only line_index gives this order.
+    await pool.query(
+      `INSERT INTO fulfillment_shipment_line_pages (
+         shipment_id, line_id, line_index, order_line_id, catalog_catalog_item_id, product_id, item_title, quantity
+       ) VALUES ('shp_older', 'spl_a', 1, 'oli_a', 'cat_a', 'cat_a::', 'Pikachu', 2),
+                ('shp_older', 'spl_b', 0, 'oli_b', 'cat_b', 'cat_b::', 'Charizard ex', 1),
+                ('shp_other', 'spl_c', 0, 'oli_c', 'cat_c', 'cat_c::', 'Another seller''s card', 1)`,
+    );
+
+    const center = buildFulfillmentCommandCenter(
+      await listSellerCommandCenterShipments(pool, { sellerAccountId: "acc_seller" }),
+    );
+    expect(center.queue).toEqual([
+      expect.objectContaining({
+        shipmentId: "shp_older",
+        firstItemTitle: "Charizard ex",
+        lineCount: 2,
+        totalQuantity: 3,
+        observedAt: "2026-07-12T00:00:00.000Z",
+      }),
+      expect.objectContaining({ shipmentId: "shp_attention", firstItemTitle: null, lineCount: 0, totalQuantity: 0 }),
+    ]);
   });
 });

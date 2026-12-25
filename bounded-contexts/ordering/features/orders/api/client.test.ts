@@ -45,6 +45,16 @@ describe("Orders requests through the Ordering client", () => {
     expect(getMutationResultCommandReceipt(result)).toBe(metadata?.consistency);
   });
 
+  it("asks which purchase each accepted offer became", async () => {
+    const body = { items: [{ offer_id: "off_1", order_id: "ord_1" }], count: 1 };
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(body));
+    const client = createOrderingApiClient({ fetch });
+
+    expect(await client.listAcceptedOfferOrders(["off_1", "off_2"])).toEqual(body);
+
+    expect(fetch.mock.calls[0]?.[0]).toBe("/api/marketplace/account/purchases/accepted-offers?offerIds=off_1%2Coff_2");
+  });
+
   it("posts the cleanup observation body without double-encoding its path or changing the normal error", async () => {
     const body: ObserveOrderCleanupAuthorityRequest = { windowOpenedAt: "2026-01-01T00:00:00.000Z" };
     const error = { error: { code: "not_found", message: "Purchase not found." } };

@@ -3,7 +3,8 @@
 //! phone, with Open, Create listing and Record sale) and Add stock.
 //!
 //! What the seller has comes first. Add stock comes before it only when there is nothing yet, or
-//! once the seller has started adding something (`InventoryPage`'s `adding`).
+//! once the seller has started adding something (`InventoryPage`'s `adding`). The search is above the
+//! items whenever there is anything to look through.
 //!
 //! Every action works without JavaScript. The catalog picker's steps are GETs of the page (Create
 //! listing's script, `listing_new.js`, asks for them as the seller types or picks an option, and
@@ -11,8 +12,13 @@
 //! open; the dialog is modal once it joins the page (corten-ui's `dialog::modal`).
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 use platform::{
+    buttons::{ghost, outline, primary},
+    search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
-    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        input::Input,
+    },
 };
 
 use super::EmptyState;
@@ -21,7 +27,10 @@ use crate::{
     api::{InventoryItem, StockReviewStatus, UnlistedStock, segment},
     app::url,
     auth::Viewer,
-    inventory_list::{CHANNELS, CreateItem, InventoryScreen, ItemFields, Outcome, SaleDraft, SaleInput, Verified},
+    inventory_list::{
+        CHANNELS, CreateItem, DEFAULT_LIMIT, InventoryScreen, ItemFields, Outcome, Place, SEARCH_LENGTH, SaleDraft, SaleInput,
+        Verified,
+    },
     items,
     listing_new::{Catalog, Draft, OPTION},
     recovery::{Family, Status},
@@ -82,10 +91,10 @@ pub fn InventoryPage<'a>(
     sale: Option<&'a SaleDraft>,
     again: &'a url::Inventory,
 ) -> impl Render {
-    let list = url::Inventory::default().href();
+    let list = screen.place.here().href();
     // Recording a sale and adding stock are the same permission.
     let may_add = screen.can_record_sale;
-    let adding = create.started() || (screen.items.total == 0 && !screen.items_unread);
+    let adding = create.started() || screen.nothing_in_stock();
     html! {
         <header class={Header}>
             <div class={Heading}>
@@ -95,15 +104,15 @@ pub fn InventoryPage<'a>(
             </div>
             <div class={Row}>
                 if may_add {
-                    <a class={Button} href={url::AddStock::default()}>{p.stock_intake_title()}</a>
+                    <a class={primary()} href={url::AddStock::default()}>{p.stock_intake_title()}</a>
                 }
                 if may_add && !adding {
-                    <a class={(Button, Secondary)} href={screen.place.at(screen.place.bounds().1).at(AddStockId)}>
+                    <a class={outline()} href={screen.place.here().at(AddStockId)}>
                         {t.list_create_inventory_item()}
                     </a>
                 }
-                <a class={(Button, Secondary)} href={url::Locations::default()}>{t.list_manage_locations()}</a>
-                <a class={(Button, Secondary)} href={url::SkuReview::default()}>{p.sku_review_title()}</a>
+                <a class={outline()} href={url::Locations::default()}>{t.list_manage_locations()}</a>
+                <a class={outline()} href={url::SkuReview::default()}>{p.sku_review_title()}</a>
             </div>
         </header>
         <super::Recovery t={m} viewer={viewer} status={&screen.status} check={&again.check} again={&again.href()} list={&list} />
@@ -125,6 +134,9 @@ pub fn InventoryPage<'a>(
             data-surface-role="inventory-list"
         >
             <h2 id="inventory-items-title" class={PartTitle}>{t.list_current_inventory_items()}</h2>
+            if screen.items.total > 0 || screen.place.searching().is_some() || screen.place.bounds().1 > 0 {
+                <SearchForm p={p} screen={screen} />
+            }
             <Items t={t} p={p} screen={screen} />
         </section>
         if may_add && !adding {
@@ -146,7 +158,7 @@ fn UnlistedBanner<'a>(p: Pilot, stock: &'a UnlistedStock, can_list: bool) -> imp
             <div class={(Notice, Unlisted)}>
                 <p class={Strong}>{p.unlisted_stock_banner(stock.unlisted.items)}</p>
                 if let Some(status) = working {
-                    <a class={(Button, Secondary)} href={url::UnlistedStock::default()}>
+                    <a class={outline()} href={url::UnlistedStock::default()}>
                         if status == StockReviewStatus::Ready {
                             {p.unlisted_stock_banner_review()}
                         } else {
@@ -155,7 +167,7 @@ fn UnlistedBanner<'a>(p: Pilot, stock: &'a UnlistedStock, can_list: bool) -> imp
                     </a>
                 } else if can_list {
                     <form method="post" action={url::UnlistedStock::default()}>
-                        <button class={Button} type="submit" name={StockForm::FIELDS.intent} value="start">
+                        <button class={primary()} type="submit" name={StockForm::FIELDS.intent} value="start">
                             {p.unlisted_stock_banner_start()}
                         </button>
                     </form>
@@ -205,7 +217,7 @@ pub fn CreateItemForm<'a>(
         <WriteForm
             t={m}
             id={CreateItemFormId}
-            action={url::Inventory::default()}
+            action={screen.place.here()}
             viewer={viewer}
             family={Family::ItemCreate}
             target="draft"
@@ -214,6 +226,10 @@ pub fn CreateItemForm<'a>(
             enabled={screen.status.writes()}
         >
             <div class={Create} on:change={picker::redraw(event)} on:input={picker::find(event)}>
+                // The picker's steps are GETs of the form's fields, which the search has to be one of to stay.
+                if let Some(search) = screen.place.searching() {
+                    <input type="hidden" name={Place::FIELDS.search} value={search}>
+                }
                 if let Some(back) = &create.return_to {
                     <input type="hidden" name={f.return_to} value={back}>
                 }
@@ -247,7 +263,7 @@ pub fn CreateItemForm<'a>(
                         </label>
                         {e.message(f.storage_location_id)}
                     </div>
-                    <div class={Three}>
+                    <div class={Two}>
                         <div class={Field}>
                             <label class={Field}>
                                 <span class={Label}>{t.list_total_quantity()}</span>
@@ -274,24 +290,13 @@ pub fn CreateItemForm<'a>(
                                 inputmode="decimal"
                             >
                         </label>
-                        <label class={Field}>
-                            <span class={Label}>{t.list_acquisition_cost_currency_code()}</span>
-                            <input
-                                type="text"
-                                name={f.acquisition_cost_currency_code}
-                                value={&create.cost_currency}
-                                placeholder="USD"
-                                maxlength="3"
-                                autocapitalize="characters"
-                            >
-                        </label>
                     </div>
                     <p class={Row}>
-                        <button class={Button} type="submit" disabled={create.ready().is_none()}>
+                        <button class={primary()} type="submit" disabled={create.ready().is_none()}>
                             {t.list_create_inventory_item_2()}
                         </button>
                         if screen.locations.is_empty() && !screen.locations_unread {
-                            <a class={(Button, Ghost)} href={url::Locations::default()}>{t.list_need_a_location_first()}</a>
+                            <a class={outline()} href={url::Locations::default()}>{t.list_need_a_location_first()}</a>
                         }
                     </p>
                 </div>
@@ -355,7 +360,7 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
                             }
                             <p>
                                 <button
-                                    class={(Button, Secondary)}
+                                    class={outline()}
                                     type="submit"
                                     name={f.redraw}
                                     value="1"
@@ -372,7 +377,7 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
                     }
                 }
                 <p>
-                    <button class={(Button, Ghost)} type="submit" name={f.change} value="1" formmethod="get" formnovalidate>
+                    <button class={ghost()} type="submit" name={f.change} value="1" formmethod="get" formnovalidate>
                         {p.listing_new_change_item()}
                     </button>
                 </p>
@@ -393,7 +398,7 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
             <p id="item-search-hint" class={Hint}>{t.list_search_by_title_or_paste_catalog()}</p>
             <div class={Row}>
                 <button
-                    class={(Button, Secondary)}
+                    class={outline()}
                     type="submit"
                     name={f.redraw}
                     value="1"
@@ -418,7 +423,7 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
                                 }
                             </div>
                             <button
-                                class={(Button, Secondary)}
+                                class={outline()}
                                 type="submit"
                                 name={f.choose}
                                 value={&item.catalog_item_id}
@@ -435,6 +440,51 @@ pub fn Picker<'a>(t: InventoryMsg, p: Pilot, draft: &'a Draft, catalog: &'a Cata
     }
 }
 
+/// The search (a GET form, which keeps how many items a page shows), and under it how many items
+/// match with the way back to all of them. A search that matches nothing says so in the list's
+/// place (`Items`), with that same way back.
+#[component(css = InventoryPage)]
+fn SearchForm<'a>(p: Pilot, screen: &'a InventoryScreen) -> impl Render {
+    let f = Place::FIELDS;
+    let (limit, _) = screen.place.bounds();
+    let search = screen.place.searching();
+    html! {
+        <form
+            class={Search}
+            method="get"
+            action={url::Inventory::default()}
+            role="search"
+            aria-label={p.inventory_search_title()}
+        >
+            if limit != DEFAULT_LIMIT {
+                <input type="hidden" name={f.limit} value={limit}>
+            }
+            <label class={Label} for="inventory-search">{p.inventory_search_label()}</label>
+            <span class={SearchBox {}}>
+                <SearchGlyph />
+                <input
+                    class={Input {}}
+                    id="inventory-search"
+                    type="search"
+                    name={f.search}
+                    value={search.unwrap_or_default()}
+                    maxlength={SEARCH_LENGTH}
+                    autocomplete="off"
+                >
+            </span>
+            <button class={outline()} type="submit">{p.inventory_search()}</button>
+        </form>
+        if let Some(search) = search.filter(|_| screen.items.total > 0) {
+            <div class={Found}>
+                <p class={Muted}>
+                    {p.inventory_search_matches(crate::text::pilot::InventorySearchMatches { count: screen.items.total, search })}
+                </p>
+                <a class={ghost()} href={screen.place.everything()}>{p.inventory_search_clear()}</a>
+            </div>
+        }
+    }
+}
+
 /// The items: a table from 48rem, a card each below (the cells label themselves), and the pages.
 #[component(css = InventoryPage)]
 fn Items<'a>(t: InventoryMsg, p: Pilot, screen: &'a InventoryScreen) -> impl Render {
@@ -444,10 +494,16 @@ fn Items<'a>(t: InventoryMsg, p: Pilot, screen: &'a InventoryScreen) -> impl Ren
     let paged = page.total > limit && !page.items.is_empty();
     // Items that did not answer are said above the list: "Nothing in stock" would be a guess.
     let none = page.items.is_empty();
+    let unmatched = screen.place.searching().filter(|_| none && page.total == 0 && !screen.items_unread);
     html! {
-        if none && page.total > 0 {
+        if let Some(search) = unmatched {
+            <EmptyState title={&p.inventory_search_none(search).to_string()}>
+                <p class={Muted}>{p.inventory_search_none_help()}</p>
+                <p><a class={outline()} href={screen.place.everything()}>{p.inventory_search_clear()}</a></p>
+            </EmptyState>
+        } else if none && offset > 0 && !screen.items_unread {
             <EmptyState title={t.list_empty_page()}>
-                <a class={(Button, Secondary)} href={screen.place.at(0)}>{t.list_first_page()}</a>
+                <a class={outline()} href={screen.place.at(0)}>{t.list_first_page()}</a>
             </EmptyState>
         } else if none && !screen.items_unread {
             <EmptyState title={t.list_no_inventory_items_yet()}>
@@ -478,13 +534,13 @@ fn Items<'a>(t: InventoryMsg, p: Pilot, screen: &'a InventoryScreen) -> impl Ren
         if paged {
             <nav class={Pages} aria-label={p.inventory_pages()}>
                 if offset > 0 {
-                    <a class={(Button, Secondary)} href={screen.place.at(offset.saturating_sub(limit))} rel="prev">
+                    <a class={outline()} href={screen.place.at(offset.saturating_sub(limit))} rel="prev">
                         {p.inventory_previous()}
                     </a>
                 }
                 <span>{p.inventory_page_of(crate::text::pilot::InventoryPageOf { page: current, pages })}</span>
                 if offset + limit < page.total {
-                    <a class={(Button, Secondary)} href={screen.place.at(offset + limit)} rel="next">{p.inventory_next()}</a>
+                    <a class={outline()} href={screen.place.at(offset + limit)} rel="next">{p.inventory_next()}</a>
                 }
             </nav>
         }
@@ -499,7 +555,7 @@ fn ItemRow<'a>(t: InventoryMsg, p: Pilot, item: &'a InventoryItem, screen: &'a I
     html! {
         <tr>
             <td class={Item}>
-                <span class={Strong}>{label(item)}</span>
+                <a class={(Strong, Name)} href={&open}>{label(item)}</a>
                 if let Some(code) = &item.language_code {
                     <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
                 }
@@ -520,13 +576,12 @@ fn ItemRow<'a>(t: InventoryMsg, p: Pilot, item: &'a InventoryItem, screen: &'a I
             <td class={Number} data-label={t.list_available()}>{item.available_quantity}</td>
             <td data-label={t.list_acquisition_cost_2()}>{cost(t, item)}</td>
             <td class={Actions}>
-                <a class={(Button, Secondary, Small)} href={&open}>{t.list_open()}</a>
                 if item.available_quantity > 0 {
-                    <a class={(Button, Ghost, Small)} href={&listing}>{t.list_create_listing()}</a>
+                    <a class={outline()} href={&listing}>{t.list_create_listing()}</a>
                 }
                 if screen.can_record_sale {
                     <a
-                        class={(Button, Secondary, Small)}
+                        class={outline()}
                         href={screen.place.selling(id)}
                         aria-label={p.inventory_record_sale_for(label(item)).to_string()}
                     >
@@ -577,7 +632,7 @@ pub fn SaleOutcome<'a>(t: InventoryMsg, outcome: &'a Outcome, verified: Option<V
             if !outcome.orders.is_empty() {
                 <p class={Row}>
                     for order in &outcome.orders {
-                        <a class={(Button, Secondary, Small)} href={url::Sale { id: order, after: Default::default() }}>
+                        <a class={outline()} href={url::Sale { id: order, after: Default::default() }}>
                             {t.sale_affected_order(order)}
                         </a>
                     }
@@ -597,7 +652,7 @@ fn SaleDialog<'a>(
     screen: &'a InventoryScreen,
     draft: &'a SaleDraft,
 ) -> impl Render {
-    let close = screen.place.at(screen.place.bounds().1);
+    let close = screen.place.here();
     let (back, said) = refs();
     html! {
         <dialog
@@ -611,7 +666,7 @@ fn SaleDialog<'a>(
         >
             <div class={DialogHead}>
                 <h2 id="sale-title" class={PartTitle}>{t.sale_title()}</h2>
-                <a ref={back} class={(Button, Ghost, Small)} href={close}>{t.sale_close()}</a>
+                <a ref={back} class={ghost()} href={close}>{t.sale_close()}</a>
             </div>
             <p id="sale-description" class={Muted}>{t.sale_sheet_description(label(item))}</p>
             <div role="alert">
@@ -732,7 +787,7 @@ pub fn SaleForm<'a, A: AttrValue>(
             } else {
                 <input type="hidden" name={f.collision_mode} value="protect-orders">
             }
-            <p><button class={Button} type="submit">{t.sale_submit()}</button></p>
+            <p><button class={primary()} type="submit">{t.sale_submit()}</button></p>
         </form>
     }
 }
@@ -747,7 +802,7 @@ pub fn refused_item<'a>(
     create: &'a CreateItem,
     status: &'a Status,
 ) -> impl Patch + 'a {
-    let (list, check) = (url::Inventory::default().href(), crate::recovery::Check::default());
+    let (list, check) = (screen.place.here().href(), crate::recovery::Check::default());
     html! {
         <super::Recovery t={m} viewer={viewer} status={status} check={&check} again={&list} list={&list} />
         <CreateItemForm t={t} p={p} m={m} viewer={viewer} screen={screen} create={create} />

@@ -283,10 +283,16 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.amount": "Refund amount",
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.accept": "Accept offer",
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.decline": "Decline offer",
+  "support.features.supportRequests.ui.supportRequestDetailPage.offer.acceptAbout":
+    "If you accept, the case is resolved with this outcome.",
+  "support.features.supportRequests.ui.supportRequestDetailPage.offer.declineAbout":
+    "If you decline, the case goes to support for review.",
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.declineSummary":
     "The offer was declined and the case needs support review.",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.sectionTitle": "End this case",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.title": "Cancel your case",
+  "support.features.supportRequests.ui.supportRequestDetailPage.cancel.about":
+    "This ends the case with no decision, so no refund, return or replacement comes from it.",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.reason": "Cancellation reason",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.submit": "Cancel case",
   "support.features.supportRequests.ui.supportRequestDetailPage.resolution.title": "Resolution",
@@ -614,13 +620,13 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.returnEnding.buyer.noLabel":
     "We couldn't create your return label in time, so the return ended.",
   "support.features.supportRequests.ui.returnEnding.buyer.notShipped":
-    "The carrier didn't scan your package by {date}, so the return ended. Don't use its label.",
+    "The carrier didn't scan your package by {date}, so the return ended. Don't use the return label.",
   "support.features.supportRequests.ui.returnEnding.buyer.cancelled":
-    "Your return was cancelled. If you have its label, don't use it.",
+    "Your return was cancelled. If you have a return label, don't use it.",
   "support.features.supportRequests.ui.returnEnding.buyer.refundNotSent":
     "The refund for this return hasn't been sent.",
   "support.features.supportRequests.ui.returnEnding.seller.labelFailed":
-    "The return label couldn't be created, so the buyer can't send the item back with it.",
+    "We couldn't create a return label, so the buyer has no label to send the item back with.",
   "support.features.supportRequests.ui.returnEnding.seller.noLabel": "The return ended before it had a label.",
   "support.features.supportRequests.ui.returnEnding.seller.notShipped":
     "The carrier didn't scan the buyer's package by {date}, so the return ended.",

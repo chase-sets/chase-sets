@@ -29,6 +29,7 @@ use crate::{
     api::{ApiError, Caller as ApiCaller, ListingReport, Marketplace as _, ReviewCalls as _, ReviewItem, ReviewSummary},
     app::{Shared, read_failed, sign_in, url},
     auth::{ReviewMember, Viewer},
+    clock::Clock,
     marketplace_attempt,
     recovery::attempt_text,
     text::{Pilot, ReviewsMsg},
@@ -171,13 +172,14 @@ async fn read(caller: &ApiCaller<'_>, viewer: &Viewer, which: Which, role: Optio
 }
 
 fn render(req: &Req, viewer: &Viewer, screen: &ReviewsScreen, status: StatusCode) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: ReviewsMsg = req.t();
     let title = match screen.which {
         Which::Summary => t.route_summary_reviews_marketplace(),
         Which::Received => t.route_received_received_reviews_marketplace(),
         Which::Written => t.route_written_written_reviews_marketplace(),
     };
-    let view = html! { <views::ReviewsPage t={t} p={req.t()} viewer={viewer} screen={screen} /> };
+    let view = html! { <views::ReviewsPage t={t} p={req.t()} clock={clock} viewer={viewer} screen={screen} /> };
     let page = html! { <Layout req={req} viewer={Some(viewer)} title={title} head={()}>{view}</Layout> };
     if status == StatusCode::OK { req.screen(screen, page) } else { req.page_with_status(status, page) }
 }

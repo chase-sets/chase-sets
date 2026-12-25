@@ -1,0 +1,33 @@
+[package]
+name = "chase-sets-platform-api"
+description = "The platform API's native host: it answers the contexts it owns and relays every other request to the TypeScript API."
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+chase-sets-api-mounts = { path = "../../../infrastructure/bounded-context-runtime/native-api-mounts" }
+chase-sets-auth-request-actor = { path = "../../../bounded-contexts/auth/support/auth-support/request-actor" }
+chase-sets-collections-api = { path = "../../../bounded-contexts/collections/features/saved-lists/api/collections-api" }
+chase-sets-event-store = { path = "../../../infrastructure/event-core-postgres/native-event-store" }
+chase-sets-projection-runner = { path = "../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# The pilot's Corten revision. Move it with deployables/corten-pilot/Cargo.toml.
+corten = { git = "https://github.com/corten-run/corten", rev = "dc7123e645efa974d82d3dc79b02dd2c94f205da", package = "corten-run", features = ["json"] }
+hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+platform = { package = "corten-pilot-platform", path = "../../corten-pilot/platform", default-features = false, features = ["otlp"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+tower = { version = "0.5", features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "std"] }
+
+[dev-dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["sync"] }
+
+# As the native worker: a password sign-in hashes 4,096 rounds.
+[profile.dev.package.postgres-protocol]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

@@ -1,6 +1,7 @@
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { SettlementApiEnv } from "../../../api";
+import { accountLedgerEntry } from "../read-model/queries";
 import type { WalletServices } from "./runtime";
 
 function requireWalletAccess(
@@ -74,7 +75,7 @@ export function createWalletRoutes(services: WalletServices) {
     });
 
     return c.json({
-      items: result.items,
+      items: result.items.map(accountLedgerEntry),
       total: result.total,
       count: result.items.length,
     });

@@ -308,6 +308,33 @@ describe("inventory import source adapters", () => {
     );
   });
 
+  it("reads the first price column that holds a value", () => {
+    const [ebay] = ebayCsvImportAdapter.normalize({
+      csvText: "Item number,Available quantity,Start price,Current price\n1001,2,,10.00",
+      quantityMode: "replace",
+    });
+    const [tcgplayer] = tcgplayerCsvImportAdapter.normalize({
+      csvText: "TCGplayer SKU,Quantity,TCG Marketplace Price,My Price\n1001,2, ,12.50",
+      quantityMode: "replace",
+    });
+    expect(ebay?.values).toMatchObject({ listingPriceAmount: "10.00", sourcePriceAmount: "10.00" });
+    expect(tcgplayer?.values).toMatchObject({ listingPriceAmount: "12.50", sourcePriceAmount: "12.50" });
+  });
+
+  it.each([
+    { price: "$1,050.00", quantity: "1,200", read: ["1050.00", "1200"] },
+    { price: "10,50", quantity: "10,5", read: ["10,50", "10,5"] },
+    { price: "1.050,00", quantity: "1,20,000", read: ["1.050,00", "1,20,000"] },
+  ])("takes a comma out of $price only as a thousands separator", ({ price, quantity, read }) => {
+    const [row] = ebayCsvImportAdapter.normalize({
+      parsedRows: [
+        { rowNumber: 2, values: { "Item number": "1001", "Available quantity": quantity, "Current price": price } },
+      ],
+      quantityMode: "replace",
+    });
+    expect([row?.values.listingPriceAmount, row?.values.totalQuantity]).toEqual(read);
+  });
+
   it("rejects unsupported source keys at the registry boundary", () => {
     expect(() => getInventoryImportSourceAdapter("unknown")).toThrow("Unsupported inventory import source");
   });
