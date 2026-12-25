@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHECKOUT_ANONYMOUS_SELL_LIST_COOKIE_NAME as canonicalCookie } from "@chase-sets/auth-context";
 import {
   CHECKOUT_ANONYMOUS_SELL_LIST_COOKIE_NAME,
+  readAnonymousCartId,
   readAnonymousSellListId,
   appendAnonymousSellListCookie,
   appendClearedAnonymousSellListCookie,
@@ -19,6 +20,15 @@ function setCookieHeaders(write: (headers: Headers, request?: Request) => void) 
     },
   );
 }
+
+describe("anonymous checkout ids", () => {
+  it("are read beside a cookie that cannot be decoded", () => {
+    const cookie = `other=%; ${canonicalCookie}=anon_b; chase_sets_anonymous_cart=anon_a`;
+    const request = new Request("https://marketplace.example.test/cart", { headers: { cookie } });
+    expect(readAnonymousCartId(request)).toBe("anon_a");
+    expect(readAnonymousSellListId(request)).toBe("anon_b");
+  });
+});
 
 describe("checkout cookie headers", () => {
   beforeEach(() => {
