@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { InventoryApiEnv } from "../../../api";
 import type { InventoryHoldServices } from "../../holds/api/runtime";
 import type { InventoryItemServices } from "./runtime";
+import { InventoryOfflineSaleUnconfirmedError } from "../../hold-collisions/api/offline-sale-outcome";
 import type { InventoryHoldCollisionServices } from "../../hold-collisions/api/runtime";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import {
@@ -429,6 +430,21 @@ export function inventoryItemRoutes(
       );
       return c.json(result);
     } catch (error) {
+      if (error instanceof InventoryOfflineSaleUnconfirmedError) {
+        console.error("Offline sale not confirmed:", error);
+        // Not a 4xx: a seller's form takes a new key after one, and the next press would record a second sale.
+        return c.json(
+          {
+            error: {
+              code: "offline_sale_unconfirmed",
+              message: error.sentWithOtherDetails
+                ? t("inventory.features.inventoryItems.api.route.offline.sale.sent.with.other.details")
+                : t("inventory.features.inventoryItems.api.route.offline.sale.unconfirmed"),
+            },
+          },
+          503,
+        );
+      }
       if (error instanceof InventoryDomainError) {
         return c.json({ error: { code: "validation_failed", message: error.message } }, 400);
       }

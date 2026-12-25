@@ -8093,6 +8093,8 @@ export const englishTranslations = {
   "inventory.features.inventoryItems.api.route.honor.offline.reason.code.invalid": "Choose Sold outside Chase Sets to keep this sale.",
   "inventory.features.inventoryItems.api.route.honor.offline.reduction.required": "You can only do this when you're taking stock away.",
   "inventory.features.inventoryItems.api.route.inventory.item.not.found": "Inventory item not found.",
+  "inventory.features.inventoryItems.api.route.offline.sale.sent.with.other.details": "You already sent this form with different details, and that sale may be recorded. Look for it in the item's Stock history. To record another sale, reload this page first.",
+  "inventory.features.inventoryItems.api.route.offline.sale.unconfirmed": "We couldn't confirm this sale, and it may already be recorded. Press Record sale again without changing anything. It won't be recorded twice. If you keep seeing this, look for the sale in the item's Stock history.",
   "inventory.features.inventoryItems.api.route.protect.orders.affected": "Orders that need this stock: {orders}.",
   "inventory.features.inventoryItems.api.route.protect.orders.refused": "{count} are set aside for orders, so they weren't removed.",
   "inventory.features.inventoryItems.api.route.request.failed": "Request failed.",

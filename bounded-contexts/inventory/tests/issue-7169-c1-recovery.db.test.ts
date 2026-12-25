@@ -12,13 +12,18 @@ import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { buildInventoryHoldProjectionHandlers } from "../features/holds/read-model/projection";
 import { buildInventoryItemProjectionHandlers } from "../features/inventory-items/read-model/projection";
 import { randomUUID } from "node:crypto";
+import { Hono } from "hono";
 import type { PoolClient } from "pg";
+import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
+import type { InventoryApiEnv } from "../api";
+import { inventoryItemRoutes } from "../features/inventory-items/api/route";
 import {
   withInventoryMutationAttempt,
   withInventoryMutationChildAttempt,
 } from "../support/runtime-support/mutation-attempt";
 import {
   claimInventoryAdjustmentIdempotency,
+  inventoryAdjustmentCommandFingerprint,
   readInventoryAdjustmentIdempotency,
 } from "../support/runtime-support/inventory-adjustment-idempotency";
 
@@ -592,6 +597,209 @@ describeDb("issue-7169-ac3-stock-invariants: PostgreSQL authority", () => {
       { event_type: "inventory.item.adjusted", total: "1" },
       { event_type: "inventory.item.offline-sale-recorded", total: "1" },
     ];
+    const COMPLETION = "UPDATE inventory_item_adjustment_idempotency";
+
+    type Statement = Readonly<{
+      sql: string;
+      send: () => Promise<unknown>;
+      client: Pick<PgTransactionalPool, "query">;
+    }>;
+    /** Inventory whose database connection goes through `intercept`, which sends each statement or does not. */
+    function servicesThrough(intercept: (statement: Statement) => Promise<unknown>) {
+      const through = (client: Pick<PgTransactionalPool, "query">) => ({
+        query: <Row>(sql: string, values?: readonly unknown[]) =>
+          intercept({ sql, client, send: () => client.query<Row>(sql, values) }) as ReturnType<typeof pool.query<Row>>,
+      });
+      return inventoryModule.createServices(
+        {
+          ...through(pool),
+          connect: async () => {
+            const client = await pool.connect();
+            return { ...through(client), release: client.release.bind(client) };
+          },
+        },
+        {},
+      );
+    }
+
+    /** Sends the sale to the real route, with the API's own answers to errors the route does not catch. */
+    async function submit(idempotencyKey: string, sale: Readonly<Record<string, unknown>> = {}, through = services) {
+      const app = new Hono<InventoryApiEnv>();
+      app.use("*", async (c, next) => {
+        c.set("actor", {
+          accountId: context.audit.forAccountId,
+          roleKey: "owner",
+          permissions: ["inventory.view", "inventory.manage"],
+        });
+        c.set("context", context);
+        await next();
+      });
+      app.route("/items", inventoryItemRoutes(through.items, through.holds, through.holdCollisions));
+      app.onError(errorHandler);
+      const response = await app.request("/items/inv_c1_synthetic/offline-sales", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quantity: 1, salePriceAmount: "12.50", channel: "card-show", idempotencyKey, ...sale }),
+      });
+      return { status: response.status, body: await response.json() };
+    }
+    const unconfirmed = (message: string) => ({
+      status: 503,
+      body: { error: { code: "offline_sale_unconfirmed", message: expect.stringContaining(message) } },
+    });
+    const pressAgain = unconfirmed("Press Record sale again without changing anything.");
+
+    /** The seller presses again with the same key: one sale, and the same result every time. */
+    async function expectOneSaleOnRetry(idempotencyKey: string) {
+      const retry = await submit(idempotencyKey);
+      expect(retry).toMatchObject({ status: 200, body: { itemId: "inv_c1_synthetic", appliedQuantity: 1 } });
+      expect(await submit(idempotencyKey)).toEqual(retry);
+      expect(await saleFacts()).toEqual(oneSale);
+      return retry;
+    }
+
+    it("keeps the key while the first submission outlasts the wait, then returns its result", async () => {
+      const idempotencyKey = randomUUID();
+      const gate = () => {
+        let open!: () => void;
+        const opened = new Promise<void>((resolve) => (open = resolve));
+        return { open, opened };
+      };
+      const [recorded, mayCommit, mayAnswer] = [gate(), gate(), gate()];
+      let completed = false;
+      // Held at two statements, each for less than its own limit, so it outlasts the other's wait on one.
+      const slow = servicesThrough(async ({ sql, send }) => {
+        if (completed && sql === "COMMIT") await mayAnswer.opened;
+        const result = await send();
+        if (sql.includes(COMPLETION)) {
+          completed = true;
+          recorded.open();
+          await mayCommit.opened;
+        }
+        return result;
+      });
+      const first = submit(idempotencyKey, {}, slow);
+      await recorded.opened;
+      const second = submit(idempotencyKey);
+      setTimeout(mayCommit.open, 3_000);
+      expect(await second).toEqual(pressAgain);
+      expect(await saleFacts()).toEqual([]);
+      mayAnswer.open();
+      const answered = await first;
+      expect(answered.status).toBe(200);
+      expect(await expectOneSaleOnRetry(idempotencyKey)).toEqual(answered);
+    }, 30_000);
+
+    it.each([
+      ["is not answered in time", () => new Promise<never>(() => undefined)],
+      ["loses its connection", () => Promise.reject(new Error("Connection terminated unexpectedly"))],
+    ])(
+      "keeps the key when COMMIT is applied but %s",
+      async (_case, answer) => {
+        const idempotencyKey = randomUUID();
+        let completed = false;
+        const lossy = servicesThrough(async ({ sql, send }) => {
+          const result = await send();
+          if (sql.includes(COMPLETION)) completed = true;
+          else if (completed && sql === "COMMIT") return answer();
+          return result;
+        });
+        expect(await submit(idempotencyKey, {}, lossy)).toEqual(pressAgain);
+        expect(await saleFacts()).toEqual(oneSale);
+        await expectOneSaleOnRetry(idempotencyKey);
+      },
+      30_000,
+    );
+
+    it.each([
+      ["is not answered in time", () => new Promise<never>(() => undefined)],
+      ["loses its connection", () => Promise.reject(new Error("Connection terminated unexpectedly"))],
+    ])(
+      "keeps the key when a statement of the sale %s",
+      async (_case, answer) => {
+        const idempotencyKey = randomUUID();
+        let lost = false;
+        const lossy = servicesThrough(async ({ sql, send }) => {
+          if (lost) throw new Error("Client was closed and is not queryable");
+          if (!sql.includes("INSERT INTO event_store_events")) return send();
+          lost = true;
+          return answer();
+        });
+        expect(await submit(idempotencyKey, {}, lossy)).toEqual(pressAgain);
+        expect(await saleFacts()).toEqual([]);
+        await expectOneSaleOnRetry(idempotencyKey);
+      },
+      30_000,
+    );
+
+    it("keeps the key when its claim is replaced before the sale completes", async () => {
+      const idempotencyKey = randomUUID();
+      const replaced = servicesThrough(async ({ sql, send, client }) => {
+        if (sql.includes(COMPLETION))
+          await client.query(
+            `UPDATE inventory_item_adjustment_idempotency SET claim_generation = 'replaced' WHERE idempotency_key = $1`,
+            [idempotencyKey],
+          );
+        return send();
+      });
+      expect(await submit(idempotencyKey, {}, replaced)).toEqual(pressAgain);
+      expect(await saleFacts()).toEqual([]);
+      await expectOneSaleOnRetry(idempotencyKey);
+    });
+
+    it("keeps the key and says so when it was sent before with other details", async () => {
+      const idempotencyKey = randomUUID();
+      const recorded = await submit(idempotencyKey);
+      expect(recorded.status).toBe(200);
+      expect(await submit(idempotencyKey, { salePriceAmount: "13.00" })).toEqual(
+        unconfirmed("You already sent this form with different details, and that sale may be recorded."),
+      );
+      expect(await saleFacts()).toEqual(oneSale);
+      expect(await submit(idempotencyKey)).toEqual(recorded);
+    });
+
+    it("keeps the key of a claim that was left behind without a sale", async () => {
+      const idempotencyKey = randomUUID();
+      await claimInventoryAdjustmentIdempotency(pool, {
+        idempotencyKey,
+        accountId: context.audit.forAccountId,
+        itemId: "inv_c1_synthetic",
+        commandFingerprint: inventoryAdjustmentCommandFingerprint({
+          accountId: context.audit.forAccountId,
+          itemId: "inv_c1_synthetic",
+          quantityDelta: -1,
+          reason: "Offline sale",
+          reasonCode: "sold-offline",
+          salePriceAmount: "12.50",
+          channel: "card-show",
+          collisionMode: "protect-orders",
+        }),
+        claimGeneration: "stranded",
+      });
+      expect(await submit(idempotencyKey)).toEqual(pressAgain);
+      expect(await saleFacts()).toEqual([]);
+    });
+
+    it("keeps the key when the stored result of a recorded sale cannot be read", async () => {
+      const idempotencyKey = randomUUID();
+      expect((await submit(idempotencyKey)).status).toBe(200);
+      await pool.query(
+        "UPDATE inventory_item_adjustment_idempotency SET result_collision = '{}'::jsonb WHERE idempotency_key = $1",
+        [idempotencyKey],
+      );
+      expect(await submit(idempotencyKey)).toEqual(pressAgain);
+      expect(await saleFacts()).toEqual(oneSale);
+    });
+
+    it("refuses a sale that was certainly not recorded and leaves no claim", async () => {
+      const idempotencyKey = randomUUID();
+      expect(await submit(idempotencyKey, { quantity: 2 })).toEqual({
+        status: 400,
+        body: { error: { code: "validation_failed", message: "Inventory quantity cannot fall below zero." } },
+      });
+      expect(await saleFacts()).toEqual([]);
+      expect(await readInventoryAdjustmentIdempotency(pool, idempotencyKey)).toBeNull();
+    });
 
     it.each([
       ["claim", "INSERT INTO inventory_item_adjustment_idempotency"],
@@ -632,6 +840,9 @@ describeDb("issue-7169-ac3-stock-invariants: PostgreSQL authority", () => {
         const idempotencyKey = randomUUID();
         await expect(sell(idempotencyKey)).rejects.toThrow();
         expect(stopped).toBe(true);
+        // The stop leaves neither half of the submission behind, whichever write it follows.
+        expect(await saleFacts()).toEqual([]);
+        expect(await readInventoryAdjustmentIdempotency(pool, idempotencyKey)).toBeNull();
 
         services = restarted;
         const sale = await sell(idempotencyKey);
@@ -647,31 +858,6 @@ describeDb("issue-7169-ac3-stock-invariants: PostgreSQL authority", () => {
       expect(second).toEqual(first);
       expect(await saleFacts()).toEqual(oneSale);
     });
-
-    it("says a sale is still being processed when its first submission outlasts the wait", async () => {
-      const idempotencyKey = randomUUID();
-      const owner = await pool.connect();
-      try {
-        await owner.query("BEGIN");
-        await claimInventoryAdjustmentIdempotency(owner, {
-          idempotencyKey,
-          accountId: context.audit.forAccountId,
-          itemId: "inv_c1_synthetic",
-          commandFingerprint: "synthetic-fingerprint",
-          claimGeneration: "owner",
-        });
-        await expect(sell(idempotencyKey)).rejects.toThrow(
-          "Inventory adjustment idempotency key is already being processed.",
-        );
-      } finally {
-        await owner.query("ROLLBACK");
-        owner.release();
-      }
-      expect(await saleFacts()).toEqual([]);
-      const sale = await sell(idempotencyKey);
-      expect(await sell(idempotencyKey)).toEqual(sale);
-      expect(await saleFacts()).toEqual(oneSale);
-    }, 30_000);
 
     it("does not hand out a claim that another submission commits while it waits", async () => {
       const claim = {

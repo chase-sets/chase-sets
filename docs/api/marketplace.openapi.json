@@ -297,7 +297,8 @@
           },
           "400": { "$ref": "#/components/responses/ValidationFailed" },
           "401": { "$ref": "#/components/responses/AuthenticationRequired" },
-          "403": { "$ref": "#/components/responses/Forbidden" }
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "503": { "description": "offline_sale_unconfirmed: the sale may already be recorded. Send the same request again with the same idempotencyKey; a new key can record a second sale.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }
     },

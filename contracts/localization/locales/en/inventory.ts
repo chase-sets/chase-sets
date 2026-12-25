@@ -29,6 +29,10 @@ export const inventoryEnglishTranslations = {
     "You can only do this when you're taking stock away.",
   "inventory.features.inventoryItems.api.route.honor.offline.confirmation.required":
     "Confirm that the affected orders will be cancelled and refunded, and that this can lower your reputation.",
+  "inventory.features.inventoryItems.api.route.offline.sale.unconfirmed":
+    "We couldn't confirm this sale, and it may already be recorded. Press Record sale again without changing anything. It won't be recorded twice. If you keep seeing this, look for the sale in the item's Stock history.",
+  "inventory.features.inventoryItems.api.route.offline.sale.sent.with.other.details":
+    "You already sent this form with different details, and that sale may be recorded. Look for it in the item's Stock history. To record another sale, reload this page first.",
   "inventory.features.inventoryItems.api.route.adjustment.reason.code.invalid": "Choose why the quantity changed.",
   "inventory.features.inventoryItems.api.route.adjustment.note.invalid": "The note must be text.",
   "inventory.features.inventoryItems.api.route.honor.offline.reason.code.invalid":

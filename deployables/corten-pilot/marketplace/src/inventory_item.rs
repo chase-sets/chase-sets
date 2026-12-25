@@ -22,7 +22,7 @@ use crate::{
     api::{AdjustCommand, ApiError, HoldCommand, InventoryItemCalls as _, InventoryItemDetail, InventoryList as _, SaleResult},
     app::{Config, Shared, read_failed, sign_in, url},
     auth::{Seller, Viewer},
-    inventory_list::{Outcome, SaleDraft, SaleInput, Verified, can_honor},
+    inventory_list::{Outcome, SaleDraft, SaleInput, UNCONFIRMED, Verified, can_honor, unsold},
     recovery::{self, Check, Failed, Family, Status, failed, valid_attempt},
     text::{InventoryMsg, Pilot},
     views::{self, Layout},
@@ -320,7 +320,11 @@ async fn render(
         return script
             .patch_with_status(StatusCode::UNPROCESSABLE_ENTITY, views::refused_stock(t, p, m, viewer, &screen, &drafts));
     }
-    let code = if refused { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::OK };
+    let code = match refused {
+        true if drafts.sale().unconfirmed => UNCONFIRMED,
+        true => StatusCode::UNPROCESSABLE_ENTITY,
+        false => StatusCode::OK,
+    };
     let title = t.item_route_inventory_item_marketplace();
     let head = html! { <meta name="description" content={t.item_route_inspect_a_specific_inventory_item_its()}> };
     let again = url::StockItem { id, place: place.clone(), check: check.again() };
@@ -468,8 +472,8 @@ pub(crate) async fn release(
     render(&req, &viewer, &config, &headers, &id, &ItemPlace::default(), &Check::default(), drafts, posted).await
 }
 
-/// Record sale: the page with what the sale did, read after its receipt; a refused one is its
-/// form again with what was typed.
+/// Record sale: the page with what the sale did, read after its receipt; a refused one, or one that
+/// may be recorded, is its form again with what was typed.
 pub(crate) async fn sale(
     req: Req,
     Caller(Seller(viewer)): Caller<Seller>,
@@ -481,22 +485,35 @@ pub(crate) async fn sale(
     let id = route.id;
     let p: Pilot = req.t();
     let caller = config.platform.caller(&headers, config.proto, None);
-    let errors = match input.command(p, can_honor(&viewer)) {
+    let (errors, unconfirmed) = match input.command(p, can_honor(&viewer)) {
         Ok(command) => match caller.offline_sale(&id, &command).await {
             Ok((result, receipt)) => return sold(&req, &id, &result, receipt),
             Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
-            Err(error) => match error.refusal() {
-                Some(message) => {
-                    let mut errors = Errors::new();
-                    errors.add_form(message);
-                    errors
-                }
+            Err(error) => match unsold(&error) {
+                Some(unsold) => unsold,
                 None => return Err(corten::Error::new(error).with_status(StatusCode::BAD_GATEWAY)),
             },
         },
-        Err(errors) => errors,
+        Err(errors) => (errors, false),
     };
-    let drafts = Drafts { sale: Some(SaleDraft { item_id: id.clone(), input, errors }), ..Drafts::default() };
+    let draft = SaleDraft { item_id: id.clone(), input, errors, unconfirmed };
+    // Drawn without reading the item again: what could not confirm the sale may not answer that either.
+    if draft.unconfirmed
+        && let Some(script) = req.action()
+    {
+        let form = html! {
+            <views::SaleForm
+                t={req.t()}
+                p={p}
+                action={url::StockSale { id: &id }}
+                draft={&draft}
+                can_honor={can_honor(&viewer)}
+                autofocus={false}
+            />
+        };
+        return script.patch_with_status(UNCONFIRMED, form);
+    }
+    let drafts = Drafts { sale: Some(draft), ..Drafts::default() };
     // A sale's key is its own (`SubmitKey`), not an Inventory attempt: nothing to settle.
     render(
         &req,

@@ -282,6 +282,28 @@ pub struct SaleDraft {
     pub item_id: String,
     pub input: SaleInput,
     pub errors: Errors,
+    /// The sale may be recorded: the form keeps the key it was sent with, and is answered with
+    /// `UNCONFIRMED`, so sending it again is the same sale.
+    pub unconfirmed: bool,
+}
+
+/// The API's code for a sale that may already be recorded.
+const SALE_UNCONFIRMED: &str = "offline_sale_unconfirmed";
+
+/// The status of a form drawn again for a sale that may be recorded. The runtime gives a form a new
+/// key after any answer below 500, and the next press would then record a second sale.
+pub const UNCONFIRMED: corten::http::StatusCode = corten::http::StatusCode::SERVICE_UNAVAILABLE;
+
+/// What the form says of a sale the API did not record or could not confirm, and whether it may be
+/// recorded all the same; none for a failure the API has no words for.
+pub fn unsold(error: &ApiError) -> Option<(Errors, bool)> {
+    let (message, unconfirmed) = match error {
+        ApiError::Status { code: Some(code), message, .. } if code == SALE_UNCONFIRMED => (message.as_str(), true),
+        _ => (error.refusal()?, false),
+    };
+    let mut errors = Errors::new();
+    errors.add_form(message);
+    Some((errors, unconfirmed))
 }
 
 /// The screen's view model: what the page shows and what a data client gets.
@@ -448,13 +470,19 @@ async fn render(
                 .patch(html! { <views::CreateItemForm t={t} p={p} m={m} viewer={viewer} screen={&screen} create={&create} /> });
         }
     }
-    let code = if posted.is_some() || sale.is_some() { UNPROCESSABLE } else { corten::http::StatusCode::OK };
+    let code = match &sale {
+        Some(draft) if draft.unconfirmed => UNCONFIRMED,
+        Some(_) => UNPROCESSABLE,
+        None if posted.is_some() => UNPROCESSABLE,
+        None => corten::http::StatusCode::OK,
+    };
     // Record sale's form, as typed after a refusal, else empty.
     let sale = sale.or_else(|| {
         screen.selling().map(|item| SaleDraft {
             item_id: item.item_id.clone(),
             input: SaleInput::default(),
             errors: Errors::new(),
+            unconfirmed: false,
         })
     });
     let (title, head) = (
@@ -581,8 +609,8 @@ fn created(req: &Req, create: &CreateItem, id: &str, attempt: &str, receipt: Opt
     }
 }
 
-/// Record sale: the list with what the sale did, read after its receipt; a refused one is its
-/// dialog again with what was typed.
+/// Record sale: the list with what the sale did, read after its receipt; a refused one, or one that
+/// may be recorded, is its dialog again with what was typed.
 pub(crate) async fn sale(
     req: Req,
     Caller(Seller(viewer)): Caller<Seller>,
@@ -594,24 +622,36 @@ pub(crate) async fn sale(
     let (id, place) = (route.id, route.place);
     let p: Pilot = req.t();
     let caller = config.platform.caller(&headers, config.proto, None);
-    let errors = match input.command(p, can_honor(&viewer)) {
+    let (errors, unconfirmed) = match input.command(p, can_honor(&viewer)) {
         Ok(command) => match caller.offline_sale(&id, &command).await {
             Ok((result, receipt)) => return sold(&req, &place, &result, receipt),
             Err(error) if error.status().is_some_and(|s| s.as_u16() == 401) => return sign_in(&req),
-            Err(error) => match error.refusal() {
-                Some(message) => {
-                    let mut errors = Errors::new();
-                    errors.add_form(message);
-                    errors
-                }
+            Err(error) => match unsold(&error) {
+                Some(unsold) => unsold,
                 None => {
                     return Err(corten::Error::new(error).with_status(corten::http::StatusCode::BAD_GATEWAY));
                 }
             },
         },
-        Err(errors) => errors,
+        Err(errors) => (errors, false),
     };
-    let draft = SaleDraft { item_id: id, input, errors };
+    let draft = SaleDraft { item_id: id, input, errors, unconfirmed };
+    // Drawn without reading the list again: what could not confirm the sale may not answer that either.
+    if draft.unconfirmed
+        && let Some(script) = req.action()
+    {
+        let form = html! {
+            <views::SaleForm
+                t={req.t()}
+                p={p}
+                action={place.sale_to(&draft.item_id)}
+                draft={&draft}
+                can_honor={can_honor(&viewer)}
+                autofocus={true}
+            />
+        };
+        return script.patch_with_status(UNCONFIRMED, form);
+    }
     render(&req, &viewer, &config, &headers, &place, &Check::default(), CreateItem::read(&Raw::new()), Some(draft), None).await
 }
 
