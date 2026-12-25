@@ -582,6 +582,8 @@ function createOrderInputDb(
       if (sql.includes("SELECT operation.operation_key") && sql.includes("'payment-creation'")) {
         const rows = [];
         for (const [operation, claim] of creationClaims) {
+          if (rows.length === Number(params?.[1])) break;
+          if ((params?.[3] as readonly string[] | undefined)?.includes(operation)) continue;
           if (claim.expires <= Date.now() && creations.get(operation)?.status === "pending") {
             creationClaims.set(operation, { owner: params?.[0], expires: Date.now() + Number(params?.[2]) });
             rows.push(creations.get(operation));
@@ -2110,6 +2112,52 @@ describe("payment runtime", () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it("claims each unresolved creation when its turn comes, once in a pass", async () => {
+    const db = createOrderInputDb();
+    for (const id of ["1", "2", "3"]) {
+      await db.query("INSERT INTO payments_provider_operations", [
+        `op_${id}`,
+        "stripe",
+        "payment-session-create",
+        null,
+        `pay_${id}`,
+        `key_${id}`,
+        null,
+        "record-before-send",
+      ]);
+      await db.query("INSERT INTO payments_work_claims 'payment-creation'", [`op_${id}`, "request"]);
+    }
+    const claimed = () =>
+      db.query.mock.calls.filter(([sql]) => sql.includes("WITH candidates") && sql.includes("'payment-creation'"))
+        .length;
+    const turns: [string, number][] = [];
+    const { eventStore } = createInMemoryEventStore();
+    const services = createPaymentRuntime({
+      eventStore: {
+        ...eventStore,
+        readStream: async (input) => {
+          turns.push([input.streamId, claimed()]);
+          return eventStore.readStream(input);
+        },
+      },
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      processorGateway: createProcessorGateway(),
+    });
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    try {
+      await expect(services.scanPaymentsNeedingReconciliation({ limit: 2 }, context)).resolves.toMatchObject({
+        provider_operations_checked: 2,
+      });
+    } finally {
+      clock.mockRestore();
+    }
+    expect(turns).toEqual([
+      ["payments.payment-pay_1", 1],
+      ["payments.payment-pay_2", 2],
+    ]);
   });
 
   it("exposes a projected Payment with no processor reference or kind without a provider lookup", async () => {

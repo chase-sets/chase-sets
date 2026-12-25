@@ -3007,11 +3007,23 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       const payments = await listPaymentsNeedingReconciliation(deps.db, params);
       const providerOperations = await listPaymentProviderOperationsNeedingReconciliation(deps.db, params);
       const creationOwnerId = createId("claim");
-      const creations = await claimPaymentCreations(deps.db, creationOwnerId, params?.limit, params?.claimTtlMs);
+      const creationLimit = Math.max(1, Math.min(params?.limit ?? 100, 500));
+      const checkedCreations: string[] = [];
       let repaired = 0;
       let providerOperationsResolved = 0;
 
-      for (const { payment_id, operation_key } of creations) {
+      // Claimed one at a time, so a claim does not run out while the ones before it are checked.
+      while (checkedCreations.length < creationLimit) {
+        const [creation] = await claimPaymentCreations(
+          deps.db,
+          creationOwnerId,
+          1,
+          params?.claimTtlMs,
+          checkedCreations,
+        );
+        if (!creation) break;
+        const { payment_id, operation_key } = creation;
+        checkedCreations.push(operation_key);
         try {
           const outcome = await creationRecovery.reconcile(
             {
@@ -3086,7 +3098,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         repaired,
         attention: attentionItems.length,
         payment_ids: payments.map((payment) => payment.payment_id),
-        provider_operations_checked: providerOperations.length + creations.length,
+        provider_operations_checked: providerOperations.length + checkedCreations.length,
         provider_operations_resolved: providerOperationsResolved,
         attention_items: attentionItems,
       };
