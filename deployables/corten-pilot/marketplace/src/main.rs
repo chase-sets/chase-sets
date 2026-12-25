@@ -60,6 +60,7 @@ mod payment_start;
 mod payout_setup;
 mod picks;
 mod postage;
+mod postage_settings;
 mod pricing_health;
 mod public_listing;
 mod public_read_cache;

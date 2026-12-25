@@ -80,9 +80,7 @@ function buildRequest(overrides: Partial<SupportRequestDetail> = {}): SupportReq
     pending_offer: null,
     resolution: null,
     closed_at: null,
-    cancellation_reason: null,
     escalated_at: null,
-    escalated_by_account_id: null,
     escalated_by_role: null,
     escalation_reason: null,
     return_refund_gate_status: null,
@@ -90,13 +88,8 @@ function buildRequest(overrides: Partial<SupportRequestDetail> = {}): SupportReq
     return_refund_release_due_at: null,
     return_condition_disputed_at: null,
     remedy: null,
-    remedy_approval: null,
-    contested: false,
+    customerRemedyStatus: null,
     case_presentation: "decision-pending",
-    closure_eligible: false,
-    closure_blocking_reasons: [],
-    next_remedy_action: null,
-    remedy_repair_guidance: [],
     ...overrides,
   };
 }
@@ -392,7 +385,6 @@ describe("SupportRequestDetailPage", () => {
       ],
       responses: [],
       escalated_at: "2026-07-15T10:00:00.000Z",
-      escalated_by_account_id: "acc_buyer",
       escalated_by_role: "buyer",
       escalation_reason: "The parties could not agree.",
       resolution: {
@@ -403,8 +395,7 @@ describe("SupportRequestDetailPage", () => {
         resolvedByRole: "support",
         resolvedAt: "2026-07-15T11:00:00.000Z",
         responsibility: "carrier",
-        evidenceBasis: { type: "operator-finding", reference: "support-workbench.finding.v1" },
-        responsibilityReasonCode: "product-damaged.carrier-damage",
+        evidenceBasis: { type: "operator-finding" },
       },
       case_presentation: "decision-made",
     });

@@ -2,6 +2,7 @@ import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/pu
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { BoughtPostageLabel, PostageLabelProvider, PostageProviderMode } from "@chase-sets/postage-labels";
 import type { ChannelPostageService, LabelVoid, NotBoughtReason, PackageState } from "../domain/postage";
+import type { ChannelShippingPreferences } from "../domain/shipping-preferences";
 import type { LabelSheetSize } from "./label-sheets";
 import type { CardDetails } from "./pick-contract";
 
@@ -74,6 +75,11 @@ export type PostageSelection = Readonly<{
   separate?: readonly string[];
   /** What the seller's scale read for a package, in ounces, by the package's first order. */
   weights?: Readonly<Record<string, number>>;
+  /**
+   * The service the seller chose for a package, by the package's first order. One the package cannot
+   * be sent with is not used: the review shows what it ships with instead.
+   */
+  services?: Readonly<Record<string, ChannelPostageService>>;
 }>;
 export type PostageConfirmation = PostageSelection & Readonly<{ attempt: string; digest: string }>;
 
@@ -113,6 +119,12 @@ export type PostagePackageView = Readonly<{
    */
   weightOunces?: number;
   weighed: boolean;
+  /** The seller chose this service for the package themselves. */
+  chosen?: true;
+  /** In a review: the services this package's size, value and shipping choice allow. */
+  serviceChoices?: readonly ChannelPostageService[];
+  /** In a review: the service it ships with when the seller chooses none. */
+  plannedService?: ChannelPostageService;
 }>;
 
 export type PostageExclusion = Readonly<{
@@ -163,6 +175,8 @@ export type PostagePreview = Readonly<{
    * confirm and nothing to buy.
    */
   quoting?: Readonly<{ quotedCount: number; packageCount: number }>;
+  /** The seller's own shipping preferences these packages were planned with, when they saved any. */
+  preferences?: ChannelShippingPreferences;
 }>;
 
 export type PostageBatchPackage = PostagePackageView &
@@ -202,6 +216,8 @@ export type PostageBatch = Readonly<{
   packages: readonly PostageBatchPackage[];
   /** One line per kind of problem, in the seller's words. */
   notices: readonly PostageNotice[];
+  /** The seller's own shipping preferences when they confirmed it. A later change never alters it. */
+  preferences?: ChannelShippingPreferences;
 }>;
 
 /** A recent batch the seller has not finished: labels still to buy, or purchases being checked. */
@@ -243,7 +259,14 @@ export type PackageSlip = Readonly<{
   number: number;
   /** Null when the channel keeps the address and did not give it now. The label shows it. */
   shipTo: DocumentAddress | null;
+  /** The address its label was bought with. Null when that is not known or not complete. */
   shipFrom: DocumentAddress | null;
+  /**
+   * Why `shipFrom` is null. `not-set`: its storage location has no full name and address now.
+   * `changed`: the location has one, but the label's cannot be told, as when it changed since.
+   * `unread`: the storage locations could not be read just now.
+   */
+  shipFromMissing?: "not-set" | "changed" | "unread";
   orders: readonly Readonly<{
     externalOrderReference: string;
     lines: readonly (CardDetails & Readonly<{ quantity: number }>)[];
