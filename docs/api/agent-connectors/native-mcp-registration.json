@@ -7056,6 +7056,479 @@
       ]
     },
     {
+      "name": "fulfillment.get-channel-shipping-preferences",
+      "title": "Get Channel Shipping Preferences",
+      "description": "Read how a seller packs and sends channel orders: cards per letter, packing weights and the service for expedited orders, with the limits that always apply.",
+      "service_id": "fulfillment",
+      "risk": "read",
+      "access_scope": "account",
+      "required_permissions": [
+        "fulfillment.view"
+      ],
+      "required_scopes": [
+        "fulfillment:read"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "accountId"
+        ],
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Authenticated account scope."
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "accountId",
+          "saved",
+          "version",
+          "preferences",
+          "standard",
+          "limits"
+        ],
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Authenticated seller account."
+          },
+          "saved": {
+            "type": "boolean",
+            "description": "Whether the seller saved their own preferences. Until then the standard ones apply."
+          },
+          "version": {
+            "type": "integer",
+            "description": "Version to send back with an update."
+          },
+          "preferences": {
+            "type": "object",
+            "description": "The preferences in use now.",
+            "additionalProperties": false,
+            "properties": {
+              "maxLetterCards": {
+                "type": "integer",
+                "description": "The most cards sent in one letter."
+              },
+              "envelopeWeightOunces": {
+                "type": "number",
+                "description": "What a letter weighs without its cards, in ounces, to a tenth."
+              },
+              "parcelPackingWeightOunces": {
+                "type": "number",
+                "description": "What a parcel weighs without its contents, in ounces, to a tenth."
+              },
+              "expeditedService": {
+                "type": "string",
+                "description": "USPS service for orders whose buyer chose expedited shipping.",
+                "enum": [
+                  "Priority",
+                  "GroundAdvantage"
+                ]
+              }
+            },
+            "required": [
+              "maxLetterCards",
+              "envelopeWeightOunces",
+              "parcelPackingWeightOunces",
+              "expeditedService"
+            ]
+          },
+          "standard": {
+            "type": "object",
+            "description": "The preferences used by a seller who saved none.",
+            "additionalProperties": false,
+            "properties": {
+              "maxLetterCards": {
+                "type": "integer",
+                "description": "The most cards sent in one letter."
+              },
+              "envelopeWeightOunces": {
+                "type": "number",
+                "description": "What a letter weighs without its cards, in ounces, to a tenth."
+              },
+              "parcelPackingWeightOunces": {
+                "type": "number",
+                "description": "What a parcel weighs without its contents, in ounces, to a tenth."
+              },
+              "expeditedService": {
+                "type": "string",
+                "description": "USPS service for orders whose buyer chose expedited shipping.",
+                "enum": [
+                  "Priority",
+                  "GroundAdvantage"
+                ]
+              }
+            },
+            "required": [
+              "maxLetterCards",
+              "envelopeWeightOunces",
+              "parcelPackingWeightOunces",
+              "expeditedService"
+            ]
+          },
+          "limits": {
+            "type": "object",
+            "description": "What can be chosen, and the carrier and value rules that no preference changes.",
+            "additionalProperties": false,
+            "properties": {
+              "maxLetterCards": {
+                "type": "integer",
+                "description": "The highest letter card count that can be chosen."
+              },
+              "envelopeWeightOunces": {
+                "type": "object",
+                "description": "Allowed envelope weight in ounces.",
+                "additionalProperties": false,
+                "properties": {
+                  "min": {
+                    "type": "number",
+                    "description": "Lowest allowed."
+                  },
+                  "max": {
+                    "type": "number",
+                    "description": "Highest allowed."
+                  }
+                },
+                "required": [
+                  "min",
+                  "max"
+                ]
+              },
+              "parcelPackingWeightOunces": {
+                "type": "object",
+                "description": "Allowed parcel packing weight in ounces.",
+                "additionalProperties": false,
+                "properties": {
+                  "min": {
+                    "type": "number",
+                    "description": "Lowest allowed."
+                  },
+                  "max": {
+                    "type": "number",
+                    "description": "Highest allowed."
+                  }
+                },
+                "required": [
+                  "min",
+                  "max"
+                ]
+              },
+              "letterWeightOunces": {
+                "type": "number",
+                "description": "A heavier package ships as a parcel."
+              },
+              "letterThicknessInches": {
+                "type": "number",
+                "description": "A thicker package ships as a parcel."
+              },
+              "trackedFromAmount": {
+                "type": "number",
+                "description": "Orders of this many US dollars or more ship tracked."
+              },
+              "signatureFromAmount": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Orders of this many US dollars or more need a signature, or null when none do."
+              },
+              "insuranceFromAmount": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Orders of this many US dollars or more are insured, or null when none are."
+              }
+            },
+            "required": [
+              "maxLetterCards",
+              "envelopeWeightOunces",
+              "parcelPackingWeightOunces",
+              "letterWeightOunces",
+              "letterThicknessInches",
+              "trackedFromAmount",
+              "signatureFromAmount",
+              "insuranceFromAmount"
+            ]
+          }
+        }
+      },
+      "confirmation_required": false,
+      "idempotency_key": "not-applicable",
+      "dry_run_supported": false,
+      "expected_usage": [
+        "Use before changing the preferences, or to explain why a channel order ships as a letter or a parcel."
+      ]
+    },
+    {
+      "name": "fulfillment.update-channel-shipping-preferences",
+      "title": "Update Channel Shipping Preferences",
+      "description": "Save how a seller packs and sends channel orders. It applies to postage reviewed from now on, never to labels already bought.",
+      "service_id": "fulfillment",
+      "risk": "sensitive",
+      "access_scope": "account",
+      "required_permissions": [
+        "fulfillment.manage"
+      ],
+      "required_scopes": [
+        "fulfillment:write"
+      ],
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "accountId",
+          "version",
+          "preferences",
+          "idempotencyKey",
+          "confirmationText"
+        ],
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Authenticated account scope."
+          },
+          "version": {
+            "type": "integer",
+            "description": "Version from fulfillment.get-channel-shipping-preferences."
+          },
+          "preferences": {
+            "type": "object",
+            "description": "The whole set of preferences to save.",
+            "additionalProperties": false,
+            "properties": {
+              "maxLetterCards": {
+                "type": "integer",
+                "description": "The most cards sent in one letter."
+              },
+              "envelopeWeightOunces": {
+                "type": "number",
+                "description": "What a letter weighs without its cards, in ounces, to a tenth."
+              },
+              "parcelPackingWeightOunces": {
+                "type": "number",
+                "description": "What a parcel weighs without its contents, in ounces, to a tenth."
+              },
+              "expeditedService": {
+                "type": "string",
+                "description": "USPS service for orders whose buyer chose expedited shipping.",
+                "enum": [
+                  "Priority",
+                  "GroundAdvantage"
+                ]
+              }
+            },
+            "required": [
+              "maxLetterCards",
+              "envelopeWeightOunces",
+              "parcelPackingWeightOunces",
+              "expeditedService"
+            ]
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "description": "Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it."
+          },
+          "confirmationText": {
+            "type": "string",
+            "description": "Exact user or policy confirmation text."
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "Confirm this exact action."
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "accountId",
+          "saved",
+          "version",
+          "preferences",
+          "standard",
+          "limits"
+        ],
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "description": "Authenticated seller account."
+          },
+          "saved": {
+            "type": "boolean",
+            "description": "Whether the seller saved their own preferences. Until then the standard ones apply."
+          },
+          "version": {
+            "type": "integer",
+            "description": "Version to send back with an update."
+          },
+          "preferences": {
+            "type": "object",
+            "description": "The preferences in use now.",
+            "additionalProperties": false,
+            "properties": {
+              "maxLetterCards": {
+                "type": "integer",
+                "description": "The most cards sent in one letter."
+              },
+              "envelopeWeightOunces": {
+                "type": "number",
+                "description": "What a letter weighs without its cards, in ounces, to a tenth."
+              },
+              "parcelPackingWeightOunces": {
+                "type": "number",
+                "description": "What a parcel weighs without its contents, in ounces, to a tenth."
+              },
+              "expeditedService": {
+                "type": "string",
+                "description": "USPS service for orders whose buyer chose expedited shipping.",
+                "enum": [
+                  "Priority",
+                  "GroundAdvantage"
+                ]
+              }
+            },
+            "required": [
+              "maxLetterCards",
+              "envelopeWeightOunces",
+              "parcelPackingWeightOunces",
+              "expeditedService"
+            ]
+          },
+          "standard": {
+            "type": "object",
+            "description": "The preferences used by a seller who saved none.",
+            "additionalProperties": false,
+            "properties": {
+              "maxLetterCards": {
+                "type": "integer",
+                "description": "The most cards sent in one letter."
+              },
+              "envelopeWeightOunces": {
+                "type": "number",
+                "description": "What a letter weighs without its cards, in ounces, to a tenth."
+              },
+              "parcelPackingWeightOunces": {
+                "type": "number",
+                "description": "What a parcel weighs without its contents, in ounces, to a tenth."
+              },
+              "expeditedService": {
+                "type": "string",
+                "description": "USPS service for orders whose buyer chose expedited shipping.",
+                "enum": [
+                  "Priority",
+                  "GroundAdvantage"
+                ]
+              }
+            },
+            "required": [
+              "maxLetterCards",
+              "envelopeWeightOunces",
+              "parcelPackingWeightOunces",
+              "expeditedService"
+            ]
+          },
+          "limits": {
+            "type": "object",
+            "description": "What can be chosen, and the carrier and value rules that no preference changes.",
+            "additionalProperties": false,
+            "properties": {
+              "maxLetterCards": {
+                "type": "integer",
+                "description": "The highest letter card count that can be chosen."
+              },
+              "envelopeWeightOunces": {
+                "type": "object",
+                "description": "Allowed envelope weight in ounces.",
+                "additionalProperties": false,
+                "properties": {
+                  "min": {
+                    "type": "number",
+                    "description": "Lowest allowed."
+                  },
+                  "max": {
+                    "type": "number",
+                    "description": "Highest allowed."
+                  }
+                },
+                "required": [
+                  "min",
+                  "max"
+                ]
+              },
+              "parcelPackingWeightOunces": {
+                "type": "object",
+                "description": "Allowed parcel packing weight in ounces.",
+                "additionalProperties": false,
+                "properties": {
+                  "min": {
+                    "type": "number",
+                    "description": "Lowest allowed."
+                  },
+                  "max": {
+                    "type": "number",
+                    "description": "Highest allowed."
+                  }
+                },
+                "required": [
+                  "min",
+                  "max"
+                ]
+              },
+              "letterWeightOunces": {
+                "type": "number",
+                "description": "A heavier package ships as a parcel."
+              },
+              "letterThicknessInches": {
+                "type": "number",
+                "description": "A thicker package ships as a parcel."
+              },
+              "trackedFromAmount": {
+                "type": "number",
+                "description": "Orders of this many US dollars or more ship tracked."
+              },
+              "signatureFromAmount": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Orders of this many US dollars or more need a signature, or null when none do."
+              },
+              "insuranceFromAmount": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Orders of this many US dollars or more are insured, or null when none are."
+              }
+            },
+            "required": [
+              "maxLetterCards",
+              "envelopeWeightOunces",
+              "parcelPackingWeightOunces",
+              "letterWeightOunces",
+              "letterThicknessInches",
+              "trackedFromAmount",
+              "signatureFromAmount",
+              "insuranceFromAmount"
+            ]
+          }
+        }
+      },
+      "confirmation_required": true,
+      "idempotency_key": "required",
+      "dry_run_supported": false,
+      "expected_usage": [
+        "Use after reading the current preferences and confirming the change with the seller."
+      ]
+    },
+    {
       "name": "fulfillment.list-shipments",
       "title": "List Shipments",
       "description": "List shipments for purchases or sales.",

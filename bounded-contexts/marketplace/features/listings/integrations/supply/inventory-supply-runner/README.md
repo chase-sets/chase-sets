@@ -93,10 +93,11 @@ that waits for something else, is written then instead of at its item's next
 fact.
 
 An item with no registry makes the group search `event_store_events` for the
-listings created for it, by type and payload and without an index on the
-payload. The incumbent runs the same search. Before cutover, count the
-`marketplace.listing.created` events and time that search against the group's
-5 second statement limit.
+listings created for it, by type and payload. The incumbent runs the same
+search, and `marketplace_listing_created_item_idx` serves both. Before cutover,
+confirm that the index is there and valid: without it the search reads every
+`marketplace.listing.created` event inside the group's 5 second statement
+limit.
 
 A census copies Marketplace's own listing, capacity and seller availability
 streams into its target. Name `policy-market`, `listing-catalog` and
