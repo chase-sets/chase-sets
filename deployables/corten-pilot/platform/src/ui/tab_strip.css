@@ -1,5 +1,5 @@
 /* Listed after the kit's tabs.css: only how the tabs share the width, until
-   https://github.com/corten-run/corten/issues/3716 closes. */
+   the pinned Corten fixes https://github.com/corten-run/corten/issues/3716. */
 .tab-strip {
   display: contents;
 }
