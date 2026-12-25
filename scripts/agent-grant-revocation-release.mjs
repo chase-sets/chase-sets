@@ -18,6 +18,26 @@ const podPnpmExec = [
   "exec",
   "tsx",
 ];
+const activationCommand = "scripts/activate-agent-grant-revocation.mts";
+const apiDirectory = "deployables/platform-api";
+const activationBundle = "dist/activate-agent-grant-revocation.js";
+// The read runs in the pod of the release being replaced, whose image may predate the bundle. Only a missing bundle
+// starts the source: one that exists and fails must refuse, so nothing after `then` can reach the last line.
+const podStatusCommand = [
+  "sh",
+  "-c",
+  [
+    `if [ -e ${apiDirectory}/${activationBundle} ]; then`,
+    `  cd ${apiDirectory} || exit 1`,
+    `  exec node --enable-source-maps ${activationBundle} --status`,
+    "fi",
+    'exec "$@"',
+  ].join("\n"),
+  "sh",
+  ...podPnpmExec,
+  activationCommand,
+  "--status",
+];
 const component = "app.kubernetes.io/component";
 const sha = /^[a-f0-9]{40}$/;
 const digestPattern = /^sha256:[a-f0-9]{64}$/;
@@ -509,18 +529,7 @@ function activationStatus(namespace, run) {
   if (!pod?.metadata?.name) throw new Error("revocation_status_api_pod_missing");
   const status = readStatusJson(
     run,
-    [
-      "exec",
-      "-n",
-      namespace,
-      pod.metadata.name,
-      "-c",
-      "platform-api",
-      "--",
-      ...podPnpmExec,
-      "scripts/activate-agent-grant-revocation.mts",
-      "--status",
-    ],
+    ["exec", "-n", namespace, pod.metadata.name, "-c", "platform-api", "--", ...podStatusCommand],
     "exec",
   );
   if (!["activated", "dormant"].includes(status?.state)) throw new Error("revocation_status_response_invalid");
@@ -630,7 +639,7 @@ async function activate(options, { run, spawn }) {
           container.name,
           "--",
           ...podPnpmExec,
-          "scripts/activate-agent-grant-revocation.mts",
+          activationCommand,
           "--support",
         ]),
       );
@@ -652,18 +661,7 @@ async function activate(options, { run, spawn }) {
   // Removing it after a lost commit reply would allow a pre-support rollback.
   const child = spawn(
     "kubectl",
-    [
-      "exec",
-      "-i",
-      "-n",
-      options.namespace,
-      api.id,
-      "-c",
-      "platform-api",
-      "--",
-      ...podPnpmExec,
-      "scripts/activate-agent-grant-revocation.mts",
-    ],
+    ["exec", "-i", "-n", options.namespace, api.id, "-c", "platform-api", "--", ...podPnpmExec, activationCommand],
     { stdio: ["pipe", "pipe", "pipe"], timeout: 60_000 },
   );
   const exited = new Promise((resolve, reject) => {

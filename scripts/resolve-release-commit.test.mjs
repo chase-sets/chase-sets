@@ -237,7 +237,7 @@ describe("resolve release commit", () => {
 
   it("dispatches the admitted SHA across new merges, never a stale start or an unverified lineage", () => {
     const workflow = parse(readFileSync(resolve(".github/workflows/platform-release-candidate.yml"), "utf8"));
-    const [, admission, guard, dispatch] = workflow.jobs["dispatch-release-candidate"].steps;
+    const [, admission, guard, , dispatch] = workflow.jobs["dispatch-release-candidate"].steps;
     expect(admission).toMatchObject({ id: "candidate", env: { RELEASE_COMMIT: "${{ github.sha }}" } });
     expect(guard).toMatchObject({
       id: "guard",

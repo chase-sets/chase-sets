@@ -4693,6 +4693,15 @@
               "if": null,
               "outputReferences": ["steps.artifact.outputs.artifact-digest", "steps.artifact.outputs.artifact-id"],
               "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event_name == 'schedule' && github.run_attempt == 1 }}",
+              "outputReferences": [],
+              "artifact": null
             }
           ],
           "secretReferences": []
@@ -5684,6 +5693,15 @@
                 "ifNoFilesFound": "error",
                 "runId": null
               }
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event_name == 'schedule' && github.run_attempt == 1 }}",
+              "outputReferences": [],
+              "artifact": null
             }
           ],
           "secretReferences": []
@@ -7827,6 +7845,15 @@
                 "ifNoFilesFound": "error",
                 "runId": null
               }
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event_name == 'schedule' && github.run_attempt == 1 }}",
+              "outputReferences": [],
+              "artifact": null
             }
           ],
           "secretReferences": []
@@ -10034,8 +10061,8 @@
         {
           "id": "compose-preview-smoke",
           "name": "Compose Boot Smoke",
-          "needs": ["change-scope", "static", "static-source", "typecheck"],
-          "if": "!cancelled() && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.compose_preview_smoke_required == 'true' && (needs['change-scope'].outputs.static_required != 'true' ||\n (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&\n(needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success')\n",
+          "needs": ["change-scope"],
+          "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.compose_preview_smoke_required == 'true'",
           "uses": "./.github/workflows/platform-compose-boot-smoke.yml",
           "runsOn": null,
           "timeoutMinutes": null,
@@ -13447,6 +13474,15 @@
               "run": false,
               "if": "${{ contains(needs.*.result, 'failure') }}",
               "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event.schedule == '17 10 * * *' && github.run_attempt == 1 && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.discover-preview-cleanup.outputs.result != 'warning' }}",
+              "outputReferences": ["needs.discover-preview-cleanup.outputs.result"],
               "artifact": null
             }
           ],
@@ -17866,7 +17902,7 @@
           "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 5,
+          "timeoutMinutes": 130,
           "environment": null,
           "permissions": {
             "actions": "write",
@@ -17902,6 +17938,15 @@
               "run": true,
               "if": "steps.candidate.outputs.admitted == 'true'",
               "outputReferences": ["steps.candidate.outputs.admitted"],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Let a waiting operator run start first",
+              "uses": null,
+              "run": true,
+              "if": "steps.guard.outcome == 'success'",
+              "outputReferences": [],
               "artifact": null
             },
             {

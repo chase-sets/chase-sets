@@ -78,6 +78,22 @@ pub fn outcome(t: AgentsMsg, value: &str) -> String {
     machine(t, known, t.value_family_outcome(), value)
 }
 
+/// Why a call was refused, failed or not run again (`AGENT_ACTIVITY_REASONS`), else that it is not known.
+fn reason(p: Pilot, code: &str) -> &'static str {
+    match code {
+        "access-removed" => p.agents_reason_access_removed(),
+        "permission-not-granted" => p.agents_reason_permission_not_granted(),
+        "account-mismatch" => p.agents_reason_account_mismatch(),
+        "confirmation-missing" => p.agents_reason_confirmation_missing(),
+        "invalid-request" => p.agents_reason_invalid_request(),
+        "too-many-requests" => p.agents_reason_too_many_requests(),
+        "unavailable" => p.agents_reason_unavailable(),
+        "repeated-request" => p.agents_reason_repeated_request(),
+        "request-failed" => p.agents_reason_request_failed(),
+        _ => p.agents_reason_unknown(),
+    }
+}
+
 fn status_tone(status: &str) -> BadgeTone {
     match status {
         "active" => BadgeTone::Success,
@@ -357,10 +373,12 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Re
                                             </span>
                                         </dd>
                                     </div>
-                                    <div>
-                                        <dt>{t.detail_activity_reason()}</dt>
-                                        <dd>{call.reason.as_deref().unwrap_or("\u{2014}")}</dd>
-                                    </div>
+                                    if let Some(code) = &call.reason_code {
+                                        <div>
+                                            <dt>{t.detail_activity_reason()}</dt>
+                                            <dd>{reason(p, code)}</dd>
+                                        </div>
+                                    }
                                 </dl>
                             </li>
                         }

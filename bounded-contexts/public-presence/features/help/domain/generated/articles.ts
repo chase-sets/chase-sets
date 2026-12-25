@@ -2502,7 +2502,17 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Conditions below Mint do not carry a mandatory photo, but adding one still helps a buyer commit and reduces the chance of a not-as-described dispute later. An accurate condition and a clear photo are your best defense if a buyer questions the item.",
+              "A condition below Mint does not by itself require a photo, but a higher-value listing needs at least one photo at any condition. See ",
+          },
+          {
+            type: "link",
+            label: "Higher-value listings",
+            href: "#higher-value-listings",
+          },
+          {
+            type: "text",
+            value:
+              ". When a photo is optional, adding one still helps a buyer commit and reduces the chance of a not-as-described dispute later. An accurate condition and a clear photo are your best defense if a buyer questions the item.",
           },
         ],
       },
@@ -2578,7 +2588,7 @@ export const helpArticles = [
             {
               type: "text",
               value:
-                " — the number printed on the slab label. It is required for every graded listing. Enter the exact digits from the label: under the active listing-evidence policy, Chase Sets may check the number against that company's format.",
+                " — the number printed on the slab label. It is required for every graded listing. Enter it exactly as the label shows it, including any letters: under the active listing-evidence policy, Chase Sets may check the number against that company's format.",
             },
           ],
         ],
@@ -2635,7 +2645,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Listings above a price threshold carry an added seller-trust requirement: your account needs enough completed-sale reviews, or a qualifying seller badge, before the listing can go live. This keeps the highest-value listings anchored to a track record and is separate from the photo requirement — a high-value listing must meet both.",
+              "Listings at or above a price threshold need at least one photo, whatever their condition, and carry an added seller-trust requirement: your account needs enough completed-sale reviews, or a qualifying seller badge, before the listing can go live. This keeps the highest-value listings anchored to a track record. Meeting the seller requirement does not replace the photo — a high-value listing must meet both.",
           },
         ],
       },

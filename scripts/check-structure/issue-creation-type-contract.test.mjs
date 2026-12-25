@@ -800,7 +800,7 @@ describe("issue creation type contract", () => {
       }
     }
     expect([...new Set(callers)].sort()).toEqual(sharedCallers);
-    expect(count).toBe(39);
+    expect(count).toBe(43);
   });
 
   it("discovers creator callers by action, direct script, ops alias and create target, rejecting suppression at each node", () => {

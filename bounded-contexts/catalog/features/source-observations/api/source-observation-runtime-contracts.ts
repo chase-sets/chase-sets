@@ -154,7 +154,7 @@ export type BulkSourceObservationReapplyResult = Readonly<{
 }>;
 
 export type BulkSourceObservationProgress = Readonly<{
-  phase: "queued" | "processing" | "waiting-for-extension" | "completed" | "failed";
+  phase: "queued" | "processing" | "waiting-for-extension" | "completed" | "failed" | "cancelled";
   completed: number;
   total: number;
   currentName: string | null;
@@ -313,15 +313,24 @@ export type CatalogMergeCandidateBulkJob = Readonly<{
   promotionApplicationVersion: typeof catalogMergeCandidatePromotionApplicationVersion | null;
   scopeRecordId: string;
   reason: string;
-  status: SourceObservationBulkJobStatus;
+  /** `cancelled` is an operator's stop: final, and never resumed. */
+  status: SourceObservationBulkJobStatus | "cancelled";
   progress: BulkSourceObservationProgress;
   result: CatalogMergeCandidateBulkJobResult | null;
   errorMessage: string | null;
+  /** Present only on a cancelled job. A candidate already being worked on moves from left to done when it finishes. */
+  cancellation?: Readonly<{ done: number; left: number }>;
   createdAt: string;
   startedAt: string | null;
   completedAt: string | null;
   updatedAt: string;
 }>;
+
+/**
+ * Durable jobs have no cancelled state, so an operator's cancel is stored as a
+ * failed job with this message and read back as `cancelled`.
+ */
+export const OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE = "Operator cancelled candidate review job.";
 
 export type CatalogMergeCandidateBulkJobPage = Readonly<{
   items: readonly CatalogMergeCandidateBulkJob[];
@@ -1093,7 +1102,16 @@ export type CatalogMergeCandidateBulkJobServices = Readonly<{
     kind?: CatalogMergeCandidateBulkJobKind | null;
     cursor?: string | null;
   }) => Promise<CatalogMergeCandidateBulkJobPage>;
-  /** The latest 50 failed jobs for this scope and operator, separate from completed pagination. */
+  /**
+   * Stops a queued or running job for the operator who started it: the candidate in progress finishes and no later one
+   * starts. Nothing already done is undone. Returns null when the operator has no such job, and the job as it stands
+   * when it already ended, so callers check for `cancelled`.
+   */
+  cancelCatalogMergeCandidateBulkJob: (input: {
+    jobId: string;
+    context: EventStoreContext;
+  }) => Promise<CatalogMergeCandidateBulkJob | null>;
+  /** The latest 50 failed or cancelled jobs for this scope and operator, separate from completed pagination. */
   listFailedCatalogMergeCandidateBulkJobs: (input: {
     context: EventStoreContext;
     scopeRecordId: string;

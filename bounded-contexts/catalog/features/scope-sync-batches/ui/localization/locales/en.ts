@@ -93,6 +93,8 @@ export const catalogScopeSyncBatchesEnglishTranslations = {
   "catalog.features.scopeSyncBatches.ui.page.batch.progress.summary":
     "{completed} completed · {failed} failed · {running} running · {queued} queued",
   "catalog.features.scopeSyncBatches.ui.page.cancel.batch": "Cancel batch",
+  "catalog.features.scopeSyncBatches.ui.page.cancel.batch.note":
+    "This stops the batch's imports. It does not stop a candidate promotion; cancel that on the scope's page.",
   "catalog.features.scopeSyncBatches.ui.page.resume.batch": "Resume batch",
   "catalog.features.scopeSyncBatches.ui.page.provider.circuit.open": "Provider circuit open",
   "catalog.features.scopeSyncBatches.ui.page.provider.circuit.open.description":
