@@ -39,6 +39,7 @@ export const platformOperationsWakeRegistryEntry = registryEntry({
     "settlement:settlement-liability-allocation-reserve-projection",
     "settlement:settlement-support-hold-lifecycle-projection",
     "settlement:settlement-support-hold-projection",
+    "settlement:settlement-support-hold-release-projection",
   ],
   routeDependencyIds: [
     "platform-operations.platform-feedback-detail-fresh-read",

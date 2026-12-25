@@ -187,7 +187,7 @@
       "projectionName": "settlement-support-hold-projection",
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
-      "eventTypes": ["settlement.protection-coverage.settled.v1", "settlement.wallet.ledger-entry-posted"],
+      "eventTypes": ["settlement.protection-coverage.settled.v1"],
       "order": 13,
       "projectionHandlerSetNames": ["settlement-support-hold-projection"]
     },
@@ -200,8 +200,7 @@
         "payments.payment-disputed",
         "payments.payment-fraud-warning-received",
         "payments.payment-fraud-review-opened",
-        "payments.payment-fraud-review-closed",
-        "payments.payment-refunded"
+        "payments.payment-fraud-review-closed"
       ],
       "order": 11,
       "projectionHandlerSetNames": ["settlement-support-hold-projection"]
@@ -216,11 +215,41 @@
         "support.support-request.escalated",
         "support.support-request.resolved",
         "support.support-request.closed",
-        "support.support-request.cancelled",
-        "support.support-request.refund-released.v1"
+        "support.support-request.cancelled"
       ],
       "order": 80,
       "projectionHandlerSetNames": ["settlement-support-hold-projection"]
+    },
+    {
+      "sourceContextName": "payments",
+      "projectionName": "settlement-support-hold-release-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "payments.payment-disputed",
+        "payments.payment-fraud-warning-received",
+        "payments.payment-refunded"
+      ],
+      "order": 14,
+      "projectionHandlerSetNames": ["settlement-support-hold-release-projection"]
+    },
+    {
+      "sourceContextName": "settlement",
+      "projectionName": "settlement-support-hold-release-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["settlement.protection-coverage.settled.v1", "settlement.wallet.ledger-entry-posted"],
+      "order": 15,
+      "projectionHandlerSetNames": ["settlement-support-hold-release-projection"]
+    },
+    {
+      "sourceContextName": "platform-operations",
+      "projectionName": "settlement-support-hold-release-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["support.support-request.resolved", "support.support-request.refund-released.v1"],
+      "order": 82,
+      "projectionHandlerSetNames": ["settlement-support-hold-release-projection"]
     },
     {
       "sourceContextName": "fulfillment",
@@ -325,8 +354,18 @@
     {
       "projectionName": "settlement-support-hold-projection",
       "sourceContextNames": ["platform-operations", "payments", "settlement"],
-      "projectionRevision": 2,
-      "ownedTables": ["settlement_support_holds", "settlement_support_hold_refunds"],
+      "ownedTables": ["settlement_support_holds"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "settlement-support-hold-release-projection",
+      "sourceContextNames": ["platform-operations", "payments", "settlement"],
+      "ownedTables": [
+        "settlement_support_hold_releases",
+        "settlement_support_hold_release_waits",
+        "settlement_support_hold_release_facts"
+      ],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },

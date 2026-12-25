@@ -437,8 +437,7 @@
         "payments.payment-disputed": "<function>",
         "payments.payment-fraud-warning-received": "<function>",
         "payments.payment-fraud-review-opened": "<function>",
-        "payments.payment-fraud-review-closed": "<function>",
-        "payments.payment-refunded": "<function>"
+        "payments.payment-fraud-review-closed": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -450,8 +449,7 @@
         "payments.payment-disputed",
         "payments.payment-fraud-warning-received",
         "payments.payment-fraud-review-opened",
-        "payments.payment-fraud-review-closed",
-        "payments.payment-refunded"
+        "payments.payment-fraud-review-closed"
       ],
       "streamPrefixes": "<undefined>",
       "order": 11
@@ -469,8 +467,7 @@
         "support.support-request.escalated": "<function>",
         "support.support-request.resolved": "<function>",
         "support.support-request.closed": "<function>",
-        "support.support-request.cancelled": "<function>",
-        "support.support-request.refund-released.v1": "<function>"
+        "support.support-request.cancelled": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -483,8 +480,7 @@
         "support.support-request.escalated",
         "support.support-request.resolved",
         "support.support-request.closed",
-        "support.support-request.cancelled",
-        "support.support-request.refund-released.v1"
+        "support.support-request.cancelled"
       ],
       "streamPrefixes": "<undefined>",
       "order": 80
@@ -498,6 +494,76 @@
       "subscriptionVersion": 1,
       "checkpointKey": "settlement-support-hold-projection:settlement:v1",
       "handlers": {
+        "settlement.protection-coverage.settled.v1": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["settlement.protection-coverage.settled.v1"],
+      "streamPrefixes": "<undefined>",
+      "order": 13
+    },
+    {
+      "subscriptionName": "settlement.support-hold-release-projection",
+      "handlerKind": "projection",
+      "projectionName": "settlement-support-hold-release-projection",
+      "sourceContextName": "payments",
+      "targetContextName": "settlement",
+      "subscriptionVersion": 1,
+      "checkpointKey": "settlement-support-hold-release-projection:payments:v1",
+      "handlers": {
+        "payments.payment-disputed": "<function>",
+        "payments.payment-fraud-warning-received": "<function>",
+        "payments.payment-refunded": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": [
+        "payments.payment-disputed",
+        "payments.payment-fraud-warning-received",
+        "payments.payment-refunded"
+      ],
+      "streamPrefixes": "<undefined>",
+      "order": 14
+    },
+    {
+      "subscriptionName": "settlement.support-hold-release-projection",
+      "handlerKind": "projection",
+      "projectionName": "settlement-support-hold-release-projection",
+      "sourceContextName": "platform-operations",
+      "targetContextName": "settlement",
+      "subscriptionVersion": 1,
+      "checkpointKey": "settlement-support-hold-release-projection:platform-operations:v1",
+      "handlers": {
+        "support.support-request.resolved": "<function>",
+        "support.support-request.refund-released.v1": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 100,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["support.support-request.resolved", "support.support-request.refund-released.v1"],
+      "streamPrefixes": "<undefined>",
+      "order": 82
+    },
+    {
+      "subscriptionName": "settlement.support-hold-release-projection",
+      "handlerKind": "projection",
+      "projectionName": "settlement-support-hold-release-projection",
+      "sourceContextName": "settlement",
+      "targetContextName": "settlement",
+      "subscriptionVersion": 1,
+      "checkpointKey": "settlement-support-hold-release-projection:settlement:v1",
+      "handlers": {
         "settlement.protection-coverage.settled.v1": "<function>",
         "settlement.wallet.ledger-entry-posted": "<function>"
       },
@@ -509,7 +575,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "eventTypes": ["settlement.protection-coverage.settled.v1", "settlement.wallet.ledger-entry-posted"],
       "streamPrefixes": "<undefined>",
-      "order": 13
+      "order": 15
     },
     {
       "subscriptionName": "settlement.settlement-wallet-projection",
@@ -863,15 +929,13 @@
         "payments.payment-disputed": "<function>",
         "payments.payment-fraud-warning-received": "<function>",
         "payments.payment-fraud-review-opened": "<function>",
-        "payments.payment-fraud-review-closed": "<function>",
-        "payments.payment-refunded": "<function>"
+        "payments.payment-fraud-review-closed": "<function>"
       },
       "eventTypes": [
         "payments.payment-disputed",
         "payments.payment-fraud-warning-received",
         "payments.payment-fraud-review-opened",
-        "payments.payment-fraud-review-closed",
-        "payments.payment-refunded"
+        "payments.payment-fraud-review-closed"
       ],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
@@ -894,16 +958,14 @@
         "support.support-request.escalated": "<function>",
         "support.support-request.resolved": "<function>",
         "support.support-request.closed": "<function>",
-        "support.support-request.cancelled": "<function>",
-        "support.support-request.refund-released.v1": "<function>"
+        "support.support-request.cancelled": "<function>"
       },
       "eventTypes": [
         "support.support-request.opened",
         "support.support-request.escalated",
         "support.support-request.resolved",
         "support.support-request.closed",
-        "support.support-request.cancelled",
-        "support.support-request.refund-released.v1"
+        "support.support-request.cancelled"
       ],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
@@ -922,6 +984,73 @@
       "projectionName": "settlement-support-hold-projection",
       "subscriptionVersion": 1,
       "handlers": {
+        "settlement.protection-coverage.settled.v1": "<function>"
+      },
+      "eventTypes": ["settlement.protection-coverage.settled.v1"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 13
+    },
+    {
+      "subscriptionName": "settlement.support-hold-release-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "payments",
+      "projectionName": "settlement-support-hold-release-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "payments.payment-disputed": "<function>",
+        "payments.payment-fraud-warning-received": "<function>",
+        "payments.payment-refunded": "<function>"
+      },
+      "eventTypes": [
+        "payments.payment-disputed",
+        "payments.payment-fraud-warning-received",
+        "payments.payment-refunded"
+      ],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 14
+    },
+    {
+      "subscriptionName": "settlement.support-hold-release-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "platform-operations",
+      "projectionName": "settlement-support-hold-release-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "support.support-request.resolved": "<function>",
+        "support.support-request.refund-released.v1": "<function>"
+      },
+      "eventTypes": ["support.support-request.resolved", "support.support-request.refund-released.v1"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "batchSize": "<undefined>",
+      "checkpointBatchSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "projectionTransactionBudgetEscalationMs": "<undefined>",
+      "projectionCascadeChunkSize": "<undefined>",
+      "order": 82
+    },
+    {
+      "subscriptionName": "settlement.support-hold-release-projection",
+      "handlerKind": "projection",
+      "sourceContextName": "settlement",
+      "projectionName": "settlement-support-hold-release-projection",
+      "subscriptionVersion": 1,
+      "handlers": {
         "settlement.protection-coverage.settled.v1": "<function>",
         "settlement.wallet.ledger-entry-posted": "<function>"
       },
@@ -934,7 +1063,7 @@
       "projectionStatementTimeoutMs": "<undefined>",
       "projectionTransactionBudgetEscalationMs": "<undefined>",
       "projectionCascadeChunkSize": "<undefined>",
-      "order": 13
+      "order": 15
     }
   ]
 }

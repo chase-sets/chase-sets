@@ -1,7 +1,6 @@
-//! The leased Settlement support hold group: Payments' dispute, fraud and
-//! refund facts, Settlement's coverage settlements and refund debits and
-//! Platform Operations' support request lifecycle into
-//! `settlement_support_holds` and the refunds it waits for, all three subscriptions
+//! The leased Settlement support hold group: Payments' dispute and fraud
+//! facts, Settlement's coverage settlements and Platform Operations' support
+//! request lifecycle into `settlement_support_holds`, all three subscriptions
 //! under the group's one lease in manifest order, with the group's replay-only
 //! reset-and-replay recovery and the operator's blocked-stream retry of any
 //! member. No bootstrap, wake or readiness.
@@ -11,44 +10,25 @@ pub const LEASE: &str = "projection-group:settlement.settlement-support-hold-pro
 pub const PAYMENTS_KEY: &str = "settlement-support-hold-projection:payments:v1";
 pub const SETTLEMENT_KEY: &str = "settlement-support-hold-projection:settlement:v1";
 pub const SUPPORT_KEY: &str = "settlement-support-hold-projection:platform-operations:v1";
-pub const PAYMENTS_EVENT_TYPES: [&str; 5] = [
-    DISPUTED,
-    FRAUD_WARNING,
-    REVIEW_OPENED,
-    REVIEW_CLOSED,
-    REFUNDED,
-];
-pub const SETTLEMENT_EVENT_TYPES: [&str; 2] = [COVERAGE_SETTLED, LEDGER_ENTRY_POSTED];
-pub const SUPPORT_EVENT_TYPES: [&str; 6] = [
-    OPENED,
-    ESCALATED,
-    RESOLVED,
-    CLOSED,
-    CANCELLED,
-    REMEDY_RELEASED,
-];
+pub const PAYMENTS_EVENT_TYPES: [&str; 4] = [DISPUTED, FRAUD_WARNING, REVIEW_OPENED, REVIEW_CLOSED];
+pub const SETTLEMENT_EVENT_TYPES: [&str; 1] = [COVERAGE_SETTLED];
+pub const SUPPORT_EVENT_TYPES: [&str; 5] = [OPENED, ESCALATED, RESOLVED, CLOSED, CANCELLED];
 /// The subscriptions' manifest orders.
 pub const PAYMENTS_ORDER: u32 = 11;
 pub const SETTLEMENT_ORDER: u32 = 13;
 pub const SUPPORT_ORDER: u32 = 80;
-pub const OWNED_TABLES: [&str; 2] = [
-    "settlement_support_holds",
-    "settlement_support_hold_refunds",
-];
+pub const OWNED_TABLES: [&str; 1] = ["settlement_support_holds"];
 
 pub const DISPUTED: &str = "payments.payment-disputed";
 pub const FRAUD_WARNING: &str = "payments.payment-fraud-warning-received";
 pub const REVIEW_OPENED: &str = "payments.payment-fraud-review-opened";
 pub const REVIEW_CLOSED: &str = "payments.payment-fraud-review-closed";
-pub const REFUNDED: &str = "payments.payment-refunded";
 pub const COVERAGE_SETTLED: &str = "settlement.protection-coverage.settled.v1";
-pub const LEDGER_ENTRY_POSTED: &str = "settlement.wallet.ledger-entry-posted";
 pub const OPENED: &str = "support.support-request.opened";
 pub const ESCALATED: &str = "support.support-request.escalated";
 pub const RESOLVED: &str = "support.support-request.resolved";
 pub const CLOSED: &str = "support.support-request.closed";
 pub const CANCELLED: &str = "support.support-request.cancelled";
-pub const REMEDY_RELEASED: &str = "support.support-request.refund-released.v1";
 
 /// The incumbent's statements, verbatim.
 pub const FRAUD_INSERT_SQL: &str = r#"INSERT INTO settlement_support_holds (
@@ -95,59 +75,11 @@ pub const RELEASE_CHARGEBACK_SQL: &str = r#"UPDATE settlement_support_holds
          active = FALSE,
          updated_at = $2,
          released_at = $2,
-         release_reason = $4,
+         release_reason = 'stripe-chargeback-won',
          last_stream_version = $3
      WHERE support_request_id LIKE $1
        AND flow_type = 'stripe-chargeback'
-       AND last_stream_version <= $3"#;
-pub const RELEASE_WARNINGS_SQL: &str = r#"UPDATE settlement_support_holds AS warning
-       SET status = 'won',
-           active = FALSE,
-           updated_at = $2,
-           released_at = $2,
-           release_reason = 'stripe-dispute-won'
-       WHERE warning.order_id = $1
-         AND warning.flow_type = 'stripe-early-fraud-warning'
-         AND warning.active
-         AND EXISTS (
-           SELECT 1
-           FROM settlement_support_holds AS dispute
-           WHERE dispute.order_id = warning.order_id
-             AND dispute.seller_account_id = warning.seller_account_id
-             AND dispute.flow_type = 'stripe-chargeback'
-             AND dispute.release_reason = 'stripe-dispute-won'
-         )"#;
-pub const REFUND_POSTED_SQL: &str = r#"INSERT INTO settlement_support_hold_refunds (posting_id, support_request_id, posted_at)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (posting_id) DO UPDATE
-     SET support_request_id = EXCLUDED.support_request_id,
-         posted_at = EXCLUDED.posted_at"#;
-pub const REFUND_NAMED_SQL: &str = r#"INSERT INTO settlement_support_hold_refunds (posting_id, order_id, refund_id)
-             VALUES ($1, $2, $3)
-             ON CONFLICT (posting_id) DO UPDATE
-             SET order_id = EXCLUDED.order_id,
-                 refund_id = EXCLUDED.refund_id"#;
-pub const RELEASE_REFUNDED_SQL: &str = r#"UPDATE settlement_support_holds AS hold
-     SET active = FALSE,
-         updated_at = GREATEST(hold.updated_at, refund.posted_at),
-         released_at = GREATEST(hold.updated_at, refund.posted_at),
-         release_reason = CASE WHEN refund.support_request_id IS NULL THEN 'support-refund-posted' ELSE 'coverage-reconciled' END
-     FROM settlement_support_hold_refunds AS refund
-     WHERE (hold.support_request_id = $1 OR hold.order_id = $2)
-       AND hold.active
-       AND hold.resolution_type IN ('full-refund', 'partial-refund', 'return-for-refund', 'cancel-order')
-       AND refund.posted_at IS NOT NULL
-       AND (
-         refund.support_request_id = hold.support_request_id
-         OR (
-           refund.order_id = hold.order_id
-           AND refund.refund_id IN (
-             hold.refund_id,
-             'rfd_support_' || regexp_replace(hold.support_request_id, '^sup_', ''),
-             CASE WHEN hold.resolution_type = 'cancel-order' THEN 'rfd_cancelled_' || regexp_replace(hold.order_id, '^ord_', '') END
-           )
-         )
-       )"#;
+       AND last_stream_version < $3"#;
 pub const OPENED_SQL: &str = r#"INSERT INTO settlement_support_holds (
            support_request_id,
            hold_id,
@@ -220,9 +152,15 @@ pub const CANCELLED_SQL: &str = r#"UPDATE settlement_support_holds
              last_stream_version = $3
          WHERE support_request_id = $1
            AND last_stream_version < $3"#;
-pub const REMEDY_REFUND_SQL: &str = r#"UPDATE settlement_support_holds
-           SET refund_id = $2
-           WHERE support_request_id = $1"#;
+pub const COVERAGE_SQL: &str = r#"UPDATE settlement_support_holds
+         SET status = 'reconciled',
+             active = FALSE,
+             updated_at = $2,
+             released_at = $2,
+             release_reason = 'coverage-reconciled',
+             last_stream_version = $3
+         WHERE support_request_id = $1
+           AND last_stream_version < $3"#;
 
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
@@ -245,7 +183,7 @@ const fn replay(
         source,
         target: "settlement",
         version: 1,
-        revision: 2,
+        revision: 1,
         checkpoint,
         lease: LEASE,
         event_types,
@@ -318,17 +256,6 @@ fn text(value: Read<'_>, field: &'static str) -> Result<String, Stop> {
     })
 }
 
-/// JavaScript's truthiness of a payload value.
-fn truthy(value: Read<'_>) -> bool {
-    match value {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64() != Some(0.0),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Array(_) | Value::Object(_)) => true,
-    }
-}
-
 /// `SameValueZero` between a payload value and a member of a `Set` built
 /// from a payload array. Arrays and objects are distinct references.
 fn same_value_zero(a: &Value, b: &Value) -> bool {
@@ -379,15 +306,6 @@ enum Status<'v> {
     Member(Read<'v>),
 }
 
-/// The fact's orders, iterated as the incumbent iterates them.
-fn orders(data: &Map<String, Value>) -> Result<&[Value], Stop> {
-    match data.get("orderIds") {
-        Some(Value::Array(items)) => Ok(items),
-        Some(Value::String(_)) => Err(Stop::Stall("orderIds")),
-        _ => Err(Stop::Throw("orderIds")),
-    }
-}
-
 /// `insertFraudHolds`: the orders as a `Set`, the payouts filtered to it,
 /// then one upsert per kept payout in order.
 fn fraud_holds(
@@ -398,7 +316,11 @@ fn fraud_holds(
     opened: Read<'_>,
     version: &str,
 ) -> Result<Vec<Statement>, Stop> {
-    let orders = orders(data)?;
+    let orders: &[Value] = match data.get("orderIds") {
+        Some(Value::Array(items)) => items,
+        Some(Value::String(_)) => return Err(Stop::Stall("orderIds")),
+        _ => return Err(Stop::Throw("orderIds")),
+    };
     let Some(Value::Array(payouts)) = data.get("sellerPayouts") else {
         return Err(Stop::Throw("sellerPayouts"));
     };
@@ -440,27 +362,6 @@ fn fraud_holds(
         ));
     }
     Ok(statements)
-}
-
-/// `releaseWarningsOfWonDisputes`: one release per order of the fact.
-fn release_warnings(data: &Map<String, Value>, at: Read<'_>) -> Result<Vec<Statement>, Stop> {
-    orders(data)?
-        .iter()
-        .map(|order| {
-            Ok(run(
-                RELEASE_WARNINGS_SQL,
-                vec![bind(Some(order), "orderId")?, bind(at, "releasedAt")?],
-            ))
-        })
-        .collect()
-}
-
-/// `releaseRefundedSupportHolds` for a request or an order.
-fn release_refunded(request: Read<'_>, order: Read<'_>) -> Result<Statement, Stop> {
-    Ok(run(
-        RELEASE_REFUNDED_SQL,
-        vec![bind(request, "supportRequestId")?, bind(order, "orderId")?],
-    ))
 }
 
 /// A release of every hold whose source id starts with the source's prefix.
@@ -517,7 +418,14 @@ pub fn plan(fact: &Fact) -> Option<Result<Vec<Statement>, Stop>> {
     };
     let version = fact.version.to_string();
     Some(match kind {
-        FRAUD_WARNING => fraud_warning(data, &version),
+        FRAUD_WARNING => fraud_holds(
+            data,
+            data.get("earlyFraudWarningId"),
+            "stripe-early-fraud-warning",
+            Status::Literal("opened"),
+            data.get("receivedAt"),
+            &version,
+        ),
         REVIEW_OPENED => fraud_holds(
             data,
             data.get("providerReviewId"),
@@ -551,150 +459,31 @@ pub fn plan(fact: &Fact) -> Option<Result<Vec<Statement>, Stop>> {
             } else {
                 source
             };
-            disputed(data, source, &version)
+            if data.get("disputeLifecycleState").and_then(Value::as_str) == Some("won") {
+                release(
+                    RELEASE_CHARGEBACK_SQL,
+                    source,
+                    data.get("disputedAt"),
+                    &version,
+                )
+            } else {
+                fraud_holds(
+                    data,
+                    source,
+                    "stripe-chargeback",
+                    Status::Member(data.get("disputeLifecycleState")),
+                    data.get("disputedAt"),
+                    &version,
+                )
+            }
         }
-        REFUNDED => refunded(data, &version),
-        COVERAGE_SETTLED => coverage_settled(data),
-        LEDGER_ENTRY_POSTED => ledger_entry_posted(data),
+        COVERAGE_SETTLED => lifecycle(COVERAGE_SQL, data, "occurredAt", &version),
         OPENED => opened(data, &version),
         ESCALATED => lifecycle(ESCALATED_SQL, data, "escalatedAt", &version),
         RESOLVED => resolved(data, &version),
         CLOSED => lifecycle(CLOSED_SQL, data, "closedAt", &version),
-        REMEDY_RELEASED => remedy_released(data),
         _ => lifecycle(CANCELLED_SQL, data, "cancelledAt", &version),
     })
-}
-
-fn fraud_warning(data: &Map<String, Value>, version: &str) -> Result<Vec<Statement>, Stop> {
-    let at = data.get("receivedAt");
-    let mut statements = fraud_holds(
-        data,
-        data.get("earlyFraudWarningId"),
-        "stripe-early-fraud-warning",
-        Status::Literal("opened"),
-        at,
-        version,
-    )?;
-    statements.extend(release_warnings(data, at)?);
-    Ok(statements)
-}
-
-fn disputed(
-    data: &Map<String, Value>,
-    source: Read<'_>,
-    version: &str,
-) -> Result<Vec<Statement>, Stop> {
-    let at = data.get("disputedAt");
-    let state = data.get("disputeLifecycleState");
-    let mut statements = fraud_holds(
-        data,
-        source,
-        "stripe-chargeback",
-        Status::Member(state),
-        at,
-        version,
-    )?;
-    if state.and_then(Value::as_str) == Some("won") {
-        let decided = data.get("disputeMessage").and_then(Value::as_str) == Some("won");
-        let mut closed = release(RELEASE_CHARGEBACK_SQL, source, at, version)?;
-        closed[0].values.push(Some(
-            if decided {
-                "stripe-dispute-won"
-            } else {
-                "stripe-inquiry-closed"
-            }
-            .to_owned(),
-        ));
-        statements.append(&mut closed);
-        statements.extend(release_warnings(data, at)?);
-    }
-    Ok(statements)
-}
-
-/// The wallet debit each order's refund would post, named by its refund.
-fn refunded(data: &Map<String, Value>, version: &str) -> Result<Vec<Statement>, Stop> {
-    let refund = data.get("refundId");
-    if !truthy(refund) {
-        return Ok(Vec::new());
-    }
-    let payment = data.get("paymentId");
-    let mut statements = Vec::new();
-    for order in orders(data)? {
-        let order = Some(order);
-        let posting = format!(
-            "led_refund_{}_{}_{version}",
-            text(payment, "paymentId")?,
-            text(order, "orderId")?
-        );
-        statements.push(run(
-            REFUND_NAMED_SQL,
-            vec![
-                Some(posting),
-                bind(order, "orderId")?,
-                bind(refund, "refundId")?,
-            ],
-        ));
-        statements.push(release_refunded(None, order)?);
-    }
-    Ok(statements)
-}
-
-fn coverage_settled(data: &Map<String, Value>) -> Result<Vec<Statement>, Stop> {
-    let request = data.get("supportRequestId");
-    Ok(vec![
-        run(
-            REFUND_POSTED_SQL,
-            vec![
-                bind(data.get("coverageId"), "coverageId")?,
-                bind(request, "supportRequestId")?,
-                bind(data.get("occurredAt"), "occurredAt")?,
-            ],
-        ),
-        release_refunded(request, None)?,
-    ])
-}
-
-/// Only a refund's debit moves a hold.
-fn ledger_entry_posted(data: &Map<String, Value>) -> Result<Vec<Statement>, Stop> {
-    let is = |key: &str, value: &str| data.get(key).and_then(Value::as_str) == Some(value);
-    if !is("kind", "refund") || !is("direction", "debit") {
-        return Ok(Vec::new());
-    }
-    Ok(vec![
-        run(
-            REFUND_POSTED_SQL,
-            vec![
-                bind(data.get("ledgerEntryId"), "ledgerEntryId")?,
-                None,
-                bind(data.get("postedAt"), "postedAt")?,
-            ],
-        ),
-        release_refunded(None, data.get("orderId"))?,
-    ])
-}
-
-fn remedy_released(data: &Map<String, Value>) -> Result<Vec<Statement>, Stop> {
-    if truthy(data.get("coverageId")) {
-        return Ok(Vec::new());
-    }
-    // `remedyId.replace(...)` throws unless it is a string.
-    let Some(Value::String(remedy)) = data.get("remedyId") else {
-        return Err(Stop::Throw("remedyId"));
-    };
-    let request = data.get("supportRequestId");
-    Ok(vec![
-        run(
-            REMEDY_REFUND_SQL,
-            vec![
-                bind(request, "supportRequestId")?,
-                Some(format!(
-                    "rfd_{}",
-                    remedy.strip_prefix("rmd_").unwrap_or(remedy)
-                )),
-            ],
-        ),
-        release_refunded(request, None)?,
-    ])
 }
 
 fn opened(data: &Map<String, Value>, version: &str) -> Result<Vec<Statement>, Stop> {
@@ -733,19 +522,14 @@ fn resolved(data: &Map<String, Value>, version: &str) -> Result<Vec<Statement>, 
     let keep = kind
         .and_then(Value::as_str)
         .is_some_and(|k| REFUND_RESOLUTIONS.contains(&k));
-    let request = data.get("supportRequestId");
-    let mut statements = vec![run(
+    Ok(vec![run(
         RESOLVED_SQL,
         vec![
-            bind(request, "supportRequestId")?,
+            bind(data.get("supportRequestId"), "supportRequestId")?,
             bind(kind, "resolutionType")?,
             Some(keep.to_string()),
             bind(prop(resolution, "resolvedAt", "resolution")?, "resolvedAt")?,
             Some(version.to_owned()),
         ],
-    )];
-    if keep {
-        statements.push(release_refunded(request, None)?);
-    }
-    Ok(statements)
+    )])
 }

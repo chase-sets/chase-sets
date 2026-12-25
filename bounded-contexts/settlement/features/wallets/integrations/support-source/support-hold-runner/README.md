@@ -2,16 +2,15 @@
 
 The opt-in `native-postgres` feature runs one leased pass, one leased recovery
 step or an operator's blocked-stream retry of the
-`settlement-support-hold-projection` group (target Settlement, revision 2)
+`settlement-support-hold-projection` group (target Settlement, revision 1)
 under the group lease
 `projection-group:settlement.settlement-support-hold-projection` on the shared
 runner's `run_group_fenced`, `recover_group_fenced` and `retry_group_fenced`, in
 manifest order:
 
-1. Payments' dispute, fraud and refund facts (checkpoint
+1. Payments' dispute and fraud facts (checkpoint
    `settlement-support-hold-projection:payments:v1`, order 11)
-2. Settlement's `settlement.protection-coverage.settled.v1` and
-   `settlement.wallet.ledger-entry-posted` (checkpoint
+2. Settlement's `settlement.protection-coverage.settled.v1` (checkpoint
    `settlement-support-hold-projection:settlement:v1`, order 13)
 3. Platform Operations' support request lifecycle (checkpoint
    `settlement-support-hold-projection:platform-operations:v1`, order 80)
@@ -22,33 +21,22 @@ Its settings are checked against Settlement's worker-graph contract and
 readiness, wake, session or serving change.
 
 Each fact becomes the statements of the incumbent
-`buildSettlementSupportHoldProjectionHandlers` in `settlement_support_holds`
-and `settlement_support_hold_refunds`, in the order it runs them:
+`buildSettlementSupportHoldProjectionHandlers` in `settlement_support_holds`,
+in the order it runs them:
 
 - A support request opened upserts its hold, `hold_` plus the id without one
   leading `sup_`. An id that is not a string throws, as `replace` does.
-- Escalated, closed and cancelled update the request's hold at the fact's
-  time. A resolution keeps the hold only for a full or
+- Escalated, closed, cancelled and a coverage settlement update the request's
+  hold at the fact's time. A resolution keeps the hold only for a full or
   partial refund, a return for refund or an order cancellation; a missing
   resolution throws.
-- A fraud warning, a review opened and a dispute upsert one hold per
+- A fraud warning, a review opened and a dispute not won upsert one hold per
   seller payout whose `orderId` is in the fact's `orderIds` (JavaScript's
   `Set`, `SameValueZero`), keyed by `fraudHoldSourceId` of the source, order
   and seller. A dispute's source is `providerDisputeId ?? paymentId ?? event
   id`. Missing `orderIds` or `sellerPayouts`, or a null payout, throws.
 - A review closed approved and a dispute won release every hold whose source
-  id starts with the source's prefix; other closings write nothing. A dispute
-  whose `disputeMessage` is `won` too was decided for the seller; any other
-  one reading as won is an inquiry that closed.
-- After a warning and after a dispute won, each of the fact's orders releases
-  the warnings beside a dispute decided for the seller.
-- A payment refunded names the refund behind each order's possible wallet
-  debit, unless it has no `refundId`. A refund's debit and a coverage
-  settlement record that the refund is in the wallet; any other ledger entry
-  writes nothing. A remedy released without coverage keeps its refund's id on
-  the hold; one without a string `remedyId` throws.
-- After each of those, and after a resolution that keeps the hold, the request
-  or order releases the holds whose own refund is in the wallet.
+  id starts with the source's prefix; other closings write nothing.
 
 Every other bind is a payload member as node-postgres sends it. PostgreSQL's
 rejections (a time that is not a time, a missing order) quarantine the stream
@@ -73,9 +61,8 @@ statements run in `src/postgres.rs`.
   than send a different text: node-postgres sends a PostgreSQL array literal
   or the object's `JSON.stringify` text, and a template literal renders an
   array joined by commas or `[object Object]`. This covers a source id, an
-  order and a seller rendered into a fraud hold id, a payment and an order
-  rendered into a refund's debit, and the orders whose warnings or refunds are
-  checked. None of the three sources writes one.
+  order and a seller rendered into a fraud hold id. None of the three sources
+  writes one.
 - `orderIds` given as a string stalls the member, where the incumbent builds
   its `Set` from the string's characters. No source writes one.
 - A stall in a later member after an earlier member committed its page leaves
@@ -87,7 +74,7 @@ statements run in `src/postgres.rs`.
 binary against the incumbent's group runner on separate schemas of one
 disposable database, with Payments, Settlement and Platform Operations facts in
 separate source schemas and roles whose positions do not overlap. It compares
-every column of both tables as the server renders it, all three checkpoints, the
+every column of the table as the server renders it, all three checkpoints, the
 ledger and quarantine through:
 
 - the support lifecycle with refund and replacement resolutions, a
@@ -95,9 +82,6 @@ ledger and quarantine through:
   coverage before its request
 - fraud holds per matching payout, payouts whose ids clean to the same source
   id, a review approved later on its stream and a dispute won later
-- won disputes releasing a warning that came before or after, and posted
-  refunds releasing the hold of their request, remedy, cancelled order or
-  coverage, but not another refund's
 - handback in both directions
 - a Platform Operations stall after Payments and Settlement committed their
   pages

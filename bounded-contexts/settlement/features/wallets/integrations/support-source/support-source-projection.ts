@@ -1,5 +1,4 @@
-import { defineProjectorHandlers, type ProjectorHandlerMap } from "@chase-sets/event-core/projector";
-import type { ChaseSetsEventPayloads } from "@chase-sets/event-core/public-event-payloads";
+import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 
 const refundResolutionTypes = new Set(["full-refund", "partial-refund", "return-for-refund", "cancel-order"]);
@@ -100,10 +99,9 @@ async function releaseFraudReviewHolds(
   );
 }
 
-/** Replaying the closing fact restates its row, so a win recorded before wins had their own reason gets it. */
 async function releaseChargebackHolds(
   db: PgQueryable,
-  params: Readonly<{ providerDisputeId: string; releasedAt: string; streamVersion: number; releaseReason: string }>,
+  params: Readonly<{ providerDisputeId: string; releasedAt: string; streamVersion: number }>,
 ) {
   const sourcePrefix = fraudHoldSourceId({ sourceId: params.providerDisputeId, orderId: "", sellerAccountId: "" });
   await db.query(
@@ -112,98 +110,12 @@ async function releaseChargebackHolds(
          active = FALSE,
          updated_at = $2,
          released_at = $2,
-         release_reason = $4,
+         release_reason = 'stripe-chargeback-won',
          last_stream_version = $3
      WHERE support_request_id LIKE $1
        AND flow_type = 'stripe-chargeback'
-       AND last_stream_version <= $3`,
-    [`${sourcePrefix}%`, params.releasedAt, params.streamVersion, params.releaseReason],
-  );
-}
-
-/**
- * A won dispute settles what an early fraud warning on the same sale feared, so
- * the two never hold it together, whichever arrives first. An order has one paid
- * payment, so its order and seller name the sale. Another dispute, or the same
- * one reopened, holds the sale by its own row.
- */
-async function releaseWarningsOfWonDisputes(
-  db: PgQueryable,
-  params: Readonly<{ orderIds: readonly string[]; releasedAt: string }>,
-) {
-  for (const orderId of params.orderIds) {
-    await db.query(
-      `UPDATE settlement_support_holds AS warning
-       SET status = 'won',
-           active = FALSE,
-           updated_at = $2,
-           released_at = $2,
-           release_reason = 'stripe-dispute-won'
-       WHERE warning.order_id = $1
-         AND warning.flow_type = 'stripe-early-fraud-warning'
-         AND warning.active
-         AND EXISTS (
-           SELECT 1
-           FROM settlement_support_holds AS dispute
-           WHERE dispute.order_id = warning.order_id
-             AND dispute.seller_account_id = warning.seller_account_id
-             AND dispute.flow_type = 'stripe-chargeback'
-             AND dispute.release_reason = 'stripe-dispute-won'
-         )`,
-      [orderId, params.releasedAt],
-    );
-  }
-}
-
-/** A refund's cost is in the wallet: as the seller's own debit, or as the coverage settled for a support request. */
-async function recordRefundPosting(
-  db: PgQueryable,
-  params: Readonly<{ postingId: string; supportRequestId: string | null; postedAt: string }>,
-) {
-  await db.query(
-    `INSERT INTO settlement_support_hold_refunds (posting_id, support_request_id, posted_at)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (posting_id) DO UPDATE
-     SET support_request_id = EXCLUDED.support_request_id,
-         posted_at = EXCLUDED.posted_at`,
-    [params.postingId, params.supportRequestId, params.postedAt],
-  );
-}
-
-/**
- * Releases the support holds of a request or an order whose refund is in the wallet,
- * with whatever part of the sale was not refunded. Runs after each fact that can
- * complete the pair, so their order does not matter. The refund ids are the ones
- * Payments derives (`refundIdForSupportRequest`, `refundIdForCancelledOrder`), and a
- * refund of the order made for any other reason releases nothing.
- */
-async function releaseRefundedSupportHolds(
-  db: PgQueryable,
-  params: Readonly<{ supportRequestId: string | null; orderId: string | null }>,
-) {
-  await db.query(
-    `UPDATE settlement_support_holds AS hold
-     SET active = FALSE,
-         updated_at = GREATEST(hold.updated_at, refund.posted_at),
-         released_at = GREATEST(hold.updated_at, refund.posted_at),
-         release_reason = CASE WHEN refund.support_request_id IS NULL THEN 'support-refund-posted' ELSE 'coverage-reconciled' END
-     FROM settlement_support_hold_refunds AS refund
-     WHERE (hold.support_request_id = $1 OR hold.order_id = $2)
-       AND hold.active
-       AND hold.resolution_type IN ('full-refund', 'partial-refund', 'return-for-refund', 'cancel-order')
-       AND refund.posted_at IS NOT NULL
-       AND (
-         refund.support_request_id = hold.support_request_id
-         OR (
-           refund.order_id = hold.order_id
-           AND refund.refund_id IN (
-             hold.refund_id,
-             'rfd_support_' || regexp_replace(hold.support_request_id, '^sup_', ''),
-             CASE WHEN hold.resolution_type = 'cancel-order' THEN 'rfd_cancelled_' || regexp_replace(hold.order_id, '^ord_', '') END
-           )
-         )
-       )`,
-    [params.supportRequestId, params.orderId],
+       AND last_stream_version < $3`,
+    [`${sourcePrefix}%`, params.releasedAt, params.streamVersion],
   );
 }
 
@@ -308,7 +220,6 @@ export function buildSettlementSupportHoldProjectionHandlers(db: PgQueryable): P
           event.streamVersion,
         ],
       );
-      if (keepHold) await releaseRefundedSupportHolds(db, { supportRequestId: data.supportRequestId, orderId: null });
     },
     "support.support-request.closed": async (event) => {
       const data = event.data as {
@@ -357,22 +268,29 @@ export function buildSettlementSupportHoldProjectionHandlers(db: PgQueryable): P
         [data.supportRequestId, data.cancelledAt, event.streamVersion],
       );
     },
-    "settlement.wallet.ledger-entry-posted": async (event) => {
+    "settlement.protection-coverage.settled.v1": async (event) => {
+      // The correlated support hold releases only after Settlement's own allocation
+      // reconciliation is durable: the ProtectionCoverage aggregate emits this fact
+      // after the seller and platform postings are committed (ADR 0022), never
+      // merely because Payments reported a refund. Keyed by supportRequestId, released
+      // exactly once.
       const data = event.data as {
-        ledgerEntryId: string;
-        kind: string;
-        direction: string;
-        orderId?: string | null;
-        postedAt: string;
+        supportRequestId: string;
+        occurredAt: string;
       };
-      if (data.kind !== "refund" || data.direction !== "debit") return;
 
-      await recordRefundPosting(db, {
-        postingId: data.ledgerEntryId,
-        supportRequestId: null,
-        postedAt: data.postedAt,
-      });
-      await releaseRefundedSupportHolds(db, { supportRequestId: null, orderId: data.orderId ?? null });
+      await db.query(
+        `UPDATE settlement_support_holds
+         SET status = 'reconciled',
+             active = FALSE,
+             updated_at = $2,
+             released_at = $2,
+             release_reason = 'coverage-reconciled',
+             last_stream_version = $3
+         WHERE support_request_id = $1
+           AND last_stream_version < $3`,
+        [data.supportRequestId, data.occurredAt, event.streamVersion],
+      );
     },
     "payments.payment-fraud-warning-received": async (event) => {
       const data = event.data as {
@@ -392,7 +310,6 @@ export function buildSettlementSupportHoldProjectionHandlers(db: PgQueryable): P
         openedAt: data.receivedAt,
         streamVersion: event.streamVersion,
       });
-      await releaseWarningsOfWonDisputes(db, { orderIds: data.orderIds, releasedAt: data.receivedAt });
     },
     "payments.payment-fraud-review-opened": async (event) => {
       const data = event.data as {
@@ -435,10 +352,17 @@ export function buildSettlementSupportHoldProjectionHandlers(db: PgQueryable): P
         paymentId?: string | null;
         providerDisputeId?: string | null;
         disputeLifecycleState: string;
-        disputeMessage?: string | null;
         disputedAt: string;
       };
       const providerDisputeId = data.providerDisputeId ?? data.paymentId ?? event.id;
+      if (data.disputeLifecycleState === "won") {
+        await releaseChargebackHolds(db, {
+          providerDisputeId,
+          releasedAt: data.disputedAt,
+          streamVersion: event.streamVersion,
+        });
+        return;
+      }
       await insertFraudHolds(db, {
         sourceId: providerDisputeId,
         orderIds: data.orderIds,
@@ -449,73 +373,6 @@ export function buildSettlementSupportHoldProjectionHandlers(db: PgQueryable): P
         openedAt: data.disputedAt,
         streamVersion: event.streamVersion,
       });
-      if (data.disputeLifecycleState !== "won") return;
-
-      // An inquiry that closed without a chargeback reads as won too, but nothing was
-      // decided in the seller's favor, so a fraud warning keeps its own hold.
-      await releaseChargebackHolds(db, {
-        providerDisputeId,
-        releasedAt: data.disputedAt,
-        streamVersion: event.streamVersion,
-        releaseReason: data.disputeMessage === "won" ? "stripe-dispute-won" : "stripe-inquiry-closed",
-      });
-      await releaseWarningsOfWonDisputes(db, { orderIds: data.orderIds, releasedAt: data.disputedAt });
     },
-    ...defineProjectorHandlers<
-      Pick<
-        ChaseSetsEventPayloads,
-        | "support.support-request.refund-released.v1"
-        | "settlement.protection-coverage.settled.v1"
-        | "payments.payment-refunded"
-      >
-    >({
-      "support.support-request.refund-released.v1": async (event) => {
-        // A remedy the seller pays for alone settles no coverage, so its hold waits for
-        // the refund Payments derives from the remedy (`refundIdForRemedy`).
-        const { data } = event;
-        if (data.coverageId) return;
-
-        await db.query(
-          `UPDATE settlement_support_holds
-           SET refund_id = $2
-           WHERE support_request_id = $1`,
-          [data.supportRequestId, `rfd_${data.remedyId.replace(/^rmd_/, "")}`],
-        );
-        await releaseRefundedSupportHolds(db, { supportRequestId: data.supportRequestId, orderId: null });
-      },
-      "settlement.protection-coverage.settled.v1": async (event) => {
-        // The correlated support hold releases only after Settlement's own allocation
-        // reconciliation is durable: the ProtectionCoverage aggregate emits this fact
-        // after the seller and platform postings are committed (ADR 0022), never
-        // merely because Payments reported a refund.
-        const { data } = event;
-
-        await recordRefundPosting(db, {
-          postingId: data.coverageId,
-          supportRequestId: data.supportRequestId,
-          postedAt: data.occurredAt,
-        });
-        await releaseRefundedSupportHolds(db, { supportRequestId: data.supportRequestId, orderId: null });
-      },
-      "payments.payment-refunded": async (event) => {
-        // The wallet's refund debit does not name its refund, so keep which refund each
-        // of its possible debits belongs to. A refund made outside the platform has no
-        // id and so releases nothing.
-        const { data } = event;
-        if (!data.refundId) return;
-
-        for (const orderId of data.orderIds) {
-          await db.query(
-            `INSERT INTO settlement_support_hold_refunds (posting_id, order_id, refund_id)
-             VALUES ($1, $2, $3)
-             ON CONFLICT (posting_id) DO UPDATE
-             SET order_id = EXCLUDED.order_id,
-                 refund_id = EXCLUDED.refund_id`,
-            [`led_refund_${data.paymentId}_${orderId}_${event.streamVersion}`, orderId, data.refundId],
-          );
-          await releaseRefundedSupportHolds(db, { supportRequestId: null, orderId });
-        }
-      },
-    }),
   };
 }

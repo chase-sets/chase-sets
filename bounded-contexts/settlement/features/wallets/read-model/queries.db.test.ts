@@ -513,7 +513,8 @@ describeDb("settlement money maturity query persistence boundary", () => {
     ["unclaimed", {}],
     ["claimed", { claimOwnerId: "worker-reads", claimTtlMs: 120_000 }],
   ])("reads a large wallet a fixed number of times, not once per pending credit (%s)", async (_case, claim) => {
-    // Every fourth order still has its sale pending. Of those, one in ten is held and one in ten is refunded.
+    // Every fourth order still has its sale pending. Of those, one in ten is held, half of these
+    // holds have been released, and one in ten is refunded.
     const orders = 2_000;
     await seedWallet("acc_large");
     await seedTrustedSeller("acc_large");
@@ -554,8 +555,14 @@ describeDb("settlement money maturity query persistence boundary", () => {
       [orders, daysAgo(9)],
     );
     await pool.query(
+      `INSERT INTO settlement_support_hold_releases (support_request_id, release_reason, released_at)
+       SELECT 'sup_' || n, 'support-refund-posted', $2 FROM generate_series(1, $1::int) n WHERE n % 80 = 0`,
+      [orders, daysAgo(8)],
+    );
+    await pool.query(
       `ANALYZE settlement_ledger_entry_pages, settlement_order_fulfillment_sources,
-         settlement_order_trust_signal_sources, settlement_account_risk_sources, settlement_support_holds`,
+         settlement_order_trust_signal_sources, settlement_account_risk_sources, settlement_support_holds,
+         settlement_support_hold_releases`,
     );
 
     const statements: { sql: string; values: readonly unknown[] }[] = [];
@@ -573,7 +580,7 @@ describeDb("settlement money maturity query persistence boundary", () => {
       limit: 1_000,
       ...claim,
     });
-    expect(due).toHaveLength(450);
+    expect(due).toHaveLength(475);
 
     expect(statements).toHaveLength(1);
     const explained = await pool.query<{ "QUERY PLAN": readonly [{ Plan: PlanNode }] }>(

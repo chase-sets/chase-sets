@@ -34,6 +34,7 @@ import {
 } from "./support/runtime-support/seed";
 import { buildSettlementPaymentInputProjectionHandlers } from "./features/wallets/integrations/payment-source/payment-source-projection";
 import { buildSettlementSupportHoldProjectionHandlers } from "./features/wallets/integrations/support-source/support-source-projection";
+import { buildSettlementSupportHoldReleaseProjectionHandlers } from "./features/wallets/integrations/support-source/support-hold-release-projection";
 import { buildSettlementCoverageReservationHandlers } from "./features/liability-allocation/integrations/coverage-request/coverage-reservation-projection";
 import { buildSupportHoldLifecycleReactionHandlers } from "./features/wallets/integrations/support-hold-lifecycle/support-hold-lifecycle-reaction";
 import { buildSettlementFulfillmentSourceProjectionHandlers } from "./features/wallets/integrations/fulfillment-source/fulfillment-source-projection";
@@ -107,6 +108,12 @@ const contextModule = defineBoundedContextModule<SettlementServices, PgTransacti
         "payments.settlement-support-hold-projection": () => buildSettlementSupportHoldProjectionHandlers(services.db),
         "settlement.settlement-support-hold-projection": () =>
           buildSettlementSupportHoldProjectionHandlers(services.db),
+        "platform-operations.settlement-support-hold-release-projection": () =>
+          buildSettlementSupportHoldReleaseProjectionHandlers(services.db),
+        "payments.settlement-support-hold-release-projection": () =>
+          buildSettlementSupportHoldReleaseProjectionHandlers(services.db),
+        "settlement.settlement-support-hold-release-projection": () =>
+          buildSettlementSupportHoldReleaseProjectionHandlers(services.db),
         "platform-operations.settlement-liability-allocation-reserve-projection": () =>
           buildSettlementCoverageReservationHandlers(services.protectionCoverage),
         "platform-operations.settlement-support-hold-lifecycle-projection": () =>

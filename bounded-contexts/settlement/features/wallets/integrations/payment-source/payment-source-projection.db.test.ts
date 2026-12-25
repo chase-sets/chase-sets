@@ -4,6 +4,8 @@ import {
   createProjectionAwarePool,
   createSubscriptionRunner,
   drainSubscriptionRunners,
+  rebuildProjectionGroup,
+  resolveModuleProjectionGroups,
 } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -13,13 +15,16 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import { toTransportEvent, type TransportEvent } from "@chase-sets/event-core/transport";
 import { module as paymentsModule } from "@chase-sets/payments";
+import { createProjectionGroupWorkerRunner } from "@chase-sets/platform-runtime/worker";
 import { module as settlementModule } from "../../../../index";
 import { buildProtectionCoverageProjectionHandlers } from "../../../protection-coverage/read-model/protection-coverage-projection";
 import type { WalletServices } from "../../api/runtime";
 import { buildWalletProjectionHandlers } from "../../read-model/projection";
 import { getAccountActiveSupportHoldAmount, listPendingCreditEntriesMaturedBy } from "../../read-model/queries";
+import { buildSettlementSupportHoldReleaseProjectionHandlers } from "../support-source/support-hold-release-projection";
 import { buildSettlementSupportHoldProjectionHandlers } from "../support-source/support-source-projection";
 import { buildSettlementPaymentInputProjectionHandlers } from "./payment-source-projection";
 
@@ -379,13 +384,24 @@ describe("seller capture credit real event store", () => {
     ["settlement", "payments", "support"],
     ["settlement", "support", "payments"],
   ];
+  /** The two groups that decide a hold, and the tables each of them owns. */
+  const holdTables = {
+    "settlement-support-hold-projection": "settlement_support_holds",
+    "settlement-support-hold-release-projection":
+      "settlement_support_hold_releases, settlement_support_hold_release_waits, settlement_support_hold_release_facts",
+  } as const;
+  type HoldGroup = keyof typeof holdTables;
+  const holdGroups = Object.keys(holdTables) as HoldGroup[];
   const creditsOf = (paymentId: string, orderId: string) => [
     `led_sale_${paymentId}_${orderId}`,
     `led_shipping_allowance_${paymentId}_${orderId}`,
   ];
 
-  /** Sales, refunds and holds as Payments states them, and the wallets they leave behind. */
-  function sellerFunds() {
+  /**
+   * Sales, refunds and holds as Payments states them, and the wallets they leave behind.
+   * The holds follow each fact at once, or only when a test runs their workers.
+   */
+  function sellerFunds(holdsFollow: "each fact" | "their workers" = "each fact") {
     const services = settlementModule.createServices(createProjectionAwarePool(pools.settlement), {});
     const settlementStore = createPostgresEventStore({ pool: pools.settlement });
     const paymentsStore = createPostgresEventStore({ pool: pools.payments });
@@ -394,24 +410,27 @@ describe("seller capture credit real event store", () => {
       services.wallets,
       services.protectionCoverage,
     );
-    const holdHandlers = buildSettlementSupportHoldProjectionHandlers(services.db);
+    const holdHandlers: Readonly<Record<HoldGroup, ProjectorHandlerMap>> = {
+      "settlement-support-hold-projection": buildSettlementSupportHoldProjectionHandlers(services.db),
+      "settlement-support-hold-release-projection": buildSettlementSupportHoldReleaseProjectionHandlers(services.db),
+    };
     const ownHandlers = {
       ...buildWalletProjectionHandlers(pools.settlement),
       ...buildProtectionCoverageProjectionHandlers(pools.settlement),
     };
     const projected = new Map<string, number>();
     const holdFacts: { source: HoldSource; event: TransportEvent }[] = [];
+    const requestOrders = new Map<string, string>();
     let facts = 0;
 
     async function hold(source: HoldSource, event: TransportEvent) {
-      const handler = holdHandlers[event.type];
-      if (!handler) return;
+      if (holdsFollow !== "each fact") return;
       holdFacts.push({ source, event });
-      await handler(event);
+      for (const group of holdGroups) await holdHandlers[group][event.type]?.(event);
     }
-    async function redeliverHoldFacts(source?: HoldSource) {
+    async function redeliverHoldFacts(group: HoldGroup, source?: HoldSource) {
       for (const fact of holdFacts)
-        if (!source || fact.source === source) await holdHandlers[fact.event.type]!(fact.event);
+        if (!source || fact.source === source) await holdHandlers[group][fact.event.type]?.(fact.event);
     }
 
     async function project() {
@@ -453,13 +472,18 @@ describe("seller capture credit real event store", () => {
     /** Every hold ever placed: what placed it, and that it still holds or why it let go. */
     async function holds() {
       const { rows } = await pools.settlement.query<{ hold: string }>(
-        `SELECT flow_type || ': ' || CASE WHEN active THEN 'held' ELSE release_reason END AS hold
-         FROM settlement_support_holds`,
+        `SELECT hold.flow_type || ': '
+                || COALESCE(ended.release_reason, CASE WHEN hold.active THEN 'held' ELSE hold.release_reason END) AS hold
+         FROM settlement_support_holds hold
+         LEFT JOIN settlement_support_hold_releases ended USING (support_request_id)`,
       );
       return rows.map((row) => row.hold).sort();
     }
-    const holdRows = async () =>
-      (await pools.settlement.query("SELECT * FROM settlement_support_holds ORDER BY support_request_id")).rows;
+    const holdRows = async () => [
+      ...(await pools.settlement.query("SELECT * FROM settlement_support_holds ORDER BY support_request_id")).rows,
+      ...(await pools.settlement.query("SELECT * FROM settlement_support_hold_releases ORDER BY support_request_id"))
+        .rows,
+    ];
     const paid = (sale: Sale) => sale.orders.reduce((sum, order) => sum + Number(order.paid), 0).toFixed(2);
     const about = (sale: Sale) => ({
       paymentId: sale.paymentId,
@@ -520,36 +544,42 @@ describe("seller capture credit real event store", () => {
           disputeLifecycleState: status === "warning_closed" ? "won" : /^(won|lost)$/.test(status) ? status : "updated",
           disputedAt: refundedAt,
         }),
-      askSupport: (supportRequestId: string, sale: Sale) =>
-        support(supportRequestId, "opened", {
+      askSupport: (supportRequestId: string, sale: Sale) => {
+        requestOrders.set(supportRequestId, sale.orders[0]!.orderId);
+        return support(supportRequestId, "opened", {
           orderId: sale.orders[0]!.orderId,
           buyerAccountId: "acc_buyer",
           sellerAccountId: sale.orders[0]!.seller,
           flowType: "item-not-received",
           status: "open",
           openedAt: refundedAt,
-        }),
+        });
+      },
       resolveSupport: (supportRequestId: string, resolutionType: string) =>
-        support(supportRequestId, "resolved", { resolution: { resolutionType, resolvedAt: refundedAt } }),
+        support(supportRequestId, "resolved", {
+          orderId: requestOrders.get(supportRequestId),
+          resolution: { resolutionType, resolvedAt: refundedAt },
+        }),
       releaseRemedy: (supportRequestId: string, remedyId: string, coverageId: string | null) =>
         support(supportRequestId, "refund-released.v1", { remedyId, coverageId }),
       closeSupport: (supportRequestId: string) => support(supportRequestId, "closed", { closedAt: refundedAt }),
       holds,
-      redeliverHoldFacts,
+      holdRows,
       /**
        * The holds as they stand, which neither a second delivery of every fact nor a
-       * rebuild that reads the three sources in any order changes.
+       * rebuild of either group, reading the three sources in any order, changes.
        */
       async settledHolds() {
         const settled = await holds();
         const rows = await holdRows();
-        await redeliverHoldFacts();
+        for (const group of holdGroups) await redeliverHoldFacts(group);
         expect(await holdRows()).toEqual(rows);
-        for (const order of holdSourceOrders) {
-          await pools.settlement.query("TRUNCATE settlement_support_holds, settlement_support_hold_refunds");
-          for (const source of order) await redeliverHoldFacts(source);
-          expect(await holds(), order.join(", then ")).toEqual(settled);
-        }
+        for (const group of holdGroups)
+          for (const order of holdSourceOrders) {
+            await pools.settlement.query(`TRUNCATE ${holdTables[group]}`);
+            for (const source of order) await redeliverHoldFacts(group, source);
+            expect(await holds(), `${group}: ${order.join(", then ")}`).toEqual(settled);
+          }
         return settled;
       },
       /** Refunds `amount` more of one order, which makes `total` of it so far. */
@@ -877,9 +907,9 @@ describe("seller capture credit real event store", () => {
     await funds.sell(saleB);
     await funds.warnOfFraud(saleB);
     for (const step of steps) await (step === "warn" ? funds.warnOfFraud(saleA) : funds.dispute(saleA, step));
-    // Another sale's warning keeps holding that sale.
+    // Another sale's warning keeps holding that sale. A dispute first heard of as won never held.
     expect(await funds.settledHolds()).toEqual([
-      `${disputeHold}: stripe-dispute-won`,
+      ...(steps.includes("needs_response") ? [`${disputeHold}: stripe-chargeback-won`] : []),
       `${warningHold}: held`,
       `${warningHold}: stripe-dispute-won`,
     ]);
@@ -915,7 +945,7 @@ describe("seller capture credit real event store", () => {
       await funds.dispute(saleA, status, "dp_second");
       expect(await funds.settledHolds()).toEqual([
         `${disputeHold}: held`,
-        `${disputeHold}: stripe-dispute-won`,
+        `${disputeHold}: stripe-chargeback-won`,
         `${warningHold}: stripe-dispute-won`,
       ]);
       expect(await funds.due(muchLater)).toEqual([]);
@@ -924,7 +954,7 @@ describe("seller capture credit real event store", () => {
 
   it.each([
     ["is lost", "lost", "held"],
-    ["was an inquiry that closed", "warning_closed", "stripe-inquiry-closed"],
+    ["was an inquiry that closed", "warning_closed", "stripe-chargeback-won"],
   ])("keeps a fraud warning's hold when the dispute %s", async (_case, status, dispute) => {
     const funds = sellerFunds();
     await funds.sell(saleA);
@@ -932,21 +962,6 @@ describe("seller capture credit real event store", () => {
     await funds.dispute(saleA);
     await funds.dispute(saleA, status);
     expect(await funds.settledHolds()).toEqual([`${disputeHold}: ${dispute}`, `${warningHold}: held`]);
-  });
-
-  it("frees a warning whose dispute was won before wins had a reason of their own", async () => {
-    const funds = sellerFunds();
-    await funds.sell(saleA);
-    await funds.warnOfFraud(saleA);
-    await funds.dispute(saleA);
-    await funds.dispute(saleA, "won");
-    await pools.settlement.query(
-      `UPDATE settlement_support_holds
-       SET active = flow_type <> 'stripe-chargeback',
-           release_reason = CASE WHEN flow_type = 'stripe-chargeback' THEN 'stripe-chargeback-won' END`,
-    );
-    await funds.redeliverHoldFacts();
-    expect(await funds.holds()).toEqual([`${disputeHold}: stripe-dispute-won`, `${warningHold}: stripe-dispute-won`]);
   });
 
   it.each([
@@ -1056,5 +1071,129 @@ describe("seller capture credit real event store", () => {
     await funds.refund(saleA, "ord_a", "55.00", "55.00", "rfd_a");
     expect(await funds.balances()).toEqual({ pending: "50.00", available: "0.00" });
     expect(await funds.settledHolds()).toEqual([`${supportHold}: held`]);
+  });
+
+  it("keeps placing holds under a worker of the previous release, and loses and frees none", async () => {
+    const saleC: Sale = { paymentId: "pay_c", orders: [{ ...saleB.orders[0]!, orderId: "ord_c" }] };
+    const saleD: Sale = { paymentId: "pay_d", orders: [{ ...saleB.orders[0]!, orderId: "ord_d" }] };
+    const funds = sellerFunds("their workers");
+    const services = settlementModule.createServices(createProjectionAwarePool(pools.settlement), {});
+    /** One worker's groups. A release before this one has only the first, defined as it is here. */
+    function worker(names: readonly HoldGroup[]) {
+      const has = (candidate: Readonly<{ projectionName: string }>) =>
+        names.includes(candidate.projectionName as never);
+      // This file keeps Support's facts in the Payments store.
+      const runners = settlementModule.buildSubscriptions!(services)
+        .filter(has)
+        .map((subscription) =>
+          createSubscriptionRunner(
+            "settlement",
+            pools.settlement,
+            subscription.sourceContextName === "settlement" ? pools.settlement : pools.payments,
+            subscription,
+          ),
+        );
+      const module = {
+        ...settlementModule,
+        eventSubscriptions: settlementModule.eventSubscriptions?.filter(has),
+        projectionGroups: settlementModule.projectionGroups?.filter(has),
+      };
+      const groups = resolveModuleProjectionGroups(
+        [{ contextName: "settlement", pool: pools.settlement, services, projectionHandlerSets: [], module }],
+        runners,
+      );
+      expect(groups.map((group) => group.projectionName).sort()).toEqual([...names].sort());
+      const jobs = groups.map((group) => createProjectionGroupWorkerRunner(group, { revisionStaleBehavior: "reject" }));
+      return {
+        groups,
+        async catchUp() {
+          for (const job of jobs)
+            for (let pass = 0; ; pass += 1) {
+              const { state } = await job.runOnce(runContext);
+              if (state === "caught-up") break;
+              if (pass === 10) throw new Error(`${job.name} is still ${state}.`);
+            }
+        },
+      };
+    }
+    const revisions = async () =>
+      (
+        await pools.settlement.query(
+          `SELECT projection_name, projection_revision, state, rebuilding_generation
+           FROM event_projection_group_generations JOIN event_projection_group_revisions
+             USING (target_context_name, projection_name)
+           WHERE projection_name = ANY($1) ORDER BY projection_name`,
+          [holdGroups],
+        )
+      ).rows;
+    const settledRevisions = holdGroups.map((projection_name) => ({
+      projection_name,
+      projection_revision: 1,
+      state: "active",
+      rebuilding_generation: null,
+    }));
+    for (const sale of [saleA, saleB, saleC, saleD]) {
+      await funds.sell(sale);
+      await funds.deliverOrder(sale.orders[0]!.orderId);
+    }
+
+    // The new worker replays everything and frees two sales.
+    await funds.warnOfFraud(saleA);
+    await funds.dispute(saleA);
+    await funds.dispute(saleA, "won");
+    await funds.askSupport("sup_b", saleB);
+    await funds.resolveSupport("sup_b", "partial-refund");
+    await funds.refund(saleB, "ord_b", "22.00", "22.00", "rfd_support_b");
+    const current = worker(holdGroups);
+    for (const group of current.groups) await rebuildProjectionGroup(group, runContext);
+    await current.catchUp();
+    expect(await funds.holds()).toEqual([
+      `${supportHold}: support-refund-posted`,
+      `${disputeHold}: stripe-chargeback-won`,
+      `${warningHold}: stripe-dispute-won`,
+    ]);
+    expect(await revisions()).toEqual(settledRevisions);
+    // The rows a previous release reads still hold both, so it frees nothing early.
+    const active = async () =>
+      (
+        await pools.settlement.query<{ order_id: string }>(
+          "SELECT order_id FROM settlement_support_holds WHERE active ORDER BY order_id",
+        )
+      ).rows.map((row) => row.order_id);
+    expect(await active()).toEqual(["ord_a", "ord_b"]);
+
+    // The previous release takes over: it does not refuse the group, and holds the new warnings.
+    const previous = worker(["settlement-support-hold-projection"]);
+    await funds.warnOfFraud(saleC);
+    await funds.warnOfFraud(saleD);
+    await previous.catchUp();
+    await funds.dispute(saleC, "won");
+    await previous.catchUp();
+    expect(await active()).toEqual(["ord_a", "ord_b", "ord_c", "ord_d"]);
+    expect(await revisions()).toEqual(settledRevisions);
+
+    // This release returns: it frees what was won meanwhile and still holds the other warning.
+    const returned = worker(holdGroups);
+    await returned.catchUp();
+    const settled = [
+      `${supportHold}: support-refund-posted`,
+      `${disputeHold}: stripe-chargeback-won`,
+      `${warningHold}: held`,
+      `${warningHold}: stripe-dispute-won`,
+      `${warningHold}: stripe-dispute-won`,
+    ];
+    expect(await funds.holds()).toEqual(settled);
+    expect(await revisions()).toEqual(settledRevisions);
+    const due = [...creditsOf("pay_a", "ord_a"), ...creditsOf("pay_b", "ord_b"), ...creditsOf("pay_c", "ord_c")].sort();
+    expect(await funds.due(muchLater)).toEqual(due);
+
+    // Rebuilding either group alone, or replaying the holds under the previous release, changes nothing.
+    const rows = await funds.holdRows();
+    for (const group of [...returned.groups, ...previous.groups]) {
+      await rebuildProjectionGroup(group, runContext);
+      expect(await funds.holdRows()).toEqual(rows);
+    }
+    expect(await funds.holds()).toEqual(settled);
+    expect(await funds.due(muchLater)).toEqual(due);
   });
 });

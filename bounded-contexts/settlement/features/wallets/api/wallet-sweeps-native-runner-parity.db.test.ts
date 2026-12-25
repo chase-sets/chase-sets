@@ -134,7 +134,7 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   // The wallet sweeps read projected rows and append to the wallets' streams.
   // Neither writes a projected row, and neither reads or writes a work claim. The
   // linkage closer keeps its clusters and its cursor besides.
-  await native.query(`GRANT SELECT ON settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_order_fulfillment_sources,settlement_account_risk_sources,settlement_order_trust_signal_sources,settlement_support_holds,platform_policy_documents,settlement_account_instrument_risk_sources,settlement_account_address_risk_sources TO wallet_sweeps_target_writer;
+  await native.query(`GRANT SELECT ON settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_order_fulfillment_sources,settlement_account_risk_sources,settlement_order_trust_signal_sources,settlement_support_holds,settlement_support_hold_releases,platform_policy_documents,settlement_account_instrument_risk_sources,settlement_account_address_risk_sources TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT,UPDATE ON settlement_account_linkage_clusters TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT,UPDATE,DELETE ON settlement_account_linkage_closer_cursors TO wallet_sweeps_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO wallet_sweeps_target_writer;
@@ -558,7 +558,7 @@ it.skipIf(!config)(
       });
       const gone = () =>
         onBoth(
-          "TRUNCATE settlement_wallet_pages,settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_order_fulfillment_sources,settlement_order_trust_signal_sources,settlement_account_risk_sources,settlement_support_holds,platform_policy_documents",
+          "TRUNCATE settlement_wallet_pages,settlement_ledger_entry_pages,settlement_wallet_spend_holds,settlement_order_fulfillment_sources,settlement_order_trust_signal_sources,settlement_account_risk_sources,settlement_support_holds,settlement_support_hold_releases,platform_policy_documents",
         );
 
       const ts = async (job: Job, db = inc, c = otherControl) => {
@@ -700,6 +700,14 @@ it.skipIf(!config)(
         await entry("acc_t", "e_untrusted_order", { signal: false });
         await entry("acc_t", "e_case_closed", { posted: 3.2 });
         await supportHold("e_case_closed", "acc_t", false);
+        // A hold whose release is recorded beside it no longer holds the sale.
+        await entry("acc_t", "e_case_released", { posted: 3.15 });
+        await supportHold("e_case_released", "acc_t", true);
+        await insert("settlement_support_hold_releases", {
+          support_request_id: "sup_e_case_released",
+          release_reason: "support-refund-posted",
+          released_at: at(0),
+        });
         await wallet("acc_unknown");
         await entry("acc_unknown", "e_no_risk_row");
         for (const [account, risk] of [
@@ -1219,9 +1227,9 @@ const RECEIPTS = [
   "d-refused=item refused | failed | d_first expired 1.00",
   "d-waits=not due | processed 0 | ",
   "d-mended=ran 1 1 1 | processed 1 | d_last expired 2.00",
-  "e-three-days=ran 5 5 5 | processed 5 | e_sale 40.00; e_allowance 5.00; e_below 249.99; e_case_closed 40.00; e_read_review 40.00",
-  "e-eight-days=ran 17 17 12 | processed 17 | e_address 40.00; e_instrument 40.00; e_newer_review 40.00; e_reviewed 40.00; e_unreviewed 40.00; e_untrusted 40.00; e_at_threshold 250.00; e_just_delivered 40.00; e_no_risk_row 40.00; e_no_signal 40.00; e_untrusted_order 40.00; e_just_posted 40.00",
-  "e-stale-rows=ran 17 17 0 | processed 17 | ",
+  "e-three-days=ran 6 6 6 | processed 6 | e_sale 40.00; e_allowance 5.00; e_below 249.99; e_case_closed 40.00; e_case_released 40.00; e_read_review 40.00",
+  "e-eight-days=ran 18 18 12 | processed 18 | e_address 40.00; e_instrument 40.00; e_newer_review 40.00; e_reviewed 40.00; e_unreviewed 40.00; e_untrusted 40.00; e_at_threshold 250.00; e_just_delivered 40.00; e_no_risk_row 40.00; e_no_signal 40.00; e_untrusted_order 40.00; e_just_posted 40.00",
+  "e-stale-rows=ran 18 18 0 | processed 18 | ",
   "f-overdrawn=ran 3 3 3 | processed 3 | f_not_enough 10.00; f_enough 30.00; acc_f at 25.00; f_more 1.00",
   "t-refunded=ran 3 3 3 | processed 3 | t_full 47.00; t_shipping 3.00; t_rest 30.00",
   "t-stale-rows=ran 3 3 0 | processed 3 | ",
