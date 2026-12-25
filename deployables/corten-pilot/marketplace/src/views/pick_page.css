@@ -133,6 +133,12 @@
   background: var(--color-surface);
   box-shadow: var(--shadow-md);
 }
+/* The navigation's height is 0 here, so the footer keeps off the screen's edge by itself. */
+@media (--md) {
+  .footer {
+    bottom: calc(var(--shell-bottom-nav-height, 0px) + var(--space-3));
+  }
+}
 .saving {
   display: none;
   color: var(--color-text-secondary);
