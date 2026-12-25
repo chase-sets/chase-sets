@@ -876,6 +876,17 @@ async function panels(width, theme) {
         if (!(await fold.evaluate((details) => details.open))) await summary.click();
         await expect(fold.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
       }
+      const weightFields = page.locator('main input[name="weight"][type="text"]');
+      assert.equal(await weightFields.count(), 2, "a weight for each package");
+      const spill = await weightFields.evaluateAll(
+        (fields) =>
+          fields.filter((field) => {
+            const inner = field.getBoundingClientRect();
+            const box = field.parentElement.getBoundingClientRect();
+            return inner.top < box.top + 0.5 || inner.bottom > box.bottom - 0.5;
+          }).length,
+      );
+      assert.equal(spill, 0, `a weight stays inside its box at ${width}`);
       await page.locator("summary").filter({ hasText: "Show each package" }).scrollIntoViewIfNeeded();
       await capture(page, "labels-packages", theme);
     }

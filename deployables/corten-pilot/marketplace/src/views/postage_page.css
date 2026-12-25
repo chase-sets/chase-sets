@@ -122,6 +122,12 @@
   width: 7.5rem;
   font-variant-numeric: tabular-nums;
 }
+/* The box around the weight and its unit draws the border, so the field inside stays within it. */
+.weight-field > input[type="text"] {
+  min-height: 0;
+  border-radius: 0;
+  background: transparent;
+}
 /* On a phone the confirm stays in reach, above the bottom bar rather than under it. */
 @media (max-width: 40rem) {
   .confirm {
