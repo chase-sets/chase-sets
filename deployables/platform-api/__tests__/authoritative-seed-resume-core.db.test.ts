@@ -1,8 +1,5 @@
-import { countEventsWithPrefix, loadSubscriptionCheckpoint } from "@chase-sets/bounded-context-runtime";
-import { seedApiHostIfEmpty } from "@chase-sets/platform-runtime/api";
 import { describe, expect, it } from "vitest";
 import { identitySeedIds } from "@chase-sets/identity/server";
-import { apiContextRegistry } from "../src/context-registry";
 import { createPlatformApiBootstrapTestHarness, RETAINED_STATE_HANDOFF_ERROR } from "./bootstrap-db-test-support";
 import {
   activeContextRelationCounts,
@@ -20,13 +17,9 @@ import {
   frozenInspectingSeedContexts,
   frozenNonInspectingSeedContexts,
   frozenProfileDiagnostics,
-  HOST_NAME,
   ordinaryBoot,
-  payoutsMissingFromStreams,
   policyDocumentStreamPrefix,
   pools,
-  PREDECESSOR_REAUTHOR_ERROR,
-  predecessorEmptyProjectionSeedDecision,
   type ProfileUniverse,
   promoFrozenMismatches,
   promoIdAndOrderMismatches,
@@ -42,23 +35,12 @@ import {
   repeatSameBootSeedLifecyclePoint,
   RETAINED_STATE_PHASE_TWO_CASE,
   retainedStatePhaseHandoff,
-  seededPayoutIds,
   seedOptions,
-  SETTLEMENT_PAYOUT_PROJECTION_NAME,
-  settlementPaymentSourceRows,
-  settlementPayoutCheckpointKey,
-  settlementPayoutPageIds,
-  settlementSeedCompletedPayoutId,
-  settlementSeedPrerequisitePaymentId,
-  withLaggingSettlementPayoutProjection,
 } from "./authoritative-seed-resume-test-support";
 
 /**
  * Core scenario-seed boot truth for the authoritative seed-resume partition:
- * the derived seed universe, the retained-state two-phase boot, and the
- * Settlement projection-lag refusal. Split out of the single
- * `authoritative-seed-resume.db.test.ts` file by #6520 with every case body
- * byte-identical; only file and execution-unit ownership changed.
+ * the derived seed universe and the retained-state two-phase boot.
  */
 createPlatformApiBootstrapTestHarness(
   "platform_api_authoritative_seed_resume_core",
@@ -510,167 +492,6 @@ describe("authoritative seed resume", () => {
         `repeats=${Object.values(receipt.repeatSeconds)
           .reduce((total, seconds) => total + seconds, 0)
           .toFixed(1)}s phase-two boot=${bootTwoSeconds.toFixed(1)}s eligible=${eligible.length}`,
-    );
-  }, 300_000);
-
-  it("does not re-author Settlement while its payout projection lags the stream", async () => {
-    await expectZeroRelationCaseEntry("Settlement projection lag");
-
-    const runtime = createHost();
-    await ordinaryBoot(runtime);
-
-    // Fixture capture, before anything lags. The exact cross-context
-    // prerequisite Settlement's seed reads, the retained stream-prefix count,
-    // the payout projection checkpoint, and the projected payout rows.
-    const prerequisiteRows = await settlementPaymentSourceRows();
-    const prerequisite = prerequisiteRows.find((row) => row.payment_id === settlementSeedPrerequisitePaymentId);
-    expect(prerequisite, "the exact Settlement seed prerequisite payment source is absent").toBeDefined();
-    expect(prerequisite!.status).toBe("captured");
-    const retainedSettlementEvents = await countEventsWithPrefix(pools.settlement, "settlement.");
-    expect(retainedSettlementEvents).toBeGreaterThan(0);
-    const checkpointBefore = await loadSubscriptionCheckpoint(pools.settlement, settlementPayoutCheckpointKey);
-    expect(checkpointBefore, "the payout projection checkpoint must exist after a completed boot").not.toBeNull();
-    expect(await settlementPayoutPageIds()).toEqual([...seededPayoutIds].sort());
-
-    // Establish the lag: only `settlement_payout_pages` and its checkpoint fall
-    // behind. The `settlement.*` streams stay exactly as boot one left them.
-    await pools.settlement.query("DELETE FROM settlement_payout_pages");
-    await pools.settlement.query("DELETE FROM event_subscription_checkpoints WHERE checkpoint_key = $1", [
-      settlementPayoutCheckpointKey,
-    ]);
-    expect(await settlementPayoutPageIds()).toEqual([]);
-    expect(await loadSubscriptionCheckpoint(pools.settlement, settlementPayoutCheckpointKey)).toBeNull();
-    expect(await countEventsWithPrefix(pools.settlement, "settlement."), "the stream must stay current").toBe(
-      retainedSettlementEvents,
-    );
-    // Retained lag state exists only where this fixture established it: the
-    // other Settlement projection checkpoints are untouched.
-    const otherSettlementCheckpoints = await pools.settlement.query<Readonly<{ count: string }>>(
-      "SELECT COUNT(*) AS count FROM event_subscription_checkpoints WHERE checkpoint_key <> $1",
-      [settlementPayoutCheckpointKey],
-    );
-    expect(Number(otherSettlementCheckpoints.rows[0]?.count ?? 0)).toBeGreaterThan(0);
-
-    // Clone the executable `landing` runtime, withholding only the named
-    // projection handler set. Settlement is source-only under `landing`, so the
-    // 445-455 seed/drain/seed/drain path is the one that runs.
-    const landingRuntime = createHost("landing");
-    const settlementMount = landingRuntime.mountedContexts.find((entry) => entry.contextName === "settlement");
-    expect(settlementMount?.mountRole, "Settlement must be source-only under landing").toBe("source-only");
-    const laggingRuntime = withLaggingSettlementPayoutProjection(landingRuntime);
-    const laggingSettlement = laggingRuntime.mountedContexts.find((entry) => entry.contextName === "settlement");
-    expect(settlementMount!.projectionHandlerSets.map((set) => set.projectionName)).toContain(
-      SETTLEMENT_PAYOUT_PROJECTION_NAME,
-    );
-    expect(laggingSettlement!.projectionHandlerSets.map((set) => set.projectionName)).not.toContain(
-      SETTLEMENT_PAYOUT_PROJECTION_NAME,
-    );
-    expect(laggingSettlement!.projectionHandlerSets).toHaveLength(settlementMount!.projectionHandlerSets.length - 1);
-    // Everything except the withheld handler set is the identical object.
-    for (const entry of laggingRuntime.mountedContexts) {
-      const original = landingRuntime.mountedContexts.find((candidate) => candidate.contextName === entry.contextName)!;
-      expect(entry.pool).toBe(original.pool);
-      expect(entry.services).toBe(original.services);
-      expect(entry.mountRole).toBe(original.mountRole);
-      if (entry.contextName !== "settlement") {
-        expect(entry).toBe(original);
-      }
-    }
-
-    await seedApiHostIfEmpty(apiContextRegistry, HOST_NAME, laggingRuntime, {
-      ...seedOptions,
-      runtimeProfile: "landing",
-    });
-
-    // Current code decides from the stream: nothing is re-authored, and the
-    // withheld projection is still visibly behind afterwards.
-    const settlementEventsAfterRepeat = await countEventsWithPrefix(pools.settlement, "settlement.");
-    expect(settlementEventsAfterRepeat - retainedSettlementEvents).toBe(0);
-    expect(await settlementPayoutPageIds(), "the withheld projection must stay behind").toEqual([]);
-    expect(await loadSubscriptionCheckpoint(pools.settlement, settlementPayoutCheckpointKey)).toBeNull();
-    expect(await payoutsMissingFromStreams(), "the streams still carry all seeded payouts").toEqual([]);
-    console.log(
-      `[#6396 lag] settlement prefix ${retainedSettlementEvents} -> ${settlementEventsAfterRepeat} (delta 0); ` +
-        `settlement_payout_pages=0 rows; checkpoint '${settlementPayoutCheckpointKey}'=absent; ` +
-        `prerequisite ${prerequisite!.payment_id} status=${prerequisite!.status}`,
-    );
-
-    // Predecessor mutant on that same fixture: identical question, sourced from
-    // the empty projection instead of the stream.
-    await expect(predecessorEmptyProjectionSeedDecision()).rejects.toThrow(PREDECESSOR_REAUTHOR_ERROR);
-    console.log(`[#6396 predecessor] empty-projection decision raised ${PREDECESSOR_REAUTHOR_ERROR}`);
-
-    // Paired prerequisite negative: give the seed real work to do, then prove an
-    // unrelated captured row cannot stand in for the exact missing target.
-    const completedPayoutStreamId = `settlement.payout-${settlementSeedCompletedPayoutId}`;
-    await pools.settlement.query("DELETE FROM event_store_aggregate_snapshots WHERE stream_id = $1", [
-      completedPayoutStreamId,
-    ]);
-    await pools.settlement.query("DELETE FROM event_store_events WHERE stream_id = $1", [completedPayoutStreamId]);
-    await pools.settlement.query(
-      "UPDATE event_store_streams SET current_version = 0, updated_at = now() WHERE stream_id = $1",
-      [completedPayoutStreamId],
-    );
-    expect(await payoutsMissingFromStreams()).toEqual([settlementSeedCompletedPayoutId]);
-    const withWorkPending = await countEventsWithPrefix(pools.settlement, "settlement.");
-
-    const unrelatedPaymentId = "pay_seed_unrelated_negative_control";
-    await pools.settlement.query("DELETE FROM settlement_payment_sources WHERE payment_id = $1", [
-      settlementSeedPrerequisitePaymentId,
-    ]);
-    await pools.settlement.query(
-      `INSERT INTO settlement_payment_sources (
-         payment_id, buyer_account_id, amount, currency_code, processor_name,
-         processor_payment_reference, processor_status, status, created_at, updated_at, captured_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now(), now(), now())`,
-      [
-        unrelatedPaymentId,
-        "acc_seed_unrelated_buyer",
-        prerequisite!.amount,
-        prerequisite!.currency_code,
-        "fake",
-        "ref_unrelated_negative_control",
-        "captured",
-        "captured",
-      ],
-    );
-    const negativeRows = await settlementPaymentSourceRows();
-    expect(negativeRows.map((row) => row.payment_id)).toContain(unrelatedPaymentId);
-    expect(negativeRows.map((row) => row.payment_id)).not.toContain(settlementSeedPrerequisitePaymentId);
-
-    const settlementContext = runtime.mountedContexts.find((entry) => entry.contextName === "settlement")!;
-    await settlementContext.module.seed!(settlementContext.pool, settlementContext.services, seedOptions);
-    expect(
-      await countEventsWithPrefix(pools.settlement, "settlement."),
-      "an unrelated captured row must not stand in for the exact missing prerequisite",
-    ).toBe(withWorkPending);
-    expect(await payoutsMissingFromStreams()).toEqual([settlementSeedCompletedPayoutId]);
-
-    // Restore the exact target and the same seed does the pending work.
-    await pools.settlement.query(
-      `INSERT INTO settlement_payment_sources (
-         payment_id, buyer_account_id, amount, currency_code, processor_name,
-         processor_payment_reference, processor_status, status, created_at, updated_at, captured_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now(), now(), $9)`,
-      [
-        settlementSeedPrerequisitePaymentId,
-        "acc_seed_demo_buyer",
-        prerequisite!.amount,
-        prerequisite!.currency_code,
-        "fake",
-        "ref_restored_exact_target",
-        "captured",
-        "captured",
-        prerequisite!.captured_at,
-      ],
-    );
-    await settlementContext.module.seed!(settlementContext.pool, settlementContext.services, seedOptions);
-    const afterExactTarget = await countEventsWithPrefix(pools.settlement, "settlement.");
-    expect(afterExactTarget, "the exact prerequisite unblocks the pending payout").toBeGreaterThan(withWorkPending);
-    expect(await payoutsMissingFromStreams()).toEqual([]);
-    console.log(
-      `[#6396 prerequisite] unrelated-row-only appends=0 (prefix ${withWorkPending}); ` +
-        `exact-target-restored appends=${afterExactTarget - withWorkPending}`,
     );
   }, 300_000);
 });

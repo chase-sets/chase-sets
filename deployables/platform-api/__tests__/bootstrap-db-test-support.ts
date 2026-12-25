@@ -1,8 +1,10 @@
-import { afterAll, beforeAll, beforeEach } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
 import {
   createMultiContextTestDatabaseUrls,
+  createTestDatabaseSetSnapshot,
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
+  type TestDatabaseSetSnapshot,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { SCHEMA_BOOTSTRAP_ADVISORY_LOCK_NAMESPACE } from "@chase-sets/bounded-context-runtime";
 import type { PgPoolClient } from "@chase-sets/event-core-postgres";
@@ -110,6 +112,15 @@ export type PlatformApiBootstrapTestHarnessOptions = Readonly<{
    * keeps its per-case `resetMultiContextTestSchemas`.
    */
   retainedStateHandoff?: PlatformApiRetainedStateHandoffSeam;
+  /**
+   * Opt-in only, for a file whose cases all start from the same expensive state.
+   * It runs against empty databases, using the state just assigned, and every
+   * case then starts on databases as it left them instead of on empty ones:
+   * its own copies where the server does not flush to disk, as in PR CI, and
+   * freshly reset and prepared ones elsewhere. A case whose subject is that
+   * preparation belongs in a file without this option.
+   */
+  prepareCaseState?: () => Promise<void>;
 }>;
 
 export function createPlatformApiBootstrapTestHarness(
@@ -117,6 +128,14 @@ export function createPlatformApiBootstrapTestHarness(
   assignState: (state: PlatformApiBootstrapTestState) => void,
   options: PlatformApiBootstrapTestHarnessOptions = {},
 ): void {
+  if (options.prepareCaseState) {
+    if (options.retainedStateHandoff) {
+      throw new Error("A bootstrap test harness cannot both retain state between cases and prepare it for each.");
+    }
+    createPreparedCaseStateHarness(databaseSuffix, assignState, options.prepareCaseState, options.activeContextNames);
+    return;
+  }
+
   let state: PlatformApiBootstrapTestState | undefined;
   const activeContextNames = options.activeContextNames ?? platformApiContextNames;
 
@@ -128,13 +147,7 @@ export function createPlatformApiBootstrapTestHarness(
       databaseSuffix,
     ) as Readonly<Record<PlatformApiContextName, string>>;
     await ensureMultiContextTestDatabases(databaseBaseUrl, selectPlatformApiContexts(databaseUrls, activeContextNames));
-    const pools = createPlatformApiPools({
-      runtimeProfile: "public",
-      sharedDatabaseUrl: null,
-      contextDatabaseUrls: databaseUrls,
-      port: 6182,
-    });
-    state = { databaseUrls, pools };
+    state = openTestState(databaseUrls);
     assignState(state);
   });
 
@@ -152,6 +165,73 @@ export function createPlatformApiBootstrapTestHarness(
     if (state) {
       await closePlatformApiPools(state.pools);
     }
+  });
+}
+
+function openTestState(databaseUrls: Readonly<Record<PlatformApiContextName, string>>): PlatformApiBootstrapTestState {
+  const pools = createPlatformApiPools({
+    runtimeProfile: "public",
+    sharedDatabaseUrl: null,
+    contextDatabaseUrls: databaseUrls,
+    port: 6182,
+  });
+  return { databaseUrls, pools };
+}
+
+const preparedCaseStateTimeoutMs = 300_000;
+
+function createPreparedCaseStateHarness(
+  databaseSuffix: string,
+  assignState: (state: PlatformApiBootstrapTestState) => void,
+  prepareCaseState: () => Promise<void>,
+  activeContextNames: readonly PlatformApiContextName[] = platformApiContextNames,
+): void {
+  let inactiveDatabaseUrls: Readonly<Record<string, string>> = {};
+  let snapshot: TestDatabaseSetSnapshot<PlatformApiContextName> | undefined;
+  let state: PlatformApiBootstrapTestState | undefined;
+
+  function openState(databaseUrls: Readonly<Record<string, string>>): void {
+    state = openTestState({ ...inactiveDatabaseUrls, ...databaseUrls } as Record<PlatformApiContextName, string>);
+    assignState(state);
+  }
+
+  // The databases can be copied, reset or dropped only while no pool is open on them.
+  async function closeState(): Promise<void> {
+    const open = state;
+    state = undefined;
+    if (open) await closePlatformApiPools(open.pools);
+  }
+
+  beforeAll(async () => {
+    const databaseBaseUrl = requireDatabaseBaseUrl();
+    inactiveDatabaseUrls = createMultiContextTestDatabaseUrls(databaseBaseUrl, platformApiContextNames, databaseSuffix);
+    snapshot = await createTestDatabaseSetSnapshot(
+      databaseBaseUrl,
+      activeContextNames,
+      databaseSuffix,
+      async (databaseUrls) => {
+        openState(databaseUrls);
+        try {
+          await prepareCaseState();
+        } finally {
+          await closeState();
+        }
+      },
+    );
+  }, preparedCaseStateTimeoutMs);
+
+  beforeEach(async () => {
+    if (!snapshot) {
+      throw new Error("Platform API bootstrap test harness was not initialized.");
+    }
+    await snapshot.restore();
+    openState(snapshot.databaseUrls);
+  }, preparedCaseStateTimeoutMs);
+
+  afterEach(closeState);
+
+  afterAll(async () => {
+    await snapshot?.close();
   });
 }
 

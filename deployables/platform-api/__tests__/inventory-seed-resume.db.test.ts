@@ -53,7 +53,12 @@ createPlatformApiBootstrapTestHarness(
   (state) => {
     pools = state.pools;
   },
-  { activeContextNames },
+  {
+    activeContextNames,
+    // Every case but one needs a completed boot and is about what follows it.
+    // The case that interrupts the first boot calls prepareHost, which resets.
+    prepareCaseState: async () => ordinaryBoot(await prepareHost()),
+  },
 );
 
 function createScopedHost() {
@@ -163,8 +168,7 @@ const seedCommandContext = {
 
 describe("inventory and checkout seed resume from authoritative streams", () => {
   it("reseeds inventory after its truncated UNLOGGED projections without duplicate creation", async () => {
-    const runtime = await prepareHost();
-    await ordinaryBoot(runtime);
+    const runtime = createScopedHost();
 
     const beforeTruncation = await contextEventCount("inventory");
     expect(beforeTruncation).toBeGreaterThan(0);
@@ -187,8 +191,7 @@ describe("inventory and checkout seed resume from authoritative streams", () => 
   });
 
   it("appends events only on the first of three same-boot inventory and checkout seed invocations", async () => {
-    const runtime = await prepareHost();
-    await ordinaryBoot(runtime);
+    const runtime = createScopedHost();
     await pools.inventory.query("TRUNCATE TABLE inventory_holds, inventory_items, inventory_storage_locations CASCADE");
     await pools.checkout.query("TRUNCATE TABLE checkout_cart_line_pages, checkout_session_pages CASCADE");
 
@@ -266,8 +269,7 @@ describe("inventory and checkout seed resume from authoritative streams", () => 
   });
 
   it("resumes an archived storage location committed before its archive step", async () => {
-    const runtime = await prepareHost();
-    await ordinaryBoot(runtime);
+    const runtime = createScopedHost();
 
     // Roll the archived-overflow aggregate back to its created event only: a
     // committed-but-draft aggregate must resume, not be re-created and not be
@@ -306,8 +308,7 @@ describe("inventory and checkout seed resume from authoritative streams", () => 
   });
 
   it("resumes a checkout cart holding only one of its two seeded lines", async () => {
-    const runtime = await prepareHost();
-    await ordinaryBoot(runtime);
+    const runtime = createScopedHost();
     expectAllActive(await checkoutSeedState(), "checkout after boot one");
 
     // Drop the second cart line and the session, keeping the first line: the
@@ -348,8 +349,7 @@ describe("inventory and checkout seed resume from authoritative streams", () => 
   });
 
   it("fails closed on conflicting retained inventory identity metadata", async () => {
-    const runtime = await prepareHost();
-    await ordinaryBoot(runtime);
+    const runtime = createScopedHost();
 
     await pools.inventory.query(
       `UPDATE event_store_events
@@ -371,8 +371,7 @@ describe("inventory and checkout seed resume from authoritative streams", () => 
   });
 
   it("fails closed on a terminal retained inventory aggregate", async () => {
-    const runtime = await prepareHost();
-    await ordinaryBoot(runtime);
+    const runtime = createScopedHost();
 
     await inventoryStorageLocationCommandHandler(runtime)({
       streamId: northShelfStream,
@@ -389,8 +388,7 @@ describe("inventory and checkout seed resume from authoritative streams", () => 
   });
 
   it("keeps ordinary duplicate-create rejection unchanged for non-seed commands", async () => {
-    const runtime = await prepareHost();
-    await ordinaryBoot(runtime);
+    const runtime = createScopedHost();
     const before = await streamEventCount("inventory", northShelfStream);
 
     await expect(
