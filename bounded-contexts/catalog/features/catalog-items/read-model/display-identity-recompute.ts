@@ -45,7 +45,10 @@ export type DisplayIdentityRecomputeHealth = Readonly<{
   running: number;
   completed: number;
   pendingWithError: number;
+  /** When the unfinished item that has waited longest was first queued. Retries and new changes do not move it. */
   oldestPendingAt: string | null;
+  /** When any worker last finished an item. Nothing finishes while the job is held or stopped. */
+  lastCompletedAt: string | null;
   latestFailureMessage: string | null;
 }>;
 
@@ -74,6 +77,10 @@ export const DISPLAY_IDENTITY_ITEM_INPUT_EVENT_TYPES = [
 // one item's work, not of the batch. A claim older than this belongs to a worker
 // that stopped.
 const RUNNING_CLAIM_EXPIRY_MS = 15 * 60_000;
+
+// A postponed item is tried again a minute later. One that has been put back this
+// many times without being finished is not just busy, so it fails and shows up.
+const MAX_POSTPONEMENTS = 15;
 
 const DUE_WORK_SQL = `(
        (status = 'pending' AND available_at <= now())
@@ -199,6 +206,19 @@ export async function processCatalogItemDisplayIdentityRecomputeBatch(
       continue;
     }
     const { claimedAt } = claim;
+    const postpone = async (cause: string): Promise<boolean> => {
+      if (claim.postponements >= MAX_POSTPONEMENTS) throw new Error(`Postponed too many times: ${cause}`);
+      postponed += 1;
+      return postponeDisplayIdentityWork(db, row.catalog_item_id, claimedAt);
+    };
+    // Another pass may have taken over the item and closed it while this one was still
+    // writing older words. One more pass then compares what is stored and public.
+    let startedWriting = false;
+    const queueAgainIfClaimWasLost = async (heldClaim: boolean) => {
+      if (startedWriting && !heldClaim) {
+        await queueDisplayIdentityWorkAgain(db, row.catalog_item_id);
+      }
+    };
     try {
       const item = await loadDisplayIdentityItem(db, row.catalog_item_id);
 
@@ -209,23 +229,29 @@ export async function processCatalogItemDisplayIdentityRecomputeBatch(
       }
 
       if (isBehindItsStream(item)) {
-        postponed += 1;
-        await postponeDisplayIdentityWork(db, row.catalog_item_id, claimedAt);
+        await postpone("the item's row has not taken its newest change.");
         continue;
       }
 
+      startedWriting = true;
       const result = await resolveAndPersistCatalogItemDisplayIdentity(db, item, new Date().toISOString());
-      const published = result.publicationRequired && !(await lastPublishedCopyMatches(db, result));
-      if (published && !(await publishDisplayIdentity(commandHandler, context, result, Number(item.stream_version)))) {
-        postponed += 1;
-        await postponeDisplayIdentityWork(db, row.catalog_item_id, claimedAt);
-        continue;
+      const published = !(await lastPublishedCopyMatches(db, result));
+      if (published) {
+        if (!(await holdsDisplayIdentityClaim(db, row.catalog_item_id, claimedAt))) {
+          await queueAgainIfClaimWasLost(false);
+          continue;
+        }
+        const refusal = await publishDisplayIdentity(commandHandler, context, result, Number(item.stream_version));
+        if (refusal !== null) {
+          await queueAgainIfClaimWasLost(await postpone(refusal));
+          continue;
+        }
       }
-      if (result.publicationRequired) {
+      if (published || result.publicationRequired) {
         await recordPublishedDisplayIdentityHash(db, result, published ? result.resolvedAt : null);
       }
       await options.afterPersist?.(row.catalog_item_id);
-      await markDisplayIdentityWorkCompleted(db, row.catalog_item_id, claimedAt);
+      await queueAgainIfClaimWasLost(await markDisplayIdentityWorkCompleted(db, row.catalog_item_id, claimedAt));
 
       processed += 1;
       if (published) {
@@ -239,7 +265,7 @@ export async function processCatalogItemDisplayIdentityRecomputeBatch(
       if (message !== claim.lastError) {
         newFailures += 1;
       }
-      await markDisplayIdentityWorkFailed(db, row.catalog_item_id, claimedAt, message);
+      await queueAgainIfClaimWasLost(await markDisplayIdentityWorkFailed(db, row.catalog_item_id, claimedAt, message));
     }
   }
 
@@ -266,11 +292,13 @@ export async function getCatalogItemDisplayIdentityRecomputeHealth(
   const pending = await db.query<{
     pending_with_error: string;
     oldest_pending_at: string | null;
+    last_completed_at: string | null;
     latest_failure_message: string | null;
   }>(
     `SELECT
        COUNT(*) FILTER (WHERE status = 'pending' AND last_error IS NOT NULL)::text AS pending_with_error,
-       MIN(updated_at) FILTER (WHERE status = 'pending')::text AS oldest_pending_at,
+       MIN(created_at) FILTER (WHERE status <> 'completed')::text AS oldest_pending_at,
+       MAX(COALESCE(last_completed_at, completed_at))::text AS last_completed_at,
        (ARRAY_AGG(last_error ORDER BY updated_at DESC)
          FILTER (WHERE last_error IS NOT NULL AND status <> 'completed'))[1] AS latest_failure_message
      FROM catalog_item_display_identity_recompute_work`,
@@ -284,6 +312,7 @@ export async function getCatalogItemDisplayIdentityRecomputeHealth(
     completed: countByStatus.get("completed") ?? 0,
     pendingWithError: Number(pendingRow?.pending_with_error ?? 0),
     oldestPendingAt: pendingRow?.oldest_pending_at ?? null,
+    lastCompletedAt: pendingRow?.last_completed_at ?? null,
     latestFailureMessage: pendingRow?.latest_failure_message ?? null,
   };
 }
@@ -342,15 +371,17 @@ function isBehindItsStream(item: VersionedDisplayIdentityItem): boolean {
 }
 
 /**
- * Returns false when the item's stream moved past `expectedVersion`, the version
- * its words were resolved from. Nothing is published then.
+ * Returns null once the words are published, or the event store's conflict. That is
+ * normally a stream that moved past `expectedVersion`, the version the words were
+ * resolved from. It does not prove that nothing was published: a connection lost
+ * during the commit is reported the same way.
  */
 async function publishDisplayIdentity(
   commandHandler: CommandHandler<CatalogItemCommand, CatalogItemState, CatalogItemEvent>,
   context: EventStoreContext,
   result: PersistedDisplayIdentityResult,
   expectedVersion: number,
-): Promise<boolean> {
+): Promise<string | null> {
   const { identity } = result;
   try {
     await commandHandler({
@@ -373,15 +404,17 @@ async function publishDisplayIdentity(
       context,
       expectedVersion,
     });
-    return true;
+    return null;
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "concurrency_conflict") return false;
+    if (error instanceof Error && "code" in error && error.code === "concurrency_conflict") return error.message;
     throw error;
   }
 }
 
-// The hash also covers resolver inputs such as unrelated Field values, so a new
-// hash does not mean new words. The public slug is built from the title, the
+// What buyers see is the last fact in the item's stream, so that decides, not the
+// hash recorded beside the row: two workers can record theirs in either order. The
+// hash also covers resolver inputs such as unrelated Field values, so a new one
+// does not mean new words. The public slug is built from the title, the
 // subtitle and the item ID, so equal words also mean an equal slug.
 async function lastPublishedCopyMatches(
   db: PgQueryable,
@@ -408,8 +441,8 @@ async function lastPublishedCopyMatches(
 }
 
 /**
- * Records that buyers already have this hash's words, so later passes need not
- * read the event store. The publication time moves only when a fact was published.
+ * Records that buyers have this hash's words, for whoever reads the row. The
+ * publication time moves only when a fact was published.
  */
 async function recordPublishedDisplayIdentityHash(
   db: PgQueryable,
@@ -422,8 +455,7 @@ async function recordPublishedDisplayIdentityHash(
        last_published_at = COALESCE($4::timestamptz, last_published_at),
        updated_at = now()
      WHERE catalog_item_id = $1
-       AND language_code = $2
-       AND display_identity_hash = $3`,
+       AND language_code = $2`,
     [result.identity.catalogItemId, result.identity.languageCode, result.identity.hash, publishedAt],
   );
 }
@@ -433,6 +465,8 @@ type DisplayIdentityWorkClaim = Readonly<{
   claimedAt: string;
   /** The error this item is being retried after, if any. */
   lastError: string | null;
+  /** How many times this item was put back since it was last finished. */
+  postponements: number;
 }>;
 
 /** Returns null when another worker has the row, or when it was queued again after it was chosen. */
@@ -440,49 +474,80 @@ async function claimDisplayIdentityWork(
   db: PgQueryable,
   row: DisplayIdentityRecomputeWorkRow,
 ): Promise<DisplayIdentityWorkClaim | null> {
-  const result = await db.query<{ claimed_at: string; last_error: string | null }>(
+  const result = await db.query<{ claimed_at: string; last_error: string | null; postponements: number }>(
     `UPDATE catalog_item_display_identity_recompute_work
      SET status = 'running', attempts = attempts + 1, updated_at = now()
      WHERE catalog_item_id = $1 AND ${DUE_WORK_SQL} AND updated_at = $3::timestamptz
-     RETURNING updated_at::text AS claimed_at, last_error`,
+     RETURNING updated_at::text AS claimed_at, last_error, postponements`,
     [row.catalog_item_id, RUNNING_CLAIM_EXPIRY_MS, row.queued_at],
   );
   const claimed = result.rows[0];
-  return claimed ? { claimedAt: claimed.claimed_at, lastError: claimed.last_error } : null;
+  return claimed
+    ? { claimedAt: claimed.claimed_at, lastError: claimed.last_error, postponements: claimed.postponements }
+    : null;
 }
 
-async function markDisplayIdentityWorkCompleted(db: PgQueryable, itemId: string, claimedAt: string): Promise<void> {
-  await db.query(
+/** Returns false when the claim is gone: the item was queued again, or another worker took it over. */
+async function markDisplayIdentityWorkCompleted(db: PgQueryable, itemId: string, claimedAt: string): Promise<boolean> {
+  const result = await db.query(
     `UPDATE catalog_item_display_identity_recompute_work
-     SET status = 'completed', updated_at = now(), completed_at = now()
+     SET status = 'completed', postponements = 0, updated_at = now(), completed_at = now(), last_completed_at = now()
      WHERE catalog_item_id = $1 AND status = 'running' AND updated_at = $2::timestamptz`,
     [itemId, claimedAt],
   );
+  return (result.rowCount ?? 0) > 0;
+}
+
+// Work that is already waiting is left as it is: whoever claims it later sees
+// everything this pass wrote. Finished work may have been purged, so an item can be
+// without a row.
+async function queueDisplayIdentityWorkAgain(db: PgQueryable, itemId: string): Promise<void> {
+  const items = await db.query<{ work_status: string | null }>(
+    `SELECT work.status AS work_status
+     FROM catalog_items AS item
+     LEFT JOIN catalog_item_display_identity_recompute_work AS work USING (catalog_item_id)
+     WHERE item.catalog_item_id = $1`,
+    [itemId],
+  );
+  if (items.rows[0] && items.rows[0].work_status !== "pending") {
+    await enqueueCatalogItemDisplayIdentityRecomputeWork(db, [itemId], "repair");
+  }
+}
+
+async function holdsDisplayIdentityClaim(db: PgQueryable, itemId: string, claimedAt: string): Promise<boolean> {
+  const result = await db.query(
+    `SELECT 1 FROM catalog_item_display_identity_recompute_work
+     WHERE catalog_item_id = $1 AND status = 'running' AND updated_at = $2::timestamptz`,
+    [itemId, claimedAt],
+  );
+  return result.rows.length > 0;
 }
 
 // Waiting for a newer change is not a failure, so the attempt is not counted and
-// an earlier error stays as it was.
-async function postponeDisplayIdentityWork(db: PgQueryable, itemId: string, claimedAt: string): Promise<void> {
-  await db.query(
+// an earlier error stays as it was. Returns false when the claim is gone.
+async function postponeDisplayIdentityWork(db: PgQueryable, itemId: string, claimedAt: string): Promise<boolean> {
+  const result = await db.query(
     `UPDATE catalog_item_display_identity_recompute_work
      SET status = 'pending',
        attempts = GREATEST(attempts - 1, 0),
+       postponements = postponements + 1,
        available_at = now() + interval '1 minute',
        updated_at = now()
      WHERE catalog_item_id = $1 AND status = 'running' AND updated_at = $2::timestamptz`,
     [itemId, claimedAt],
   );
+  return (result.rowCount ?? 0) > 0;
 }
 
 // The retry delay doubles from one minute to a little over four hours. The claim
-// has already counted this attempt.
+// has already counted this attempt. Returns false when the claim is gone.
 async function markDisplayIdentityWorkFailed(
   db: PgQueryable,
   itemId: string,
   claimedAt: string,
   message: string,
-): Promise<void> {
-  await db.query(
+): Promise<boolean> {
+  const result = await db.query(
     `UPDATE catalog_item_display_identity_recompute_work
      SET status = 'pending',
        last_error = $3,
@@ -491,4 +556,5 @@ async function markDisplayIdentityWorkFailed(
      WHERE catalog_item_id = $1 AND status = 'running' AND updated_at = $2::timestamptz`,
     [itemId, claimedAt, message],
   );
+  return (result.rowCount ?? 0) > 0;
 }
