@@ -55,7 +55,8 @@ describe("Corten admin staging deployment", () => {
       // Then for resolving the release record's metadata in one script shared with staging.
       // Then for checking its configuration through one tested script shared with preview and staging.
       // Then for reporting a rollback that stopped before it wrote a result as a failed rollback (job outputs only).
-      "deploy-production": "515a9d913244bde12c69777a1446fe36680e5f40292642a7bafcbaf3911d7c9d",
+      // Then for keeping Terraform recovery state in private storage.
+      "deploy-production": "3b3fa159bebdc132c13f149fe11c0417dbbbb0106971db18281731fdd5d93d43",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       "notify-production-deploy-incident": "0bd071714dad34aef5d4c6a6d7c361f90c79ed8914cfe043ae5af8de30607b4d",

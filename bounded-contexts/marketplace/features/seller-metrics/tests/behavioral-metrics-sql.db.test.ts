@@ -10,11 +10,14 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as marketplaceModule } from "../../../index";
+import { createSellerMetricsRuntime } from "../api/runtime";
+import { MARKETPLACE_SELLER_BEHAVIORAL_METRICS_LAUNCH_POLICY_VALUE } from "../domain/behavioral-metrics-policy";
 import {
   buildSellerMetricsOrderSourceProjectionHandlers,
   buildSellerMetricsShipmentSourceProjectionHandlers,
   buildSellerMetricsSupportSourceProjectionHandlers,
 } from "../integrations/source/source-projection";
+import { refreshSellerBehavioralMetrics } from "../read-model/projection";
 import {
   getSellerBehavioralMetricsChips,
   getSellerBehavioralMetricsSummary,
@@ -27,6 +30,8 @@ if (!databaseBaseUrl && process.env.CI) {
 }
 const describeDb = databaseBaseUrl ? describe : describe.skip;
 const contextNames = ["marketplace"] as const;
+/** Within the period of every figure these tests compute from their July 2026 events. */
+const readAt = "2026-07-05T00:00:00.000Z";
 
 let sequence = 0;
 
@@ -153,7 +158,7 @@ describeDb("marketplace seller behavioral-metrics SQL persistence boundary", () 
       event("fulfillment.shipment.dispatched", { shipmentId: "shp_b", dispatchedAt: "2026-07-04T00:00:00.000Z" }),
     );
 
-    const summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller");
+    const summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller", readAt);
     expect(summary?.shipments_dispatched_count).toBe(2);
     expect(summary?.shipments_on_time_count).toBe(1);
     expect(summary?.on_time_shipment_rate).toBe("0.5000");
@@ -192,7 +197,7 @@ describeDb("marketplace seller behavioral-metrics SQL persistence boundary", () 
 
     await createOrder(handlers, "ord_not_cancelled");
 
-    const summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller");
+    const summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller", readAt);
     expect(summary?.orders_created_count).toBe(4);
     expect(summary?.seller_cancelled_count).toBe(1);
     expect(summary?.cancellation_rate).toBe("0.2500");
@@ -242,7 +247,7 @@ describeDb("marketplace seller behavioral-metrics SQL persistence boundary", () 
       responsibility: "undetermined",
     });
 
-    const summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller");
+    const summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller", readAt);
     expect(summary?.orders_created_count).toBe(4);
     expect(summary?.disputes_resolved_count).toBe(4);
     expect(summary?.disputes_against_seller_count).toBe(1);
@@ -272,7 +277,7 @@ describeDb("marketplace seller behavioral-metrics SQL persistence boundary", () 
       responsibility: "seller",
     });
 
-    const summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller");
+    const summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller", readAt);
     expect(summary?.disputes_against_seller_count).toBe(2);
   });
 
@@ -296,7 +301,7 @@ describeDb("marketplace seller behavioral-metrics SQL persistence boundary", () 
       responsibility: "seller",
     });
 
-    const summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller");
+    const summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller", readAt);
     expect(summary?.orders_created_count).toBe(1);
     expect(summary?.disputes_resolved_count).toBe(2);
     expect(summary?.disputes_against_seller_count).toBe(1);
@@ -317,7 +322,7 @@ describeDb("marketplace seller behavioral-metrics SQL persistence boundary", () 
       // responsibility omitted
     });
 
-    const summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller");
+    const summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller", readAt);
     expect(summary?.disputes_against_seller_count).toBe(0);
     expect(summary?.dispute_rate).toBe("0.0000");
     expect(summary?.missing_responsibility_count).toBe(1);
@@ -351,7 +356,7 @@ describeDb("marketplace seller behavioral-metrics SQL persistence boundary", () 
       responsibility: "seller",
     });
 
-    let summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller");
+    let summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller", readAt);
     expect(summary?.disputes_resolved_count).toBe(1);
     expect(summary?.disputes_against_seller_count).toBe(1);
 
@@ -364,7 +369,7 @@ describeDb("marketplace seller behavioral-metrics SQL persistence boundary", () 
       responsibility: "carrier",
     });
 
-    summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller");
+    summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller", readAt);
     expect(summary?.disputes_resolved_count).toBe(1);
     expect(summary?.disputes_against_seller_count).toBe(0);
     expect(summary?.dispute_rate).toBe("0.0000");
@@ -408,7 +413,7 @@ describeDb("marketplace seller behavioral-metrics SQL persistence boundary", () 
     );
     expect(source.rows).toEqual([{ responsibility: "carrier" }]);
 
-    const summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller");
+    const summary = await getSellerBehavioralMetricsSummary(pool, "acc_seller", readAt);
     expect(summary?.disputes_resolved_count).toBe(1);
     expect(summary?.disputes_against_seller_count).toBe(0);
     expect(summary?.dispute_rate).toBe("0.0000");
@@ -438,13 +443,13 @@ describeDb("marketplace seller behavioral-metrics SQL persistence boundary", () 
     }
 
     await project(buildHandlers(pool));
-    const first = await getSellerBehavioralMetricsSummary(pool, "acc_seller");
+    const first = await getSellerBehavioralMetricsSummary(pool, "acc_seller", readAt);
 
     await resetMultiContextTestSchemas(pools);
     await pool.query(marketplaceModule.schemaSql);
 
     await project(buildHandlers(pool));
-    const rebuilt = await getSellerBehavioralMetricsSummary(pool, "acc_seller");
+    const rebuilt = await getSellerBehavioralMetricsSummary(pool, "acc_seller", readAt);
 
     expect(rebuilt?.orders_created_count).toBe(first?.orders_created_count);
     expect(rebuilt?.disputes_resolved_count).toBe(first?.disputes_resolved_count);
@@ -461,7 +466,7 @@ describeDb("marketplace seller behavioral-metrics SQL persistence boundary", () 
       await createOrder(handlers, `ord_low_${index}`);
     }
 
-    const belowThreshold = await getSellerBehavioralMetricsChips(pool, "acc_seller", 10);
+    const belowThreshold = await getSellerBehavioralMetricsChips(pool, "acc_seller", 10, readAt);
     expect(belowThreshold).toEqual({
       sellerAccountId: "acc_seller",
       shipsOnTime: null,
@@ -473,11 +478,163 @@ describeDb("marketplace seller behavioral-metrics SQL persistence boundary", () 
       await createOrder(handlers, `ord_low_${index}`);
     }
 
-    const aboveThreshold = await getSellerBehavioralMetricsChips(pool, "acc_seller", 10);
+    const aboveThreshold = await getSellerBehavioralMetricsChips(pool, "acc_seller", 10, readAt);
     expect(aboveThreshold.sellerAccountId).toBe("acc_seller");
     expect(aboveThreshold.lowCancellationRate).toBe(true);
     expect(aboveThreshold.lowDisputeRate).toBe(true);
     // No shipments dispatched at all yet -- ships-on-time stays gated on its own (shipment) denominator.
     expect(aboveThreshold.shipsOnTime).toBeNull();
+  });
+
+  it("stops showing a dormant seller's figures once the period they were computed for has passed", async () => {
+    const pool = pools.marketplace;
+    const handlers = buildHandlers(pool);
+    for (let index = 0; index < 12; index += 1) {
+      await createOrder(handlers, `ord_dormant_${index}`);
+    }
+
+    // The figures were computed at 2026-07-01, so 2026-09-29 is the last instant of their 90 days.
+    const lastInstant = "2026-09-29T00:00:00.000Z";
+    expect(await getSellerBehavioralMetricsSummary(pool, "acc_seller", lastInstant)).toMatchObject({
+      orders_created_count: 12,
+      cancellation_rate: "0.0000",
+    });
+    expect(await getSellerBehavioralMetricsChips(pool, "acc_seller", 10, lastInstant)).toMatchObject({
+      lowCancellationRate: true,
+      lowDisputeRate: true,
+    });
+
+    const afterPeriod = "2026-09-29T00:00:00.001Z";
+    expect(await getSellerBehavioralMetricsSummary(pool, "acc_seller", afterPeriod)).toMatchObject({
+      seller_account_id: "acc_seller",
+      window_days: 90,
+      orders_created_count: 0,
+      cancellation_rate: null,
+      shipments_dispatched_count: 0,
+      on_time_shipment_rate: null,
+      disputes_resolved_count: 0,
+      dispute_rate: null,
+      computed_at: afterPeriod,
+    });
+    const noChips = {
+      sellerAccountId: "acc_seller",
+      shipsOnTime: null,
+      lowCancellationRate: null,
+      lowDisputeRate: null,
+    };
+    expect(await getSellerBehavioralMetricsChips(pool, "acc_seller", 10, afterPeriod)).toEqual(noChips);
+
+    // The services read the current time, which is always past the period of July 2026 events.
+    const services = createSellerMetricsRuntime({
+      db: pool,
+      policies: {
+        resolvePolicy: (async () => ({
+          value: MARKETPLACE_SELLER_BEHAVIORAL_METRICS_LAUNCH_POLICY_VALUE,
+        })) as never,
+      },
+    });
+    expect(await services.getOwnBehavioralMetrics("acc_seller")).toMatchObject({
+      window_days: 90,
+      orders_created_count: 0,
+      cancellation_rate: null,
+    });
+    expect(await services.getPublicBehavioralMetricsChips("acc_seller")).toEqual(noChips);
+  });
+
+  it("keeps counting recent orders when a replay last computed the figures at an older event", async () => {
+    const pool = pools.marketplace;
+    const handlers = buildHandlers(pool);
+    await createOrder(handlers, "ord_recent");
+    await resolveSupport(handlers, {
+      supportRequestId: "sup_old",
+      orderId: "ord_old",
+      flowType: "product-not-received",
+      resolutionType: "full-refund",
+      responsibility: "carrier",
+      resolvedAt: "2026-03-01T00:00:00.000Z",
+    });
+
+    expect(await getSellerBehavioralMetricsSummary(pool, "acc_seller", readAt)).toMatchObject({
+      orders_created_count: 1,
+      cancellation_rate: "0.0000",
+      disputes_resolved_count: 0,
+    });
+  });
+
+  it("reads only the rows inside the period when it recomputes a seller", async () => {
+    const pool = pools.marketplace;
+    await pool.query(
+      `INSERT INTO marketplace_seller_metrics_order_sources
+         (order_id, seller_account_id, created_at, ready_for_fulfillment_at, updated_at)
+       SELECT 'ord_' || n, 'acc_seller', at, at, at
+       FROM (SELECT n, '2026-07-01T00:00:00Z'::timestamptz - make_interval(days => n * 30) AS at
+             FROM generate_series(0, 39) AS n) AS history`,
+    );
+    await pool.query(
+      `INSERT INTO marketplace_seller_metrics_shipment_sources
+         (shipment_id, order_id, seller_account_id, created_at, dispatched_at, updated_at)
+       SELECT 'shp_' || order_id, order_id, seller_account_id, created_at,
+              CASE WHEN order_id = 'ord_1' THEN NULL ELSE created_at END, created_at
+       FROM marketplace_seller_metrics_order_sources`,
+    );
+    await pool.query(
+      `INSERT INTO marketplace_seller_metrics_support_request_sources
+         (support_request_id, order_id, seller_account_id, responsibility, resolved_at, updated_at)
+       SELECT 'sup_' || order_id, order_id, seller_account_id, 'seller', created_at, created_at
+       FROM marketplace_seller_metrics_order_sources`,
+    );
+
+    const reads: { text: string; values: readonly unknown[] }[] = [];
+    await refreshSellerBehavioralMetrics(
+      {
+        query: ((text: string, values: readonly unknown[] = []) => {
+          if (text.trimStart().startsWith("SELECT")) reads.push({ text, values });
+          return pool.query(text, values as unknown[]);
+        }) as PgTransactionalPool["query"],
+      },
+      "acc_seller",
+      "2026-07-01T00:00:00.000Z",
+    );
+
+    // Orders 0, 30, 60 and 90 days old are inside the 90 days; the order 30 days old has not shipped.
+    expect(await getSellerBehavioralMetricsSummary(pool, "acc_seller", readAt)).toMatchObject({
+      orders_created_count: 4,
+      shipments_dispatched_count: 3,
+      shipments_on_time_count: 3,
+      disputes_resolved_count: 4,
+    });
+
+    type Plan = { "Relation Name"?: string; "Actual Rows": number; "Rows Removed by Filter"?: number; Plans?: Plan[] };
+    const scanned: Record<string, number> = {};
+    const visit = (plan: Plan, driving: boolean) => {
+      if (plan["Relation Name"] && driving) {
+        scanned[plan["Relation Name"]] = plan["Actual Rows"] + (plan["Rows Removed by Filter"] ?? 0);
+      }
+      // The second input of the shipment read's join looks its orders up by id.
+      plan.Plans?.forEach((child, index) => visit(child, driving && index === 0));
+    };
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      // Forty rows fit one page, so without these the planner never needs an index.
+      await client.query("SET LOCAL enable_seqscan = off");
+      await client.query("SET LOCAL enable_hashjoin = off");
+      await client.query("SET LOCAL enable_mergejoin = off");
+      for (const read of reads) {
+        const explained = await client.query<{ "QUERY PLAN": [{ Plan: Plan }] }>(
+          `EXPLAIN (ANALYZE, FORMAT JSON) ${read.text}`,
+          read.values as unknown[],
+        );
+        visit(explained.rows[0]!["QUERY PLAN"][0].Plan, true);
+      }
+      await client.query("ROLLBACK");
+    } finally {
+      client.release();
+    }
+    expect(scanned).toEqual({
+      marketplace_seller_metrics_order_sources: 4,
+      marketplace_seller_metrics_shipment_sources: 3,
+      marketplace_seller_metrics_support_request_sources: 4,
+    });
   });
 });

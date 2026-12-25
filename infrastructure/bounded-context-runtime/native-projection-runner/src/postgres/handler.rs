@@ -562,6 +562,19 @@ impl<'a> Handler<'a> {
         Ok(history)
     }
 
+    /// The stored audit and tenant of each event `source_prefix` returns, in
+    /// its order, read as `source_audit` reads. The two share no snapshot, so a
+    /// caller that pairs them must check that it has as many of each.
+    pub async fn source_audits(&self) -> Result<Vec<Audit>, Error> {
+        self.guard()?;
+        let (source, fact) = self.source.ok_or(Error::State)?;
+        let audits = tokio::time::timeout(SOURCE_WAIT_LIMIT, source.audits(fact))
+            .await
+            .map_err(|_| Error::Source)??;
+        self.guard()?;
+        Ok(audits)
+    }
+
     /// Caps the fan-out items this handler may refresh, never above its budget.
     pub(super) fn with_allowance(mut self, allowance: u32) -> Self {
         if let Some(progress) = self.progress.as_mut() {

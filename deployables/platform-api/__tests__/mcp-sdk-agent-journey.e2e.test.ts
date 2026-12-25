@@ -432,6 +432,7 @@ describe("native MCP SDK full commerce journey @mcp-sdk-journey", () => {
       },
     };
     const fulfillmentServices = {
+      channelFulfillment: { shippingPreferences: {} },
       shipments: {
         listSellerShipments: vi.fn(async () => ({ items: [shipment], total: 1 })),
         listBuyerShipments: vi.fn(async () => ({ items: [shipment], total: 1 })),

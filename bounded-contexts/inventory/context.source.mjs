@@ -283,6 +283,12 @@ export const contextManifest = {
       purpose:
         "Delivers durable inventory-draft-listing/v1 outbox messages to Marketplace's receipt consumer; committed import rows never create Marketplace drafts directly.",
     },
+    {
+      portName: "readStockMarketPrices",
+      providedBy: "platform-api",
+      purpose:
+        "Reads Pricing's current US dollar market prices for the Products being counted in, so a cost can be previewed as a share of market value. Counting stock in never reads it: it records the values the seller was shown.",
+    },
   ],
   apiDeployables: ["platform-api"],
   runtimeDeployables: ["platform-worker"],
@@ -354,6 +360,10 @@ export const contextManifest = {
       },
       {
         name: "inventory.list-intake-cards",
+        ownerSlice: "inventory-items",
+      },
+      {
+        name: "inventory.preview-stock-cost",
         ownerSlice: "inventory-items",
       },
       {
@@ -595,6 +605,24 @@ export const contextManifest = {
           "bounded-contexts/inventory/features/inventory-items/api/stock-intake.test.ts",
           "bounded-contexts/inventory/features/import-batches/api/runtime.test.ts",
         ],
+      },
+    },
+    {
+      id: "inventory.stock-intake-cost-preview",
+      owner: "inventory",
+      risk: "informational",
+      strategy: "snapshot-return",
+      surfaces: [
+        "api-route:bounded-contexts/inventory/features/inventory-items/api/stock-intake-route.ts:POST /cost-preview",
+      ],
+      visibleDestination: {
+        description:
+          "A POST-shaped read (its cards are a request body, not query params) that works a purchase total or a rate of market value out for each card before it is counted in -- no write. The caller sends the returned market values back with the stock it adds.",
+      },
+      proof: {
+        authoritativeResponse:
+          "previewIntakeCost computes every line from the request and Pricing's current market prices; the later write uses the market values in its own request, so a moved price cannot change the cost.",
+        tests: ["bounded-contexts/inventory/features/inventory-items/api/stock-intake.test.ts"],
       },
     },
     {

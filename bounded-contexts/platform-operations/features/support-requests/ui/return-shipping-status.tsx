@@ -1,6 +1,6 @@
 import { formatMoney, t } from "@chase-sets/localization";
 import { Badge, LinkText, Stack, Text } from "@chase-sets/design-system";
-import type { SupportRequestListItem } from "./contracts";
+import type { CustomerSupportRequestListItem } from "./contracts";
 import type { CustomerRemedyRole } from "./customer-remedy-status";
 
 function statusPresentation(labelStatus: string, status: string) {
@@ -25,7 +25,7 @@ function statusPresentation(labelStatus: string, status: string) {
 export function ReturnShippingStatus({
   request,
   role,
-}: Readonly<{ request: SupportRequestListItem; role: CustomerRemedyRole }>) {
+}: Readonly<{ request: Pick<CustomerSupportRequestListItem, "return_shipping">; role: CustomerRemedyRole }>) {
   const shipping = request.return_shipping;
   if (!shipping) return null;
   const presentation = statusPresentation(shipping.label_status, shipping.status);

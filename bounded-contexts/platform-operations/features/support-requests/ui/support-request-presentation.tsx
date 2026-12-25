@@ -8,7 +8,7 @@ export function formatSupportDateTime(value: string | null) {
     : t("support.features.supportRequests.ui.supportOperationsPage.not.applicable");
 }
 
-export function supportChecklistSummary(request: SupportRequestListItem) {
+export function supportChecklistSummary(request: Pick<SupportRequestListItem, "checklist">) {
   const required = request.checklist.filter((item) => item.required);
   const satisfied = required.filter((item) => item.satisfiedAt !== null);
   return t("support.features.supportRequests.ui.supportOperationsPage.checklist.summary", {

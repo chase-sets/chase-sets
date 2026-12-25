@@ -147,11 +147,21 @@ Advanced inventory workflows may still call `GET /api/inventory/items` and `GET 
 Counting stock in:
 
 1. `GET /api/inventory/stock-intake/cards?catalogItemIds={id},{id}`
-2. `POST /api/inventory/stock-intake`
+2. `POST /api/inventory/stock-intake/cost-preview`
+3. `POST /api/inventory/stock-intake`
 
 The read takes up to 100 Catalog Items and returns every ungraded way to count each one in, such as its conditions, with the `selectedOptions` to send back and the copies already held. `choices` is empty when a card needs more than one choice; create that item with `POST /api/inventory/items`.
 
-The write takes one `storageLocationId`, 1 to 100 `lines` of `catalogItemId`, `selectedOptions` and `quantity`, and optionally one `acquisitionCostAmount` per copy with its `acquisitionCostCurrencyCode`. It requires `inventory.manage` and an `Inventory-Mutation-Attempt` header, like other Inventory writes. Copies are added to stock already held at that location. The request succeeds or fails as a whole: a refused line returns `400 stock_intake_line_refused` with `line.index` and `line.catalogItemId`, and nothing is added. Graded cards are created one at a time so each keeps its certification number. The MCP tools are `inventory.list-intake-cards` and `inventory.add-stock`.
+The write takes one `storageLocationId`, 1 to 100 `lines` of `catalogItemId`, `selectedOptions` and `quantity`, and optionally one `acquisitionCostAmount` per copy with its `acquisitionCostCurrencyCode`. It requires `inventory.manage` and an `Inventory-Mutation-Attempt` header, like other Inventory writes. Copies are added to stock already held at that location. The request succeeds or fails as a whole: a refused line returns `400 stock_intake_line_refused` with `line.index` and `line.catalogItemId`, and nothing is added. Graded cards are created one at a time so each keeps its certification number. The MCP tools are `inventory.list-intake-cards`, `inventory.preview-stock-cost` and `inventory.add-stock`.
+
+Instead of a cost per copy, the write takes one `cost` for all the lines:
+
+- `{"kind":"actual","totalAmount":"25.00","currencyCode":"USD"}` shares a total between the lines, and the shares add up to it to the cent. It is shared by market value when every line has one, and otherwise, or when market values cannot be read, evenly between all copies. `estimated` also takes a total.
+- `{"kind":"market-rate-v2","rateBps":7000,"deductionCents":0}` records 70% of each card's market value as an estimate. Send both numbers. A deduction larger than a card's share makes its estimate zero. The cost of a card without a market value stays unknown.
+
+A new item keeps what its dearest copy cost as its `acquisitionCostAmount`, which repricing floors use. It stays `null` when the share of a total or the estimate is zero. Adding copies to an existing item records their cost on the receipt and leaves the item's own cost as it was, as with a cost per copy. A line whose copies cost more than 9999999999.99 in total is refused.
+
+Send the same `lines` and `cost` to the cost preview first. It adds nothing, needs `inventory.manage`, and returns each line's `marketUnitAmount`, its total and what each copy costs. A `marketUnitAmount` is the current Market Price in US dollars, or `null` when the card has none that is up to date. Send each one back with its line in the write. The write never looks prices up, so the cost recorded is the one that was shown, even when prices have moved since. A rate needs a `marketUnitAmount` on every line, `null` included.
 
 High-dollar Listing publication can fail with `validation_failed` when Marketplace requires Listing Photo evidence or account trust before activation. Draft creation remains allowed; only buyer-visible publication is blocked until the Listing and account-risk policy clears.
 

@@ -10,6 +10,7 @@ const methods = {
   adjustItem: "item-adjust",
   reduceItem: "item-adjust",
   readIntakeCards: "item-read",
+  previewIntakeCost: "item-read",
   intakeStock: "stock-intake",
   ensureListingStock: "listing-stock-ensure",
   recordOfflineSale: "item-adjust",

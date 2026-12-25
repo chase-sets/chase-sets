@@ -83,7 +83,14 @@ async function fixture(durable?: ReturnType<typeof createConfigurationPoolFixtur
     ),
     getBudget: vi.fn(async (accountId, day) => ({ day, changesUsed: accountId === "acc_7910" ? 4 : 0 })),
     listCategories: vi.fn(async (accountId) => [
-      { id: "category_synthetic", name: "Synthetic", status: "active", listingCount: accountId === "acc_7910" ? 2 : 0 },
+      {
+        id: "category_synthetic",
+        name: "Synthetic",
+        status: "active",
+        listingCount: accountId === "acc_7910" ? 2 : 0,
+        path: ["Game"],
+        label: "Game Synthetic",
+      },
     ]),
     getAuthoringPrerequisites: vi.fn<RepricingPolicyServices["getAuthoringPrerequisites"]>(async (accountId) => {
       const facts = {
@@ -724,7 +731,7 @@ describe("account policy controls", () => {
         changesUsed: owner ? 4 : 0,
       });
       expect(await (await app(accountId).request("/policies/categories")).json()).toEqual([
-        expect.objectContaining({ listingCount: owner ? 2 : 0 }),
+        expect.objectContaining({ listingCount: owner ? 2 : 0, path: ["Game"], label: "Game Synthetic" }),
       ]);
       expect(
         await (

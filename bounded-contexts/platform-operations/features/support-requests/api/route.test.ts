@@ -9,12 +9,9 @@ import {
   type SupportParticipantAction,
   type SupportParticipantPolicy,
 } from "./support-flow-projection";
+import type { SupportRequestPartyDetailRow } from "../read-model/party-request";
 import type { SupportRequestDetailResponse, SupportRequestParticipantDetailResponse } from "../ui/contracts";
-import type {
-  SupportOperationsRequestDetailRow,
-  SupportOperationsRequestListRow,
-  SupportRequestDetailRow,
-} from "../read-model/queries";
+import type { SupportOperationsRequestDetailRow, SupportOperationsRequestListRow } from "../read-model/queries";
 import type { SupportRequesterRole } from "../domain/common";
 import type { SupportRequestServices } from "./runtime";
 import type { SupportRemedyOffer } from "../domain/remedy-offer";
@@ -293,7 +290,17 @@ describe("customer list authority", () => {
         expect(body).toMatchObject({ total: 102, count: 2 });
         expect(body.items).toHaveLength(2);
         for (const [index, row] of body.items.entries()) {
-          expect(row).toMatchObject({ ...rows[index], nextDeadline: "2026-07-20T00:00:00.000Z" });
+          expect(row).toMatchObject({
+            support_request_id: `sup_${index}`,
+            order_id: rows[index]!.order_id,
+            status: rows[index]!.status,
+            seller_response_due_at: "2026-07-20T00:00:00.000Z",
+            support_review_due_at: "2026-07-18T00:00:00.000Z",
+            seller_condition_attestation_due_at: "2026-07-17T00:00:00.000Z",
+            nextDeadline: "2026-07-20T00:00:00.000Z",
+          });
+          expect(row.remedy).toEqual(remedy ? { status: remedy.status } : null);
+          expect(row).not.toHaveProperty("remedy_approval");
           const state =
             expected === "refund-confirmed" && role === "seller" ? "settlement-reconciliation-pending" : expected;
           if (state === null) expect(row.customerRemedyStatus).toBeNull();
@@ -2320,7 +2327,7 @@ describe("support-request-detail-participant-policy", () => {
 
   it("adds participantPolicy as the only new key from one row read and leaves the operations detail without it", async () => {
     expectTypeOf<SupportRequestDetailResponse>().toEqualTypeOf<
-      SupportRequestDetailRow & Readonly<{ flow: SupportFlowDetail }>
+      SupportRequestPartyDetailRow & Readonly<{ flow: SupportFlowDetail }>
     >();
     expectTypeOf<SupportRequestParticipantDetailResponse>().toEqualTypeOf<
       SupportRequestDetailResponse & Readonly<{ participantPolicy: SupportParticipantPolicy }>
