@@ -3206,14 +3206,16 @@ describe("inventory import batch runtime", () => {
         existing: { total: 5, held: 0 },
         mode: "add",
         quantity: -6,
-        reason: "This row takes away more than you have at this location. Nothing was changed. Check the quantity, then upload this row again.",
+        reason:
+          "This row takes away more than you have at this location. Nothing was changed. Check the quantity, then upload this row again.",
       },
       {
         name: "an Add row that takes away stock that isn't there",
         existing: null,
         mode: "add",
         quantity: -1,
-        reason: "This row takes away more than you have at this location. Nothing was changed. Check the quantity, then upload this row again.",
+        reason:
+          "This row takes away more than you have at this location. Nothing was changed. Check the quantity, then upload this row again.",
       },
     ] as const)("refuses $name and imports the rest", async ({ existing, mode, quantity, reason }) => {
       const { services, adjustments, creations, importRows } = workspace(existing);

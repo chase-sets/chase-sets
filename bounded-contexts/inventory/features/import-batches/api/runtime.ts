@@ -943,11 +943,7 @@ function requireStockForRow(existingItem: ExistingImportTargetItem | null, quant
     throw new InsufficientStockError("Import cannot reduce stock that is not in inventory.", "below-zero", held);
   }
   if (total + quantityDelta < held) {
-    throw new InsufficientStockError(
-      "Import cannot reduce total quantity below active held quantity.",
-      "held",
-      held,
-    );
+    throw new InsufficientStockError("Import cannot reduce total quantity below active held quantity.", "held", held);
   }
 }
 
@@ -1161,8 +1157,7 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
     const isMarketplaceFile = !getInventoryImportSourceProfile(sourceKey)?.nativePassthrough;
     const givenPrice = clean(values.listingPriceAmount);
     const hasUnusablePrice = isMarketplaceFile && givenPrice !== null && moneyAmount(givenPrice, "price", []) === null;
-    const isStockOnly =
-      isMarketplaceFile && (!givenPrice || hasUnusablePrice || (imported.displayQuantity ?? 0) <= 0);
+    const isStockOnly = isMarketplaceFile && (!givenPrice || hasUnusablePrice || (imported.displayQuantity ?? 0) <= 0);
     // A sold-out row needs no price, so what its price column says doesn't matter.
     if (hasUnusablePrice && (imported.displayQuantity ?? 1) > 0) {
       errors.push("We can't use this price. Write it as a number above 0, such as 10.50 or 1,050.00.");

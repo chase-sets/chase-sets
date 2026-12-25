@@ -525,8 +525,7 @@ export async function getImportBatch(
   }>,
 ): Promise<InventoryImportBatchDetail | null> {
   const batchResult = await db.query<
-    InventoryImportBatch &
-      Readonly<{ held_count?: number | string | null; unpriced_count?: number | string | null }>
+    InventoryImportBatch & Readonly<{ held_count?: number | string | null; unpriced_count?: number | string | null }>
   >(
     `SELECT
        batch_id,
@@ -638,13 +637,7 @@ export async function listRepeatedStockTargetRows(db: PgQueryable, batchId: stri
   const result = await db.query<
     Pick<
       InventoryImportBatchRow,
-      | "row_id"
-      | "row_number"
-      | "status"
-      | "quantity_mode"
-      | "catalog_item_id"
-      | "product_id"
-      | "storage_location_id"
+      "row_id" | "row_number" | "status" | "quantity_mode" | "catalog_item_id" | "product_id" | "storage_location_id"
     >
   >(
     `SELECT row_id, row_number, status, quantity_mode, catalog_item_id, product_id, storage_location_id
