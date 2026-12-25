@@ -39,7 +39,7 @@ pub enum Resolution {
     Unavailable,
 }
 
-/// Reads at most three rows' worth of rules and writes nothing.
+/// Reads the item's rules and those of the chosen Options, and writes nothing.
 pub async fn resolve(
     catalog: &mut Session,
     item: &str,

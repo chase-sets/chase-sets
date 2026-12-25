@@ -60,7 +60,9 @@ Per context:
 
 1. Its crate exports a `Context` and is listed in `CONTEXTS` in `src/lib.rs`. Its parity spec has
    passed. A browser extension that calls the context needs its origin among the allowed ones.
-   Nothing changes yet.
+   So does an app that passes its own browser's `Origin` and `Sec-Fetch-Site` on: the admin's
+   Catalog operator session and Scope Sync Batches, and the marketplace's agent grants, do.
+   None of them calls Collections. Nothing changes yet.
 2. The host is deployed as a relay only, and the callers of the TypeScript API are pointed at it.
    This happens once, and undoing it is pointing them back.
 3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in staging first. Both servers read and append
@@ -101,7 +103,8 @@ What the host's login needs whichever context it answers. A context's own README
 For the routes this host owns:
 
 1. Answers carry `Cache-Control: private, no-cache` and Corten's security headers.
-2. A request over 30 seconds is ended with 408 or 503.
+2. A request over 30 seconds is ended with 408 or 503. A write that was already running goes on, so
+   it may still take effect.
 3. The keys of a JSON object may come in another order than from the TypeScript API.
 4. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 

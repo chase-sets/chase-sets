@@ -10,8 +10,13 @@ import { publicHost } from "./hosts";
 
 const lock = [25_511, 1] as const;
 
-/** Lets the last write of a claim wait until it is told to go on, or fail. */
-async function trap(pool: PgTransactionalPool, fails: boolean) {
+/** The write that remembers which version of the list a claim adds its line to. */
+const remembered = "NEW.claimed_expected_version IS DISTINCT FROM OLD.claimed_expected_version";
+/** The last write of a claim. */
+const claimed = "NEW.status = 'claimed'";
+
+/** Lets one write of a claim wait until it is told to go on, or fail. */
+async function trap(pool: PgTransactionalPool, fails: boolean, write: string = claimed) {
   await pool.query(`
     CREATE OR REPLACE FUNCTION parity_trap() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
     BEGIN
@@ -21,7 +26,7 @@ async function trap(pool: PgTransactionalPool, fails: boolean) {
     END $$;
     DROP TRIGGER IF EXISTS parity_trap ON collections_anonymous_saved_list_intents;
     CREATE TRIGGER parity_trap BEFORE UPDATE ON collections_anonymous_saved_list_intents
-      FOR EACH ROW WHEN (NEW.status = 'claimed') EXECUTE FUNCTION parity_trap()`);
+      FOR EACH ROW WHEN (${write}) EXECUTE FUNCTION parity_trap()`);
   return () => pool.query("DROP TRIGGER parity_trap ON collections_anonymous_saved_list_intents");
 }
 
@@ -53,7 +58,7 @@ async function holding(pool: PgTransactionalPool, during: (caught: () => Promise
   }
 }
 
-/** The host dies between the line and the claim, and a caller leaves before the answer. */
+/** The host dies before the line or between the line and the claim, and a caller leaves before the answer. */
 export async function failures(bench: Bench) {
   const { compare, at, databases } = bench;
   const guest = "anon_meets_a_crash";
@@ -73,15 +78,16 @@ export async function failures(bench: Bench) {
       }>("SELECT status FROM collections_anonymous_saved_list_intents WHERE intent_id = $1", [intentId])
     ).rows[0]?.status;
 
-  for (const [n, door] of [
-    [25, "front"],
-    [26, "back"],
+  for (const [n, door, write] of [
+    [25, "front", claimed],
+    [26, "back", claimed],
+    [34, "front", remembered],
   ] as const) {
     const intent = intentOf(
       await compare.same(`kept before crash ${n}`, 201, keep(bench, guest, { product: plain(n) })),
     );
     const ask = claim(intent, newList(n, `Crash ${n}`));
-    const undo = [await trap(databases.on("typescript", "collections"), true), await trap(native, true)];
+    const undo = [await trap(databases.on("typescript", "collections"), true, write), await trap(native, true, write)];
     await compare.alone(`the claim that broke on the other side, ${n}`, "typescript", ask("typescript"));
     await holding(native, async (caught) => {
       const answer = send(bench.native().port, ask("native")).then(

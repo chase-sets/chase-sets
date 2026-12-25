@@ -13,7 +13,7 @@
     "src/catalog.rs": "489dc7f22c16f59604dd54f422dc4d6763f8fe469e7a29a09a55a6b54a4d518b",
     "src/commands.rs": "3800b5c537fc77da80347bbd53c29fd8b360b67107a5e4147247d3eb173f8dcd",
     "src/discovery.rs": "bde0786589488e9e80aec2296b97efbc187083bcc57c31610a4502000ac5ffe7",
-    "src/incumbent_tests.rs": "93c9caf5062c92c9fa2d4689fa6ca20f0d1eff91c5bb8b32fafaaea892d6aabf",
+    "src/incumbent_tests.rs": "402fdbf9115d18d5973815ff370de9a4404fc69508e6aaf4fe10c3cfaf8a628c",
     "src/intents.rs": "24f201513b1647ab1c5a6437dd95ccb54097c38c49015e51a6b40f8cbfa3bad7",
     "src/lib.rs": "9d735afd91e0a01bb7fcef5af460cfc1e903180a26e63e87ec3eb62bdc94568a",
     "src/list.rs": "8a44b628d210928e10014347a63cf71fb770ab49fcbf1491a623d3968f72f8a6",

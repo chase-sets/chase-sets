@@ -116,9 +116,9 @@ impl fmt::Display for StoreError {
 impl std::error::Error for StoreError {}
 
 impl From<DbError> for StoreError {
-    /// The codes `normalizeEventStoreError` calls a conflict: a unique violation, a failed
-    /// serialization, a deadlock, a lock not granted and a statement cut off. A lost connection
-    /// stays apart, because the append may have happened.
+    /// A conflict is a unique violation, a failed serialization, a deadlock, a lock not granted or
+    /// a statement cut off: nothing was appended. A lost connection is none, because the append
+    /// may have happened.
     fn from(error: DbError) -> Self {
         match error {
             DbError::Refused(code)

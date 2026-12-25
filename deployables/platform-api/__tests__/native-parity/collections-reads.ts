@@ -151,6 +151,15 @@ export async function reads(bench: Bench) {
     await compare.same(`list ${listId} with a query`, 200, at(`/saved-lists/${listId}?limit=0`, "viewer"));
     await compare.same(`valuation of ${listId}`, 200, at(`/saved-lists/${listId}/valuation`, "owner"));
   }
+  // What a list shows others is no reason to answer them here.
+  for (const listId of [lists.shared, lists.empty]) {
+    await compare.same(`another account's list ${listId}`, 404, at(`/saved-lists/${listId}`, "stranger"));
+    await compare.same(
+      `valuation of another account's ${listId}`,
+      404,
+      at(`/saved-lists/${listId}/valuation`, "stranger"),
+    );
+  }
   for (const listId of [lists.stranger, nothing.list]) {
     await compare.same(`list ${listId}`, 404, at(`/saved-lists/${listId}`, "owner"));
     await compare.same(`valuation of ${listId}`, 404, at(`/saved-lists/${listId}/valuation`, "owner"));

@@ -163,8 +163,11 @@ fn drop_connection_headers(headers: &mut HeaderMap) {
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
         .filter_map(|name| name.trim().parse().ok())
-        // A message's length and host are never one connection's to take away.
-        .filter(|name| *name != header::CONTENT_LENGTH && *name != header::HOST)
+        // A message's length and host are never one connection's to take away, and neither is where
+        // it came from.
+        .filter(|name| {
+            !["content-length", "host", "x-forwarded-for", "x-real-ip"].contains(&name.as_str())
+        })
         .collect();
     for name in named.iter().chain(&HOP_BY_HOP) {
         headers.remove(name);
@@ -253,6 +256,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         for (name, value) in [
             ("connection", "keep-alive, X-Per-Hop , content-length, host"),
+            ("connection", "x-forwarded-for, x-real-ip"),
             ("connection", "x-second"),
             ("keep-alive", "timeout=5"),
             ("x-per-hop", "1"),
@@ -264,6 +268,7 @@ mod tests {
             ("content-length", "12"),
             ("x-forwarded-for", "203.0.113.7"),
             ("x-forwarded-for", "10.0.0.1"),
+            ("x-real-ip", "203.0.113.7"),
             ("authorization", "Bearer token"),
         ] {
             headers.append(
@@ -285,6 +290,7 @@ mod tests {
                 ("host", "chasesets.test"),
                 ("x-forwarded-for", "10.0.0.1"),
                 ("x-forwarded-for", "203.0.113.7"),
+                ("x-real-ip", "203.0.113.7"),
             ]
         );
     }

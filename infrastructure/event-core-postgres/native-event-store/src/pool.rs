@@ -56,9 +56,28 @@ impl std::error::Error for DbError {}
 
 impl From<tokio_postgres::Error> for DbError {
     fn from(error: tokio_postgres::Error) -> Self {
-        error
-            .code()
-            .map_or(Self::Lost, |code| Self::Refused(code.code().to_owned()))
+        failure(error.code().map(tokio_postgres::error::SqlState::code))
+    }
+}
+
+/// What a failed statement means, by its SQLSTATE. Class 08 is the connection's failure, whoever
+/// reports it, so it says as little about the statement as no code at all.
+fn failure(code: Option<&str>) -> DbError {
+    match code {
+        Some(code) if !code.starts_with("08") => DbError::Refused(code.to_owned()),
+        _ => DbError::Lost,
+    }
+}
+
+/// What the answer to a COMMIT means, and what it leaves on the connection. A server that ends the
+/// session (57P01 to 57P03) may have stored the transaction first. Any other refusal ended it.
+fn settled(answer: Result<(), DbError>) -> (Result<(), DbError>, State) {
+    match answer {
+        Err(DbError::Refused(code)) if ["57P01", "57P02", "57P03"].contains(&code.as_str()) => {
+            (Err(DbError::Lost), State::Busy)
+        }
+        Ok(()) | Err(DbError::Refused(_)) => (answer, State::Clear),
+        Err(_) => (answer, State::Busy),
     }
 }
 
@@ -215,11 +234,17 @@ impl Session {
                 limit.as_millis().max(1)
             ));
         }
-        self.exchange(
-            async |client| client.batch_execute(&begin).await,
-            State::Open,
-        )
-        .await
+        let begun = self
+            .exchange(
+                async |client| client.batch_execute(&begin).await,
+                State::Open,
+            )
+            .await;
+        if matches!(begun, Err(DbError::Refused(_))) {
+            // BEGIN may have been taken and only the setting refused.
+            self.state = State::Failed;
+        }
+        begun
     }
 
     /// `Refused` is a transaction that did not happen. `Lost` is one that may have.
@@ -228,16 +253,14 @@ impl Session {
             // PostgreSQL answers a COMMIT of a failed transaction by rolling back without an error.
             return Err(DbError::Refused("25P02".into()));
         }
-        let committed = self
+        let answer = self
             .exchange(
                 async |client| client.batch_execute("COMMIT").await,
                 State::Clear,
             )
             .await;
-        if matches!(committed, Err(DbError::Refused(_))) {
-            // A refused COMMIT has ended the transaction.
-            self.state = State::Clear;
-        }
+        let (committed, state) = settled(answer);
+        self.state = state;
         committed
     }
 
@@ -268,6 +291,52 @@ impl Drop for Session {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push((client, Instant::now()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refused(code: &str) -> DbError {
+        DbError::Refused(code.into())
+    }
+
+    #[test]
+    fn a_failed_connection_is_lost_whether_or_not_it_has_a_code() {
+        assert_eq!(failure(None), DbError::Lost);
+        for code in ["08000", "08003", "08006", "08P01"] {
+            assert_eq!(failure(Some(code)), DbError::Lost, "{code}");
+        }
+        for code in ["23505", "40001", "57014", "57P01"] {
+            assert_eq!(failure(Some(code)), refused(code));
+        }
+    }
+
+    #[test]
+    fn a_commit_the_server_cut_off_may_have_happened() {
+        for code in ["57P01", "57P02", "57P03"] {
+            assert_eq!(
+                settled(Err(refused(code))),
+                (Err(DbError::Lost), State::Busy),
+                "{code}"
+            );
+        }
+        assert_eq!(
+            settled(Err(DbError::Lost)),
+            (Err(DbError::Lost), State::Busy)
+        );
+    }
+
+    #[test]
+    fn a_refused_commit_did_not_happen_and_leaves_the_connection_clear() {
+        assert_eq!(settled(Ok(())), (Ok(()), State::Clear));
+        for code in ["23505", "40001"] {
+            assert_eq!(
+                settled(Err(refused(code))),
+                (Err(refused(code)), State::Clear)
+            );
         }
     }
 }

@@ -79,6 +79,11 @@ fn the_typescript_is_the_one_this_follows() {
             0xdd4a_ee5f_5bf9_910c,
         ),
         (
+            "saved-lists/domain/contracts.ts",
+            include_str!("../../../domain/contracts.ts"),
+            0x67fa_59ad_4c11_e82d,
+        ),
+        (
             "saved-lists/domain/codec.ts",
             include_str!("../../../domain/codec.ts"),
             0x7138_8927_236c_f484,
@@ -132,6 +137,11 @@ fn the_typescript_is_the_one_this_follows() {
             "support/runtime-support/api-auth.ts",
             include_str!("../../../../../support/runtime-support/api-auth.ts"),
             0xbb75_4841_24c1_6ab4,
+        ),
+        (
+            "contracts/market-estimate-display/index.ts",
+            include_str!("../../../../../../../contracts/market-estimate-display/index.ts"),
+            0xf653_1396_c24b_e038,
         ),
     ];
     let changed: Vec<String> = pins

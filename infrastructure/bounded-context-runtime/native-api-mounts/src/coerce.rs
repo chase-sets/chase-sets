@@ -74,6 +74,22 @@ pub fn number(value: &Value) -> Option<f64> {
     }
 }
 
+/// The number nearest to a whole one written in a radix that is a power of two. Of the digits past
+/// the first 120 bits it matters only whether one is not zero.
+fn whole(digits: &str, radix: u32) -> f64 {
+    let bits = radix.trailing_zeros();
+    let (mut head, mut dropped) = (0_u128, 0_i32);
+    for digit in digits.chars().filter_map(|digit| digit.to_digit(radix)) {
+        if head >> 120 == 0 {
+            head = head << bits | u128::from(digit);
+        } else {
+            head |= u128::from(digit != 0);
+            dropped = dropped.saturating_add(bits as i32);
+        }
+    }
+    head as f64 * 2_f64.powi(dropped)
+}
+
 /// `Number(text)`.
 pub fn number_of(text: &str) -> f64 {
     let text = js::trim(text);
@@ -85,7 +101,7 @@ pub fn number_of(text: &str) -> f64 {
             if digits.is_empty() || !digits.chars().all(|digit| digit.is_digit(radix)) {
                 return f64::NAN;
             }
-            return u128::from_str_radix(digits, radix).map_or(f64::INFINITY, |whole| whole as f64);
+            return whole(digits, radix);
         }
     }
     let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
@@ -150,6 +166,7 @@ mod tests {
             ("0x+1", nan),
             ("0b2", nan),
             ("0x1FFFFFFFFFFFFFF", 144_115_188_075_855_870.0),
+            ("0xfffffffffffffffffffffffffffffffff", 5.444517870735016e39),
             ("Infinity", f64::INFINITY),
             ("-Infinity", f64::NEG_INFINITY),
             ("infinity", nan),
@@ -166,6 +183,16 @@ mod tests {
         ] {
             assert!(same(number_of(text), value), "{text:?} {}", number_of(text));
         }
+        // Halfway between two numbers, and just above it.
+        let zeros = "0".repeat(20);
+        let half = 2_f64.powi(53) * 2_f64.powi(84);
+        assert!(same(number_of(&format!("0x20000000000001{zeros}0")), half));
+        let above = (2_f64.powi(53) + 2.0) * 2_f64.powi(84);
+        assert!(same(number_of(&format!("0x20000000000001{zeros}1")), above));
+        let huge = format!("0b1{}", "0".repeat(1100));
+        assert!(same(number_of(&huge), f64::INFINITY));
+        let padded = format!("0x{}1F", "0".repeat(200));
+        assert!(same(number_of(&padded), 31.0));
     }
 
     #[test]

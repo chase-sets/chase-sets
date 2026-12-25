@@ -97,7 +97,12 @@ impl Config {
                 .transpose()
         };
         let duration = |name: &'static str| {
-            Ok(positive(name)?.map(|ms| Duration::from_secs_f64(ms / 1_000.0)))
+            positive(name)?
+                .map(|ms| {
+                    Duration::try_from_secs_f64(ms / 1_000.0)
+                        .map_err(|_| ConfigRefused::NotPositive(name))
+                })
+                .transpose()
         };
         let ms = Duration::from_millis;
 
@@ -277,5 +282,10 @@ mod tests {
                 ConfigRefused::NotPositive("DATABASE_POOL_MAX")
             );
         }
+        // More than a duration holds.
+        assert_eq!(
+            with(&[("READ_CONSISTENCY_TIMEOUT_MS", "1e300")]).unwrap_err(),
+            ConfigRefused::NotPositive("READ_CONSISTENCY_TIMEOUT_MS")
+        );
     }
 }
