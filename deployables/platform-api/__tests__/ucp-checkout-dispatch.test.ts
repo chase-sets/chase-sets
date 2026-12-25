@@ -1269,7 +1269,7 @@ const routeOrder = {
   inventory_holds: [],
   money_timeline: { refunds: [], support_cases: [], refunded_amount: "0.00", currency_code: "USD" },
   payment_id: null,
-} satisfies NonNullable<Awaited<ReturnType<OrderingOrderServices["getSale"]>>>;
+} satisfies NonNullable<Awaited<ReturnType<OrderingOrderServices["getPurchase"]>>>;
 
 function stateFixtureOptions(title: (typeof STATE_TITLES)[number]): FixtureOptions {
   switch (title) {
