@@ -434,8 +434,8 @@ fn components<'a>(t: Cat, blueprint: &'a BlueprintDetail, draft: bool, removal: 
 }
 
 fn field_rules<'a>(t: Cat, blueprint: &'a BlueprintDetail) -> impl Render + 'a {
-    let head = [t.blueprint_field(), t.blueprint_required()];
     html! {
+        let head = [t.blueprint_field(), t.blueprint_required()];
         <Table label={t.blueprint_field_rules()} head={&head} all={None} layout={TableLayout::Stack}>
             for rule in &blueprint.field_rules {
                 <tr>
@@ -454,9 +454,9 @@ fn field_rules<'a>(t: Cat, blueprint: &'a BlueprintDetail) -> impl Render + 'a {
 }
 
 fn dimension_rules<'a>(t: Cat, blueprint: &'a BlueprintDetail) -> impl Render + 'a {
-    let head = [t.blueprint_dimension(), t.blueprint_required_2(), t.blueprint_allowed_options(), t.blueprint_applies_when()];
     let allowed = move |codes: Vec<&str>| if codes.is_empty() { t.blueprint_all().to_owned() } else { codes.join(", ") };
     html! {
+        let head = [t.blueprint_dimension(), t.blueprint_required_2(), t.blueprint_allowed_options(), t.blueprint_applies_when()];
         <Table label={t.blueprint_dimension_rules()} head={&head} all={None} layout={TableLayout::Stack}>
             for rule in &blueprint.dimension_rules {
                 <tr>

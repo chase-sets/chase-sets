@@ -883,15 +883,15 @@ fn LineTable<'a>(
 ) -> impl Render {
     let id = screen.item.catalog_item_id.as_str();
     let version = screen.contents_version.map(|v| v.to_string()).unwrap_or_default();
-    let head = [
-        t.item_contained_catalog_item(),
-        t.item_content_type(),
-        t.item_quantity(),
-        t.item_selected_options(),
-        t.item_inclusion_policy(),
-        "",
-    ];
     html! {
+        let head = [
+            t.item_contained_catalog_item(),
+            t.item_content_type(),
+            t.item_quantity(),
+            t.item_selected_options(),
+            t.item_inclusion_policy(),
+            "",
+        ];
         <Table label={t.item_contents()} head={&head} all={None} layout={TableLayout::Stack}>
             for line in lines {
                 <tr>
