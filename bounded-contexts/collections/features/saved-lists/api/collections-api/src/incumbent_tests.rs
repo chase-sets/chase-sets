@@ -21,12 +21,12 @@ fn the_typescript_is_the_one_this_follows() {
         (
             "saved-lists/api/route.ts",
             include_str!("../../route.ts"),
-            0x0598_34b7_d051_8edf,
+            0xe731_c5fa_6ec0_d218,
         ),
         (
             "saved-lists/api/query-route.ts",
             include_str!("../../query-route.ts"),
-            0x725d_965f_91d3_7ac4,
+            0x243b_75e8_6398_f10d,
         ),
         (
             "saved-lists/api/recovery-route.ts",
@@ -46,7 +46,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             "saved-lists/api/recovery-runtime.ts",
             include_str!("../../recovery-runtime.ts"),
-            0xb3fa_34d4_ed69_4a08,
+            0x90b8_adfa_3fff_0417,
         ),
         (
             "saved-lists/api/account-access.ts",
@@ -91,7 +91,7 @@ fn the_typescript_is_the_one_this_follows() {
         (
             "saved-lists/read-model/queries.ts",
             include_str!("../../../read-model/queries.ts"),
-            0xe084_f23c_c96c_a85d,
+            0xca11_d4e8_2700_2130,
         ),
         (
             "saved-lists/read-model/picker-queries.ts",

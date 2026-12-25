@@ -198,6 +198,12 @@ pub fn is_time(text: &str) -> bool {
     matches!(time::parse(text), Parsed::Ms(ms) if time::iso(ms).as_deref() == Some(text))
 }
 
+/// `/^\d{1,19}$/`, and no more than PostgreSQL counts to.
+fn position(text: &str) -> Option<i64> {
+    let is_plain = text.len() <= 19 && text.bytes().all(|byte| byte.is_ascii_digit());
+    is_plain.then(|| text.parse().ok())?
+}
+
 /// Where a page ended. Either host reads the other's.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Cursor {
@@ -229,11 +235,13 @@ impl Cursor {
         let cursor = Self {
             created_at: text("createdAt")?,
             list: text("listId").filter(|list| !list.is_empty() && !list.contains('\0'))?,
-            position: text("snapshotPosition")?.parse().ok()?,
+            position: position(&text("snapshotPosition")?)?,
             total: told.get("total")?.as_i64()?,
             filter: text("filterHash")?,
         };
-        let is_whole = is_time(&cursor.created_at) && cursor.total >= 0 && cursor.position >= 0;
+        // PostgreSQL has no year 0, and writes one before 1000 otherwise.
+        let is_dated = cursor.created_at.starts_with(|first| matches!(first, '1'..='9'));
+        let is_whole = is_dated && is_time(&cursor.created_at) && cursor.total >= 0;
         (is_whole && told["v"].as_i64() == Some(1)).then_some(cursor)
     }
 }
@@ -495,15 +503,33 @@ mod tests {
         };
         assert!(changed("total", json!(8)).is_some());
         for (key, value) in [
+            ("createdAt", "1000-01-01T00:00:00.000Z"),
+            ("createdAt", "9999-12-31T23:59:59.999Z"),
+            ("snapshotPosition", "0"),
+            ("snapshotPosition", "0000000000000000041"),
+            ("snapshotPosition", "9223372036854775807"),
+        ] {
+            assert!(changed(key, json!(value)).is_some(), "{key} {value}");
+        }
+        for (key, value) in [
             ("v", json!(2)),
             ("v", json!("1")),
             ("createdAt", json!("2026-12-24")),
             ("createdAt", json!("yesterday")),
+            ("createdAt", json!("0000-01-01T00:00:00.000Z")),
+            ("createdAt", json!("0999-12-31T23:59:59.999Z")),
+            ("createdAt", json!("+010000-01-01T00:00:00.000Z")),
+            ("createdAt", json!("-000001-01-01T00:00:00.000Z")),
             ("listId", json!(7)),
             ("listId", json!("")),
             ("listId", json!("svl_\u{0}")),
             ("snapshotPosition", json!(41)),
+            ("snapshotPosition", json!("")),
             ("snapshotPosition", json!("-1")),
+            ("snapshotPosition", json!("+41")),
+            ("snapshotPosition", json!("4 1")),
+            ("snapshotPosition", json!("00000000000000000041")),
+            ("snapshotPosition", json!("9223372036854775808")),
             ("snapshotPosition", json!("99999999999999999999")),
             ("total", json!(-1)),
             ("total", json!(1.5)),
