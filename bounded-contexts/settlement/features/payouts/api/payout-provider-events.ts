@@ -27,15 +27,20 @@ export function createPayoutProviderEvents(
   deps: Pick<PayoutRuntimeDeps, "db" | "payoutReadiness" | "moneyMovementGateway" | "webhookTelemetry">,
   primitives: Pick<
     PayoutPrimitives,
-    | "commandHandler"
     | "repository"
     | "recordOperation"
     | "recordPayoutProviderReferences"
+    | "completePayoutFromProvider"
     | "failPayoutAndReverseWallet"
   >,
 ): Pick<PayoutServices, "getProviderHealth" | "processMoneyMovementWebhook"> {
-  const { commandHandler, repository, recordOperation, recordPayoutProviderReferences, failPayoutAndReverseWallet } =
-    primitives;
+  const {
+    repository,
+    recordOperation,
+    recordPayoutProviderReferences,
+    completePayoutFromProvider,
+    failPayoutAndReverseWallet,
+  } = primitives;
   const webhookTelemetry = deps.webhookTelemetry ?? { record: (_event: ProviderWebhookTelemetryEvent) => undefined };
   const recordWebhookTelemetry = (event: ProviderWebhookTelemetryEvent) => {
     try {
@@ -98,37 +103,19 @@ export function createPayoutProviderEvents(
           });
           return { received: true, ignored: true };
         }
-        if (!payout.provider_payout_reference) {
-          await recordPayoutProviderReferences(
-            {
-              payoutId: payout.payout_id,
-              providerPayoutReference: event.providerPayoutReference,
-              providerStatus: event.providerStatus,
-              recordedAt: event.occurredAt,
-            },
-            context,
-          );
-        }
-        const result = await commandHandler({
-          streamId: `settlement.payout-${payout.payout_id}`,
-          command: {
-            type: "CompletePayout",
+        const completion = await completePayoutFromProvider(
+          {
+            payoutId: payout.payout_id,
+            accountId: payout.account_id,
+            providerPayoutReference: event.providerPayoutReference,
             providerStatus: event.providerStatus,
             completedAt: event.occurredAt,
+            providerEventId: event.providerEventId,
+            occurredAt: event.occurredAt,
           },
           context,
-        });
-        if (result.newEvents.length > 0) {
-          await recordOperation({
-            kind: "payout-completed",
-            providerEventId: event.providerEventId,
-            accountId: payout.account_id,
-            payoutId: payout.payout_id,
-            providerPayoutReference: event.providerPayoutReference,
-            occurredAt: event.occurredAt,
-          });
-        }
-        return { received: true, ignored: result.newEvents.length === 0 };
+        );
+        return { received: true, ignored: !completion.changed };
       }
       case "payout-failed": {
         const payout =
