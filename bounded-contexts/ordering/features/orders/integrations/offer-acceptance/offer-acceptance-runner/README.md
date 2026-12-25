@@ -19,6 +19,15 @@ offer in dollars then becomes the orders the incumbent's
   arrives until the order pages show it, so an offer that arrives after that is
   never ordered, as with the incumbent. An offer or batch the order pages
   already show is not ordered again.
+- When Checkout ends a Sell List sale with part of a batch accepted, Ordering's
+  TypeScript reaction `ordering-unfinished-offer-batch` orders that part and
+  lowers the size recorded on the batch's rows. It has no native runner and
+  keeps running beside this one. Both take the batch's transaction lock
+  (`lockAcceptedOfferBatch`) before they read its rows, and the target
+  transaction runs under READ COMMITTED, so a fact that waited for the lock
+  reads what the other committed. An offer that then finds a row of its batch
+  recorded smaller than its own size is ordered alone, as an offer outside a
+  batch is, with its offer id as the orders' source.
 - The listing, its item at the version the seller accepted against and that
   item's holds have to be here first. While they are not, a fact less than
   fifteen minutes old holds the whole group, as it does the incumbent's, and an
@@ -84,6 +93,10 @@ clock for the word now. It covers:
 - single offers with a trace, in another currency, with every optional member
   left out, by parcel under a capped fee, already ordered, and accepted twice
 - batches over buyers, addresses, sellers and origins, and without a size
+- batches whose sale ended, beside the incumbent's reaction to the end: the
+  part accepted, an offer that arrives later, an end that waits for the offers,
+  a batch whole before its end, an offer the end named that came too late, and
+  a last acceptance that waits while the end holds the batch
 - handback in both directions, commit notifications, and a lost recovery marker
   and an operator's rebuild, which order nothing again
 - each input a fact waits for, and the overdue ones, alone and in a batch
