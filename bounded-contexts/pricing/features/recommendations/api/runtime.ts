@@ -521,6 +521,8 @@ export type PricingRecommendationServices = Readonly<{
   applyRecommendations: (
     params: Readonly<{
       accountId: string;
+      /** Identifies the seller's request. Every run of one job passes the same value; a later request passes its own. */
+      requestId: string;
       recommendationIds: readonly string[];
       marketplaceListings: PricingMarketplaceListingGateway;
     }>,
@@ -742,15 +744,12 @@ export function createPricingRecommendationRuntime(
 
     if (bulkUpdates.length > 0) {
       jobContext?.throwIfCancelled();
-      // One batch identity plus one target attempt per recommendation: a target whose commit cannot be
+      // One batch per request plus one target attempt per recommendation: a target whose commit cannot be
       // established stays proposed, so a retry re-sends only it and its attempt replays any first receipt.
       const bulkResult = await runPricingJobSideEffect(jobContext, (signal) =>
         params.marketplaceListings.applyBulkListingPriceUpdates(
           {
-            batchId: pricingRecommendationBatchId(
-              params.accountId,
-              bulkUpdates.map((update) => update.recommendationId),
-            ),
+            batchId: pricingRecommendationBatchId(params.accountId, params.requestId),
             updates: bulkUpdates.map(({ recommendationId, listingId, priceAmount, priceCurrencyCode }) => ({
               listingId,
               priceAmount,
@@ -1048,6 +1047,7 @@ export function createPricingRecommendationRuntime(
               ? await applyRecommendations(
                   {
                     accountId: claimed.payload.accountId,
+                    requestId: claimed.jobId,
                     recommendationIds: claimed.payload.recommendationIds,
                     marketplaceListings: input.marketplaceListingGatewayForAccount(claimed.payload.accountId),
                   },
@@ -1292,9 +1292,9 @@ export function pricingRecommendationAttemptKey(accountId: string, recommendatio
   return `pricing_rec_${pricingAttemptDigest(["pricing-recommendation", accountId, recommendationId])}`;
 }
 
-/** One batch per account and recommendation set; a retry of only the unknown targets is its own batch. */
-export function pricingRecommendationBatchId(accountId: string, recommendationIds: readonly string[]): string {
-  return `pricing_batch_${pricingAttemptDigest(["pricing-recommendation-batch", accountId, ...[...recommendationIds].sort()])}`;
+/** One batch per seller request: every run of its job returns the targets already settled, and a new request starts over. */
+export function pricingRecommendationBatchId(accountId: string, requestId: string): string {
+  return `pricing_batch_${pricingAttemptDigest(["pricing-recommendation-request", accountId, requestId])}`;
 }
 
 function createPricingRecommendationJobId(): string {

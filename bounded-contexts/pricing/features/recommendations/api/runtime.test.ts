@@ -522,6 +522,7 @@ describe("pricing recommendation runtime", () => {
     const result = await services.applyRecommendations(
       {
         accountId: "acc_1",
+        requestId: "job_1",
         recommendationIds: ["rec_active"],
         marketplaceListings: gateway,
       },
@@ -534,7 +535,7 @@ describe("pricing recommendation runtime", () => {
     expect(gateway.applyBulkListingPriceUpdates).toHaveBeenCalledTimes(1);
     expect(gateway.applyBulkListingPriceUpdates).toHaveBeenCalledWith(
       {
-        batchId: pricingRecommendationBatchId("acc_1", ["rec_active"]),
+        batchId: pricingRecommendationBatchId("acc_1", "job_1"),
         updates: [
           {
             listingId: "lst_1",
@@ -576,6 +577,7 @@ describe("pricing recommendation runtime", () => {
     const result = await services.applyRecommendations(
       {
         accountId: "acc_1",
+        requestId: "job_1",
         recommendationIds: ["rec_active", "rec_active_2"],
         marketplaceListings: gateway,
       },
@@ -586,7 +588,7 @@ describe("pricing recommendation runtime", () => {
     expect(gateway.applyBulkListingPriceUpdates).toHaveBeenCalledTimes(1);
     expect(gateway.applyBulkListingPriceUpdates).toHaveBeenCalledWith(
       {
-        batchId: pricingRecommendationBatchId("acc_1", ["rec_active", "rec_active_2"]),
+        batchId: pricingRecommendationBatchId("acc_1", "job_1"),
         updates: [
           {
             listingId: "lst_1",
@@ -642,6 +644,7 @@ describe("pricing recommendation runtime", () => {
     const result = await services.applyRecommendations(
       {
         accountId: "acc_1",
+        requestId: "job_1",
         recommendationIds: ["rec_create"],
         marketplaceListings: gateway,
       },
@@ -683,6 +686,7 @@ describe("pricing recommendation runtime", () => {
     const result = await services.applyRecommendations(
       {
         accountId: "acc_1",
+        requestId: "job_1",
         recommendationIds: ["rec_active"],
         marketplaceListings: gateway,
       },
@@ -748,6 +752,7 @@ describe("pricing recommendation runtime", () => {
       services.applyRecommendations(
         {
           accountId: "acc_1",
+          requestId: "job_1",
           recommendationIds: recommendations.map((recommendation) => recommendation.recommendation_id),
           marketplaceListings: gateway,
         },
@@ -768,8 +773,8 @@ describe("pricing recommendation runtime", () => {
       new Set([pricingRecommendationAttemptKey("acc_1", "rec_unknown")]),
     );
     expect(batchIds).toEqual([
-      pricingRecommendationBatchId("acc_1", ["rec_active", "rec_unknown", "rec_conflict"]),
-      pricingRecommendationBatchId("acc_1", ["rec_unknown"]),
+      pricingRecommendationBatchId("acc_1", "job_1"),
+      pricingRecommendationBatchId("acc_1", "job_1"),
     ]);
     const unknownEvents = events.filter((event) => event.streamId === "pricing.recommendation-rec_unknown");
     expect(unknownEvents.map((event) => event.eventType)).not.toContain("pricing.recommendation.failed");
@@ -791,6 +796,7 @@ describe("pricing recommendation runtime", () => {
     const result = await services.applyRecommendations(
       {
         accountId: "acc_1",
+        requestId: "job_1",
         recommendationIds: ["rec_active"],
         marketplaceListings: gateway,
       },
@@ -832,6 +838,7 @@ describe("pricing recommendation runtime", () => {
       services.applyRecommendations(
         {
           accountId: "acc_1",
+          requestId: "job_1",
           recommendationIds: ["rec_active"],
           marketplaceListings: gateway,
         },
