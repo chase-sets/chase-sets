@@ -72,9 +72,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS marketplace_active_review_direction_idx
 CREATE INDEX IF NOT EXISTS marketplace_review_pages_author_idx
   ON marketplace_review_pages (author_account_id, updated_at DESC, review_id DESC);
 
-CREATE INDEX IF NOT EXISTS marketplace_review_pages_subject_idx
-  ON marketplace_review_pages (subject_account_id, updated_at DESC, review_id DESC)
-  WHERE status = 'active';
+-- The index by subject account, marketplace_review_pages_received_idx, is
+-- created by the 20261225_marketplace_review_pages_received_index schema
+-- migration below.
 
 -- An account's as-seller reputation (reviews left by buyers) and as-buyer
 -- reputation (reviews left by sellers) are distinct signals and must never be
@@ -325,6 +325,20 @@ ALTER TABLE marketplace_review_eligibility_pages
       `SET lock_timeout = '5s'`,
       `ALTER TABLE marketplace_review_hold_pages
   ADD COLUMN IF NOT EXISTS last_stream_version bigint NOT NULL DEFAULT 0`,
+    ],
+  },
+  {
+    // Received reviews include withdrawn ones, so an index of active reviews cannot serve that list and every review on
+    // the platform was read. This index also serves the public list, so it replaces the one limited to active reviews.
+    // A concurrent build that is cut short leaves an invalid index, so a retried migration drops it and builds again.
+    migrationId: "20261225_marketplace_review_pages_received_index",
+    description: "Index every review by the account it is about, replacing the index of active reviews only.",
+    statements: [
+      `SET lock_timeout = '5s'`,
+      `DROP INDEX CONCURRENTLY IF EXISTS marketplace_review_pages_received_idx`,
+      `CREATE INDEX CONCURRENTLY marketplace_review_pages_received_idx
+  ON marketplace_review_pages (subject_account_id, updated_at DESC, review_id DESC)`,
+      `DROP INDEX CONCURRENTLY IF EXISTS marketplace_review_pages_subject_idx`,
     ],
   },
 ];

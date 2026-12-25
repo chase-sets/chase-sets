@@ -31,6 +31,7 @@ import { buildManagedOfferProjectionHandlers } from "../features/offers/read-mod
 import { buildMarketplaceOfferProjectionHandlers } from "../features/offers/read-model/projection";
 import { getOfferMatch, listOfferMatches } from "../features/offers/read-model/queries";
 import { createMarketplaceListingRuntime } from "../features/listings/api/runtime";
+import { listPublicAccountReviews, listReceivedReviews } from "../features/reviews/read-model/queries";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import marketplaceManifest from "../context.json" with { type: "json" };
 import type { CreateListingCommand } from "../features/listings/domain/domain";
@@ -993,6 +994,88 @@ describeDb("marketplace schema upgrades", () => {
        WHERE migration_id = '20260720_marketplace_review_hold_stream_version'`,
     );
     expect(migration.rows).toEqual([{ applied_count: "1" }]);
+  });
+
+  it("finds an account's received and public reviews by index instead of reading every review", async () => {
+    const pool = pools.marketplace;
+    await bootstrapContextDatabase(marketplaceModule, pool);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO marketplace_review_pages
+           (review_id, order_id, author_account_id, subject_account_id, author_role, rating, status, submitted_at,
+            updated_at, revealed_at)
+         SELECT 'rev_' || n, 'ord_' || n, 'acc_author_' || n % 50, 'acc_subject_' || n % 100,
+           CASE WHEN n % 3 = 0 THEN 'buyer' ELSE 'seller' END, 5, CASE WHEN n % 7 = 0 THEN 'withdrawn' ELSE 'active' END,
+           now(), now() - n * interval '1 minute', now()
+         FROM generate_series(1, 5000) AS n`,
+      );
+      await client.query("ANALYZE marketplace_review_pages");
+      const plans: string[] = [];
+      const explain = {
+        query: async (sql: string, values: unknown[]) => {
+          const plan = await client.query<{ "QUERY PLAN": string }>(`EXPLAIN ${sql}`, values);
+          plans.push(plan.rows.map((row) => row["QUERY PLAN"]).join("\n"));
+          return { rows: [] };
+        },
+      } as never;
+      await listReceivedReviews(explain, { subjectAccountId: "acc_subject_1" });
+      await listReceivedReviews(explain, { subjectAccountId: "acc_subject_1", role: "seller" });
+      await listPublicAccountReviews(explain, { accountId: "acc_subject_1" });
+      expect(plans).toHaveLength(6);
+      for (const plan of plans) {
+        expect(plan).toContain("marketplace_review_pages_received_idx");
+        expect(plan).toMatch(/Index Cond: \((?:page\.)?subject_account_id = 'acc_subject_1'::text\)/);
+      }
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  });
+
+  it("replaces the active reviews index and builds the received reviews index again after a build cut short", async () => {
+    const pool = pools.marketplace;
+    const migrationId = "20261225_marketplace_review_pages_received_index";
+    const subjectIndexes = async () =>
+      (
+        await pool.query<{ name: string; valid: boolean }>(
+          `SELECT relation.relname AS name, index.indisvalid AS valid
+           FROM pg_index AS index
+           JOIN pg_class AS relation ON relation.oid = index.indexrelid
+           WHERE index.indrelid = 'marketplace_review_pages'::regclass
+             AND relation.relname IN ('marketplace_review_pages_received_idx', 'marketplace_review_pages_subject_idx')
+           ORDER BY relation.relname`,
+        )
+      ).rows;
+    await bootstrapContextDatabase(marketplaceModule, pool);
+    expect(await subjectIndexes()).toEqual([{ name: "marketplace_review_pages_received_idx", valid: true }]);
+
+    await pool.query(
+      `INSERT INTO marketplace_review_pages
+         (review_id, order_id, author_account_id, subject_account_id, author_role, rating, status, submitted_at, updated_at)
+       VALUES ('rev_1', 'ord_1', 'acc_buyer', 'acc_seller', 'buyer', 5, 'withdrawn', now(), now())`,
+    );
+    await pool.query("DROP INDEX marketplace_review_pages_received_idx");
+    await pool.query(
+      `CREATE INDEX marketplace_review_pages_subject_idx
+       ON marketplace_review_pages (subject_account_id, updated_at DESC, review_id DESC) WHERE status = 'active'`,
+    );
+    // A concurrent build that fails on a row leaves its index behind, marked invalid.
+    await expect(
+      pool.query(
+        `CREATE INDEX CONCURRENTLY marketplace_review_pages_received_idx
+         ON marketplace_review_pages ((1 / (rating * 0)))`,
+      ),
+    ).rejects.toThrow("division by zero");
+    expect(await subjectIndexes()).toEqual([
+      { name: "marketplace_review_pages_received_idx", valid: false },
+      { name: "marketplace_review_pages_subject_idx", valid: true },
+    ]);
+
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
+    await bootstrapContextDatabase(marketplaceModule, pool);
+    expect(await subjectIndexes()).toEqual([{ name: "marketplace_review_pages_received_idx", valid: true }]);
   });
 
   it("adds nullable price currency without backfill and fences repaired pairs by listing stream version", async () => {
