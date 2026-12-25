@@ -57,7 +57,8 @@ describe("Corten admin staging deployment", () => {
       // Then for keying the restore point to the Helm revision, which moves the Kubernetes context before it, running its
       // script from the workflow's commit and renewing the registry login on retries.
       // Then for reporting a rollback that stopped before it wrote a result as a failed rollback (job outputs only).
-      "deploy-production": "a7497eab46ebc22ccab0cde740cf3724f05b87baec745277a558f3ff34463333",
+      // Then for keeping Terraform recovery state in private storage.
+      "deploy-production": "8be464c275330a2ad2a01a0b8e06aed00ae43d68dc3e651c7ec9fff76ef00ff3",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       "notify-production-deploy-incident": "0bd071714dad34aef5d4c6a6d7c361f90c79ed8914cfe043ae5af8de30607b4d",

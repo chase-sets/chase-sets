@@ -8959,161 +8959,6 @@
       "secretReferences": []
     },
     {
-      "file": ".github/workflows/platform-observability-state-migration.yml",
-      "name": "Platform Observability State Migration",
-      "triggers": ["workflow_dispatch"],
-      "permissions": {
-        "contents": "read"
-      },
-      "concurrency": {
-        "cancel-in-progress": false,
-        "group": "platform-observability-state-migration"
-      },
-      "jobs": [
-        {
-          "id": "migrate",
-          "name": "Migrate Observability Terraform State (Plan-Only)",
-          "needs": [],
-          "if": null,
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 45,
-          "environment": "production",
-          "permissions": null,
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": "Confirm one-shot migration",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Validate migration inputs",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Pull and archive both source states",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload source state archives",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "sensitive-observability-state-migration-archives-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/observability-state-archives",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            },
-            {
-              "id": null,
-              "name": "Migrate state, import staging aliases, and verify the plan",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload verification artifacts",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "always()",
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "observability-state-migration-verification-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/observability-state-migration",
-                "ifNoFilesFound": "ignore",
-                "runId": null
-              }
-            },
-            {
-              "id": null,
-              "name": "Summarize migration outcome",
-              "uses": null,
-              "run": true,
-              "if": "always()",
-              "outputReferences": [],
-              "artifact": null
-            }
-          ],
-          "secretReferences": [
-            "DIGITALOCEAN_ACCESS_TOKEN",
-            "OBSERVABILITY_GRAFANA_ADMIN_PASSWORD",
-            "OBSERVABILITY_OTEL_WRITE_TOKEN",
-            "PROMETHEUS_QUERY_TOKEN",
-            "SES_AWS_ACCESS_KEY_ID",
-            "SES_AWS_SECRET_ACCESS_KEY",
-            "SES_SOURCE_ARN",
-            "SPACES_ACCESS_ID",
-            "SPACES_SECRET_KEY"
-          ]
-        }
-      ],
-      "secretReferences": [
-        "DIGITALOCEAN_ACCESS_TOKEN",
-        "OBSERVABILITY_GRAFANA_ADMIN_PASSWORD",
-        "OBSERVABILITY_OTEL_WRITE_TOKEN",
-        "PROMETHEUS_QUERY_TOKEN",
-        "SES_AWS_ACCESS_KEY_ID",
-        "SES_AWS_SECRET_ACCESS_KEY",
-        "SES_SOURCE_ARN",
-        "SPACES_ACCESS_ID",
-        "SPACES_SECRET_KEY"
-      ]
-    },
-    {
       "file": ".github/workflows/platform-policy-decode-census.yml",
       "name": "Platform Policy Decode Census",
       "triggers": ["workflow_dispatch"],
@@ -15141,7 +14986,7 @@
                 "direction": "upload",
                 "action": "actions/upload-artifact",
                 "name": "app-platform-decommission-live-plans",
-                "path": "artifacts/decommission-live-plans/*",
+                "path": "artifacts/decommission-live-plans/*.txt",
                 "ifNoFilesFound": "error",
                 "runId": null
               }
@@ -15487,29 +15332,22 @@
               "artifact": null
             },
             {
-              "id": "capture_production_terraform_errored_state",
-              "name": "Capture production Terraform errored state",
+              "id": null,
+              "name": "Store production Terraform errored state",
               "uses": null,
               "run": true,
-              "if": "failure() && env.SHOULD_DEPLOY != 'false'",
+              "if": "(failure() || cancelled()) && env.SHOULD_DEPLOY != 'false'",
               "outputReferences": [],
               "artifact": null
             },
             {
               "id": null,
-              "name": "Upload production Terraform errored state",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "failure() && env.SHOULD_DEPLOY != 'false' && steps.capture_production_terraform_errored_state.outputs.captured == 'true'",
-              "outputReferences": ["steps.capture_production_terraform_errored_state.outputs.captured"],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "sensitive-production-terraform-errored-state-recovery-only",
-                "path": "infrastructure/digitalocean/platform/artifacts/terraform-errored-state/production-errored.tfstate",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
+              "name": "Remove local production Terraform errored state",
+              "uses": null,
+              "run": true,
+              "if": "always()",
+              "outputReferences": [],
+              "artifact": null
             },
             {
               "id": null,
@@ -16297,29 +16135,22 @@
               "artifact": null
             },
             {
-              "id": "capture_staging_terraform_errored_state",
-              "name": "Capture staging Terraform errored state",
+              "id": null,
+              "name": "Store staging Terraform errored state",
               "uses": null,
               "run": true,
-              "if": "failure() && env.SHOULD_DEPLOY != 'false'",
+              "if": "(failure() || cancelled()) && env.SHOULD_DEPLOY != 'false'",
               "outputReferences": [],
               "artifact": null
             },
             {
               "id": null,
-              "name": "Upload staging Terraform errored state",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "failure() && env.SHOULD_DEPLOY != 'false' && steps.capture_staging_terraform_errored_state.outputs.captured == 'true'",
-              "outputReferences": ["steps.capture_staging_terraform_errored_state.outputs.captured"],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "sensitive-staging-terraform-errored-state-recovery-only",
-                "path": "infrastructure/digitalocean/platform/artifacts/terraform-errored-state/staging-errored.tfstate",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
+              "name": "Remove local staging Terraform errored state",
+              "uses": null,
+              "run": true,
+              "if": "always()",
+              "outputReferences": [],
+              "artifact": null
             },
             {
               "id": null,
