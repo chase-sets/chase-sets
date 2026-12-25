@@ -86,16 +86,21 @@ export function createAgentWebhookDispatcher(options: AgentWebhookDispatcherOpti
       });
 
       let persistenceFailed = false;
-      for (const delivery of deliveries) {
+      for (const claimedDelivery of deliveries) {
+        let delivery = claimedDelivery;
         let settlement: Promise<void> | undefined;
         try {
-          const renewed = await options.outbox.renewClaim({
+          // The attempt is counted here, as the send starts. A delivery another worker has taken
+          // since the claim is skipped, and nothing is counted or stored for it.
+          const attemptCount = await options.outbox.beginAttempt({
             deliveryId: delivery.deliveryId,
             claimOwnerId: options.claimOwnerId,
             claimTtlMs,
             now: now().toISOString(),
           });
-          if (!renewed) continue;
+          if (attemptCount === null) continue;
+          delivery = { ...claimedDelivery, attemptCount };
+          const attempt = delivery;
           const signingSecret = await options.resolveSigningSecret(delivery.clientId);
           const allowed =
             options.withActiveGrants &&
@@ -104,13 +109,14 @@ export function createAgentWebhookDispatcher(options: AgentWebhookDispatcherOpti
               delivery.clientId,
               delivery.grantIds ?? [],
               async () => {
-                settlement = attemptDelivery(options, delivery, retryDelayMs, now, signingSecret);
+                settlement = attemptDelivery(options, attempt, retryDelayMs, now, signingSecret);
                 return true;
               },
             ));
           if (!allowed)
             await options.outbox.markFailed({
               deliveryId: delivery.deliveryId,
+              claimOwnerId: options.claimOwnerId,
               error: "agent_grant_revoked",
               retryAt: null,
               now: now().toISOString(),
@@ -151,6 +157,7 @@ async function attemptDelivery(
     // succeed, so dead-letter immediately for ops visibility.
     await options.outbox.markFailed({
       deliveryId: delivery.deliveryId,
+      claimOwnerId: options.claimOwnerId,
       error: "signing secret unavailable for client",
       retryAt: null,
       now: now().toISOString(),
@@ -165,8 +172,9 @@ async function attemptDelivery(
     timestampSeconds,
   });
 
+  let result: AgentWebhookSendResult;
   try {
-    const result = await options.send({
+    result = await options.send({
       url: delivery.callbackUrl,
       headers: {
         "content-type": "application/json",
@@ -176,31 +184,6 @@ async function attemptDelivery(
       },
       body: delivery.payloadJson,
     });
-
-    if ("refused" in result) {
-      if (result.retry) {
-        await failDelivery(options, delivery, retryDelayMs, now, AGENT_WEBHOOK_DESTINATION_REFUSED, null);
-      } else {
-        await options.outbox.markFailed({
-          deliveryId: delivery.deliveryId,
-          error: AGENT_WEBHOOK_DESTINATION_REFUSED,
-          retryAt: null,
-          now: now().toISOString(),
-        });
-      }
-      return;
-    }
-
-    if (result.status >= 200 && result.status < 300) {
-      await options.outbox.markDelivered({
-        deliveryId: delivery.deliveryId,
-        responseStatus: result.status,
-        now: now().toISOString(),
-      });
-      return;
-    }
-
-    await failDelivery(options, delivery, retryDelayMs, now, `callback responded ${result.status}`, result.status);
   } catch {
     const active = await options.withActiveGrants?.(
       delivery.accountId,
@@ -213,12 +196,44 @@ async function attemptDelivery(
     } else {
       await options.outbox.markFailed({
         deliveryId: delivery.deliveryId,
+        claimOwnerId: options.claimOwnerId,
         error: "delivery_outcome_unknown",
         retryAt: null,
         now: now().toISOString(),
       });
     }
+    return;
   }
+
+  // Storing the answer is not part of the send. If it cannot be stored, the delivery stays claimed
+  // and claim recovery sends it again under the same delivery id, so no failure is recorded for an
+  // answer the receiver gave. A result for a claim another worker now holds is dropped by the outbox.
+  if ("refused" in result) {
+    if (result.retry) {
+      await failDelivery(options, delivery, retryDelayMs, now, AGENT_WEBHOOK_DESTINATION_REFUSED, null);
+    } else {
+      await options.outbox.markFailed({
+        deliveryId: delivery.deliveryId,
+        claimOwnerId: options.claimOwnerId,
+        error: AGENT_WEBHOOK_DESTINATION_REFUSED,
+        retryAt: null,
+        now: now().toISOString(),
+      });
+    }
+    return;
+  }
+
+  if (result.status >= 200 && result.status < 300) {
+    await options.outbox.markDelivered({
+      deliveryId: delivery.deliveryId,
+      claimOwnerId: options.claimOwnerId,
+      responseStatus: result.status,
+      now: now().toISOString(),
+    });
+    return;
+  }
+
+  await failDelivery(options, delivery, retryDelayMs, now, `callback responded ${result.status}`, result.status);
 }
 
 async function failDelivery(
@@ -232,6 +247,7 @@ async function failDelivery(
   const canRetry = delivery.attemptCount < delivery.maxAttempts;
   await options.outbox.markFailed({
     deliveryId: delivery.deliveryId,
+    claimOwnerId: options.claimOwnerId,
     error,
     responseStatus,
     retryAt: canRetry ? new Date(now().getTime() + retryDelayMs(delivery.attemptCount)).toISOString() : null,
