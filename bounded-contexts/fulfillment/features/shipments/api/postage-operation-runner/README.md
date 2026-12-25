@@ -122,8 +122,8 @@ It differs from the incumbent:
   again.
 - The void of a label given back is asked for in the pass that reserved it only during that
   pass's first ten seconds. Otherwise a later pass takes it up.
-- What a shipment records of a label without its insurance is stored together with the end
-  of the purchase and the label's void. The incumbent stores it after them.
+- What a shipment records of a label without its insurance is stored in one transaction
+  with the end of the purchase and the label's void.
 - A pass names each purchase it closed because its label came without the insurance asked
   for. The incumbent logs a warning, which also has EasyPost's name for the label's
   shipment. Here that is in the request of the label's void.
