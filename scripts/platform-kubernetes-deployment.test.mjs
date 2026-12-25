@@ -3097,24 +3097,197 @@ describe("platform Kubernetes deployment", () => {
         expectMarkerRefused(await expectRetained({ source }));
       });
 
+      it("retains a stale Helm recovery successor changing its group", async () => {
+        const control = await collect({ current: recovery, source: revise(recoveryDocument, driftRecovery) });
+        expect(queuedIds(control)).toEqual([91002]);
+        const census = await expectRetained({
+          current: recovery,
+          source: revise(recoveryDocument, driftRecovery, (document) =>
+            document.setIn(["concurrency", "group"], "platform-registry-mutation-v2"),
+          ),
+        });
+        expect(() => assertExclusiveProductionHelmWriter(census, { currentRunId: "91001" })).toThrow(
+          /only active writer; observed 2/,
+        );
+      });
+
+      // The recovery's group is already the constant one, so its jobs and env cannot start it early.
       it.each([
-        ["its group", (document) => document.setIn(["concurrency", "group"], "platform-registry-mutation-v2")],
-        ...recoveryJobIds.map((id) => [`job ${id}`, (document) => document.deleteIn(["jobs", id])]),
-        ["an added workflow-level env.BASH_ENV", addWorkflowBashEnv],
-      ])(
-        "projects the real stale Helm recovery contract, retaining a successor changing %s",
-        async (_label, change) => {
-          const control = await collect({ current: recovery, source: revise(recoveryDocument, driftRecovery) });
-          expect(queuedIds(control)).toEqual([91002]);
-          const census = await expectRetained({
-            current: recovery,
-            source: revise(recoveryDocument, driftRecovery, change),
-          });
-          expect(() => assertExclusiveProductionHelmWriter(census, { currentRunId: "91001" })).toThrow(
-            /only active writer; observed 2/,
+        ...recoveryJobIds.map((id) => [`removing job ${id}`, (document) => document.deleteIn(["jobs", id])]),
+        ["adding a workflow-level env.BASH_ENV", addWorkflowBashEnv],
+      ])("admits a waiting stale Helm recovery successor %s", async (_label, change) => {
+        const result = await collect({ current: recovery, source: revise(recoveryDocument, change) });
+        expect(queuedIds(result)).toEqual([91002]);
+        expect(assertExclusiveProductionHelmWriter(result.census, { currentRunId: "91001" }).id).toBe(91001);
+      });
+
+      describe("successor holding the constant release group", () => {
+        const holdConstantGroup = (document) =>
+          document.set(
+            "concurrency",
+            document.createNode({ group: "platform-registry-mutation", "cancel-in-progress": false }),
           );
-        },
-      );
+        const dropDecommissionPlan = (document) => {
+          document.deleteIn(decommissionInput);
+          document.deleteIn(["jobs", "decommission-live-plan"]);
+        };
+        const reviseConstant = (...changes) => revise(deployDocument, holdConstantGroup, ...changes);
+        const constantSource = reviseConstant();
+        const expectConstantControlAdmitted = async () =>
+          expect(queuedIds(await collect({ source: constantSource }))).toEqual([91002]);
+
+        it.each([
+          ["nothing else changed", () => {}],
+          ["the decommission plan retired", dropDecommissionPlan],
+          [
+            "an added job",
+            (document) =>
+              document.setIn(
+                ["jobs", "synthetic-job"],
+                document.createNode({ "runs-on": "ubuntu-latest", steps: [{ run: "echo synthetic" }] }),
+              ),
+          ],
+          ["a removed job", (document) => document.deleteIn(["jobs", "notify-production-rollback-incident"])],
+          ["a changed job if", (document) => document.setIn(["jobs", "resolve-release", "if"], "always()")],
+          [
+            "changed job needs",
+            (document) =>
+              document.setIn(["jobs", "deploy-production", "needs"], document.createNode(["resolve-release"])),
+          ],
+          ["workflow-level env", addWorkflowBashEnv],
+          [
+            "workflow-level defaults",
+            (document) => document.set("defaults", document.createNode({ run: { shell: "bash" } })),
+          ],
+        ])("admits a waiting successor with %s", async (_label, change) => {
+          const source = reviseConstant(change);
+          for (const status of ["pending", "queued"]) {
+            const result = await collect({ source, successor: { status } });
+            expect(queuedIds(result)).toEqual([91002]);
+            expect(writerIds(result)).toEqual([91001]);
+            expect(() => assertExclusiveMarkerWriter(result.census, "91001")).not.toThrow();
+          }
+        });
+
+        it.each([
+          ["cancels the run in progress", (document) => document.setIn(["concurrency", "cancel-in-progress"], true)],
+          [
+            "computes whether to cancel",
+            (document) => document.setIn(["concurrency", "cancel-in-progress"], "${{ false }}"),
+          ],
+          ["omits cancel-in-progress", (document) => document.deleteIn(["concurrency", "cancel-in-progress"])],
+          ["adds another concurrency key", (document) => document.setIn(["concurrency", "synthetic"], "value")],
+          ["names another group", (document) => document.setIn(["concurrency", "group"], "platform-registry-other")],
+          [
+            "computes the group",
+            (document) => document.setIn(["concurrency", "group"], "${{ 'platform-registry-mutation' }}"),
+          ],
+          ["uses the short concurrency form", (document) => document.set("concurrency", "platform-registry-mutation")],
+          [
+            "holds the group in one job only",
+            (document) => {
+              document.delete("concurrency");
+              document.setIn(["jobs", "deploy-production", "concurrency"], "platform-registry-mutation");
+            },
+          ],
+          ["has another name", (document) => document.set("name", "Platform Deploy Synthetic")],
+        ])("retains a successor that %s", async (_label, change) => {
+          await expectConstantControlAdmitted();
+          expectMarkerRefused(await expectRetained({ source: reviseConstant(dropDecommissionPlan, change) }));
+        });
+
+        it.each([
+          ["has started", { successor: { status: "in_progress" } }],
+          ["waits on an environment", { successor: { status: "waiting" } }],
+          ["was only requested", { successor: { status: "requested" } }],
+          ["is a rerun", { successor: { run_attempt: 2 } }],
+          ["has job records", { jobs: { total_count: 1, jobs: [{ status: "queued", started_at: null }] } }],
+          ["is not on main", { successor: { head_branch: "untrusted" } }],
+          ["was not dispatched", { successor: { event: "push" } }],
+          ["belongs to another workflow id", { successor: { workflow_id: 911 } }],
+        ])("retains a successor that %s", async (_label, overrides) => {
+          await expectConstantControlAdmitted();
+          expectMarkerRefused(await expectRetained({ source: constantSource, ...overrides }));
+        });
+
+        it("retains the successor when the current run is not proven to hold the group", async () => {
+          await expectConstantControlAdmitted();
+          const currentSource = revise(deployDocument, (document) => document.delete("concurrency"));
+          expectMarkerRefused(await expectRetained({ source: constantSource, currentSource }));
+        });
+      });
+
+      describe("marker refusal detail", () => {
+        const refusal = (census) => {
+          try {
+            assertExclusiveMarkerWriter(census, "91001");
+          } catch (error) {
+            return error.message;
+          }
+          throw new Error("expected the marker to refuse");
+        };
+
+        it.each([
+          [
+            "definition drift",
+            { source: revise(deployDocument, addWorkflowBashEnv) },
+            "run 91002 (pending): its workflow definition neither uses the constant release group nor matches this run's",
+          ],
+          [
+            "a started run",
+            { successor: { status: "in_progress" } },
+            "run 91002 (in_progress): it is not waiting to start",
+          ],
+          ["a rerun", { successor: { run_attempt: 2 } }, "run 91002 (pending): it is a rerun"],
+          [
+            "job records",
+            { jobs: { total_count: 1, jobs: [{ status: "queued", started_at: null }] } },
+            "run 91002 (pending): it already has job records",
+          ],
+          [
+            "the other writer workflow",
+            { successor: { name: "Platform Production Stale Helm Recovery", path: recoveryPath, workflow_id: 911 } },
+            "run 91002 (pending): it is a different production workflow",
+          ],
+          [
+            "an unproven identity",
+            { successor: { head_branch: "untrusted" } },
+            "run 91002 (pending): it is not a verified dispatch of this workflow on main",
+          ],
+          [
+            "an unproven current run",
+            { currentSource: driftedDeploySource },
+            "run 91002 (pending): this run's own workflow definition could not be confirmed",
+          ],
+        ])("names the other run for %s", async (_label, overrides, detail) => {
+          const { census } = await collect(overrides);
+          expect(refusal(census)).toBe(`active or conflicting production writer: ${detail}`);
+        });
+
+        it("quotes nothing from the other run beyond its id and status", async () => {
+          const { census } = await collect({
+            source: revise(deployDocument, (document) => document.set("name", "SYNTHETIC-PRIVATE-NAME")),
+            successor: { display_title: "SYNTHETIC-PRIVATE-TITLE", actor: { login: "SYNTHETIC-PRIVATE-ACTOR" } },
+          });
+          expect(refusal(census)).toContain("run 91002 (pending)");
+          expect(refusal(census)).not.toMatch(/SYNTHETIC|\n/);
+        });
+
+        it("names at most five runs and counts the rest", async () => {
+          const { census } = await collect({ successor: { status: "in_progress" } });
+          const [other] = census.conflictingRuns;
+          const conflictingRuns = Array.from({ length: 101 }, (_, index) => ({ ...other, id: 92001 + index }));
+          const message = refusal({ ...census, conflictingRuns });
+          expect(message.match(/run \d+ \(/g)).toHaveLength(5);
+          expect(message).toMatch(/; and 96 more$/);
+        });
+
+        it("still refuses a census that carries no detail", async () => {
+          const { census } = await collect({ successor: { status: "in_progress" } });
+          delete census.conflictingRuns;
+          expect(refusal(census)).toBe("active or conflicting production writer");
+        });
+      });
     });
   });
 

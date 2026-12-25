@@ -28,7 +28,9 @@ Query embeddings use an in-process LRU with a 1,000-entry hard bound and 15-minu
 
 ### Query embedding deadline
 
-Live Rescue uses one embedding attempt and `DISCOVERY_QUERY_EMBEDDING_TIMEOUT_MS` (800 ms by default), independently of batch `VOYAGE_EMBEDDING_TIMEOUT_MS` (15,000 ms) and `VOYAGE_EMBEDDING_MAX_ATTEMPTS` (four). The cache passes this online policy on every provider invocation, including injected providers. Fetch and response-body parsing are abortable; online rate limits never sleep or retry. Enrichment and backfill retain their batch policy.
+Live Rescue uses one embedding attempt and `DISCOVERY_QUERY_EMBEDDING_TIMEOUT_MS` (800 ms by default), independently of batch `VOYAGE_EMBEDDING_TIMEOUT_MS` (15,000 ms) and `VOYAGE_EMBEDDING_MAX_ATTEMPTS` (four). The cache passes this online policy on every provider invocation, including injected providers. Fetch and response-body parsing are abortable; online rate limits never sleep or retry. Enrichment and backfill retain their batch policy. When the provider asks for a longer wait than the
+retry backoff allows (10 seconds), the batch ends instead of sleeping: the enrichment job stays away for that long, up
+to an hour, while the worker's other jobs go on, and the backfill stops and can be resumed.
 
 Each waiter's deadline starts when it begins awaiting the embedding, not at HTTP entry. HTTP cancellation stops only that wait; service, MCP and UCP callers without a transport signal still have the deadline. Pre-aborted calls are not attempted, even for warm entries. Shared loads have their own deadline from load start and continue after every waiter disconnects: success within that bound warms the cache, while failure or timeout evicts. Evicted or timed-out work cannot replace a newer entry on late completion. Timers and abort listeners are released on settlement.
 

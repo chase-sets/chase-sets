@@ -705,6 +705,8 @@
     "nothing": "Nothing here yet",
     "nothing_about": "This account has no active listings or reviews yet.",
     "no_listings_about": "This account isn’t selling anything right now.",
+    "first_listings": "First page",
+    "no_more_listings": "There are no more listings after this point.",
     "limit_customer": "Limit {count} per customer",
     "limit_day": "Limit {count} per day",
     "limit_order": "Limit {count} per order",
