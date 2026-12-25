@@ -71,6 +71,29 @@ describe("source observation runtime: bulk review jobs", () => {
     ]);
   });
 
+  it("fails the units of a job that has no event context, one by one, and ends the job", async () => {
+    const harness = createBulkReviewJobHarness(2);
+    (harness.job as { event_context: unknown }).event_context = null;
+    const services = createSourceObservationRuntime(
+      harness.deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+    );
+
+    for (const claimOwnerId of ["worker-1", "worker-2"]) {
+      await expect(services.processNextBulkReviewJob({ claimOwnerId, claimTtlMs: 120_000 })).resolves.toBe(1);
+    }
+
+    expect(harness.job.status).toBe("completed");
+    expect(harness.job.progress).toMatchObject({ phase: "completed", completed: 2, total: 2 });
+    expect(harness.job.result).toMatchObject({ requested: 2, rejected: 0, failed: 2 });
+    expect(harness.job.result?.outcomes).toEqual([
+      expect.objectContaining({ status: "failed", reason: "Source Observation bulk job is missing claim context." }),
+      expect.objectContaining({ status: "failed", reason: "Source Observation bulk job is missing claim context." }),
+    ]);
+    expect(harness.appendedEvents).toEqual([]);
+  });
+
   it("leaves a job whose units may still be on their way", async () => {
     const harness = createBulkReviewJobHarness(0, {
       action: "reject",

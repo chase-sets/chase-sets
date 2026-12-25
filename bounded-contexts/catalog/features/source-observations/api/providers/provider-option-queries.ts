@@ -99,16 +99,14 @@ import type {
   SourceObservationIntegrationProfileSnapshot,
   CatalogProviderIntegrationProfileVersionReader,
   SourceObservationIntegrationOption,
+  SourceObservationBulkJob,
 } from "../source-observation-runtime-contracts";
 import {
   isActiveProviderOptionQueryProfileVersion,
   normalizeIntegrationKey,
   isActiveSourceObservationImportProfileVersion,
 } from "../governance/catalog-integration-control-plane-readiness";
-import type {
-  ClaimedSourceObservationIntegrationJob,
-  ClaimedSourceObservationBulkJob,
-} from "../source-observation-job-serialization";
+import type { ClaimedSourceObservationIntegrationJob } from "../source-observation-job-serialization";
 
 export function recordIntegrationJobTelemetry(
   telemetry: SourceObservationTelemetry | undefined,
@@ -155,7 +153,7 @@ export function recordIntegrationJobControlPlaneTelemetry(
 
 export function recordBulkReviewControlPlaneTelemetry(
   telemetry: SourceObservationTelemetry | undefined,
-  job: ClaimedSourceObservationBulkJob,
+  job: SourceObservationBulkJob,
   outcome: SourceObservationBulkWorkUnitResult,
 ): void {
   if (job.action !== "promote") {

@@ -371,9 +371,10 @@ export function createSourceObservationBulkReviewJobRuntime({
       return reconciled > 0 ? reconciled : 0;
     }
     const claim = claimResult.claim;
-    const claimed = toClaimedSourceObservationBulkJobFromWorkUnitClaim(claim);
+    const job = toSourceObservationBulkJob(claim.job);
 
     try {
+      const claimed = toClaimedSourceObservationBulkJobFromWorkUnitClaim(claim);
       throwIfJobRunCancelled(input);
       const runBulkReviewSideEffect = createSourceObservationWorkUnitSideEffectRunner(bulkReviewWorkUnitStore, claim, {
         signal: input.signal,
@@ -447,14 +448,14 @@ export function createSourceObservationBulkReviewJobRuntime({
         });
         recordBulkReviewWorkUnitTelemetry(
           deps.sourceObservationTelemetry,
-          claimed.action,
+          job.action,
           error instanceof SourceObservationJobCancelledError ? "cancelled" : "released",
         );
         return 0;
       }
 
       const outcome = failedBulkWorkUnitOutcome(
-        claimed.action,
+        job.action,
         claim.unit.payload.observationId,
         error instanceof Error ? error.message : "Bulk review job failed.",
       );
@@ -467,13 +468,13 @@ export function createSourceObservationBulkReviewJobRuntime({
           state: "failed",
           unitResult: outcome,
           errorMessage: outcome.reason,
-          parentProgress: { ...claimed.progress, phase: "processing" },
-          parentResult: claimed.result,
-          resolveParentUpdate: (queryable) => bulkReviewParentUpdateFromWorkUnits(queryable, claimed),
+          parentProgress: { ...job.progress, phase: "processing" },
+          parentResult: job.result,
+          resolveParentUpdate: (queryable) => bulkReviewParentUpdateFromWorkUnits(queryable, job),
         }),
       );
-      recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, claimed.action, "failed");
-      recordBulkReviewControlPlaneTelemetry(deps.sourceObservationTelemetry, claimed, outcome);
+      recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, job.action, "failed");
+      recordBulkReviewControlPlaneTelemetry(deps.sourceObservationTelemetry, job, outcome);
       return 1;
     }
   }
