@@ -6,7 +6,10 @@ const unexplained = "The bank or Stripe didn't complete the payout.";
 describe("why a payout failed, as its seller reads it", () => {
   it.each([
     ["account_closed", "The bank account is closed."],
-    ["account_frozen", "The bank account is frozen or restricted."],
+    ["account_frozen", "The bank account is frozen."],
+    ["bank_ownership_changed", "The bank account is no longer valid."],
+    // Usually a savings account, which takes no payouts of this kind.
+    ["bank_account_restricted", "The bank account or card can't receive this payout."],
     ["no_account", "The bank couldn't match the account details."],
     ["debit_not_authorized", "The bank account or card can't receive this payout."],
     ["declined", "The bank didn't accept the payout."],

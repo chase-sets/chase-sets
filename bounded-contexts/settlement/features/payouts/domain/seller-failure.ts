@@ -10,7 +10,8 @@ type PayoutFailure = Readonly<{
 const ownReasons: ReadonlySet<string> = new Set(["Payout was not sent.", "Payout account details need review."]);
 
 const closed = "The bank account is closed.";
-const restricted = "The bank account is frozen or restricted.";
+const frozen = "The bank account is frozen.";
+const outdated = "The bank account is no longer valid.";
 const mismatched = "The bank couldn't match the account details.";
 const cannotReceive = "The bank account or card can't receive this payout.";
 const refused = "The bank didn't accept the payout.";
@@ -18,14 +19,16 @@ const unexplained = "The bank or Stripe didn't complete the payout.";
 
 const reasonsByProviderCode: ReadonlyMap<string, string> = new Map([
   ["account_closed", closed],
-  ["account_frozen", restricted],
-  ["bank_account_restricted", restricted],
+  ["account_frozen", frozen],
+  ["bank_ownership_changed", outdated],
   ["no_account", mismatched],
   ["invalid_account_number", mismatched],
-  ["bank_ownership_changed", mismatched],
+  ["invalid_account_number_length", mismatched],
   ["incorrect_account_holder_name", mismatched],
   ["incorrect_account_holder_address", mismatched],
   ["incorrect_account_holder_tax_id", mismatched],
+  ["bank_account_restricted", cannotReceive],
+  ["incorrect_account_type", cannotReceive],
   ["debit_not_authorized", cannotReceive],
   ["invalid_currency", cannotReceive],
   ["unsupported_card", cannotReceive],

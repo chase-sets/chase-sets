@@ -1066,6 +1066,31 @@ describe("settlement payout runtime", () => {
     }
   });
 
+  it("a platform balance the provider will not give is told in our words, before any payout exists", async () => {
+    for (const failure of [
+      new ProviderAdapterError("configuration", "Invalid API Key provided: rk_live_123", 401),
+      new ProviderTimeoutError(10_000),
+      new TypeError("fetch failed"),
+    ]) {
+      const { payouts, readAllEvents, wallets } = createPayoutArithmeticRuntime({
+        moneyMovementGateway: {
+          ...createFakeMoneyMovementGateway(),
+          async retrievePlatformBalance() {
+            throw failure;
+          },
+        },
+      });
+      for (const ask of [payouts.previewPayoutRequest, payouts.requestPayout]) {
+        await expectNamedSettlementRejection(
+          ask({ accountId: "acc_seller" as never, amount: "5.00" }, context),
+          "Payouts are temporarily unavailable. Try again later.",
+        );
+      }
+      expect(readAllEvents()).toHaveLength(0);
+      expect(wallets.postEntry).not.toHaveBeenCalled();
+    }
+  });
+
   it("platform balance forecast keeps every operand aggregate and result canonical", async () => {
     const validRuntime = createPayoutArithmeticRuntime({
       platformAvailableAmount: "100.00",

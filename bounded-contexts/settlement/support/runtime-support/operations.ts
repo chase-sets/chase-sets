@@ -14,6 +14,7 @@ export type SettlementOperationEvent = Readonly<{
   kind:
     | "payout-requested"
     | "platform-balance-insufficient"
+    | "platform-balance-unavailable"
     | "provider-transfer-submitted"
     | "provider-payout-submitted"
     | "payout-completed"

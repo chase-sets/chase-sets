@@ -56,7 +56,7 @@ export type SettlementLedgerEntryRow = Readonly<{
  * payout's carries the provider's words, so neither is shown; the kind and the linked fields say what the entry is.
  */
 export function accountLedgerEntry(entry: SettlementLedgerEntryRow): SettlementLedgerEntryRow {
-  const returnedPayout = entry.payout_id !== null && entry.direction === "credit";
+  const returnedPayout = entry.payout_id != null && entry.direction === "credit";
   return entry.kind === "adjustment" || returnedPayout ? { ...entry, description: null } : entry;
 }
 
