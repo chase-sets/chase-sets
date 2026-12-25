@@ -4622,7 +4622,13 @@ describe("worker runner loop", () => {
     const refreshes = members.map((recoveryRequired) => vi.fn(async () => ({ recoveryRequired })));
     const group = createProjectionGroup({
       subscriptionRunners: refreshes.map((refreshStatus, index) => ({
+        subscriptionName: `inventory.source-${index}`,
+        targetContextName: "inventory",
+        sourceContextName: `source-${index}`,
+        projectionName: "inventory-catalog-item-projection",
+        subscriptionVersion: 1,
         checkpointKey: `inventory-catalog-item-projection:source-${index}:v1`,
+        order: 10,
         refreshStatus,
         reset: async () => undefined,
         runOnce: async () => ({ processed: 0, lastGlobalPosition: "1" as never }),
@@ -4651,6 +4657,9 @@ describe("worker runner loop", () => {
     const group = createProjectionGroup({
       subscriptionRunners: [
         {
+          checkpointKey: "inventory-catalog-item-projection:catalog:v1",
+          reset: async () => undefined,
+          runOnce: async () => ({ processed: 0, lastGlobalPosition: "1" as never }),
           refreshStatus: async () => {
             leaseLost = true;
             return { recoveryRequired: true };
