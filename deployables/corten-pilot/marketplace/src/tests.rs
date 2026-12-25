@@ -619,7 +619,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             } }))
             .into_response(),
             // A trader whose market-following policies cannot be listed (503).
-            "offers_dark" => actor(&["offers.view", "listings.view", "offers.manage"]),
+            "offers_dark" | "offers_away" => actor(&["offers.view", "listings.view", "offers.manage"]),
             // An account that may save Watch alerts.
             "watcher" | "notices_down" => actor(&["accounts.view"]),
             // Sellers who may list at a price: `lister` has a Listing stock location, `starter` has
@@ -895,7 +895,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = offer_policies(session, &method, &uri, &body) {
         return answer;
     }
-    if let Some(answer) = submitted_offers(&method, &uri, &headers, &body) {
+    if let Some(answer) = submitted_offers(session, &method, &uri, &headers, &body) {
         return answer;
     }
     // Before Ordering's and the listing page's, whose paths begin the same.
@@ -11167,17 +11167,22 @@ fn sale_earnings_api(session: &str, query: &str) -> Response {
             "fees":"0.00","postage":"0.00","cost":"0.00","earned":"0.00","estimated":false,"items":[],"next":null,"previous":null}))
         .into_response();
     }
-    let sale = |number: &str, earned: Value, missing: Value, estimated: bool| {
-        json!({"orderNumber":number,"soldAt":"2026-12-12T12:00:00Z","quantity":2,"gross":"21.50","refund":"0.00","fees":"2.80",
-            "postage":"5.01","cost":"7.00","earned":earned,"missing":missing,"estimated":estimated,"uncostedItemId":null})
+    let sale = |channel: Option<&str>, number: &str, earned: Value, missing: Value, estimated: bool| {
+        let mut sale = json!({"orderNumber":number,"soldAt":"2026-12-12T12:00:00Z","quantity":2,"gross":"21.50","refund":"0.00","fees":"2.80",
+            "postage":"5.01","cost":"7.00","earned":earned,"missing":missing,"estimated":estimated,"uncostedItemId":null});
+        if let Some(channel) = channel {
+            sale["channel"] = json!(channel);
+        }
+        sale
     };
-    Json(json!({"days":90,"limited":false,"orderCount":44,"completeCount":2,"missing":{"total":1,"fees":0,"postage":41,"cost":1},
+    Json(json!({"days":90,"limited":false,"orderCount":44,"completeCount":2,"missing":{"total":1,"refund":1,"fees":0,"postage":41,"cost":1},
         "gross":"43.00","refund":"21.50","fees":"5.60","postage":"10.02","cost":"14.00","earned":"-8.12","estimated":true,
         "items":[
-            sale("SHOP-1", json!("6.69"), json!([]), false),
-            sale("SHOP-2", json!("-14.81"), json!([]), true),
-            sale("SHOP-3", json!("18.70"), json!(["postage","cost"]), false),
-            sale("SHOP-4", json!(null), json!(["total","postage"]), false),
+            sale(Some("tcgplayer"), "SHOP-1", json!("6.69"), json!([]), false),
+            sale(Some("ebay"), "11-22222-33333", json!("-14.81"), json!([]), true),
+            // An API from before eBay sales names no channel, and a later one may name another.
+            sale(None, "SHOP-3", json!("18.70"), json!(["postage","cost"]), false),
+            sale(Some("later"), "NEW-4", json!(null), json!(["total","refund","postage"]), false),
         ],"next":40,"previous":0}))
     .into_response()
 }
@@ -11194,24 +11199,28 @@ async fn what_sales_earned_leads_with_the_total_and_names_every_missing_part() {
         "Refunds $21.50",
         "Card cost $14.00",
         "42 sales are left out",
-        "1 has no order total from TCGplayer",
+        "1 has no order total we can use",
+        "1 is missing refund details",
         "41 have no label bought here",
-        "1 has a card without a cost",
-        "Order SHOP-1 Dec 12, 2026, items: 2 Earned $6.69",
-        "Lost $14.81 Estimate",
-        "$18.70 so far Not included yet: postage, card cost",
-        "Not known yet Not included yet: order total, postage",
+        "1 has a card whose cost isn&#39;t known here",
+        "Order SHOP-1 TCGplayer, Dec 12, 2026, items: 2 Earned $6.69",
+        "Order 11-22222-33333 eBay, Dec 12, 2026, items: 2 Lost $14.81 Estimate",
+        "Order SHOP-3 TCGplayer, Dec 12, 2026, items: 2 $18.70 so far Not included yet: postage, card cost",
+        "Order NEW-4 Other sales channel, Dec 12, 2026, items: 2 Not known yet Not included yet: order total, refunds, postage",
     ] {
         assert!(copy.contains(fact), "{fact}: {copy}");
     }
-    assert!(!copy.contains("waiting for TCGplayer's fees") && !copy.contains("$0.00"), "nothing unknown is zero: {copy}");
+    assert!(!copy.contains("missing the fees") && !copy.contains("$0.00"), "nothing unknown is zero: {copy}");
     assert_eq!(hrefs(&page, "Older sales"), ["/account/sales/earnings?days=90&amp;offset=40"]);
     assert_eq!(hrefs(&page, "Newer sales"), ["/account/sales/earnings?days=90"]);
     assert_eq!(hrefs(&page, "Last 30 days"), ["/account/sales/earnings"]);
     assert!(page.contains(r#"aria-current="page">Last 90 days</a>"#), "{page}");
 
     let (_, _, empty) = pilot.send(get("/account/sales/earnings?days=7", Some("earner"))).await;
-    assert!(text(&empty).contains("No TCGplayer sales in the last 7 days.") && !text(&empty).contains("Earned $"), "{empty}");
+    assert!(
+        text(&empty).contains("No TCGplayer or eBay sales in the last 7 days.") && !text(&empty).contains("Earned $"),
+        "{empty}"
+    );
     // A period the page does not offer is the usual one, not an error.
     let (status, _, _) = pilot.send(get("/account/sales/earnings?days=31", Some("earner"))).await;
     assert_eq!(status, StatusCode::OK);
@@ -16415,14 +16424,17 @@ fn submitted_offer(id: &str, title: &str, status: &str, version: u64) -> Value {
 /// `off_paused` (Charizard) and `off_taken` (Mewtwo, accepted). One offer's change answers with
 /// its next version; `off_taken` is final (409), and an unknown offer is not found. The bulk change
 /// answers each offer, and is closed (503) when it names `off_closed`.
-fn submitted_offers(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
+fn submitted_offers(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
     const SUBMITTED: &str = "/api/marketplace/account/offers/submitted";
     let rest = uri.path().strip_prefix(SUBMITTED)?;
-    let all = [
+    let mut all = [
         submitted_offer("off_open", "Pikachu", "submitted", 3),
         submitted_offer("off_paused", "Charizard", "paused", 5),
         submitted_offer("off_taken", "Mewtwo", "accepted", 8),
     ];
+    if session == "offers_away" {
+        all.iter_mut().for_each(|offer| offer["offers_away"] = json!(true));
+    }
     let change = |id: &str, version: u64, status: &str, outcome: &str| {
         committed(
             StatusCode::OK,
@@ -16538,7 +16550,9 @@ fn policy_preview(terms: &Value) -> Value {
 }
 
 /// Market following's calls, as the stand-in answers them. `bop_live` is active over `off_paused`
-/// at -1.5%, and every list names it, reading `off_open` at version 3, except `offers_dark`'s,
+/// at -1.5%, and every list names it. Over `off_open`, `bop_follows` is active, `bop_held` paused and
+/// `bop_ended` stopped, for the addresses that open them; `bop_far` is active over it and `off_far`,
+/// which no list reaches. The lists are read with `off_open` at version 3, except `offers_dark`'s,
 /// which fail (503). A new policy's create answers its draft at 1 and its preview (`policy_preview`),
 /// unless the adjustment is -25% (`stale_preview`); `bop_new1` reads as that draft at 2, over
 /// `off_open` at -2% capped at 18.00. Authorize makes it active at 3, and Pause on `bop_live`
@@ -16586,6 +16600,20 @@ fn offer_policies(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
         ("GET", "/bop_new1") => {
             let preview = policy_preview(&policy_terms("off_open", "18.00", -200));
             Json(offer_policy("bop_new1", "draft", 2, None, Some(preview))).into_response()
+        }
+        ("GET", path @ ("/bop_follows" | "/bop_held" | "/bop_ended")) => {
+            let status = match path {
+                "/bop_follows" => "active",
+                "/bop_held" => "paused",
+                _ => "stopped",
+            };
+            Json(offer_policy(&path[1..], status, 5, Some(policy_terms("off_open", "18.00", -200)), None)).into_response()
+        }
+        ("GET", "/bop_far") => {
+            let mut terms = policy_terms("off_open", "18.00", -200);
+            let far = policy_terms("off_far", "9.00", -200)["offers"][0].clone();
+            terms["offers"].as_array_mut().unwrap().push(far);
+            Json(offer_policy("bop_far", "active", 5, Some(terms), None)).into_response()
         }
         ("GET", "/bop_lost") => Json(offer_policy("bop_lost", "stopped", 9, None, None)).into_response(),
         ("GET", _) => refusal(StatusCode::NOT_FOUND, "not_found", "Policy not found."),
@@ -16635,15 +16663,22 @@ fn policy_commands(pilot: &Pilot, policy: &str) -> Vec<String> {
 const POLICY_ATTEMPT: &str = "attempt_0123456789abcdefghij";
 
 #[tokio::test]
-async fn market_following_lists_the_policies_and_opens_one_with_its_steps() {
+async fn automatic_prices_show_a_card_each_with_its_rule_limits_and_steps() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(SUBMITTED_OFFERS, Some("trader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Market-following Offers Draft"), "{page}");
-    assert!(html.contains(r#"href="/account/offers/submitted?policy=bop_live""#), "{html}");
-    assert!(page.contains("Manage Active: off_paused"), "{page}");
-    // A new policy: only the open offer may be chosen, at version 0, under a new id.
+    assert!(page.contains("Automatic offer prices"), "{page}");
+    assert!(page.contains("1.5% below the Market Price On Sellers can accept these offers"), "{page}");
+    assert!(page.contains("Charizard Up to $20.00 each"), "{page}");
+    assert!(!page.contains("bop_live") && !page.contains("off_paused") && !page.contains("cat_char"), "{page}");
+    // Pause is a form, and Stop asks first.
+    assert!(html.contains(r#"name="step" value="pause""#), "{html}");
+    assert!(html.contains(r#"commandfor="stop-automatic-price-bop_live""#), "{html}");
+    assert!(html.contains(r#"name="step" value="stop""#) && html.contains(r#"name="confirmStop" value="true""#), "{html}");
+    // Its offer is paused, and new terms would leave it out for good, so there is no form to change it.
+    assert!(page.contains("resume its paused offers first") && !page.contains("Change this automatic price"), "{page}");
+    // A new one: only the open offer may be chosen, at version 0, under a new id.
     assert!(html.contains(r#"action="/account/offers/submitted/following""#), "{html}");
     assert!(
         html.contains(r#"name="offerId" value="off_open""#) && !html.contains(r#"name="offerId" value="off_paused""#),
@@ -16653,25 +16688,43 @@ async fn market_following_lists_the_policies_and_opens_one_with_its_steps() {
     let calls = list_calls(&pilot, "/api/marketplace/account/offer-policies?");
     assert!(calls.iter().any(|c| c.contains("offerId=off_open&offerId=off_paused&offerId=off_taken")), "{calls:?}");
 
-    // Opened: its authority, Pause and Stop, and the form at its terms.
-    let (status, _, html) = pilot.send(get("/account/offers/submitted?policy=bop_live", Some("trader"))).await;
+    // One over an open offer is changed in its own card, from its own terms, and keeps that offer.
+    let (status, _, html) = pilot.send(get("/account/offers/submitted?policy=bop_follows", Some("trader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Market-following Offers Active"), "{page}");
-    assert!(
-        page.contains("Offer off_paused. Product cat_char::form:raw. Quantity: 1. Maximum unit item amount: $20.00."),
-        "{page}"
-    );
-    assert!(html.contains(r#"name="step" value="pause""#) && html.contains(r#"name="step" value="stop""#), "{html}");
-    assert!(html.contains(r#"name="confirmStop" value="true" required"#), "{html}");
-    assert!(html.contains(r#"name="adjustment""#) && html.contains(r#"value="-1.5""#), "{html}");
+    assert!(page.contains("2% below the Market Price On") && page.contains("Change this automatic price"), "{page}");
+    assert!(html.contains(r#"<input type="hidden" name="offerId" value="off_open">"#), "{html}");
+    assert!(html.contains(r#"name="cap.off_open" inputmode="decimal" value="18.00""#), "{html}");
+    assert!(html.contains(r#"name="adjustment" inputmode="decimal" value="2""#), "{html}");
+    // Every open offer has one, so there is nothing to set up.
+    assert!(!page.contains("Set up an automatic price"), "{page}");
 
-    // A reader without offers.manage sees the policies and no step.
+    // A reader without offers.manage sees them and no step.
     let (_, _, html) = pilot.send(get(SUBMITTED_OFFERS, Some("lister"))).await;
-    assert!(text(&html).contains("Manage Active: off_paused") && !html.contains(r#"name="step""#), "{html}");
+    assert!(text(&html).contains("1.5% below the Market Price On") && !html.contains(r#"name="step""#), "{html}");
     let (status, _, _) =
         pilot.send(post("/account/offers/submitted/following", "lister", "step=pause&policyId=bop_live", false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_open_offer_says_when_its_automatic_price_keeps_sellers_from_accepting_it() {
+    let pilot = Pilot::new().await;
+    for (policy, card, page) in [
+        ("bop_follows", "Pikachu Open", "Open to sellers Its price follows the market, up to your limit."),
+        ("bop_held", "Pikachu Can&#39;t be accepted", "Sellers can&#39;t accept this Its automatic price is paused"),
+        ("bop_ended", "Pikachu Can&#39;t be accepted", "Sellers can&#39;t accept this Its automatic price was stopped"),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("/account/offers/submitted?policy={policy}"), Some("trader"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains(card), "{policy}: {}", text(&html));
+        let one = format!("/account/offers/submitted/off_open?policy={policy}");
+        let (status, _, html) = pilot.send(get(&one, Some("trader"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(text(&html).contains(page), "{policy}: {}", text(&html));
+        // A stopped one is over: nothing turns it back on, and the offer cannot have another.
+        assert_eq!(html.contains(r#"name="step""#), policy != "bop_ended", "{policy}: {html}");
+    }
 }
 
 #[tokio::test]
@@ -16683,15 +16736,17 @@ async fn a_first_preview_creates_the_policy_and_authorize_needs_consent() {
     );
     // Applied: the offer's page opens the draft at its own address, so reloading it reads again.
     let opened = "/account/offers/submitted/off_open?policy=bop_new1";
+    let part = "/account/offers/submitted/off_open?policy=bop_new1#automatic-prices";
     let (status, headers, html) = pilot.send(post(here, "trader", &form, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
-    assert_eq!(headers[header::LOCATION], opened);
+    assert_eq!(headers[header::LOCATION], part);
     let (status, _, html) = pilot.send(get(opened, Some("trader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Review exact Offer authority Currency: USD. Adjustment: -2%."), "{page}");
-    assert!(page.contains("Market Price: $17.00. Estimate version: mpe_7."), "{page}");
-    assert!(page.contains("Proposed unit item amount: $16.50"), "{page}");
+    assert!(page.contains("Check this before you turn it on 2% below the Market Price Pikachu"), "{page}");
+    assert!(page.contains("Your price changes from $17.75 to $16.50 each."), "{page}");
+    assert!(page.contains("The Market Price is $17.00 right now. Up to $18.00 each"), "{page}");
+    assert!(!page.contains("mpe_7") && !page.contains("bop_new1"), "{page}");
     assert!(html.contains(&format!(r#"name="previewId" value="{PREVIEW_ID}""#)), "{html}");
     assert!(html.contains(r#"name="consent" value="true" required"#), "{html}");
     let sent = policy_commands(&pilot, "bop_new1");
@@ -16719,11 +16774,11 @@ async fn a_first_preview_creates_the_policy_and_authorize_needs_consent() {
     );
     let (status, _, html) = pilot.send(post(here, "trader", &authorize, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(text(&html).contains("Review your Offer controls"), "{html}");
+    assert!(text(&html).contains("Check your automatic prices below and try again."), "{html}");
     assert_eq!(policy_commands(&pilot, "bop_new1").len(), 2);
     let (status, headers, html) = pilot.send(post(here, "trader", &format!("{authorize}&consent=true"), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
-    assert_eq!(headers[header::LOCATION], opened);
+    assert_eq!(headers[header::LOCATION], part);
     let sent = policy_commands(&pilot, "bop_new1");
     assert!(sent[2].contains(&format!(r#""previewId":"{PREVIEW_ID}""#)) && sent[2].contains(r#""consent":true"#), "{}", sent[2]);
 }
@@ -16738,15 +16793,15 @@ async fn a_refused_or_stale_preview_keeps_what_was_sent() {
         )
     };
     // The evidence moved under the preview: said so, and the inputs kept.
-    let (status, _, html) = pilot.send(post(here, "trader", &preview("-25"), false)).await;
+    let (status, _, html) = pilot.send(post(here, "trader", &preview("25"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(text(&html).contains("The offer or Market Price changed."), "{html}");
-    assert!(html.contains(r#"value="18.5""#) && html.contains(r#"value="-25""#), "{html}");
-    // An adjustment above 0% is refused before the API.
+    assert!(text(&html).contains("The offer or its Market Price changed while you were looking."), "{html}");
+    assert!(html.contains(r#"value="18.5""#) && html.contains(r#"value="25""#), "{html}");
+    // More than 25% below is refused before the API.
     let before = policy_commands(&pilot, "bop_new2").len();
-    let (status, _, html) = pilot.send(post(here, "trader", &preview("5"), false)).await;
+    let (status, _, html) = pilot.send(post(here, "trader", &preview("30"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(text(&html).contains("Check the selected Offers, matching currency and item limits"), "{html}");
+    assert!(text(&html).contains("and use a percent from 0 to 25."), "{html}");
     assert_eq!(policy_commands(&pilot, "bop_new2").len(), before);
     // Stop asks for its own confirmation.
     let stop = format!("step=stop&policyId=bop_live&expectedVersion=3&attemptId={POLICY_ATTEMPT}&operationId=op_1");
@@ -16764,10 +16819,10 @@ async fn a_step_with_no_answer_is_looked_up_once_and_an_unconfirmed_one_turns_th
     };
     let (status, headers, html) = pilot.send(post(here, "trader", &stop("bop_lost"), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
-    assert_eq!(headers[header::LOCATION], "/account/offers/submitted?policy=bop_lost");
+    assert_eq!(headers[header::LOCATION], "/account/offers/submitted?policy=bop_lost#automatic-prices");
     let (_, _, html) = pilot.send(get("/account/offers/submitted?policy=bop_lost", Some("trader"))).await;
     let page = text(&html);
-    assert!(page.contains("Market-following Offers Stopped") && page.contains("Stop is permanent."), "{page}");
+    assert!(page.contains("Stopped This is permanent."), "{page}");
     let hash = crate::market_following::request_hash(
         &json!({ "type": "StopBuyerOfferPolicy", "operationId": "op_3", "expectedVersion": 3 }),
     );
@@ -16781,8 +16836,9 @@ async fn a_step_with_no_answer_is_looked_up_once_and_an_unconfirmed_one_turns_th
     // Nothing to find: the result could not be confirmed (an upstream failure), and every step is off.
     let (status, _, html) = pilot.send(post(here, "trader", &stop("bop_dark"), false)).await;
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
-    assert!(text(&html).contains("We could not confirm the result."), "{html}");
-    assert!(html.contains(r#"type="submit" disabled"#), "{html}");
+    assert!(text(&html).contains("Check whether it was made before you change anything else."), "{html}");
+    assert_eq!(hrefs(&html, "Check again"), ["/account/offers/submitted?policy=bop_dark#automatic-prices"], "{html}");
+    assert!(html.contains(r#"type="submit" disabled"#) && html.contains("<fieldset"), "{html}");
     assert_eq!(list_calls(&pilot, "/api/marketplace/mutation-attempts/").len(), 2);
 }
 
@@ -16794,7 +16850,7 @@ async fn pause_redirects_to_the_paused_policy_and_a_refused_one_keeps_the_page()
         |policy: &str| format!("step=pause&policyId={policy}&expectedVersion=3&attemptId={POLICY_ATTEMPT}&operationId=op_4");
     let (status, headers, html) = pilot.send(post(here, "trader", &pause("bop_live"), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
-    assert_eq!(headers[header::LOCATION], "/account/offers/submitted?policy=bop_live");
+    assert_eq!(headers[header::LOCATION], "/account/offers/submitted?policy=bop_live#automatic-prices");
     let sent = policy_commands(&pilot, "bop_live");
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(sent[0].contains(r#""type":"PauseBuyerOfferPolicy""#) && sent[0].contains(r#""expectedVersion":3"#), "{}", sent[0]);
@@ -16802,7 +16858,7 @@ async fn pause_redirects_to_the_paused_policy_and_a_refused_one_keeps_the_page()
     // The API refuses it: said so on the page, the policy (gone) not opened.
     let (status, _, html) = pilot.send(post(here, "trader", &pause("bop_other"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
-    assert!(text(&html).contains("Review your Offer controls"), "{html}");
+    assert!(text(&html).contains("Check your automatic prices below and try again."), "{html}");
     assert_eq!(policy_commands(&pilot, "bop_other").len(), 1);
 
     // The API asks for a sign-in.
@@ -16813,7 +16869,33 @@ async fn pause_redirects_to_the_paused_policy_and_a_refused_one_keeps_the_page()
     // An offer's page opens a policy from its address too.
     let (status, _, html) = pilot.send(get("/account/offers/submitted/off_open?policy=bop_live", Some("trader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Market-following Offers Active"), "{html}");
+    assert!(text(&html).contains("1.5% below the Market Price On"), "{html}");
+    // It prices an offer that is not on this page, so it is changed on the whole list.
+    assert_eq!(hrefs(&html, "Change"), ["/account/offers/submitted?policy=bop_live#automatic-prices"], "{html}");
+}
+
+#[tokio::test]
+async fn new_terms_that_leave_out_an_offer_the_policy_prices_are_refused_before_the_api() {
+    let pilot = Pilot::new().await;
+    let form = format!(
+        "step=preview&policyId=bop_live&expectedVersion=3&attemptId={POLICY_ATTEMPT}&operationId=op_1&offerId=off_open&cap.off_open=18&adjustment=2"
+    );
+    let (status, _, html) = pilot.send(post("/account/offers/submitted/following", "trader", &form, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(policy_commands(&pilot, "bop_live").is_empty());
+
+    // An offer past the list's end may still be open, so terms without it are refused as well, and the
+    // whole list says why there is nothing to change.
+    let form = form.replace("bop_live", "bop_far").replace("expectedVersion=3", "expectedVersion=5");
+    for here in ["/account/offers/submitted/following", "/account/offers/submitted/off_open/following"] {
+        let (status, _, html) = pilot.send(post(here, "trader", &form, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    }
+    assert!(policy_commands(&pilot, "bop_far").is_empty());
+    let (_, _, html) = pilot.send(get("/account/offers/submitted?policy=bop_far", Some("trader"))).await;
+    let page = text(&html);
+    assert!(page.contains("This also prices an offer that isn&#39;t in this list, so you can&#39;t change it here."), "{page}");
+    assert!(!page.contains("Change this automatic price") && html.contains(r#"value="stop""#), "{html}");
 }
 
 #[tokio::test]
@@ -16845,22 +16927,43 @@ async fn a_failed_policies_read_is_the_pages_read_failure_and_a_bad_cap_makes_no
 }
 
 #[tokio::test]
+async fn open_offers_say_they_are_hidden_while_the_buyer_is_away() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(SUBMITTED_OFFERS, Some("offers_away"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(
+        page.contains("Your offers are switched off while you&#39;re away, so sellers can&#39;t see your open offers."),
+        "{page}"
+    );
+    // Only an open offer is hidden by it: a paused one already is, and an accepted one is an order.
+    assert!(page.contains("Pikachu Hidden while you&#39;re away") && page.contains("Charizard Paused"), "{page}");
+    assert!(page.contains("Mewtwo Accepted"), "{page}");
+    assert_eq!(hrefs(&html, "Change your time away"), ["/account/listings"], "{html}");
+    let (_, _, html) = pilot.send(get("/account/offers/submitted/off_open", Some("offers_away"))).await;
+    let page = text(&html);
+    assert!(page.contains("Hidden from sellers Your offers are switched off while you&#39;re away"), "{page}");
+    assert!(!page.contains("Open to sellers") && page.contains("Change your time away"), "{page}");
+}
+
+#[tokio::test]
 async fn the_submitted_offers_show_each_offer_with_its_status_and_changes() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(SUBMITTED_OFFERS, Some("trader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     for words in [
-        "Offers Submitted Offers Review the offers your account has submitted.",
         "All (3) Open (1) Paused (1) Withdrawn (0) Accepted (1)",
-        "Pikachu Open Jungle 60/64 Raw Excellent Offer Price $17.75 Quantity 2 requested Updated Oct 24, 2026",
+        "Pikachu Open Jungle 60/64 Raw Excellent Price each $17.75 Quantity 2 Last changed Oct 24, 2026",
+        "Charizard Paused",
         "Mewtwo Accepted",
-        "Seller reputation acc_maker",
+        "Seller Rated 4.8 out of 5 from 9 reviews",
+        "A seller accepted it. If you haven&#39;t paid yet, pay from your purchases before the deadline or the order is cancelled. Go to purchases",
     ] {
         assert!(page.contains(words), "{words:?} in {page}");
     }
-    // Each offer opens on marketplace's page, until the pilot has one.
-    assert!(html.contains(r#"href="/account/offers/submitted/off_open""#), "Open is the pilot's page: {html}");
+    assert!(!page.contains("acc_maker"), "a seller's account id is not a name: {page}");
+    assert_eq!(hrefs(&html, "Pikachu"), ["/account/offers/submitted/off_open"], "{html}");
     assert!(html.contains(r#"<corten-live src="/account/offers/submitted/live"></corten-live>"#), "{html}");
     // An open offer pauses, a paused one resumes, each withdraws after its dialog; an accepted one
     // is final. Each can be checked for the bulk bar.
@@ -16869,7 +16972,7 @@ async fn the_submitted_offers_show_each_offer_with_its_status_and_changes() {
     assert!(html.contains(r#"commandfor="withdraw-off_open""#) && html.contains(r#"<dialog id="withdraw-off_open""#), "{html}");
     assert!(html.contains(r#"name="row" value="withdraw:off_paused""#), "{html}");
     assert!(!html.contains("value=\"pause:off_taken\"") && !html.contains("withdraw:off_taken"), "{html}");
-    assert_eq!(html.matches(r#"name="offerIds""#).count(), 3, "{html}");
+    assert_eq!(html.matches(r#"name="offerIds""#).count(), 2, "an accepted offer has nothing to choose it for: {html}");
     assert!(
         html.contains(r#"name="lifecycleAction" value="pause""#) && html.contains(r#"name="lifecycleAction" value="withdraw""#)
     );
@@ -16893,7 +16996,7 @@ async fn the_status_filter_reads_that_status_and_an_unknown_one_reads_all() {
     assert!(calls.iter().any(|c| c.trim_end().ends_with("limit=100&offset=0&status=paused")), "{calls:?}");
     assert!(calls.iter().any(|c| c.trim_end().ends_with("limit=100&offset=0")), "{calls:?}");
     let (_, _, html) = pilot.send(get("/account/offers/submitted?status=withdrawn", Some("trader"))).await;
-    assert!(text(&html).contains("No withdrawn Offers Offers with this status appear here."), "{html}");
+    assert!(text(&html).contains("No withdrawn offers Choose another status to see your other offers."), "{html}");
 }
 
 #[tokio::test]
@@ -16925,7 +17028,7 @@ async fn an_owner_whose_offers_manage_awaits_email_verification_may_still_change
     assert!(html.contains(r#"name="offerIds""#), "{html}");
     let (status, _, html) = pilot.send(post(SUBMITTED_OFFERS, "offers_unverified", "row=pause%3Aoff_open", false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Pikachu: now Paused"), "{html}");
+    assert!(text(&html).contains("Your offer for Pikachu is paused."), "{html}");
     let sent = list_calls(&pilot, "/api/marketplace/account/offers/submitted/off_open/pause");
     assert!(sent.iter().any(|c| c.starts_with("POST")), "{sent:?}");
     let (status, _, html) = pilot.send(get("/account/offers/submitted/off_open", Some("offers_unverified"))).await;
@@ -16961,7 +17064,7 @@ async fn a_rows_change_is_its_own_command_and_the_offer_shows_its_new_status() {
     let (status, _, html) = pilot.send(post(SUBMITTED_OFFERS, "trader", "row=pause%3Aoff_open", false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("Offer changes 1 changed, 0 already in that state, 0 could not change Pikachu: now Paused"), "{page}");
+    assert!(page.contains("Your offer for Pikachu is paused.") && !page.contains("offers changed"), "{page}");
     // The command's version (4) is newer than the read's (3), so the row says Paused already.
     assert!(page.contains("Pikachu Paused"), "{page}");
     assert!(html.contains(r#"name="row" value="resume:off_open""#), "{html}");
@@ -16984,8 +17087,11 @@ async fn the_checked_offers_change_together_each_with_its_outcome() {
     let (status, _, html) = pilot.send(post(SUBMITTED_OFFERS, "trader", form, false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
-    assert!(page.contains("1 changed, 1 already in that state, 1 could not change"), "{page}");
-    assert!(page.contains("Pikachu: now Paused Charizard: already Paused off_nobody: not found"), "{page}");
+    assert!(
+        page.contains("1 of 3 offers changed Your offer for Pikachu is paused. Your offer for Charizard was already paused."),
+        "{page}"
+    );
+    assert!(page.contains("One of your offers couldn&#39;t be found.") && !page.contains("off_nobody"), "{page}");
     let sent = list_calls(&pilot, "/api/marketplace/account/offers/submitted/bulk");
     let body = sent.iter().find(|c| c.starts_with("POST")).unwrap();
     assert!(body.contains(r#"{"action":"pause","offerIds":["off_open","off_paused","off_nobody"]}"#), "{body}");
@@ -16997,19 +17103,28 @@ async fn a_refused_change_says_why_for_each_offer_or_for_the_request() {
     // A final offer, as that offer's outcome.
     let (status, _, html) = pilot.send(post(SUBMITTED_OFFERS, "trader", "row=withdraw%3Aoff_taken", false)).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Mewtwo: withdrawn and accepted Offers are final"), "{html}");
+    assert!(text(&html).contains("Accepted and withdrawn offers are final."), "{html}");
     // A closed lifecycle refuses every offer.
     let (_, _, html) =
         pilot.send(post(SUBMITTED_OFFERS, "trader", "lifecycleAction=pause&offerIds=off_open&offerIds=off_closed", false)).await;
     let page = text(&html);
-    assert!(page.contains("0 changed, 0 already in that state, 2 could not change"), "{page}");
-    assert!(page.contains("Pikachu: Pause, Resume and Withdraw are not open yet."), "{page}");
+    assert_eq!(page.matches("pause, resume or withdraw offers right now.").count(), 1, "said once: {page}");
     // Nothing checked, or a change an offer does not take.
     let (status, _, html) = pilot.send(post(SUBMITTED_OFFERS, "trader", "lifecycleAction=pause", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Offer status issue Check the Offers to change first."), "{html}");
+    assert!(text(&html).contains("Choose at least one offer first."), "{html}");
     let (status, _, _) = pilot.send(post(SUBMITTED_OFFERS, "trader", "row=accept%3Aoff_open", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn an_offer_a_change_moves_out_of_the_filter_is_still_named() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) =
+        pilot.send(post("/account/offers/submitted?status=accepted", "trader", "row=pause%3Aoff_open", false)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let page = text(&html);
+    assert!(page.contains("Your offer for Pikachu is paused.") && !page.contains("Pikachu Paused"), "{page}");
 }
 
 #[tokio::test]
@@ -26604,36 +26719,37 @@ async fn an_offers_page_shows_its_overview_and_the_changes_its_status_allows() {
     let (status, _, html) = pilot.send(get("/account/offers/submitted/off_open", Some("trader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Offers Pikachu Review the details of your submitted offer. Back to submitted offers"), "{shown}");
-    assert!(shown.contains("Manage this Offer Pause Offer Withdraw Offer"), "{shown}");
+    assert!(shown.contains("Pikachu Jungle 60/64 Back to your offers"), "{shown}");
     assert!(
-        shown.contains("Submitted Offer Overview Pikachu $17.75 Open Jungle 60/64 Raw Excellent Quantity requested 2"),
+        shown.contains(
+            "Open to sellers Any seller with this item can accept it. You pay only if a seller accepts and you complete checkout. Pause Withdraw"
+        ),
         "{shown}"
     );
-    assert!(shown.contains("Offer price $17.75 Quantity requested 2 Offer price $17.75"), "{shown}");
+    assert!(shown.contains("What you offered Price each $17.75 Quantity 2 Item total $35.50"), "{shown}");
     assert!(html.contains(r#"method="post" action="/account/offers/submitted/off_open""#), "{html}");
     assert!(
         html.contains(r#"name="row" value="pause:off_open""#) && html.contains(r#"name="row" value="withdraw:off_open""#),
         "{html}"
     );
-    assert!(html.contains(r#"data-state="current" aria-current="step""#), "an open offer's step is current: {html}");
-    assert!(!shown.contains("Seller reputation"), "{shown}");
+    assert!(!shown.contains("Rated"), "no seller has accepted it: {shown}");
 
     let (_, _, html) = pilot.send(get("/account/offers/submitted/off_paused", Some("trader"))).await;
     let shown = text(&html);
-    assert!(shown.contains("Manage this Offer Paused Sellers cannot see or accept this Offer until you resume it."), "{shown}");
+    assert!(shown.contains("Paused Sellers can&#39;t see or accept it until you resume it. Resume Withdraw"), "{shown}");
     assert!(html.contains(r#"value="resume:off_paused""#) && !html.contains(r#"value="pause:off_paused""#), "{html}");
 
-    // Accepted: final, with the seller's reputation and no changes.
+    // Accepted: final, with how others rate the seller and no changes.
     let (_, _, html) = pilot.send(get("/account/offers/submitted/off_taken", Some("trader"))).await;
     let shown = text(&html);
-    assert!(shown.contains("Seller reputation acc_maker"), "{shown}");
-    assert!(!shown.contains("Manage this Offer") && html.contains(r#"data-state="complete""#), "{html}");
+    assert!(shown.contains("Seller Rated 4.8 out of 5 from 9 reviews") && !shown.contains("acc_maker"), "{shown}");
+    assert!(shown.contains("Accepted A seller accepted it. If you haven&#39;t paid yet, pay from your purchases before the deadline or the order is cancelled. Go to purchases"), "{shown}");
+    assert!(!html.contains(r#"name="row""#), "{html}");
 
     // A reader without offers.manage sees the overview only.
     let (status, _, html) = pilot.send(get("/account/offers/submitted/off_open", Some("lister"))).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(!text(&html).contains("Manage this Offer"), "{html}");
+    assert!(!html.contains(r#"name="row""#), "{html}");
 
     let (status, _, _) = pilot.send(get("/account/offers/submitted/off_gone", Some("trader"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -26657,14 +26773,14 @@ async fn an_offers_change_is_its_own_command_and_the_page_reads_after_it() {
     let read = calls.iter().rev().find(|c| c.method == Method::GET && c.path.ends_with("/offers/submitted/off_open")).unwrap();
     assert_eq!(waits_for(&read.headers).as_deref(), Some("71"), "read after the change");
     let shown = text(&html);
-    assert!(shown.contains("Offer changes") && shown.contains("Pikachu: now Paused"), "{shown}");
+    assert!(shown.contains("Your offer for Pikachu is paused."), "{shown}");
     assert!(html.contains(r#"value="resume:off_open""#), "its status is now paused: {html}");
 
     // A final offer's change is refused as that offer's outcome.
     let (status, _, html) =
         pilot.send(post("/account/offers/submitted/off_taken", "trader", "row=withdraw%3Aoff_taken", false)).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(text(&html).contains("Offer changes"), "{}", text(&html));
+    assert!(text(&html).contains("Accepted and withdrawn offers are final."), "{}", text(&html));
 
     // Another offer's row, or an unknown action, is refused before the API; a reader cannot change it.
     let before = pilot.stand.calls.lock().unwrap().iter().filter(|c| c.method == Method::POST).count();
@@ -26695,8 +26811,8 @@ async fn an_offer_whose_read_has_not_caught_up_says_it_is_preparing_and_reads_ag
     assert_eq!(status, StatusCode::OK, "{html}");
     assert_eq!(post_write_outcomes(), [("read_pending", "refreshable-catching-up", "fresh-write-read-transient", String::new())]);
     let shown = text(&html);
-    assert!(shown.contains("Preparing submitted offer We&#39;re preparing your submitted offer details."), "{shown}");
-    assert!(shown.contains("Refresh offer Back to submitted offers"), "{shown}");
+    assert!(shown.contains("Saving your offer Back to your offers Your offer was sent."), "{shown}");
+    assert!(shown.contains("Check again"), "{shown}");
     assert!(html.contains(r#"data-corten-read-again="2""#), "{html}");
     assert!(html.contains(&format!(r#"href="{}""#, to.replace('&', "&amp;"))), "Refresh keeps the receipt: {html}");
 
@@ -26707,7 +26823,7 @@ async fn an_offer_whose_read_has_not_caught_up_says_it_is_preparing_and_reads_ag
     let location = headers["location"].to_str().unwrap();
     assert!(location.starts_with("/account/offers/submitted/off_paused?after_write="), "{location}");
     let (_, _, html) = pilot.send(get(location, Some("trader"))).await;
-    assert!(text(&html).contains("Preparing submitted offer"), "{html}");
+    assert!(text(&html).contains("Saving your offer"), "{html}");
 }
 
 const HEALTH_SCREEN: &str = "/account/desk/pricing-health";

@@ -515,6 +515,48 @@ describeDb("seller-options readiness against the checkout read model", () => {
     expect(snapshot.fulfillmentGroups.map((group) => group.sellerAccountId).sort()).toEqual(["acc_blue", "acc_red"]);
   });
 
+  it("shows the catalog's picture, or none, on every line once it has the item's row, and the stored picture until then", async () => {
+    await seedReadModel([seededLine({ line_id: "cli_blank" }), seededLine({ line_id: "cli_stored" })], []);
+    await pool.query(
+      `UPDATE checkout_cart_line_pages
+       SET item_image_url = 'https://catalog.example.test/stored.jpg', item_image_srcset = NULL
+       WHERE line_id = 'cli_stored'`,
+    );
+    const pictures = async () =>
+      Object.fromEntries(
+        (await listCartLines(pool, buyerAccountId)).map((line) => [
+          line.line_id,
+          [line.item_image_url, line.item_image_srcset, line.item_image_loading_url, line.item_image_loading_alt],
+        ]),
+      );
+
+    // Before the picture arrives, a blank line stays blank and is still listed.
+    expect(await pictures()).toEqual({
+      cli_blank: [null, null, null, null],
+      cli_stored: ["https://catalog.example.test/stored.jpg", null, null, null],
+    });
+
+    await pool.query(
+      `INSERT INTO checkout_catalog_item_pictures (catalog_item_id, asset_url, asset_srcset, fallback_url, fallback_alt)
+       VALUES ('cat_charizard', 'https://catalog.example.test/one.webp', 'https://catalog.example.test/one.webp 160w',
+               'https://catalog.example.test/back.webp', 'Card back')`,
+    );
+
+    const current = [
+      "https://catalog.example.test/one.webp",
+      "https://catalog.example.test/one.webp 160w",
+      "https://catalog.example.test/back.webp",
+      "Card back",
+    ];
+    expect(await pictures()).toEqual({ cli_blank: current, cli_stored: current });
+
+    // A row without a picture means the catalog has none, so the stored one must not come back.
+    await pool.query("UPDATE checkout_catalog_item_pictures SET asset_url = NULL, asset_srcset = NULL");
+    await pool.query("UPDATE checkout_catalog_item_pictures SET fallback_url = NULL, fallback_alt = NULL");
+    const none = [null, null, null, null];
+    expect(await pictures()).toEqual({ cli_blank: none, cli_stored: none });
+  });
+
   it("executes the production union query with Account whole-row precedence and distinct same-product lines", async () => {
     const anonymousCartId = "anon_postgres_union";
     await seedReadModel(

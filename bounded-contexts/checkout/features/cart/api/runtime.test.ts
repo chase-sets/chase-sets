@@ -420,11 +420,7 @@ describe("checkout cart addLine own-key probe", () => {
       accountId: account,
       catalogItemId: "cat_1",
       productId: "cat_1::",
-      itemTitle: "Charizard",
-      itemSubtitle: null,
-      itemImageUrl: null,
       selectedOptions: [],
-      productSummary: null,
       quantity: 2,
     };
   }
@@ -481,23 +477,28 @@ describe("checkout cart addLine own-key probe", () => {
     expect(store.readAllEvents().filter((event) => event.eventType === "checkout.cart.line-quantity-set")).toEqual([]);
   });
 
-  it("takes a line's title, subtitle and product summary from the catalog, not the request", async () => {
+  // What an untyped caller could still pass; the command type no longer has these.
+  const spoofedFacts = {
+    itemTitle: "PROBE spoofed title",
+    itemSubtitle: "PROBE spoofed subtitle",
+    itemImageUrl: "https://probe.example.test/spoofed.png",
+    productSummary: "PROBE spoofed summary",
+  };
+
+  it("takes a line's title, subtitle, picture and product summary from the catalog, not the request", async () => {
     const { runtime, store } = createClaimRuntime(new CartRuntimeDb());
 
-    await cartAttemptDriver(runtime).addLine(
-      {
-        ...addLineParams(),
-        itemTitle: "PROBE spoofed title",
-        itemSubtitle: "PROBE spoofed subtitle",
-        productSummary: "PROBE spoofed summary",
-      },
-      context,
-    );
+    await cartAttemptDriver(runtime).addLine({ ...addLineParams(), ...spoofedFacts }, context);
 
     const added = (store.streams.get(`checkout.cart-${account}`) ?? []).find(
       (event) => event.eventType === "checkout.cart.line-added",
     );
-    expect(added?.payload).toMatchObject({ itemTitle: "Charizard", itemSubtitle: null, productSummary: null });
+    expect(added?.payload).toMatchObject({
+      itemTitle: "Charizard",
+      itemSubtitle: null,
+      itemImageUrl: null,
+      productSummary: null,
+    });
   });
 
   it("builds a line's product summary from the catalog's option labels in canonical order", async () => {
@@ -532,12 +533,12 @@ describe("checkout cart addLine own-key probe", () => {
     await cartAttemptDriver(runtime).addLine(
       {
         ...addLineParams(),
+        ...spoofedFacts,
         productId: "cat_1::form:raw|condition:nm",
         selectedOptions: [
           { dimensionId: "condition", optionId: "nm" },
           { dimensionId: "form", optionId: "raw" },
         ],
-        productSummary: "PROBE spoofed summary",
       },
       context,
     );
@@ -931,11 +932,7 @@ describe("claimed cart write refusal surfaces", () => {
     accountId: accountId as never,
     catalogItemId: "cat_2",
     productId: "cat_2::",
-    itemTitle: "Blastoise",
-    itemSubtitle: null,
-    itemImageUrl: null,
     selectedOptions: [],
-    productSummary: null,
     quantity: 1,
   });
 

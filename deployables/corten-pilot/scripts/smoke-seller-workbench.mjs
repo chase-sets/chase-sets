@@ -1217,7 +1217,7 @@ async function saleEarnings(width, theme, js) {
   await main.getByText("How this is worked out", { exact: true }).click();
   await expect(main.getByText("Your oldest stock counts as sold first.", { exact: false })).toBeVisible();
   await page.getByRole("link", { name: "Last 7 days", exact: true }).click();
-  await expect(main.getByText("No TCGplayer sales in the last 7 days.", { exact: true })).toBeVisible();
+  await expect(main.getByText("No TCGplayer or eBay sales in the last 7 days.", { exact: true })).toBeVisible();
   if (width === 390) await capture(page, "earnings-empty", theme, js);
   await context.close();
 }
