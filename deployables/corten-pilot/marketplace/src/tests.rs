@@ -17065,7 +17065,7 @@ async fn a_list_naming_a_change_it_cannot_read_says_only_that_and_its_changes_ar
 #[tokio::test]
 async fn a_change_to_the_accounts_listings_draws_the_counts_rows_and_report_again() {
     let pilot = Pilot::new().await;
-    let events = pilot.events(get("/account/listings/live?status=active", Some("lister")), 1).await;
+    let events = pilot.events(get("/account/listings/live?status=active&clock=UTC", Some("lister")), 1).await;
     let data = &events[0].2;
     assert!(data.contains(r#"id="listing-health-id""#) || data.contains("Listings by status"), "{data}");
     assert!(data.contains(r#"value="lst_active""#) && data.contains("Locked sales fees"), "{data}");
@@ -17379,7 +17379,7 @@ async fn declining_goes_back_to_the_list_with_its_receipt_and_a_refusal_says_why
 #[tokio::test]
 async fn a_change_to_the_accounts_offers_draws_the_snapshot_and_rows_again() {
     let pilot = Pilot::new().await;
-    let events = pilot.events(get("/account/offers/matches/live", Some("trader")), 1).await;
+    let events = pilot.events(get("/account/offers/matches/live?clock=UTC", Some("trader")), 1).await;
     let data = &events[0].2;
     assert!(data.contains("At or above your price") && data.contains("/account/offers/matches/off_ready"), "{data}");
     let calls = pilot.stand.calls.lock().unwrap().clone();
@@ -17984,7 +17984,7 @@ async fn an_accepted_offer_links_to_the_order_it_became() {
     let (_, _, html) = pilot.send(get(SUBMITTED_OFFERS, Some("offer_buyer"))).await;
     assert!(html.contains(r#"aria-label="Open order for Mewtwo""#), "{html}");
     // The rows a change draws again keep the link.
-    let events = pilot.events(get("/account/offers/submitted/live", Some("offer_buyer")), 1).await;
+    let events = pilot.events(get("/account/offers/submitted/live?clock=UTC", Some("offer_buyer")), 1).await;
     assert!(events[0].2.contains("/account/purchases/ord_open"), "{}", events[0].2);
     // Asked once a page, for the accepted offers only; not with none on it, nor for a reader who may
     // not open orders.
@@ -20967,7 +20967,7 @@ async fn a_refused_preview_is_the_editor_again_with_pricings_details() {
 async fn a_running_dry_run_is_relayed_until_it_finishes() {
     let pilot = Pilot::new().await;
     pilot.send(post(REPRICING_SCREEN, "pricer", &format!("intent=preview&{BEAT}"), false)).await;
-    let live = format!("/account/desk/repricing/dry-runs/repricing-dry-run:new/live?{BEAT}");
+    let live = format!("/account/desk/repricing/dry-runs/repricing-dry-run:new/live?{BEAT}&clock=UTC");
     let events = pilot.events(get(&live, Some("pricer")), 3).await;
     // The run reads as completed at its first status: one redraw, and the stream ends with the run.
     let kinds: Vec<&str> = events.iter().map(|(event, _, _)| event.as_str()).collect();
