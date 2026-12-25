@@ -168,7 +168,13 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../observations.ts"),
             "",
             "",
-            0xc77f_60c7_5c2b_1917,
+            0xfaea_b74f_e4cf_5b96,
+        ),
+        (
+            include_str!("../../accepted-order.ts"),
+            "",
+            "",
+            0x5e4f_7524_45f4_536d,
         ),
         (
             include_str!("../../snapshot.ts"),
@@ -262,7 +268,188 @@ fn a_record_is_named_by_its_connection_provider_and_order() {
 #[test]
 fn other_facts_and_a_payload_that_is_no_object_are_not_observations() {
     assert_eq!(observation(&fact(1, "channels.other", json!({}))), Ok(None));
-    assert_eq!(observation(&fact(1, ACCEPTED, json!([]))), Err(Stop::Data));
+    // A part does nothing until the acceptance that completes its order.
+    assert_eq!(observation(&fact(1, ACCEPTED_PART, json!({}))), Ok(None));
+    for kind in EVENT_TYPES {
+        assert_eq!(observation(&fact(1, kind, json!([]))), Err(Stop::Data));
+    }
+}
+
+/// What Channels reports of an order in parts: each part, then the acceptance
+/// that completes them.
+fn reported(order: &Value, parts: usize) -> Vec<(&'static str, Value)> {
+    let text = js::stringify(order);
+    let named = |data| {
+        let names = json!({
+            "accountId": order["accountId"], "connectionId": order["connectionId"],
+            "providerKey": order["providerKey"],
+            "externalOrderReference": order["externalOrderReference"],
+        });
+        with(names, data)
+    };
+    let slices = text.as_bytes().chunks(text.len().div_ceil(parts));
+    let mut events: Vec<_> = slices
+        .enumerate()
+        .map(|(index, slice)| {
+            let part = json!({ "partIndex": index, "bytes": STANDARD.encode(slice) });
+            (ACCEPTED_PART, named(part))
+        })
+        .collect();
+    assert_eq!(events.len(), parts);
+    let completed = json!({
+        "status": order["status"], "partCount": parts,
+        "orderSha256": hex(&Sha256::digest(&text)),
+    });
+    events.push((ACCEPTED, named(completed)));
+    events
+}
+
+fn stream(events: Vec<(&str, Value)>) -> Vec<Stored> {
+    let numbered = events.into_iter().zip(1..);
+    numbered
+        .map(|((kind, payload), version)| stored(version, kind, payload))
+        .collect()
+}
+
+/// The order that the last event of a source stream completes.
+fn read_back(stream: &[Stored]) -> Result<Value, Stop> {
+    let row = &stream.last().unwrap().fact;
+    let data = observation(row).unwrap().unwrap();
+    assert!(in_parts(row, data));
+    whole_order(data, stream).map(Value::Object)
+}
+
+#[test]
+fn an_order_in_parts_is_read_back_whole() {
+    for (order, parts) in [(large(), 6), (accepted(), 1), (accepted(), 9)] {
+        let mut events = reported(&order, parts);
+        let whole = read_back(&stream(events.clone())).unwrap();
+        // Its text too: a record over the payload limit is hashed as its text.
+        assert_eq!(js::stringify(&whole), js::stringify(&order));
+        // Its stream may hold other events before the parts.
+        events.insert(0, (STATUS_CHANGED, status("active")));
+        assert_eq!(read_back(&stream(events)), Ok(whole));
+    }
+    // A whole order has no parts, nor has a status that counts some.
+    let counted = with(status("active"), json!({ "partCount": 1 }));
+    for (kind, data) in [(ACCEPTED, accepted()), (STATUS_CHANGED, counted)] {
+        let row = fact(1, kind, data);
+        assert!(!in_parts(&row, observation(&row).unwrap().unwrap()));
+    }
+}
+
+#[test]
+fn an_acceptance_that_does_not_follow_exactly_its_parts_is_poison() {
+    let events = reported(&accepted(), 3);
+    let [first, second, third, last] = <[_; 4]>::try_from(events.clone()).unwrap();
+    let earlier = (STATUS_CHANGED, status("active"));
+    let list = |events: &[&(&'static str, Value)]| -> Vec<(&'static str, Value)> {
+        events.iter().map(|event| (*event).clone()).collect()
+    };
+    let part = |change| {
+        let part = (ACCEPTED_PART, with(first.1.clone(), change));
+        list(&[&part, &second, &third, &last])
+    };
+    let completed = |change| {
+        let last = (ACCEPTED, with(last.1.clone(), change));
+        list(&[&earlier, &first, &second, &third, &last])
+    };
+    // One part with this text, under its own digest.
+    let holding = |text: &str| {
+        let change = json!({ "partCount": 1, "orderSha256": hex(&Sha256::digest(text)) });
+        vec![
+            part(json!({ "bytes": STANDARD.encode(text) })).remove(0),
+            completed(change).remove(4),
+        ]
+    };
+    let order = |change| js::stringify(&with(accepted(), change));
+    // The digest is of the first part alone, so it does not show the second's.
+    let mut unread = holding(&order(json!({})));
+    let second_part = with(second.1.clone(), json!({ "bytes": null }));
+    unread.insert(1, (ACCEPTED_PART, second_part));
+    unread[2].1["partCount"] = json!(2);
+    for whole in [
+        part(json!({})),
+        completed(json!({})),
+        holding(&order(json!({}))),
+    ] {
+        assert_eq!(read_back(&stream(whole)), Ok(accepted()));
+    }
+    for (damage, events) in [
+        ("no parts", list(&[&last])),
+        ("no first part", list(&[&second, &third, &last])),
+        ("no middle part", list(&[&earlier, &first, &third, &last])),
+        ("no last part", list(&[&earlier, &first, &second, &last])),
+        ("a part twice", list(&[&first, &first, &third, &last])),
+        (
+            "parts out of order",
+            list(&[&second, &first, &third, &last]),
+        ),
+        (
+            "an event after its parts",
+            list(&[&first, &second, &third, &earlier, &last]),
+        ),
+        (
+            "another event for a part",
+            list(&[&(STATUS_CHANGED, first.1.clone()), &second, &third, &last]),
+        ),
+        ("a part of another index", part(json!({ "partIndex": 3 }))),
+        ("a part without bytes", part(json!({ "bytes": null }))),
+        ("a part without bytes under a digest that fits", unread),
+        ("a part that is not base64", part(json!({ "bytes": "?" }))),
+        (
+            "a changed part",
+            part(json!({ "bytes": second.1["bytes"] })),
+        ),
+        (
+            "a part of another order",
+            part(json!({ "externalOrderReference": "ord_2" })),
+        ),
+        ("a part of no seller", part(json!({ "accountId": null }))),
+        ("no part counted", completed(json!({ "partCount": 0 }))),
+        ("too few counted", completed(json!({ "partCount": 2 }))),
+        ("too many counted", completed(json!({ "partCount": 4 }))),
+        ("a half counted", completed(json!({ "partCount": 3.5 }))),
+        (
+            "a count that is text",
+            completed(json!({ "partCount": "3" })),
+        ),
+        (
+            "another digest",
+            completed(json!({ "orderSha256": "0".repeat(64) })),
+        ),
+        ("no digest", completed(json!({ "orderSha256": null }))),
+        ("another status", completed(json!({ "status": "refunded" }))),
+        ("no status", completed(json!({ "status": null }))),
+        ("parts that are not JSON", holding("{")),
+        ("parts that are no order", holding("[]")),
+        (
+            "the parts of another order",
+            holding(&order(json!({ "externalOrderReference": "ord_2" }))),
+        ),
+        (
+            "the parts of an order without a connection",
+            holding(&order(json!({ "connectionId": null }))),
+        ),
+    ] {
+        assert_eq!(read_back(&stream(events)), Err(Stop::Poison), "{damage}");
+    }
+    type Change = fn(&mut Stored);
+    let changes: [(&str, Change); 4] = [
+        ("stream", |part| part.fact.stream.push('2')),
+        ("version", |part| part.fact.version = 0),
+        ("tenant", |part| part.tenant = "tnt_2".into()),
+        ("account", |part| part.account = "acc_2".into()),
+    ];
+    for (other, change) in changes {
+        let mut stream = stream(events.clone());
+        change(&mut stream[0]);
+        assert_eq!(
+            read_back(&stream),
+            Err(Stop::Poison),
+            "a part of another {other}"
+        );
+    }
 }
 
 #[test]
