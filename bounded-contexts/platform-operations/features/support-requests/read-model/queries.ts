@@ -369,6 +369,14 @@ function withoutBuyerReturnLabel<T extends SupportRequestListRow>(row: T): T {
   };
 }
 
+/** The buyer's page shows what a return label cost only when the buyer pays for it. */
+function withBuyerReturnLabel<T extends SupportRequestListRow>(row: T): T {
+  const shipping = row.return_shipping;
+  if (!shipping) return row;
+  const cost = shipping.cost_payer === "buyer" ? {} : { postage_amount_cents: null, postage_currency: null };
+  return { ...row, return_shipping: { ...shipping, ...cost, failure_reason: null } };
+}
+
 export async function listBuyerSupportRequests(
   db: PgQueryable,
   params: Readonly<{ buyerAccountId: string; limit?: number; offset?: number }>,
@@ -391,7 +399,7 @@ export async function listBuyerSupportRequests(
   ]);
 
   return {
-    items: itemsResult.rows.map((row) => customerListRow(withCompatibleResolution(row), "buyer")),
+    items: itemsResult.rows.map((row) => customerListRow(withBuyerReturnLabel(withCompatibleResolution(row)), "buyer")),
     total: Number(countResult.rows[0]?.count ?? 0),
   };
 }
@@ -628,7 +636,7 @@ export async function getAccountSupportRequest(
   const compatible = withCompatibleResolution(row);
   return compatible.seller_account_id === accountId && compatible.buyer_account_id !== accountId
     ? withoutBuyerReturnLabel(compatible)
-    : compatible;
+    : withBuyerReturnLabel(compatible);
 }
 
 export async function getSupportOperationsRequest(

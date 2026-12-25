@@ -498,6 +498,43 @@ const baseShipmentSelect = `
     ON conflict_stats.shipment_id = page.shipment_id
 `;
 
+/** The columns only the seller's pages and the label work use. */
+const notForBuyer = {
+  shipping_origin_snapshot: null,
+  label_reference: null,
+  label_document_url: null,
+  postage_provider_name: null,
+  postage_provider_mode: null,
+  postage_provider_shipment_id: null,
+  postage_provider_label_id: null,
+  postage_rate_id: null,
+  postage_service_level: null,
+  postage_amount_cents: null,
+  postage_currency: null,
+  label_error_code: null,
+  label_error_message: null,
+  label_refund_status: null,
+  label_refund_reference: null,
+  label_voided_at: null,
+} satisfies Partial<FulfillmentShipmentListRow>;
+
+/** The shipment as its buyer reads it. Of the plan, the buyer's page needs only what is sent as a letter. */
+function buyerShipment(row: BaseShipmentPageRow): FulfillmentShipmentListRow {
+  const plan = row.shipping_plan_snapshot;
+  return {
+    ...row,
+    ...notForBuyer,
+    shipping_plan_snapshot: plan && {
+      ...plan,
+      // A stored plan may be empty.
+      letterEligibility: plan.letterEligibility && { ...plan.letterEligibility, reasons: [] },
+      postagePolicySnapshot: undefined,
+      missingProductIds: [],
+    },
+    conflicts: [],
+  };
+}
+
 export async function listBuyerShipments(
   db: PgQueryable,
   params: Readonly<{ buyerAccountId: string; limit?: number; offset?: number }>,
@@ -522,16 +559,12 @@ export async function listBuyerShipments(
   ]);
 
   return {
-    items: itemsResult.rows.map((row) => ({
-      ...row,
-      shipping_origin_snapshot: null,
-      conflicts: [],
-    })),
+    items: itemsResult.rows.map(buyerShipment),
     total: Number(countResult.rows[0]?.count ?? 0),
   };
 }
 
-/** A buyer gets no postage operations: they hold the provider's ids, the seller's choices and its errors. */
+/** The buyer's page shows the lines and the problems; the other three are the seller's record of the label. */
 async function loadShipmentDetailCollections(
   db: PgQueryable,
   shipmentId: string,
@@ -571,8 +604,10 @@ async function loadShipmentDetailCollections(
        ORDER BY raised_at DESC`,
       [shipmentId],
     ),
-    db.query<FulfillmentLabelAddressOverrideAuditRow>(
-      `SELECT
+    viewer === "buyer"
+      ? { rows: [] }
+      : db.query<FulfillmentLabelAddressOverrideAuditRow>(
+          `SELECT
          recorded_at,
          changed_side,
          reason,
@@ -584,8 +619,8 @@ async function loadShipmentDetailCollections(
        FROM fulfillment_label_address_override_audit_pages
        WHERE shipment_id = $1
        ORDER BY recorded_at DESC`,
-      [shipmentId],
-    ),
+          [shipmentId],
+        ),
     viewer === "buyer"
       ? { rows: [] }
       : db.query<FulfillmentPostageLabelOperationDiagnosticRow>(
@@ -625,8 +660,10 @@ async function loadShipmentDetailCollections(
        LIMIT 25`,
           [shipmentId],
         ),
-    db.query<FulfillmentPostageProviderEventDiagnosticRow>(
-      `SELECT
+    viewer === "buyer"
+      ? { rows: [] }
+      : db.query<FulfillmentPostageProviderEventDiagnosticRow>(
+          `SELECT
          provider_event_id,
          provider_name,
          provider_mode,
@@ -643,8 +680,8 @@ async function loadShipmentDetailCollections(
          AND subject_id = $1
        ORDER BY occurred_at DESC, provider_event_id DESC
        LIMIT 25`,
-      [shipmentId],
-    ),
+          [shipmentId],
+        ),
   ]);
 
   return {
@@ -674,12 +711,7 @@ export async function getBuyerShipment(
 
   const detailCollections = await loadShipmentDetailCollections(db, shipmentId, "buyer");
 
-  return {
-    ...row,
-    shipping_origin_snapshot: null,
-    conflicts: [],
-    ...detailCollections,
-  };
+  return { ...buyerShipment(row), ...detailCollections };
 }
 
 export async function listSellerShipments(
