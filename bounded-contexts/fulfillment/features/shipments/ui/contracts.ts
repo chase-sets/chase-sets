@@ -60,6 +60,12 @@ export interface FulfillmentPostageProviderEventDiagnostic {
   received_at: string;
 }
 
+/** What the buyer reads of a carrier scan. */
+export type FulfillmentCarrierScan = Pick<
+  FulfillmentPostageProviderEventDiagnostic,
+  "status" | "status_detail" | "occurred_at"
+>;
+
 export interface FulfillmentShipmentConflict {
   order_id: string;
   conflict_kind: "cancellation" | "destination-correction";
@@ -148,6 +154,13 @@ export interface FulfillmentShipmentDetail extends FulfillmentShipmentListItem {
   postage_label_operations: readonly FulfillmentPostageLabelOperationDiagnostic[];
   postage_provider_events: readonly FulfillmentPostageProviderEventDiagnostic[];
 }
+
+export type FulfillmentBuyerShipmentDetail = Omit<
+  FulfillmentShipmentDetail,
+  "action_plan" | "postage_provider_events"
+> & {
+  postage_provider_events: readonly FulfillmentCarrierScan[];
+};
 
 export type FulfillmentPackingSlipFormat = "letter" | "thermal-4x6";
 

@@ -46,7 +46,7 @@ import {
   type PostageOperationAuthority,
 } from "../read-model/postage-operation-authority";
 import { buildFulfillmentShipmentProjectionHandlers } from "../read-model/projection";
-import { getSellerShipment } from "../read-model/queries";
+import { getBuyerShipment, getSellerShipment } from "../read-model/queries";
 import { buildChannelRecordProjectionHandlers } from "../../channel-fulfillment/read-model/projection";
 import { createFulfillmentShipmentRuntime } from "./runtime";
 
@@ -646,6 +646,22 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
       subjectId: "shp_7171",
       shipmentId: "shp_7171",
     });
+    await pool.query(
+      `INSERT INTO fulfillment_postage_provider_events (
+         provider_event_id, provider_name, provider_mode, event_kind, provider_object_reference,
+         subject_kind, subject_id, status, occurred_at, received_at, processing_result
+       ) VALUES (
+         'pev_buyer_unseen_refund', 'fake-postage', 'test', 'refund-status', 'refund',
+         'shipment', 'shp_7171', 'refunded', now(), now(), 'recorded'
+       )`,
+    );
+    const page = await pool.query<{ buyer_account_id: string }>(
+      `SELECT buyer_account_id FROM fulfillment_shipment_pages WHERE shipment_id = 'shp_7171'`,
+    );
+    const buyerRead = await getBuyerShipment(pool, "shp_7171", page.rows[0]!.buyer_account_id);
+    expect(JSON.parse(JSON.stringify(buyerRead?.postage_provider_events))).toEqual([
+      { status: "in_transit", status_detail: null, occurred_at: baseEvent.occurredAt },
+    ]);
     await expect(
       process({
         ...baseEvent,

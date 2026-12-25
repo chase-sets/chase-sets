@@ -132,7 +132,9 @@ function services(): FulfillmentShipmentServices {
             shipment_id: shipmentId,
             buyer_account_id: buyerAccountId,
             shipping_origin_snapshot: null,
-            postage_provider_events: [],
+            postage_provider_events: [
+              { status: "in_transit", status_detail: "arrived_at_facility", occurred_at: "2026-07-08T00:04:00.000Z" },
+            ],
           })
         : null,
     ),
@@ -371,6 +373,9 @@ describe("fulfillment shipment MCP handlers", () => {
       shipment_id: "shp_1",
       buyer_account_id: "acc_buyer",
       shipping_origin_snapshot: null,
+      postage_provider_events: [
+        { status: "in_transit", status_detail: "arrived_at_facility", occurred_at: "2026-07-08T00:04:00.000Z" },
+      ],
     });
     expect(fakeServices.getBuyerShipment).toHaveBeenCalledWith("shp_1", "acc_buyer");
   });
@@ -389,9 +394,11 @@ describe("fulfillment shipment MCP handlers", () => {
       status: "label-attached",
       trackingIdentifier: "940000000000000000",
       dispatchedAt: "2026-07-08T00:04:00.000Z",
-      providerEvents: [],
       resourceUri: "chase-sets://fulfillment/acc_buyer/shipments/shp_1",
     });
+    expect((result as { providerEvents: unknown }).providerEvents).toEqual([
+      { status: "in_transit", status_detail: "arrived_at_facility", occurred_at: "2026-07-08T00:04:00.000Z" },
+    ]);
     expect(fakeServices.getBuyerShipment).toHaveBeenCalledWith("shp_1", "acc_buyer");
 
     await expect(

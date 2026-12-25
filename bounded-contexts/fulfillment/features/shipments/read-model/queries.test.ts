@@ -52,6 +52,12 @@ function fullRow(sql: string) {
   };
 }
 
+/** A row with a value in every column a plain SELECT names. */
+function selectedColumns(sql: string) {
+  const columns = sql.slice(sql.indexOf("SELECT") + "SELECT".length, sql.indexOf("FROM"));
+  return Object.fromEntries(columns.split(",").map((column) => [column.trim(), `the ${column.trim()}`]));
+}
+
 const buyerColumns = [
   "buyer_account_id",
   "buyer_display_name",
@@ -119,7 +125,13 @@ describe("fulfillment shipment read model queries", () => {
   it("returns only what the buyer needs from the detail query", async () => {
     const db = {
       query: vi.fn(async (sql: string) => ({
-        rows: [sql.includes("FROM fulfillment_shipment_pages AS page") ? fullRow(sql) : { sql }],
+        rows: [
+          sql.includes("FROM fulfillment_shipment_pages AS page")
+            ? fullRow(sql)
+            : sql.includes("FROM fulfillment_postage_provider_events")
+              ? selectedColumns(sql)
+              : { sql },
+        ],
       })),
     };
 
@@ -127,7 +139,10 @@ describe("fulfillment shipment read model queries", () => {
 
     expect(detail?.address_override_audits).toEqual([]);
     expect(detail?.postage_label_operations).toEqual([]);
-    expect(detail?.postage_provider_events).toEqual([]);
+    // Exactly these three: no provider ids, references, costs or raw payload.
+    expect(detail?.postage_provider_events).toEqual([
+      { status: "the status", status_detail: "the status_detail", occurred_at: "the occurred_at" },
+    ]);
     expect(detail?.lines).toHaveLength(1);
     expect(detail?.exceptions).toHaveLength(1);
     expect(filled(detail)).toEqual(
@@ -141,7 +156,12 @@ describe("fulfillment shipment read model queries", () => {
       ].sort(),
     );
     expect(JSON.parse(JSON.stringify(detail?.shipping_plan_snapshot))).toEqual(buyerPlan);
-    expect(db.query).toHaveBeenCalledTimes(3);
+    const queries = db.query.mock.calls.map(([sql]) => sql);
+    expect(queries).toHaveLength(4);
+    // A refund is between the seller and the provider, so the buyer reads carrier scans only.
+    expect(queries.find((sql) => sql.includes("FROM fulfillment_postage_provider_events"))).toContain(
+      "event_kind = 'tracking-status'",
+    );
   });
 
   it("reads a buyer's shipment whose stored plan is empty or missing", async () => {
