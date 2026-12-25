@@ -31,6 +31,7 @@ import { createBulkRepriceIngestionRuntime } from "../../features/bulk-reprice-i
 import { createRepricingEngineRuntime } from "../../features/repricing-engine/api/runtime";
 import type { OpeningPriceServices } from "../../features/repricing-engine/api/opening-prices";
 import { repricingEnginePolicy } from "../../features/repricing-engine/domain/policy";
+import type { CatalogCategoryAncestryReader } from "../../features/repricing-policies/domain/category-labels";
 import type { OwnMarketNamesReader } from "../../features/repricing-engine/read-model/seller-market-names";
 import { createRepricingActivityDigestRunner } from "../../features/repricing-engine/api/activity-digest";
 import { createForecastLedgerRuntime } from "../../features/forecast-ledger/api/runtime";
@@ -57,6 +58,8 @@ export type PricingHostPorts = Readonly<{
   sellerMarketEvidenceSubjects?: SellerMarketEvidenceSubjectResolver;
   /** Inventory's names for a seller's own TCGplayer SKUs, so their evidence prices cards no shared sale names. */
   sellerMarketNames?: OwnMarketNamesReader;
+  /** Catalog's category tree, so categories with one name read apart; without it they are numbered. */
+  catalogCategoryAncestry?: CatalogCategoryAncestryReader;
 }>;
 
 export type PricingServices = Readonly<{
@@ -277,6 +280,7 @@ export function createPricingServices(pool: PgTransactionalPool, ports: PricingH
     db,
     configuration,
     goalAdoptions: () => forecastLedger.listGoalAdoptions(),
+    ...(ports.catalogCategoryAncestry ? { catalogCategoryAncestry: ports.catalogCategoryAncestry } : {}),
   });
   const repricingPolicies = {
     ...policyControls,

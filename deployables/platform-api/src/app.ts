@@ -50,12 +50,13 @@ import {
   catalogApiPermissionMiddleware,
   createCatalogProviderConnectionsReadSource,
   createCatalogSavedListProductLookup,
+  listCategoriesWithAncestors,
   listResolvedProductMeasuresByProductIds,
   readChannelPickProducts,
   readCatalogProviderReadiness,
   type CatalogOperatorAuthority,
 } from "@chase-sets/catalog/server";
-import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
+import { createBuyerOfferPricing, createPricingHostPorts, type PricingHostPorts } from "@chase-sets/pricing/server";
 import {
   isChannelsServices,
   connectorAuditMiddleware,
@@ -518,6 +519,11 @@ export function createPlatformApiHost(
             productMeasureResolver: (ids) => listResolvedProductMeasuresByProductIds(catalogPool, ids),
             storageLocationShipFromResolver: (id, seller) => getStorageLocation(inventoryPool, id, seller),
           } satisfies ChannelPackagePlanPorts)
+        : {}),
+      ...(catalogPool
+        ? ({
+            catalogCategoryAncestry: (categoryIds) => listCategoriesWithAncestors(catalogPool, categoryIds),
+          } satisfies Pick<PricingHostPorts, "catalogCategoryAncestry">)
         : {}),
       ...(marketplacePool ? { pricingPredicateConsumerPool: marketplacePool } : {}),
       ...(listingTargets

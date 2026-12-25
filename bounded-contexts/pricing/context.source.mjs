@@ -570,6 +570,11 @@ export const contextManifest = {
         "Name a seller's own matched TCGplayer SKUs, so their market evidence prices cards that no shared sale names.",
     },
     {
+      portName: "catalogCategoryAncestry",
+      providedBy: "catalog",
+      purpose: "Read the categories above the ones a repricing policy can use, so two with one name can be told apart.",
+    },
+    {
       portName: "pricingPredicateConsumerPool",
       providedBy: "composition root",
       purpose: "Route Pricing predicate invalidation to the original Marketplace request terminal.",

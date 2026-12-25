@@ -7915,11 +7915,21 @@ pub struct GoalAdoption {
     pub selectable: bool,
 }
 
+/// A category a policy can use.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepricingCategory {
     pub id: String,
     pub name: String,
+    /// Its name told apart from the rest of the list; `None` from a Pricing that does not say it.
+    pub label: Option<String>,
+}
+
+impl RepricingCategory {
+    /// What a seller reads.
+    pub fn label(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.name)
+    }
 }
 
 /// A repricing policy as Pricing folds it (`RepricingPolicyState`): what its page shows.

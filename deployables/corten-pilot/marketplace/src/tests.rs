@@ -17980,7 +17980,15 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         }))
         .into_response(),
         ("POST", "/presets/compile") => Json(compiled_stand(&serde_json::from_str(body).unwrap())).into_response(),
-        ("GET", "/categories") => Json(json!([{ "id": "cat-1", "name": "Pokemon" }, { "id": "cat-2", "name": "Magic" }])).into_response(),
+        ("GET", "/categories") if session == "price_reader" => refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "Try later."),
+        ("GET", "/categories") => Json(json!([
+            { "id": "cat-2", "name": "Singles", "label": "Magic: The Gathering Singles", "path": ["Magic: The Gathering"] },
+            { "id": "cat-1", "name": "Singles", "label": "Pokemon TCG Singles", "path": ["Pokemon TCG"] },
+            { "id": "cat-4", "name": "Booster Boxes", "label": "Pokemon TCG / English / Booster Boxes", "path": ["Pokemon TCG", "English"] },
+            // As a Pricing before labels answers.
+            { "id": "cat-3", "name": "Binders" },
+        ]))
+        .into_response(),
         ("POST", "/scope-preview") => {
             Json(json!({ "matching": 12, "governed": 12, "shadowedBy": [{ "name": "Track", "count": 3 }], "takenFrom": [] })).into_response()
         }
@@ -18041,6 +18049,7 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         ("GET", "/pol_1") => Json(repricing_policy_stand()).into_response(),
         ("GET", "/pol_4") => Json(repricing_preset_stand()).into_response(),
         ("GET", "/pol_5") => Json(repricing_suggested_stand()).into_response(),
+        ("GET", "/pol_6") => Json(repricing_category_stand()).into_response(),
         ("GET", "/pol_2") if waits_for(headers).as_deref() == Some("43") => refusal(StatusCode::NOT_FOUND, "not_found", "Not yet."),
         ("GET", "/pol_1/activity") => {
             let query = uri.query().unwrap_or_default();
@@ -18239,6 +18248,15 @@ fn repricing_suggested_stand() -> Value {
     policy["policyId"] = json!("pol_5");
     policy["shippingTerms"] = json!([{"revision":1,"ruleIndex":0,"enabled":true,"multiple":false,"currencyCode":"USD",
         "threshold":"","costBelow":"","costAbove":"","suggestedThreshold":"5.00","suggestedBelow":"0.12","suggestedAbove":"0.99"}]);
+    policy
+}
+
+/// `pol_6`: `pol_1` with its first rule for two categories, one the list no longer offers.
+fn repricing_category_stand() -> Value {
+    let mut policy = repricing_policy_stand();
+    policy["policyId"] = json!("pol_6");
+    policy["rules"][0]["conditions"] =
+        json!([{ "type": "category", "categoryId": "cat-1" }, { "type": "category", "categoryId": "cat-9" }]);
     policy
 }
 
@@ -19208,6 +19226,28 @@ async fn a_policys_editor_posts_draw_it_again_and_save_revises_the_policy() {
 }
 
 #[tokio::test]
+async fn a_policys_page_names_the_categories_its_rules_are_for_and_reads_them_only_then() {
+    let pilot = Pilot::new().await;
+    let page = "/account/desk/repricing/pol_6";
+    let reads = || pricing_calls(&pilot).iter().filter(|(_, path, _)| path.ends_with("/categories")).count();
+    let (status, _, _) = pilot.send(get("/account/desk/repricing/pol_1", Some("pricer"))).await;
+    assert_eq!((status, reads()), (StatusCode::OK, 0), "no rule of this one is for a category");
+
+    let (status, _, html) = pilot.send(get(page, Some("pricer"))).await;
+    assert_eq!((status, reads()), (StatusCode::OK, 1), "{html}");
+    let words = text(&html).replace("&#39;", "'");
+    assert!(words.contains("Category Pokemon TCG Singles \u{b7} A category that's no longer listed"), "{words}");
+    assert!(!words.contains("cat-"), "no id is shown: {words}");
+
+    // Without the list the page still opens, and does not say a category is gone.
+    let (status, _, html) = pilot.send(get(page, Some("price_reader"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html).replace("&#39;", "'");
+    assert!(words.contains("A category we can't name right now"), "{words}");
+    assert!(!words.contains("no longer listed") && !words.contains("cat-"), "{words}");
+}
+
+#[tokio::test]
 async fn a_policys_editor_opens_up_only_a_complete_preset_and_keeps_choices_its_lists_do_not_offer() {
     let pilot = Pilot::new().await;
     let page = "/account/desk/repricing/pol_4";
@@ -19242,6 +19282,23 @@ async fn a_policys_editor_opens_up_only_a_complete_preset_and_keeps_choices_its_
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"<option value="EUR" selected>EUR</option>"#), "{html}");
     assert!(html.contains(r#"value="cat-9" checked>"#) && html.contains(r#"value="cat-1" checked>"#), "{html}");
+    assert!(text(&html).replace("&#39;", "'").contains("A category that's no longer listed"), "{html}");
+
+    // Categories that share a name are told apart, and so are several the list does not offer.
+    let mut fields = preset("apply", "USD", "5.00");
+    fields.extend([("scope", "catalog-filter"), ("categories", "cat-9"), ("categories", "cat-8"), ("body", body.as_str())]);
+    let (_, _, html) = pilot.send(post(page, "pricer", &encoded(&fields), false)).await;
+    let words = text(&html).replace("&#39;", "'");
+    for label in [
+        "Magic: The Gathering Singles",
+        "Pokemon TCG Singles",
+        "Binders",
+        "A category that's no longer listed (1 of 2)",
+        "A category that's no longer listed (2 of 2)",
+    ] {
+        assert_eq!(words.matches(label).count(), 1, "{label}: {words}");
+    }
+    assert!(!words.contains("cat-"), "no id is shown: {words}");
 
     // In the advanced editor too: a condition's category and the scope's, drawn and posted back.
     let mut fields = preset("open-up", "USD", "5.00");
@@ -19255,7 +19312,12 @@ async fn a_policys_editor_opens_up_only_a_complete_preset_and_keeps_choices_its_
     let opened = opened.to_string();
     let fields = [("intent", "apply"), ("tier", "advanced"), ("body", opened.as_str())];
     let (_, _, html) = pilot.send(post(page, "pricer", &encoded(&fields), false)).await;
-    assert!(html.contains(r#"<option value="cat-9" selected>cat-9</option>"#), "{html}");
+    assert!(
+        html.replace("&#39;", "'").contains(r#"<option value="cat-9" selected>A category that's no longer listed</option>"#),
+        "{html}"
+    );
+    assert!(html.contains(r#"<option value="cat-1">Pokemon TCG Singles</option>"#), "{html}");
+    assert!(!text(&html).contains("cat-"), "no id is shown: {html}");
     assert!(html.contains(r#"value="cat-9" checked>"#), "{html}");
     let drawn = drawn_body(&html).to_string();
     let fields = [

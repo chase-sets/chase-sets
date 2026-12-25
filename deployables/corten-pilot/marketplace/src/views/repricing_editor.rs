@@ -20,7 +20,9 @@ use corten::{SubmitKey, prelude::*};
 use platform::buttons::{outline, primary};
 use serde_json::Value;
 
-use super::repricing_page::{DryRunSlot, PresetFields, PresetNames, ReviseFormId, ScopePreview, goal, handlers, keyed, num};
+use super::repricing_page::{
+    DryRunSlot, PresetFields, PresetNames, ReviseFormId, ScopePreview, goal, handlers, keyed, num, unlisted_category,
+};
 use crate::{
     api::RepricingCategory,
     app::url,
@@ -187,6 +189,7 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
                 if let Some(preset) = &screen.preset {
                     <PresetFields
                         t={t}
+                        p={p}
                         editor={preset}
                         facts={&screen.facts}
                         categories={&screen.categories}
@@ -212,11 +215,11 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
                                 data-repricing-name="true"
                             >
                         </label>
-                        <ScopeFields t={t} scope={&body["scope"]} categories={&screen.categories} />
+                        <ScopeFields t={t} p={p} scope={&body["scope"]} categories={&screen.categories} />
                         if tier == Tier::Goal {
                             <GoalFields t={t} body={body} />
                         } else {
-                            <BodyFields t={t} screen={screen} />
+                            <BodyFields t={t} p={p} screen={screen} />
                         }
                     </fieldset>
                 }
@@ -252,13 +255,15 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
 
 /// The scope's controls over the body's scope (`PolicyScopeFields`).
 #[component(css = super::repricing_page::RepricingPage)]
-fn ScopeFields<'a>(t: RepricingMsg, scope: &'a Value, categories: &'a [RepricingCategory]) -> impl Render {
+fn ScopeFields<'a>(t: RepricingMsg, p: Pilot, scope: &'a Value, categories: &'a [RepricingCategory]) -> impl Render {
     let f = PolicyForm::FIELDS;
     let kind = mode(scope, "kind");
     let ids = |key: &str| -> Vec<String> {
         scope[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
     };
     let chosen = ids("categoryIds");
+    let unlisted: Vec<String> =
+        chosen.iter().filter(|id| !categories.iter().any(|category| &category.id == *id)).cloned().collect();
     let listings = ids("listingIds").join(",");
     html! {
         <label class={Field}>
@@ -282,14 +287,14 @@ fn ScopeFields<'a>(t: RepricingMsg, scope: &'a Value, categories: &'a [Repricing
                             value={&category.id}
                             checked={chosen.contains(&category.id)}
                         >
-                        <span>{&category.name}</span>
+                        <span>{category.label()}</span>
                     </label>
                 }
                 // A chosen category the list does not offer stays checked, so the next post keeps it.
-                for id in chosen.iter().filter(|id| !categories.iter().any(|category| &category.id == *id)) {
+                for (n, id) in unlisted.iter().enumerate() {
                     <label class={Check}>
                         <input type="checkbox" name={f.categories} value={id} checked>
-                        <span>{id}</span>
+                        <span>{unlisted_category(p, n + 1, unlisted.len())}</span>
                     </label>
                 }
             </fieldset>
@@ -337,7 +342,7 @@ fn NumberField<'a>(label: &'a str, name: FieldName<String>, value: &'a Value) ->
 /// The structured and advanced controls: Return to simple controls, the exclusions and cap, and
 /// each rule (`PolicyDirectiveFields`, and in the advanced editor its conditions and moves).
 #[component(css = super::repricing_page::RepricingPage)]
-fn BodyFields<'a>(t: RepricingMsg, screen: &'a ReviseScreen) -> impl Render {
+fn BodyFields<'a>(t: RepricingMsg, p: Pilot, screen: &'a ReviseScreen) -> impl Render {
     let f = PolicyForm::FIELDS;
     let body = &screen.body;
     let advanced = screen.tier == Tier::Advanced;
@@ -372,6 +377,7 @@ fn BodyFields<'a>(t: RepricingMsg, screen: &'a ReviseScreen) -> impl Render {
         for (index, rule) in rules.iter().enumerate() {
             <RuleFields
                 t={t}
+                p={p}
                 categories={&screen.categories}
                 index={index}
                 rule={rule}
@@ -394,6 +400,7 @@ fn BodyFields<'a>(t: RepricingMsg, screen: &'a ReviseScreen) -> impl Render {
 #[component(css = super::repricing_page::RepricingPage)]
 fn RuleFields<'a>(
     t: RepricingMsg,
+    p: Pilot,
     categories: &'a [RepricingCategory],
     index: usize,
     rule: &'a Value,
@@ -410,7 +417,14 @@ fn RuleFields<'a>(
             <legend class={PartTitle}>{&legend}</legend>
             if advanced && !last {
                 for (j, condition) in conditions.iter().enumerate() {
-                    <ConditionFields t={t} categories={categories} condition={condition} rule={rule_key} index={place(j)} />
+                    <ConditionFields
+                        t={t}
+                        p={p}
+                        categories={categories}
+                        condition={condition}
+                        rule={rule_key}
+                        index={place(j)}
+                    />
                 }
                 <div class={Actions}>
                     <button type="submit" class={outline()} name={f.op} value={Op::AddCondition(index).value()}>
@@ -439,6 +453,7 @@ fn RuleFields<'a>(
 #[component(css = super::repricing_page::RepricingPage)]
 fn ConditionFields<'a>(
     t: RepricingMsg,
+    p: Pilot,
     categories: &'a [RepricingCategory],
     condition: &'a Value,
     rule: u32,
@@ -469,10 +484,10 @@ fn ConditionFields<'a>(
                         <option value="" selected={category.is_empty()}>{t.editor_choose()}</option>
                         // A category the list does not offer stays chosen, so the next post keeps it.
                         if !category.is_empty() && !categories.iter().any(|option| option.id == category) {
-                            <option value={category} selected>{category}</option>
+                            <option value={category} selected>{unlisted_category(p, 1, 1)}</option>
                         }
                         for option in categories {
-                            <option value={&option.id} selected={option.id == category}>{&option.name}</option>
+                            <option value={&option.id} selected={option.id == category}>{option.label()}</option>
                         }
                     </select>
                 </label>

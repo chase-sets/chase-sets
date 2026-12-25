@@ -679,6 +679,12 @@ async function panels(width, theme) {
     ["pricing-health-checking", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
     ["repricing", "pricer", "/account/desk/repricing"],
     ["repricing-create", "pricer", "/account/desk/repricing?create=1"],
+    [
+      "repricing-categories",
+      "pricer",
+      "/account/desk/repricing?create=1&scope=catalog-filter&categories=cat-1&categories=cat-8&categories=cat-9",
+      "Magic: The Gathering Singles",
+    ],
     ["repricing-policy", "pricer", "/account/desk/repricing/pol_1"],
     ["repricing-suggestions", "pricer", "/account/repricing"],
     ["repricing-file", "lister", "/account/bulk-reprice"],

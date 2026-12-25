@@ -622,6 +622,7 @@ fn EditorBody<'a>(t: RepricingMsg, p: Pilot, screen: &'a EditorScreen) -> impl R
                 }
                 <PresetFields
                     t={t}
+                    p={p}
                     editor={e}
                     facts={&screen.facts}
                     categories={&screen.categories}
@@ -737,11 +738,23 @@ impl PresetNames {
     }
 }
 
+/// What stands for a chosen category the list does not offer, the `number`th of `total` when a
+/// control shows several.
+pub(super) fn unlisted_category(p: Pilot, number: usize, total: usize) -> String {
+    if total < 2 {
+        return p.repricing_category_unlisted().to_owned();
+    }
+    let (number, total) = (number.to_string(), total.to_string());
+    p.repricing_category_unlisted_of(crate::text::pilot::RepricingCategoryUnlistedOf { number: &number, total: &total })
+        .to_string()
+}
+
 /// A preset's controls (the drawer's preset tier): the name, the strategy and its knob, slow
 /// stock's age, the currency, the floor and the scope.
 #[component(css = RepricingPage)]
 pub fn PresetFields<'a>(
     t: RepricingMsg,
+    p: Pilot,
     editor: &'a crate::repricing::Editor,
     facts: &'a RepricingPrerequisites,
     categories: &'a [RepricingCategory],
@@ -926,13 +939,13 @@ pub fn PresetFields<'a>(
                                 value={&category.id}
                                 checked={chosen(&category.id)}
                             >
-                            <span>{&category.name}</span>
+                            <span>{category.label()}</span>
                         </label>
                     }
-                    for id in &unlisted {
+                    for (n, id) in unlisted.iter().enumerate() {
                         <label class={Check}>
                             <input type="checkbox" name={names.categories} value={*id} checked>
-                            <span>{*id}</span>
+                            <span>{unlisted_category(p, n + 1, unlisted.len())}</span>
                         </label>
                     }
                 </fieldset>
@@ -1227,10 +1240,17 @@ pub(super) fn num(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e15 { format!("{}", n as i64) } else { n.to_string() }
 }
 
-/// A rule's condition in words (`conditionLabel`).
-fn condition(t: RepricingMsg, p: Pilot, condition: &RepricingCondition) -> String {
+/// A rule's condition in words (`conditionLabel`). `categories` names its category; `None` when
+/// they could not be read.
+fn condition(t: RepricingMsg, p: Pilot, condition: &RepricingCondition, categories: Option<&[RepricingCategory]>) -> String {
     match condition {
-        RepricingCondition::Category { category_id } => t.body_condition_category(category_id).to_string(),
+        RepricingCondition::Category { category_id } => match categories {
+            None => p.repricing_category_unread().to_owned(),
+            Some(categories) => match categories.iter().find(|category| category.id == *category_id) {
+                Some(category) => t.body_condition_category(category.label()).to_string(),
+                None => unlisted_category(p, 1, 1),
+            },
+        },
         RepricingCondition::ItemGrading { grading } if grading == "graded" => t.body_condition_graded().to_owned(),
         RepricingCondition::ItemGrading { .. } => t.body_condition_raw().to_owned(),
         RepricingCondition::QuantityAtLeast { quantity } => t.body_condition_quantity_at_least(&num(*quantity)).to_string(),
@@ -1296,14 +1316,19 @@ fn anchor_chain(t: RepricingMsg, p: Pilot, chain: &[RepricingAnchor]) -> String 
 }
 
 /// A rule's summary (`summarizeRepricingRule`): each setting's name and words.
-fn rule_summary(t: RepricingMsg, p: Pilot, rule: &RepricingRule) -> Vec<(&'static str, String)> {
+fn rule_summary(
+    t: RepricingMsg,
+    p: Pilot,
+    rule: &RepricingRule,
+    categories: Option<&[RepricingCategory]>,
+) -> Vec<(&'static str, String)> {
     let d = &rule.directive;
     let cur = d.currency_code.as_deref();
     let unknown = || p.repricing_unknown_setting().to_owned();
     let when = if rule.conditions.is_empty() {
         t.body_condition_none().to_owned()
     } else {
-        rule.conditions.iter().map(|c| condition(t, p, c)).collect::<Vec<_>>().join(" \u{b7} ")
+        rule.conditions.iter().map(|c| condition(t, p, c, categories)).collect::<Vec<_>>().join(" \u{b7} ")
     };
     let offset = match &d.offset {
         RepricingOffset::Percent { percent } => {
@@ -1562,7 +1587,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                     <li class={Card}>
                         <h3 class={Strong}>{t.body_rule(&(index + 1).to_string())}</h3>
                         <dl class={Pairs}>
-                            for (key, value) in rule_summary(t, p, rule) {
+                            for (key, value) in rule_summary(t, p, rule, screen.categories.as_deref()) {
                                 <div>
                                     <dt>{key}</dt>
                                     <dd>{&value}</dd>

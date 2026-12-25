@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { AppendToStreamInput, EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createRepricingPolicyRuntime, PolicyControlValidationError } from "./runtime";
+import type { CatalogCategoryAncestryReader } from "../domain/category-labels";
 import { RepricingPolicyValidationError, type ReviseRepricingPolicyCommand } from "../domain/domain";
 import {
   createMemoryRepricingConfigurationWriter,
@@ -58,7 +59,7 @@ function queryStub(rows: readonly Record<string, unknown>[] = []): PgQueryable {
   return { query: async <T>() => ({ rows: rows as T[] }) };
 }
 
-function createRuntime(db: PgQueryable = queryStub()) {
+function createRuntime(db: PgQueryable = queryStub(), catalogCategoryAncestry?: CatalogCategoryAncestryReader) {
   const eventStore = createMemoryEventStore();
   return {
     services: createRepricingPolicyRuntime({
@@ -66,6 +67,7 @@ function createRuntime(db: PgQueryable = queryStub()) {
       db,
       configuration: createMemoryRepricingConfigurationWriter(eventStore.store),
       goalAdoptions: async () => [],
+      ...(catalogCategoryAncestry ? { catalogCategoryAncestry } : {}),
     }),
     events: eventStore.allEvents,
   };
@@ -87,6 +89,45 @@ const rule = {
 };
 
 describe("createRepricingPolicyRuntime", () => {
+  describe("listCategories", () => {
+    const singles = (id: string) => ({ id, name: "Singles", status: "active", listingCount: 1 });
+    const db = queryStub([singles("p"), singles("m")]);
+    const numbered = [
+      { ...singles("m"), path: [], label: "Singles #1" },
+      { ...singles("p"), path: [], label: "Singles #2" },
+    ];
+
+    it("asks Catalog once for the categories it lists and labels each with its game", async () => {
+      const ancestry = vi.fn<CatalogCategoryAncestryReader>(async () => [
+        { id: "p", name: "Singles", parentId: "pokemon", status: "active" },
+        { id: "pokemon", name: "Pokemon TCG", parentId: null, status: "active" },
+        { id: "m", name: "Singles", parentId: "magic", status: "active" },
+        { id: "magic", name: "Magic: The Gathering", parentId: null, status: "archived" },
+      ]);
+      await expect(createRuntime(db, ancestry).services.listCategories("acc_seller")).resolves.toEqual([
+        { ...singles("m"), path: ["Magic: The Gathering"], label: "Magic: The Gathering Singles" },
+        { ...singles("p"), path: ["Pokemon TCG"], label: "Pokemon TCG Singles" },
+      ]);
+      expect(ancestry).toHaveBeenCalledExactlyOnceWith(["p", "m"]);
+    });
+
+    it("still lists them, numbered, when Catalog cannot be read, and logs no message", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const failing = async () => {
+        throw Object.assign(new Error("connection to catalog.internal refused"), { code: "ECONNREFUSED" });
+      };
+      await expect(createRuntime(db, failing).services.listCategories("acc_seller")).resolves.toEqual(numbered);
+      expect(warn.mock.calls).toEqual([
+        ["pricing.repricing-categories.ancestry-read-failed", { name: "Error", code: "ECONNREFUSED" }],
+      ]);
+      warn.mockRestore();
+    });
+
+    it("numbers them where the host supplies no Catalog read", async () => {
+      await expect(createRuntime(db).services.listCategories("acc_seller")).resolves.toEqual(numbered);
+    });
+  });
+
   it("accepts and installs halt and lifecycle writes with only the owner connection available", async () => {
     let leased = false;
     const oneSlotPool: PgTransactionalPool = {

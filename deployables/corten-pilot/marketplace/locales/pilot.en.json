@@ -1141,7 +1141,10 @@
     "preview_first": "Preview this policy and let the preview finish before you activate it.",
     "changed": "Your settings changed since this preview. Preview again to activate them.",
     "policy_actions": "Policy actions",
-    "unknown_setting": "A setting this page can't show yet"
+    "unknown_setting": "A setting this page can't show yet",
+    "category_unlisted": "A category that's no longer listed",
+    "category_unlisted_of": "A category that's no longer listed ({number} of {total})",
+    "category_unread": "A category we can't name right now"
   },
   "recommendations": {
     "pages": "Recommendation pages"
