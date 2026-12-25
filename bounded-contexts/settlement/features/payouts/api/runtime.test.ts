@@ -5071,9 +5071,9 @@ describe("payout relocation preserves ordered effects and transaction rollback",
         (
           [
             ["gave no answer", () => new Error("The provider did not answer.")],
-            ["was busy", () => new ProviderAdapterError("rate_limit", "Too many requests.", 429)],
-            ["was still handling the key", () => new ProviderAdapterError("idempotency_key_in_use", "In use.", 409)],
-            ["had a server error", () => new ProviderAdapterError("api_error", "Something went wrong.", 503)],
+            ["was busy", () => new ProviderAdapterError("provider_unavailable", "Too many requests.", 429)],
+            ["was still handling the key", () => new ProviderAdapterError("capability_missing", "In use.", 409)],
+            ["had a server error", () => new ProviderAdapterError("provider_unavailable", "Server error.", 503)],
             ["refused for now", () => new ProviderAdapterError("balance_insufficient", "Insufficient funds.", 400)],
           ] as const
         ).map(([answer, error]) => [step, answer, error] as const),
