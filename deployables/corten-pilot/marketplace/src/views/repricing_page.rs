@@ -13,8 +13,8 @@
 //! 64rem.
 use corten::{SubmitKey, i18n::Currency, prelude::*};
 use platform::{
-    callout::Callout,
     buttons::{destructive, outline, primary},
+    callout::Callout,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},

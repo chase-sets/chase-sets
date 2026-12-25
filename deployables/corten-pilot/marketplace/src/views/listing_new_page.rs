@@ -10,7 +10,10 @@
 //! the form again rather than choosing a match or writing. With JavaScript the parts that change
 //! (`NewListingParts`) are patched, and the photo input, outside them, keeps its files.
 use corten::{i18n::Currency, prelude::*};
-use platform::{callout::Callout, buttons::{ghost, outline, primary}};
+use platform::{
+    buttons::{ghost, outline, primary},
+    callout::Callout,
+};
 
 use super::{fold::Fold, on_marketplace, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
 use crate::{

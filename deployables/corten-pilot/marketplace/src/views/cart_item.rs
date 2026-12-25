@@ -4,8 +4,8 @@
 use corten::{prelude::*, view::AttrValue};
 use corten_ui::{Number, NumberField};
 use platform::{
-    callout::Callout,
     buttons::{ghost, outline},
+    callout::Callout,
     ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},

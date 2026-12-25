@@ -3,7 +3,10 @@
 //! the ids the addition is made with. Its own stylesheet, so a page that patches it in from another
 //! area's handler (search, from `POST /items/{slug}`) has its rules.
 use corten::prelude::*;
-use platform::{callout::Callout, buttons::{outline, primary}};
+use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
+};
 
 use crate::{
     saving::{self, SaveInput, SaveState},

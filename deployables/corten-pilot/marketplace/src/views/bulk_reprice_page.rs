@@ -6,8 +6,8 @@
 //! phone; the job's four counts are the kit's Stats.
 use corten::{SubmitKey, prelude::*};
 use platform::{
-    callout::Callout,
     buttons::{ghost, outline, primary},
+    callout::Callout,
     ui::stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
 };
 

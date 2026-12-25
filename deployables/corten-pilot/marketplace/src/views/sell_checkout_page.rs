@@ -17,8 +17,8 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    callout::Callout,
     buttons::{outline, primary},
+    callout::Callout,
     numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{

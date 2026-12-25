@@ -39,6 +39,12 @@ Surface treatment is separate from layout and semantics. A heading still belongs
 surface for page furniture, nest elevated surfaces, or use a surface role to signal a status that
 belongs to a badge or alert.
 
+A message set apart from the content (something failed, needs doing, is done, or is worth knowing) is
+the soft kit alert everywhere. In Corten, write it as `Callout::INFO`, `SUCCESS`, `WARNING`, or
+`DANGER` on an element that keeps its own role, focus, and id. A page may place that box but not
+paint one of its own: `check:corten-paint-drift` counts the page rules that fill a box with a status
+color, allows none in the marketplace, and lets the remaining ones only go down.
+
 The `spotlight` role is a dark foil field in both color modes. Its background, card, foreground,
 and border use the canonical `spotlight-*` tokens exported to Corten; consumers must not substitute
 page-local hex values for this role. In Corten its element also carries `data-theme="dark"`, so a

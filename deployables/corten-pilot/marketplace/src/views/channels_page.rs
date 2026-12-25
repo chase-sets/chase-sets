@@ -12,8 +12,8 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    callout::Callout,
     buttons::{outline, primary},
+    callout::Callout,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         steps::{Step, StepState, Steps, StepsLayout},
@@ -2966,9 +2966,12 @@ fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerS
         <section class={Section} aria-labelledby="staged-status">
             <h2 id="staged-status" class={PartTitle}>{title}</h2>
             <div
-                class={Callout::INFO}
+                class={if matches!(status.kind.as_str(), "staged-applied" | "moving-live") {
+                    Callout::INFO
+                } else {
+                    Callout::WARNING
+                }}
                 data-staged-status={status.kind.as_str()}
-                data-tone={if matches!(status.kind.as_str(), "staged-applied" | "moving-live") { "info" } else { "warning" }}
                 role="status"
             >
                 if let Some(hold) = status.holds.first() {

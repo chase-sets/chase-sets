@@ -22,8 +22,8 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    callout::Callout,
     buttons::{outline, primary},
+    callout::Callout,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},

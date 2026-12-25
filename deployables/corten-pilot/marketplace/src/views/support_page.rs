@@ -12,8 +12,8 @@
 use corten::{i18n::Currency, prelude::*};
 use corten_ui::RequiredWhen;
 use platform::{
-    callout::Callout,
     buttons::{destructive, outline, primary},
+    callout::Callout,
     ui::badge::{Badge, BadgeEmphasis},
 };
 

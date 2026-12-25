@@ -2,8 +2,8 @@
 use corten::prelude::*;
 use corten_ui::PrintButton;
 use platform::{
-    callout::Callout,
     buttons::{outline, primary},
+    callout::Callout,
     ui::{
         input::Input,
         missing_picture::MissingPicture,

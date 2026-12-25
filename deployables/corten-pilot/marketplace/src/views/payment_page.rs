@@ -30,8 +30,8 @@ use crate::{
     text::{PaymentMsg, Pilot},
 };
 use platform::{
-    callout::Callout,
     buttons::{outline, primary},
+    callout::Callout,
     money::cents,
     surface::{Elevation, Surface},
     ui::{

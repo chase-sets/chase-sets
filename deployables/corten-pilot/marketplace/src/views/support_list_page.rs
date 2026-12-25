@@ -17,8 +17,8 @@ use corten::{
 };
 use corten_ui::CheckboxGroup;
 use platform::{
-    callout::Callout,
     buttons::{outline, primary},
+    callout::Callout,
     theme::gap_2,
     ui::{
         accordion::Accordion,

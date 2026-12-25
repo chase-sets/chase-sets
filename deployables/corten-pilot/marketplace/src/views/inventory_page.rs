@@ -12,8 +12,8 @@
 //! open; the dialog is modal once it joins the page (corten-ui's `dialog::modal`).
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 use platform::{
-    callout::Callout,
     buttons::{ghost, outline, primary},
+    callout::Callout,
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
     ui::{

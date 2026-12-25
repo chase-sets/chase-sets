@@ -8,8 +8,8 @@
 //! the page.
 use corten::{i18n::Currency, prelude::*};
 use platform::{
-    callout::Callout,
     buttons::{outline, primary},
+    callout::Callout,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         phone_summary::PhoneSummary,

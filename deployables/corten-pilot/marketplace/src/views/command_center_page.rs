@@ -11,8 +11,8 @@
 //! control is at least 2.75rem tall.
 use corten::prelude::*;
 use platform::{
-    callout::Callout,
     buttons::{outline, primary},
+    callout::Callout,
     glyphs,
     theme::gap_1,
     ui::{

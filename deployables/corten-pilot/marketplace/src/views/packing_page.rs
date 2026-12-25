@@ -22,8 +22,8 @@ use crate::{
     text::{Pilot, ShipmentsMsg},
 };
 use platform::{
-    callout::Callout,
     buttons::{outline, primary},
+    callout::Callout,
     search::{SearchBox, SearchGlyph},
     theme::gap_1,
     ui::{

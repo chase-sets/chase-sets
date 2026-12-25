@@ -16,8 +16,8 @@ use corten::{
     prelude::*,
 };
 use platform::{
-    callout::Callout,
     buttons::{outline, primary},
+    callout::Callout,
     glyphs,
     ink_foil::{Density, FoilPanel},
     surface::{Elevation, Surface},

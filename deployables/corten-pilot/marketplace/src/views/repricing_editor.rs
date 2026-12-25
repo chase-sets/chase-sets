@@ -17,7 +17,10 @@
 //! the same attempt, so sending it again is the same request (marketplace keys its request by what
 //! it saves, `requestKeys`).
 use corten::{SubmitKey, prelude::*};
-use platform::{callout::Callout, buttons::{outline, primary}};
+use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
+};
 use serde_json::Value;
 
 use super::repricing_page::{

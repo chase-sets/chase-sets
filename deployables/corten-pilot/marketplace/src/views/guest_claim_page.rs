@@ -10,9 +10,9 @@
 //! form reads well.
 use corten::prelude::*;
 use platform::{
-    callout::Callout,
     auth::{PASSKEY_LABEL, passkey},
     buttons::{outline, primary},
+    callout::Callout,
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 

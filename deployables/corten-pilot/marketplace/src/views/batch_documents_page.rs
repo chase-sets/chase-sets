@@ -24,7 +24,10 @@
 //! or `@page batch-documents-page-thermal`).
 use corten::prelude::*;
 use corten_ui::PrintButton;
-use platform::{callout::Callout, buttons::{outline, primary}};
+use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
+};
 
 use super::{Fold, channels_page::provider_word, pick_page::card_details};
 use crate::{

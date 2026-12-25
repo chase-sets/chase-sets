@@ -9,8 +9,8 @@ use corten::prelude::*;
 use corten::script::ElementId;
 use platform::ui::motion::{Effect, Motion, SheetGrip};
 use platform::{
-    callout::Callout,
     buttons::{ghost, outline, primary},
+    callout::Callout,
     numeric_value::MoneyDisplay,
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},

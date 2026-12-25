@@ -7,8 +7,8 @@
 //! kit's Stats.
 use corten::prelude::*;
 use platform::{
-    callout::Callout,
     buttons::{ghost, outline, primary},
+    callout::Callout,
     numeric_value::MoneyDisplay,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},

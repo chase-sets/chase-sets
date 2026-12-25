@@ -5,8 +5,8 @@
 use corten::prelude::*;
 use corten_ui::CopyButton;
 use platform::{
-    callout::Callout,
     buttons::{outline, primary},
+    callout::Callout,
     section::Section,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},

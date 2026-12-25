@@ -12,8 +12,8 @@
 use corten::prelude::*;
 use corten_ui::CopyButton;
 use platform::{
-    callout::Callout,
     buttons::{destructive, ghost, outline, primary},
+    callout::Callout,
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 

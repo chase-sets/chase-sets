@@ -8,8 +8,8 @@ use corten::prelude::*;
 use corten::script::ElementId;
 use platform::ui::motion::{Effect, Motion, gesture};
 use platform::{
-    callout::Callout,
     buttons::{ghost, outline, primary},
+    callout::Callout,
     chart::{self, Chart, TimeSeries},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},

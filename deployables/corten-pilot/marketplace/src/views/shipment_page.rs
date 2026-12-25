@@ -479,13 +479,13 @@ fn LabelNews<'a>(p: Pilot, s: &'a ShipmentDetail) -> impl Render {
     });
     html! {
         if let Some(error) = &s.label_error_message {
-            <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Outline}>
+            <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
                 <strong>{p.shipment_label_failed()}</strong>
                 <p>{error}</p>
             </Alert>
         }
         if let Some(refund) = refund {
-            <Alert variant={AlertVariant::Neutral} emphasis={AlertEmphasis::Outline}>
+            <Alert variant={AlertVariant::Neutral} emphasis={AlertEmphasis::Soft}>
                 <strong>{p.shipment_refund_title()}</strong>
                 <p>{refund}</p>
                 if let Some(reference) = &s.label_refund_reference {
@@ -494,7 +494,7 @@ fn LabelNews<'a>(p: Pilot, s: &'a ShipmentDetail) -> impl Render {
             </Alert>
         }
         for status in s.postage_label_operations.iter().filter_map(|o| unused_label(p, o)) {
-            <Alert variant={AlertVariant::Neutral} emphasis={AlertEmphasis::Outline}>
+            <Alert variant={AlertVariant::Neutral} emphasis={AlertEmphasis::Soft}>
                 <strong>{p.shipment_unused_label_title()}</strong>
                 <p>{status}</p>
                 <p>{p.shipment_unused_label_cost()}</p>

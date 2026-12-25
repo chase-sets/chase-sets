@@ -33,8 +33,8 @@ use crate::{
     text::{CheckoutMsg, PaymentMsg, Pilot},
 };
 use platform::{
-    callout::Callout,
     buttons::{outline, primary},
+    callout::Callout,
     ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
@@ -368,9 +368,11 @@ fn step_state(p: Pilot, status: &str) -> StepState<'static> {
 #[component(css = CheckoutPage)]
 fn PageNotice<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
     let notice: Option<(&str, String, Callout)> = screen.notice.as_ref().map(|n| match n {
-        Notice::CartReview(count) => {
-            (t.page_checkout_needs_cart_review(), t.page_checkout_needs_cart_review_items(*count as u64).to_string(), Callout::WARNING)
-        }
+        Notice::CartReview(count) => (
+            t.page_checkout_needs_cart_review(),
+            t.page_checkout_needs_cart_review_items(*count as u64).to_string(),
+            Callout::WARNING,
+        ),
         Notice::FulfillmentChanged(reasons) => (
             t.page_fulfillment_changed(),
             reasons.clone().unwrap_or_else(|| t.page_fulfillment_changed_description().to_owned()),

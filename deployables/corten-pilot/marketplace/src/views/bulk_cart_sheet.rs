@@ -4,8 +4,8 @@
 //! search page is drawn with it open.
 use corten::prelude::*;
 use platform::{
-    callout::Callout,
     buttons::{outline, primary},
+    callout::Callout,
     ui::{
         icon::Icon,
         motion::{Effect, Motion},
