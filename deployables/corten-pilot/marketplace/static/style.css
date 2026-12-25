@@ -181,6 +181,7 @@ input[type="file"] {
 /* The kit's Select is drawn by the page, where Chrome's own arrow is a solid triangle from the font.
    This is the thin arrow every other select has; its border keeps it in forced colors. */
 select::picker-icon {
+  flex: none;
   width: 0.4375rem;
   height: 0.4375rem;
   margin-inline-end: 0.125rem;
