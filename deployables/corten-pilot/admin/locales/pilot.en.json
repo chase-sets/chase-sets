@@ -76,7 +76,7 @@
     "view": "View",
     "items_one": "{count} item",
     "items_other": "{count} items",
-    "close": "Close",
+    "back": "Go back",
     "breadcrumbs": "Breadcrumbs",
     "refused": "The change was not made.",
     "assignable_badges": "Assign or remove badges",

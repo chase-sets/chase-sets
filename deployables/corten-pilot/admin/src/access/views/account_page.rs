@@ -217,7 +217,7 @@ fn Confirmed<'a>(
                 {note}
                 <div class={Buttons}>
                     <button type="button" class={outline()} command="close" commandfor={&dialog}>
-                        {p.access_close()}
+                        {p.access_back()}
                     </button>
                     <button type="submit" class={destructive()}>{confirm}</button>
                 </div>
@@ -462,7 +462,7 @@ fn Team<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub) -> impl Render {
                         </label>
                         <div class={Buttons}>
                             <button type="button" class={outline()} command="close" commandfor={&invite}>
-                                {p.access_close()}
+                                {p.access_back()}
                             </button>
                             <button type="submit" class={primary()}>{t.team_invite()}</button>
                         </div>
@@ -1046,7 +1046,7 @@ pub fn SessionPage<'a>(t: Acc, p: Pilot, screen: &'a SessionScreen) -> impl Rend
                         </p>
                         <div class={Buttons}>
                             <button type="button" class={outline()} command="close" commandfor={&revoke}>
-                                {p.access_close()}
+                                {p.access_back()}
                             </button>
                             <button type="submit" class={destructive()}>{t.session_detail_revoke_confirm_action()}</button>
                         </div>

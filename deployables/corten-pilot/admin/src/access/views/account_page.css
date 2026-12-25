@@ -23,7 +23,7 @@
   justify-content: space-between;
 }
 .head > h1 {
-  margin: 0;
+  margin: 0 0 var(--space-2);
   line-height: 1.2;
 }
 .pills {
@@ -217,7 +217,8 @@
   margin: 0 0 var(--space-2);
   font: 600 1.125rem/1.4 var(--font-display);
 }
-.confirm p {
+/* No more weight than the class, so a notice in the dialog keeps its own color and spacing. */
+.confirm :where(p) {
   margin: 0 0 var(--space-4);
   color: var(--color-text-secondary);
 }
