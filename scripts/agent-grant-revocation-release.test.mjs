@@ -1,9 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -459,7 +459,7 @@ describe("revocation release CLI decisions", () => {
     await main(args("activate"), f);
     const podExecs = [f.spawn.mock.calls[0][1], ...f.calls.filter((call) => call[1] === "exec")];
     for (const call of podExecs) {
-      expect(call.slice(call.indexOf("--") + 1).slice(0, 4)).toEqual([
+      expect(call.slice(call.indexOf("env")).slice(0, 4)).toEqual([
         "env",
         "pnpm_config_reporter=silent",
         "pnpm",
@@ -479,6 +479,61 @@ describe("revocation release CLI decisions", () => {
     expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({
       proof: f.writes[0],
       receipt: { state: "activated", proofDigest: proofDigest(f.writes[0]) },
+    });
+  });
+  describe.each(["prepare", "check-rollback"])("%s reads the pod's status", (action) => {
+    const bundle = "deployables/platform-api/dist/activate-agent-grant-revocation.js";
+    const sourceCommand = [
+      "--silent --filter @chase-sets/app-platform-api exec tsx",
+      "scripts/activate-agent-grant-revocation.mts --status",
+    ].join(" ");
+    /** Runs the pod command in a real shell, inside an image that has `files` and a pnpm that starts the source. */
+    function podFixture(files) {
+      const f = fixture();
+      const app = join(directory, "app");
+      const bin = join(directory, "bin");
+      const trace = join(directory, "trace");
+      for (const path of [join(app, "deployables/platform-api/dist"), bin]) mkdirSync(path, { recursive: true });
+      for (const [name, contents] of Object.entries(files)) writeFileSync(join(app, name), contents);
+      writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "pnpm $*" >> "$TRACE"\necho '${JSON.stringify(activated)}'\n`, {
+        mode: 0o755,
+      });
+      const run = (file, command, input) => {
+        if (command[0] !== "exec") return f.run(file, command, input);
+        const [shell, ...rest] = command.slice(command.indexOf("--") + 1);
+        expect(shell).toBe("sh");
+        return execFileSync(process.platform === "win32" ? gitBash : shell, rest, {
+          cwd: app,
+          encoding: "utf8",
+          stdio: ["pipe", "pipe", "pipe"],
+          env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, TRACE: trace },
+        });
+      };
+      return { ...f, run, started: () => [...new Set(readFileSync(trace, "utf8").trim().split("\n"))] };
+    }
+    const bundled = (body) =>
+      `require("node:fs").appendFileSync(process.env.TRACE, "bundle " + process.argv.slice(2).join(" ") + " in " + require("node:path").basename(process.cwd()) + "\\n");\n${body}\n`;
+
+    it("from the source while the serving image has no bundle for it", async () => {
+      const f = podFixture({ "deployables/platform-api/dist/bootstrap.js": "process.exit(1);" });
+      await main(args(action), f);
+      expect(f.started()).toEqual([`pnpm ${sourceCommand}`]);
+    });
+    it("from the bundle, in the directory the source starts in", async () => {
+      const f = podFixture({ [bundle]: bundled(`console.log(${JSON.stringify(JSON.stringify(activated))});`) });
+      await main(args(action), f);
+      expect(f.started()).toEqual(["bundle --status in platform-api"]);
+    });
+    it.each([
+      ["refuses", `console.error(${JSON.stringify(permissionDenied)}); process.exitCode = 1;`, permissionDenied],
+      ["cannot load", 'require("./missing-chunk.js");', "revocation_status_exec_failed"],
+    ])("and never starts the source when the bundle %s", async (_name, body, refusal) => {
+      const f = podFixture({ [bundle]: bundled(body) });
+      await expect(main(args(action), f)).rejects.toThrow(refusal);
+      expect(f.started()).toEqual(["bundle --status in platform-api"]);
+      expect(f.applied).toEqual([]);
+      expect(f.deleted).toEqual([]);
+      if (action === "prepare") expect(status()).toMatchObject({ result: "refused", refusal });
     });
   });
   it.each(["prepare", "activate"])("%s passes over evicted pods that will never run again", async (action) => {

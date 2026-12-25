@@ -246,6 +246,7 @@ const cortenPilotCheckPaths = [
   /^bounded-contexts\/[^/]+\/context\.json$/,
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
   /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
+  /^infrastructure\/platform-runtime\/mcp-activity-reasons\.ts$/,
 ];
 
 function expectedCortenPilotCheck(changedFiles) {
@@ -5199,6 +5200,14 @@ describe("change-scope", () => {
 
     expect(select(dimensions + "seed.ts")).toBe(true);
     expect(select(dimensions + "route.ts")).toBe(false);
+  });
+
+  it("requires the Corten pilot check when the agent activity reasons change, whose sentences it tests", () => {
+    const runtime = "infrastructure/platform-runtime/";
+    const select = (file) => classifyChanges({ changedFiles: [file], workspaces: [] }).cortenPilotCheckRequired;
+
+    expect(select(runtime + "mcp-activity-reasons.ts")).toBe(true);
+    expect(select(runtime + "mcp-activity-reasons.test.ts")).toBe(false);
   });
 
   it("routes Helm chart changes through ordinary staged deployment without a docker image", () => {
