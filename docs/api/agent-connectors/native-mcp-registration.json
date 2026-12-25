@@ -1850,7 +1850,7 @@
     {
       "name": "channels.get-sale-earnings",
       "title": "Get Sale Earnings",
-      "description": "Read what imported TCGplayer sales earned after refunds, fees, postage and the cards' cost, and which parts are still unknown.",
+      "description": "Read what TCGplayer and eBay sales earned after refunds, fees, postage and the cards' cost, and which parts are still unknown.",
       "service_id": "channels",
       "risk": "read",
       "access_scope": "account",
@@ -1934,6 +1934,7 @@
             "additionalProperties": false,
             "required": [
               "total",
+              "refund",
               "fees",
               "postage",
               "cost"
@@ -1943,9 +1944,13 @@
                 "type": "integer",
                 "description": "Sales whose order total is not known."
               },
+              "refund": {
+                "type": "integer",
+                "description": "Sales whose refunds are not known."
+              },
               "fees": {
                 "type": "integer",
-                "description": "Sales whose marketplace fees are not known."
+                "description": "Sales whose TCGplayer or eBay fees are not known."
               },
               "postage": {
                 "type": "integer",
@@ -1959,7 +1964,7 @@
           },
           "gross": {
             "type": "string",
-            "description": "What buyers paid for the complete sales, in US dollars."
+            "description": "Order totals of the complete sales before refunds, in US dollars. eBay's leave out the sales tax eBay collects."
           },
           "refund": {
             "type": "string",
@@ -1967,7 +1972,7 @@
           },
           "fees": {
             "type": "string",
-            "description": "Marketplace fees on the complete sales, in US dollars."
+            "description": "Fees TCGplayer and eBay reported on the complete sales, in US dollars."
           },
           "postage": {
             "type": "string",
@@ -1993,6 +1998,7 @@
               "description": "What one sale earned. An amount is null when it is not known, never zero.",
               "additionalProperties": false,
               "required": [
+                "channel",
                 "orderNumber",
                 "soldAt",
                 "quantity",
@@ -2007,6 +2013,14 @@
                 "uncostedItemId"
               ],
               "properties": {
+                "channel": {
+                  "type": "string",
+                  "description": "Where the order was sold.",
+                  "enum": [
+                    "tcgplayer",
+                    "ebay"
+                  ]
+                },
                 "orderNumber": {
                   "type": "string",
                   "description": "The channel's order number."
@@ -2024,10 +2038,13 @@
                     "string",
                     "null"
                   ],
-                  "description": "What the buyer paid, in US dollars."
+                  "description": "The order total before refunds, in US dollars. For eBay, items and delivery after discounts, without the sales tax eBay collects."
                 },
                 "refund": {
-                  "type": "string",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
                   "description": "What was refunded, in US dollars."
                 },
                 "fees": {
@@ -2035,7 +2052,7 @@
                     "string",
                     "null"
                   ],
-                  "description": "Marketplace fees, in US dollars."
+                  "description": "The fees TCGplayer or eBay reported on the order, in US dollars."
                 },
                 "postage": {
                   "type": [
@@ -2066,6 +2083,7 @@
                     "description": "Part.",
                     "enum": [
                       "total",
+                      "refund",
                       "fees",
                       "postage",
                       "cost"
