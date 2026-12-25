@@ -11,7 +11,7 @@ export function looseFolds(region) {
           fold.clientHeight -
           [inside.paddingTop, inside.paddingBottom, margins.marginTop, margins.marginBottom]
             .map(parseFloat)
-            .reduce((sum, length) => sum + length, summary.getBoundingClientRect().height);
+            .reduce((sum, length) => sum + length, summary.offsetHeight);
         return [summary.innerText.trim().slice(0, 40), Math.round(spare)];
       })
       .filter(([, spare]) => spare > 1),
