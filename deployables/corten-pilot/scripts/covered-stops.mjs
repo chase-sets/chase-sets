@@ -1,7 +1,7 @@
 /**
  * Tabs through a page's `<main>`: how many controls the keyboard stopped at, and each one that a fixed or
  * stuck bar covered in part, or that stood off the screen, while it had focus. `left` says the keyboard went
- * on past `<main>`, so every control was looked at.
+ * on to a control past `<main>`, so every control was looked at. Focus a page dropped is one of `covered`.
  */
 export async function coveredStops(page, limit = 250) {
   const covered = [];
@@ -21,6 +21,7 @@ export async function coveredStops(page, limit = 250) {
     await page.waitForTimeout(34);
     const found = await page.evaluate(() => {
       const el = document.activeElement;
+      if (!el || el === document.body) return "the page dropped focus";
       if (!el?.closest("main")) return null;
       const box = el.getBoundingClientRect();
       const words = el.getAttribute("aria-label") ?? (el.innerText || el.name) ?? "";
@@ -45,6 +46,7 @@ export async function coveredStops(page, limit = 250) {
     });
     if (found === null) return { covered, stops, left: true };
     if (found) covered.push(found);
+    if (found === "the page dropped focus") break;
   }
   return { covered, stops, left: false };
 }
