@@ -228,6 +228,50 @@ describe("Saved List discovery application", () => {
     });
   });
 
+  it.each(["new", "existing"] as const)(
+    "refuses a line id another List holds before writing to a(n) %s List",
+    async (kind) => {
+      const tokens = createSavedListAdditionTokens();
+      const heldBy = createSavedListAdditionTokens().newListId;
+      const query = vi.fn(async (sql: string, values: readonly unknown[] = []) => ({
+        rows:
+          sql.includes("collections_saved_list_lines") && values[0] === tokens.lineId && values[1] !== heldBy
+            ? [{ line_id: tokens.lineId }]
+            : [],
+      }));
+      const { discovery, savedLists, allEvents } = setup({ query } as unknown as PgQueryable);
+      const create = { commandId: tokens.newListCommandId, ownerAccountId, title: "Trade targets" };
+      if (kind === "existing") await savedLists.createSavedList({ ...create, listId: tokens.newListId }, context);
+      const before = allEvents.length;
+      const request = {
+        ownerAccountId,
+        destination:
+          kind === "existing"
+            ? { kind, listId: tokens.newListId }
+            : { kind, listId: tokens.newListId, createCommandId: tokens.newListCommandId, title: "Trade targets" },
+        addCommandId: tokens.addCommandId,
+        lineId: tokens.lineId,
+        product: product(),
+        trackedQuantity: 1,
+        sourceSurface: "search" as const,
+      };
+      await expect(discovery.addProduct(request, context)).rejects.toMatchObject({
+        name: "SavedListDiscoveryError",
+        code: "invalid-request",
+      });
+      expect(allEvents).toHaveLength(before);
+
+      // The List that holds the line may repeat its own request.
+      await savedLists.createSavedList(
+        { ...create, commandId: createSavedListAdditionTokens().newListCommandId, listId: heldBy },
+        context,
+      );
+      const own = { ...request, destination: { kind: "existing" as const, listId: heldBy } };
+      expect((await discovery.addProduct(own, context)).response.command.receipt.replayed).toBe(false);
+      expect((await discovery.addProduct(own, context)).response.command.receipt.replayed).toBe(true);
+    },
+  );
+
   it("analytics-guest-response-preserved claims one guest intent idempotently for the same account and destination", async () => {
     const memory = createIntentDb();
     const { discovery, savedLists, allEvents } = setup(memory.db);
