@@ -1,17 +1,17 @@
 {
   "dir": "bounded-contexts/pricing/features/market-estimates/read-model/market-estimate-runner",
   "holds": "The Pricing market price estimate runner holds Pricing's market price estimate upsert, the expiry of an estimate its sales no longer support, the demand curve versions and their points, and the cursors of both closers, reads the shared Fact, and binds the market estimates closer and demand curve closer jobs to the shared runner.",
-  "manifest": "1d7a697247b7c4702ad3ccaabc2dcb8b1468898bb28fc6369fa4474e0cd07b6a",
+  "manifest": "416dd66af010e590e047b0e861e4f9151a053d9dbe8718e1a776bbe0a5d1a7a0",
   "consumers": {
     "examples/market_estimate_runner_parity.rs": "93362bf12ec9c01f9194c074f26a25b142b5554142361100c6b64a37fc881695",
     "src/js.rs": "3b6f4fdf5df4047868caeb803a9146dd2faaeaed9d94318754b73a58171b4c50",
     "src/lib.rs": "33eb950e4ea1ca4a44e7e6e589e908bf4fe17456333f7cc15c54f714dd771baf",
     "src/postgres.rs": "f5590fd06620daf2a134ce78595d21c14152088997307c0d38e07c0c0e4ce1e0",
-    "src/postgres/curve.rs": "242260bd1935500a13109fbd16a5253cd7fa98d42f815cd7495665dfef04fbde",
+    "src/postgres/curve.rs": "7f89747c6d7c5fd663ce281dc6ecfacc6aea840c75d61f517418a2a7be1e05cc",
     "src/postgres/demand_curve_closer.rs": "a0bb13c74718af5310e7f18c14fe884ab508211834deb5b9b7e77e63266c34ce",
-    "src/postgres/estimate.rs": "48ceb46fe5ee15563dee390e4c47e3f47c7cbbcbce84505da2ec12966556211e",
+    "src/postgres/estimate.rs": "866ae1da5f6b150b6bbbb4ba101e10b80dc29adb54c3dc084c20c9f1ce526d19",
     "src/postgres/estimates_closer.rs": "3a5da8b52f9a8750047bddf483ac3f90a48570714aa76d561d0ea820a0a54592",
-    "src/tests.rs": "758dfa46f0aebd266877c2e1f4df6ffa085f7b6c3c40c40a7e431747ffaf9877",
-    "src/tests/curves.rs": "2289664634853177a3a55503e6e64cbe53bc247ce8e5d366128131c083ec9fd4"
+    "src/tests.rs": "753471c2bc0231f5f1c2c3881b6806dcfa5387af3a8c41504473857d6d1d5c67",
+    "src/tests/curves.rs": "2ba79f059a2d6204995700bcc585c928e9c94e4ddbeb62601e075b290c7df642"
   }
 }

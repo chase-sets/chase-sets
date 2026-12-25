@@ -137,7 +137,7 @@ const reviewedSiteContexts = {
     "f80e3e9f0740b6ad3dd65abd4390807146f896f57abae2edb2bcaff8b146d349",
   "scripts/provider-webhook-lifecycle.mjs": "60348f37a131d7b5e12d49396282334dd776a15bb4a75476efcb88cb774ea9f9",
   "scripts/release-health-db-duration-drift.mjs": "eac11de38cedc71c18765cc68ecf7c77d00b11e8c439e30d40cf0c58cb44f6ff",
-  "scripts/release-health-delivery-health.mjs": "eb804a3b550056ac2ddcb4dc981b4e49bfe02679488c697606964c2051b1f6a8",
+  "scripts/release-health-delivery-health.mjs": "dcc6321809ab752c4ff26e4854eee3c879050cd38928c9f0b4f29bc649262243",
   "scripts/release-health-flake-digest.mjs": "0930383f04e4e354b9d5be17f25cd3d146f398a981b98742df33071d05ad7888",
   "scripts/release-health-merge-group-failure-signatures.mjs":
     "914dc8a58f92785bf4a8aea33a29199ba66bc508a386caa968f3bbb50b7d9a14",

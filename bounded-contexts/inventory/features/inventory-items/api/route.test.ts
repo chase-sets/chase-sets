@@ -110,6 +110,26 @@ function createHoldServices(): InventoryHoldServices {
 }
 
 describe("inventory item routes", () => {
+  it("passes a trimmed search to the account's items and nothing at all without one", async () => {
+    const listItems = vi.fn<InventoryItemServices["listItems"]>(async () => ({ items: [], total: 3 }));
+    const app = buildApp(createItemServices({ listItems }));
+
+    const response = await app.request("/items?limit=25&offset=50&search=%20base%20set%20");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ items: [], total: 3, count: 0, limit: 25, offset: 50 });
+    expect(listItems).toHaveBeenLastCalledWith({
+      accountId: "acc_inventory",
+      limit: 25,
+      offset: 50,
+      search: "base set",
+    });
+
+    for (const path of ["/items", "/items?search=", "/items?search=%20%20"]) {
+      await app.request(path);
+      expect(listItems).toHaveBeenLastCalledWith({ accountId: "acc_inventory", limit: 50, offset: 0 });
+    }
+  });
+
   it("allows seller-selected market estimates and cost-only corrections, never costs on reductions", async () => {
     const adjustItem = vi.fn<InventoryItemServices["adjustItem"]>(async () => ({ itemId: "itm_1", version: 2 }));
     const app = buildApp(createItemServices({ adjustItem }));

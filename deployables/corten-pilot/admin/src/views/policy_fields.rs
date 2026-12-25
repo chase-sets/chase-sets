@@ -1,6 +1,9 @@
 use corten::{form::Within, prelude::*, view::Id};
 
 use super::Draft;
+use platform::buttons::{outline, primary};
+use platform::callout::Callout;
+
 use crate::{api::Payload, app::url, form::PolicyInput, text::Msg};
 
 /// The create form's id: a submit that fails replaces it.
@@ -62,7 +65,7 @@ pub fn FlagsNoLongerOffered<'a>(t: Msg, policy: &'a Payload) -> impl Render {
     let values = stored_flags_no_longer_offered(t, policy);
     (!values.is_empty()).then(|| {
         html! {
-            <div class={Warning} role="alert">
+            <div class={Callout::WARNING} role="alert">
                 <p class={WarningTitle}>{t.form_flags_no_longer_offered_title()}</p>
                 <p>{t.form_flags_no_longer_offered_description(values.join("; "))}</p>
             </div>
@@ -261,7 +264,7 @@ pub fn CreateForm<'a>(t: Msg, form: &'a Draft<PolicyInput>) -> impl Patch {
         <form class={Form} id={CreateFormId} method="post" action={url::Policies::default()} data-patch>
             {form.errors.form_message()}
             <PolicyFields t={t} form_id={CreateFormId} form={form} />
-            <div class={Actions}><button type="submit">{t.list_create_draft_action()}</button></div>
+            <div class={Actions}><button type="submit" class={primary()}>{t.list_create_draft_action()}</button></div>
         </form>
     }
 }
@@ -279,7 +282,7 @@ pub fn ReviseForm<'a>(t: Msg, id: &'a str, form: &'a Draft<PolicyInput>) -> impl
         <form class={Form} id={ReviseFormId} method="post" action={url::Revise { id }} data-patch>
             {form.errors.form_message()}
             <PolicyFields t={t} form_id={ReviseFormId} form={form} />
-            <div class={Actions}><button type="submit">{t.detail_save_revision()}</button></div>
+            <div class={Actions}><button type="submit" class={primary()}>{t.detail_save_revision()}</button></div>
             <fieldset class={Group}>
                 <legend>{t.detail_preview()}</legend>
                 <div class={Grid}>
@@ -342,7 +345,7 @@ pub fn ReviseForm<'a>(t: Msg, id: &'a str, form: &'a Draft<PolicyInput>) -> impl
                 </div>
                 <Choices name={f.preview_physical_flags} options={&flags} checked={&i.preview_physical_flags} />
                 <div class={Actions}>
-                    <button type="submit" class={Secondary} formaction={url::Preview { id }}>
+                    <button type="submit" class={outline()} formaction={url::Preview { id }}>
                         {t.detail_preview_result_action()}
                     </button>
                 </div>

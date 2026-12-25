@@ -37,6 +37,7 @@ use corten::{
     http::{Body, HeaderMap, HeaderName, StatusCode, Uri, header},
     prelude::*,
 };
+use platform::callout::Callout;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -46,6 +47,7 @@ use crate::{
     },
     app::{Shared, read_failed, sign_in, sign_in_back_to, url},
     auth::{AgentHolder, Viewer},
+    clock::Clock,
     recovery::valid_attempt,
     text::{AgentsMsg, Pilot},
     views::{self, Layout},
@@ -306,6 +308,7 @@ pub(crate) async fn list(
     State(config): State<Shared>,
     headers: HeaderMap,
 ) -> HtmlResult {
+    let clock = Clock::of(&req);
     let caller = config.platform.caller(&headers, config.proto, None);
     let grants = match caller.agent_grants().await {
         Ok(grants) => grants,
@@ -315,7 +318,8 @@ pub(crate) async fn list(
     let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("localhost");
     let screen = ListScreen { grants, mcp_url: format!("{}://{host}/mcp", config.proto) };
     let t: AgentsMsg = req.t();
-    let view = html! { <views::AgentsPage t={t} p={req.t()} screen={&screen} /> };
+    let p: Pilot = req.t();
+    let view = html! { <views::AgentsPage t={t} p={p} clock={clock} screen={&screen} back={views::to_account(&viewer, p)} /> };
     req.screen(
         &screen,
         html! {
@@ -366,6 +370,7 @@ async fn render(
     posted: Option<Posted>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let caller = config.platform.caller(headers, config.proto, None);
     let (detail, activity) = tokio::join!(caller.agent_grant(id), caller.agent_activity(id));
     let detail = match detail {
@@ -388,7 +393,7 @@ async fn render(
     let attempt = shown.attempt.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let screen = GrantScreen { detail, activity, webhook, said: shown.said, revocation: shown.revocation, attempt, posted };
     let t: AgentsMsg = req.t();
-    let view = html! { <views::AgentPage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::AgentPage t={t} p={req.t()} clock={clock} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={screen.detail.authorization.name()} head={()}>{view}</Layout>
     };
@@ -515,6 +520,7 @@ pub(crate) async fn consent(
     headers: HeaderMap,
     Params(route): Params<crate::app::url::agent_consent::AgentConsent>,
 ) -> HtmlResult {
+    let clock = Clock::of(&req);
     let token = route.ask.consent_token.unwrap_or_default();
     let caller = config.platform.caller(&headers, config.proto, None);
     let consent = match caller.agent_consent(&token).await {
@@ -527,7 +533,7 @@ pub(crate) async fn consent(
     };
     let screen = ConsentScreen { consent, token };
     let t: AgentsMsg = req.t();
-    let view = html! { <views::AgentConsentPage t={t} screen={&screen} /> };
+    let view = html! { <views::AgentConsentPage t={t} clock={clock} screen={&screen} /> };
     let title = if screen.consent.is_some() { t.consent_title() } else { t.consent_invalid_title() };
     req.screen(&screen, html! { <Layout req={&req} viewer={Some(&viewer)} title={title} head={()}>{view}</Layout> })
 }
@@ -663,14 +669,14 @@ pub fn cap_field(cents: Option<i64>) -> String {
 }
 
 /// The pilot's words for what the last write did.
-pub fn said_words(p: Pilot, said: Said) -> (&'static str, &'static str) {
+pub fn said_words(p: Pilot, said: Said) -> (Callout, &'static str) {
     match said {
-        Said::MandateSaved => ("info", p.agents_mandate_saved()),
-        Said::WebhookSaved => ("info", p.agents_webhook_saved()),
-        Said::WebhookDisabled => ("info", p.agents_webhook_disabled()),
-        Said::GrantRevoked => ("danger", p.agents_grant_revoked()),
-        Said::MandateUnsupported => ("warning", p.agents_mandate_unsupported()),
-        Said::Failed => ("warning", p.agents_failed()),
+        Said::MandateSaved => (Callout::SUCCESS, p.agents_mandate_saved()),
+        Said::WebhookSaved => (Callout::SUCCESS, p.agents_webhook_saved()),
+        Said::WebhookDisabled => (Callout::SUCCESS, p.agents_webhook_disabled()),
+        Said::GrantRevoked => (Callout::DANGER, p.agents_grant_revoked()),
+        Said::MandateUnsupported => (Callout::WARNING, p.agents_mandate_unsupported()),
+        Said::Failed => (Callout::WARNING, p.agents_failed()),
     }
 }
 

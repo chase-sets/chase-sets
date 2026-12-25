@@ -4,7 +4,7 @@ This glossary defines the canonical terminology for the Inventory bounded contex
 
 ## Acquisition Occurrence
 
-An **Acquisition Occurrence** is Inventory-owned evidence of when a positive quantity actually entered a seller's stock and capital cycle. It is either a timezone-bearing seller/import-supplied occurrence or explicitly unknown. Event recording, upload, import commit, and item creation times never substitute for an unknown acquisition occurrence.
+An **Acquisition Occurrence** is Inventory-owned evidence of when a positive quantity actually entered a seller's stock and capital cycle. It is either a timezone-bearing seller/import-supplied occurrence or explicitly unknown. Event recording, upload, import commit, and item creation times never substitute for an unknown acquisition occurrence. New stock refuses an occurrence before 1900, on a date that does not exist, or in the future. Recorded events keep the occurrence they carry.
 
 ## Inventory Mutation Attempt
 

@@ -10,6 +10,7 @@
 //! print hides.
 use corten::prelude::*;
 use corten_ui::PrintButton;
+use platform::buttons::{outline, primary};
 
 use super::{order_page::display_reference, packing_page::address_lines, product_options::options_text};
 use crate::{
@@ -68,9 +69,9 @@ pub fn PackingSlipsPage<'a>(t: ShipmentsMsg, screen: &'a SlipsScreen, shipment_i
                                 </option>
                             </select>
                         </label>
-                        <button type="submit" class={Button} data-tone="secondary">{t.slip_change_format()}</button>
+                        <button type="submit" class={outline()}>{t.slip_change_format()}</button>
                     </form>
-                    <PrintButton label={t.slip_print()} class={Print} />
+                    <PrintButton label={t.slip_print()} class={primary()} />
                 </div>
             </div>
             <div ref={sheets} class={Sheets} data-format={screen.format.as_str()}>

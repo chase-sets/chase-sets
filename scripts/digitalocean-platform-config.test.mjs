@@ -5610,13 +5610,32 @@ describe("DigitalOcean platform configuration", () => {
       "image: ghcr.io/chase-sets/ci-mirror-pgvector-18:pg18@sha256:38681dc6eaf55308e2a4c6de392d131652dcfac70e1263e35cd9b5ea3fe39782",
     );
     expect(dbProfileJob).toContain("TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres");
-    expect(dbProfileJob).toContain("target_max_locks_per_transaction=512");
-    const relaxed = dbProfileJob.indexOf(
-      `for setting in "fsync = off" "full_page_writes = off" "max_wal_size = '4GB'"; do`,
+    // The database is created with these settings, and the job stops unless the server reports the same ones.
+    const settings = parse(platformPrWorkflow).jobs["db-tests"].services.postgres.env.POSTGRES_INITDB_ARGS;
+    expect(
+      settings
+        .split("-c ")
+        .slice(1)
+        .map((entry) => entry.trim())
+        .sort(),
+    ).toEqual([
+      "fsync=off",
+      "full_page_writes=off",
+      "max_connections=300",
+      "max_locks_per_transaction=512",
+      "max_wal_size=4GB",
+    ]);
+    expect(dbProfileJob).toContain(
+      'expected="fsync=off full_page_writes=off max_connections=300 max_locks_per_transaction=512 max_wal_size=4GB"',
     );
-    expect(relaxed).toBeGreaterThan(-1);
-    expect(relaxed).toBeLessThan(dbProfileJob.indexOf('docker restart "$POSTGRES_CONTAINER_ID"'));
-    expect(dbProfileJob).toContain('if [ "$effective" != "off,off,4GB" ]; then');
+    const confirmStep = parse(platformPrWorkflow).jobs["db-tests"].steps.find(
+      ({ name }) => name === "Confirm PostgreSQL settings for DB Profile",
+    );
+    expect(confirmStep.run).toContain("psql -h 127.0.0.1 ");
+    expect(confirmStep.run).toMatch(/if \[ "\$effective" != "\$expected" \]; then\n(?:  .*\n)*  exit 1\nfi/);
+    const settingsCheck = dbProfileJob.indexOf('if [ "$effective" != "$expected" ]; then');
+    expect(settingsCheck).toBeGreaterThan(-1);
+    expect(settingsCheck).toBeLessThan(dbProfileJob.indexOf("- name: Run DB-profile tests"));
     expect(dbProfileJob).toContain("id: platform-api-selected");
     const idIdx = dbProfileJob.indexOf("id: platform-api-selected");
     const runIdx = dbProfileJob.indexOf("- name: Run DB-profile tests");
@@ -7064,34 +7083,24 @@ cat "$GITHUB_OUTPUT"`,
     expect(representativeStep).not.toContain("continue-on-error");
     expect(representativeStep).not.toContain("|| true");
     expect(representativeStep).toContain("KUBECONFIG: ${{ runner.temp }}/chase-sets-staging.kubeconfig");
-    expect(representativeStep).toContain('[ -z "${KUBECONFIG:-}" ] || [ ! -s "$KUBECONFIG" ]');
     expect(representativeStep).toContain(
       "EXPECTED_RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}",
     );
     expect(representativeStep).toContain("EXPECTED_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}");
-    expect(representativeStep).toContain("app.kubernetes.io/component=platform-api");
-    expect(representativeStep).toContain('name == "platform-api" and .ready == true');
-    expect(representativeStep).toContain(".imageID | endswith($image_digest)");
-    expect(representativeStep).toContain('--namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"');
-    expect(representativeStep).toContain("--container platform-api");
-    expect(representativeStep).toContain("DEPLOYMENT_ENVIRONMENT=staging");
-    expect(representativeStep).toContain("REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS");
-    expect(representativeStep).toContain("STAGING_CATALOG_PROJECTION_RECOVERY_TIMEOUT_MS || '1800000'");
     expect(representativeStep).toContain(
-      'REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS="$REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS"',
+      "REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS: ${{ vars.STAGING_CATALOG_PROJECTION_RECOVERY_TIMEOUT_MS || '1800000' }}",
     );
-    expect(representativeStep).toContain("REPRESENTATIVE_COMMERCE_STATE_CONFIRM='seed staging commerce'");
-    expect(representativeStep).toContain(
-      "pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production",
+    // staging-commerce-seed.test.mjs covers what the script does with these values.
+    // Without the first cd, a recovery to a release older than the script would not find it.
+    expect(representativeStep.replace(/^ +/gm, "")).toContain(
+      [
+        'git archive "$GITHUB_SHA" scripts/staging-commerce-seed.mjs | tar -x -C "$seeder"',
+        'cd "$seeder"',
+        'node scripts/staging-commerce-seed.mjs "$GITHUB_WORKSPACE"',
+        "",
+        'cd "$GITHUB_WORKSPACE/infrastructure/digitalocean/platform"',
+      ].join("\n"),
     );
-    expect(representativeStep).toContain("kubectl cp");
-    expect(representativeStep).toContain('test -s "$evidence_path"');
-    expect(representativeStep).toContain("representative-commerce-state.evidence/v2");
-    expect(representativeStep).toContain('.type == "representative-commerce-state.complete"');
-    expect(representativeStep).toContain('.environmentName == "staging"');
-    expect(representativeStep).toContain('representative-commerce-state"\n            ]');
-    expect(representativeStep).toContain("staging-representative-commerce-state-release-binding/v1");
-    expect(representativeStep).toContain("evidenceSha256: $evidenceSha256");
     expect(uploadStep).toContain("if: always()");
     expect(uploadStep).toContain("steps.projection_convergence_gate.conclusion != 'skipped'");
     expect(uploadStep).toContain("artifacts/release-health/staging-representative-commerce-state");
@@ -7099,37 +7108,12 @@ cat "$GITHUB_OUTPUT"`,
 
     expect(deployStagingJob.indexOf(deployStep)).toBeLessThan(deployStagingJob.indexOf(representativeStep));
     expect(deployStagingJob.indexOf(representativeStep)).toBeLessThan(deployStagingJob.indexOf(buyNowStep));
-    expect(deployProductionJob).not.toContain("representative-commerce-state:production");
+    expect(deployProductionJob).not.toMatch(/representative-commerce-state:production|staging-commerce-seed/);
 
     const propagatesCommandFailure = (source) =>
       source.includes("set -euo pipefail") && !source.includes("continue-on-error") && !source.includes("|| true");
-    const threadsKubernetesCredential = (source) =>
-      source.includes("KUBECONFIG: ${{ runner.temp }}/chase-sets-staging.kubeconfig") &&
-      source.includes('[ -z "${KUBECONFIG:-}" ] || [ ! -s "$KUBECONFIG" ]');
-    const validatesEvidence = (source) =>
-      source.includes('test -s "$evidence_path"') &&
-      source.includes("representative-commerce-state.evidence/v2") &&
-      source.includes('.type == "representative-commerce-state.complete"') &&
-      source.includes('.environmentName == "staging"');
     expect(propagatesCommandFailure(representativeStep)).toBe(true);
     expect(propagatesCommandFailure(representativeStep.replace("set -euo pipefail", "set +e"))).toBe(false);
-    expect(threadsKubernetesCredential(representativeStep)).toBe(true);
-    expect(
-      threadsKubernetesCredential(
-        representativeStep.replace("KUBECONFIG: ${{ runner.temp }}/chase-sets-staging.kubeconfig", ""),
-      ),
-    ).toBe(false);
-    expect(validatesEvidence(representativeStep)).toBe(true);
-    expect(validatesEvidence(representativeStep.replace('test -s "$evidence_path"', "true"))).toBe(false);
-    expect(
-      validatesEvidence(representativeStep.replace("representative-commerce-state.evidence/v2", "malformed")),
-    ).toBe(false);
-    expect(deployProductionJob.includes("representative-commerce-state:production")).toBe(false);
-    expect(
-      `${deployProductionJob}\n pnpm --filter @chase-sets/app-platform-api run representative-commerce-state:production`.includes(
-        "representative-commerce-state:production",
-      ),
-    ).toBe(true);
   });
 
   it("checks rollback image availability without starting a builder", () => {

@@ -6,6 +6,7 @@
 //! what is being bought first; from 60rem it sits beside the step.
 use corten::prelude::*;
 use platform::{
+    callout::Callout,
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
@@ -37,6 +38,17 @@ fn price(t: CheckoutMsg, p: Pilot, source: &Source) -> MoneyDisplay {
         Some((amount, currency)) => money(t, amount, currency),
         None => MoneyDisplay::Fallback(p.start_price_unknown().to_owned()),
     }
+}
+
+/// The price of all of them when the entry names more than one, as the cart's item subtotal would.
+fn subtotal(t: CheckoutMsg, source: &Source) -> Option<MoneyDisplay> {
+    let (amount, currency) = source.price()?;
+    let quantity = source.quantity();
+    if quantity <= 1.0 || quantity.fract() != 0.0 {
+        return None;
+    }
+    let cents = platform::money::cents(amount).filter(|c| *c >= 0)?.checked_mul(quantity as i64)?;
+    Some(money(t, &format!("{}.{:02}", cents / 100, cents % 100), currency))
 }
 
 /// The page's heading and what happens next.
@@ -136,7 +148,7 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
             }
             Some(Said::Recovery(kind)) => {
                 let (title, words, (first_href, first_label), second) = recovery(t, kind, screen);
-                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                <div class={Callout::WARNING} role="alert">
                     <strong>{title}</strong>
                     <p>{words}</p>
                     <div class={Row}>
@@ -147,10 +159,10 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                             <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={href}>{label}</a>
                         }
                     </div>
-                </Alert>
+                </div>
             }
             Some(Said::EntryAmbiguous) => {
-                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                <div class={Callout::WARNING} role="alert">
                     <strong>{t.start_entry_ambiguous_title()}</strong>
                     <p>{t.start_entry_ambiguous_description()}</p>
                     <div class={Row}>
@@ -158,7 +170,7 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                             {p.start_review_cart()}
                         </a>
                     </div>
-                </Alert>
+                </div>
             }
             Some(Said::SignInRequired) => {
                 <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
@@ -168,7 +180,7 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
             }
             None => {
                 if screen.cart_needs_review() {
-                    <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                    <div class={Callout::WARNING} role="alert">
                         <strong>{t.start_cart_needs_review()}</strong>
                         <p>
                             {screen.cart.as_ref().and_then(|c| c.fact.as_deref()).unwrap_or(t.start_cart_needs_review_description())}
@@ -178,7 +190,7 @@ fn Stopped<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                                 {p.start_review_cart()}
                             </a>
                         </div>
-                    </Alert>
+                    </div>
                 }
             }
         }
@@ -298,6 +310,13 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                                 <div>
                                     <dt>{p.start_seller()}</dt>
                                     <dd>{seller}</dd>
+                                </div>
+                            }
+                            // An offer is a price for each; what it comes to is settled when a seller accepts.
+                            if let Some(subtotal) = subtotal(t, source).filter(|_| !offer) {
+                                <div class={Sum}>
+                                    <dt>{p.start_subtotal()}</dt>
+                                    <dd>{subtotal}</dd>
                                 </div>
                             }
                         </dl>

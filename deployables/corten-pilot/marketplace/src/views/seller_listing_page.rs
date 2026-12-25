@@ -12,7 +12,7 @@
 use corten::{
     SubmitKey,
     form::Within,
-    i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
+    i18n::{Currency, Decimal},
     prelude::*,
 };
 use platform::{
@@ -33,11 +33,13 @@ use super::{
     Fold, on_marketplace,
     photo_checks::{PhotoChecks, view},
     product_options::options,
+    product_picture, srcset_on_marketplace,
     take_home_line::TakeHomeLine,
 };
 use crate::{
-    api::{FeeHistoryEntry, GalleryImage, ListingPhoto, RecoveryPhase, SellerListing},
+    api::{CatalogPicture, FeeHistoryEntry, GalleryImage, ListingPhoto, RecoveryPhase, SellerListing},
     app::url,
+    clock::Clock,
     listing_new::PICTURES,
     seller_listing::{ListingForm, ListingScreen, Place},
     text::{ListingRecoveryMsg, Pilot, SellerListingMsg, SellerListingsMsg},
@@ -95,11 +97,6 @@ fn percent(t: SellerListingMsg, bps: u32) -> String {
     t.percent(Decimal::new(i128::from(bps), 4), 2).to_string()
 }
 
-/// A time the API sent.
-fn when(t: SellerListingMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
-}
-
 /// Whose fees priced the listing.
 fn terms(p: Pilot, agreement: Option<&str>, schedule: Option<&str>) -> Option<&'static str> {
     match (agreement, schedule) {
@@ -151,6 +148,7 @@ fn limits(p: Pilot, l: &SellerListing) -> String {
 pub fn SellerListingPage<'a>(
     t: SellerListingMsg,
     p: Pilot,
+    clock: Clock,
     r: ListingRecoveryMsg,
     s: SellerListingsMsg,
     id: &'a str,
@@ -190,12 +188,12 @@ pub fn SellerListingPage<'a>(
                     <Actions p={p} id={id} screen={screen} />
                 }
             </section>
-            <Summary t={t} p={p} listing={l} />
+            <Summary t={t} p={p} clock={clock} listing={l} />
             if editable {
                 <div class={Part}><Changes t={t} p={p} id={id} screen={screen} /></div>
             }
             <Photos p={p} id={id} screen={screen} editable={editable} />
-            <FeeHistory t={t} p={p} listing={l} fees={&screen.fees} />
+            <FeeHistory t={t} p={p} clock={clock} listing={l} fees={&screen.fees} />
         </div>
     }
 }
@@ -538,7 +536,7 @@ fn Fact<'a, V: Render>(label: &'a str, value: V, note: Option<&'a str>) -> impl 
 
 /// The listing's price and what it pays, how many are for sale, and where they ship from.
 #[component(css = SellerListingPage)]
-fn Summary<'a>(t: SellerListingMsg, p: Pilot, listing: &'a SellerListing) -> impl Render {
+fn Summary<'a>(t: SellerListingMsg, p: Pilot, clock: Clock, listing: &'a SellerListing) -> impl Render {
     let l = listing;
     let currency = l.price_currency_code.as_deref();
     let or_not_set = |amount: Option<String>| amount.unwrap_or_else(|| p.listing_page_not_set().to_owned());
@@ -554,7 +552,7 @@ fn Summary<'a>(t: SellerListingMsg, p: Pilot, listing: &'a SellerListing) -> imp
     let place = l.storage_location_name.as_deref().filter(|name| !name.trim().is_empty());
     let code = l.ship_from_code.as_deref().filter(|code| !code.trim().is_empty());
     let fees = terms(p, l.terms_agreement_id.as_deref(), l.terms_schedule_id.as_deref());
-    let set = l.terms_resolved_at.as_deref().map(|at| when(t, at));
+    let set = l.terms_resolved_at.as_deref().map(|at| clock.moment(at));
     let net = money(t, l.seller_net_unit_amount.as_deref(), currency);
     // What a sale pays is explained only once there is an amount to explain.
     let priced = net.is_some();
@@ -772,7 +770,7 @@ fn Limit<'a>(label: &'a str, name: FieldName<String>, value: &'a str, errors: &'
 }
 
 /// The photos: which are still needed, the ones buyers see, and, before the listing is on sale, the
-/// forms that add and change them.
+/// forms that add and change them. With none to show, the catalog's picture, which says it is not one.
 #[component(css = SellerListingPage)]
 fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) -> impl Render {
     let f = ListingForm::FIELDS;
@@ -819,7 +817,33 @@ fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) 
                     }
                 </ul>
             }
+            if let Some(picture) = l.catalog_picture.as_ref().filter(|_| photos.is_empty() && gallery.is_empty()) {
+                <Reference p={p} picture={picture} title={l.item_title.as_deref().unwrap_or(&l.catalog_catalog_item_id)} />
+            }
         </section>
+    }
+}
+
+/// The catalog's picture of the item, and that it is not a photo of the seller's.
+#[component(css = SellerListingPage)]
+fn Reference<'a>(p: Pilot, picture: &'a CatalogPicture, title: &'a str) -> impl Render {
+    html! {
+        if let Some(src) = product_picture(Some(&picture.url)) {
+            <figure class={(Shown, Reference)}>
+                <img
+                    class={Shot}
+                    src={&src}
+                    srcset={picture.srcset.as_deref().map(srcset_on_marketplace)}
+                    sizes="5.5rem"
+                    width={picture.width}
+                    height={picture.height}
+                    alt={p.listing_page_catalog_picture_alt(title)}
+                    loading="lazy"
+                    decoding="async"
+                >
+                <figcaption class={Hint}>{p.listing_page_catalog_picture()}</figcaption>
+            </figure>
+        }
     }
 }
 
@@ -1010,7 +1034,13 @@ fn capital(words: &str) -> String {
 
 /// What the listing's price and fees were, newest first as Marketplace sends them, folded.
 #[component(css = SellerListingPage)]
-fn FeeHistory<'a>(t: SellerListingMsg, p: Pilot, listing: &'a SellerListing, fees: &'a [FeeHistoryEntry]) -> impl Render {
+fn FeeHistory<'a>(
+    t: SellerListingMsg,
+    p: Pilot,
+    clock: Clock,
+    listing: &'a SellerListing,
+    fees: &'a [FeeHistoryEntry],
+) -> impl Render {
     // An entry without a price is in the listing's currency.
     let currency = |e: &'a FeeHistoryEntry| {
         if e.price_amount.is_none() { listing.price_currency_code.as_deref() } else { e.price_currency_code.as_deref() }
@@ -1032,7 +1062,7 @@ fn FeeHistory<'a>(t: SellerListingMsg, p: Pilot, listing: &'a SellerListing, fee
                             <li>
                                 <p class={Strong}>{event(&e.event_type)}</p>
                                 if let Some(at) = &e.recorded_at {
-                                    <p class={Hint}>{when(t, at)}</p>
+                                    <p class={Hint}>{clock.moment(at)}</p>
                                 }
                                 <dl class={Facts}>
                                     if let Some(price) = money(t, e.price_amount.as_deref().or(Some(&listing.price_amount)), currency(e)) {

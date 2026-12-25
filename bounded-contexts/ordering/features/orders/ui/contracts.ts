@@ -135,8 +135,15 @@ export interface OrderingOrderProjectionDetail extends OrderingOrderProjection {
 
 export interface PurchaseListItem extends OrderingOrderProjection {}
 export interface PurchaseDetail extends OrderingOrderProjectionDetail {
+  /** The latest payment started for this purchase. It may still be unconfirmed, or have failed. */
+  payment_id?: string | null;
   delivery_summary?: OrderingOrderDeliverySummary;
   reviewOutcome?: OrderingOrderReviewOutcome;
+}
+/** The order one of the buyer's accepted offers became. */
+export interface AcceptedOfferOrder {
+  offer_id: string;
+  order_id: string;
 }
 export interface SaleListItem extends OrderingOrderProjection {}
 export interface SaleDetail extends OrderingOrderProjectionDetail {

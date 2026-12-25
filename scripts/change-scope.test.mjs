@@ -5061,6 +5061,8 @@ describe("change-scope", () => {
     "bounded-contexts/catalog/native/Cargo.toml",
     "infrastructure/event-core/native/Cargo.lock",
     "infrastructure/platform-runtime/native/target/debug/build/output.json",
+    "deployables/platform-api/native/src/relay.rs",
+    "deployables/platform-api/native/Cargo.lock",
   ])("keeps unwired Rust inputs out of incumbent runtime scope: %s", (file) => {
     expect(classifyChanges({ changedFiles: [file] })).toMatchObject({
       directlyRuntimeAffectedWorkspaces: [],

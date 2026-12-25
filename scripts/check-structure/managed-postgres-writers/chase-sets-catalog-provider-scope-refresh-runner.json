@@ -1,0 +1,26 @@
+{
+  "dir": "bounded-contexts/catalog/features/provider-scope-discovery/api/provider-scope-refresh-runner",
+  "holds": "The Catalog provider scope refresh runner holds the statements that take a provider's turn and record how it came out, that store the options a provider lists as cached options and scope observations, and that propose scope records, appends the scope mappings they lead to, and binds the job to the shared runner.",
+  "manifest": "e1e217ca5c64080d0f6b2d9dea300819237ad599e2b63b0e3e5124adf0b99e36",
+  "consumers": {
+    "examples/catalog_provider_scope_refresh_runner_parity.rs": "68f7e25386e801b5a7f1eeee576cf788092ddbb78226a172de6be88a67349330",
+    "src/http.rs": "ec729417beef723bc3d36aea30ada72f24213dab9efb3bb8139395ea6744b22b",
+    "src/http/tests.rs": "2f6a64687edb50338c164b73bfdf48961c09168530f6209014df9882ab80f7cf",
+    "src/lib.rs": "b4a193ae00bcf2f95ab285c5b0cb94ce5a592f3f7173cef17c97314446218c81",
+    "src/mapping.rs": "93f88cf768d08ce55a36725af6d29f2b9630609c5c52581f1664a01788cdb477",
+    "src/matching.rs": "c4d3b07d6c7875d9c1712d2d873ab0b0dda8011764bb3d0b3c8c058ff1512082",
+    "src/observation.rs": "ea9e1d8c3de6deaa593e4f795a3239fd05f50224c41b129882b69942e1b8fc3f",
+    "src/options.rs": "861d68879cc2e9627f7cd2aac2a8ee190b929639bd87160f87dfe844dcd08905",
+    "src/postgres.rs": "e9f410709f60500f90a4bfeb25391a9ae1a3d08f04003f41ef211cdc2c2bc948",
+    "src/postgres/keeping.rs": "6f12ce3f1813f869eff5d59b46a544ddeea0dc83fd89024edd4fce2de4d1eb2e",
+    "src/postgres/reading.rs": "e5490b1ac97a8e6be8f15ed5968f44df9e0217c9ce0a5b096028d432b8583f1f",
+    "src/postgres/tests.rs": "313433eee40ccab4bd4a709c9855e13bb197a4b367839e6bec068a44fac67d90",
+    "src/profile.rs": "9029b6f7d0902d43c8525373071b931aa7bfac3f06eef3f7e7bd778ddc3b9364",
+    "src/proposal.rs": "2d06adc92416e1a285b52235a37f1cc61aebb59d2d168b35948f50d5240b53af",
+    "src/rollout.rs": "2d679ba799c78793c7fc557929b854a1feabe95d5ce231f30232d16a33877221",
+    "src/scope.rs": "b342f24fee060a57ed5d0c9c3dbc68cf7e2d909fbc24338f3d969c3858ca0fcc",
+    "src/sources.rs": "8495414230db2b5619845f5c2f87250db94b992706c739de07b9764a3ea14aa8",
+    "src/tests.rs": "6ba3c1b7644b55a58ae440492ac35c2be0794982a2a9db643fc0c704b51a0ad3",
+    "src/text.rs": "3a7063afb25b7f96f875149ffb2bd0d355fc7d894ef1616015d29d89c76ed6e8"
+  }
+}

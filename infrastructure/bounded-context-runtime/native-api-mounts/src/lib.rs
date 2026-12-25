@@ -1,0 +1,377 @@
+//! What a bounded context hands the native API host: its routes, who may call each, what a read may
+//! have to wait for, and the handlers behind them. It names no web framework, so a context's routes
+//! can be tested without one. README.md says what a request has passed when a handler runs.
+
+pub mod coerce;
+mod commits;
+mod freshness;
+#[cfg(test)]
+mod incumbent_tests;
+mod limits;
+mod query;
+
+pub use commits::Commits;
+pub use freshness::{Patience, Projection, READ_AFTER_WRITE, Subscription, Unfresh, Waits, wait};
+pub use limits::{Limit, Limiter, Limits};
+pub use query::Query;
+
+use bytes::Bytes;
+use chase_sets_event_store::{DbError, Pool, StoreError, Trace};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+use serde_json::{Value, json};
+use std::{collections::HashMap, fmt, future::Future, pin::Pin, sync::Arc};
+
+/// Who may call a route. Settled before a read waits and before a body is read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Access {
+    /// Anyone. No credential is looked at. The handler applies the route's own limits before it
+    /// reads the body.
+    Open,
+    /// A caller with a current session or grant, and an account.
+    SignedIn,
+    /// A signed-in caller whose current permissions include this one.
+    Permission(&'static str),
+}
+
+/// What a caller who is turned away reads beside the code. It is not the same on every route.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Refusals {
+    pub signed_out: Option<&'static str>,
+    pub forbidden: Option<&'static str>,
+}
+
+/// One route, and what a request passes before its handler runs.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Rule {
+    pub method: Method,
+    /// `/api/collections/saved-lists/{listId}`.
+    pub path: &'static str,
+    pub access: Access,
+    pub refusals: Refusals,
+    pub waits: Waits,
+}
+
+/// The routes one bounded context moves together, and the projections behind its reads.
+#[derive(Debug)]
+pub struct Mount {
+    /// As `PLATFORM_API_NATIVE_CONTEXTS` names it.
+    pub name: &'static str,
+    pub rules: &'static [Rule],
+    pub projections: &'static [Projection],
+}
+
+/// A bounded context as the host takes it in.
+#[derive(Debug)]
+pub struct Context {
+    pub mount: &'static Mount,
+    /// The other contexts whose databases its handlers read. Its own is always there.
+    pub reads: &'static [&'static str],
+    pub answers: fn(&Hosted) -> Arc<dyn Answers>,
+}
+
+/// What the host has for a context's handlers.
+pub struct Hosted {
+    databases: HashMap<&'static str, Pool>,
+    pub limits: Arc<Limits>,
+}
+
+impl Hosted {
+    pub fn new(databases: HashMap<&'static str, Pool>, limits: Arc<Limits>) -> Self {
+        Self { databases, limits }
+    }
+
+    /// The database of a context, by its name.
+    ///
+    /// # Panics
+    /// When the [`Context`] does not say that its handlers read it. The host builds every context
+    /// it knows in its tests, so this never waits for a request.
+    pub fn database(&self, context: &str) -> Pool {
+        self.databases
+            .get(context)
+            .unwrap_or_else(|| panic!("no handler said it reads the database of {context:?}"))
+            .clone()
+    }
+}
+
+/// The parts of a request's path a rule's `{names}` stand for.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Params(Vec<(&'static str, String)>);
+
+impl Params {
+    /// Empty for a name the rule's path does not have.
+    pub fn get(&self, name: &str) -> &str {
+        self.0
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map_or("", |(_, value)| value)
+    }
+}
+
+impl Rule {
+    pub fn params(&self, path: &str) -> Params {
+        let named = self
+            .path
+            .split('/')
+            .zip(path.split('/'))
+            .filter_map(|(wanted, given)| {
+                let name = wanted.strip_prefix('{')?.strip_suffix('}')?;
+                Some((name, given.to_owned()))
+            });
+        Params(named.collect())
+    }
+
+    /// Whether this caller may go on, and what is said if not.
+    pub fn refuse(&self, caller: Option<&Caller>) -> Option<Answer> {
+        let needed = match self.access {
+            Access::Open => return None,
+            Access::SignedIn => None,
+            Access::Permission(permission) => Some(permission),
+        };
+        let Some(caller) = caller.filter(|caller| !caller.account_id.is_empty()) else {
+            return Some(Answer::refused(
+                StatusCode::UNAUTHORIZED,
+                "authentication_required",
+                self.refusals.signed_out,
+            ));
+        };
+        needed
+            .is_some_and(|permission| !caller.may(permission))
+            .then(|| {
+                Answer::refused(
+                    StatusCode::FORBIDDEN,
+                    "authorization_forbidden",
+                    self.refusals.forbidden,
+                )
+            })
+    }
+}
+
+/// Who a request acts as, as the host resolved it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Caller {
+    pub tenant_id: String,
+    pub user_id: String,
+    pub account_id: String,
+    pub permissions: Vec<&'static str>,
+}
+
+impl Caller {
+    pub fn may(&self, permission: &str) -> bool {
+        self.permissions.contains(&permission)
+    }
+}
+
+/// Why a body was not read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unread {
+    TooLarge,
+    /// The caller went away or sent something that is not a body.
+    Broken,
+}
+
+type Reading = Pin<Box<dyn Future<Output = Result<Bytes, Unread>> + Send>>;
+
+/// A request's body, which is only read when a handler asks for it.
+pub struct Body(Reading);
+
+impl Body {
+    pub fn new(read: impl Future<Output = Result<Bytes, Unread>> + Send + 'static) -> Self {
+        Self(Box::pin(read))
+    }
+
+    pub fn empty() -> Self {
+        Self::new(async { Ok(Bytes::new()) })
+    }
+
+    /// The bytes, or what to answer instead.
+    pub async fn read(self) -> Result<Bytes, Answer> {
+        self.0.await.map_err(|unread| match unread {
+            Unread::TooLarge => Answer::error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+                "The request body is too large.",
+            ),
+            Unread::Broken => Answer::error(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "The request body could not be read.",
+            ),
+        })
+    }
+}
+
+/// One request that may be answered.
+pub struct Call {
+    /// Always present where the rule asks for a caller.
+    pub caller: Option<Caller>,
+    pub params: Params,
+    pub query: Query,
+    pub headers: HeaderMap,
+    pub body: Body,
+    pub trace: Option<Trace>,
+    /// What this request has committed so far.
+    pub commits: Commits,
+}
+
+impl Call {
+    /// The caller of a route whose rule asks for one.
+    pub fn signed_in(&self) -> Result<&Caller, Failed> {
+        self.caller
+            .as_ref()
+            .ok_or_else(|| Failed("a route that needs a caller ran without one".into()))
+    }
+
+    /// A header's text, each byte one character as in Node, with repeats joined.
+    pub fn header(&self, name: &str) -> Option<String> {
+        text_of(&self.headers, name)
+    }
+}
+
+fn text_of(headers: &HeaderMap, name: &str) -> Option<String> {
+    let mut values = headers.get_all(name).iter().peekable();
+    values.peek()?;
+    let latin1 = |value: &HeaderValue| -> String {
+        value
+            .as_bytes()
+            .iter()
+            .map(|byte| char::from(*byte))
+            .collect()
+    };
+    Some(values.map(latin1).collect::<Vec<_>>().join(", "))
+}
+
+/// A JSON answer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Answer {
+    pub status: StatusCode,
+    pub headers: Vec<(HeaderName, HeaderValue)>,
+    pub body: Value,
+}
+
+impl Answer {
+    pub fn new(status: StatusCode, body: Value) -> Self {
+        Self {
+            status,
+            headers: Vec::new(),
+            body,
+        }
+    }
+
+    pub fn ok(body: Value) -> Self {
+        Self::new(StatusCode::OK, body)
+    }
+
+    pub fn error(status: StatusCode, code: &str, message: &str) -> Self {
+        Self::refused(status, code, Some(message))
+    }
+
+    /// An error with its code, and a message where the route has one.
+    pub fn refused(status: StatusCode, code: &str, message: Option<&str>) -> Self {
+        let mut error = json!({ "code": code });
+        if let Some(message) = message {
+            error["message"] = message.into();
+        }
+        Self::new(status, json!({ "error": error }))
+    }
+
+    pub fn retry_after(mut self, seconds: i64) -> Self {
+        self.headers
+            .push((header::RETRY_AFTER, HeaderValue::from(seconds)));
+        self
+    }
+}
+
+/// A failure its caller is told nothing about. The text is for the log, so it never holds a value
+/// from a request or a row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Failed(pub String);
+
+impl fmt::Display for Failed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<DbError> for Failed {
+    fn from(error: DbError) -> Self {
+        Self(error.to_string())
+    }
+}
+
+impl From<StoreError> for Failed {
+    fn from(error: StoreError) -> Self {
+        Self(error.to_string())
+    }
+}
+
+pub type Answering = Pin<Box<dyn Future<Output = Result<Answer, Failed>> + Send>>;
+
+/// The handlers behind a mount's rules.
+pub trait Answers: Send + Sync {
+    /// Answers a call the host has let through `rule`. A write runs to its end even when its
+    /// caller has gone.
+    fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RULE: Rule = Rule {
+        method: Method::GET,
+        path: "/api/lists/{listId}/lines/{lineId}",
+        access: Access::Permission("accounts.view"),
+        refusals: Refusals {
+            signed_out: None,
+            forbidden: Some("Not yours."),
+        },
+        waits: Waits::None,
+    };
+
+    fn caller(account: &str, permissions: &[&'static str]) -> Caller {
+        Caller {
+            tenant_id: "tnt_1".into(),
+            user_id: "usr_1".into(),
+            account_id: account.into(),
+            permissions: permissions.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_path_s_values_are_read_by_name() {
+        let params = RULE.params("/api/lists/svl_1/lines/7");
+        assert_eq!((params.get("listId"), params.get("lineId")), ("svl_1", "7"));
+        assert_eq!(params.get("other"), "");
+    }
+
+    #[test]
+    fn only_a_caller_with_an_account_and_the_permission_goes_on() {
+        let told = |caller: Option<Caller>| {
+            RULE.refuse(caller.as_ref())
+                .map(|answer| (answer.status.as_u16(), answer.body.to_string()))
+        };
+        let signed_out = (
+            401,
+            r#"{"error":{"code":"authentication_required"}}"#.to_owned(),
+        );
+        assert_eq!(told(None), Some(signed_out.clone()));
+        assert_eq!(told(Some(caller("", &["accounts.view"]))), Some(signed_out));
+        assert_eq!(
+            told(Some(caller("acc_1", &["accounts.edit"]))),
+            Some((
+                403,
+                r#"{"error":{"code":"authorization_forbidden","message":"Not yours."}}"#.to_owned()
+            ))
+        );
+        assert_eq!(told(Some(caller("acc_1", &["accounts.view"]))), None);
+    }
+
+    #[test]
+    fn a_repeated_header_is_joined_and_every_byte_is_a_character() {
+        let mut headers = HeaderMap::new();
+        headers.append("x-a", HeaderValue::from_bytes(b"caf\xe9").unwrap());
+        headers.append("x-a", HeaderValue::from_static("b"));
+        assert_eq!(text_of(&headers, "x-a").as_deref(), Some("caf\u{e9}, b"));
+        assert_eq!(text_of(&headers, "x-b"), None);
+    }
+}

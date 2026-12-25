@@ -273,6 +273,12 @@ describeDb("A-S separate owner and consumer database protocol", () => {
     const source = owner(unavailable);
     await source.beginClosure(key);
     expect((await source.driveClosure(key)).status).toBe("BLOCKED");
+    expect((await source.driveClosure(key)).reason).toBe("synthetic store unavailable");
+    const blocks = await ownerPool.query(
+      "SELECT 1 FROM event_configuration_guard_history WHERE key = $1 AND record->>'kind' = 'BLOCKED'",
+      [key],
+    );
+    expect(blocks.rows).toHaveLength(1);
     await expect(owner().installClosure(key)).rejects.toThrow();
     await owner().open("other/key");
     await owner().registerConsumer("other/key", identity);

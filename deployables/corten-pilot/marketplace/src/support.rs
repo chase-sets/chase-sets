@@ -43,6 +43,7 @@ use crate::{
     app::{Shared, read_failed, sign_in, url},
     auth::{SupportMember, Viewer},
     cart_attempt::attempt_id,
+    clock::Clock,
     text::{Pilot, SupportMsg},
     views::{self, Layout},
 };
@@ -512,6 +513,7 @@ fn draw(
     said: Said,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let account = viewer.actor.account_id.as_str();
     let Some(role) = viewer_role(&request, account) else {
         return Err(corten::Error::new("not a participant").with_status(StatusCode::NOT_FOUND));
@@ -521,7 +523,7 @@ fn draw(
     let reference = &screen.request.display_reference;
     let title =
         if reference.is_empty() { t.route_meta_fallback_title().to_string() } else { t.route_meta_title(reference).to_string() };
-    let view = html! { <views::SupportPage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::SupportPage t={t} p={req.t()} clock={clock} screen={&screen} /> };
     let page = html! { <Layout req={req} viewer={Some(viewer)} title={title.as_str()} head={()}>{view}</Layout> };
     if status == StatusCode::OK { req.screen(&screen, page) } else { req.page_with_status(status, page) }
 }

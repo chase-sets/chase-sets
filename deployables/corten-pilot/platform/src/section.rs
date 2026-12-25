@@ -1,3 +1,4 @@
+use crate::callout::Callout;
 use crate::ui::card::{CardPanel, CardSize, CardSurface};
 use corten::prelude::*;
 
@@ -14,12 +15,14 @@ pub fn Section<'a, C: Render>(title: &'a str, children: C) -> impl Render {
     }
 }
 
-/// The page's eyebrow, title and description.
+/// The page's eyebrow, title and description. An empty eyebrow is left out.
 #[component(css = Section)]
 pub fn PageHeader<'a>(eyebrow: &'a str, title: &'a str, description: &'a str) -> impl Render {
     html! {
         <header class={Header}>
-            <p class={Eyebrow}>{eyebrow}</p>
+            if !eyebrow.is_empty() {
+                <p class={Eyebrow}>{eyebrow}</p>
+            }
             <h1>{title}</h1>
             <p class={Description}>{description}</p>
         </header>
@@ -30,7 +33,7 @@ pub fn PageHeader<'a>(eyebrow: &'a str, title: &'a str, description: &'a str) ->
 #[component(css = Section)]
 pub fn Banner<'a>(title: &'a str, description: &'a str) -> impl Render {
     html! {
-        <div class={Info} role="note">
+        <div class={Callout::INFO} role="note">
             <p class={InfoTitle}>{title}</p>
             <p>{description}</p>
         </div>

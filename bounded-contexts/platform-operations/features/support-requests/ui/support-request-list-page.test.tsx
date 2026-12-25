@@ -198,6 +198,7 @@ describe("SupportRequestListPage", () => {
       return_condition_disputed_at: null,
       remedy: null,
       case_presentation: "decision-pending" as const,
+      returnEnding: null,
       customerRemedyStatus: null,
       nextDeadline: "2026-07-17T08:00:00.000Z",
     };

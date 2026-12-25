@@ -8,6 +8,7 @@ import type {
 } from "../domain/common";
 import { projectCustomerRemedyStatus, type CustomerRemedyStatusProjection } from "../domain/domain";
 import type { RemedyExecution } from "../domain/remedy";
+import { projectSupportReturnEnding, type SupportReturnEnding } from "../domain/return-ending";
 import type { SupportRequestDetailRow, SupportRequestListRow } from "./queries";
 
 export type SupportParty = Exclude<SupportRequesterRole, "support">;
@@ -61,7 +62,9 @@ export type SupportRequestPartyRow = Pick<SupportRequestListRow, (typeof partyCo
     escalation_reason: string | null;
     /** That a remedy runs and how far it is. `customerRemedyStatus` says what it means for this party. */
     remedy: Pick<RemedyExecution, "status"> | null;
-    return_shipping?: Omit<SupportReturnShipping, "failure_reason"> | null;
+    return_shipping?: Omit<SupportReturnShipping, "failure_reason" | "order_delivered_at" | "newer_request"> | null;
+    /** Why the return the refund waited for ended, and what the buyer can still do. */
+    returnEnding: SupportReturnEnding | null;
     customerRemedyStatus: CustomerRemedyStatusProjection | null;
   }>;
 
@@ -101,8 +104,20 @@ function partyResolution({
   };
 }
 
-function partyReturnShipping({ failure_reason: _operatorReason, ...shipping }: SupportReturnShipping) {
+function partyReturnShipping({
+  failure_reason: _operatorReason,
+  order_delivered_at: _decidesNextStep,
+  newer_request: _namedInNextStep,
+  ...shipping
+}: SupportReturnShipping) {
   return shipping;
+}
+
+function partyReturnEnding(row: SupportRequestListRow, party: SupportParty, now: string): SupportReturnEnding | null {
+  const ending = projectSupportReturnEnding(row, now);
+  if (!ending) return null;
+  const { supportAction: _operatorAction, ...shared } = ending;
+  return { ...shared, nextStep: party === "buyer" ? shared.nextStep : null };
 }
 
 /** A support note is the operators' own record, unlike other evidence support adds to the case. */
@@ -111,7 +126,12 @@ function isOperatorNote(evidence: SupportEvidence) {
 }
 
 /** A case as its buyer or seller reads it. Operators read the whole row. */
-export function supportRequestForParty(row: SupportRequestListRow, party: SupportParty): SupportRequestPartyRow {
+export function supportRequestForParty(
+  row: SupportRequestListRow,
+  party: SupportParty,
+  now: string,
+): SupportRequestPartyRow {
+  const returnEnding = partyReturnEnding(row, party, now);
   return {
     ...pick(row, partyColumns),
     pending_offer: row.pending_offer ? partyOffer(row.pending_offer) : null,
@@ -119,16 +139,18 @@ export function supportRequestForParty(row: SupportRequestListRow, party: Suppor
     escalation_reason: row.escalated_by_role === "support" ? null : row.escalation_reason,
     remedy: row.remedy ? { status: row.remedy.status } : null,
     return_shipping: row.return_shipping ? partyReturnShipping(row.return_shipping) : null,
-    customerRemedyStatus: projectCustomerRemedyStatus(row, party),
+    returnEnding,
+    customerRemedyStatus: projectCustomerRemedyStatus(row, party, returnEnding !== null),
   };
 }
 
 export function supportRequestDetailForParty(
   row: SupportRequestDetailRow,
   party: SupportParty,
+  now: string,
 ): SupportRequestPartyDetailRow {
   return {
-    ...supportRequestForParty(row, party),
+    ...supportRequestForParty(row, party, now),
     evidence: row.evidence
       .filter((evidence) => !isOperatorNote(evidence))
       .map((evidence) => ({

@@ -1449,6 +1449,7 @@ function supportRequestDetail(): SupportOperationsRequestDetailRow {
       refundCap: null,
       refundPrefill: null,
     },
+    returnEnding: null,
     support_request_id: "sup_1",
     display_reference: "SUP-00000001",
     order_id: "ord_1",

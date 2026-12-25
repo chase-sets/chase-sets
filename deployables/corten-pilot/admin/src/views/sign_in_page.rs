@@ -4,12 +4,17 @@
 //! No script: each step is an address, each method a link and each action a form. One narrow
 //! column on every screen, every control at least --control-height tall.
 use corten::prelude::*;
-use platform::auth::{Kind, Membership, Method, passkey};
+use platform::callout::Callout;
+use platform::{
+    auth::{Kind, Membership, Method, passkey},
+    buttons::{outline, primary},
+};
 
 use crate::{
     sign_in::{Ask, Back, Notice, SelectForm, SignInForm, SignInScreen, label, url},
     site::files::WorkspaceStart,
     text::SignInMsg,
+    views::small,
 };
 
 /// The page.
@@ -22,20 +27,20 @@ pub fn SignInPage<'a>(t: SignInMsg, screen: &'a SignInScreen, workspace: &'a Wor
                 <p class={Muted}>{t.page_use_social_email_or_phone()}</p>
             </header>
             if let Some(error) = screen.error {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.page_sign_in_failed()}</p>
                     <p>{error}</p>
                 </div>
             } else {
                 if let Some(error) = screen.social_error {
-                    <div class={Banner} data-tone="danger" role="alert">
+                    <div class={Callout::DANGER} role="alert">
                         <p class={Strong}>{t.page_sign_in_failed()}</p>
                         <p>{error}</p>
                     </div>
                 }
             }
             if let Some(notice) = &screen.notice {
-                <div class={Banner} data-tone="success" role="status">
+                <div class={Callout::SUCCESS} role="status">
                     if *notice == Notice::MagicLinkSent {
                         <p class={Strong}>{t.page_magic_link_sent()}</p>
                         <p>{t.page_magic_link_ready_check_your_email()}</p>
@@ -69,7 +74,7 @@ fn Start<'a>(t: SignInMsg, ask: &'a Ask, workspace: &'a WorkspaceStart) -> impl 
     html! {
         <section class={(Card, Flush)}>
             <p class={Muted}>{t.page_continue_with_workspace_account()}</p>
-            <a class={(Button, Secondary)} href={workspace} data-reload>
+            <a class={outline()} href={workspace} data-reload>
                 {t.page_continue_with_google_workspace()}
             </a>
         </section>
@@ -89,7 +94,7 @@ fn Start<'a>(t: SignInMsg, ask: &'a Ask, workspace: &'a WorkspaceStart) -> impl 
                     <span class={Label}>{t.page_email_or_phone()}</span>
                     <input class={Input} type="text" name={f.sign_in_identifier} autocomplete="username" required>
                 </label>
-                <button type="submit">{t.page_continue()}</button>
+                <button type="submit" class={primary()}>{t.page_continue()}</button>
             </form>
         </section>
     }
@@ -114,7 +119,7 @@ fn Challenge<'a>(
     html! {
         <div class={Row}>
             <p class={Muted}>{t.page_signing_in_with(identifier)}</p>
-            <a class={(Button, Secondary, Small)} href={url::SignIn { ask: ask.change() }}>{t.page_change()}</a>
+            <a class={small::outline()} href={url::SignIn { ask: ask.change() }}>{t.page_change()}</a>
         </div>
         if methods.len() > 1 {
             <nav class={Methods} aria-label={t.page_method()}>
@@ -138,7 +143,7 @@ fn Challenge<'a>(
                         <span class={Label}>{t.page_password_2()}</span>
                         <input class={Input} type="password" name={f.password} autocomplete="current-password" required>
                     </label>
-                    <button type="submit">{t.page_sign_in_2()}</button>
+                    <button type="submit" class={primary()}>{t.page_sign_in_2()}</button>
                 </form>
             }
             if method == Method::MagicLink {
@@ -146,14 +151,14 @@ fn Challenge<'a>(
                 <form class={Form} method="post" action={url::SignIn { ask: ask.clone() }}>
                     <input type="hidden" name={f.intent} value="magic-link-request">
                     <input type="hidden" name={f.email} value={identifier}>
-                    <button type="submit">{t.page_send_magic_link()}</button>
+                    <button type="submit" class={primary()}>{t.page_send_magic_link()}</button>
                 </form>
             }
             if method == Method::PhoneCode {
                 <form class={Form} method="post" action={url::SignIn { ask: ask.clone() }}>
                     <input type="hidden" name={f.intent} value="phone-code-request">
                     <input type="hidden" name={f.phone} value={identifier}>
-                    <button type="submit">{t.page_send_phone_code()}</button>
+                    <button type="submit" class={primary()}>{t.page_send_phone_code()}</button>
                 </form>
                 // The code's form once a code is sent: it sends the request's id back.
                 if let Some(token_id) = token_id {
@@ -172,7 +177,7 @@ fn Challenge<'a>(
                                 required
                             >
                         </label>
-                        <button class={Secondary} type="submit">{t.page_continue_with_code()}</button>
+                        <button class={outline()} type="submit">{t.page_continue_with_code()}</button>
                     </form>
                 }
             }
@@ -204,11 +209,11 @@ fn PasskeyForm<'a>(t: SignInMsg, ask: &'a Ask, identifier: &'a str) -> impl Rend
             <input type="hidden" ref={challenge} name={f.challenge} value="">
             <input type="hidden" ref={credential_id} name={f.external_credential_id} value="">
             <input type="hidden" ref={response} name={f.webauthn_response} value="">
-            <div ref={warning} class={Banner} data-tone="warning" role="alert" tabindex="-1" hidden>
+            <div ref={warning} class={Callout::WARNING} role="alert" tabindex="-1" hidden>
                 <p class={Strong}>{t.page_passkey_unavailable()}</p>
                 <p>{t.page_passkey_sign_in_failed()}</p>
             </div>
-            <button ref={button} type="submit">{t.page_use_passkey()}</button>
+            <button ref={button} type="submit" class={primary()}>{t.page_use_passkey()}</button>
         </form>
     }
 }
@@ -224,7 +229,7 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
                 <p class={Muted}>{t.select_this_user_can_act_for_more()}</p>
             </header>
             if let Some(error) = error {
-                <div class={Banner} data-tone="danger" role="alert"><p>{error}</p></div>
+                <div class={Callout::DANGER} role="alert"><p>{error}</p></div>
             }
             for membership in memberships {
                 <form
@@ -237,7 +242,7 @@ pub fn AccountSelectPage<'a>(t: SignInMsg, memberships: &'a [Membership], error:
                         <h2 class={Name}>{&membership.account_name}</h2>
                         <p class={Muted}>{t.select_role(&membership.role_label)}</p>
                     </div>
-                    <button type="submit">{t.select_continue()}</button>
+                    <button type="submit" class={primary()}>{t.select_continue()}</button>
                 </form>
             }
         </div>
@@ -253,7 +258,7 @@ pub fn MagicLinkFailed<'a>(t: SignInMsg, title: &'a str, description: &'a str, a
                 <h1 class={Title}>{title}</h1>
                 <p class={Muted}>{description}</p>
             </header>
-            <p><a class={Button} href={again}>{t.magic_request_new_link()}</a></p>
+            <p><a class={primary()} href={again}>{t.magic_request_new_link()}</a></p>
         </div>
     }
 }

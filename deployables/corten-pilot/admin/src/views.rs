@@ -19,6 +19,7 @@ use corten_ui::{Toast, Toaster};
 use platform::{
     theme,
     ui::{
+        badge::Badge,
         button::{Button, ButtonSize, ButtonVariant},
         recovery_state::RecoveryState,
         toasts::Toasts,
@@ -34,6 +35,7 @@ mod policy_fields;
 mod policy_sheet;
 mod policy_table;
 mod sign_in_page;
+pub mod small;
 mod status_badge;
 
 pub use admin_nav::{AdminNav, SectionNav, SectionNavId, section_label};
@@ -46,7 +48,7 @@ pub use policy_fields::{CreateForm, FlagsNoLongerOffered, PolicyFields, ReviseFo
 pub use policy_sheet::{PolicySheet, PreviewResult};
 pub use policy_table::{Pagination, PolicyTable};
 pub use sign_in_page::{AccountSelectPage, MagicLinkFailed, SignInPage};
-pub use status_badge::StatusBadge;
+pub use status_badge::{StatusBadge, toned, toned_by_name};
 
 /// The components every page renders (the frame and the shared parts), tokens first: their
 /// stylesheets are `components.css`. The kit's `NavBar` is the top bar's, before `AdminNav`'s own rules,
@@ -56,7 +58,7 @@ pub use status_badge::StatusBadge;
 /// every area's side sheets, and corten-ui's `MenuButton` the account menu. The layout's
 /// toaster is the kit's `Toasts` around corten-ui's `Toaster`. The home's (`IndexPage`) is here
 /// because no area can be at `/`, and the error page's (`RecoveryState`, its `Button` and mark)
-/// because any address can fail.
+/// because any address can fail. Its `Badge` is every area's statuses and tags (`toned`).
 pub const COMPONENTS: &[Component] = &[
     theme::TOKENS,
     platform::ui::motion::Motion,
@@ -75,6 +77,9 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::sheet::Sheet,
     platform::brand_mark::BrandMark,
     Button,
+    Badge,
+    platform::ui::alert::Alert,
+    platform::callout::Callout,
     RecoveryState,
     platform::search::SearchBox,
     corten_ui::MenuButton,
@@ -101,7 +106,7 @@ pub const LIVE: &[Component] = &[platform::ui::status_dot::StatusDot, LiveStatus
 
 /// The postage screen's components: its area's stylesheet.
 pub const POSTAGE: &[Component] =
-    &[platform::ui::card::Card, StatusBadge, PolicyTable, PolicyFields, PolicySheet, Lifecycle, corten_ui::dialog::COMPONENT];
+    &[platform::ui::card::Card, PolicyTable, PolicyFields, PolicySheet, Lifecycle, corten_ui::dialog::COMPONENT];
 
 /// A form's typed values and what is wrong with them.
 #[derive(Clone, Debug)]

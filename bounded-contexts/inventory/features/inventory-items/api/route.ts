@@ -79,10 +79,12 @@ export function inventoryItemRoutes(
     const actor = c.get("actor");
     const limit = Number(c.req.query("limit") ?? 50);
     const offset = Number(c.req.query("offset") ?? 0);
+    const search = c.req.query("search")?.trim();
     const result = await items.listItems({
       accountId: actor.accountId,
       limit,
       offset,
+      ...(search ? { search } : {}),
     });
 
     return c.json({

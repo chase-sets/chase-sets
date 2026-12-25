@@ -9,6 +9,11 @@ import { createStripePaymentProcessorGateway } from ".";
 import { STRIPE_API_VERSION } from "@chase-sets/stripe-config";
 import { testPaymentProcessorGatewayContract } from "@chase-sets/payment-processing/gateway-contract";
 import { DeferredPaymentNotSent } from "@chase-sets/payment-processing";
+import {
+  ProviderAdapterError,
+  ProviderDefinitiveRefusalError,
+  ProviderIdempotencyConflictError,
+} from "@chase-sets/http/provider-errors";
 
 function signature(rawBody: string, secret: string, timestamp: number) {
   const digest = createHmac("sha256", secret).update(`${timestamp}.${rawBody}`).digest("hex");
@@ -139,6 +144,83 @@ testPaymentProcessorGatewayContract(
 describe("Stripe payment processor gateway", () => {
   it("pins Endive exactly", () => {
     expect(STRIPE_API_VERSION).toBe("2026-10-28.endive");
+  });
+
+  it.each([
+    ["a captured intent", { status: "succeeded" }, null, "13.97"],
+    ["an intent that waits on the buyer", { status: "requires_action" }, null, "15.00"],
+    ["the captured intent of a session", { status: "succeeded" }, "paid", "13.97"],
+    ["a paid session without an intent", null, "paid", "12.34"],
+    ["an unpaid session", { status: "requires_payment_method" }, "unpaid", "12.34"],
+  ])("reports the amount and currency of %s", async (_, state, paymentStatus, amount) => {
+    const intent = state && {
+      id: "pi_amount",
+      object: "payment_intent",
+      amount: 15_00,
+      amount_received: state.status === "succeeded" ? 13_97 : 0,
+      currency: "USD",
+      ...state,
+    };
+    const session = {
+      id: "cs_amount",
+      object: "checkout.session",
+      status: paymentStatus === "paid" ? "complete" : "open",
+      payment_status: paymentStatus,
+      payment_intent: intent?.id ?? null,
+      amount_total: 12_34,
+      currency: "usd",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => Response.json(url.includes("/checkout/sessions/") ? session : intent)),
+    );
+    await expect(
+      stripeGateway().retrievePaymentResult(paymentStatus ? "cs_amount" : "pi_amount"),
+    ).resolves.toMatchObject({ amount, currencyCode: "usd" });
+  });
+
+  it.each([
+    ["nothing", { amount_refunded: 0, refunded: false, disputed: false }, undefined],
+    ["a part", { amount_refunded: 100, refunded: false, disputed: false }, "some"],
+    ["everything", { amount_refunded: 2606, refunded: true, disputed: false }, "all"],
+    ["a dispute", { amount_refunded: 0, refunded: false, disputed: true }, "some"],
+    ["a dispute after a refund", { amount_refunded: 2606, refunded: true, disputed: true }, "some"],
+  ])("says how much captured money went back after %s", async (_, facts, returnedMoney) => {
+    const intent = {
+      id: "pi_returned",
+      status: "succeeded",
+      amount_received: 2606,
+      currency: "usd",
+      latest_charge: "ch_returned",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        Response.json(
+          url.includes("/charges/")
+            ? { id: "ch_returned", ...facts }
+            : url.includes("/checkout/sessions/")
+              ? { id: "cs_returned", object: "checkout.session", payment_status: "paid", payment_intent: "pi_returned" }
+              : intent,
+        ),
+      ),
+    );
+    const gateway = stripeGateway();
+    for (const reference of ["pi_returned", "cs_returned"]) {
+      const result = await gateway.retrievePaymentResult(reference);
+      expect(result).toMatchObject({ outcome: "captured", amount: "26.06" });
+      expect(result?.returnedMoney).toBe(returnedMoney);
+    }
+    const created = Math.floor(Date.now() / 1000);
+    const rawBody = JSON.stringify({
+      id: "evt_returned",
+      type: "payment_intent.succeeded",
+      created,
+      data: { object: intent },
+    });
+    const event = await gateway.parseWebhook({ rawBody, signatureHeader: signature(rawBody, "whsec_test", created) });
+    expect(event?.kind).toBe("payment-captured");
+    expect(event?.returnedMoney).toBe(returnedMoney);
   });
 
   it.each([
@@ -633,6 +715,58 @@ describe("Stripe payment processor gateway", () => {
     expect(decodeURIComponent(url)).toContain("metadata['payment_id']:'pay_orphan'");
 
     vi.unstubAllGlobals();
+  });
+
+  describe("looking up the Checkout Session created for a payment", () => {
+    const created = { from: new Date("2026-12-25T10:00:00.000Z"), until: new Date("2026-12-25T10:25:00.900Z") };
+    const own = { id: "cs_own", client_reference_id: "pay_own", metadata: { payment_id: "pay_own" } };
+    const other = { id: "cs_other", client_reference_id: "pay_other", metadata: { payment_id: "pay_other" } };
+    const lookup = async (pages: readonly Readonly<{ data: readonly unknown[]; has_more: boolean }>[]) => {
+      const lists: URLSearchParams[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string) => {
+          const url = new URL(input);
+          if (url.pathname !== "/v1/checkout/sessions") throw new Error(`Unexpected read ${url.pathname}`);
+          lists.push(url.searchParams);
+          return Response.json(pages[Math.min(lists.length, pages.length) - 1]);
+        }),
+      );
+      try {
+        const gateway = createStripePaymentProcessorGateway({
+          secretKey: "sk_test",
+          publishableKey: "pk_test",
+          webhookSecret: "whsec_test",
+          apiBaseUrl: "https://stripe.test",
+        });
+        return { found: await gateway.findCheckoutSessionReferenceByPaymentId?.("pay_own" as never, created), lists };
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+
+    it("reads every page of the time range and returns the only match", async () => {
+      const { found, lists } = await lookup([
+        { data: [own, other], has_more: true },
+        { data: [{ ...other, id: "cs_last" }], has_more: false },
+      ]);
+
+      expect(found).toBe("cs_own");
+      expect(lists.map((query) => Object.fromEntries(query))).toEqual([
+        { "created[gte]": "1798192800", "created[lte]": "1798194301", limit: "100" },
+        { "created[gte]": "1798192800", "created[lte]": "1798194301", limit: "100", starting_after: "cs_other" },
+      ]);
+    });
+
+    it.each([
+      ["no session matches", [{ data: [other], has_more: false }]],
+      ["two sessions match", [{ data: [own, { ...own, id: "cs_twin" }], has_more: false }]],
+      ["the list does not end", [{ data: [own], has_more: true }]],
+    ])("returns nothing when %s", async (_, pages) => {
+      const { found, lists } = await lookup(pages);
+      expect(found).toBeNull();
+      expect(lists.length).toBeLessThanOrEqual(10);
+    });
   });
 
   it("creates Stripe customers and hosted_page setup sessions for saved payment methods", async () => {
@@ -2264,6 +2398,332 @@ describe("Stripe payment processor gateway", () => {
     });
 
     vi.unstubAllGlobals();
+  });
+
+  describe("refund answers and lookups", () => {
+    const refundInput = {
+      refundId: "rfd_synthetic",
+      paymentId: "pay_synthetic" as never,
+      processorPaymentReference: "pi_synthetic",
+      orderIds: ["ord_synthetic" as never],
+      amount: "4.00",
+      currencyCode: "usd",
+      reason: "Synthetic refund",
+    } as const;
+    function gatewayAnswering(...answers: Response[]) {
+      const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => answers.shift()!);
+      vi.stubGlobal("fetch", fetchMock);
+      const gateway = createStripePaymentProcessorGateway({
+        secretKey: "sk_test",
+        publishableKey: "pk_test",
+        webhookSecret: "whsec_test",
+        apiBaseUrl: "https://stripe.test",
+      });
+      return { gateway, fetchMock };
+    }
+    const refused = (status: number, code?: string) =>
+      Response.json({ error: { message: "Synthetic refusal.", ...(code ? { code } : {}) } }, { status });
+
+    it.each([
+      "charge_already_refunded",
+      "charge_disputed",
+      "charge_not_refundable",
+      "refund_disputed_payment",
+      "amount_too_large",
+    ])("reports %s as a refusal of that refund that will not change", async (code) => {
+      const { gateway } = gatewayAnswering(refused(400, code));
+      try {
+        const failure = await gateway.createRefund(refundInput).then(
+          () => null,
+          (error: unknown) => error,
+        );
+        expect(failure).toBeInstanceOf(ProviderDefinitiveRefusalError);
+        expect(failure).toMatchObject({ providerStatus: 400, providerCode: code, message: "Synthetic refusal." });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it.each([
+      [400, "parameter_invalid_integer"],
+      [400, "balance_insufficient"],
+      [400, undefined],
+      [401, "api_key_expired"],
+      [402, "charge_already_refunded"],
+      [403, "charge_disputed"],
+      [408, undefined],
+      [424, "charge_not_refundable"],
+      [429, "rate_limit"],
+      [500, "charge_already_refunded"],
+    ] as const)("does not report an answer of %s %s as a refusal of that refund", async (status, code) => {
+      const { gateway } = gatewayAnswering(refused(status, code));
+      try {
+        const failure = await gateway.createRefund(refundInput).then(
+          () => null,
+          (error: unknown) => error,
+        );
+        expect(failure).toBeInstanceOf(ProviderAdapterError);
+        expect(failure).not.toBeInstanceOf(ProviderDefinitiveRefusalError);
+        expect(failure).toMatchObject({ providerStatus: status });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it.each([
+      [404, "resource_missing"],
+      [400, "charge_already_refunded"],
+    ] as const)(
+      "does not report an answer of %s %s to the checkout session lookup as a refusal of the refund",
+      async (status, code) => {
+        const { gateway, fetchMock } = gatewayAnswering(refused(status, code));
+        try {
+          const failure = await gateway
+            .createRefund({ ...refundInput, processorPaymentReference: "cs_synthetic" })
+            .then(
+              () => null,
+              (error: unknown) => error,
+            );
+          expect(failure).toBeInstanceOf(ProviderAdapterError);
+          expect(failure).not.toBeInstanceOf(ProviderDefinitiveRefusalError);
+          // Only the lookup was sent, so no refund was asked for.
+          expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+            "https://stripe.test/v1/checkout/sessions/cs_synthetic",
+          ]);
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      },
+    );
+
+    const refund = (id: string, amount: number, status: string, metadata: Record<string, string> = {}) => ({
+      id,
+      amount,
+      status,
+      currency: "usd",
+      payment_intent: "pi_synthetic",
+      metadata,
+    });
+    const lookup = {
+      refundId: "rfd_synthetic",
+      paymentId: "pay_synthetic" as never,
+      processorPaymentReference: "pi_synthetic",
+    };
+    const own = { refund_id: "rfd_synthetic", payment_id: "pay_synthetic" };
+
+    it("reports a key Stripe holds for a request with other contents as a conflict, not as a refusal of the refund", async () => {
+      const { gateway } = gatewayAnswering(
+        Response.json(
+          { error: { type: "idempotency_error", message: "Keys can only be used with the same parameters." } },
+          { status: 400 },
+        ),
+      );
+      try {
+        const failure = await gateway.createRefund(refundInput).then(
+          () => null,
+          (error: unknown) => error,
+        );
+        expect(failure).toBeInstanceOf(ProviderIdempotencyConflictError);
+        expect(failure).not.toBeInstanceOf(ProviderDefinitiveRefusalError);
+        expect(failure).toMatchObject({ providerStatus: 400, providerCode: "idempotency_conflict" });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it.each([
+      [409, { type: "idempotency_error", code: "idempotency_key_in_use", message: "In use." }],
+      [400, { type: "invalid_request_error", message: "Bad request." }],
+      [500, { type: "idempotency_error", message: "Try again." }],
+    ] as const)("does not report an answer of %s %o as a key conflict", async (status, error) => {
+      const { gateway } = gatewayAnswering(Response.json({ error }, { status }));
+      try {
+        const failure = await gateway.createRefund(refundInput).then(
+          () => null,
+          (thrown: unknown) => thrown,
+        );
+        expect(failure).toBeInstanceOf(ProviderAdapterError);
+        expect(failure).not.toBeInstanceOf(ProviderIdempotencyConflictError);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it.each([
+      [
+        { id: "re_made", status: "pending" },
+        { processorStatus: "pending", failureReason: null },
+      ],
+      [
+        { id: "re_made", status: "succeeded", failure_reason: "unknown" },
+        { processorStatus: "succeeded", failureReason: null },
+      ],
+      [
+        { id: "re_made", status: "failed", failure_reason: "insufficient_funds" },
+        { processorStatus: "failed", failureReason: "insufficient_funds" },
+      ],
+      [
+        { id: "re_made", status: "canceled" },
+        { processorStatus: "canceled", failureReason: null },
+      ],
+    ] as const)("answers a created refund %o with its status and failure reason", async (body, expected) => {
+      const { gateway } = gatewayAnswering(Response.json(body));
+      try {
+        await expect(gateway.createRefund(refundInput)).resolves.toEqual({
+          processorName: "stripe",
+          processorRefundReference: "re_made",
+          ...expected,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("lists every refund the processor holds on the payment with the refund id each carries, leaving out failed refunds", async () => {
+      const { gateway, fetchMock } = gatewayAnswering(
+        Response.json({
+          has_more: true,
+          data: [
+            refund("re_other", 150, "succeeded", { refund_id: "rfd_other", payment_id: "pay_synthetic" }),
+            refund("re_failed", 400, "failed", own),
+          ],
+        }),
+        Response.json({
+          has_more: false,
+          data: [
+            refund("re_own", 400, "pending", own),
+            refund("re_cancelled", 400, "canceled", own),
+            refund("re_bare", 25, "succeeded"),
+          ],
+        }),
+      );
+      try {
+        await expect(gateway.retrievePaymentRefunds!(lookup)).resolves.toEqual({
+          refunds: [
+            {
+              refundId: "rfd_other",
+              processorRefundReference: "re_other",
+              amount: "1.50",
+              processorStatus: "succeeded",
+            },
+            {
+              refundId: "rfd_synthetic",
+              processorRefundReference: "re_own",
+              amount: "4.00",
+              processorStatus: "pending",
+            },
+            { refundId: null, processorRefundReference: "re_bare", amount: "0.25", processorStatus: "succeeded" },
+          ],
+        });
+        expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+          "https://stripe.test/v1/refunds?payment_intent=pi_synthetic&limit=100",
+          "https://stripe.test/v1/refunds?payment_intent=pi_synthetic&limit=100&starting_after=re_failed",
+        ]);
+        for (const [, init] of fetchMock.mock.calls) expect(init?.method).toBe("GET");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("looks a Checkout Session payment up by its payment intent", async () => {
+      const { gateway, fetchMock } = gatewayAnswering(
+        Response.json({ id: "cs_synthetic", payment_intent: "pi_synthetic" }),
+        Response.json({ has_more: false, data: [] }),
+      );
+      try {
+        await expect(
+          gateway.retrievePaymentRefunds!({ ...lookup, processorPaymentReference: "cs_synthetic" }),
+        ).resolves.toEqual({ refunds: [] });
+        expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+          "https://stripe.test/v1/checkout/sessions/cs_synthetic",
+          "https://stripe.test/v1/refunds?payment_intent=pi_synthetic&limit=100",
+        ]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it.each([
+      ["a list it cannot read", { has_more: false }],
+      ["a refund without an amount", { has_more: false, data: [{ id: "re_bad", status: "succeeded" }] }],
+      ["a refund without a status", { has_more: false, data: [{ id: "re_bad", amount: 100 }] }],
+      [
+        "this refund id on another payment",
+        {
+          has_more: false,
+          data: [refund("re_own", 400, "pending", { refund_id: "rfd_synthetic", payment_id: "pay_other" })],
+        },
+      ],
+      ["a page that does not advance", { has_more: true, data: [] }],
+    ])("says it cannot tell when the processor returns %s", async (_case, body) => {
+      const { gateway } = gatewayAnswering(Response.json(body));
+      try {
+        await expect(gateway.retrievePaymentRefunds!(lookup)).resolves.toBeNull();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    const refundEvent = (type: string, status: string, patch: Record<string, unknown> = {}) => {
+      const timestamp = Math.floor(Date.now() / 1000);
+      const rawBody = JSON.stringify({
+        id: "evt_synthetic",
+        type,
+        created: timestamp,
+        data: {
+          object: {
+            ...refund("re_synthetic", 400, status, { ...own, order_ids: "ord_synthetic" }),
+            ...patch,
+          },
+        },
+      });
+      return { rawBody, signatureHeader: signature(rawBody, "whsec_test", timestamp) };
+    };
+    const webhookGateway = () =>
+      createStripePaymentProcessorGateway({
+        secretKey: "sk_test",
+        publishableKey: "pk_test",
+        webhookSecret: "whsec_test",
+        apiBaseUrl: "https://stripe.test",
+        webhookToleranceSeconds: 1_000,
+      });
+
+    it.each([
+      ["refund.updated", "failed", "insufficient_funds"],
+      ["refund.failed", "failed", "lost_or_stolen_card"],
+      ["refund.updated", "canceled", "merchant_request"],
+    ])(
+      "reports a refund of an order payment that ended as %s %s, with its own ids and the processor's reason",
+      async (type, status, reason) => {
+        const event = await webhookGateway().parseWebhook(refundEvent(type, status, { failure_reason: reason }));
+
+        expect(event).toMatchObject({
+          eventId: "evt_synthetic",
+          kind: "payment-refunded",
+          processorPaymentReference: "pi_synthetic",
+          processorRefundReference: "re_synthetic",
+          refundId: "rfd_synthetic",
+          internalPaymentId: "pay_synthetic",
+          amount: "4.00",
+          processorStatus: status,
+          failureCode: reason,
+          failureMessage: null,
+        });
+      },
+    );
+
+    it("carries no reason for a refund that has not failed, or a reason that is not a plain code", async () => {
+      await expect(
+        webhookGateway().parseWebhook(refundEvent("refund.updated", "succeeded", { failure_reason: "declined" })),
+      ).resolves.toMatchObject({ processorStatus: "succeeded", failureCode: null });
+      await expect(
+        webhookGateway().parseWebhook(refundEvent("refund.failed", "failed", { failure_reason: "Card was closed." })),
+      ).resolves.toMatchObject({ processorStatus: "failed", failureCode: null });
+      await expect(webhookGateway().parseWebhook(refundEvent("refund.failed", "failed"))).resolves.toMatchObject({
+        processorStatus: "failed",
+        failureCode: null,
+      });
+    });
   });
 
   it("captures synchronous paid Checkout Session completion webhooks", async () => {

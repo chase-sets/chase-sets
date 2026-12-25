@@ -3,9 +3,13 @@
 //! page draws it empty, and the preview's answer replaces it (`bulk_cart`); without JavaScript the
 //! search page is drawn with it open.
 use corten::prelude::*;
-use platform::ui::{
-    icon::Icon,
-    motion::{Effect, Motion},
+use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
+    ui::{
+        icon::Icon,
+        motion::{Effect, Motion},
+    },
 };
 
 use super::{on_marketplace, product_options::options_text, srcset_on_marketplace};
@@ -79,13 +83,13 @@ pub fn BulkCartSheet<'a>(t: SearchMsg, sheet: Option<&'a Sheet>, pairs: &'a [(St
                             }
                         </div>
                         if matches!(sheet, Sheet::Failed) {
-                            <div class={Banner} data-tone="danger" role="alert">
+                            <div class={Callout::DANGER} role="alert">
                                 <p class={Strong}>{t.page_bulk_error_title()}</p>
                                 <p>{t.page_bulk_error_description()}</p>
                             </div>
                         }
                         if let Some(p) = preview.filter(|p| review && p.over_limit) {
-                            <div class={Banner} data-tone="warning" role="status">
+                            <div class={Callout::WARNING} role="status">
                                 <p class={Strong}>{t.page_bulk_over_limit_title()}</p>
                                 <p>{t.page_bulk_over_limit_description(p.limit)}</p>
                             </div>
@@ -100,16 +104,15 @@ pub fn BulkCartSheet<'a>(t: SearchMsg, sheet: Option<&'a Sheet>, pairs: &'a [(St
                                             <input type="hidden" name={name} value={value}>
                                         }
                                         <input type="hidden" name={BulkFields::FIELDS.attempt} value={*attempt}>
-                                        <button type="submit" class={Button}>{t.page_bulk_resend()}</button>
-                                        <a class={Button} href={&cart}>{t.page_review_cart()}</a>
+                                        <button type="submit" class={outline()}>{t.page_bulk_resend()}</button>
+                                        <a class={outline()} href={&cart}>{t.page_review_cart()}</a>
                                     </form>
                                 }
                             </div>
                         }
                         if let Some((added, merged, not_added)) = partial {
                             <div
-                                class={Banner}
-                                data-tone={if not_added.is_empty() { "success" } else { "warning" }}
+                                class={if not_added.is_empty() { Callout::SUCCESS } else { Callout::WARNING }}
                                 role="status"
                             >
                                 <p class={Strong}>{t.page_bulk_added_summary(PageBulkAddedSummary { added, merged })}</p>
@@ -147,16 +150,16 @@ pub fn BulkCartSheet<'a>(t: SearchMsg, sheet: Option<&'a Sheet>, pairs: &'a [(St
                         if can_add {
                             <p class={(Muted, Recheck)}>{Pilot::default().match_review_notice()}</p>
                         }
-                        <button type="button" class={Button} command="close" commandfor={BulkCartId}>{t.page_close()}</button>
+                        <button type="button" class={outline()} command="close" commandfor={BulkCartId}>{t.page_close()}</button>
                         if partial.is_some() {
-                            <a class={(Button, Primary)} href={&cart}>{t.page_review_cart()}</a>
+                            <a class={primary()} href={&cart}>{t.page_review_cart()}</a>
                         } else if preview.is_some() && unsettled.as_ref().is_none_or(|(_, _, resend)| resend.is_none()) {
                             <form class={Add} method="post" action={&action} data-patch>
                                 {SubmitKey::field(BulkFields::FIELDS.attempt)}
                                 for (name, value) in pairs {
                                     <input type="hidden" name={name} value={value}>
                                 }
-                                <button type="submit" class={(Button, Primary)} disabled={!can_add}>
+                                <button type="submit" class={primary()} disabled={!can_add}>
                                     {t.page_add_eligible_products()}
                                 </button>
                             </form>
