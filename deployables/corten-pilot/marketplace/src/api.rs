@@ -3277,7 +3277,8 @@ pub struct PublicAccount {
     pub account_display_name: Option<String>,
     pub status: String,
     pub created_at: Option<String>,
-    pub active_listing_count: u64,
+    /// Every active listing; `None` when only a bounded count was asked for and there are more.
+    pub active_listing_count: Option<u64>,
     pub badges: Vec<String>,
     pub founder_number: Option<u32>,
     pub average_rating_as_seller: Option<String>,
@@ -3297,7 +3298,10 @@ pub struct PublicAccount {
     pub rating_4_count_as_buyer: u64,
     pub rating_5_count_as_buyer: u64,
     pub reviews: AccountReviews,
+    /// A page of the active listings.
     pub listings: Vec<AccountListing>,
+    /// Where the next page of listings starts; `None` on the last.
+    pub next_listing_cursor: Option<String>,
 }
 
 /// A page of an account's reviews, and how many there are in all.

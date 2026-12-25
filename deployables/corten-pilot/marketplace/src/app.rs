@@ -463,9 +463,12 @@ pub mod url {
 
         /// The account's parts on each change to it (`<corten-live>`); `id` is the account's id,
         /// which names its realtime topic and which the account's read takes as well as its slug.
+        /// The query is the page the parts are drawn on.
         #[route("/accounts/{id}/live", get = crate::accounts::live)]
         pub struct AccountLive<'a> {
             pub id: &'a str,
+            #[route(query)]
+            pub query: crate::accounts::AccountLiveQuery,
         }
 
         /// Report a review, from the page with its role and page.
