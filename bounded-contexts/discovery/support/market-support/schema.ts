@@ -332,6 +332,17 @@ CREATE INDEX IF NOT EXISTS discovery_listing_photo_notification_decisions_record
 
 export const discoveryMarketSchemaMigrations: readonly BcSchemaMigration[] = [
   {
+    migrationId: "20261225_discovery_market_listings_inventory_item_idx",
+    description: "Find an inventory item's latest listing without scanning every Discovery market listing.",
+    statements: [
+      `SET lock_timeout = '5s'`,
+      // A concurrent build may leave an invalid index without a ledger receipt.
+      `DROP INDEX CONCURRENTLY IF EXISTS discovery_market_listings_inventory_item_idx`,
+      `CREATE INDEX CONCURRENTLY discovery_market_listings_inventory_item_idx
+  ON discovery_market_listings (inventory_item_id, updated_at DESC)`,
+    ],
+  },
+  {
     migrationId: "20261217_discovery_market_listing_json_objects",
     description:
       "Store Discovery market listing shipping measures and graded cards as jsonb objects or SQL NULL, converting the JSON text and JSON null that listing creation wrote, and refresh the search market signals of affected items (#12748).",
