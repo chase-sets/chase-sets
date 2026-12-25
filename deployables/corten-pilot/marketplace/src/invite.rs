@@ -45,7 +45,7 @@ use crate::{
     recovery::valid_attempt,
     register::landing,
     sign_in::{Authenticated, DEFAULT_SUCCESS, complete},
-    text::SignInMsg,
+    text::Pilot,
     views::{self, Layout},
 };
 
@@ -88,10 +88,10 @@ impl Method {
         }
     }
 
-    pub fn label(self, t: SignInMsg) -> &'static str {
+    pub fn label(self, p: Pilot) -> &'static str {
         match self {
-            Method::Passkey => t.invite_passkey(),
-            Method::Password => t.invite_password(),
+            Method::Passkey => p.sign_in_method_passkey(),
+            Method::Password => p.sign_in_method_password(),
         }
     }
 
@@ -183,18 +183,15 @@ impl Phase {
         }
     }
 
-    pub fn title(self, t: SignInMsg) -> &'static str {
+    /// What the page says about it: a title and a sentence.
+    pub fn words(self, p: Pilot) -> (&'static str, &'static str) {
         match self {
-            Phase::Confirming => t.invite_attempt_confirming(),
-            Phase::AcceptedReauthRequired => t.invite_attempt_accepted_reauth_required(),
-            Phase::Conflict => t.invite_attempt_conflict(),
-            Phase::Ambiguous => t.invite_attempt_ambiguous(),
-            Phase::RouteDenied => t.invite_attempt_route_denied(),
+            Phase::Confirming => (p.sign_in_join_confirming(), p.sign_in_join_confirming_about()),
+            Phase::AcceptedReauthRequired => (p.sign_in_join_done(), p.sign_in_join_done_about()),
+            Phase::Conflict => (p.sign_in_join_conflict(), p.sign_in_join_conflict_about()),
+            Phase::Ambiguous => (p.sign_in_join_unknown(), p.sign_in_join_unknown_about()),
+            Phase::RouteDenied => (p.sign_in_join_denied(), p.sign_in_join_new_about()),
         }
-    }
-
-    pub fn accepted(self) -> bool {
-        self == Phase::AcceptedReauthRequired
     }
 }
 
@@ -284,15 +281,15 @@ pub fn read_answer(answer: Result<(Value, Option<Receipt>), ApiError>) -> Result
 }
 
 fn render(req: &Req, status: StatusCode, screen: &InviteScreen) -> HtmlResult {
-    let t: SignInMsg = req.t();
+    let p: Pilot = req.t();
     let page = html! {
         <Layout
             req={req}
             viewer={None}
-            title={t.invite_title()}
+            title={p.auth_invite_title()}
             head={html! { <meta name="robots" content="noindex"> }}
         >
-            <views::InvitePage t={t} screen={screen} />
+            <views::InvitePage p={p} screen={screen} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }

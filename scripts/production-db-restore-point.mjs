@@ -10,6 +10,7 @@ import { writeJsonRecord } from "./lib/output-file.mjs";
 import {
   DEFAULT_MIN_AGE_HOURS,
   DEFAULT_RESTORE_POINT_PREFIX,
+  SECOND_RESTORE_POINT_SUFFIX,
   listDatabaseClusters,
   selectRestorePointCleanupCandidates,
 } from "./production-db-restore-point-cleanup.mjs";
@@ -24,7 +25,15 @@ export const DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS = 6;
 const DATABASE_AVAILABLE_STATUSES = new Set(["online"]);
 const DATABASE_FAILURE_STATUSES = new Set(["error", "errored", "failed"]);
 const SAFE_DATABASE_SUMMARY_FORMAT = "ID,Name,Status,Created";
-const DIGITALOCEAN_DATABASE_ID_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
+const FORK_LOOKUP_WINDOW_MS = 2 * 60 * 1000;
+const FORK_LOOKUP_INTERVAL_MS = 10 * 1000;
+// doctl makes up to 5 retries per API request. Its waits between them are at most 30 s each, so at most 150 s. A fork is
+// two requests, a read of the source and the create, so waiting can take 5 minutes. The limit is twice that, which
+// leaves about 25 s for each of the 12 tries. doctl itself sets no limit on a try.
+const FORK_REQUEST_TIMEOUT_MS = 10 * 60 * 1000;
+// One request, whose waits normally add up to 31 s (1, 2, 4, 8 and 16).
+const DATABASE_READ_TIMEOUT_MS = 60 * 1000;
+const MAX_CONSECUTIVE_STATUS_READ_FAILURES = 10;
 const RESTORE_POINT_CLEANUP_WORKFLOW = ".github/workflows/platform-production-restore-point-cleanup.yml";
 const RESTORE_POINT_CLEANUP_HELPER =
   "node ./scripts/production-db-restore-point-cleanup.mjs --out artifacts/release-health/production-db-restore-point-cleanup.json";
@@ -129,6 +138,7 @@ export async function readDigitalOceanDatabaseCluster(options, exec) {
     ["databases", "get", options.clusterId, "--format", SAFE_DATABASE_SUMMARY_FORMAT, "--no-header"],
     {
       maxBuffer: 1024 * 1024 * 4,
+      ...(options.readTimeoutMs ? { timeout: options.readTimeoutMs } : {}),
     },
   );
   const summary = summarizeDigitalOceanDatabase(parseDoctlDatabaseSummaryOutput(stdout), options.forkName);
@@ -160,6 +170,8 @@ export async function waitForDigitalOceanDatabaseForkAvailability(options, depen
   const exec = dependencies.execFile ?? execFile;
   const now = dependencies.now ?? (() => Date.now());
   const delay = dependencies.sleep ?? sleep;
+  const readCluster = dependencies.readCluster ?? readDigitalOceanDatabaseCluster;
+  const maxConsecutiveReadFailures = options.maxConsecutiveReadFailures ?? Number.POSITIVE_INFINITY;
   const timeoutMs = options.timeoutMs ?? DEFAULT_PRODUCTION_DB_RESTORE_POINT_FORK_TIMEOUT_MS;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_PRODUCTION_DB_RESTORE_POINT_FORK_POLL_INTERVAL_MS;
   const startedAtMs = now();
@@ -171,6 +183,7 @@ export async function waitForDigitalOceanDatabaseForkAvailability(options, depen
     createdAt: null,
   };
   let statusReadAttemptCount = 0;
+  let consecutiveReadFailures = 0;
   let statusReadFailure = null;
 
   const result = (outcome, completedAtMs) => ({
@@ -200,7 +213,7 @@ export async function waitForDigitalOceanDatabaseForkAvailability(options, depen
 
     statusReadAttemptCount += 1;
     try {
-      latest = await readDigitalOceanDatabaseCluster(
+      latest = await readCluster(
         {
           doctlPath: options.doctlPath,
           clusterId: options.clusterId,
@@ -208,6 +221,7 @@ export async function waitForDigitalOceanDatabaseForkAvailability(options, depen
         },
         exec,
       );
+      consecutiveReadFailures = 0;
     } catch (error) {
       if (typeof dependencies.classifyStatusReadFailure !== "function") {
         throw error;
@@ -221,7 +235,8 @@ export async function waitForDigitalOceanDatabaseForkAvailability(options, depen
         lastKnownStatus: latest.status ?? null,
       };
       const failedAtMs = now();
-      if (classified.classification !== "transient") {
+      consecutiveReadFailures += 1;
+      if (classified.classification !== "transient" || consecutiveReadFailures >= maxConsecutiveReadFailures) {
         return result("status-read-failed", failedAtMs);
       }
       const remainingAfterFailureMs = deadlineMs - failedAtMs;
@@ -335,7 +350,7 @@ export async function createProductionDbRestorePoint(options, dependencies = {})
     return { record, passesRestorePointGate: true };
   }
 
-  const restorePointName = buildRestorePointName({ ...options, preMigrateStateKey });
+  let restorePointName = buildRestorePointName({ ...options, preMigrateStateKey });
   const reuse = await findReusableRestorePointFork(
     {
       doctlPath: options.doctlPath,
@@ -382,7 +397,7 @@ export async function createProductionDbRestorePoint(options, dependencies = {})
     };
   }
 
-  const restorePointBaseRecord = { ...baseRecord, restorePointReuse: reuse.record };
+  let restorePointBaseRecord = { ...baseRecord, restorePointReuse: reuse.record };
   const preflight = await preflightRestorePointForkLifecycle(options, exec);
   if (preflight.status !== "pass") {
     return {
@@ -407,59 +422,22 @@ export async function createProductionDbRestorePoint(options, dependencies = {})
     };
   }
 
-  let fork;
-  try {
-    fork = await createDigitalOceanDatabaseFork(
-      {
-        doctlPath: options.doctlPath,
-        sourceClusterId: options.sourceClusterId,
-        forkName: restorePointName,
-        wait: false,
-      },
-      exec,
-    );
-  } catch (error) {
-    const discoveredFork = await discoverForkFromCreateFailure(error, restorePointName, options.doctlPath, exec);
-    if (isDoctlForkTimeoutFailure(error)) {
-      const cleanup = await cleanupFailedRestorePointFork(
-        {
-          doctlPath: options.doctlPath,
-          fork: discoveredFork,
-          forkName: restorePointName,
-        },
-        exec,
-      );
-      const failure = restorePointFailure("restore-point-fork-timeout", {
-        restorePointName,
-        fork: discoveredFork,
-        timeoutMs: options.forkTimeoutMs ?? DEFAULT_PRODUCTION_DB_RESTORE_POINT_FORK_TIMEOUT_MS,
-        pollIntervalMs: options.forkPollIntervalMs ?? DEFAULT_PRODUCTION_DB_RESTORE_POINT_FORK_POLL_INTERVAL_MS,
-        elapsedMs: null,
-      });
-      return {
-        record: {
-          ...restorePointBaseRecord,
-          restorePointPreflight: preflight,
-          restorePoint: {
-            ...baseRecord.restorePoint,
-            clusterId: discoveredFork.clusterId,
-            name: discoveredFork.name ?? restorePointName,
-            status: discoveredFork.status ?? "unknown",
-            createdAt: discoveredFork.createdAt,
-          },
-          restorePointCleanup: cleanup,
-          remediation: restorePointCleanupRemediation(),
-          failure,
-          errors: [
-            ...describeDoctlFailure(error),
-            `last observed cluster id: ${discoveredFork.clusterId ?? "unknown"}`,
-            `last observed status: ${discoveredFork.status ?? "unknown"}`,
-            ...cleanup.errors,
-          ],
-        },
-        passesRestorePointGate: false,
-      };
-    }
+  const creation = await createRestorePointFork(
+    {
+      doctlPath: options.doctlPath,
+      sourceClusterId: options.sourceClusterId,
+      forkName: restorePointName,
+    },
+    normalizedDependencies,
+  );
+  let fork = creation.fork;
+  restorePointName = fork.name;
+  restorePointBaseRecord = { ...restorePointBaseRecord, restorePointCreate: creation.record };
+  if (!fork.clusterId || creation.error) {
+    await recordUnusedForks(creation.record, fork.clusterId, options, exec);
+  }
+  if (creation.error) {
+    const error = creation.error;
     const quotaFailure = isLikelyDigitalOceanQuotaFailure(error);
     return {
       record: {
@@ -467,23 +445,23 @@ export async function createProductionDbRestorePoint(options, dependencies = {})
         restorePointPreflight: preflight,
         restorePoint: {
           ...baseRecord.restorePoint,
-          clusterId: discoveredFork.clusterId,
-          name: discoveredFork.name ?? restorePointName,
+          clusterId: fork.clusterId,
+          name: restorePointName,
           status: "create-failed",
-          createdAt: discoveredFork.createdAt,
+          createdAt: fork.createdAt,
         },
         failure: quotaFailure
           ? {
               type: "restore-point-quota-limit",
               restorePointName,
-              clusterId: discoveredFork.clusterId,
+              clusterId: fork.clusterId,
               status: "create-failed",
             }
           : undefined,
         remediation: quotaFailure ? restorePointCleanupRemediation() : undefined,
         errors: quotaFailure
           ? [...describeDoctlFailure(error), restorePointCleanupRemediation().summary]
-          : describeDoctlFailure(error),
+          : [...describeDoctlFailure(error), ...creation.errors],
       },
       passesRestorePointGate: false,
     };
@@ -515,6 +493,7 @@ export async function createProductionDbRestorePoint(options, dependencies = {})
   }
 
   let availability;
+  let lastReadError = null;
   try {
     availability = await waitForDigitalOceanDatabaseForkAvailability(
       {
@@ -524,8 +503,21 @@ export async function createProductionDbRestorePoint(options, dependencies = {})
         initialFork: fork,
         timeoutMs: options.forkTimeoutMs ?? DEFAULT_PRODUCTION_DB_RESTORE_POINT_FORK_TIMEOUT_MS,
         pollIntervalMs: options.forkPollIntervalMs ?? DEFAULT_PRODUCTION_DB_RESTORE_POINT_FORK_POLL_INTERVAL_MS,
+        maxConsecutiveReadFailures: MAX_CONSECUTIVE_STATUS_READ_FAILURES,
       },
-      normalizedDependencies,
+      {
+        ...normalizedDependencies,
+        readCluster: async (request, execRead) => {
+          const cluster = await readForkStatus(request, execRead);
+          lastReadError = null;
+          return cluster;
+        },
+        // A refusal stays unclassified, so the wait throws it and stops at once.
+        classifyStatusReadFailure: (error) => {
+          lastReadError = error;
+          return isTransientReadFailure(error) ? { classification: "transient" } : null;
+        },
+      },
     );
   } catch (error) {
     const cleanup = await cleanupFailedRestorePointFork(
@@ -552,6 +544,40 @@ export async function createProductionDbRestorePoint(options, dependencies = {})
           error,
           "doctl database fork status check failed before the restore-point cluster became available.",
         ).concat(cleanup.errors),
+      },
+      passesRestorePointGate: false,
+    };
+  } finally {
+    // Every record built from here on refers to this same object.
+    await recordUnusedForks(creation.record, fork.clusterId, options, exec);
+  }
+
+  if (availability.outcome !== "available" && lastReadError) {
+    return {
+      record: {
+        ...restorePointBaseRecord,
+        restorePointPreflight: preflight,
+        restorePoint: {
+          type: "digitalocean-database-fork",
+          clusterId: fork.clusterId,
+          name: restorePointName,
+          status: "status-check-failed",
+          createdAt: fork.createdAt,
+        },
+        restorePointCleanup: {
+          attempted: false,
+          clusterId: fork.clusterId,
+          name: restorePointName,
+          status: "kept",
+          errors: [],
+        },
+        errors: [
+          ...describeDoctlFailure(
+            lastReadError,
+            `The status of restore-point fork '${restorePointName}' could not be read, so the release stopped.`,
+          ),
+          "The fork was kept because nothing shows that it failed. The age-based cleanup removes it.",
+        ],
       },
       passesRestorePointGate: false,
     };
@@ -1018,8 +1044,16 @@ async function findReusableRestorePointFork(options, exec) {
   try {
     const cutoff = new Date(new Date(options.checkedAt).getTime() - options.freshnessHours * 60 * 60 * 1000);
     const namePrefix = `${options.prefix}${options.preMigrateStateFingerprint}-`;
-    const candidates = (await listDatabaseClusters(options.doctlPath, exec))
+    const clusters = await listDatabaseClusters(options.doctlPath, exec);
+    const listedNames = new Set(clusters.map((cluster) => cluster.name));
+    // After two requests, the fork that the release did not use can hold data from after its migration began. The
+    // listing does not show which one that is, so neither is reused, and nor is a second fork on its own. A first fork
+    // on its own looks like any other restore point, so the cleanup keeps the second one while the first is recent.
+    const isFromTwoRequests = ({ name }) =>
+      name.endsWith(SECOND_RESTORE_POINT_SUFFIX) || listedNames.has(`${name}${SECOND_RESTORE_POINT_SUFFIX}`);
+    const candidates = clusters
       .filter((cluster) => cluster.name.startsWith(namePrefix))
+      .filter((cluster) => !isFromTwoRequests(cluster))
       .filter((cluster) => isDatabaseAvailable(cluster.status))
       .filter((cluster) => {
         const createdAt = Date.parse(cluster.createdAt);
@@ -1077,67 +1111,176 @@ function diagnosticSnippet(value) {
   return redactDiagnostic(value).replace(/\s+/g, " ").trim().slice(0, 1000);
 }
 
-async function discoverForkFromCreateFailure(error, forkName, doctlPath, exec) {
-  const text = [
-    readErrorField(error, "stdout"),
-    readErrorField(error, "stderr"),
-    error instanceof Error ? error.message : "",
-  ]
-    .filter(isNonEmptyString)
-    .join("\n");
-  const clusterId = DIGITALOCEAN_DATABASE_ID_PATTERN.exec(text)?.[0] ?? null;
-  const discovered = {
-    clusterId,
-    name: forkName,
-    status: inferDatabaseStatus(text),
-    createdAt: null,
-  };
-  if (!clusterId) {
-    return discovered;
-  }
-
-  try {
-    return await readDigitalOceanDatabaseCluster({ doctlPath, clusterId, forkName }, exec);
-  } catch {
-    return discovered;
+// doctl repeats a create request whose answer was lost, so an error does not prove that no fork exists. Only a cluster
+// listed under an exact requested name counts as the fork, because an id in error text can be a request id.
+async function createRestorePointFork(options, dependencies) {
+  const record = { attempts: [], unusedForks: [] };
+  const errors = [];
+  const names = [options.forkName, `${options.forkName}${SECOND_RESTORE_POINT_SUFFIX}`];
+  for (const [index, name] of names.entries()) {
+    let error = null;
+    try {
+      await dependencies.execFile(
+        options.doctlPath ?? "doctl",
+        ["databases", "fork", name, "--restore-from-cluster-id", options.sourceClusterId],
+        { maxBuffer: 1024 * 1024 * 4, timeout: FORK_REQUEST_TIMEOUT_MS },
+      );
+    } catch (caught) {
+      error = caught;
+    }
+    const outcome = error ? classifyForkCreateFailure(error) : "accepted";
+    // The first name stays in the second lookup, because its fork can appear late.
+    const lookup = await findForkByExactName(
+      {
+        ...options,
+        names: names.slice(0, index + 1).reverse(),
+        windowMs: outcome === "refused" ? 0 : FORK_LOOKUP_WINDOW_MS,
+      },
+      dependencies,
+    );
+    record.attempts.push({
+      name,
+      outcome,
+      lookup: lookup.status,
+      foundName: lookup.fork?.name ?? null,
+      errors: error ? describeDoctlFailure(error) : [],
+    });
+    const fork = lookup.fork ?? { clusterId: null, name, status: null, createdAt: null };
+    if (outcome === "refused" && fork.name === name) {
+      return { fork, error, errors, record };
+    }
+    if (lookup.status === "found" || outcome === "accepted") {
+      return { fork, error: null, errors, record };
+    }
+    errors.push(
+      lookup.status === "absent"
+        ? `No database cluster named '${name}' appeared after the failed create.`
+        : `Could not prove whether a database cluster named '${name}' exists, so no further fork was requested.`,
+    );
+    if (outcome === "limited" || lookup.status !== "absent" || index === names.length - 1) {
+      return { fork, error, errors, record };
+    }
+    dependencies.log(`Restore-point fork '${name}' was not created. Requesting '${names[index + 1]}' instead.`);
   }
 }
 
-function isDoctlForkTimeoutFailure(error) {
-  const text = [
-    readErrorField(error, "stdout"),
-    readErrorField(error, "stderr"),
-    error instanceof Error ? error.message : "",
-  ]
+// "refused" means that DigitalOcean or doctl itself declined. A 5xx, a lost answer, or a refusal of this run's own
+// unique name leaves open whether an earlier try made the fork. So does "limited", a quota or rate limit that the fork
+// itself may have used up, but a second request would only meet the same limit.
+function classifyForkCreateFailure(error) {
+  const text = doctlFailureText(error);
+  if (/cluster name is not available/i.test(text)) {
+    return "unknown";
+  }
+  if (doctlFailureStatus(text) === 429 || isLikelyDigitalOceanQuotaFailure(error)) {
+    return "limited";
+  }
+  return isLostAnswer(error) ? "unknown" : "refused";
+}
+
+function doctlFailureStatus(text) {
+  return Number(
+    /\bstatus\s+(\d{3})\b/i.exec(text)?.[1] ?? /\b(?:GET|POST) https?:\/\/\S+: (\d{3})\b/.exec(text)?.[1] ?? 0,
+  );
+}
+
+function isLostAnswer(error) {
+  const text = doctlFailureText(error);
+  const status = doctlFailureStatus(text);
+  if (status > 0) {
+    return status >= 500 || status === 408;
+  }
+  return (
+    readErrorField(error, "signal") !== null ||
+    /\b(?:Get|Post) "https?:\/\//.test(text) ||
+    /\bEOF\b|connection reset|broken pipe|i\/o timeout|deadline exceeded|\bhttp2:/i.test(text)
+  );
+}
+
+class UnreadableForkStatusError extends Error {}
+
+async function readForkStatus(request, exec) {
+  let cluster;
+  try {
+    cluster = await readDigitalOceanDatabaseCluster({ ...request, readTimeoutMs: DATABASE_READ_TIMEOUT_MS }, exec);
+  } catch (error) {
+    throw error instanceof SyntaxError ? new UnreadableForkStatusError() : error;
+  }
+  if (cluster.clusterId !== request.clusterId || !cluster.status) {
+    throw new UnreadableForkStatusError();
+  }
+  return cluster;
+}
+
+function isTransientReadFailure(error) {
+  return (
+    error instanceof UnreadableForkStatusError ||
+    doctlFailureStatus(doctlFailureText(error)) === 429 ||
+    isLostAnswer(error)
+  );
+}
+
+// Reads at once and for the last time at the end of the window. A listing proves absence only when it also shows the
+// source cluster, so an empty or cut-off listing does not.
+async function findForkByExactName(options, dependencies) {
+  const deadlineMs = dependencies.now() + options.windowMs;
+  while (true) {
+    const isLastRead = dependencies.now() >= deadlineMs;
+    let status = "unknown";
+    try {
+      const clusters = await listDatabaseClusterSummaries(options.doctlPath, dependencies.execFile);
+      const fork = options.names
+        .map((name) => clusters.find((cluster) => cluster.clusterId && cluster.name === name))
+        .find(Boolean);
+      if (fork) {
+        return { status: "found", fork };
+      }
+      status = clusters.some((cluster) => cluster.clusterId === options.sourceClusterId) ? "absent" : "unknown";
+    } catch {
+      // The create failure stays the reported error. An unreadable listing leaves the lookup unknown.
+    }
+    if (isLastRead) {
+      return { status, fork: null };
+    }
+    await dependencies.sleep(Math.max(0, Math.min(FORK_LOOKUP_INTERVAL_MS, deadlineMs - dependencies.now())));
+  }
+}
+
+async function listDatabaseClusterSummaries(doctlPath, exec) {
+  const { stdout } = await exec(
+    doctlPath ?? "doctl",
+    ["databases", "list", "--format", SAFE_DATABASE_SUMMARY_FORMAT, "--no-header"],
+    { maxBuffer: 1024 * 1024 * 4, timeout: DATABASE_READ_TIMEOUT_MS },
+  );
+  return parseDoctlDatabaseSummaryListOutput(stdout).map((database) => summarizeDigitalOceanDatabase(database, null));
+}
+
+// After two requests, both forks can exist. The one not used is recorded, not deleted: its name has the restore-point
+// prefix, so the age-based cleanup removes it. Null means that the last listing could not be read.
+async function recordUnusedForks(record, usedClusterId, options, exec) {
+  if (record.attempts.length < 2) {
+    return;
+  }
+  const names = record.attempts.map((attempt) => attempt.name);
+  try {
+    const clusters = await listDatabaseClusterSummaries(options.doctlPath, exec);
+    record.unusedForks = clusters.filter(
+      (cluster) => names.includes(cluster.name) && cluster.clusterId !== usedClusterId,
+    );
+  } catch {
+    record.unusedForks = null;
+  }
+}
+
+function doctlFailureText(error) {
+  return [readErrorField(error, "stdout"), readErrorField(error, "stderr"), error instanceof Error ? error.message : ""]
     .filter(isNonEmptyString)
     .join("\n");
-  return /timeout waiting for database/i.test(text) || /couldn'?t enter the online state/i.test(text);
 }
 
 function isLikelyDigitalOceanQuotaFailure(error) {
-  const text = [
-    readErrorField(error, "stdout"),
-    readErrorField(error, "stderr"),
-    error instanceof Error ? error.message : "",
-  ]
-    .filter(isNonEmptyString)
-    .join("\n")
-    .toLowerCase();
+  const text = doctlFailureText(error).toLowerCase();
   return /\b412\b/.test(text) || /reached their limit/.test(text) || /quota/.test(text);
-}
-
-function inferDatabaseStatus(text) {
-  const normalized = String(text ?? "").toLowerCase();
-  if (/\bforking\b/.test(normalized)) {
-    return "forking";
-  }
-  if (/\bcreating\b/.test(normalized)) {
-    return "creating";
-  }
-  if (/\bonline\b/.test(normalized)) {
-    return "online";
-  }
-  return null;
 }
 
 function parseBoolean(value, name) {
@@ -1187,12 +1330,14 @@ function normalizeDependencies(dependencies) {
       execFile: dependencies,
       now: () => Date.now(),
       sleep,
+      log: console.error,
     };
   }
   return {
     execFile: dependencies.execFile ?? execFile,
     now: dependencies.now ?? (() => Date.now()),
     sleep: dependencies.sleep ?? sleep,
+    log: dependencies.log ?? console.error,
   };
 }
 

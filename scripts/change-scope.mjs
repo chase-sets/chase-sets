@@ -228,10 +228,14 @@ const cortenPilotCheckPatterns = [
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^\.github\/actions\/corten-pilot-check\//,
+  // The marketplace and public tests draw every state this contract lists.
+  /^packages\/design-system\/ROUTE_VISUAL_CONTRACT\.json$/,
   boundedContextManifest,
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
   // The marketplace's option labels are tested against Catalog's list.
   /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
+  // Its connected agent page is tested to have a sentence for every reason in this list.
+  /^infrastructure\/platform-runtime\/mcp-activity-reasons\.ts$/,
 ];
 // The source-context wake registry is a static aggregate over per-context
 // shard modules plus a shared entry builder. Every member of that file
