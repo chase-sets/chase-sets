@@ -11,6 +11,7 @@ use crate::{
     api::{Decision, Inventory as _, Outcome},
     app::{Config, Shared, read_failed, sign_in, url},
     auth::{Seller, Viewer},
+    clock::Clock,
     form::DecisionInput,
     recovery::{self, Check, Failed, Family, Status, failed},
     text::{Msg, Pilot, Restock},
@@ -35,6 +36,7 @@ async fn render(
     query: &Check,
     posted: Option<Posted>,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let receipt = Receipt::from_param(query.after_write.as_deref());
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     let status = async {
@@ -64,7 +66,7 @@ async fn render(
     let t: Restock = req.t();
     let (title, head) = (t.route_title(), html! { <meta name="description" content={t.route_description()}> });
     let again = url::Restock { check: query.again() };
-    let view = views::restock_page(t, req.t(), req.t(), viewer, &screen, &again, posted);
+    let view = views::restock_page(clock, t, req.t(), req.t(), viewer, &screen, &again, posted);
     req.screen(&screen, html! { <Layout req={req} viewer={Some(viewer)} title={title} head={head}>{view}</Layout> })
 }
 

@@ -13,7 +13,7 @@
 //! form with the same form to send again, and holds the form's buttons (marketplace's
 //! `SellListAttemptBoundary`).
 use corten::{
-    i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
+    i18n::{Currency, Decimal},
     prelude::*,
 };
 use platform::{
@@ -31,6 +31,7 @@ use crate::{
     api::{SaleEstimateLine, SavedAddress, SellListConfirmation, SellListRow},
     app::url,
     cart_attempt::State as Attempted,
+    clock::Clock,
     sell_checkout::{Attempt, Errors, LineResult, MANUAL, Payout, Recovery, Screen, Values},
     sell_list::support_reference,
     text::{Pilot, SellCheckoutMsg, SellListMsg},
@@ -852,6 +853,7 @@ pub fn SellConfirmationPage<'a>(
     t: SellCheckoutMsg,
     s: SellListMsg,
     p: Pilot,
+    clock: Clock,
     confirmation: &'a SellListConfirmation,
 ) -> impl Render {
     let summary = &confirmation.handoff_summary;
@@ -863,8 +865,7 @@ pub fn SellConfirmationPage<'a>(
         (s.page_latest_confirmation_listings_published(), summary.published_listing_count),
         (s.page_latest_confirmation_status_skipped(), summary.skipped_line_count),
     ];
-    let recorded_at = parse_timestamp(&confirmation.confirmed_at)
-        .map_or_else(|| confirmation.confirmed_at.clone(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string());
+    let recorded_at = clock.moment(&confirmation.confirmed_at);
     html! {
         <header class={Header}>
             <div class={Heading}>

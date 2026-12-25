@@ -22,6 +22,7 @@ use crate::{
     api::{AdjustCommand, ApiError, HoldCommand, InventoryItemCalls as _, InventoryItemDetail, InventoryList as _, SaleResult},
     app::{Config, Shared, read_failed, sign_in, url},
     auth::{Seller, Viewer},
+    clock::Clock,
     inventory_list::{Outcome, SaleDraft, SaleInput, Verified, can_honor},
     recovery::{self, Check, Failed, Family, Status, failed, valid_attempt},
     text::{InventoryMsg, Pilot},
@@ -248,6 +249,7 @@ async fn render(
     drafts: Drafts,
     posted: Posted,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let (posted, refused, notice) = match posted {
         Posted::Nothing => (None, false, None),
         Posted::Refused(status) => (Some(status), true, None),
@@ -324,8 +326,18 @@ async fn render(
     let title = t.item_route_inventory_item_marketplace();
     let head = html! { <meta name="description" content={t.item_route_inspect_a_specific_inventory_item_its()}> };
     let again = url::StockItem { id, place: place.clone(), check: check.again() };
-    let view =
-        html! { <views::InventoryItemPage t={t} p={p} m={m} viewer={viewer} screen={&screen} drafts={&drafts} again={&again} /> };
+    let view = html! {
+        <views::InventoryItemPage
+            t={t}
+            p={p}
+            clock={clock}
+            m={m}
+            viewer={viewer}
+            screen={&screen}
+            drafts={&drafts}
+            again={&again}
+        />
+    };
     req.screen_with_status(
         code,
         &screen,

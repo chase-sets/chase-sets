@@ -44,6 +44,7 @@ use crate::{
     app::{Shared, read_failed, sign_in_back_to, url},
     auth::Session,
     cart_attempt::{self, State as Attempted},
+    clock::Clock,
     items::Raw,
     listing_new::first,
     sell_list::{self, guest_id},
@@ -801,6 +802,7 @@ pub(crate) async fn confirmation(
 }
 
 fn render_confirmation(req: &Req, session: Option<&Session>, saved: &SellListConfirmation) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: SellCheckoutMsg = req.t();
     let (title, description) = views::confirmation_words(t, req.t(), saved);
     let head = html! {
@@ -816,7 +818,7 @@ fn render_confirmation(req: &Req, session: Option<&Session>, saved: &SellListCon
                 title={title}
                 head={head}
             >
-                <views::SellConfirmationPage t={t} s={req.t()} p={req.t()} confirmation={saved} />
+                <views::SellConfirmationPage t={t} s={req.t()} p={req.t()} clock={clock} confirmation={saved} />
             </Layout>
         },
     )
