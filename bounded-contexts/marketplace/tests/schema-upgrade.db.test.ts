@@ -61,6 +61,28 @@ async function readColumnNames(pool: PgTransactionalPool, tableName: string): Pr
   return result.rows.map((row) => row.column_name);
 }
 
+/** The same pool, running `before` ahead of each query made on a connection of its own. */
+function beforeEachQuery(pool: PgTransactionalPool, before: (sql: string) => Promise<void>): PgTransactionalPool {
+  const member = (target: object, property: string | symbol): unknown => {
+    const value: unknown = Reflect.get(target, property);
+    return typeof value === "function" ? value.bind(target) : value;
+  };
+  return new Proxy(pool, {
+    get(target, property) {
+      if (property !== "connect") return member(target, property);
+      return async () =>
+        new Proxy(await target.connect(), {
+          get(client, name) {
+            if (name !== "query") return member(client, name);
+            return async (sql: string, values?: readonly unknown[]) => {
+              await before(sql);
+              return client.query(sql, values);
+            };
+          },
+        });
+    },
+  });
+}
 describeDb("marketplace schema upgrades", () => {
   let pools: Readonly<Record<"marketplace", PgTransactionalPool>>;
 
@@ -1034,12 +1056,12 @@ describeDb("marketplace schema upgrades", () => {
     }
   });
 
-  it("replaces the active reviews index and builds the received reviews index again after a build cut short", async () => {
-    const pool = pools.marketplace;
-    const migrationId = "20261225_marketplace_review_pages_received_index";
+  describe("the index of every review replaces the index of active reviews", () => {
+    const received = (valid: boolean) => ({ name: "marketplace_review_pages_received_idx", valid });
+    const subject = (valid: boolean) => ({ name: "marketplace_review_pages_subject_idx", valid });
     const subjectIndexes = async () =>
       (
-        await pool.query<{ name: string; valid: boolean }>(
+        await pools.marketplace.query<{ name: string; valid: boolean }>(
           `SELECT relation.relname AS name, index.indisvalid AS valid
            FROM pg_index AS index
            JOIN pg_class AS relation ON relation.oid = index.indexrelid
@@ -1048,36 +1070,70 @@ describeDb("marketplace schema upgrades", () => {
            ORDER BY relation.relname`,
         )
       ).rows;
-    await bootstrapContextDatabase(marketplaceModule, pool);
-    expect(await subjectIndexes()).toEqual([{ name: "marketplace_review_pages_received_idx", valid: true }]);
 
-    await pool.query(
-      `INSERT INTO marketplace_review_pages
-         (review_id, order_id, author_account_id, subject_account_id, author_role, rating, status, submitted_at, updated_at)
-       VALUES ('rev_1', 'ord_1', 'acc_buyer', 'acc_seller', 'buyer', 5, 'withdrawn', now(), now())`,
-    );
-    await pool.query("DROP INDEX marketplace_review_pages_received_idx");
-    await pool.query(
-      `CREATE INDEX marketplace_review_pages_subject_idx
-       ON marketplace_review_pages (subject_account_id, updated_at DESC, review_id DESC) WHERE status = 'active'`,
-    );
-    // A concurrent build that fails on a row leaves its index behind, marked invalid.
-    await expect(
-      pool.query(
-        `CREATE INDEX CONCURRENTLY marketplace_review_pages_received_idx
-         ON marketplace_review_pages ((1 / (rating * 0)))`,
-      ),
-    ).rejects.toThrow("division by zero");
-    expect(await subjectIndexes()).toEqual([
-      { name: "marketplace_review_pages_received_idx", valid: false },
-      { name: "marketplace_review_pages_subject_idx", valid: true },
-    ]);
+    /** A database from before the replacement, holding one review. */
+    async function beforeReplacement() {
+      const pool = pools.marketplace;
+      await bootstrapContextDatabase(marketplaceModule, pool);
+      expect(await subjectIndexes()).toEqual([received(true)]);
+      await pool.query(
+        `INSERT INTO marketplace_review_pages
+           (review_id, order_id, author_account_id, subject_account_id, author_role, rating, status, submitted_at, updated_at)
+         VALUES ('rev_1', 'ord_1', 'acc_buyer', 'acc_seller', 'buyer', 5, 'withdrawn', now(), now())`,
+      );
+      await pool.query("DROP INDEX marketplace_review_pages_received_idx");
+      await pool.query(
+        `CREATE INDEX marketplace_review_pages_subject_idx
+         ON marketplace_review_pages (subject_account_id, updated_at DESC, review_id DESC) WHERE status = 'active'`,
+      );
+      const forgotten = await pool.query(
+        "DELETE FROM bounded_context_schema_migrations WHERE migration_id = ANY($1::text[]) RETURNING migration_id",
+        [["20261225_marketplace_review_pages_received_index", "20261225_marketplace_review_pages_subject_index_drop"]],
+      );
+      expect(forgotten.rows).toHaveLength(2);
+      return pool;
+    }
 
-    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationId]);
-    await bootstrapContextDatabase(marketplaceModule, pool);
-    expect(await subjectIndexes()).toEqual([{ name: "marketplace_review_pages_received_idx", valid: true }]);
+    it("builds the new index again after a build cut short", async () => {
+      const pool = await beforeReplacement();
+      // A concurrent build that fails on a row leaves its index behind, marked invalid.
+      await expect(
+        pool.query(
+          `CREATE INDEX CONCURRENTLY marketplace_review_pages_received_idx
+           ON marketplace_review_pages ((1 / (rating * 0)))`,
+        ),
+      ).rejects.toThrow("division by zero");
+      expect(await subjectIndexes()).toEqual([received(false), subject(true)]);
+
+      await bootstrapContextDatabase(marketplaceModule, pool);
+      expect(await subjectIndexes()).toEqual([received(true)]);
+    });
+
+    it("keeps the new index usable while open transactions hold up the old one's drop", async () => {
+      const pool = await beforeReplacement();
+      for (let boot = 1; boot <= 2; boot += 1) {
+        const reader = await pool.connect();
+        try {
+          // The reader starts once the boot SQL, which waits for readers itself, is done with the table.
+          const interrupted = beforeEachQuery(pool, async (sql) => {
+            if (!sql.startsWith("DROP INDEX CONCURRENTLY")) return;
+            await reader.query("BEGIN");
+            await reader.query("SELECT review_id FROM marketplace_review_pages");
+          });
+          // The drop alone outlasts this budget, so each boot tries once.
+          await expect(
+            bootstrapContextDatabase(marketplaceModule, interrupted, { lockTimeoutRetryBudgetMs: 4_000 }),
+          ).rejects.toThrow("Schema bootstrap hit PostgreSQL lock_timeout for 1 attempts");
+          expect(await subjectIndexes()).toEqual([received(true), subject(false)]);
+        } finally {
+          await reader.query("ROLLBACK");
+          reader.release();
+        }
+      }
+      await bootstrapContextDatabase(marketplaceModule, pool);
+      expect(await subjectIndexes()).toEqual([received(true)]);
+    }, 60_000);
   });
-
   it("adds nullable price currency without backfill and fences repaired pairs by listing stream version", async () => {
     const pool = pools.marketplace;
     await bootstrapContextDatabase(marketplaceModule, pool);
