@@ -213,7 +213,7 @@ describe("Privacy Policy candidate", () => {
           fact.factId.startsWith("ebay-")
             ? /^bounded-contexts\/(?:channels\/features\/ebay-(?:connection|orders)|fulfillment\/features\/channel-fulfillment)\//
             : fact.factId.startsWith("tcgplayer-")
-              ? /^bounded-contexts\/(?:channels\/features\/(?:tcgplayer-orders|order-fulfillment-observations|connector-(?:client|feed))|fulfillment\/features\/channel-fulfillment)\//
+              ? /^bounded-contexts\/(?:channels\/features\/(?:account-closure|tcgplayer-orders|order-fulfillment-observations|connector-(?:client|feed))|fulfillment\/features\/channel-fulfillment)\//
               : /^deployables\/corten-pilot\//,
         );
         const slice = readCitedSourceSlice(repoRoot, ref);

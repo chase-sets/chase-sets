@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
+import { looseFolds } from "./closed-folds.mjs";
 import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { readerZone, timesAreTheReaders, zoneIsKnown } from "./reader-zone.mjs";
@@ -623,9 +624,14 @@ async function listingEvidence(page, js, theme) {
   await page.keyboard.press("Enter");
   await expect(page.locator("#listing-buy-heading")).toBeFocused();
   await expect(page.locator("#listing-buy-heading")).toBeInViewport();
-  const heading = await page.locator("#listing-buy-heading").boundingBox();
-  const header = await page.locator('[data-shell-header-box="painted"]').boundingBox();
-  assert(heading && header && heading.y >= header.y + header.height, "Purchase heading obscured by the sticky header");
+  // With a script the header slides away once the page has moved, so both are read at the same moment.
+  const clear = () =>
+    page.evaluate(() => {
+      const heading = document.querySelector("#listing-buy-heading").getBoundingClientRect();
+      const header = document.querySelector('[data-shell-header-box="painted"]').getBoundingClientRect();
+      return Math.round(heading.top - header.bottom);
+    });
+  await expect.poll(clear, "Purchase heading obscured by the sticky header").toBeGreaterThanOrEqual(0);
   if (js) {
     await page.setViewportSize({ width: 390, height: 844 });
     await capture(page, "listing-options", theme);
@@ -1262,6 +1268,7 @@ async function signedInAppearance(js) {
 }
 
 async function auditPanel(page, panel, name, theme) {
+  assert.deepEqual(await looseFolds(panel), [], name + " keeps no gap under a closed fold");
   if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
   const forced = await page.evaluate(() => matchMedia("(forced-colors: active)").matches);
   if (forced) assert.deepEqual(await paintedContrast(panel), [], name + " keeps text readable in forced colors");

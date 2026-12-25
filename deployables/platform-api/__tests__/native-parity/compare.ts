@@ -1,0 +1,283 @@
+import { request as httpRequest } from "node:http";
+import { expect } from "vitest";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { sides, type Side } from "./databases";
+import { publicHost } from "./hosts";
+
+export type Ask = Readonly<{
+  method?: string;
+  path: string;
+  headers?: Readonly<Record<string, string>>;
+  /** Text and bytes go as they are, anything else as JSON. */
+  body?: unknown;
+}>;
+export type Answer = Readonly<{
+  status: number;
+  headers: Readonly<Record<string, string>>;
+  text: string;
+  json: <Body>() => Body;
+}>;
+export type Answers = Readonly<Record<Side, Answer>>;
+/** `front` is where callers ask: the native host on its side. `back` is the TypeScript API behind it. */
+export type Door = "front" | "back";
+
+/** One request on a connection of its own. */
+export function send(port: number, ask: Ask): Promise<Answer> {
+  const body =
+    ask.body === undefined || typeof ask.body === "string" || Buffer.isBuffer(ask.body)
+      ? ask.body
+      : JSON.stringify(ask.body);
+  return new Promise((resolve, reject) => {
+    let answered = false;
+    const request = httpRequest(
+      {
+        host: "127.0.0.1",
+        port,
+        agent: false,
+        method: ask.method ?? (body === undefined ? "GET" : "POST"),
+        path: ask.path,
+        headers: {
+          host: publicHost,
+          ...(body === undefined
+            ? {}
+            : { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) }),
+          ...ask.headers,
+        },
+      },
+      (response) => {
+        answered = true;
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("error", reject);
+        response.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          resolve({
+            status: response.statusCode ?? 0,
+            headers: Object.fromEntries(Object.entries(response.headers).map(([name, value]) => [name, String(value)])),
+            text,
+            json: <Body>() => JSON.parse(text) as Body,
+          });
+        });
+      },
+    );
+    request.setTimeout(30_000, () => request.destroy(new Error(`no answer to ${ask.path}`)));
+    // A host that refuses a body it has not read may close the connection behind its answer.
+    request.on("error", (error) => {
+      if (!answered) reject(error);
+    });
+    request.end(body);
+  });
+}
+
+const tokens =
+  /(?<id>\b[a-z]{2,5}_[0-9A-HJKMNP-TV-Z]{26}\b)|(?<hash>\b[0-9a-f]{64}\b)|(?<trace>(?<=_id": ")(?:[0-9a-f]{32}|[0-9a-f]{16})(?="))|(?<time>\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00(?::00)?))/gu;
+const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const month = 30 * 24 * 60 * 60 * 1_000;
+/** The two sides are asked at the same time. */
+const apart = 20_000;
+
+const kinds = ["id", "hash", "trace", "time"] as const;
+type Token = Readonly<{ kind: (typeof kinds)[number]; text: string }>;
+
+function split(text: string) {
+  const plain: string[] = [];
+  const found: Token[] = [];
+  let end = 0;
+  for (const match of text.matchAll(tokens)) {
+    plain.push(text.slice(end, match.index));
+    found.push({ kind: kinds.find((kind) => match.groups?.[kind])!, text: match[0] });
+    end = match.index + match[0].length;
+  }
+  plain.push(text.slice(end));
+  return { plain, found };
+}
+
+/**
+ * Knows which of one side's minted ids stands for which of the other's.
+ *
+ * Two texts are the same when they are equal but for ids minted since the start, the hashes made of
+ * them, the ids of traces and spans, and times. An id has one twin for good, so an id used in the
+ * wrong place is a difference.
+ */
+export class Twins {
+  readonly #since = Date.now() - 1_000;
+  readonly #there = new Map<string, string>();
+  readonly #back = new Map<string, string>();
+
+  /** The first difference, or null. */
+  difference(typescript: string, native: string): string | null {
+    if (typescript === native) return null;
+    const [one, other] = [split(typescript), split(native)];
+    const at = one.plain.findIndex((text, index) => text !== other.plain[index]);
+    if (at >= 0 || one.plain.length !== other.plain.length) {
+      const near = (part: string | undefined) => JSON.stringify((part ?? "(nothing)").slice(0, 600));
+      return `${near(one.plain[Math.max(at, 0)])} is ${near(other.plain[Math.max(at, 0)])}`;
+    }
+    let hashed: string | null = null;
+    let minted = false;
+    for (const [index, left] of one.found.entries()) {
+      const right = other.found[index]!;
+      if (left.text === right.text) continue;
+      const told = `${left.text} is ${right.text}`;
+      if (left.kind !== right.kind) return told;
+      if (left.kind === "time") {
+        if (!this.#sameTime(left.text, right.text)) return told;
+        continue;
+      }
+      if (left.kind === "id") {
+        if (left.text.slice(0, -26) !== right.text.slice(0, -26)) return told;
+        if (!this.#mintedNow(left.text) || !this.#mintedNow(right.text)) return `${told}, and was not minted here`;
+        minted ||= !left.text.startsWith("evt_");
+      } else if (left.kind === "hash") hashed ??= told;
+      else if (left.text.length !== right.text.length) return told;
+      if ((this.#there.get(left.text) ?? right.text) !== right.text) return `${told}, and already had a twin`;
+      if ((this.#back.get(right.text) ?? left.text) !== left.text) return `${told}, which already had a twin`;
+      this.#there.set(left.text, right.text);
+      this.#back.set(right.text, left.text);
+    }
+    return hashed && !minted ? `${hashed}, and nothing in it differs` : null;
+  }
+
+  #mintedNow(id: string) {
+    const time = [...id.slice(-26, -16)].reduce((sum, digit) => sum * 32 + crockford.indexOf(digit), 0);
+    return time >= this.#since && time <= Date.now() + 1_000;
+  }
+
+  #sameTime(left: string, right: string) {
+    // PostgreSQL leaves out the zeros a fraction ends with; an answer always writes milliseconds.
+    if (left.endsWith("Z") !== right.endsWith("Z") || (left.endsWith("Z") && left.length !== right.length))
+      return false;
+    const [one, other] = [Date.parse(left), Date.parse(right)];
+    const written = (time: number, after: number) => time >= this.#since + after && time <= Date.now() + after + 1_000;
+    return Math.abs(one - other) < apart && [0, month].some((after) => written(one, after) && written(other, after));
+  }
+}
+
+/** How many seconds the two sides may differ in when to come back. */
+const later = 2;
+const transport = new Set(["connection", "content-length", "date", "keep-alive", "transfer-encoding"]);
+
+/** What the native host puts on every answer of a route it owns. */
+export const nativeHeaders: Readonly<Record<string, string>> = {
+  "cache-control": "private, no-cache",
+  "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+  "cross-origin-opener-policy": "same-origin",
+  vary: "accept-encoding",
+  "x-content-type-options": "nosniff",
+};
+
+/** `JSON.parse` as Node 21 and later have it, which tells how a value was written. */
+const parse = JSON.parse as (
+  text: string,
+  revive: (key: string, value: unknown, written: Readonly<{ source?: string }>) => unknown,
+) => unknown;
+
+/**
+ * JSON with the keys of each object in one order, each number as it was written, and each cursor as
+ * what it holds, so that an id inside one is seen. Any other text as it is.
+ */
+export function readable(text: string): string {
+  const revive = (key: string, value: unknown, { source }: Readonly<{ source?: string }>) => {
+    if (typeof value === "number") return `number ${source}`;
+    if (key === "nextCursor" && typeof value === "string")
+      return parse(Buffer.from(value, "base64url").toString("utf8"), revive);
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.entries(value).sort(([left], [right]) => (left < right ? -1 : 1)));
+  };
+  try {
+    return JSON.stringify(parse(text, revive));
+  } catch {
+    return text;
+  }
+}
+const headerText = (header: string, value: string) =>
+  header === "chase-sets-commit-receipt" ? readable(decodeURIComponent(value)) : value;
+
+export type AskOf = Ask | ((side: Side) => Ask);
+type Ports = () => Readonly<Record<Side, Readonly<Record<Door, number>>>>;
+
+/** Asks both sides the same things and remembers every difference until `settle`. */
+export class Comparison {
+  readonly twins = new Twins();
+  readonly #differences: string[] = [];
+  #asked = 0;
+
+  constructor(private readonly ports: Ports) {}
+
+  get asked() {
+    return this.#asked;
+  }
+
+  note(name: string, difference: string | null) {
+    if (difference !== null) this.#differences.push(`${name}: ${difference}`);
+  }
+
+  async ask(ask: AskOf, door: Door = "front"): Promise<Answers> {
+    const ports = this.ports();
+    const [typescript, native] = await Promise.all(
+      sides.map((side) => send(ports[side][door], typeof ask === "function" ? ask(side) : ask)),
+    );
+    return { typescript: typescript!, native: native! };
+  }
+
+  /**
+   * Both sides answer `status`, the same headers and the same body. An answer the native host only
+   * relayed has no header of its own, which `relayed` asks for.
+   */
+  async same(
+    name: string,
+    status: number,
+    ask: AskOf,
+    { door = "front", relayed = door === "back" }: Readonly<{ door?: Door; relayed?: boolean }> = {},
+  ): Promise<Answers> {
+    this.#asked += 1;
+    const answers = await this.ask(ask, door);
+    const { typescript, native } = answers;
+    if (typescript.status !== status || native.status !== status)
+      this.note(
+        name,
+        `answered ${typescript.status} and ${native.status}, not ${status}: ${typescript.text.slice(0, 300)} | ${native.text.slice(0, 300)}`,
+      );
+    this.note(name, this.twins.difference(readable(typescript.text), readable(native.text)));
+    const own = relayed ? {} : nativeHeaders;
+    for (const header of new Set([
+      ...Object.keys(typescript.headers),
+      ...Object.keys(native.headers),
+      ...Object.keys(own),
+    ])) {
+      if (transport.has(header)) continue;
+      const [left, right] = [typescript.headers[header] ?? own[header], native.headers[header]];
+      if (left === undefined || right === undefined) this.note(name, `header ${header}: ${left} is ${right}`);
+      else if (header !== "retry-after" || !(Math.abs(Number(left) - Number(right)) <= later)) {
+        const difference = this.twins.difference(headerText(header, left), headerText(header, right));
+        this.note(name, difference && `header ${header}: ${difference}`);
+      }
+    }
+    return answers;
+  }
+
+  /** Asks one side only. Without a `status` the caller looks at the answer. */
+  async alone(name: string, side: Side, ask: Ask, door: Door = "front", status?: number): Promise<Answer> {
+    this.#asked += 1;
+    const answer = await send(this.ports()[side][door], ask);
+    if (status !== undefined && answer.status !== status)
+      this.note(name, `${side} answered ${answer.status}, not ${status}: ${answer.text.slice(0, 300)}`);
+    return answer;
+  }
+
+  /** The same rows, in the order the query gives them. The query's one column is the row's text. */
+  async rows(name: string, database: (side: Side) => PgQueryable, sql: string): Promise<number> {
+    const [typescript, native] = await Promise.all(
+      sides.map(async (side) => (await database(side).query<{ row: string }>(sql)).rows.map(({ row }) => row)),
+    );
+    if (typescript!.length !== native!.length) this.note(name, `${typescript!.length} rows are ${native!.length}`);
+    for (const [index, row] of typescript!.entries())
+      if (native![index] !== undefined) this.note(`${name} row ${index}`, this.twins.difference(row, native![index]));
+    return typescript!.length;
+  }
+
+  /** Fails with everything that differed since the last time. */
+  settle() {
+    expect(this.#differences.splice(0).map((text) => text.slice(0, 1_600))).toEqual([]);
+  }
+}

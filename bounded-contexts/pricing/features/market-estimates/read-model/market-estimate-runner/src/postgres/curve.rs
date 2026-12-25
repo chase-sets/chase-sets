@@ -1,8 +1,9 @@
 //! `calculateDemandCurve`, the condition ladder it reads other conditions'
 //! prices through, and the policy both run under. The arithmetic is
-//! JavaScript's, on doubles, in its order. Powers, logarithms and exponentials
-//! are the platform's, so two builds can differ in a result's last bits.
+//! JavaScript's, on doubles, in its order, and so are its powers, logarithms
+//! and exponentials.
 use super::estimate::{self, DAY_MS, Weighted, cap_buyers, cumulative};
+use chase_sets_pricing_js_math::{exp, log, pow};
 use chase_sets_projection_runner::js::{to_fixed_2, trim};
 use serde_json::{Map, Value};
 use std::cmp::Reverse;
@@ -288,7 +289,7 @@ pub(crate) fn calculate(
             };
             Weighted {
                 price: scaled.price,
-                weight: 0.5_f64.powf(age_days / policy.half_life_days) * source,
+                weight: pow(0.5, age_days / policy.half_life_days) * source,
                 buyer,
             }
         })
@@ -313,7 +314,7 @@ pub(crate) fn calculate(
     let hour: f64 = 1.0 / 24.0;
     let decay = LN_2 / policy.half_life_days;
     let observed = hour.max(days(now - start));
-    let exposure = hour.max((1.0 - (-decay * observed).exp()) / decay);
+    let exposure = hour.max((1.0 - exp(-decay * observed)) / decay);
     let points = policy.percentiles.iter().map(|&percentile| {
         let price = price_at(&blend, (percentile / 100.0) * total);
         let qualifying: Vec<_> = sales
@@ -321,7 +322,7 @@ pub(crate) fn calculate(
             .filter(|scaled| scaled.sale.at >= start && scaled.price >= price)
             .collect();
         let arrivals = qualifying.iter().fold(0.0, |sum, scaled| {
-            sum + ((-decay * (now - scaled.sale.at) as f64) / DAY_MS as f64).exp()
+            sum + exp((-decay * (now - scaled.sale.at) as f64) / DAY_MS as f64)
         });
         let interval_days = (arrivals > 0.0).then(|| exposure / arrivals);
         let sellers = (supply.status == OBSERVED).then(|| {
@@ -428,7 +429,7 @@ fn ladder(
 ) -> Ladder {
     let count = policy.conditions.len();
     if let Some(exponent) = zipf_exponent(newest, now, policy) {
-        let of = |rank: usize| ((rank + 1) as f64 / (target + 1) as f64).powf(exponent);
+        let of = |rank: usize| pow((rank + 1) as f64 / (target + 1) as f64, exponent);
         return Ladder {
             method: "time-controlled-zipf",
             anchor: None,
@@ -464,7 +465,7 @@ fn zipf_exponent(newest: &[Scaled<'_>], now: i64, policy: &Policy) -> Option<f64
         .collect();
     let places: Vec<f64> = sales
         .iter()
-        .map(|scaled| ((scaled.rank + 1) as f64).ln())
+        .map(|scaled| log((scaled.rank + 1) as f64))
         .collect();
     let (mean_time, mean_place) = (mean(&times), mean(&places));
     let square = |value: f64| value * value;
@@ -495,7 +496,7 @@ fn zipf_exponent(newest: &[Scaled<'_>], now: i64, policy: &Policy) -> Option<f64
         .zip(&places)
         .map(|(scaled, place)| [1.0, (scaled.sale.at - now) as f64 / history, *place])
         .collect();
-    let prices: Vec<f64> = sales.iter().map(|scaled| scaled.price.ln()).collect();
+    let prices: Vec<f64> = sales.iter().map(|scaled| log(scaled.price)).collect();
     let mut weights = vec![1.0; sales.len()];
     let mut fitted = [0.0; 3];
     for _ in 0..4 {

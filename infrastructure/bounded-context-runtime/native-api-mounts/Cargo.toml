@@ -1,0 +1,18 @@
+[package]
+name = "chase-sets-api-mounts"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bytes = "1"
+chase-sets-event-store = { path = "../../event-core-postgres/native-event-store" }
+chase-sets-projection-runner = { path = "../native-projection-runner" }
+http = "1"
+ryu-js = "1"
+# JSON.parse reads each number as the nearest double, and an object keeps the order it was written in.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+tokio = { version = "1", features = ["sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
