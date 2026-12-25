@@ -553,6 +553,84 @@ kubectl --namespace chase-sets-platform get pods \
 
 A failed `helm rollback` whose resource patch is rejected (for example the cert-manager webhook refusing a Certificate patch, as in #8104) leaves Helm history with zero deployed revisions: Helm marks the previous head superseded and records the rollback revision as failed with the description `Rollback "chase-sets-platform" failed: <error>`, discarding the target number. The production deploy's `Capture production rollback target` step heals exactly that shape before it captures the rollback target: it identifies the target T from a trailing tail of one to three failed rollback revisions, either from a surviving `Rollback to <T>` description or, for the failure form, as the newest superseded revision before the tail whose `helm get values --all` output equals the failed revision's values (Helm copies T's values into the rollback revision verbatim). It then requires T's image tag to equal the last-known-good commit, every live application workload to already run T's image, no active Helm hook Job or Pod, and an unchanged history across two reads, and only then runs the existing exact `helm rollback chase-sets-platform <T>` once. The capture record carries the heal under `failedRollbackRecovery` and proceeds from the new deployed `Rollback to <T>` head; any other zero-deployed history, any mismatch, or a failed heal stops the deploy with `Failed-rollback recovery to revision <T> failed` or the usual `observed 0` refusal and never runs the upgrade, so the operator steps above remain the fallback.
 
+#### Interrupted Helm Client
+
+A Helm client that dies during a production upgrade leaves the newest revision in `pending-upgrade`, or in `pending-rollback` if it died during the automatic rollback. Every later release then refuses to start. If it died after the bootstrap hook began, `platform-worker` can also stay at 0 replicas: production has no autoscaler to bring it back. The database may already be migrated, and this recovery does not undo that.
+
+**Platform Production Stale Helm Recovery** handles two shapes, where N is the only `deployed` revision and N's image tag is the production marker commit:
+
+1. `N deployed`, `N+1 pending-upgrade` ("Preparing upgrade").
+2. `N deployed`, `N+1 failed` in its pre-upgrade hooks, `N+2 pending-rollback` ("Rollback to N").
+
+It refuses unless N's values name the reviewed platform digest, every live workload exists in N and already runs N's image, no Helm hook is still active, no other production writer is running, and two reads of the history agree. It then runs one Helm rollback to N, and fails unless every service and worker has the replica count in N's values with that many pods ready. It never moves the production marker.
+
+The workflow compares workloads and images, nothing else, so it does not detect every partial patch:
+
+- Helm may have died after it patched objects such as ConfigMaps or Services, but before any Deployment. The workloads then still look like N.
+- If N+1 redeployed N's commit with other settings, the images match even after Helm patched the Deployments.
+
+Before the record is merged, have the reviewer compare the manifests of N and N+1 and check the live objects that differ. The rollback returns the objects in those manifests to N.
+
+To use it:
+
+1. Keep the release lock on and open the incident issue. Save `helm history` and the workload list as in section 4.
+2. Open a pull request that changes only `incident` in `.github/deployment/production-stale-helm-recovery.json`. Get it independently reviewed against the saved evidence. The bootstrap hook may already have migrated the database, so the reviewer must also confirm that N can run against the migrated schema. If it cannot, do not use this workflow; fix forward instead. Link the review on the incident issue before you merge: GitHub does not enforce it.
+
+   ```json
+   {
+     "schemaVersion": "production-stale-helm-recovery-incident/v1",
+     "incident": {
+       "issueNumber": 9001,
+       "sourceRevision": 801,
+       "sourceDescription": "Upgrade complete",
+       "pendingRevision": 802,
+       "pendingStatus": "pending-upgrade",
+       "markerCommit": "<origin/production commit>",
+       "releaseTag": "<newest release-* tag on that commit>",
+       "ociIndexDigest": "<TARGET_DIGEST from section 4>",
+       "platformDigest": "<global.image.digest in the values of sourceRevision>"
+     }
+   }
+   ```
+
+3. Pause merges until the recovery ends. The workflow refuses if `main` moved after its dispatch, and each merge can start another release. The release lock does not stop merges and nothing enforces the pause, so everyone who can queue a pull request must stop: every person and every agent session, including any that queues automatically. Post the pause on the incident issue, send each of them the link directly, and get a reply from each. Then wait until the queue is empty (`totalCount` is 0):
+
+   ```bash
+   gh api graphql -f query='{repository(owner:"chase-sets",name:"chase-sets"){mergeQueue(branch:"main"){entries(first:50){totalCount nodes{position pullRequest{number title author{login}}}}}}}' \
+     --jq '.data.repository.mergeQueue.entries'
+   ```
+
+   Queue the record pull request only then, and check that it is still the only entry until it merges.
+4. That merge can start a release too. Wait for its **Platform Release Candidate Dispatch** run to finish and look for the **Platform Deploy** run it started. That run holds the `platform-registry-mutation` group, which the recovery also needs. The release lock keeps it out of production. Let it finish, or cancel it before **Deploy Staging** starts. Do not cancel it later: that can interrupt Helm on staging in the same way.
+5. When no run in that group is active or waiting, dispatch the workflow once from `main` with the issue URL and the confirmation `recover issue <number> stale <pendingStatus>`. The group keeps only one waiting run, so a newer one can cancel it. If that happened, or if the workflow refused because `main` moved, return to step 4 before you dispatch again.
+6. Continue with section 5. Then announce in the same places that merges can resume, and set `incident` back to `null` in a second pull request. A record left behind cannot recover anything twice, because the history no longer matches it.
+
+If `recovery.json` reports `failure` rather than `refused`, the rollback was attempted. If the recovery job was cancelled or reached its 45-minute limit after it started, treat the rollback as attempted too, even without a `recovery.json`. In both cases read the current `helm history` first, and do not dispatch the workflow again: Helm may have been interrupted a second time. If the newest revision is `deployed` with the description `Rollback to <N>`, compare each Deployment's `spec.replicas` with N's values and continue with section 5. Otherwise use the manual path below.
+
+**Any other shape stays manual, including live workloads that run another image or do not exist in N.** Once Helm has started to patch, the live objects are a mix of two releases, and new pods may already have written to the migrated database. The history does not show how far Helm got, so no automatic check can prove that going back is safe. Use section 4 with these extra steps:
+
+1. Confirm that the interrupted run has ended and that no hook Job or Pod is active: `kubectl --namespace chase-sets-platform get jobs,pods --selector app.kubernetes.io/instance=chase-sets-platform`.
+2. Compare `helm get manifest chase-sets-platform --revision <N>` with the failed or pending upgrade's manifest. Have the reviewer confirm that N can run against the migrated schema. If it cannot, fix forward instead.
+3. Check the Agent Grant floor just before the rollback. This is not a pure read: if the admission policy exists and Identity reports `dormant`, the command deletes the policy and its binding. Save them first, and run it only once the rollback is approved:
+
+   ```bash
+   kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding \
+     agent-grant-revocation-chase-sets-platform --ignore-not-found --output yaml \
+     > artifacts/recovery/agent-grant-floor.yaml
+   kubectl --namespace chase-sets-platform get pods \
+     --selector app.kubernetes.io/instance=chase-sets-platform,app.kubernetes.io/component=platform-api
+   node ./scripts/agent-grant-revocation-release.mjs check-rollback \
+     --namespace chase-sets-platform --commit "$TARGET_COMMIT"
+   ```
+
+   Stop if it refuses. It reads Identity's state through a running `platform-api` pod:
+
+   - With the policy but no such pod, it refuses with `revocation_status_api_pod_missing`. A new release refuses for the same reason, because `prepare` needs that pod too. There is no supported way around this. Do not delete the policy or skip the check. Find out why no pod runs, using read-only commands, and attach that and the saved policy to the incident. The incident owner decides what happens next, including any change that brings an API pod back, and takes operator-only actions to Todd.
+   - With neither the policy nor a pod that answers, it succeeds without having checked anything. Treat that as unknown, not as approval, and take it to the incident owner in the same way.
+
+4. After the section 4 rollback, compare each Deployment's `spec.replicas` with N's values. A rollout check also passes at 0 replicas.
+5. If the newest revision was `pending-rollback`, look for objects that only the failed upgrade's manifest contains. Helm compares with the newest revision, so it does not remove them. Record them on the incident and have their removal reviewed.
+
 ### 5. Verify, Reconcile, And Unlock
 
 Check readiness for every application workload in the restored Helm revision. Use `rollbackIdentity.workloadIdentities` in `artifacts/recovery/production-rollback.json` as the inventory. Verify the authoritative live surfaces, then run the production-profile smoke with protected admin credentials already exported:

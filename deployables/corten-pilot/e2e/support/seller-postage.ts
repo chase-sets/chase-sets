@@ -377,8 +377,8 @@ async function exerciseBatchPostage(page: Page) {
       );
     const slips = page.getByRole("article");
     await expect(slips).toHaveCount(2);
-    await expect(slips.first().getByRole("heading", { name: "Order 1234" })).toBeVisible();
-    await expect(slips.first().getByRole("heading", { name: "Order 1240" })).toBeVisible();
+    await expect(slips.first().getByRole("columnheader", { name: "Order 1234" })).toBeVisible();
+    await expect(slips.first().getByRole("columnheader", { name: "Order 1240" })).toBeVisible();
     await expect(slips.first().getByText("Test label, not valid for shipping")).toBeVisible();
     await expect(slips.nth(1).getByText("77 N Wacker Dr")).toBeVisible();
     await expect(slips.filter({ hasText: /\$/ })).toHaveCount(0);

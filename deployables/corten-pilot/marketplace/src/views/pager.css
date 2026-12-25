@@ -1,0 +1,18 @@
+.pager,
+.numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.pager {
+  margin-block-start: var(--space-5);
+}
+.numbers {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.numbers a {
+  min-width: 2.75rem;
+}

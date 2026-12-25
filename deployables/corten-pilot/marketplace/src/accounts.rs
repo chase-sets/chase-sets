@@ -34,7 +34,8 @@ use crate::{
     auth::Session,
     items::Raw,
     marketplace_attempt::{self, Locked},
-    text::{AccountMsg, Pilot},
+    reviews::ReportInput,
+    text::{AccountMsg, Pilot, ReviewsMsg},
     views,
 };
 
@@ -54,16 +55,6 @@ pub struct AccountQuery {
     pub role: Option<String>,
     pub page: Option<String>,
     pub reported: Option<String>,
-}
-
-/// Report review's fields, for their names: the attempt (the form's `SubmitKey`), the reason and
-/// the explanation.
-#[derive(Fields)]
-#[allow(dead_code)]
-pub struct ReviewReportFields {
-    attempt: SubmitKey,
-    reason: String,
-    details: String,
 }
 
 /// Whose reviews the page shows: the account's as a seller, as a buyer, or both.
@@ -86,6 +77,14 @@ impl Role {
         match self {
             Role::Seller => "seller",
             Role::Buyer => "buyer",
+        }
+    }
+
+    /// The other side of the same order.
+    pub fn other(self) -> Self {
+        match self {
+            Role::Seller => Role::Buyer,
+            Role::Buyer => Role::Seller,
         }
     }
 }
@@ -208,7 +207,7 @@ pub(crate) async fn live(
     since: corten::LiveSince,
     Params(route): Params<crate::app::url::accounts::AccountLive<'_>>,
 ) -> LiveResponse {
-    let t: AccountMsg = req.t();
+    let (t, p): (AccountMsg, Pilot) = (req.t(), req.t());
     let id = route.id.to_owned();
     let topic = format!("public-account:{id}");
     let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
@@ -233,7 +232,7 @@ pub(crate) async fn live(
                     }
                 };
                 let ends = account.as_ref().is_none_or(|a| a.status != "active");
-                let html = views::account_live_parts(t, account.as_ref()).to_html();
+                let html = views::account_live_parts(t, p, account.as_ref()).to_html();
                 let part = match cursor {
                     Some(cursor) => corten::Fragment::new(html).cursor(cursor),
                     None => corten::Fragment::new(html),
@@ -281,7 +280,7 @@ async fn chips(caller: &Caller<'_>, account: &PublicAccount) -> Option<MetricsCh
 /// The page, with what happened to a form it was sent from.
 fn render(req: &Req, session: Option<&Session>, screen: &AccountScreen, status: StatusCode) -> HtmlResult {
     let t: AccountMsg = req.t();
-    let p: Pilot = req.t();
+    let (p, reviews): (Pilot, ReviewsMsg) = (req.t(), req.t());
     let account = &screen.account;
     let name = account.account_display_name.as_deref().unwrap_or(t.page_account());
     let title = t.page_account_meta_title(name).to_string();
@@ -308,7 +307,7 @@ fn render(req: &Req, session: Option<&Session>, screen: &AccountScreen, status: 
         status,
         html! {
             <views::Layout req={req} viewer={viewer} title={&title} head={head}>
-                <views::AccountPage t={t} p={p} screen={screen} />
+                <views::AccountPage t={t} reviews={reviews} p={p} screen={screen} />
             </views::Layout>
         },
     )
@@ -337,7 +336,7 @@ pub(crate) async fn report_review(
     let role = Role::read(query.role.as_deref());
     let page = page_number(query.page.as_deref());
     let account = read(&caller, &slug, role, page).await?;
-    let f = ReviewReportFields::FIELDS;
+    let f = ReportInput::FIELDS;
     let (reason, details) = (field(&raw, f.reason.as_str()), field(&raw, f.details.as_str()));
     let attempt = field(&raw, f.attempt.as_str());
     let refused = |message: &str| ReviewNotice::Refused {
@@ -359,9 +358,8 @@ pub(crate) async fn report_review(
         return again(screen, refused(p.account_report_details_too_long()), StatusCode::UNPROCESSABLE_ENTITY);
     }
     let Some(attempt) = marketplace_attempt::presented(attempt) else {
-        let t: AccountMsg = req.t();
         screen.chips = chips(&caller, &screen.account).await;
-        return again(screen, refused(t.attempt_report_not_sent()), StatusCode::UNPROCESSABLE_ENTITY);
+        return again(screen, refused(p.reviews_report_not_sent()), StatusCode::UNPROCESSABLE_ENTITY);
     };
     let path = format!("/accounts/{}", screen.account.account_slug);
     let body = ListingReport {

@@ -315,7 +315,7 @@ pub(crate) async fn list(
     let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("localhost");
     let screen = ListScreen { grants, mcp_url: format!("{}://{host}/mcp", config.proto) };
     let t: AgentsMsg = req.t();
-    let view = html! { <views::AgentsPage t={t} screen={&screen} /> };
+    let view = html! { <views::AgentsPage t={t} p={req.t()} screen={&screen} /> };
     req.screen(
         &screen,
         html! {

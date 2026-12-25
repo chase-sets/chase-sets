@@ -804,10 +804,10 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.guestSellCheckoutPage.payout.create.account": "Create account and set up payout",
   "checkout.features.sellList.ui.guestSellCheckoutPage.label.title": "Label",
   "checkout.features.sellList.ui.guestSellCheckoutPage.label.description":
-    "Choose how label preparation should be handled after account setup.",
+    "Choose how you want to get the shipping label.",
   "checkout.features.sellList.ui.guestSellCheckoutPage.label.preference": "Label preference",
-  "checkout.features.sellList.ui.guestSellCheckoutPage.label.prepaid": "Prepare a prepaid label after account setup",
-  "checkout.features.sellList.ui.guestSellCheckoutPage.label.later": "Review label after account setup",
+  "checkout.features.sellList.ui.guestSellCheckoutPage.label.prepaid": "Use prepaid labels",
+  "checkout.features.sellList.ui.guestSellCheckoutPage.label.later": "Decide later",
   "checkout.features.sellList.ui.guestSellCheckoutPage.terms.title": "Review",
   "checkout.features.sellList.ui.guestSellCheckoutPage.terms.description":
     "Confirm the sale facts before continuing to account setup.",
@@ -914,10 +914,10 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.description":
     "Choose how you want to get the shipping label.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.row.supporting":
-    "We check that a label is available for your address before buying it.",
+    "We check that prepaid labels are available for your address.",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.label.preference": "Label preference",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.label.prepaid": "Prepare a prepaid label",
-  "checkout.features.sellList.ui.signedInSellCheckoutPage.label.later": "Review label later",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.label.prepaid": "Use prepaid labels",
+  "checkout.features.sellList.ui.signedInSellCheckoutPage.label.later": "Decide later",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.terms.title": "Confirm your sale",
   "checkout.features.sellList.ui.signedInSellCheckoutPage.terms.description":
     "Accepting an offer commits you to the sale, so check the quantities and payout first.",

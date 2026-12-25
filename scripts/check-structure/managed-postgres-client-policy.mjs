@@ -333,7 +333,7 @@ const categoryWriter = {
 };
 const categoryHost = {
   dir: "deployables/platform-worker/native",
-  manifest: "3c0dae6669fbc4139c1b1b3647613882d38e66c833cb8b42157973bebff9f603",
+  manifest: "4a961589c5565fe2b6829a138186a351bd7b83eb1f21bad573de4561768ea618",
   consumers: {
     // Compiles the registry into the host's library; only the pinned binaries reach it.
     "src/lib.rs": "290396e19d199942d45a59bb3714ce926f17080e65a60c034364e22f29c77677",
@@ -342,7 +342,7 @@ const categoryHost = {
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "a5041cf16921197d14559ef03c716646ddcfda34e15ea9f1aaf7a1a5af8d5f49",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "68f7a2448ae4cc7af9ce8f50d24327d370718124c24f91a3321cb1cf81d4ccfd",
+    "src/projections/jobs.rs": "7b46cc8ae176466b76e34d0b690b22a61a955bfb31d9a585d994774ccaf987cf",
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "2543fe76b0c9ddc627b9311e7b81d465281aa1b2b7576dced13e30703d25ffe4",
     // Runs the retention job against the parity test's databases.
@@ -358,7 +358,7 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "f7dcb1ecf83860c71a2e49d11eed6d4507daeeb31a6606b7aa3d98a0b58ad4d4",
+    "src/projections/tests.rs": "4cea5d7cf7fdced0375f70a5dc9b63952f6c69ab6c4d4245f7f23e8ce56f3870",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "82f7f2a1c7117fd68a8a39d279b33c974d34c17352890b9baf72c887c6a2d538",
   },
@@ -904,11 +904,21 @@ const EMBEDDED_PROGRAM =
   /^(?=[\s\S]{80})[\s\S]*(?:\bimport\b[^;\n]*\bfrom\s*["'][^"']+["']|\bimport\s*\(\s*["'][^"']+["']|\brequire\s*\(\s*["'][^"']+["'])/u;
 
 export function scanManagedPostgresClientPolicy({ repoRoot = process.cwd(), head } = {}) {
-  const entries = listTrackedEntries(repoRoot);
+  return classifyTrackedFiles({
+    entries: listTrackedEntries(repoRoot),
+    readBytes: (filePath) => readFileSync(path.join(repoRoot, filePath)),
+    isIgnored: (filePath) => isGitIgnored(repoRoot, filePath),
+    head: head ?? readHead(repoRoot),
+  });
+}
+
+// Everything after the tracked files are known. It reads no Git state or disk of its own, so the command's
+// verdict comes from the same code a test can run on files it holds in memory.
+export function classifyTrackedFiles({ entries, readBytes, isIgnored, head }) {
   const tracked = new Set(entries.map((entry) => entry.path));
   const files = new Map();
-  for (const entry of entries) files.set(entry.path, readEntry(repoRoot, entry));
-  const context = { ...buildResolutionContext(files, tracked), repoRoot, ignored: new Map() };
+  for (const entry of entries) files.set(entry.path, readEntry(readBytes, entry));
+  const context = { ...buildResolutionContext(files, tracked), isIgnored, ignored: new Map() };
   for (const file of files.values()) analyze(file, context);
   markRustBindings(files);
   markOwners(files);
@@ -940,7 +950,7 @@ export function scanManagedPostgresClientPolicy({ repoRoot = process.cwd(), head
     derivation: {
       command: "pnpm run check:managed-postgres-client-policy",
       source: managedPostgresClientPolicySource,
-      head: head ?? readHead(repoRoot),
+      head,
       version: managedPostgresClientPolicyVersion,
     },
     total: entries.length,
@@ -991,12 +1001,12 @@ function newNode(id) {
   };
 }
 
-function readEntry(repoRoot, entry) {
+function readEntry(readBytes, entry) {
   const file = { ...newNode(entry.path), readable: false, text: "", grammar: "unreadable", subNodes: new Map() };
   if (entry.mode === "160000" || entry.mode === "120000") return { ...file, readable: true, grammar: "data" };
   let bytes;
   try {
-    bytes = readFileSync(path.join(repoRoot, entry.path));
+    bytes = readBytes(entry.path);
   } catch {
     return file;
   }
@@ -1553,14 +1563,16 @@ function shellEdges(text, cwd, context) {
 // executing it executes the package's tracked sources. Other untracked paths
 // are not followed.
 function isIgnoredBuildOutput(context, candidate) {
-  if (!context.ignored.has(candidate)) {
-    const result = spawnSync("git", ["check-ignore", "-q", "--no-index", "--", candidate], {
-      cwd: context.repoRoot,
-      windowsHide: true,
-    });
-    context.ignored.set(candidate, result.status === 0);
-  }
+  if (!context.ignored.has(candidate)) context.ignored.set(candidate, context.isIgnored(candidate));
   return context.ignored.get(candidate);
+}
+
+function isGitIgnored(repoRoot, candidate) {
+  const result = spawnSync("git", ["check-ignore", "-q", "--no-index", "--", candidate], {
+    cwd: repoRoot,
+    windowsHide: true,
+  });
+  return result.status === 0;
 }
 
 // An untracked program inside a package is a build output of that package, so

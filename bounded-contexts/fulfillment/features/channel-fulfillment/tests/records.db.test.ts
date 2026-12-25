@@ -74,7 +74,18 @@ describe("Channel Fulfillment Record committed authority", () => {
     });
     expect(await picks.select(actor, { recordIds: [recordId] })).toMatchObject({
       status: "ready",
-      rows: [{ unlinked: true, sku: "103", productId: null, condition: "Near Mint" }],
+      sort: "set",
+      rows: [
+        {
+          unlinked: true,
+          sku: "103",
+          productId: null,
+          itemTitle: "Umbreon",
+          setName: "Neo Discovery",
+          number: "13/75",
+          condition: "Near Mint",
+        },
+      ],
     });
   });
 
@@ -171,6 +182,15 @@ describe("Channel Fulfillment Record committed authority", () => {
     expect(await picks.session(actor, context, selection)).toMatchObject({
       rows: [{ pickedQuantity: 1, shortageQuantity: 1, allocations: [{ recordId }] }],
     });
+    // The sort a person last chose is kept for them alone, and the saved counts stay.
+    expect(await picks.sort(actor, context)).toBeUndefined();
+    for (const sort of ["name", "set", "name"] as const)
+      expect(await picks.session(actor, context, { ...selection, sort })).toMatchObject({ sort, pickedQuantity: 1 });
+    expect(await picks.session(actor, context, selection)).toMatchObject({ sort: "name", pickedQuantity: 1 });
+    expect(await picks.sort(actor, context)).toBe("name");
+    const someoneElse = { ...context, audit: { ...context.audit, performedByUserId: "usr_other" as never } };
+    expect(await picks.sort(actor, someoneElse)).toBeUndefined();
+    expect(await picks.sort(actor, { ...context, tenantId: "tnt_other" as never })).toBeUndefined();
     expect(await picks.select({ accountId: "other" }, selection)).toEqual({ error: "selection_unavailable" });
     expect(await picks.listReady({ ...actor, locationScope: ["other"] })).toMatchObject({
       items: [],

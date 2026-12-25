@@ -56,6 +56,16 @@ impl Address {
 #[serde(rename_all = "camelCase")]
 pub struct SlipLine {
     pub item_title: String,
+    #[serde(default)]
+    pub set_name: Option<String>,
+    #[serde(default)]
+    pub number: Option<String>,
+    #[serde(default)]
+    pub condition: Option<String>,
+    #[serde(default)]
+    pub printing: Option<String>,
+    #[serde(default)]
+    pub language: Option<String>,
     pub quantity: u64,
 }
 
@@ -167,6 +177,9 @@ pub struct Documents {
     pub test_label_count: u64,
     pub labels_ready: bool,
     pub omitted_count: u64,
+    /// Some card details could not be read just now, so the slips may show only titles.
+    #[serde(default)]
+    pub card_details_incomplete: bool,
     /// Shipped orders the seller still has to get marked shipped.
     #[serde(default)]
     pub to_mark_shipped_count: u64,

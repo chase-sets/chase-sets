@@ -240,7 +240,7 @@ export const inventoryEnglishTranslations = {
   "inventory.features.restockDecisions.ui.queue.source.shipment.returned": "Shipment returned",
   "inventory.features.restockDecisions.ui.queue.title": "Returned stock",
   "inventory.features.restockDecisions.ui.queue.view.ledger": "View stock history",
-  "inventory.features.restockDecisions.ui.queue.view.order": "View order {orderId}",
+  "inventory.features.restockDecisions.ui.queue.view.order": "View order",
   "inventory.features.restockDecisions.ui.queue.write.off": "Write off",
   "inventory.features.storageLocations.readModel.queries.account.id.1": "account_id = $1",
   "inventory.features.storageLocations.readModel.queries.storage.location.id.1": "storage_location_id = $1",

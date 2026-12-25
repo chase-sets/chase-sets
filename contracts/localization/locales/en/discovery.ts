@@ -55,14 +55,11 @@ export const discoveryEnglishTranslations = {
   "discovery.features.itemDetail.ui.itemDetailPage.buy.selected.product": "Buy selected product",
   "discovery.features.itemDetail.ui.itemDetailPage.buyers": "Accounts",
   "discovery.features.itemDetail.ui.itemDetailPage.buyers.have.not.placed.offers.for":
-    "No accounts have placed offers for this item yet.",
+    "There are no offers to accept right now.",
   "discovery.features.itemDetail.ui.itemDetailPage.can.fulfill": "You have enough",
-  "discovery.features.itemDetail.ui.itemDetailPage.catalog.imagery.has.not.been.added":
-    "Catalog imagery has not been added yet.",
   "discovery.features.itemDetail.ui.itemDetailPage.categories": "Categories",
   "discovery.features.itemDetail.ui.itemDetailPage.choose.market.intent": "Choose market intent",
   "discovery.features.itemDetail.ui.itemDetailPage.choose.options": "Choose options",
-  "discovery.features.itemDetail.ui.itemDetailPage.choose.options.2": "Choose options",
   "discovery.features.itemDetail.ui.itemDetailPage.chosen.options": "Chosen options",
   "discovery.features.itemDetail.ui.itemDetailPage.choose.to.sell": "Choose to sell",
   "discovery.features.itemDetail.ui.itemDetailPage.choose.to.watch": "Choose to watch",
@@ -79,7 +76,7 @@ export const discoveryEnglishTranslations = {
   "discovery.features.itemDetail.ui.itemDetailPage.filtered.active.listings": "Filtered active listings",
   "discovery.features.itemDetail.ui.itemDetailPage.filtered.offers": "Filtered offers",
   "discovery.features.itemDetail.ui.itemDetailPage.home": "Home",
-  "discovery.features.itemDetail.ui.itemDetailPage.image.coming.soon": "Image coming soon",
+  "discovery.features.itemDetail.ui.itemDetailPage.image.coming.soon": "No image yet",
   "discovery.features.itemDetail.ui.itemDetailPage.in.sell.list": "In Sell List",
   "discovery.features.itemDetail.ui.itemDetailPage.included.in": "Included in",
   "discovery.features.itemDetail.ui.itemDetailPage.last.updated": "Last updated",
@@ -155,7 +152,7 @@ export const discoveryEnglishTranslations = {
   "discovery.features.itemDetail.ui.itemDetailPage.seller.reputation": "Seller reputation",
   "discovery.features.itemDetail.ui.itemDetailPage.sellers": "Sellers",
   "discovery.features.itemDetail.ui.itemDetailPage.sellers.have.not.published.inventory.for":
-    "Sellers have not published inventory for this item yet.",
+    "Nobody is selling this right now.",
   "discovery.features.itemDetail.ui.itemDetailPage.standard": "Standard",
   "discovery.features.itemDetail.ui.itemDetailPage.standard.2": "Standard",
   "discovery.features.itemDetail.ui.itemDetailPage.status": "Status",

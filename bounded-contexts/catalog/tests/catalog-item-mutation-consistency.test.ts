@@ -160,6 +160,7 @@ function createServices(overrides: Partial<CatalogItemServices> = {}): CatalogIt
       unchanged: 0,
       missing: 0,
       failed: 0,
+      newFailures: 0,
     }),
     getDisplayIdentityRecomputeHealth: async () => ({
       pending: 0,

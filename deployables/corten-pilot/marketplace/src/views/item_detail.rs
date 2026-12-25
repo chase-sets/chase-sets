@@ -442,8 +442,7 @@ pub fn ItemDetail<'a>(
                         }
                         None => {
                             <div class={NoImage}>
-                                <p class={Strong}>{t.page_image_coming_soon()}</p>
-                                <p class={Muted}>{t.page_catalog_imagery_has_not_been_added()}</p>
+                                <MissingPicture caption={Some(t.page_image_coming_soon())} />
                             </div>
                         }
                     }
@@ -535,7 +534,9 @@ fn Dock<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a 
             .as_ref()
             .map(|_| money(t, summary.lowest_price_amount.as_deref(), summary.lowest_price_currency_code.as_deref())),
     };
-    let price = price.unwrap_or_else(|| MoneyDisplay::Fallback(t.view_market_price_unavailable().to_owned()));
+    let price = price.unwrap_or_else(|| {
+        MoneyDisplay::Fallback(nothing_open(screen).unwrap_or_else(|| t.view_market_price_unavailable()).to_owned())
+    });
     html! {
         <div class={Dock} id="item-dock">
             <nav class={(DockBar, Motion { effect: Effect::Controls })} aria-label={t.page_choose_market_intent()}>
@@ -1077,7 +1078,7 @@ fn Intent<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
 /// What an option's market is, after its name: "2 from $389.00", "1 requested from $380.00", or
 /// "none".
 fn option_note(t: ItemMsg, market: Market, summary: Option<&OptionMarket>) -> String {
-    let Some(summary) = summary else { return t.page_none().to_owned() };
+    let Some(summary) = summary else { return nothing_in(market).to_owned() };
     let price = summary.price.as_ref().map_or_else(|| money(t, None, None), |p| money(t, Some(&p.amount), Some(&p.currency)));
     if market == Market::Sell {
         t.page_offer_option_summary(crate::text::item_msg::PageOfferOptionSummary { count: summary.count, price: price.text() })
@@ -1212,8 +1213,24 @@ fn DimensionChoice<'a>(
     }
 }
 
+/// The words for a side of the market with nothing on it.
+fn nothing_in(market: Market) -> &'static str {
+    let p = Pilot::default();
+    if market == Market::Sell { p.item_no_offers() } else { p.item_no_listings() }
+}
+
+/// Those words when the options shown have no offer to sell to, or no listing to buy.
+fn nothing_open(screen: &ItemScreen) -> Option<&'static str> {
+    let nothing = match screen.market {
+        Market::Sell => screen.offers.is_empty(),
+        Market::Buy | Market::Watch => screen.summary.active_listing_count == 0,
+    };
+    nothing.then(|| nothing_in(screen.market))
+}
+
 /// The market for the options chosen (`MarketplaceMarketSummary`): the lowest price or the best
-/// offer, and three facts. Where the rail below leads with a listing's or an offer's own price, this
+/// offer, and three facts. With nothing on this side it says so once, without a row of zeros; the
+/// rail below says what to do next. Where the rail below leads with a listing's or an offer's own price, this
 /// is one short strip, so the page does not open with the same amount twice.
 #[component(css = ItemDetail)]
 fn MarketSummary<'a>(t: ItemMsg, screen: &'a ItemScreen) -> impl Render {
@@ -1239,7 +1256,6 @@ fn MarketSummary<'a>(t: ItemMsg, screen: &'a ItemScreen) -> impl Render {
         Market::Sell => screen.selected_offer().is_some(),
         Market::Watch => false,
     };
-    let no_buy_market = !sell && s.active_listing_count == 0;
     let can_select_options = screen.item.product_schema.as_ref().is_some_and(|schema| !schema.dimensions.is_empty());
     // The options chosen are listed above, under the choices. This says what the price covers without any.
     let note = (!led && can_select_options && screen.chosen().is_empty()).then(|| match (sell, screen.picks.is_empty()) {
@@ -1264,32 +1280,27 @@ fn MarketSummary<'a>(t: ItemMsg, screen: &'a ItemScreen) -> impl Render {
     html! {
         <section class={(Card, led.then_some(Brief))} id="market-summary" aria-labelledby="market-price">
             <p class={Label} id="market-price">{if sell { t.page_best_offer() } else { t.page_lowest_ask() }}</p>
-            <p class={Price}>{&price}</p>
-            if let Some(note) = note {
-                <p class={Muted}>{note}</p>
-            }
-            <dl class={Facts}>
-                for (label, value) in facts {
-                    <div>
-                        <dt>{label}</dt>
-                        <dd>{t.number(value)}</dd>
-                    </div>
+            if let Some(nothing) = nothing_open(screen) {
+                <p class={NoPrice}>{nothing}</p>
+                // The options hide some. With none at all, the rail and the book say so below.
+                if sell && screen.all_offers > 0 {
+                    <p class={Muted}>{t.page_no_offers_match_these_filters()}</p>
+                } else if !sell && screen.all_listings > 0 {
+                    <p class={Muted}>{t.page_no_active_listings_match_these_filters()}</p>
                 }
-            </dl>
-            if no_buy_market {
-                <div class={(Empty, MarketEmpty)}>
-                    <p class={Strong}>{if screen.complete { t.page_no_active_listings() } else { t.page_choose_options() }}</p>
-                    <p class={Muted}>
-                        {if screen.complete {
-                            t.page_sellers_have_not_published_inventory_for()
-                        } else {
-                            t.route_product_intent_choose_options_guidance()
-                        }}
-                    </p>
-                    if can_select_options {
-                        <p><a href={SelectOptionsId.fragment()}>{t.page_select_options()}</a></p>
+            } else {
+                <p class={Price}>{&price}</p>
+                if let Some(note) = note {
+                    <p class={Muted}>{note}</p>
+                }
+                <dl class={Facts}>
+                    for (label, value) in facts {
+                        <div>
+                            <dt>{label}</dt>
+                            <dd>{t.number(value)}</dd>
+                        </div>
                     }
-                </div>
+                </dl>
             }
         </section>
     }
@@ -2368,7 +2379,6 @@ fn Listings<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
                     <p class={Muted}>
                         {if screen.all_listings > 0 { t.page_no_active_listings_match_these_filters() } else { t.page_sellers_have_not_published_inventory_for() }}
                     </p>
-                    <p><a href={SelectOptionsId.fragment()}>{t.page_choose_options_2()}</a></p>
                 </div>
             } else {
                 <ul class={Rows}>

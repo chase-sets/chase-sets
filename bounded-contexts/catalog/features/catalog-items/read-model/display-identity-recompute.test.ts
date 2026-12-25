@@ -6,6 +6,7 @@ import type { PgQueryResult, PgQueryable } from "@chase-sets/event-core-postgres
 import { buildDiscoverySearchItemProjectionHandlers } from "../../../../discovery/features/search/read-model/projection";
 import type { CatalogItemCommand } from "../domain/domain";
 import {
+  enqueueCatalogItemDisplayIdentityRecomputeWork,
   getCatalogItemDisplayIdentityRecomputeHealth,
   processCatalogItemDisplayIdentityRecomputeBatch,
   purgeCompletedCatalogItemDisplayIdentityRecomputeWork,
@@ -73,10 +74,14 @@ describe("display identity recomputation work", () => {
 
   it("does not publish again when only resolver inputs changed and buyers would see the same words", async () => {
     const published = commandHandler();
+    const publicationMarks: unknown[][] = [];
+    const queries: string[] = [];
     const db = recomputeDb({
       existingHash: "hash-before-an-unrelated-field-changed",
       lastPublishedHash: "hash-before-an-unrelated-field-changed",
       lastPublishedCopy: { language_code: "en", title: "Pikachu 58/102", subtitle: "Base Set" },
+      publicationMarks,
+      queries,
     });
 
     const result = await processCatalogItemDisplayIdentityRecomputeBatch(db, published, {} as never);
@@ -84,6 +89,53 @@ describe("display identity recomputation work", () => {
     expect(result).toMatchObject({ processed: 1, changed: 0, unchanged: 1, failed: 0 });
     expect(published).not.toHaveBeenCalled();
     expect(db.persistedWrites).toHaveLength(1);
+    expect(queries.filter((sql) => sql.includes("FROM event_store_events") && sql.includes("LIMIT 1"))).toHaveLength(1);
+    // The new hash is recorded, so the next pass can tell without the event
+    // store. No publication time is given, because nothing was published.
+    const hash = db.persistedWrites[0]?.[7] as string;
+    expect(publicationMarks).toEqual([["cat_1", "en", hash, null]]);
+
+    const laterQueries: string[] = [];
+    await processCatalogItemDisplayIdentityRecomputeBatch(
+      recomputeDb({ existingHash: hash, lastPublishedHash: hash, queries: laterQueries }),
+      published,
+      {} as never,
+    );
+    expect(published).not.toHaveBeenCalled();
+    expect(laterQueries.filter((sql) => sql.includes("'catalog.catalog-item.display-identity-resolved'"))).toHaveLength(
+      0,
+    );
+  });
+
+  it("queues an item with a settle delay that repeated changes cannot extend past its limit", async () => {
+    const query = vi.fn(async () => ({ rows: [], rowCount: 1 }));
+
+    await enqueueCatalogItemDisplayIdentityRecomputeWork({ query } as never, ["cat_1"], "catalog-item-changed");
+
+    const sql = (query.mock.calls as unknown as [string][])[0]![0].replace(/\s+/g, " ");
+    expect(sql).toContain("'pending', 0, NULL, now() + interval '2 minutes', now(), NULL");
+    expect(sql).toContain("ELSE LEAST(EXCLUDED.available_at, work.created_at + interval '15 minutes')");
+    expect(sql).toContain("created_at = CASE WHEN work.status = 'completed' THEN now() ELSE work.created_at END");
+  });
+
+  it.each([
+    ["first", null, 1],
+    ["same", "append refused", 0],
+    ["different", "template missing", 1],
+  ])("counts a %s failure of an item as new only when it says something new", async (_case, lastError, newFailures) => {
+    const queries: string[] = [];
+    const db = recomputeDb({ existingHash: null, lastError, queries });
+    const handler = vi.fn(async () => {
+      throw new Error("append refused");
+    });
+
+    await expect(processCatalogItemDisplayIdentityRecomputeBatch(db, handler, {} as never)).resolves.toMatchObject({
+      failed: 1,
+      newFailures,
+    });
+
+    const failure = queries.find((sql) => sql.includes("SET status = 'pending'"))!.replace(/\s+/g, " ");
+    expect(failure).toContain("available_at = now() + interval '1 minute' * power(2, LEAST(attempts - 1, 8))");
   });
 
   it.each([
@@ -459,6 +511,7 @@ function recomputeDb(options: {
   statusUpdates?: string[];
   queries?: string[];
   claimRowCount?: number;
+  lastError?: string | null;
   work?: { status: "pending" | "running"; ageMinutes: number };
 }) {
   const persistedWrites = options.persistedWrites ?? [];
@@ -501,7 +554,7 @@ function recomputeDb(options: {
           return { rows: [], rowCount: 0 };
         }
         Object.assign(work, { status: "running", ageMinutes: 0, claimedAt: "claimed-by-this-worker" });
-        return { rows: [{ claimed_at: work.claimedAt }] as T[], rowCount: 1 };
+        return { rows: [{ claimed_at: work.claimedAt, last_error: options.lastError ?? null }] as T[], rowCount: 1 };
       }
 
       if (sql.includes("SET status = 'completed'")) {

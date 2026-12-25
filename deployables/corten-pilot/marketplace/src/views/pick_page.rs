@@ -81,6 +81,8 @@ fn Draft<'a>(t: Pilot, input: &'a PickInput) -> impl Render {
                 for id in &input.order { <input type="hidden" name={f.order} value={id}> }
                 <input type="hidden" name={f.query} value={&input.query}>
                 <input type="hidden" name={f.view} value={&input.view}>
+                <input type="hidden" name={f.sort} value={&input.sort}>
+                <input type="hidden" name={f.applied_sort} value={&input.applied_sort}>
                 <input type="hidden" name={f.applied_query} value={input.shown_query()}>
                 <input type="hidden" name={f.applied_view} value={input.shown_view()}>
                 <input type="hidden" name={f.applied} value="1">
@@ -253,6 +255,8 @@ fn matches(row: &Row, query: &str) -> bool {
     query.is_empty()
         || [&row.bin, &row.location_code, &row.item_title, &row.sku, &row.condition]
             .into_iter()
+            .chain(row.set_name.iter())
+            .chain(row.number.iter())
             .chain(row.printing.iter())
             .chain(row.language.iter())
             .chain(row.order_references.iter())
@@ -284,9 +288,10 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
     };
     let matching: Vec<&Row> = list.rows.iter().filter(|row| printing || matches(row, &query)).collect();
     let last = matching.len().saturating_sub(1) / PAGE * PAGE;
-    // A newly asked-for search starts at its first page.
+    // A newly asked-for search or sort starts at its first page.
     let searched = input.apply.is_some() && input.applied.is_some() && input.applied_query != input.query;
-    let first = if searched { None } else { input.start };
+    let first = if searched || input.changes_sort() { None } else { input.start };
+    let sort = input.chosen_sort(list);
     let start = if printing { 0 } else { (input.turn.or(first).unwrap_or_default() / PAGE * PAGE).min(last) };
     let end = if printing { matching.len() } else { (start + PAGE).min(matching.len()) };
     let total = matching.len();
@@ -331,6 +336,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
             if !printing { <input type="hidden" name={f.start} value={start.to_string()}> }
             <input type="hidden" name={f.applied_query} value={input.shown_query()}>
             <input type="hidden" name={f.applied_view} value={input.shown_view()}>
+            <input type="hidden" name={f.applied_sort} value={&list.sort}>
             <input type="hidden" name={f.applied} value="1">
             <div class={Tools}>
                 <label class={Field}>
@@ -344,6 +350,15 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
                         <option value="pictures" selected={input.view == "pictures"}>{t.picks_pictures()}</option>
                     </select>
                 </label>
+                if !list.sort.is_empty() {
+                    <label class={Field}>
+                        {t.picks_sort()}
+                        <select class={Input {}} name={f.sort}>
+                            <option value="set" selected={sort != "name"}>{t.picks_sort_set()}</option>
+                            <option value="name" selected={sort == "name"}>{t.picks_sort_name()}</option>
+                        </select>
+                    </label>
+                }
                 <button
                     class={Button {variant:ButtonVariant::Primary,size:ButtonSize::Md}}
                     type="submit"
@@ -531,19 +546,40 @@ fn Picture<'a>(row: &'a Row) -> impl Render {
     }
 }
 
+/// Which card it is, in the order a seller looks for it: `Fossil · #2/62 · Near Mint · Holofoil ·
+/// English`. A detail that is not known, or that the item does not have, is left out, as is a number
+/// the title already ends with.
+pub(crate) fn card_details(
+    t: Pilot,
+    title: &str,
+    set_name: Option<&str>,
+    number: Option<&str>,
+    others: [Option<&str>; 3],
+) -> Option<String> {
+    let known = |detail: Option<&str>| detail.filter(|detail| !detail.is_empty()).map(str::to_owned);
+    let last = title.split_whitespace().next_back().unwrap_or_default().trim_start_matches('#').trim_end_matches(')');
+    let titled = |number: &str| last.strip_prefix(number).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    let number = number.filter(|number| !titled(number));
+    [known(set_name), known(number).map(|number| t.picks_number(&number).to_string())]
+        .into_iter()
+        .chain(others.map(known))
+        .flatten()
+        .reduce(|first, second| t.picks_variant(pilot::PicksVariant { first: &first, second: &second }).to_string())
+}
+
 #[component(css = PickPage)]
 fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
-    // An item without a condition or printing, such as a sealed box, has nothing to say about it.
-    let variant = [Some(&row.condition), row.printing.as_ref(), row.language.as_ref()]
-        .into_iter()
-        .flatten()
-        .filter(|detail| !detail.is_empty())
-        .cloned()
-        .reduce(|first, second| t.picks_variant(pilot::PicksVariant { first, second }).to_string());
+    let details = card_details(
+        t,
+        &row.item_title,
+        row.set_name.as_deref(),
+        row.number.as_deref(),
+        [Some(&row.condition), row.printing.as_deref(), row.language.as_deref()],
+    );
     html! {
         <div class={Field}>
             <strong>{&row.item_title}</strong>
-            if let Some(variant) = variant { <span>{variant}</span> }
+            if let Some(details) = details { <span>{details}</span> }
             if !row.sku.is_empty() { <span class={Muted}>{t.picks_sku(&row.sku)}</span> }
             if row.unlinked { <span class={Muted}>{t.picks_unlinked()}</span> }
             if let Some(block) = &row.blocker {
@@ -629,5 +665,22 @@ fn Counts<'a>(t: Pilot, row: &'a Row, can_update: bool) -> impl Render {
                 </div>
             }
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Pilot, card_details};
+    use corten::i18n::Messages as _;
+
+    #[test]
+    fn a_number_the_title_ends_with_is_not_repeated() {
+        let details =
+            |title: &str, number: &str| card_details(Pilot::for_locale("en"), title, Some("Fossil"), Some(number), [None; 3]);
+        assert_eq!(details("Articuno #2/62", "2/62").as_deref(), Some("Fossil"));
+        assert_eq!(details("Articuno 2/62", "2").as_deref(), Some("Fossil"));
+        assert_eq!(details("Luffy (ルフィ OP01-003)", "OP01-003").as_deref(), Some("Fossil"));
+        assert_eq!(details("Articuno 12/62", "2/62").as_deref(), Some("Fossil · #2/62"));
+        assert_eq!(details("Articuno", "2/62").as_deref(), Some("Fossil · #2/62"));
     }
 }

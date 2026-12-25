@@ -28,9 +28,11 @@ use crate::{
     app::url,
     // `Defaults` by its name: payment_entry.js's `mount` takes its generated declaration.
     payment::{Defaults, GuestForm, PaymentScreen, Watch, WatchRoute},
+    sign_in::Ask,
     text::{PaymentMsg, Pilot},
 };
 use platform::{
+    buttons::{outline, primary},
     money::cents,
     surface::{Elevation, Surface},
     ui::{
@@ -548,9 +550,21 @@ pub fn PaymentWatch<'a>(again: Option<&'a WatchRoute<'a>>) -> impl Patch {
     }
 }
 
-/// A payment the page cannot show: not found, or still being prepared.
+/// What a payment page that shows no payment offers to do next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeNext {
+    /// The account's purchases.
+    Purchases,
+    /// A guest whose link is no longer good: an account has the order, or there is more to buy.
+    SignIn,
+    /// Nothing: the page reads itself again, or the link works again later.
+    Wait,
+}
+
+/// A payment the page cannot show: not found, still being prepared, or behind a link that is no
+/// longer good.
 #[component(css = PaymentPage)]
-pub fn PaymentNotice(t: PaymentMsg, title: &'static str, says: &'static str, guest: bool) -> impl Render {
+pub fn PaymentNotice(t: PaymentMsg, p: Pilot, title: &'static str, says: &'static str, next: NoticeNext) -> impl Render {
     html! {
         <div class={Page}>
             <header class={Header}>
@@ -558,13 +572,21 @@ pub fn PaymentNotice(t: PaymentMsg, title: &'static str, says: &'static str, gue
                     <p class={Eyebrow}>{t.secure_checkout()}</p>
                     <h1 class={Title}>{title}</h1>
                 </div>
-                if !guest {
-                    <a class={(Button, Secondary)} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
+                if next == NoticeNext::Purchases {
+                    <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
                 }
             </header>
             <div class={Banner} data-tone="info" role="status">
                 <p>{says}</p>
             </div>
+            if next == NoticeNext::SignIn {
+                <div class={NoticeActions}>
+                    <a class={primary()} href={url::SignIn { ask: Ask::back_to(&url::Purchases::default().href()) }}>
+                        {p.start_sign_in()}
+                    </a>
+                    <a class={outline()} href={url::Search::default()}>{p.notifications_browse()}</a>
+                </div>
+            }
         </div>
     }
 }

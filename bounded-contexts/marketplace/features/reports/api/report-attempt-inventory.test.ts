@@ -71,19 +71,11 @@ describe("review report caller partition", () => {
     ]);
     expect(unpartitionedReviewReportAttemptCallers(callers)).toHaveLength(1);
   });
-  it("exempts only the pilot's invalid report probe, not a valid report without identity", () => {
-    const path = "deployables/corten-pilot/scripts/smoke-market-account.mjs";
-    const source =
-      'request.post("/accounts/account/reviews/review/report", { form: { reason: "", details: "kept" } });';
-    expect(unpartitionedReviewReportAttemptCallers(enumerateReviewReportAttemptCallers([{ path, source }]))).toEqual(
-      [],
-    );
+  it.each(['""', '"harassment-or-abuse"'])("exempts no browser script's report, whatever its reason: %s", (reason) => {
+    const path = "deployables/corten-pilot/scripts/smoke-anything.mjs";
+    const source = `request.post("/accounts/account/reviews/review/report", { form: { reason: ${reason}, details: "kept" } });`;
     expect(
-      unpartitionedReviewReportAttemptCallers(
-        enumerateReviewReportAttemptCallers([
-          { path, source: source.replace('reason: ""', 'reason: "harassment-or-abuse"') },
-        ]),
-      ),
+      unpartitionedReviewReportAttemptCallers(enumerateReviewReportAttemptCallers([{ path, source }])),
     ).toHaveLength(1);
   });
   it("has identical built/clean partitions and detects a tree-walk mutant", () => {

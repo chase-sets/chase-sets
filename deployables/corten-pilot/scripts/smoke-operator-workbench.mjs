@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
 import { unreadableWhenHovered } from "./hovered-buttons.mjs";
+import { screenshotOnceDrawn } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -56,7 +57,7 @@ async function operator(width, theme, js) {
     assert.ok(overflow <= 1, surface + " overflows at " + width + " by " + overflow);
     if (!js) return;
     const url = new URL(`../../../artifacts/corten-pilot/operator-${surface}-${theme}-${width}.png`, import.meta.url);
-    await page.screenshot({ path: fileURLToPath(url), animations: "disabled" });
+    await screenshotOnceDrawn(page, { path: fileURLToPath(url), animations: "disabled" });
     if (width !== 390 && width !== 1280) return;
     if (!(await page.evaluate(() => Boolean(window.axe)))) await page.evaluate(axe.source);
     const findings = await page.evaluate(async (scope) => {

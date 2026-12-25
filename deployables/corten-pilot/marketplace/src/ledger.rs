@@ -8,7 +8,7 @@ use crate::{
     recovery::valid_attempt,
     text::{Pilot, pilot},
     uploads,
-    views::Layout,
+    views::{Fold, Layout},
 };
 use corten::{
     Relay, SubmitKey,
@@ -506,14 +506,16 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<String,
                     </article>
                 }
                 if let Some(group) = c.sold_out_unlinked.as_ref().filter(|g|g.count>0) {
-                    <details class={Panel}>
-                        <summary>{t.ledger_unlinked_sold(t.number(group.count))}</summary>
+                    <Fold title={&t.ledger_unlinked_sold(t.number(group.count)).to_string()} note={None} open={false}>
                         <p>{t.ledger_unlinked_note()}</p>
                         <p>{t.ledger_unlinked_examples(&group.examples.join(", "))}</p>
-                    </details>
+                    </Fold>
                 }
-                <details class={Panel} open={c.group_offset>0}>
-                    <summary>{if portal {t.ledger_portal_totals()}else{t.ledger_totals()}}</summary>
+                <Fold
+                    title={if portal { t.ledger_portal_totals() } else { t.ledger_totals() }}
+                    note={None}
+                    open={c.group_offset > 0}
+                >
                     for g in &c.groups {
                         <div class={GroupRow}>
                             <span>
@@ -534,24 +536,26 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<String,
                         }
                         if let Some(next) = c.next_group { <a href={at(page,c.offset,next)}>{t.ledger_next_group()}</a> }
                     </nav>
-                </details>
+                </Fold>
                 <nav class={Heading}>
                     if let Some(previous) = c.previous { <a href={at(page,previous,c.group_offset)}>{t.ledger_previous()}</a> }
                     if let Some(next) = c.next { <a href={at(page,next,c.group_offset)}>{t.ledger_next()}</a> }
                 </nav>
-                <details class={Panel}>
-                    <summary>{t.ledger_scope()}</summary>
+                <Fold title={t.ledger_scope()} note={None} open={false}>
                     <p>{if portal {t.ledger_portal_basis()}else{t.ledger_basis()}}</p>
                     if let Some(h) = page.history.as_ref().filter(|_| !portal) {
                         <p>
                             {t.ledger_history(pilot::LedgerHistory{orders:t.number(h.orders),receipts:t.number(h.receipts),pending:t.number(h.pending)})}
                         </p>
                     }
-                </details>
+                </Fold>
             }
             if can_upload {
-                <details class={Panel} open={page.comparison.is_none() || matches!(notice,Some(Err(_)))}>
-                    <summary>{if page.comparison.is_some(){t.ledger_new()}else{t.ledger_bring()}}</summary>
+                <Fold
+                    title={if page.comparison.is_some() { t.ledger_new() } else { t.ledger_bring() }}
+                    note={None}
+                    open={page.comparison.is_none() || matches!(notice, Some(Err(_)))}
+                >
                     <form
                         method="post"
                         action={url::Ledger::default()}
@@ -573,7 +577,7 @@ pub fn LedgerPage<'a>(t: Pilot, page: &'a Summary, notice: Option<Result<String,
                             {t.ledger_upload()}
                         </button>
                     </form>
-                </details>
+                </Fold>
             }
         </section>
     }

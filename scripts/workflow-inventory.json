@@ -14445,7 +14445,7 @@
           "id": "recover-production-stale-helm-upgrade",
           "name": "Recover Production Stale Helm Upgrade",
           "needs": ["refuse-unconfirmed"],
-          "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
+          "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 45,
@@ -14561,18 +14561,38 @@
           "id": "refuse-unconfirmed",
           "name": "Refuse Unconfirmed Production Stale Helm Recovery",
           "needs": [],
-          "if": "inputs.confirm != 'recover issue 7504 stale pending upgrade' || inputs.incident_reference != 'https://github.com/chase-sets/chase-sets/issues/7504' || github.ref != 'refs/heads/main'",
+          "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
-          "timeoutMinutes": null,
+          "timeoutMinutes": 5,
           "environment": null,
           "permissions": null,
           "strategyKeys": [],
-          "outputs": null,
+          "outputs": {
+            "issue_number": "${{ steps.incident.outputs.issue_number }}",
+            "marker_commit": "${{ steps.incident.outputs.marker_commit }}",
+            "oci_index_digest": "${{ steps.incident.outputs.oci_index_digest }}",
+            "pending_description": "${{ steps.incident.outputs.pending_description }}",
+            "pending_revision": "${{ steps.incident.outputs.pending_revision }}",
+            "pending_status": "${{ steps.incident.outputs.pending_status }}",
+            "platform_digest": "${{ steps.incident.outputs.platform_digest }}",
+            "release_tag": "${{ steps.incident.outputs.release_tag }}",
+            "source_description": "${{ steps.incident.outputs.source_description }}",
+            "source_revision": "${{ steps.incident.outputs.source_revision }}"
+          },
           "steps": [
             {
               "id": null,
-              "name": "Refuse unconfirmed or non-main recovery",
+              "name": null,
+              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": "incident",
+              "name": "Admit only the reviewed and confirmed incident",
               "uses": null,
               "run": true,
               "if": null,
@@ -14935,15 +14955,6 @@
               "run": true,
               "if": null,
               "outputReferences": ["needs.resolve-release.outputs.release_commit"],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": "steps.release_image.outputs.built == 'true'",
-              "outputReferences": ["steps.release_image.outputs.built"],
               "artifact": null
             },
             {
@@ -22085,6 +22096,182 @@
               "uses": "./.github/actions/report-scheduled-workflow-alert",
               "run": false,
               "if": "${{ success() }}",
+              "outputReferences": [],
+              "artifact": null
+            }
+          ],
+          "secretReferences": []
+        }
+      ],
+      "secretReferences": []
+    },
+    {
+      "file": ".github/workflows/release-route-pictures.yml",
+      "name": "Release Route Pictures",
+      "triggers": ["workflow_dispatch", "workflow_run"],
+      "permissions": {},
+      "concurrency": {
+        "cancel-in-progress": false,
+        "group": "release-route-pictures${{ github.event_name == 'workflow_run' && !(github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.display_title == 'Platform Deploy') && format('-{0}', github.run_id) || '' }}"
+      },
+      "jobs": [
+        {
+          "id": "pictures",
+          "name": "Release Route Pictures",
+          "needs": ["released"],
+          "if": "needs.released.outputs.pictured == 'false'",
+          "uses": null,
+          "runsOn": "ubuntu-24.04",
+          "timeoutMinutes": 90,
+          "environment": null,
+          "permissions": {
+            "contents": "read"
+          },
+          "strategyKeys": [],
+          "outputs": null,
+          "steps": [
+            {
+              "id": null,
+              "name": null,
+              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": "source",
+              "name": "Read the commit being pictured",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": null,
+              "uses": "./.github/actions/setup-pnpm-workspace",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Export the pilot's text, tokens and nav",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": null,
+              "uses": "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": "browser-cache",
+              "name": "Resolve Playwright Chromium cache",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Restore Playwright Chromium",
+              "uses": "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25",
+              "run": false,
+              "if": null,
+              "outputReferences": ["steps.browser-cache.outputs.key", "steps.browser-cache.outputs.path"],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Install Playwright Chromium",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": ["steps.browser-cache.outputs.path"],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Picture the landing page",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": ["steps.browser-cache.outputs.path"],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Picture the marketplace",
+              "uses": null,
+              "run": true,
+              "if": "${{ !cancelled() && steps.browser-cache.outcome == 'success' }}",
+              "outputReferences": ["steps.browser-cache.outputs.path"],
+              "artifact": null
+            },
+            {
+              "id": "complete",
+              "name": "Check that every page and state was pictured",
+              "uses": null,
+              "run": true,
+              "if": null,
+              "outputReferences": ["steps.source.outputs.commit"],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Keep the pictures",
+              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+              "run": false,
+              "if": "${{ !cancelled() }}",
+              "outputReferences": ["steps.source.outputs.commit"],
+              "artifact": {
+                "direction": "upload",
+                "action": "actions/upload-artifact",
+                "name": "route-pictures-${{ steps.source.outputs.commit }}${{ steps.complete.outcome != 'success' && format('-incomplete-{0}', github.run_attempt) || '' }}",
+                "path": "artifacts/corten-pilot/routes",
+                "ifNoFilesFound": "warn",
+                "runId": null
+              }
+            }
+          ],
+          "secretReferences": []
+        },
+        {
+          "id": "released",
+          "name": "Find the Released Commit",
+          "needs": [],
+          "if": "github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.display_title == 'Platform Deploy')",
+          "uses": null,
+          "runsOn": "ubuntu-24.04",
+          "timeoutMinutes": 5,
+          "environment": null,
+          "permissions": {
+            "actions": "read",
+            "contents": "read"
+          },
+          "strategyKeys": [],
+          "outputs": {
+            "pictured": "${{ steps.release.outputs.pictured }}"
+          },
+          "steps": [
+            {
+              "id": "release",
+              "name": "Read the released commit and whether its pictures are kept",
+              "uses": null,
+              "run": true,
+              "if": null,
               "outputReferences": [],
               "artifact": null
             }
