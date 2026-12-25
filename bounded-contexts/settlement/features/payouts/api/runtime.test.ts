@@ -347,21 +347,6 @@ function createPayoutProviderOperationDb(payoutRows: () => Record<string, unknow
         return { rows: [], rowCount: 1 };
       }
 
-      if (sql.includes("UPDATE settlement_provider_operations") && sql.includes("status = 'succeeded'")) {
-        const existing = operations.get(String(values?.[0]));
-        if (existing) {
-          operations.set(String(values?.[0]), {
-            ...existing,
-            status: "succeeded",
-            provider_object_reference: values?.[1],
-            error_message: null,
-            completed_at: values?.[2],
-            updated_at: values?.[2],
-          });
-        }
-        return { rows: [], rowCount: existing ? 1 : 0 };
-      }
-
       if (sql.includes("UPDATE settlement_provider_operations") && sql.includes("SET status = 'pending'")) {
         const existing = operations.get(String(values?.[0]));
         if (existing?.status === "succeeded") {
@@ -375,6 +360,21 @@ function createPayoutProviderOperationDb(payoutRows: () => Record<string, unknow
           return { rows: [], rowCount: 1 };
         }
         return { rows: [], rowCount: 0 };
+      }
+
+      if (sql.includes("UPDATE settlement_provider_operations") && sql.includes("SET status = 'succeeded'")) {
+        const existing = operations.get(String(values?.[0]));
+        if (existing) {
+          operations.set(String(values?.[0]), {
+            ...existing,
+            status: "succeeded",
+            provider_object_reference: values?.[1],
+            error_message: null,
+            completed_at: values?.[2],
+            updated_at: values?.[2],
+          });
+        }
+        return { rows: [], rowCount: existing ? 1 : 0 };
       }
 
       if (sql.includes("UPDATE settlement_provider_operations") && sql.includes("status = 'failed'")) {
