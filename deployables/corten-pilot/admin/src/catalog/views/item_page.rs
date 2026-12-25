@@ -313,8 +313,8 @@ pub fn item_page<'a>(
     };
     let changed = matches!(back, ItemBack::ContentsChanged(_));
     // A row's refusal is read beside its button, so the fold that holds the row is open.
-    let [line_refused, catalog_ref_refused, product_ref_refused] = ["line-", "catalog-ref-", "product-ref-"]
-        .map(|kind| row_errors.as_ref().is_some_and(|(form, _)| form.starts_with(kind)));
+    let [line_refused, catalog_ref_refused, product_ref_refused] =
+        ["line-", "catalog-ref-", "product-ref-"].map(|kind| row_errors.as_ref().is_some_and(|(form, _)| form.starts_with(kind)));
     let lifecycle = at::Lifecycle { id }.href();
     let steps = item_transitions(t, &item.status);
     let items = [
