@@ -1,13 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { checkWorkflowProviderCredentials } from "./workflow-provider-credentials.mjs";
 
 const script = resolve("scripts/use-staging-cluster.sh");
-const cleanupFile = ".github/workflows/platform-preview-cleanup.yml";
+const workflows = ".github/workflows";
+const cleanupFile = `${workflows}/platform-preview-cleanup.yml`;
 const cleanup = readFileSync(cleanupFile, "utf8");
 
 describe.skipIf(process.platform === "win32")("use-staging-cluster.sh", () => {
@@ -56,7 +57,10 @@ describe.skipIf(process.platform === "win32")("use-staging-cluster.sh", () => {
   });
 });
 
-describe("staging cluster lookup in preview cleanup", () => {
+const reachesCluster =
+  /\bkubectl\b|platform:kubernetes-deployment|(?:digitalocean-preview-cleanup-sweep|preview-pool-census|preview-wildcard-certificate)\.mjs|staging-evidence-window\.mjs (?!inputs)/;
+
+describe("staging cluster lookup in workflows", () => {
   it("uses the cluster name that the reviewed Terraform plan must keep", () => {
     const name = /kubeconfig show (\S+)/.exec(readFileSync(script, "utf8"))[1];
 
@@ -66,31 +70,36 @@ describe("staging cluster lookup in preview cleanup", () => {
     );
   });
 
-  it("gives every job that reaches the cluster its context first, and none of them Terraform", () => {
+  it("installs doctl before each lookup and reaches the cluster only after it", () => {
     const configured = [];
-    for (const [id, job] of Object.entries(parse(cleanup).jobs)) {
-      const steps = job.steps ?? [];
-      expect(
-        steps.filter((step) => step.uses?.startsWith("hashicorp/setup-terraform@") || /\bterraform\b/.test(step.run)),
-      ).toEqual([]);
-      const lookup = steps.findIndex((step) => step.run === "./scripts/use-staging-cluster.sh");
-      const use = steps.findIndex((step) =>
-        /\bkubectl\b|platform:kubernetes-deployment|digitalocean-preview-cleanup-sweep\.mjs/.test(step.run),
-      );
-      if (use === -1 && lookup === -1) continue;
-      const doctl = steps.findIndex((step) => step.uses?.startsWith("digitalocean/action-doctl@"));
-      expect(doctl, id).toBeGreaterThan(-1);
-      expect(lookup, id).toBeGreaterThan(doctl);
-      expect(use, id).toBeGreaterThan(lookup);
-      configured.push(id);
+    for (const file of readdirSync(workflows).filter((name) => name.endsWith(".yml"))) {
+      for (const [id, job] of Object.entries(parse(readFileSync(join(workflows, file), "utf8")).jobs)) {
+        const steps = job.steps ?? [];
+        const lookup = steps.findIndex((step) => step.run === "./scripts/use-staging-cluster.sh");
+        const use = steps.findIndex((step) => reachesCluster.test(step.run));
+        if (lookup === -1 && (use === -1 || file !== basename(cleanupFile))) continue;
+        const name = `${basename(file, ".yml")}#${id}`;
+        const doctl = steps.findIndex((step) => step.uses?.startsWith("digitalocean/action-doctl@"));
+        expect(doctl, name).toBeGreaterThan(-1);
+        expect(lookup, name).toBeGreaterThan(doctl);
+        expect(use, name).toBeGreaterThan(lookup);
+        const terraform = steps.some((step) => step.uses?.startsWith("hashicorp/setup-terraform@"));
+        configured.push(terraform ? `${name} (Terraform for database access)` : name);
+      }
     }
     expect(configured).toEqual([
-      "discover-preview-cleanup",
-      "discover-stale-verification",
-      "destroy-stale-verification",
-      "discover-stale-gate",
-      "destroy-stale-gate",
-      "retire-idle-draft-previews",
+      "platform-preview-cleanup#discover-preview-cleanup",
+      "platform-preview-cleanup#discover-stale-verification",
+      "platform-preview-cleanup#destroy-stale-verification",
+      "platform-preview-cleanup#discover-stale-gate",
+      "platform-preview-cleanup#destroy-stale-gate",
+      "platform-preview-cleanup#retire-idle-draft-previews",
+      "platform-preview-pool-census#census",
+      "platform-preview-wildcard-tls#restore-preview-wildcard-tls",
+      "platform-staging-evidence-window-cleanup#evidence-window-cleanup (Terraform for database access)",
+      "platform-staging-evidence-window#staging-evidence-window (Terraform for database access)",
+      "platform-staging-helm-recovery#staging-helm-recovery",
+      "platform-staging-rollback-drill#staging-rollback-drill",
     ]);
   });
 

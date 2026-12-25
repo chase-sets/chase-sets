@@ -1065,32 +1065,59 @@ function applyRestorePointKeyStepMoves(record) {
   return { ...record, stepAnchor: `${named[1]}${position + 1}` };
 }
 
-// Preview cleanup asks DigitalOcean for the staging cluster instead of reading Terraform state. Its jobs drop Terraform,
-// so later steps move up one, and only the steps that use a credential still receive one.
-const previewCleanupClusterSteps = new Map([
-  ["discover-preview-cleanup", "name:Configure staging Kubernetes context for preview sweep#7"],
-  ["discover-stale-verification", "name:Configure verification sweep Kubernetes context#4"],
-  ["destroy-stale-verification", "name:Configure verification cleanup Kubernetes context#5"],
-  ["discover-stale-gate", "name:Configure gate sweep Kubernetes context#4"],
-  ["destroy-stale-gate", "name:Configure gate cleanup Kubernetes context#5"],
-  [idleDraftRetirementJob, idleDraftRetirementContextStep],
+// These jobs ask DigitalOcean for the staging cluster instead of reading Terraform state, so only the lookup and the
+// steps in `keeps` still receive a provider credential. Later steps move up one where the job drops Terraform.
+const stagingClusterLookups = new Map(
+  [
+    [
+      "platform-preview-cleanup",
+      "discover-preview-cleanup",
+      "Configure staging Kubernetes context for preview sweep#7",
+    ],
+    ["platform-preview-cleanup", "discover-stale-verification", "Configure verification sweep Kubernetes context#4"],
+    ["platform-preview-cleanup", "destroy-stale-verification", "Configure verification cleanup Kubernetes context#5"],
+    ["platform-preview-cleanup", "discover-stale-gate", "Configure gate sweep Kubernetes context#4"],
+    ["platform-preview-cleanup", "destroy-stale-gate", "Configure gate cleanup Kubernetes context#5"],
+    ["platform-preview-cleanup", idleDraftRetirementJob, idleDraftRetirementContextStep.replace("name:", "")],
+    ["platform-preview-pool-census", "census", "Configure staging Kubernetes context (read-only)#5"],
+    ["platform-preview-wildcard-tls", previewWildcardJob, "Configure staging Kubernetes context#5"],
+    ["platform-staging-helm-recovery", "staging-helm-recovery", "Configure staging Kubernetes context#6"],
+    ["platform-staging-rollback-drill", "staging-rollback-drill", "Configure staging Kubernetes context#6"],
+    ["platform-staging-evidence-window", "staging-evidence-window", "Configure staging Kubernetes context#7", true],
+    [
+      "platform-staging-evidence-window-cleanup",
+      "evidence-window-cleanup",
+      "Configure staging Kubernetes context#6",
+      true,
+    ],
+  ].map(([workflow, jobId, step, terraform = false]) => [
+    `.github/workflows/${workflow}.yml#${jobId}`,
+    { step: `name:${step}`, terraform },
+  ]),
+);
+const stagingClusterLookupKeeps = new Set([
+  "name:Resolve cleanup targets#8",
+  "name:Converge staging preview DNS-01 token and renewal#6",
+  "uses:./.github/actions/export-managed-postgres-authority",
 ]);
 
-function applyPreviewCleanupClusterLookup(grants) {
+function applyStagingClusterLookups(grants) {
   const installed = new Set();
   return grants.flatMap((record) => {
-    const clusterStep =
-      record.file === ".github/workflows/platform-preview-cleanup.yml" && previewCleanupClusterSteps.get(record.jobId);
-    if (!clusterStep || record.stepAnchor === "job") return [record];
-    const token = record.secretName === "DIGITALOCEAN_ACCESS_TOKEN";
-    if (record.stepAnchor.startsWith("uses:digitalocean/action-doctl@")) {
-      if (!token || installed.has(record.jobId)) return [];
-      installed.add(record.jobId);
+    const job = `${record.file}#${record.jobId}`;
+    const lookup = stagingClusterLookups.get(job);
+    if (!lookup || record.stepAnchor === "job") return [record];
+    if (!["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"].includes(record.secretName)) {
       return [record];
     }
-    if (record.stepAnchor !== "name:Resolve cleanup targets#8" && !(token && record.stepAnchor === clusterStep)) {
-      return [];
+    const token = record.secretName === "DIGITALOCEAN_ACCESS_TOKEN";
+    if (record.stepAnchor.startsWith("uses:digitalocean/action-doctl@")) {
+      if (!token || installed.has(job)) return [];
+      installed.add(job);
+      return [record];
     }
+    if (!stagingClusterLookupKeeps.has(record.stepAnchor) && !(token && record.stepAnchor === lookup.step)) return [];
+    if (lookup.terraform || !record.stepAnchor.startsWith("name:")) return [record];
     return [{ ...record, stepAnchor: record.stepAnchor.replace(/\d+$/, (position) => String(Number(position) - 1)) }];
   });
 }
@@ -1670,9 +1697,7 @@ describe("managed Postgres authority source generator", () => {
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
     );
-    expected.grants = applyPreviewCleanupClusterLookup(
-      applyErroredStateStorage(removeDeploymentBuilders(expected.grants)),
-    )
+    expected.grants = applyStagingClusterLookups(applyErroredStateStorage(removeDeploymentBuilders(expected.grants)))
       .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
       .map(moveReviewedPreviewCleanupAnchors)
       .map(applyRestorePointKeyStepMoves);
