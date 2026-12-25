@@ -119,25 +119,24 @@ describe("release pictures workflow", () => {
   const workflow = async (name) =>
     parse(await readFile(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8"));
 
-  it("follows the title a full deploy runs under", async () => {
-    const [deploy, pictures] = await Promise.all([
-      workflow("platform-production.yml"),
-      workflow("release-route-pictures.yml"),
-    ]);
-    expect(pictures.on.workflow_run.workflows).toEqual([deploy.name]);
-    const title = /\|\| '([^']+)' \}\}$/.exec(deploy["run-name"])?.[1];
-    expect(title).toBeTruthy();
-    const full = `github.event.workflow_run.display_title == '${title}'`;
-    expect(pictures.jobs.released.if).toContain(full);
-    expect(pictures.concurrency.group).toContain(full);
+  it("looks for a new release itself, because a deploy the release bot starts triggers nothing", async () => {
+    const { on, concurrency, jobs } = await workflow("release-route-pictures.yml");
+    expect(Object.keys(on).sort()).toEqual(["schedule", "workflow_dispatch"]);
+    expect(on.schedule).toHaveLength(1);
+    // One set at a time, and every look runs: none is filtered out before it reads the marker.
+    expect(concurrency).toEqual({ group: "release-route-pictures", "cancel-in-progress": false });
+    expect(jobs.released.if).toBeUndefined();
   });
 
-  it("never lets a run with nothing to do replace a release that is waiting", async () => {
-    const { concurrency, jobs } = await workflow("release-route-pictures.yml");
-    const releases = /\((github\.event\.workflow_run\.conclusion == .+)\)$/.exec(jobs.released.if)?.[1];
-    expect(releases).toBeTruthy();
-    expect(concurrency.group).toBe(
-      `release-route-pictures\${{ github.event_name == 'workflow_run' && !(${releases}) && format('-{0}', github.run_id) || '' }}`,
-    );
+  it("draws the released commit once unless asked by hand", async () => {
+    const { jobs } = await workflow("release-route-pictures.yml");
+    const look = jobs.released.steps.find((step) => step.id === "release").run;
+    expect(look).toContain("git/ref/heads/production");
+    expect(look).toContain('[ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]');
+    expect(look).toContain("artifacts?name=route-pictures-$commit");
+    expect(jobs.pictures.if).toBe("needs.released.outputs.pictured == 'false'");
+    expect(jobs.pictures.steps[0].with.ref).toBe("production");
+    const kept = jobs.pictures.steps.at(-1).with.name;
+    expect(kept.startsWith("route-pictures-${{ steps.source.outputs.commit }}")).toBe(true);
   });
 });
