@@ -1096,6 +1096,8 @@ async function ensureProviderCustomer(
   });
 }
 
+// Callers run this in a transaction that holds the account's lock, so the grant read and the stored
+// method are one unit against a revocation, which records the grant under the same lock.
 async function persistProcessorSavedPaymentMethod(
   deps: Pick<PaymentRuntimeDeps, "db">,
   params: Readonly<{
@@ -2171,7 +2173,13 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         if (!deps.eventStore.appendToStreams) throw new Error("agent_grant_cleanup_wiring_missing");
         if (await completed()) return { detached: 0, alreadyRemoved: 0, instrumentIds: [] };
       }
-      await recordRevokedAgentGrant(deps.db, { accountId, agentGrantId, revokedAt });
+      // Every save holds the account's lock from its grant read to its commit. Recording under the
+      // same lock orders the two: a save that committed first is swept below, and a save that starts
+      // afterwards reads the grant as revoked and stores the method as removed.
+      await deps.runPaymentTransaction(async (transaction) => {
+        await transaction.lock(`account:${accountId}`);
+        await recordRevokedAgentGrant(transaction.db, { accountId, agentGrantId, revokedAt });
+      });
       const instrumentIds: string[] = [];
       let alreadyRemoved = 0;
       let detached = 0;
@@ -2278,23 +2286,35 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           updated += 1;
           continue;
         }
-        await upsertSavedCheckoutInstrument(deps.db, {
-          instrumentId: instrument.instrument_id,
-          accountId,
-          paymentMethodCategory: providerMethod.paymentMethodCategory,
-          provider: providerMethod.processorName,
-          providerCustomerReference: providerMethod.providerCustomerReference ?? instrument.provider_customer_reference,
-          providerReference: providerMethod.providerReference,
-          providerFingerprint: providerMethod.paymentMethodFingerprint ?? instrument.provider_fingerprint ?? null,
-          displayLabel: providerMethod.displayLabel,
-          confirmationExperience: instrument.confirmation_experience,
-          readiness: providerMethod.readiness,
-          allowRedisplay: providerMethod.allowRedisplay,
-          consentId: instrument.consent_id,
-          consentText: instrument.consent_text,
-          isDefault: instrument.is_default,
+        // The processor was asked without the account's lock. Read the method again under it, so
+        // one that was removed meanwhile stays removed and the row keeps its agent grant.
+        const refreshed = await deps.runPaymentTransaction(async (transaction) => {
+          await transaction.lock(`account:${accountId}`);
+          const current = await getSavedCheckoutInstrument(transaction.db, {
+            accountId,
+            instrumentId: instrument.instrument_id,
+          });
+          if (!current || current.readiness === "removed") return false;
+          await upsertSavedCheckoutInstrument(transaction.db, {
+            instrumentId: current.instrument_id,
+            accountId,
+            agentGrantId: current.agent_grant_id,
+            paymentMethodCategory: providerMethod.paymentMethodCategory,
+            provider: providerMethod.processorName,
+            providerCustomerReference: providerMethod.providerCustomerReference ?? current.provider_customer_reference,
+            providerReference: providerMethod.providerReference,
+            providerFingerprint: providerMethod.paymentMethodFingerprint ?? current.provider_fingerprint ?? null,
+            displayLabel: providerMethod.displayLabel,
+            confirmationExperience: current.confirmation_experience,
+            readiness: providerMethod.readiness,
+            allowRedisplay: providerMethod.allowRedisplay,
+            consentId: current.consent_id,
+            consentText: current.consent_text,
+            isDefault: current.is_default,
+          });
+          return true;
         });
-        updated += 1;
+        if (refreshed) updated += 1;
       }
 
       if (updated > 0) {

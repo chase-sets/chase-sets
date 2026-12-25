@@ -17,7 +17,12 @@ import {
   paymentLockKey,
 } from "../features/payments/api/webhook-transaction";
 import { buildPaymentProjectionHandlers } from "../features/payments/read-model/projection";
-import { recordRevokedAgentGrant, recordSavedCheckoutSetupSession } from "../features/payments/read-model/queries";
+import {
+  getRevokedAgentGrant,
+  recordRevokedAgentGrant,
+  recordSavedCheckoutSetupSession,
+  upsertSavedCheckoutInstrument,
+} from "../features/payments/read-model/queries";
 import { module as paymentsModule } from "../index";
 import { createPaymentsServices } from "../support/runtime-support/services";
 
@@ -388,6 +393,75 @@ describe("Payment reader roots and locks over Postgres", () => {
       expect.objectContaining({ refundId: "rfd_fraud_issfr_synthetic", amount: "10.00", idempotencyKey: operationKey }),
     );
     expect((await effects()).rows).toEqual([{ status: "succeeded" }]);
+  });
+
+  it("a grant revocation waits for a save in progress on the account, then removes what it saved", async () => {
+    const accountId = "acc_payment_lock";
+    const agentGrantId = "grant_synthetic_ordered";
+    const providerReference = "pm_synthetic_ordered";
+    const payments = createPaymentsServices(pool, { processorGateway: createFakePaymentProcessorGateway() }).payments;
+    const grantRead = deferred<void>();
+    const finish = deferred<void>();
+    // What a save does: under the account's lock, read the grant, then store the method.
+    const saving = createPaymentTransactionRunner(
+      pool,
+      store(),
+    )(async (tx) => {
+      await tx.lock(`account:${accountId}`);
+      expect(await getRevokedAgentGrant(tx.db, { accountId, agentGrantId })).toBeNull();
+      grantRead.resolve();
+      await finish.promise;
+      await upsertSavedCheckoutInstrument(tx.db, {
+        instrumentId: "sci_synthetic_ordered",
+        accountId,
+        agentGrantId,
+        paymentMethodCategory: "card",
+        provider: "stripe",
+        providerCustomerReference: "cus_synthetic_ordered",
+        providerReference,
+        displayLabel: "Synthetic card",
+        confirmationExperience: "off-session-token",
+        readiness: "ready",
+      });
+    });
+    let revoking: Promise<unknown> = Promise.resolve();
+    try {
+      await grantRead.promise;
+      revoking = payments.revokeSavedCheckoutInstrumentsForAgentGrant(
+        { accountId: accountId as never, agentGrantId, revokedAt: at },
+        context,
+      );
+      await vi.waitFor(
+        async () => {
+          const { rows } = await pool.query<{ waiting: number }>(
+            `SELECT count(*)::int AS waiting
+             FROM pg_locks
+             WHERE locktype = 'advisory'
+               AND NOT granted
+               AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+          );
+          expect(rows[0]?.waiting).toBe(1);
+        },
+        { timeout: 5_000, interval: 50 },
+      );
+      expect(
+        (await pool.query("SELECT 1 FROM payments_revoked_agent_grants WHERE agent_grant_id = $1", [agentGrantId]))
+          .rows,
+      ).toEqual([]);
+    } finally {
+      finish.resolve();
+      await Promise.allSettled([saving, revoking]);
+    }
+    await saving;
+    await revoking;
+    expect(
+      (
+        await pool.query(
+          "SELECT readiness, removed_at IS NOT NULL AS removed FROM payments_saved_checkout_instruments WHERE provider_reference = $1",
+          [providerReference],
+        )
+      ).rows,
+    ).toEqual([{ readiness: "removed", removed: true }]);
   });
 
   it("revoked setup commits removal and one detach obligation before the gateway and retries after failure", async () => {
