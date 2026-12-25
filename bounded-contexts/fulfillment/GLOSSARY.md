@@ -32,16 +32,20 @@ Notes:
 
 ## Another Label
 
-**Another Label** is one more label a seller buys for a channel order whose label is already bought here: a replacement for it (lost, damaged or wrong) or a label for a second box. It is a purchase of its own and never a retry of the first. The seller asks for it from the bought label, says why, sees its price on a review of its own and confirms that review.
+**Another Label** is one more label a seller buys for a channel order whose label is already bought here: a replacement for it (lost or damaged) or a label for a second box. It is a purchase of its own and never a retry of the first. The seller asks for it from the bought label, says why, sees its price on a review of its own and confirms that review.
 
 Notes:
 
 - It is offered only for an order that is not marked shipped, whose bought labels each hold that order alone, and while no purchase or void for the order is unsettled. A replacement needs exactly one standing label, which it names.
+- It goes where the order's label went. An address cannot be corrected while a label stands, so a wrong address is fixed by voiding the label and buying a first label again.
 - The confirmed intent identifies the purchase. It names why the label is bought and the labels the order had when it was reviewed, and its purchase holds a label target made from those labels. The same confirmation sent again returns the same label, of every confirmation made from the same labels one buys, and one made from labels that have changed since buys nothing and gets a new review.
-- The order's labels are read again once the purchase is claimed, before the carrier is asked. If they changed, or a void was asked for, the purchase closes without buying.
-- Another label ships as a Channel Package of its own. The order's first label keeps the package the order names. Each package sends its own tracking number to the sales channel when it is marked shipped. The order is marked shipped once, and the buyer's shipped message is sent once.
-- A label that a later, standing label replaced does not ship, so its tracking number is never sent. It stays bought until the seller voids it. A void is always a separate action on one label.
+- Every purchase, a first label or another, reads the labels of every order in its package again once it is claimed and fenced, before the carrier is asked. It buys only if what stands is what its review saw: a first label when no other label of those orders is held or stands, another label when the labels are the ones it names and no void was asked for. Otherwise it closes without buying.
+- Another label ships as a Channel Package of its own. The order's first label keeps the package the order names. Each package sends its own tracking number to the sales channel when it is marked shipped. The order is marked shipped once, and at most one shipped message goes to the buyer.
+- A label is replaced from the moment a purchase that names it is recorded, until that purchase closes without buying or its label is given up. A replaced label does not ship, so its tracking number is never sent, and its batch's label sheet leaves it out. Marking a label shipped and buying its replacement take turns on the label's ledger row: a replacement is not bought for a label already marked shipped. The replaced label stays bought until the seller voids it. A void is always a separate action on one label.
+- A second box is bought without knowing which cards are in it. Its label buys no insurance, its packing slip lists no cards, and its price is for the whole order's weight unless the seller weighs the box.
+- An eBay order is not offered a second box. What eBay is sent for a shipped order names every line of it, and a second number sent that way takes the place of the first. With replacements only, exactly one label of an eBay order can be marked shipped, so one number is ever sent.
 - Each label is one purchase in the postage ledger, so its charge, its refund and the order's postage cost count it once.
+
 ## Channel Shipping Preferences
 
 **Channel Shipping Preferences** are one seller account's choice of how its channel orders are packed and sent: the most cards in a letter, what an envelope and a parcel's packing weigh, and the service for expedited orders. Until a seller saves their own, the active postage policy decides. They never change a carrier or value rule: a package too thick, heavy or valuable for a letter ships as a parcel. A postage review pins the preferences it used, and a confirmed batch keeps them whatever is saved later.

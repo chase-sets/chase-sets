@@ -100,6 +100,16 @@ Another Label (see the glossary) is confirmed by one private fact on its postage
 `fulfillment.channel-postage-batch.confirmed-another`. Only the API reads that stream, and an API
 from before it refuses the request instead of buying. No projection or native runner reads the fact.
 
+It is released in two steps. The first teaches every API to read what another label leaves in the
+postage ledger and to refuse safely: an order with any held or standing label is not ready for a
+first label, no first label is bought beside one, a label that a recorded purchase replaces does
+not ship, and a void names the label's own package. The second opens the purchase. A rollback must
+stop at the first step. An API from before it would offer and buy a first label for an order whose
+only standing label is another label, and would ship a replaced label. An API of the first step
+cannot read a `confirmed-another` batch, so after a rollback to it an unfinished purchase of
+another label is neither bought nor shown until the second step is back, and the label it
+replaces does not ship meanwhile.
+
 The package another label ships as is not named by its order's record: its id is on the label's
 purchase (`packageId`). The native runners for channel records, order observations, tracking
 outcomes and label voids take a package's id as given, so none needs a change. A runner that ever
