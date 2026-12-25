@@ -1,85 +1,178 @@
-import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { readdirSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { parse } from "yaml";
-import { OPERATOR_RELEASE_WORKFLOWS, waitForOperatorRelease } from "./wait-for-operator-release.mjs";
+import { main, OPERATOR_RELEASE_WORKFLOWS, waitForOperatorRelease } from "./wait-for-operator-release.mjs";
 
-const automatic = { html_url: "https://example.test/runs/1", triggering_actor: { login: "github-actions[bot]" } };
-const operator = { html_url: "https://example.test/runs/2", triggering_actor: { login: "operator" } };
-const workflow = (name) => parse(readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8"));
+const MINUTE = 60_000;
+const automatic = {
+  id: 1,
+  html_url: "https://example.test/runs/1",
+  triggering_actor: { login: "github-actions[bot]" },
+};
+const operator = { id: 2, html_url: "https://example.test/runs/2", triggering_actor: { login: "operator" } };
+const workflowsUrl = new URL("../.github/workflows/", import.meta.url);
+const workflow = (name) => parse(readFileSync(new URL(name, workflowsUrl), "utf8"));
 
-// Each round answers one complete set of lookups: runs keyed by "<workflow> <status>", or an error.
-async function wait(rounds, options = {}) {
+// "at" answers a read from the simulated time: listings keyed by "<workflow> <status>", the seen run by "run".
+function simulate(at, options = {}) {
+  const reads = [];
   const sleeps = [];
   const logs = [];
   let clock = 0;
   const read = async (path) => {
-    const round = rounds[Math.min(sleeps.length, rounds.length - 1)];
-    if (round instanceof Error) throw round;
-    const [, name, status] = path.match(
+    reads.push(path);
+    const state = at(clock);
+    if (state instanceof Error) throw state;
+    const listing = path.match(
       /^repos\/example\/project\/actions\/workflows\/([^/]+)\/runs\?status=(\w+)&per_page=100$/,
     );
-    const runs = round[`${name} ${status}`] ?? [];
+    if (!listing) {
+      expect(path).toBe(`repos/example/project/actions/runs/${operator.id}`);
+      if (state.run instanceof Error) throw state.run;
+      return { status: state.run };
+    }
+    const runs = state[`${listing[1]} ${listing[2]}`] ?? [];
     if (runs instanceof Error) throw runs;
     return { workflow_runs: runs };
   };
-  const outcome = await waitForOperatorRelease({
-    repository: "example/project",
-    read,
-    now: () => clock,
-    sleep: async (ms) => {
-      sleeps.push(ms);
-      clock += ms;
+  return {
+    reads,
+    sleeps,
+    logs,
+    elapsed: () => clock,
+    options: {
+      repository: "example/project",
+      read,
+      now: () => clock,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        clock += ms;
+      },
+      log: (line) => logs.push(line),
+      ...options,
     },
-    log: (line) => logs.push(line),
-    ...options,
-  }).catch((error) => error.message);
-  return { outcome, sleeps, logs };
+  };
 }
 
-it("does not delay a release when nothing waits, or only an older automatic release does", async () => {
-  expect(await wait([{}])).toEqual({ outcome: "clear", sleeps: [], logs: [] });
-  expect(await wait([{ "platform-production.yml pending": [automatic] }])).toMatchObject({
-    outcome: "clear",
-    sleeps: [],
-  });
+const waitingUntil =
+  (end, key = "platform-production.yml pending") =>
+  (clock) =>
+    clock < end ? { [key]: [automatic, operator], run: "pending" } : { run: "in_progress" };
+const failure = (retryAfterMs) => Object.assign(new Error("lookup failed"), { retryAfterMs });
+
+it("does not delay a release when nothing waits, or only automatic or scheduled runs do", async () => {
+  for (const state of [
+    {},
+    { "platform-production.yml pending": [automatic] },
+    { "platform-registry-cleanup.yml pending": [{ ...operator, event: "schedule" }] },
+  ]) {
+    const world = simulate(() => state);
+    expect(await waitForOperatorRelease(world.options)).toEqual({ outcome: "clear" });
+    expect(world.sleeps).toEqual([]);
+    expect(world.reads).toHaveLength(OPERATOR_RELEASE_WORKFLOWS.length * 3);
+  }
 });
 
 it.each(
-  OPERATOR_RELEASE_WORKFLOWS.flatMap((name) => ["pending", "queued", "requested"].map((status) => [name, status])),
+  OPERATOR_RELEASE_WORKFLOWS.flatMap((name) => ["requested", "queued", "pending"].map((status) => [name, status])),
 )("holds the release until an operator's %s run is no longer %s", async (name, status) => {
-  const waiting = { [`${name} ${status}`]: [automatic, operator] };
-  const { outcome, sleeps, logs } = await wait([waiting, waiting, {}]);
-  expect(outcome).toBe("clear");
-  expect(sleeps).toEqual([30_000, 30_000]);
-  expect(logs).toEqual([`Waiting for an operator run to start: ${operator.html_url}`]);
+  const world = simulate(waitingUntil(2 * MINUTE, `${name} ${status}`));
+  expect(await waitForOperatorRelease(world.options)).toEqual({ outcome: "clear" });
+  expect(world.elapsed()).toBe(2 * MINUTE);
+  expect(world.logs).toEqual([`Waiting for an operator run to start: ${operator.html_url}`]);
 });
 
 it("treats a waiting run without a readable actor as an operator's", async () => {
-  const { sleeps } = await wait([{ "platform-production.yml pending": [{ html_url: "unknown" }] }, {}]);
-  expect(sleeps).toHaveLength(1);
+  const world = simulate((clock) =>
+    clock === 0
+      ? { "platform-production.yml pending": [{ ...operator, triggering_actor: null }] }
+      : { run: "completed" },
+  );
+  expect(await waitForOperatorRelease(world.options)).toEqual({ outcome: "clear" });
+  expect(world.sleeps).toHaveLength(1);
 });
 
-it("retries a failed lookup, then reports unknown instead of stopping releases", async () => {
-  const failed = new Error("lookup failed");
-  expect(await wait([failed, {}])).toMatchObject({ outcome: "clear", sleeps: [5_000] });
-  expect(await wait([failed])).toMatchObject({ outcome: "unknown", sleeps: [5_000, 5_000] });
-  expect(await wait([{ "platform-staging-reset.yml queued": failed }])).toMatchObject({ outcome: "unknown" });
+it("asks only about the run it waits for: a 60-minute wait stays under 90 requests", async () => {
+  const world = simulate(waitingUntil(60 * MINUTE));
+  expect(await waitForOperatorRelease(world.options)).toEqual({ outcome: "clear" });
+  expect(world.elapsed()).toBe(60 * MINUTE);
+  expect(world.reads.length).toBeLessThan(90);
+  expect(world.reads.slice(-12).every((path) => path.includes("?status="))).toBe(true);
 });
 
-it("keeps waiting through failed lookups once an operator run was seen", async () => {
-  const failed = new Error("lookup failed");
-  const partly = { "platform-production.yml pending": [operator], "platform-staging-reset.yml queued": failed };
-  const { outcome, sleeps } = await wait([partly, failed, failed, failed, failed, {}]);
-  expect(outcome).toBe("clear");
-  expect(sleeps).toHaveLength(5);
+it("retries a failed lookup for five minutes, honouring Retry-After, before it gives up", async () => {
+  const short = simulate((clock) => (clock < 5_000 ? failure() : {}));
+  expect(await waitForOperatorRelease(short.options)).toEqual({ outcome: "clear" });
+
+  const limited = simulate((clock) => (clock < 90_000 ? failure(90_000) : waitingUntil(3 * MINUTE)(clock)));
+  expect(await waitForOperatorRelease(limited.options)).toEqual({ outcome: "clear" });
+  expect(limited.sleeps[0]).toBe(90_000);
+  expect(limited.elapsed()).toBeGreaterThanOrEqual(3 * MINUTE);
+
+  for (const state of [failure(), failure(3_600_000), { "platform-staging-reset.yml queued": failure() }]) {
+    const down = simulate(() => state);
+    expect(await waitForOperatorRelease(down.options)).toEqual({ outcome: "unknown" });
+    expect(down.elapsed()).toBe(5 * MINUTE);
+    expect(down.reads.length).toBeLessThan(100);
+  }
 });
 
-it("fails at the limit instead of displacing the operator run", async () => {
-  const { outcome } = await wait([{ "platform-production.yml pending": [operator] }], { limitMs: 60_000 });
-  expect(outcome).toBe("An operator run is still waiting to start");
+it("keeps waiting for a run it has seen when GitHub stops answering", async () => {
+  const world = simulate((clock) => (clock > 0 && clock < 20 * MINUTE ? failure() : waitingUntil(20 * MINUTE)(clock)));
+  expect(await waitForOperatorRelease(world.options)).toEqual({ outcome: "clear" });
+  expect(world.elapsed()).toBe(20 * MINUTE);
 });
 
-it("runs between the guard and the dispatch, and only the wait may take long", () => {
+it("releases with a warning when a run has not started after 90 minutes", async () => {
+  const world = simulate(waitingUntil(Infinity));
+  process.env.GITHUB_REPOSITORY ??= "example/project";
+  await main(world.options);
+  expect(world.elapsed()).toBe(90 * MINUTE);
+  expect(world.logs.at(-1)).toMatch(/^::warning title=Operator run did not start::.*https:\/\/example\.test\/runs\/2/);
+
+  const down = simulate(() => failure());
+  await main(down.options);
+  expect(down.logs).toEqual([expect.stringMatching(/^::warning title=Operator run lookup failed::/)]);
+});
+
+it("exits 0 from the command line, with a warning when it could not look", async () => {
+  const requests = [];
+  const server = createServer((request, response) => {
+    requests.push([request.url, request.headers.authorization]);
+    response.end(JSON.stringify({ workflow_runs: [] }));
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const run = async (repository) => {
+    const child = spawn(process.execPath, [fileURLToPath(new URL("wait-for-operator-release.mjs", import.meta.url))], {
+      env: {
+        ...process.env,
+        GITHUB_REPOSITORY: repository,
+        GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
+        GH_TOKEN: "fixture",
+      },
+    });
+    let output = "";
+    child.stdout.on("data", (chunk) => (output += chunk));
+    const [code] = await once(child, "close");
+    return { code, output: output.trim() };
+  };
+  try {
+    expect(await run("example/project")).toEqual({ code: 0, output: "No operator run is waiting to start." });
+    expect(requests).toHaveLength(12);
+    expect(new Set(requests.map(([, token]) => token))).toEqual(new Set(["Bearer fixture"]));
+    const broken = await run("");
+    expect(broken.code).toBe(0);
+    expect(broken.output).toContain("::warning title=Operator run lookup failed::");
+  } finally {
+    server.close();
+  }
+}, 30_000);
+
+it("runs between the guard and the dispatch and can never stop the dispatch", () => {
   const release = workflow("platform-release-candidate.yml").jobs["dispatch-release-candidate"];
   const names = release.steps.map((step) => step.name);
   const index = names.indexOf("Let a waiting operator run start first");
@@ -91,23 +184,30 @@ it("runs between the guard and the dispatch, and only the wait may take long", (
   const step = release.steps[index];
   expect(step).toMatchObject({
     if: "steps.guard.outcome == 'success'",
+    "continue-on-error": true,
     env: { GH_TOKEN: "${{ github.token }}" },
     run: "node ./scripts/wait-for-operator-release.mjs",
   });
-  expect(step["continue-on-error"]).toBeUndefined();
-  // The script's own 300-minute limit must report before GitHub stops the step or the job.
-  expect(step["timeout-minutes"]).toBeGreaterThan(300);
-  expect(release["timeout-minutes"]).toBeGreaterThan(step["timeout-minutes"]);
-  for (const other of release.steps.filter((candidate) => candidate !== step)) {
-    expect(other["timeout-minutes"]).toBe(5);
-  }
+  // 90 minutes for a run that does not start, then 5 for the last lookup.
+  expect(step["timeout-minutes"]).toBeGreaterThan(95);
+  const others = release.steps.filter((candidate) => candidate !== step);
+  for (const other of others) expect(other["timeout-minutes"]).toBe(5);
+  expect(release["timeout-minutes"]).toBeGreaterThanOrEqual(step["timeout-minutes"] + others.length * 5);
 });
 
-it("watches workflows that still share the one-at-a-time release group", () => {
-  for (const name of OPERATOR_RELEASE_WORKFLOWS) {
-    const { group, queue, "cancel-in-progress": cancel } = workflow(name).concurrency;
-    expect(group).toContain("platform-registry-mutation");
-    expect(queue).toBeUndefined();
-    expect(cancel).toBe(false);
+it("knows and documents every workflow that shares the release group", () => {
+  const joins = (concurrency) => String(concurrency?.group ?? concurrency ?? "").includes("platform-registry-mutation");
+  const whole = [];
+  const jobOnly = [];
+  for (const name of readdirSync(workflowsUrl).filter((file) => /\.ya?ml$/.test(file))) {
+    const { concurrency, jobs = {} } = workflow(name);
+    if (joins(concurrency)) whole.push(name);
+    else if (Object.values(jobs).some((job) => joins(job.concurrency))) jobOnly.push(name);
   }
+  expect(whole.sort()).toEqual([...OPERATOR_RELEASE_WORKFLOWS].sort());
+  // Only one job of these joins the group, so a run's status does not say whether that job is waiting.
+  expect(jobOnly.sort()).toEqual(["discovery-suggestion-image-publish.yml", "platform-production-cluster-addons.yml"]);
+  const runbook = readFileSync(new URL("../docs/runbooks/release-process-evolution.md", import.meta.url), "utf8");
+  const paragraph = runbook.slice(runbook.indexOf("**Queued recovery runs.**"));
+  for (const name of [...whole, ...jobOnly]) expect(paragraph).toContain(`\`${name}\``);
 });

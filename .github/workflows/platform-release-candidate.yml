@@ -18,7 +18,7 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-latest
     # Long only while an operator run waits to start. Every other step keeps a short limit.
-    timeout-minutes: 330
+    timeout-minutes: 120
     permissions:
       actions: write
       contents: read
@@ -69,7 +69,9 @@ jobs:
       # recovery that an operator queued. Newer pushes coalesce behind this job.
       - name: Let a waiting operator run start first
         if: steps.guard.outcome == 'success'
-        timeout-minutes: 310
+        # This step may delay a release, never stop one.
+        continue-on-error: true
+        timeout-minutes: 100
         env:
           GH_TOKEN: ${{ github.token }}
         run: node ./scripts/wait-for-operator-release.mjs
