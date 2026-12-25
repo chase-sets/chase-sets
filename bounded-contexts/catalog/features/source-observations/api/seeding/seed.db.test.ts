@@ -20,7 +20,7 @@ import { seedContext } from "../../../../support/seed-support/context";
 import { localizedTextMapFromEnglish } from "../../../../support/runtime-support/common";
 import type { BlueprintId, CatalogItemId, CategoryId, DisplayTemplateId, FieldId } from "../../../../ids";
 import { seedCatalogItems } from "../../../catalog-items/api/seed";
-import { readChannelPickProducts } from "../../../product-measures/read-model/pick-products";
+import { readChannelItemSets, readChannelPickProducts } from "../../../product-measures/read-model/pick-products";
 import { tcgplayerOnePieceSingleCardProofDetail } from "../providers/tcgplayer/adapter";
 import { seedReferenceData } from "../../../reference-data/api/seed";
 import {
@@ -142,12 +142,16 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
         condition: "Excellent",
         printing: "Standard Art",
         language: "English",
+        setName: "Romance Dawn",
+        number: "OP01-003",
         imageUrl: null,
         evidenceVersion: null,
       },
     ]);
     await pool.query("UPDATE catalog_items SET field_values='[]' WHERE catalog_item_id=$1", [catalogItemId]);
-    expect(await readChannelPickProducts(pool, [listed])).toMatchObject([{ condition: "Excellent", printing: "" }]);
+    expect(await readChannelPickProducts(pool, [listed])).toMatchObject([
+      { condition: "Excellent", printing: "", setName: null, number: null },
+    ]);
   });
 
   it("labels a TCGplayer SKU from the seller's own link when Catalog has no reference to it", async () => {
@@ -197,12 +201,39 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
     );
     expect(new Map(labeled.map((row) => [row.sku, row]))).toEqual(
       new Map([
-        ["910001", expect.objectContaining({ ...raw, condition: "Excellent", printing: "Foil", language: "Japanese" })],
+        [
+          "910001",
+          expect.objectContaining({
+            ...raw,
+            condition: "Excellent",
+            printing: "Foil",
+            language: "Japanese",
+            setName: "Romance Dawn",
+            number: "OP01-003",
+          }),
+        ],
         [
           "910002",
-          expect.objectContaining({ ...slab, condition: "PSA Gem Mint 10", printing: "Normal", language: "English" }),
+          expect.objectContaining({
+            ...slab,
+            condition: "PSA Gem Mint 10",
+            printing: "Normal",
+            language: "English",
+            setName: "Base Set",
+            number: "4",
+          }),
         ],
-        ["910003", expect.objectContaining({ ...box, condition: "", printing: "", language: "English" })],
+        [
+          "910003",
+          expect.objectContaining({
+            ...box,
+            condition: "",
+            printing: "",
+            language: "English",
+            setName: "Romance Dawn",
+            number: null,
+          }),
+        ],
       ]),
     );
     // A SKU linked to another Product since the sale says nothing about the one that sold.
@@ -212,6 +243,30 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
     // Another channel's own listing is never read as a TCGplayer SKU.
     expect(await readChannelPickProducts(pool, [{ ...raw, providerKey: "ebay" }], [link(raw, "Foil")])).toMatchObject([
       { printing: "Standard Art" },
+    ]);
+    // Nor does a variant kept for a sealed box say anything about it, whichever channel sold it.
+    await pool.query("UPDATE catalog_items SET field_values=field_values||$2::jsonb WHERE catalog_item_id=$1", [
+      box.catalogItemId,
+      JSON.stringify([{ fieldId: catalogSeedIds.fields.cardVariant, value: "booster-box" }]),
+    ]);
+    expect(await readChannelPickProducts(pool, [{ ...box, providerKey: "ebay", sku: "" }])).toMatchObject([
+      { condition: "", printing: "", setName: "Romance Dawn", number: null },
+    ]);
+    // An item's set and number need no SKU, and an accepted English name leads the set's own.
+    const added = await pool.query(
+      `INSERT INTO catalog_reference_record_aliases (
+         alias_hash, reference_record_id, type_key, alias_text, normalized_alias_text, alias_language_code, alias_type,
+         confidence, review_status, provider_key, source_category, source_profile_key, source_profile_version,
+         mapping_fingerprint, policy_version
+       ) SELECT 'alias-' || review || reference_record_id, reference_record_id, 'expansion', review || ' name',
+           review || ' name', 'en', 'set-equivalent', 'exact', review, 'tcgdex', 'provider-observation', 'test', 'test',
+           'test', 'test'
+         FROM catalog_reference_records CROSS JOIN unnest(ARRAY['pending','accepted','auto-accepted']) AS review
+         WHERE name='Base Set'`,
+    );
+    expect(added.rowCount).toBeGreaterThan(0);
+    expect(await readChannelItemSets(pool, [slab.catalogItemId, "missing"])).toEqual([
+      { catalogItemId: slab.catalogItemId, setName: "accepted name (Base Set)", number: "4" },
     ]);
   });
 

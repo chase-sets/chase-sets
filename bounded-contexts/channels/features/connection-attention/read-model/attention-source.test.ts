@@ -1,6 +1,30 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { isSellerAttentionItem } from "@chase-sets/seller-attention-queue";
-import { createChannelActionAttentionSource } from "./attention-source";
+import {
+  createChannelActionAttentionSource,
+  createChannelActionAttentionSourceFromReadModel,
+} from "./attention-source";
+
+describe("a channel attention read that fails", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("logs the cause and passes on only its own code", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const query = vi.fn(async () => {
+      throw new Error("connection terminated");
+    });
+    const source = createChannelActionAttentionSourceFromReadModel({ query } as never);
+
+    await expect(source.load({ accountId: "acc_seller", now: "2026-09-10T13:00:00Z" })).rejects.toThrow(
+      /^channel-action-unavailable$/,
+    );
+    expect(warn.mock.calls).toEqual([
+      ["[channels] channel attention could not be read", { accountId: "acc_seller", error: "connection terminated" }],
+    ]);
+  });
+});
 
 describe("channel-action-manual-sync-source-contract", () => {
   it("lists TCGplayer listing differences on their own, without an open health reason", async () => {

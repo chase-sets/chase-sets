@@ -5,6 +5,7 @@
 //! button (`<details>`), and Propose mapping is a dialog, so the page works without JavaScript.
 use corten::prelude::*;
 use platform::{
+    buttons::outline,
     theme::gap_1,
     ui::{
         stack::{Gap, Stack as KitStack},
@@ -86,7 +87,7 @@ pub fn scope_page<'a>(
                     manage={manage}
                 />
                 <WorkspacePart t={t} p={p} req={req} screen={screen} href={&workspace} />
-                <JobsPart t={t} p={p} id={id} jobs={screen.jobs.as_ref()} cursor={cursor} />
+                <JobsPart t={t} p={p} id={id} jobs={screen.jobs.as_ref()} cursor={cursor} manage={manage} />
                 if let Some(editions) = &screen.editions {
                     <EditionsPart t={t} action={&aliases} editions={editions} manage={manage} />
                 }
@@ -774,10 +775,10 @@ fn job_tone(status: &str) -> Tone {
     }
 }
 
-/// The candidate review jobs (`CatalogScopeCandidateReviewJobsPanel`): active, failed and a page
-/// of completed jobs, with the pages around it. Jobs that could not be read are the banner alone.
+/// The candidate review jobs (`CatalogScopeCandidateReviewJobsPanel`): active, failed or cancelled
+/// and a page of completed jobs, with the pages around it. Jobs that could not be read are the banner alone.
 #[component(css = ScopePage)]
-fn JobsPart<'a>(t: Cat, p: Pilot, id: &'a str, jobs: Option<&'a Jobs>, cursor: Option<&'a str>) -> impl Render {
+fn JobsPart<'a>(t: Cat, p: Pilot, id: &'a str, jobs: Option<&'a Jobs>, cursor: Option<&'a str>, manage: bool) -> impl Render {
     let head = [
         t.scope_detail_candidate_review_jobs_column_job(),
         t.scope_detail_candidate_review_jobs_column_status(),
@@ -808,7 +809,7 @@ fn JobsPart<'a>(t: Cat, p: Pilot, id: &'a str, jobs: Option<&'a Jobs>, cursor: O
                     } else {
                         <Rows label={t.scope_detail_candidate_review_jobs_title()} head={&head}>
                             for job in jobs.active.iter().chain(&jobs.failed).chain(&jobs.completed) {
-                                <JobRow t={t} job={job} />
+                                <JobRow t={t} id={id} job={job} manage={manage} />
                             }
                         </Rows>
                     }
@@ -828,10 +829,11 @@ fn JobsPart<'a>(t: Cat, p: Pilot, id: &'a str, jobs: Option<&'a Jobs>, cursor: O
     }
 }
 
-/// A job's row: its kind and id (and why it failed), its status and progress, its counts, and the
-/// Catalog Items its promoted candidates target.
+/// A job's row: its kind and id (and why it failed, or what a cancelled one left), its status and
+/// progress with Cancel while it runs, its counts, and the Catalog Items its promoted candidates
+/// target.
 #[component(css = ScopePage)]
-fn JobRow<'a>(t: Cat, job: &'a ReviewJob) -> impl Render {
+fn JobRow<'a>(t: Cat, id: &'a str, job: &'a ReviewJob, manage: bool) -> impl Render {
     let kind = if job.kind == "merge-candidate-promote" {
         t.scope_detail_candidate_review_jobs_kind_promote()
     } else {
@@ -861,6 +863,15 @@ fn JobRow<'a>(t: Cat, job: &'a ReviewJob) -> impl Render {
         }
     }
     let failed = job.status == "failed";
+    let cancelled = job.cancellation.as_ref().map(|c| {
+        t.scope_detail_candidate_review_jobs_cancelled(crate::text::cat::ScopeDetailCandidateReviewJobsCancelled {
+            done: c.done,
+            left: c.left,
+        })
+        .to_string()
+    });
+    let cancel = (manage && matches!(job.status.as_str(), "queued" | "running"))
+        .then(|| url::ScopeReviewJobCancel { id, job_id: &job.job_id }.href());
     html! {
         <tr data-candidate-review-job-id={&job.job_id}>
             <td data-label={t.scope_detail_candidate_review_jobs_column_job()}>
@@ -875,18 +886,26 @@ fn JobRow<'a>(t: Cat, job: &'a ReviewJob) -> impl Render {
                             </span>
                         </span>
                     }
+                    if let Some(text) = &cancelled {
+                        <span class={Muted}>{text}</span>
+                    }
                 </span>
             </td>
             <td data-label={t.scope_detail_candidate_review_jobs_column_status()}>
                 <span class={(KitStack { gap: Gap::App }, gap_1(), Stack)}>
                     <TonePill text={&job.status} tone={job_tone(&job.status)} />
                     <span class={Muted}>{&progress}</span>
+                    if let Some(action) = &cancel {
+                        <form method="post" action={action}>
+                            <button type="submit" class={outline()}>{t.scope_detail_candidate_review_jobs_cancel()}</button>
+                        </form>
+                    }
                 </span>
             </td>
             <td data-label={t.scope_detail_candidate_review_jobs_column_counts()}>
                 match &counts {
                     Some(text) => { {text} }
-                    None if failed => <span class={Muted}>{t.scope_detail_candidate_review_jobs_counts_unavailable()}</span>,
+                    None if failed || cancelled.is_some() => <span class={Muted}>{t.scope_detail_candidate_review_jobs_counts_unavailable()}</span>,
                     None => <span class={Muted}>{t.scope_detail_candidate_review_jobs_counts_pending()}</span>,
                 }
             </td>
