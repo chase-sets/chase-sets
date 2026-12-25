@@ -162,6 +162,13 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+/** What a log may say of a failed purchase. A message can repeat an address or the provider's text, so never that. */
+function loggablePurchaseFailure(error: unknown) {
+  if (error instanceof PostageLabelProviderError && (error.providerCode !== null || error.httpStatus !== null))
+    return { code: error.providerCode, status: error.httpStatus };
+  return { error: error instanceof Error ? error.name : "unknown" };
+}
+
 function facilityIsActiveAt(facility: ReturnFacility, asOf: string): boolean {
   const asOfMs = Date.parse(asOf);
   if (Date.parse(facility.effectiveAt) > asOfMs) {
@@ -649,10 +656,10 @@ export function createReturnShipmentLabelPurchaseService(
         // The provider may have created the label before the call failed, or may still be creating it.
         // Look it up under the same key rather than buying a second one. While there is none the purchase
         // stays pending, and the reconciliation attaches a label that appears later or ends the wait.
-        // That end only knows that no label was found, so the reason is kept here.
+        // That end only knows that no label was found, so what stopped the purchase is kept here.
         console.warn("A return label purchase returned no label.", {
           returnShipmentId,
-          reason: errorMessage(error, "The return label could not be purchased."),
+          ...loggablePurchaseFailure(error),
         });
         const recovered = await recoverProviderLabel(reservation);
         if (recovered) return attachReadyLabel(directive, operationKey, recovered, context);

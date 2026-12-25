@@ -643,12 +643,29 @@ describe("EasyPost postage adapter", () => {
             })) as typeof globalThis.fetch,
     });
     const returned = { ...sampleRequest, subjectKind: "return-shipment" } as const;
-    const refusal = { kind: "provider", message: "The carrier's reason." };
+    const refusal = {
+      kind: "provider",
+      message: "The carrier's reason.",
+      providerCode: code,
+      httpStatus: status,
+    };
     await expect(provider.purchaseUspsLabel(returned)).rejects.toMatchObject({ ...refusal, nothingBought: nothing });
     // An order's label, and one with insurance, still wait for a lookup to say so.
     await expect(provider.purchaseUspsLabel(sampleRequest)).rejects.toMatchObject({ ...refusal, nothingBought: false });
     await expect(provider.purchaseUspsLabel({ ...returned, insuranceAmount: "50.00" })).rejects.toMatchObject({
       nothingBought: false,
+    });
+  });
+
+  it("does not take text in the code's place for a code", async () => {
+    const provider = createEasyPostPostageLabelProvider({
+      apiKey: "EZTK_test",
+      fetch: (async () =>
+        Response.json({ error: { code: "417 Montgomery Street" } }, { status: 422 })) as typeof globalThis.fetch,
+    });
+    await expect(provider.recoverPurchasedUspsLabel!({ idempotencyKey: "cs_ful_1" })).rejects.toMatchObject({
+      providerCode: null,
+      httpStatus: 422,
     });
   });
 

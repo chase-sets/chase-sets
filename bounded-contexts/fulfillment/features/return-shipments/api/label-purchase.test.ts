@@ -525,10 +525,7 @@ describe("return-shipment label purchase", () => {
     try {
       expect(await service.issueReturnLabel(directive(), context)).toEqual(waiting);
       expect(warn.mock.calls).toEqual([
-        [
-          "A return label purchase returned no label.",
-          { returnShipmentId: "rsh_1", reason: expect.stringContaining("gateway timeout") },
-        ],
+        ["A return label purchase returned no label.", { returnShipmentId: "rsh_1", error: "postage_provider_error" }],
       ]);
     } finally {
       warn.mockRestore();
@@ -548,6 +545,46 @@ describe("return-shipment label purchase", () => {
       });
     expect(facts()).toEqual(["fulfillment.return-shipment.label-purchase-failed.v1"]);
     expect(provider.purchaseUspsLabel).toHaveBeenCalledTimes(1);
+  });
+
+  const refusedText = "Unable to verify Jane Doe, 417 Montgomery Street, San Francisco CA 94104";
+  it.each([
+    [
+      "EasyPost's error code and status",
+      new PostageLabelProviderError({
+        kind: "provider",
+        message: refusedText,
+        providerCode: "SHIPMENT.PURCHASE.FAILURE",
+        httpStatus: 422,
+      }),
+      { code: "SHIPMENT.PURCHASE.FAILURE", status: 422 },
+    ],
+    [
+      "the status of an answer without a code",
+      new PostageLabelProviderError({ kind: "provider", message: refusedText, httpStatus: 502 }),
+      { code: null, status: 502 },
+    ],
+    ["the name of any other error", new TypeError(refusedText), { error: "TypeError" }],
+    ["nothing of a thrown text", refusedText, { error: "unknown" }],
+  ])("logs %s for an unanswered purchase, and never the message", async (_logged, failure, expected) => {
+    const provider = createRecordingProvider({
+      purchaseUspsLabel: vi.fn(async () => {
+        throw failure;
+      }),
+      recoverPurchasedUspsLabel: vi.fn(async () => null),
+    });
+    const { service } = buildService({ provider });
+    const logged = (["debug", "info", "log", "warn", "error"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => {}),
+    );
+    try {
+      expect(await service.issueReturnLabel(directive(), context)).toEqual(waiting);
+      expect(logged.flatMap((spy) => spy.mock.calls)).toEqual([
+        ["A return label purchase returned no label.", { returnShipmentId: "rsh_1", ...expected }],
+      ]);
+    } finally {
+      for (const spy of logged) spy.mockRestore();
+    }
   });
 
   it("records a purchase that stopped halfway as failed, and does not buy again", async () => {

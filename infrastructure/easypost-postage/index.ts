@@ -170,6 +170,9 @@ async function parseEasyPostResponse<T>(
       providerName: "easypost",
       providerMode,
       nothingBought: response.status < 500 && code !== null && unboughtCodes?.has(code) === true,
+      // A code is one word. Anything else in its place could be text, which must not pass for one.
+      providerCode: code !== null && /^[\w.]{1,80}$/.test(code) ? code : null,
+      httpStatus: response.status,
     });
   }
   return body as T;
