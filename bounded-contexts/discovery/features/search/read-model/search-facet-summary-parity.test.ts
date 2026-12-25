@@ -141,7 +141,7 @@ it("keeps field/reference market scope and a broader, separately bound dimension
     expect(sql).toContain("selected_market.total_visible_quantity > 0");
     expect(sql).toContain("offer.catalog_catalog_item_id = item.catalog_item_id");
   }
-  // Eleven base-scope bindings follow the first branch's complete market scope;
+  // Nine base-scope bindings follow the first branch's complete market scope;
   // the reference arm reuses that first branch's placeholders, not extra values.
   const dimensionBindings = [
     "active",
@@ -151,16 +151,18 @@ it("keeps field/reference market scope and a broader, separately bound dimension
     '["featured"]',
     "bp_public",
     "ja",
-    "material",
-    ["gloss", "matte"],
-    "set",
-    ["sv4"],
+    ["8:materialgloss", "8:materialmatte"],
+    ["3:setsv4"],
   ];
   const dimensionStart = complex.bindings.length - dimensionBindings.length + 1;
   expect(complex.bindings.slice(dimensionStart - 1)).toEqual(dimensionBindings);
   expect(dimension).toContain("item.status = $" + dimensionStart);
   expect(dimension).toContain("item.category_names ?| $" + (dimensionStart + 3) + "::text[]");
-  expect(dimension).toContain("facet.value->>'referenceId' = ANY($" + (dimensionStart + 10) + "::text[])");
+  expect(dimension).toContain(
+    "discovery_search_facet_tokens(item.reference_filter_values, 'typeKey', 'referenceId') && $" +
+      (dimensionStart + 8) +
+      "::text[]",
+  );
   expect(dimension).not.toMatch(/selected_market|offer\.|lowest_price|visible_quantity|'optionId' = ANY/);
   expect(complex.bindings).not.toContain("sv4 & 123");
 });

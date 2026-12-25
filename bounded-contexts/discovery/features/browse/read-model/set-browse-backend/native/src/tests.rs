@@ -81,11 +81,10 @@ impl SearchReadCapability for Fixture {
         )
         .unwrap();
         let plan = LexicalPlan::compile(&request, None, None, false).unwrap();
-        let filter_types = vec![Type::TEXT, Type::TEXT, Type::TEXT_ARRAY];
+        let filter_types = vec![Type::TEXT, Type::TEXT_ARRAY];
         let filter = vec![
             b"active".to_vec(),
-            b"set".to_vec(),
-            wire(vec!["set-1"], &Type::TEXT_ARRAY),
+            wire(vec!["3:setset-1"], &Type::TEXT_ARRAY),
         ];
         if statement.sql() == plan.list.sql() {
             assert_eq!(statement.bindings(), plan.list.bindings());
