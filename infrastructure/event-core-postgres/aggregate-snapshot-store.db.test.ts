@@ -239,20 +239,23 @@ describeDb("postgres aggregate snapshot store real database integration", () => 
     const eventStore = createPostgresEventStore({ pool: schema.pool });
     await seedStreamRow(streamId);
     const { commandHandler, repository } = createAggregateCommandHandler<number, CounterCommand, CounterEvent>({
-      eventStore,
+      eventStore: {
+        ...eventStore,
+        appendToStream: async (input) => {
+          // Another writer commits between this command's load and its append.
+          await eventStore.appendToStream({
+            streamId,
+            expectedVersion: 1,
+            context: eventContext(),
+            events: [{ eventType: "counter.incremented", payload: { by: 10 } }],
+          });
+          return eventStore.appendToStream(input);
+        },
+      },
       codec: createPassthroughDomainEventCodec<CounterEvent>(),
       initialState: () => 0,
       evolve: (state, event) => state + event.data.by,
-      decide: async (_state, command) => {
-        // Another writer commits between this command's load and its append.
-        await eventStore.appendToStream({
-          streamId,
-          expectedVersion: 1,
-          context: eventContext(),
-          events: [{ eventType: "counter.incremented", payload: { by: 10 } }],
-        });
-        return [{ type: "counter.incremented" as const, data: { by: command.by } }];
-      },
+      decide: (_state, command) => [{ type: "counter.incremented" as const, data: { by: command.by } }],
       snapshots: { store: snapshotStore, schemaVersion: SNAPSHOT_SCHEMA_VERSION, everyNEvents: 1 },
     });
 
