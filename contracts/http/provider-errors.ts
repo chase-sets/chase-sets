@@ -35,6 +35,7 @@ export class ProviderAdapterError extends Error {
   }
 }
 
+/** Whether the provider will never carry out this request as sent, so nothing was created by it. */
 export function isDefiniteProviderRefusal(error: unknown): boolean {
   return error instanceof ProviderAdapterError && error.definiteRefusal;
 }
@@ -52,7 +53,11 @@ export class ProviderTimeoutError extends ProviderAdapterError {
   }
 }
 
-/** Whether the provider answered that it will not do this. Any other failure leaves the outcome unknown. */
+/**
+ * Whether the provider answered with a refusal of any kind, judged by status alone: access faults and
+ * not-found count too, although a later attempt could succeed. Use it only where a wrong answer moves
+ * no money, such as a lookup that ends in review. For a write, use {@link isDefiniteProviderRefusal}.
+ */
 export function isProviderRefusal(error: unknown): boolean {
   const status = error instanceof ProviderAdapterError ? error.providerStatus : undefined;
   return status !== undefined && status >= 400 && status < 500 && status !== 409 && status !== 429;
