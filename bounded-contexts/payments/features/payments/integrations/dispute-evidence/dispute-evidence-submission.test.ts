@@ -9,7 +9,14 @@ import {
   type PaymentEvent,
   type PaymentState,
 } from "../../domain/domain";
-import { assembleProcessorDisputeEvidence, submitPaymentDisputeEvidence } from "./dispute-evidence-submission";
+import { isTransientProjectionError } from "@chase-sets/event-core/projector";
+import { ProviderAdapterError, ProviderTimeoutError } from "@chase-sets/http/provider-errors";
+import {
+  assembleProcessorDisputeEvidence,
+  DisputeEvidenceNotConfirmedError,
+  disputeEvidenceReactionError,
+  submitPaymentDisputeEvidence,
+} from "./dispute-evidence-submission";
 import type { PaymentsFulfillmentDisputeEvidenceSourceRow } from "./dispute-evidence-queries";
 
 const context = {
@@ -202,23 +209,73 @@ function paymentCommandHandler(): CommandHandler<PaymentCommand, PaymentState, P
 }
 
 describe("payment dispute evidence submission", () => {
-  it("records a page-limit failure without recording success or evidence submitted", async () => {
+  it("reports a page-limit refusal without recording success or evidence submitted", async () => {
     const processorGateway = gateway();
     vi.mocked(processorGateway.submitDisputeEvidence!).mockRejectedValue(
-      new Error("dispute_evidence_page_limit_exceeded: Stripe rejected oversized dispute evidence."),
+      ProviderAdapterError.definitiveRefusal(
+        "dispute_evidence_page_limit_exceeded: Stripe rejected oversized dispute evidence.",
+        400,
+        "dispute_evidence_page_limit_exceeded",
+      ),
     );
     const db = fakeDb({ shipments: [shipment()] });
     const commandHandler = paymentCommandHandler();
     await expect(
       submitPaymentDisputeEvidence({ db, processorGateway, commandHandler }, dispute(), context),
-    ).rejects.toThrow("dispute_evidence_page_limit_exceeded");
+    ).rejects.toMatchObject({
+      message:
+        "The payment processor did not confirm the dispute evidence (status 400, dispute_evidence_page_limit_exceeded).",
+      answerStands: true,
+    });
     expect(processorGateway.submitDisputeEvidence).toHaveBeenCalledTimes(1);
     expect(commandHandler).not.toHaveBeenCalled();
     const calls = vi.mocked(db.query).mock.calls;
-    expect(calls.some(([sql]) => String(sql).includes("failed"))).toBe(true);
     expect(calls.some(([sql]) => String(sql).includes("succeeded"))).toBe(false);
     expect(calls.some(([sql]) => String(sql).includes("INSERT INTO payments_provider_idempotency_keys"))).toBe(false);
   });
+
+  it.each([
+    [new TypeError("fetch failed"), "The payment processor did not confirm the dispute evidence."],
+    [new Error("No gateway is configured."), "No gateway is configured."],
+  ])("tells a lost connection from a fault of ours: %s", async (thrown, message) => {
+    const processorGateway = gateway();
+    vi.mocked(processorGateway.submitDisputeEvidence!).mockRejectedValue(thrown);
+    const error: unknown = await submitPaymentDisputeEvidence(
+      { db: fakeDb({ shipments: [shipment()] }), processorGateway, commandHandler: paymentCommandHandler() },
+      dispute(),
+      context,
+    ).catch((failure: unknown) => failure);
+    expect(error).toMatchObject({ message });
+    expect(error instanceof DisputeEvidenceNotConfirmedError).toBe(thrown instanceof TypeError);
+  });
+
+  it("asks for a dispute again for an hour while another attempt can help", () => {
+    const recordedAt = "2026-07-06T12:00:00.000Z";
+    const minutesLater = (minutes: number) => Date.parse(recordedAt) + minutes * 60_000;
+    const askedAgain = (error: unknown, minutes: number) =>
+      isTransientProjectionError(disputeEvidenceReactionError(error, recordedAt, minutesLater(minutes)));
+
+    for (const cause of [
+      new ProviderTimeoutError(10_000),
+      new TypeError("fetch failed"),
+      new ProviderAdapterError("provider_unavailable", "Busy.", 429),
+      new ProviderAdapterError("provider_unavailable", "Down.", 503),
+    ]) {
+      const error = new DisputeEvidenceNotConfirmedError(cause);
+      expect(askedAgain(error, 0)).toBe(true);
+      expect(askedAgain(error, 59)).toBe(true);
+      expect(askedAgain(error, 60)).toBe(false);
+      expect(disputeEvidenceReactionError(error, recordedAt, minutesLater(60))).toBe(error);
+    }
+    for (const status of [400, 401, 404, 500]) {
+      const standing = new DisputeEvidenceNotConfirmedError(new ProviderAdapterError("configuration", "No.", status));
+      expect(askedAgain(standing, 0)).toBe(false);
+    }
+    // Anything that did not come from the processor keeps its own meaning.
+    const other = new Error("Failed to append events to Postgres event store.");
+    expect(disputeEvidenceReactionError(other, recordedAt, minutesLater(0))).toBe(other);
+  });
+
   it("assembles tracking, delivery proof, address, product, and settlement context", () => {
     const assembled = assembleProcessorDisputeEvidence({
       dispute: dispute(),
