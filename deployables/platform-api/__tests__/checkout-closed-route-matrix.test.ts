@@ -418,6 +418,7 @@ const preservedRoutes = [
     (suffix) => `POST /api/marketplace/admin/postage-policies${suffix}`,
   ),
   "PUT /api/marketplace/admin/postage-policies/:id",
+  "POST /api/marketplace/admin/refunds/:refundId/resume",
   "POST /api/payments/provider/webhooks",
 ];
 
