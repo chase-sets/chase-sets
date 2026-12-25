@@ -1919,6 +1919,14 @@ async function offerToPayment(js, theme, forcedColors = "none") {
         await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
         name + " fits at " + width,
       );
+      if (name === "purchases") {
+        // A card without a deadline sits beside one with it, and its button must not grow to fill the row.
+        const heights = await main
+          .getByRole("article")
+          .getByRole("link")
+          .evaluateAll((links) => links.map((el) => Math.round(el.getBoundingClientRect().height)));
+        assert(heights.length > 1 && new Set(heights).size === 1, "card buttons at " + width + ": " + heights);
+      }
       await shown.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
       await expect(shown).toBeInViewport({ ratio: 1 });
       await capture(page, name + "-" + width, theme, js);
