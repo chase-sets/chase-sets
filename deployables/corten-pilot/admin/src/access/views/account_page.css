@@ -175,9 +175,9 @@
   .table .inline {
     flex-wrap: nowrap;
   }
-}
-.table .inline button {
-  white-space: nowrap;
+  .table .inline button {
+    white-space: nowrap;
+  }
 }
 .table .inline select {
   min-inline-size: 7rem;
