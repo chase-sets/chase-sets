@@ -11,6 +11,21 @@ const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const roots = [];
 const assetSource = "bounded-contexts/platform-operations/features/support-requests/api/evidence-canonicalization.ts";
 const bundledDeployables = ["platform-api", "platform-worker"];
+const apiCommands = ["bootstrap", "representative-commerce-state", "admin-qa-actor-fixtures"];
+// The release script starts this one in the serving pod, so it has no package script.
+const revocationCommand = "activate-agent-grant-revocation";
+
+function commandSource(name, imports = "") {
+  return `import { pathToFileURL } from "node:url";
+${imports}
+export async function run(args) { console.log(["${name} ran", ...args].join(" ")); }
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) void run(process.argv.slice(2));
+`;
+}
+
+function start(f, file, ...args) {
+  return execFileSync(process.execPath, [path.join(f.dist, file), ...args], { encoding: "utf8", timeout: 30_000 });
+}
 
 async function put(root, name, contents) {
   const target = path.join(root, name);
@@ -29,6 +44,10 @@ async function fixture(name = "platform-api") {
     "globalThis.preludeRuns = (globalThis.preludeRuns ?? 0) + 1;\n",
   );
   await put(root, `${service}/src/main.ts`, 'import "./observability-prelude";\nconsole.log("service started");\n');
+  if (name === "platform-api") {
+    for (const command of apiCommands) await put(root, `${service}/src/${command}.ts`, commandSource(command));
+    await put(root, `${service}/scripts/${revocationCommand}.mts`, commandSource(revocationCommand));
+  }
   return { root, service, dist: path.join(root, service, "dist"), name };
 }
 
@@ -77,6 +96,83 @@ describe("bundle-node-service", () => {
       ).toBe("patched\nstarted\n");
     },
   );
+
+  it("starts every production command of platform-api from its bundle", async () => {
+    const { scripts } = JSON.parse(
+      await readFile(path.join(repoRoot, "deployables/platform-api/package.json"), "utf8"),
+    );
+    const production = Object.keys(scripts).filter((name) => name.endsWith(":production") && !name.startsWith("start"));
+    expect(production.sort()).toEqual(apiCommands.map((name) => `${name}:production`).sort());
+    for (const name of apiCommands) {
+      expect(scripts[`${name}:production`]).toBe(`node --enable-source-maps dist/${name}.js`);
+    }
+  });
+
+  it("runs a bundled command with its arguments, and only the one Node started", async () => {
+    const f = await fixture();
+    await put(f.root, "infrastructure/shared/index.ts", 'console.log("shared loaded");');
+    for (const name of apiCommands) {
+      await put(
+        f.root,
+        `${f.service}/src/${name}.ts`,
+        commandSource(name, 'import "../../../infrastructure/shared/index";'),
+      );
+    }
+    await bundleNodeService({ repoRoot: f.root, deployable: f.name });
+    for (const name of apiCommands) {
+      expect(start(f, `${name}.js`, "--selector")).toBe(`shared loaded\n${name} ran --selector\n`);
+    }
+    expect(start(f, `${revocationCommand}.js`, "--status")).toBe(`${revocationCommand} ran --status\n`);
+    expect(start(f, "main.js")).toBe("service started\n");
+  });
+
+  it("builds the revocation command where the release script looks for it in the serving pod", async () => {
+    const f = await fixture();
+    await bundleNodeService({ repoRoot: f.root, deployable: f.name });
+    const release = await readFile(path.join(repoRoot, "scripts/agent-grant-revocation-release.mjs"), "utf8");
+    const constant = (name) => new RegExp(`^const ${name} = "([^"]+)";$`, "m").exec(release)[1];
+    const bundle = path.join(f.root, constant("apiDirectory"), constant("activationBundle"));
+    expect(await readFile(bundle, "utf8")).toContain(`${revocationCommand} ran`);
+    expect(
+      await readFile(path.join(repoRoot, constant("apiDirectory"), constant("activationCommand")), "utf8"),
+    ).toMatch(/"--status"/);
+  });
+
+  it("refuses a command that the service imports", async () => {
+    const f = await fixture();
+    await put(f.root, `${f.service}/src/main.ts`, 'import "./bootstrap"; console.log("service started");');
+    await expect(bundleNodeService({ repoRoot: f.root, deployable: f.name })).rejects.toThrow(
+      /Unlisted import.meta.url asset reference.*bootstrap.ts/,
+    );
+  });
+
+  it("refuses a command whose guard another command's import moves out of its own file", async () => {
+    const f = await fixture();
+    await put(
+      f.root,
+      `${f.service}/src/representative-commerce-state.ts`,
+      commandSource("other", 'import { run as bootstrap } from "./bootstrap"; export { bootstrap };'),
+    );
+    await expect(bundleNodeService({ repoRoot: f.root, deployable: f.name })).rejects.toThrow(
+      /src\/bootstrap.ts would do nothing when started/,
+    );
+  });
+
+  it("refuses a command without the main guard Node's started file satisfies", async () => {
+    const f = await fixture();
+    await put(f.root, `${f.service}/src/bootstrap.ts`, "export async function run() {}");
+    await expect(bundleNodeService({ repoRoot: f.root, deployable: f.name })).rejects.toThrow(
+      /bootstrap.ts would do nothing when started/,
+    );
+    await put(
+      f.root,
+      `${f.service}/src/bootstrap.ts`,
+      commandSource("bootstrap").replace("import.meta.url ===", "import.meta.url !=="),
+    );
+    await expect(bundleNodeService({ repoRoot: f.root, deployable: f.name })).rejects.toThrow(
+      /Unlisted import.meta.url asset reference.*bootstrap.ts/,
+    );
+  });
 
   it("keeps third-party packages external at the path each importer resolves", async () => {
     const f = await fixture();
@@ -217,6 +313,14 @@ console.log(html ?? "unavailable");`,
         `COPY --chown=node:node --from=build /app/deployables/${name}/dist ./deployables/${name}/dist`,
       );
     }
+  });
+
+  it("starts the revocation status bundle in the runtime image, because the next release depends on it", async () => {
+    const dockerfile = await readFile(path.join(repoRoot, "Dockerfile"), "utf8");
+    const runtime = dockerfile.split(" AS runtime")[1];
+    expect(runtime.slice(runtime.indexOf("ENV NODE_ENV=production"))).toContain(
+      "node --enable-source-maps dist/activate-agent-grant-revocation.js --support",
+    );
   });
 
   it("builds the product cards HTML before bundling Platform API in the image", async () => {

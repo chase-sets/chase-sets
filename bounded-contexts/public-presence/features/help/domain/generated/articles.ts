@@ -2502,7 +2502,17 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Conditions below Mint do not carry a mandatory photo, but adding one still helps a buyer commit and reduces the chance of a not-as-described dispute later. An accurate condition and a clear photo are your best defense if a buyer questions the item.",
+              "A condition below Mint does not by itself require a photo, but a higher-value listing needs at least one photo at any condition. See ",
+          },
+          {
+            type: "link",
+            label: "Higher-value listings",
+            href: "#higher-value-listings",
+          },
+          {
+            type: "text",
+            value:
+              ". When a photo is optional, adding one still helps a buyer commit and reduces the chance of a not-as-described dispute later. An accurate condition and a clear photo are your best defense if a buyer questions the item.",
           },
         ],
       },
@@ -2578,7 +2588,7 @@ export const helpArticles = [
             {
               type: "text",
               value:
-                " — the number printed on the slab label. It is required for every graded listing. Enter the exact digits from the label: under the active listing-evidence policy, Chase Sets may check the number against that company's format.",
+                " — the number printed on the slab label. It is required for every graded listing. Enter it exactly as the label shows it, including any letters: under the active listing-evidence policy, Chase Sets may check the number against that company's format.",
             },
           ],
         ],
@@ -2635,7 +2645,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Listings above a price threshold carry an added seller-trust requirement: your account needs enough completed-sale reviews, or a qualifying seller badge, before the listing can go live. This keeps the highest-value listings anchored to a track record and is separate from the photo requirement — a high-value listing must meet both.",
+              "Listings at or above a price threshold need at least one photo, whatever their condition, and carry an added seller-trust requirement: your account needs enough completed-sale reviews, or a qualifying seller badge, before the listing can go live. This keeps the highest-value listings anchored to a track record. Meeting the seller requirement does not replace the photo — a high-value listing must meet both.",
           },
         ],
       },
@@ -3600,8 +3610,8 @@ export const helpArticles = [
       },
       {
         level: 2,
-        id: "the-native-template",
-        text: "The native template",
+        id: "the-template",
+        text: "The template",
       },
       {
         level: 2,
@@ -3615,8 +3625,8 @@ export const helpArticles = [
       },
       {
         level: 2,
-        id: "commit-and-review-the-result",
-        text: "Commit and review the result",
+        id: "import-and-review-the-result",
+        text: "Import and review the result",
       },
       {
         level: 2,
@@ -3643,7 +3653,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Inventory imports are review-first. You upload a CSV, Chase Sets validates every row before anything changes, and you review accepted and rejected rows on the ",
+              "Inventory imports are review-first. You upload a CSV, Chase Sets checks every row before anything changes, and you review the rows that passed and the ones with problems on the ",
           },
           {
             type: "link",
@@ -3652,8 +3662,15 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value:
-              " page. Nothing enters your inventory or goes live until you commit the accepted rows, so a bad row is never guessed into stock.",
+            value: " page. Nothing enters your inventory or goes live until you choose ",
+          },
+          {
+            type: "strong",
+            value: "Import ready rows",
+          },
+          {
+            type: "text",
+            value: ", so a bad row is never guessed into stock.",
           },
         ],
       },
@@ -3679,19 +3696,19 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: "; the review, SKU, and commit behavior below is the same.",
+            value: "; the review, SKU, and import behavior below is the same.",
           },
         ],
       },
       {
         type: "heading",
         level: 2,
-        id: "the-native-template",
-        text: "The native template",
+        id: "the-template",
+        text: "The template",
         content: [
           {
             type: "text",
-            value: "The native template",
+            value: "The template",
           },
         ],
       },
@@ -3709,8 +3726,16 @@ export const helpArticles = [
           },
           {
             type: "text",
+            value: " page, ",
+          },
+          {
+            type: "strong",
+            value: "Download template",
+          },
+          {
+            type: "text",
             value:
-              " page you can download a native template that already has the required headers and one example row for each active storage location on your account. Archived locations are not included.",
+              " gives you a file that already has the required headers and one example row for each active storage location on your account. Archived locations are not included.",
           },
         ],
       },
@@ -3795,7 +3820,23 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " — what you paid, when you want to track cost.",
+              value: " and ",
+            },
+            {
+              type: "code",
+              value: "acquisitionCostCurrencyCode",
+            },
+            {
+              type: "text",
+              value: " (such as ",
+            },
+            {
+              type: "code",
+              value: "USD",
+            },
+            {
+              type: "text",
+              value: ") — what you paid, when you want to track cost. Include both or neither.",
             },
           ],
           [
@@ -3815,7 +3856,23 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " and ",
+              value: ", ",
+            },
+            {
+              type: "code",
+              value: "listingPriceCurrencyCode",
+            },
+            {
+              type: "text",
+              value: " (such as ",
+            },
+            {
+              type: "code",
+              value: "USD",
+            },
+            {
+              type: "text",
+              value: ") and ",
             },
             {
               type: "code",
@@ -3823,7 +3880,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " — include both when you want the commit to create a draft listing.",
+              value: " — include all three when you want the import to create a draft listing.",
             },
           ],
           [
@@ -3859,7 +3916,7 @@ export const helpArticles = [
             {
               type: "code",
               value:
-                "catalogItemId,storageLocation,totalQuantity,option:form,option:condition,acquisitionCostAmount,sellerSku,listingPriceAmount,listingQuantityCap,rowNote",
+                "catalogItemId,storageLocation,totalQuantity,option:form,option:condition,acquisitionCostAmount,acquisitionCostCurrencyCode,sellerSku,listingPriceAmount,listingPriceCurrencyCode,listingQuantityCap,rowNote",
             },
           ],
           [
@@ -3869,7 +3926,8 @@ export const helpArticles = [
             },
             {
               type: "code",
-              value: "cat_seed_charizard_base_set,Main shelf,2,Raw,Near Mint,75.00,box-a-001,125.00,1,Base Set restock",
+              value:
+                "cat_seed_charizard_base_set,Main shelf,2,Raw,Near Mint,75.00,USD,box-a-001,125.00,USD,1,Base Set restock",
             },
           ],
         ],
@@ -3941,7 +3999,7 @@ export const helpArticles = [
             {
               type: "code",
               value:
-                "Seller SKU,storageLocation,totalQuantity,acquisitionCostAmount,listingPriceAmount,listingQuantityCap,rowNote",
+                "Seller SKU,storageLocation,totalQuantity,acquisitionCostAmount,acquisitionCostCurrencyCode,listingPriceAmount,listingPriceCurrencyCode,listingQuantityCap,rowNote",
             },
           ],
           [
@@ -3951,7 +4009,7 @@ export const helpArticles = [
             },
             {
               type: "code",
-              value: "box-a-001,Main shelf,2,75.00,125.00,1,Restock by account SKU",
+              value: "box-a-001,Main shelf,2,75.00,USD,125.00,USD,1,Restock by account SKU",
             },
           ],
         ],
@@ -4001,7 +4059,7 @@ export const helpArticles = [
           [
             {
               type: "strong",
-              value: "add",
+              value: "Add stock",
             },
             {
               type: "text",
@@ -4011,7 +4069,7 @@ export const helpArticles = [
           [
             {
               type: "strong",
-              value: "replace",
+              value: "Replace stock",
             },
             {
               type: "text",
@@ -4029,7 +4087,7 @@ export const helpArticles = [
           },
           {
             type: "strong",
-            value: "replace",
+            value: "Replace stock",
           },
           {
             type: "text",
@@ -4038,7 +4096,7 @@ export const helpArticles = [
           },
           {
             type: "strong",
-            value: "add",
+            value: "Add stock",
           },
           {
             type: "text",
@@ -4056,7 +4114,7 @@ export const helpArticles = [
           },
           {
             type: "strong",
-            value: "replace",
+            value: "Replace stock",
           },
           {
             type: "text",
@@ -4067,12 +4125,12 @@ export const helpArticles = [
       {
         type: "heading",
         level: 2,
-        id: "commit-and-review-the-result",
-        text: "Commit and review the result",
+        id: "import-and-review-the-result",
+        text: "Import and review the result",
         content: [
           {
             type: "text",
-            value: "Commit and review the result",
+            value: "Import and review the result",
           },
         ],
       },
@@ -4080,9 +4138,13 @@ export const helpArticles = [
         type: "paragraph",
         content: [
           {
+            type: "strong",
+            value: "Import ready rows",
+          },
+          {
             type: "text",
             value:
-              "Committing writes the accepted rows into inventory. When a row includes both a listing price and a quantity cap, the commit can also create a ",
+              " adds the rows that passed to your inventory. When a row includes a listing price, its currency and a quantity cap, the import can also create a ",
           },
           {
             type: "strong",
@@ -4091,7 +4153,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " listing next to the inventory item. Rejected rows stay on the review page so you can fix a catalog or option choice and re-run them; they are never committed silently.",
+              " listing next to the inventory item. Rows with problems stay on the review page so you can fix a catalog or option choice and import them after that; they are never imported silently.",
           },
         ],
       },
@@ -4150,7 +4212,7 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "Download the native template or export your current inventory as the starting file.",
+              value: "Download the template or export your current inventory as the starting file.",
             },
           ],
           [
@@ -4174,7 +4236,7 @@ export const helpArticles = [
             },
             {
               type: "strong",
-              value: "replace",
+              value: "Replace stock",
             },
             {
               type: "text",
@@ -4182,7 +4244,7 @@ export const helpArticles = [
             },
             {
               type: "strong",
-              value: "add",
+              value: "Add stock",
             },
             {
               type: "text",
@@ -4192,13 +4254,13 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "Review rejected rows and fix catalog or option choices before committing.",
+              value: "Review rows with problems and fix catalog or option choices before importing.",
             },
           ],
           [
             {
               type: "text",
-              value: "Treat any listings the commit creates as drafts until you inspect and publish them.",
+              value: "Treat any listings the import creates as drafts until you inspect and publish them.",
             },
           ],
         ],
@@ -4952,15 +5014,15 @@ export const helpArticles = [
           },
           {
             type: "strong",
-            value: "replace",
+            value: "Replace stock",
           },
           {
             type: "text",
-            value: " quantity mode; use ",
+            value: "; use ",
           },
           {
             type: "strong",
-            value: "add",
+            value: "Add stock",
           },
           {
             type: "text",
@@ -4983,7 +5045,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ". You can upload from that page, choose the matching source profile, review accepted and rejected rows, fix rows that need a catalog or option choice, and commit the accepted rows.",
+              ". You can upload from that page, choose where the file is from, review the rows that passed and the ones with problems, fix rows that need a catalog or option choice, and import the ready rows.",
           },
         ],
       },
@@ -5073,7 +5135,7 @@ export const helpArticles = [
             },
             {
               type: "strong",
-              value: "replace",
+              value: "Replace stock",
             },
             {
               type: "text",
@@ -5083,7 +5145,7 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "Review the batch. Chase Sets tries ",
+              value: "Review the rows. Chase Sets tries ",
             },
             {
               type: "code",
@@ -5108,14 +5170,21 @@ export const helpArticles = [
             {
               type: "text",
               value:
-                " row still needs an inferable condition or another option choice before it can be accepted. An unmapped reference stays rejected for review instead of being guessed.",
+                " row still needs an inferable condition or another option choice before it can pass. An unmapped reference stays in review instead of being guessed.",
             },
           ],
           [
             {
               type: "text",
-              value:
-                "Commit the accepted rows. If a row includes a listing price and quantity cap, the commit can create a ",
+              value: "Choose ",
+            },
+            {
+              type: "strong",
+              value: "Import ready rows",
+            },
+            {
+              type: "text",
+              value: ". If a row includes a listing price, its currency and a quantity cap, the import can create a ",
             },
             {
               type: "strong",
@@ -5266,7 +5335,7 @@ export const helpArticles = [
             },
             {
               type: "strong",
-              value: "replace",
+              value: "Replace stock",
             },
             {
               type: "text",
@@ -5277,13 +5346,21 @@ export const helpArticles = [
             {
               type: "text",
               value:
-                "Review the batch. The eBay profile tries listing and variation references, then seller SKU, catalog identifiers, and GTIN candidates. Condition is used for selected-option inference when available. Rows that do not resolve remain visible as rejected rows for correction.",
+                "Review the rows. The eBay profile tries listing and variation references, then seller SKU, catalog identifiers, and GTIN candidates. Condition is used for selected-option inference when available. Rows that do not match stay in review for correction.",
             },
           ],
           [
             {
               type: "text",
-              value: "Commit accepted rows, then review any resulting drafts in ",
+              value: "Choose ",
+            },
+            {
+              type: "strong",
+              value: "Import ready rows",
+            },
+            {
+              type: "text",
+              value: ", then review any resulting drafts in ",
             },
             {
               type: "link",
@@ -5593,7 +5670,7 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "Preserve your source CSV and choose the correct source profile.",
+              value: "Keep your source CSV and choose where the file is from.",
             },
           ],
           [
@@ -5603,7 +5680,7 @@ export const helpArticles = [
             },
             {
               type: "strong",
-              value: "replace",
+              value: "Replace stock",
             },
             {
               type: "text",
@@ -5611,7 +5688,7 @@ export const helpArticles = [
             },
             {
               type: "strong",
-              value: "add",
+              value: "Add stock",
             },
             {
               type: "text",
@@ -5621,7 +5698,7 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "Review rejected rows and selected condition or other options before committing.",
+              value: "Review rows with problems and selected condition or other options before importing.",
             },
           ],
           [

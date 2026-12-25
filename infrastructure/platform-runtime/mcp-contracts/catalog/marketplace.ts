@@ -11,6 +11,7 @@ import {
   idempotencyKeyProperty,
   integerProperty,
   mutationInput,
+  nullableProperty,
   objectSchema,
   publicBoundary,
   readBoundary,
@@ -23,7 +24,7 @@ import {
 
 const sellerAttentionQueueOutputSchema = objectSchema(
   {
-    items: arrayProperty("Seller Desk work ordered by the canonical attention policy.", {
+    items: arrayProperty("Seller Desk work ordered by the canonical attention policy. At most the first 100 items.", {
       type: "object",
       description: "One account-owned item that needs seller attention.",
       additionalProperties: true,
@@ -62,7 +63,8 @@ const sellerAttentionQueueOutputSchema = objectSchema(
     }),
     rollup: {
       type: "object",
-      description: "Counts derived from the returned items.",
+      description:
+        "Counts of the work that could be read, including items past the first 100. An unavailable source counts as 0.",
       additionalProperties: true,
       required: ["total", "bySeverity", "bySource"],
       properties: {
@@ -79,12 +81,109 @@ const sellerAttentionQueueOutputSchema = objectSchema(
       properties: {
         id: stringProperty("Attention source identifier."),
         status: stringProperty("Source availability.", ["available", "unavailable"]),
-        itemCount: integerProperty("Items contributed by the source."),
+        itemCount: integerProperty("Items the source has."),
+        reason: stringProperty("Why the source is unavailable."),
+        reasonCode: stringProperty(
+          "Present when the source is unavailable: the caller has no permission to view it, or reading it failed and can be tried again.",
+          ["permission-required", "read-failed"],
+        ),
       },
     }),
     degraded: booleanProperty("Whether any attention source was unavailable."),
   },
   ["items", "rollup", "sources", "degraded"],
+);
+
+const unlistedStockTallyProperty = (description: string): McpJsonSchemaProperty => ({
+  type: "object",
+  description,
+  additionalProperties: false,
+  required: ["items", "units"],
+  properties: {
+    items: integerProperty("Different items in stock."),
+    units: integerProperty("Units of them."),
+  },
+});
+
+const unlistedStockViews = ["ready", "needs-price", "left-out", "cannot-list", "listed", "not-listed"] as const;
+
+const unlistedStockReviewProperties: McpJsonSchema["properties"] = {
+  unlisted: unlistedStockTallyProperty("Stock with units left to sell and no Listing."),
+  review: nullableProperty({
+    type: "object",
+    description: "The seller's current review, or null when none was started.",
+    additionalProperties: false,
+    required: ["status", "revision", "pricedAt", "pricesExpired", "views", "askingTotals"],
+    properties: {
+      status: stringProperty("Where the review stands. Only a ready review takes prices or a confirmation.", [
+        "pricing",
+        "ready",
+        "listing",
+        "completed",
+      ]),
+      revision: integerProperty("Send this back with prices and with the confirmation."),
+      pricedAt: nullableProperty({ type: "string", description: "When every price was worked out." }),
+      pricesExpired: booleanProperty("Whether the prices are more than a day old and have to be worked out again."),
+      views: {
+        type: "object",
+        description: "How many items are in each view.",
+        additionalProperties: false,
+        required: unlistedStockViews,
+        properties: Object.fromEntries(
+          unlistedStockViews.map((view) => [view, unlistedStockTallyProperty(`Stock in the ${view} view.`)]),
+        ),
+      },
+      askingTotals: arrayProperty("What the ready items ask for in total, by currency.", {
+        type: "object",
+        description: "One currency's total.",
+        additionalProperties: false,
+        required: ["amount", "currencyCode"],
+        properties: {
+          amount: stringProperty("Decimal amount."),
+          currencyCode: stringProperty("Three-letter ISO-4217 currency code."),
+        },
+      }),
+    },
+  }),
+};
+
+const unlistedStockReviewOutputSchema = objectSchema(unlistedStockReviewProperties, ["unlisted", "review"]);
+
+const unlistedStockReviewPageOutputSchema = objectSchema(
+  {
+    ...unlistedStockReviewProperties,
+    view: stringProperty("The view the items came from.", unlistedStockViews),
+    items: arrayProperty("One page of the view.", {
+      type: "object",
+      description: "One item in stock.",
+      additionalProperties: false,
+      required: [
+        "inventoryItemId",
+        "quantity",
+        "priceAmount",
+        "priceCurrencyCode",
+        "priceBasis",
+        "reason",
+        "listingId",
+      ],
+      properties: {
+        inventoryItemId: stringProperty("Inventory item identifier."),
+        title: nullableProperty({ type: "string", description: "Item title." }),
+        subtitle: nullableProperty({ type: "string", description: "Item subtitle." }),
+        productSummary: nullableProperty({ type: "string", description: "Condition, printing and other options." }),
+        quantity: integerProperty("Units left to sell when the review was priced."),
+        priceAmount: nullableProperty({ type: "string", description: "Unit price in decimal currency format." }),
+        priceCurrencyCode: nullableProperty({ type: "string", description: "Three-letter ISO-4217 currency code." }),
+        priceBasis: nullableProperty({
+          type: "string",
+          description: "Where the price came from: rules, market or seller.",
+        }),
+        reason: nullableProperty({ type: "string", description: "Why the item has no price or was not listed." }),
+        listingId: nullableProperty({ type: "string", description: "The Listing made for the item." }),
+      },
+    }),
+  },
+  ["unlisted", "review", "view", "items"],
 );
 
 const listingPurchaseLimitsInputProperty: McpJsonSchemaProperty = {
@@ -449,7 +548,7 @@ export const marketplaceService = {
         "marketplace",
         "get-seller-attention-queue",
         "Get Seller Attention Queue",
-        "Read the same aggregated, work-ordered attention queue used by the Seller Desk home.",
+        "Read the seller's attention queue in the Seller Desk's order. Work the caller has no permission to view is left out, and its source is reported as unavailable.",
         "listings.view",
         objectSchema({ accountId: stringProperty("Authenticated seller account scope.") }, ["accountId"]),
         "seller-attention-queue",
@@ -468,6 +567,111 @@ export const marketplaceService = {
         ]),
       },
       outputSchema: sellerAttentionQueueOutputSchema,
+    },
+    {
+      ...readTool(
+        "marketplace",
+        "get-unlisted-stock-review",
+        "Get Unlisted Stock Review",
+        "Read how much stock has no Listing, and the seller's review of it with one page of items and their opening prices.",
+        "listings.view",
+        objectSchema(
+          {
+            accountId: stringProperty("Authenticated account scope."),
+            view: stringProperty("Which items to return. Ready when left out.", unlistedStockViews),
+            limit: integerProperty("Maximum items to return, up to 200."),
+            offset: integerProperty("Result offset."),
+          },
+          ["accountId"],
+        ),
+        "unlisted-stock-review",
+        ["Use to show a seller what would go on sale, at what price, before confirming."],
+      ),
+      availability: "available",
+      outputSchema: unlistedStockReviewPageOutputSchema,
+    },
+    {
+      ...writeTool(
+        "marketplace",
+        "start-unlisted-stock-review",
+        "Start Unlisted Stock Review",
+        "Work out opening prices for all stock that has no Listing. Nothing goes on sale until the review is confirmed.",
+        "listings.manage",
+        objectSchema(
+          {
+            accountId: stringProperty("Authenticated account scope."),
+            idempotencyKey: idempotencyKeyProperty(),
+            confirmationText: stringProperty("Exact user or policy confirmation text."),
+          },
+          ["accountId", "idempotencyKey", "confirmationText"],
+        ),
+        "unlisted-stock-review",
+        ["Use when stock has no Listing, then read the review until it is ready."],
+      ),
+      availability: "available",
+      guardrails: guardrails("sensitive", { dryRunSupported: false }),
+      outputSchema: unlistedStockReviewOutputSchema,
+    },
+    {
+      ...writeTool(
+        "marketplace",
+        "set-unlisted-stock-prices",
+        "Set Unlisted Stock Prices",
+        "Set the seller's own opening prices in a ready review, or leave items out of it.",
+        "listings.manage",
+        objectSchema(
+          {
+            accountId: stringProperty("Authenticated account scope."),
+            revision: integerProperty("Revision of the review these prices were decided on."),
+            prices: arrayProperty("1 to 100 prices, one for each item.", {
+              type: "object",
+              description: "One item's price.",
+              additionalProperties: false,
+              required: ["inventoryItemId", "priceAmount"],
+              properties: {
+                inventoryItemId: stringProperty("Inventory item in the review."),
+                priceAmount: nullableProperty({
+                  type: "string",
+                  description: "Unit price in decimal currency format, or null to leave the item out.",
+                }),
+              },
+            }),
+            idempotencyKey: idempotencyKeyProperty(),
+            confirmationText: stringProperty("Exact user or policy confirmation text."),
+          },
+          ["accountId", "revision", "prices", "idempotencyKey", "confirmationText"],
+        ),
+        "unlisted-stock-review",
+        ["Use for items that need a price, or to change one before confirming."],
+      ),
+      availability: "available",
+      guardrails: guardrails("sensitive", { dryRunSupported: false }),
+      outputSchema: unlistedStockReviewOutputSchema,
+    },
+    {
+      ...writeTool(
+        "marketplace",
+        "confirm-unlisted-stock-listings",
+        "Confirm Unlisted Stock Listings",
+        "Put every ready item in the review on sale at the price shown. Each Listing offers everything in stock.",
+        "listings.manage",
+        objectSchema(
+          {
+            accountId: stringProperty("Authenticated account scope."),
+            revision: integerProperty("Revision of the review the seller approved."),
+            idempotencyKey: idempotencyKeyProperty(),
+            confirmationText: stringProperty("Exact user or policy confirmation text."),
+          },
+          ["accountId", "revision", "idempotencyKey", "confirmationText"],
+        ),
+        "unlisted-stock-review",
+        [
+          "Use only after the seller approved this revision's items and prices, then read the review until it completes.",
+        ],
+      ),
+      availability: "available",
+      guardrails: guardrails("sensitive", { dryRunSupported: false }),
+      outputSchema: unlistedStockReviewOutputSchema,
     },
     {
       ...readTool(

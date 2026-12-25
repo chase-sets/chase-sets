@@ -44,12 +44,24 @@ const pricingMaintenanceRunners = [
   "pricing.repricing-activity-digest",
   "pricing.forecast-grading",
 ].map((name) => ({ name, lease: `job:${name}`, intervalMs: 43_210 }));
+const displayIdentityRunner = {
+  name: "catalog.display-identity-recompute",
+  lease: "job:catalog.display-identity-recompute",
+  intervalMs: 60_000,
+};
+// The one-time repair of Products on legacy rejected import rows finished, so it left the registry.
+const retiredRunners = new Set([
+  "inventory.import-product-resolution-maintenance.enqueue",
+  "job:inventory.import-product-resolution-maintenance.lane-1",
+]);
 type RunnerCensus = Record<
   keyof (typeof baseline.profiles)["proof:enabled"],
   { name: string; lease: string; intervalMs: number | null }[]
 >;
 function expectedCensus(profile: "landing" | "proof" | "public", enabled = true) {
   const expected: RunnerCensus = structuredClone(baseline.profiles[`${profile}:${enabled ? "enabled" : "disabled"}`]);
+  for (const group of ["scheduled", "inventory-jobs"] as const)
+    expected[group] = expected[group].filter(({ name }) => !retiredRunners.has(name));
   if (profile !== "landing")
     expected.scheduled.unshift({
       name: "channels.ebay-account-deletion-consumer",
@@ -83,6 +95,8 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
       const next = expected.scheduled.findIndex(({ name }) => name === "fulfillment.postage-operation-reconciliation");
       expected.scheduled.splice(next, 0, recoveryRunner);
     }
+    const afterScopeRefresh = expected.scheduled.findIndex(({ name }) => name === "catalog.provider-scope-refresh") + 1;
+    if (enabled) expected.scheduled.splice(afterScopeRefresh, 0, displayIdentityRunner);
   }
   return expected;
 }
@@ -97,6 +111,7 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
   expectedIntervals.add(sellerSetupRunner.name);
   expectedIntervals.add(ebayOrdersRunner.name);
   expectedIntervals.add(supportReturnLabelRunner.name);
+  expectedIntervals.add(displayIdentityRunner.name);
   for (const { name } of pricingMaintenanceRunners) expectedIntervals.add(name);
   for (const runner of groups.scheduled) if (expectedIntervals.has(runner.name)) await runner.runOnce();
   const schedules = new Map(input.claims.map((claim) => [claim.runnerName, claim.intervalMs]));

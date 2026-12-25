@@ -420,7 +420,7 @@ Use staging with Stripe test-mode keys as the complete sandbox proof environment
 | Provider webhook arrives before UI refresh | Provider event inbox records the webhook and payout readiness reflects provider-neutral status before the user reloads. | Settlement provider event row and payout readiness snapshot. |
 | Duplicate webhook arrives | Duplicate event id is ignored without duplicate ledger entries, reversals, or readiness transitions. | Webhook replay output plus event inbox/idempotency query. |
 | Provider requirement remains pending | Payout preview/request stay blocked with support-safe requirement groups; no raw requirement ids appear in account copy. | Payout readiness panel or operations screenshot/redacted output. |
-| Connected-account payout fails after transfer | Payout failure is recorded, wallet debit is reversed exactly once, and support directs the account back to payout setup/account management. | Payout timeline, reversal ledger entry, and `payout.failed` webhook evidence. |
+| Connected-account payout fails after transfer | Payout failure is recorded, the transfer is returned to the platform, the wallet debit is then reversed exactly once, and support directs the account back to payout setup/account management. | Payout timeline, Stripe transfer reversal, reversal ledger entry, and `payout.failed` webhook evidence. |
 | Platform balance is insufficient | Payout request fails before wallet debit when possible; operators see platform balance forecast and funding evidence. | Money Health platform balance forecast and blocked request output. |
 | User loses `payouts.setup` permission mid-flow | Setup APIs reject the action and no new Account Session is issued for the unauthorized actor. | Authz failure output from the setup route/API. |
 | Provider posture is not dashboard-none or responsibility collectors are not application-owned | Launch approval stays blocked until Support and Operations resolve the provider account outside checkout. | Readiness refresh output plus cleanup decision in the private money operations evidence record. |
@@ -730,10 +730,11 @@ reconciliation path after the underlying issue is fixed.
 ## Failed Payout
 
 1. Open the payout timeline and confirm whether failure came from transfer submission, connected-account payout submission, or a provider webhook.
-2. Confirm the payout has exactly one reversal ledger entry.
-3. Run payout reconciliation if the provider payout reference exists and the local status is stale.
+2. If the payout has a Stripe transfer, confirm the transfer was reversed in full, then confirm the payout has exactly one reversal ledger entry. The wallet is credited only after Stripe returns the transfer.
+3. Run payout reconciliation if the provider payout reference exists and the local status is stale. A bank can return a payout after Stripe reported it paid; `payout.failed` for that same Stripe payout then turns a completed payout into a failed one and refunds the wallet.
 4. If Stripe reports an external account or requirement issue, ask the account operator to continue payout setup through the embedded payout setup page.
 5. Retry only after readiness shows transfer capability, payout capability, and payout destination are ready.
+6. If operations report `payout-review-required`, compare the payout with its Stripe transfer and payout before changing any balance. Reconciliation reports these payouts again on each run. When Stripe refused to return a transfer, each run asks again and credits the wallet once it succeeds; every other case waits for a person.
 
 ## Duplicate Webhook
 

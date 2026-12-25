@@ -21,6 +21,7 @@ import {
 import type { FulfillmentApiEnv } from "../../../api";
 import {
   channelLabelVoidDigest,
+  givesUpRefusedLabel,
   type ChannelLabelVoidRequest,
   type ClaimedPostageOperation,
   type PostageOperationAuthority,
@@ -129,6 +130,18 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
       claim_expires_at: new Date(now + 60_000).toISOString(),
       lifecycle_generation: row.lifecycle_generation + 1,
     }) as ClaimedPostageOperation;
+  };
+  /** Closes a label's purchase and the holds of the orders it was combined with. */
+  const giveUp = (request: ChannelLabelVoidRequest, lead: string, at: string) => {
+    for (const row of rows.values()) {
+      const held = row.request_json as { batch?: string; combinedInto?: string };
+      const member =
+        request.recordIds.slice(1).includes(row.subject_id) &&
+        held.batch === request.batch &&
+        held.combinedInto === lead;
+      if (row.operation_id === request.purchaseOperationId || (member && active.has(row.status)))
+        save({ ...row, status: "failed-safe", closed_reason: "label-voided", completed_at: at });
+    }
   };
   const operations: PostageOperations = {
     async reserve(input) {
@@ -257,27 +270,21 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
         request,
         now,
       });
+      if (operation.status === "failed-safe" && givesUpRefusedLabel(operation.provider_mode, request))
+        giveUp(request, operation.subject_id, now);
       return operation;
     },
-    async recordVoided({ claim, providerResult, now }) {
-      const request = claim.request_json as ChannelLabelVoidRequest;
+    async recordVoided({ claim, refused, providerResult, now }) {
       const voided = await operations.transition({
         claim,
         from: "reserved",
-        to: "provider-succeeded",
+        to: refused ? "failed-safe" : "provider-succeeded",
         providerInvoked: true,
         providerResult,
+        ...(refused ? { closedReason: "provider-refund-rejected", completedAt: now } : {}),
       });
       if (!voided) return null;
-      for (const row of rows.values()) {
-        const held = row.request_json as { batch?: string; combinedInto?: string };
-        const member =
-          request.recordIds.slice(1).includes(row.subject_id) &&
-          held.batch === request.batch &&
-          held.combinedInto === claim.subject_id;
-        if (row.operation_id === request.purchaseOperationId || (member && active.has(row.status)))
-          save({ ...row, status: "failed-safe", closed_reason: "label-voided", completed_at: now });
-      }
+      giveUp(claim.request_json as ChannelLabelVoidRequest, claim.subject_id, now);
       return voided as ClaimedPostageOperation;
     },
     openVoids: async ({ providerName, providerMode, limit }) =>
@@ -2653,15 +2660,24 @@ describe("voided labels", () => {
     expect(await postage.settleVoids()).toEqual({ checked: 1, failed: 1 });
     provider.setRefund("rejected");
     expect(await postage.settleVoids()).toEqual({ checked: 1, failed: 0 });
-    // The carrier kept the label, so it is the seller's to use again.
+    // The carrier kept the label, so it is the seller's to use again, or to give up unpaid.
     const kept = await slipOf(test, preview.attempt);
-    expect(kept).toMatchObject({ state: "bought", void: "refused", canShip: true, labelUrl: expect.any(String) });
+    expect(kept).toMatchObject({
+      state: "bought",
+      void: "refused",
+      canShip: true,
+      canVoid: true,
+      voidWithoutRefund: true,
+      labelUrl: expect.any(String),
+    });
     expect(((await postage.documents(actor, context, preview.attempt)) as PostageDocuments).sheets).toMatchObject([
       { size: "4x6", mode: "production", count: 1 },
     ]);
     expect(kept.voidNote).toBe("USPS did not take back order order-1's label. You can still ship with it.");
-    expect(kept).not.toHaveProperty("canVoid");
     expect(await packages.ship(actor, context, ship)).toEqual({ shipped: 1, left: [] });
+    // Once it shipped, nothing gives the label up.
+    expect(await postage.void(actor, context, preview.attempt, id, true)).toEqual({ error: "not_voidable" });
+    expect(await slipOf(test, preview.attempt)).not.toHaveProperty("canVoid");
     expect(await postage.settleVoids()).toEqual({ checked: 0, failed: 0 });
   });
 
@@ -2691,6 +2707,10 @@ describe("voided labels", () => {
     const { preview } = await test.buyLive([id]);
     const paid = 10_000 - funds.available();
     expect(paid).toBeGreaterThan(0);
+    // A parcel's postage is refunded, so nothing says it is not.
+    const before = await slipOf(test, preview.attempt);
+    expect(before.canVoid).toBe(true);
+    expect(before).not.toHaveProperty("voidWithoutRefund");
     provider.setRefund("submitted");
     await postage.void(actor, context, preview.attempt, id);
     // The label is gone at once; its money is not back until the carrier decides.
@@ -2725,6 +2745,100 @@ describe("voided labels", () => {
     await test.postage.settleVoids();
     expect(await slipOf(test, preview.attempt)).toMatchObject({ state: "not-bought", void: "not-refunded" });
     expect(funds.available()).toBe(left);
+  });
+
+  it("gives up a letter whose postage is not refunded only when the seller agrees to that", async () => {
+    const funds = wallet(10_000);
+    const test = setup({ funding: funds.funding, combine: true });
+    const { postage, packages, provider, ledger } = test;
+    const a = await test.accept();
+    const b = await test.accept();
+    const { preview } = await test.buyLive([a, b]);
+    const left = funds.available();
+    provider.setRefund("rejected");
+    // The seller is told before asking, and asking without agreeing keeps the label.
+    expect(await slipOf(test, preview.attempt)).toMatchObject({ canVoid: true, voidWithoutRefund: true });
+    await postage.void(actor, context, preview.attempt, a);
+    expect(await slipOf(test, preview.attempt)).toMatchObject({
+      state: "bought",
+      void: "refused",
+      canShip: true,
+      canVoid: true,
+      voidWithoutRefund: true,
+    });
+
+    expect(await postage.void(actor, context, preview.attempt, a, true)).toMatchObject({
+      packages: [
+        {
+          state: "not-bought",
+          reason: "voided",
+          void: "not-refunded",
+          message: "Order order-1 (with order-2)'s label was voided, but USPS did not refund its postage.",
+          nextAction: "Choose the order again to buy a new label.",
+        },
+      ],
+    });
+    // The carrier had answered already, and the money stays spent.
+    expect(provider.refundAsks).toHaveLength(1);
+    expect(funds.available()).toBe(left);
+    expect(ledger.at(b).map((row) => row.closed_reason)).toEqual(["label-voided"]);
+    const slip = await slipOf(test, preview.attempt);
+    expect(slip).not.toHaveProperty("canVoid");
+    expect(slip).not.toHaveProperty("labelUrl");
+    expect(await packages.ship(actor, context, { attempt: preview.attempt, packageIds: [a] })).toMatchObject({
+      shipped: 0,
+    });
+    (provider.provider as { providerMode: PostageProviderMode }).providerMode = "test";
+    expect((await test.buyAll([a])).batch).toMatchObject({ boughtCount: 1 });
+    expect((await test.buyAll([b])).batch).toMatchObject({ boughtCount: 1 });
+  });
+
+  it("keeps the seller's agreement until the carrier answers", async () => {
+    const test = setup();
+    const id = await test.accept();
+    const { preview } = await test.buyLive([id]);
+    test.provider.setRefund("unanswered");
+    await test.postage.void(actor, context, preview.attempt, id, true);
+    const asking = await slipOf(test, preview.attempt);
+    expect(asking).toMatchObject({ state: "bought", void: "asking" });
+    expect(asking).not.toHaveProperty("canVoid");
+    test.provider.setRefund("rejected");
+    expect(await test.postage.settleVoids()).toEqual({ checked: 1, failed: 0 });
+    expect(await slipOf(test, preview.attempt)).toMatchObject({ state: "not-bought", void: "not-refunded" });
+    expect(await test.postage.settleVoids()).toEqual({ checked: 0, failed: 0 });
+  });
+
+  it("gives up a test label the carrier refuses, because nothing was paid for it", async () => {
+    const test = setup();
+    const { postage, provider, ledger } = test;
+    const id = await test.accept();
+    const { preview } = await test.buyAll([id]);
+    provider.setRefund("unanswered");
+    await postage.void(actor, context, preview.attempt, id);
+    // One refused before test labels were given up, and still held.
+    const asked = ledger.at(id).find((row) => row.operation_kind === "void-label")!;
+    ledger.rows.set(asked.operation_id, {
+      ...asked,
+      status: "failed-safe",
+      closed_reason: "provider-refund-rejected",
+      claim_token: null,
+      claim_expires_at: null,
+    });
+    const held = await slipOf(test, preview.attempt);
+    expect(held).toMatchObject({ state: "bought", testLabel: true, canVoid: true });
+    expect(held).not.toHaveProperty("void");
+    expect(held).not.toHaveProperty("voidWithoutRefund");
+    await postage.void(actor, context, preview.attempt, id);
+    expect(await slipOf(test, preview.attempt)).toMatchObject({ state: "not-bought", void: "test" });
+
+    provider.setRefund("rejected");
+    const again = await test.buyAll([id]);
+    await postage.void(actor, context, again.preview.attempt, id);
+    const slip = await slipOf(test, again.preview.attempt);
+    expect(slip.void).toBe("test");
+    expect(slip.voidNote).toBe(
+      "Order order-1's test label was voided. Nothing was charged. Choose the order again to buy a new label.",
+    );
   });
 
   it("starts packing over when a voided package is bought again with other orders", async () => {
@@ -2781,15 +2895,17 @@ describe("voided labels", () => {
     const input = { attempt: preview.attempt, recordId: id };
     expect((await post(input, ["fulfillment.view"])).status).toBe(403);
     expect((await post({ ...input, extra: 1 })).status).toBe(400);
+    expect((await post({ ...input, withoutRefund: "yes" })).status).toBe(400);
     expect((await post({ ...input, attempt: randomUUID() })).status).toBe(404);
     const unknown = await post({ ...input, recordId: id.slice(0, -1) + (id.endsWith("a") ? "b" : "a") });
     expect(unknown.status).toBe(409);
     expect(await unknown.json()).toMatchObject({
       error: { code: "not_voidable", message: "This label can no longer be voided." },
     });
-    const voided = await post(input);
+    const voided = await post({ ...input, withoutRefund: true });
     expect(voided.status).toBe(200);
     expect(await voided.json()).toMatchObject({ packages: [{ recordId: id, void: "test" }] });
+    expect((await post(input)).status).toBe(200);
   });
 });
 

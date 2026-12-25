@@ -20,6 +20,7 @@ import {
   type CatalogMergeCandidateState,
   type CatalogMergeCandidateStatus,
 } from "../domain/catalog-merge-candidate";
+import { SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES } from "../domain/domain";
 import {
   listSourceObservationsForCandidateMatching,
   listSourceObservationsByIds,
@@ -35,6 +36,7 @@ import {
   type CatalogMergeCandidateMatchBatch,
 } from "./promotion/catalog-merge-candidate-matcher";
 import { listAcceptedProviderScopeMappingsForProviders } from "../../provider-scope-mapping/read-model/queries";
+import { mapBounded } from "./bounded-concurrency";
 import { planCatalogMergeCandidatePromotionCommands } from "./promotion/catalog-merge-candidate-promotion-planner";
 import { foldPromotionTargetSource } from "./promotion/promotion-target-discovery";
 import { unitKeyForCatalogProviderProfileVersion } from "./governance/catalog-integration-impact-analysis";
@@ -72,6 +74,13 @@ export type CatalogMergeCandidatePersistResult = CatalogMergeCandidateMatchBatch
     reviewedCatalogItemReferenceRefreshes: readonly ReviewedCatalogItemReferenceRefresh[];
     reviewedCatalogItemReferenceRefreshesPendingApplication: number;
   }>;
+
+/** The two parts of a refresh that read or write a stream per candidate, so a large set can report how far it is. */
+export type CatalogMergeCandidatePersistProgress = Readonly<{
+  stage: "comparing-reviewed-candidates" | "linking-catalog-items";
+  completed: number;
+  total: number;
+}>;
 
 /** Additive provider references that may be linked without changing a reviewed candidate's decision. */
 export type ReviewedCatalogItemReferenceRefresh = Readonly<{
@@ -138,6 +147,7 @@ export function createSourceObservationMergeCandidateRuntime({
       preserveUnchangedTerminalCandidates?: boolean;
       preserveTerminalProviderReplays?: boolean;
       onReviewedCatalogItemReferenceRefresh?: (refresh: ReviewedCatalogItemReferenceRefresh) => Promise<void>;
+      onProgress?: (progress: CatalogMergeCandidatePersistProgress) => void | Promise<void>;
       signal?: AbortSignal;
     }> = {},
   ): Promise<CatalogMergeCandidatePersistResult> {
@@ -188,12 +198,15 @@ export function createSourceObservationMergeCandidateRuntime({
     const discoveredCandidateIds = await listCatalogMergeCandidateIdsForScopeRecords(deps.db, [...incomingScopeIds]);
     const generatedCandidateIds = generated.candidates.map((candidate) => candidate.candidateId);
     const loaded = new Map<string, Awaited<ReturnType<typeof catalogMergeCandidateRepository.load>>>();
-    for (const candidateId of [...new Set([...discoveredCandidateIds, ...generatedCandidateIds])].sort()) {
-      signal?.throwIfAborted();
-      // Loads are deliberately sequential: candidate discovery is bounded to
-      // the touched scopes and never creates an unbounded Promise.all fan-out.
-      loaded.set(candidateId, await catalogMergeCandidateRepository.load(catalogMergeCandidateStreamId(candidateId)));
-    }
+    const loadCandidates = async (candidateIds: readonly string[]) => {
+      const candidates = await mapBounded(
+        candidateIds,
+        (candidateId) => catalogMergeCandidateRepository.load(catalogMergeCandidateStreamId(candidateId)),
+        signal,
+      );
+      candidateIds.forEach((candidateId, index) => loaded.set(candidateId, candidates[index]!));
+    };
+    await loadCandidates([...new Set([...discoveredCandidateIds, ...generatedCandidateIds])].sort());
 
     let completeGenerated: CatalogMergeCandidateMatchBatch = generated;
     let existing: Array<Awaited<ReturnType<typeof catalogMergeCandidateRepository.load>>> = [];
@@ -276,10 +289,7 @@ export function createSourceObservationMergeCandidateRuntime({
       if (candidateIdsToLoad.length === 0) {
         break;
       }
-      for (const candidateId of candidateIdsToLoad.sort()) {
-        signal?.throwIfAborted();
-        loaded.set(candidateId, await catalogMergeCandidateRepository.load(catalogMergeCandidateStreamId(candidateId)));
-      }
+      await loadCandidates(candidateIdsToLoad.sort());
     }
 
     // A stream that already continues a re-keyed identity keeps it, before any terminal replay check.
@@ -294,14 +304,34 @@ export function createSourceObservationMergeCandidateRuntime({
     const reviewedCatalogItemReferenceRefreshes: ReviewedCatalogItemReferenceRefresh[] = [];
     let reviewedCatalogItemReferenceRefreshesPendingApplication = 0;
     if (options.preserveTerminalProviderReplays) {
+      const reviewedState = (candidateId: string) => {
+        const state = loaded.get(candidateId)?.state;
+        return state?.snapshot && (state.status === "promoted" || state.status === "rejected") ? state : null;
+      };
+      // Only reviewed candidates are compared, so only they count toward the progress.
+      const total = completeGenerated.candidates.filter((candidate) => reviewedState(candidate.candidateId)).length;
+      let compared = 0;
+      const replays = await mapBounded(
+        completeGenerated.candidates,
+        async (candidate) => {
+          const state = reviewedState(candidate.candidateId);
+          if (!state?.snapshot) return null;
+          const readEvidence = reviewedEvidenceReader(deps.eventStore);
+          const replay = await terminalProviderReplay(readEvidence, state.snapshot, candidate.snapshot, allRows);
+          const references =
+            replay === "changed-evidence"
+              ? await additiveExternalCatalogItemReferences(readEvidence, state.snapshot, candidate.snapshot)
+              : [];
+          compared += 1;
+          await options.onProgress?.({ stage: "comparing-reviewed-candidates", completed: compared, total });
+          return { replay, references };
+        },
+        signal,
+      );
       const candidates = [];
-      for (const candidate of completeGenerated.candidates) {
-        signal?.throwIfAborted();
+      for (const [index, candidate] of completeGenerated.candidates.entries()) {
         const state = loaded.get(candidate.candidateId)?.state;
-        const replay =
-          state?.snapshot && (state.status === "promoted" || state.status === "rejected")
-            ? await terminalProviderReplay(deps.eventStore, state.snapshot, candidate.snapshot, allRows)
-            : null;
+        const { replay, references } = replays[index] ?? { replay: null, references: [] };
         if (state?.snapshot && replay !== null) {
           // Keep all reviewed members in the ownership check, including children this turn did not replay.
           // Newer evidence for the same members does not rewrite a review decision or block the rest of the
@@ -312,11 +342,6 @@ export function createSourceObservationMergeCandidateRuntime({
           if (replay === "changed-evidence") {
             reviewedEvidenceChangedCandidateIds.push(candidate.candidateId);
             const catalogItemId = state.promotionApplication?.catalogItemId ?? null;
-            const references = await additiveExternalCatalogItemReferences(
-              deps.eventStore,
-              state.snapshot,
-              candidate.snapshot,
-            );
             if (catalogItemId && references.length > 0) {
               reviewedCatalogItemReferenceRefreshes.push({
                 candidateId: candidate.candidateId,
@@ -411,20 +436,11 @@ export function createSourceObservationMergeCandidateRuntime({
     > = [];
     for (const candidate of completeGenerated.candidates) {
       signal?.throwIfAborted();
-      const streamId = catalogMergeCandidateStreamId(candidate.candidateId);
       const loadedCandidate = loaded.get(candidate.candidateId);
       if (!loadedCandidate) {
         throw new Error(
           "Catalog Merge Candidate refresh could not load its authoritative stream; import failed closed.",
         );
-      }
-      // Keep the bounded existence probe as a consistency check for the
-      // authoritative load. It must never decide whether an append is a
-      // create or refresh; the loaded aggregate state and version do that.
-      // @stream-read-contract bounded-contexts/catalog/features/source-observations/api/source-observation-merge-candidate-runtime.test.ts
-      const existingEvents = await deps.eventStore.readStream({ streamId, limit: 1 });
-      if (existingEvents.length > 0 !== (loadedCandidate.state.id !== null)) {
-        throw new Error("Catalog Merge Candidate stream changed during reconciliation; import failed closed.");
       }
       if (preservedIds.has(candidate.candidateId)) {
         continue;
@@ -483,16 +499,37 @@ export function createSourceObservationMergeCandidateRuntime({
       signal?.throwIfAborted();
       await commitAtReadVersions(transfer, context);
     }
-    for (const write of writes) {
-      if (transferIds.has(write.candidateId)) continue;
-      signal?.throwIfAborted();
-      await commitAtReadVersions([write], context);
-    }
+    await mapBounded(
+      writes.filter((write) => !transferIds.has(write.candidateId)),
+      (write) => commitAtReadVersions([write], context),
+      signal,
+    );
 
+    // Several candidates can refresh one Catalog Item, whose stream takes one command at a time.
+    const refreshesByCatalogItem = new Map<string, ReviewedCatalogItemReferenceRefresh[]>();
     for (const refresh of reviewedCatalogItemReferenceRefreshes) {
-      signal?.throwIfAborted();
-      await options.onReviewedCatalogItemReferenceRefresh?.(refresh);
+      refreshesByCatalogItem.set(refresh.catalogItemId, [
+        ...(refreshesByCatalogItem.get(refresh.catalogItemId) ?? []),
+        refresh,
+      ]);
     }
+    let refreshed = 0;
+    await mapBounded(
+      [...refreshesByCatalogItem.values()],
+      async (refreshes) => {
+        for (const refresh of refreshes) {
+          signal?.throwIfAborted();
+          await options.onReviewedCatalogItemReferenceRefresh?.(refresh);
+          refreshed += 1;
+          await options.onProgress?.({
+            stage: "linking-catalog-items",
+            completed: refreshed,
+            total: reviewedCatalogItemReferenceRefreshes.length,
+          });
+        }
+      },
+      signal,
+    );
 
     return {
       ...completeGenerated,
@@ -1402,7 +1439,7 @@ function sameCandidateSourceMembership(
  * means a member's mapped evidence differs from the revision the reviewer saw. Null is not a replay.
  */
 async function terminalProviderReplay(
-  eventStore: CompleteStreamReader,
+  readEvidence: ReviewedEvidenceReader,
   reviewed: CatalogMergeCandidateReviewSnapshot,
   incoming: CatalogMergeCandidateReviewSnapshot,
   rows: ReadonlyMap<string, SourceObservationListRow>,
@@ -1440,7 +1477,7 @@ async function terminalProviderReplay(
 
     // The hash can include transport metadata and omit mapped evidence, and a corrected mapping
     // changes its fingerprint for every record. Compare the normalized input instead.
-    const reviewedEvidence = await reviewedNormalizedEvidence(eventStore, prior);
+    const reviewedEvidence = await readEvidence(prior);
     if (!reviewedEvidence) {
       return null;
     }
@@ -1452,15 +1489,18 @@ async function terminalProviderReplay(
 }
 
 async function additiveExternalCatalogItemReferences(
-  eventStore: CompleteStreamReader,
+  readEvidence: ReviewedEvidenceReader,
   reviewed: CatalogMergeCandidateReviewSnapshot,
   incoming: CatalogMergeCandidateReviewSnapshot,
 ): Promise<readonly Readonly<{ providerKey: string; externalKey: string }>[]> {
   const key = (reference: Readonly<{ providerKey: string; externalKey: string }>) =>
     `${reference.providerKey.trim().toLowerCase()}:${reference.externalKey.trim().toLowerCase()}`;
+  const reviewedEvidence: unknown[] = [];
+  for (const member of reviewed.membership) {
+    reviewedEvidence.push(...((await readEvidence(member)) ?? []));
+  }
   const reviewedEvidenceKeys = new Set(
-    (await Promise.all(reviewed.membership.map(async (member) => reviewedNormalizedEvidence(eventStore, member))))
-      .flatMap((evidence) => evidence ?? [])
+    reviewedEvidence
       .flatMap((normalized) => {
         if (!normalized || typeof normalized !== "object" || Array.isArray(normalized)) return [];
         const references = (normalized as { externalCatalogItemReferences?: unknown }).externalCatalogItemReferences;
@@ -1506,6 +1546,20 @@ async function keepsReviewedProviderEvidence(
   return true;
 }
 
+type ReviewedEvidenceReader = (
+  member: CatalogMergeCandidateReviewSnapshot["membership"][number],
+) => Promise<readonly unknown[] | null>;
+
+// Reads each member of one candidate once, however many of its checks ask.
+function reviewedEvidenceReader(eventStore: CompleteStreamReader): ReviewedEvidenceReader {
+  const reads = new Map<string, ReturnType<ReviewedEvidenceReader>>();
+  return (member) => {
+    const read = reads.get(member.observationId) ?? reviewedNormalizedEvidence(eventStore, member);
+    reads.set(member.observationId, read);
+    return read;
+  };
+}
+
 // The normalized evidence of the revisions a reviewed member recorded, or null when unprovable.
 async function reviewedNormalizedEvidence(
   eventStore: CompleteStreamReader,
@@ -1514,6 +1568,7 @@ async function reviewedNormalizedEvidence(
   try {
     const history = await readCompleteStream(eventStore, {
       streamId: sourceObservationStreamId(prior.observationId),
+      omitPayloadOf: SOURCE_OBSERVATION_PAYLOAD_EVENT_TYPES,
     });
     if (history.length === 0) return null;
     const { revisions } = foldPromotionTargetSource(prior.observationId, history);

@@ -97,6 +97,15 @@ describe("fulfillment shipment schema", () => {
           expect.stringContaining("SET pick_summary=jsonb_build_object"),
         ],
       }),
+      expect.objectContaining({
+        migrationId: "20261224_fulfillment_postage_voided_subject_index",
+        statements: [
+          expect.stringContaining("SET lock_timeout"),
+          expect.stringContaining(
+            "CREATE INDEX CONCURRENTLY IF NOT EXISTS fulfillment_postage_label_operations_voided_subject_idx",
+          ),
+        ],
+      }),
     ]);
   });
 

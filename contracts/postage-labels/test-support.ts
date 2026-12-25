@@ -21,6 +21,11 @@ function sandboxShipmentId(idempotencyKey: string) {
   return `sandbox_shipment_${createHash("sha256").update(idempotencyKey).digest("hex").slice(0, 24)}`;
 }
 
+/** A label bought in one step has a shorter id and is kept nowhere, so any instance can take it back. */
+function boughtInOneStep(providerShipmentId: string) {
+  return /^sandbox_shipment_[a-zA-Z0-9]{1,10}$/.test(providerShipmentId);
+}
+
 function unknownShipment() {
   return new PostageLabelProviderError({
     kind: "provider",
@@ -135,8 +140,10 @@ export function createSandboxPostageLabelProvider(): PostageLabelProvider {
       return shipment.label;
     },
     async refundUspsShipment(request) {
+      const refundReference = `sandbox_refund_${request.providerShipmentId}`;
+      if (boughtInOneStep(request.providerShipmentId)) return { status: "submitted", refundReference };
       if (!shipments.get(request.providerShipmentId)?.label) throw unknownShipment();
-      return { status: "refunded", refundReference: `sandbox_refund_${request.providerShipmentId}` };
+      return { status: "refunded", refundReference };
     },
     async readLabelDocument(request): Promise<LabelDocument> {
       // Every sandbox label's document is generated, never fetched: nothing leaves the process.

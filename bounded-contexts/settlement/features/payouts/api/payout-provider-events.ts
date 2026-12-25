@@ -88,7 +88,7 @@ export function createPayoutProviderEvents(
         }
         if (payout.status === "failed") {
           await recordOperation({
-            kind: "money-movement-webhook-ignored",
+            kind: "payout-review-required",
             providerEventId: event.providerEventId,
             accountId: payout.account_id,
             payoutId: payout.payout_id,
@@ -156,11 +156,12 @@ export function createPayoutProviderEvents(
           );
         }
         const failedAmounts = payoutAmounts(payout);
-        await failPayoutAndReverseWallet(
+        const failure = await failPayoutAndReverseWallet(
           {
             payoutId: payout.payout_id,
             accountId: payout.account_id,
             failureReason: event.failureMessage,
+            providerPayoutReference: event.providerPayoutReference,
             providerStatus: event.providerStatus,
             providerFailureCode: event.failureCode,
             providerFailureMessage: event.failureMessage,
@@ -168,19 +169,22 @@ export function createPayoutProviderEvents(
             netAmount: failedAmounts.netAmount,
             feeAmount: failedAmounts.feeAmount,
             currencyCode: payout.currency_code,
+            cause: "payout-failed",
           },
           context,
         );
-        await recordOperation({
-          kind: "payout-failed",
-          providerEventId: event.providerEventId,
-          accountId: payout.account_id,
-          payoutId: payout.payout_id,
-          providerPayoutReference: event.providerPayoutReference,
-          reason: event.failureMessage,
-          occurredAt: event.occurredAt,
-        });
-        return { received: true, ignored: false };
+        if (failure.changed) {
+          await recordOperation({
+            kind: "payout-failed",
+            providerEventId: event.providerEventId,
+            accountId: payout.account_id,
+            payoutId: payout.payout_id,
+            providerPayoutReference: event.providerPayoutReference,
+            reason: event.failureMessage,
+            occurredAt: event.occurredAt,
+          });
+        }
+        return { received: true, ignored: !failure.changed };
       }
       case "payout-readiness-updated":
         if (

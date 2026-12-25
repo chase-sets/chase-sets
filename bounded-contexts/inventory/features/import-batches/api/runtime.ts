@@ -48,6 +48,7 @@ import {
   INVENTORY_IMPORT_COMMIT_JOB_KIND,
   INVENTORY_IMPORT_CONNECTOR_SHADOW_JOB_KIND,
   INVENTORY_IMPORT_CREATE_JOB_KINDS,
+  INVENTORY_IMPORT_PRODUCT_RESOLUTION_JOB_KIND,
   INVENTORY_IMPORT_SNAPSHOT_JOB_KIND,
   isInventoryImportCreateJobKind,
 } from "../domain/job-kinds";
@@ -115,18 +116,6 @@ import {
   type InventoryConnectorShadowReceipt,
 } from "./connector-shadow";
 import {
-  initializeProductResolutionProgress,
-  normalizeProductResolutionPage,
-  productResolutionReceipt,
-  readProductResolutionProgress,
-  readProductResolutionReceipt,
-  ProductResolutionMaintenanceError,
-  PRODUCT_RESOLUTION_JOB_ID,
-  PRODUCT_RESOLUTION_UNIT_ID,
-  type ProductResolutionProgress,
-  type InventoryImportProductResolutionMaintenanceReceipt,
-} from "./product-resolution-maintenance";
-import {
   enqueueInventoryDraftListingMessage,
   processNextInventoryDraftListingDelivery,
   type InventoryDraftListingDelivery,
@@ -143,7 +132,6 @@ import {
 export type { InventoryDraftListingDelivery } from "./draft-listing-delivery";
 export type { InventoryDraftListingDeliveryResult } from "./draft-listing-delivery";
 export type { DraftListingHandoffScan } from "./draft-listing-retention";
-export type { InventoryImportProductResolutionMaintenanceReceipt } from "./product-resolution-maintenance";
 export type { InventoryConnectorLiveSnapshot, InventoryConnectorShadowReceipt } from "./connector-shadow";
 
 export type CreateInventoryImportBatch = Readonly<{
@@ -242,17 +230,6 @@ export type InventoryImportBatchServices = Readonly<{
     throwIfLeaseLost?: () => void;
   }) => Promise<number>;
   processNextImportDraftListingDelivery: () => Promise<InventoryDraftListingDeliveryResult>;
-  enqueueProductResolutionMaintenanceJob: (input?: {
-    validatorVersion?: number;
-    reactivateFailed?: boolean;
-  }) => Promise<InventoryImportBatchJob>;
-  processNextImportProductResolutionMaintenanceJob: (input: {
-    claimOwnerId: string;
-    claimTtlMs: number;
-    signal?: AbortSignal;
-    throwIfLeaseLost?: () => void;
-    normalizationEnabled?: boolean;
-  }) => Promise<number>;
   getImportBatchWorkUnitSummary: (input?: { jobId?: string | null }) => Promise<DurableJobWorkUnitSummary>;
   /**
    * Batch seller-SKU -> inventory-item resolution for cross-context callers
@@ -273,7 +250,7 @@ type InventoryImportBatchRuntimeDeps = Readonly<{
   rowItems?: InventoryItemServices;
   catalogItems: InventoryCatalogItemServices;
   draftListingDelivery?: InventoryDraftListingDelivery;
-  importProductRollout?: Readonly<{ normalizationEnabled: boolean; stockProgressionEnabled: boolean }>;
+  importProductRollout?: Readonly<{ stockProgressionEnabled: boolean }>;
   executeMutation?: <T>(
     family: "import-commit-row" | "import-resolve-row",
     targetId: string,
@@ -328,9 +305,7 @@ const IMPORT_BATCH_JOB_KIND_CREATE = INVENTORY_IMPORT_CREATE_JOB_KINDS[0];
 const IMPORT_BATCH_JOB_KIND_SNAPSHOT = INVENTORY_IMPORT_SNAPSHOT_JOB_KIND;
 const IMPORT_BATCH_JOB_KIND_CONNECTOR_SHADOW = INVENTORY_IMPORT_CONNECTOR_SHADOW_JOB_KIND;
 const IMPORT_BATCH_JOB_KIND_COMMIT = INVENTORY_IMPORT_COMMIT_JOB_KIND;
-export const INVENTORY_IMPORT_PRODUCT_RESOLUTION_MAINTENANCE_JOB_KIND = PRODUCT_RESOLUTION_JOB_ID;
-export const INVENTORY_IMPORT_PRODUCT_RESOLUTION_MAINTENANCE_UNIT_KIND = PRODUCT_RESOLUTION_UNIT_ID;
-const INVENTORY_IMPORT_PRODUCT_RESOLUTION_VALIDATOR_VERSION = 1;
+const IMPORT_BATCH_JOB_KIND_PRODUCT_RESOLUTION = INVENTORY_IMPORT_PRODUCT_RESOLUTION_JOB_KIND;
 
 function isCreateBatchJobKind(jobKind: string): boolean {
   return isInventoryImportCreateJobKind(jobKind);
@@ -354,7 +329,6 @@ export type InventoryImportBatchJobPayload = Readonly<{
     snapshotHash: string;
     rowCount: number;
   }>;
-  maintenance?: Readonly<{ validatorVersion: number }>;
 }>;
 
 export type InventoryImportBatchJobProgress = Readonly<{
@@ -363,13 +337,11 @@ export type InventoryImportBatchJobProgress = Readonly<{
   total: number;
   currentRowId: string | null;
   message: string | null;
-  maintenance?: ProductResolutionProgress;
 }>;
 
 export type InventoryImportBatchJobResult = Readonly<{
   batch?: InventoryImportBatchDetail;
   commandReceipt?: CommandReceiptMetadata | null;
-  maintenanceReceipt?: InventoryImportProductResolutionMaintenanceReceipt;
 }>;
 
 export type InventoryImportBatchJob = DurableJobRecord<
@@ -1212,9 +1184,15 @@ export function indexInventoryImportCommitRows(
 }
 
 export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRuntimeDeps): InventoryImportBatchServices {
-  const readBatch = (batchId: string, accountId: string, page?: Readonly<{ limit: number; offset?: number }>) =>
+  const readBatch = (
+    batchId: string,
+    accountId: string,
+    page?: Readonly<{ limit: number; offset?: number }>,
+    options?: Readonly<{ itemNames?: boolean }>,
+  ) =>
     getImportBatch(deps.db, batchId, accountId, page, {
       stockProgressionEnabled: deps.importProductRollout?.stockProgressionEnabled,
+      ...options,
     });
   const validateRow = createInventoryImportRowValidator(deps);
   const jobStore = createPostgresDurableJobStore<
@@ -1227,7 +1205,8 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       jobsTable: "inventory_import_batch_jobs",
       eventsTable: "inventory_import_batch_job_events",
       retentionExemptJobKinds: [
-        INVENTORY_IMPORT_PRODUCT_RESOLUTION_MAINTENANCE_JOB_KIND,
+        // Retired work: its one row is the receipt that the repair finished.
+        IMPORT_BATCH_JOB_KIND_PRODUCT_RESOLUTION,
         IMPORT_BATCH_JOB_KIND_CREATE,
         IMPORT_BATCH_JOB_KIND_SNAPSHOT,
         // A shadow's job is its replay identity; it goes only with the shadow's own cleanup.
@@ -1402,7 +1381,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     const expectedRowFingerprint = params.expectedRowFingerprint;
 
     const decide = async () => {
-      const detail = await readBatch(params.batchId, params.accountId);
+      const detail = await readBatch(params.batchId, params.accountId, undefined, { itemNames: false });
       const row = detail?.rows.find((candidate) => candidate.row_id === params.rowId);
       if (!detail || !row) {
         throw new ImportRowResolveConflict("row_not_found");
@@ -1528,7 +1507,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       await decide();
     }
 
-    const nextDetail = await readBatch(params.batchId, params.accountId);
+    const nextDetail = await readBatch(params.batchId, params.accountId, undefined, { itemNames: false });
     if (!nextDetail) {
       throw new ImportRowResolveConflict("row_not_found");
     }
@@ -1788,7 +1767,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     if (deps.importProductRollout?.stockProgressionEnabled === false) {
       throw new InventoryDomainError("Import stock progression is disabled; Product review remains available.");
     }
-    const detail = await getImportBatch(deps.db, params.batchId, params.accountId);
+    const detail = await getImportBatch(deps.db, params.batchId, params.accountId, undefined, { itemNames: false });
     if (!detail) {
       throw new InventoryDomainError("Import batch not found.");
     }
@@ -1971,7 +1950,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     }
 
     await refreshBatchCounts(deps.db, params.batchId);
-    const committed = await getImportBatch(deps.db, params.batchId, params.accountId);
+    const committed = await getImportBatch(deps.db, params.batchId, params.accountId, undefined, { itemNames: false });
     if (!committed) {
       throw new InventoryDomainError("Import batch not found.");
     }
@@ -2393,267 +2372,6 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     return job;
   }
 
-  async function enqueueProductResolutionMaintenanceJob(
-    input: {
-      validatorVersion?: number;
-      reactivateFailed?: boolean;
-    } = {},
-  ): Promise<InventoryImportBatchJob> {
-    const validatorVersion = input.validatorVersion ?? INVENTORY_IMPORT_PRODUCT_RESOLUTION_VALIDATOR_VERSION;
-    if (!Number.isSafeInteger(validatorVersion) || validatorVersion < 1 || validatorVersion > 2_147_483_647) {
-      throw new InventoryDomainError("Product resolution validator version must be a positive PostgreSQL integer.");
-    }
-    const jobId = PRODUCT_RESOLUTION_JOB_ID;
-    const existing = await jobStore.get(jobId);
-    if (existing) {
-      if (existing.jobKind !== INVENTORY_IMPORT_PRODUCT_RESOLUTION_MAINTENANCE_JOB_KIND) {
-        throw new InventoryDomainError("Product maintenance job identity is occupied by another workflow.");
-      }
-      const existingVersion = existing.payload.maintenance?.validatorVersion;
-      if (
-        !Number.isSafeInteger(existingVersion) ||
-        !existingVersion ||
-        existingVersion < 1 ||
-        existingVersion > 2_147_483_647
-      ) {
-        throw new InventoryDomainError("Product maintenance has invalid retained validator identity.");
-      }
-      if (existing.result?.maintenanceReceipt) {
-        if (existing.status !== "completed")
-          throw new InventoryDomainError("Product maintenance receipt is not bound to a completed job.");
-        if (readProductResolutionReceipt(existing.result.maintenanceReceipt).validatorVersion !== existingVersion) {
-          throw new InventoryDomainError("Product maintenance receipt validator identity does not match its job.");
-        }
-        return existing;
-      }
-      if (existing.status === "completed")
-        throw new InventoryDomainError("Completed Product maintenance is missing its receipt.");
-      if (existing.status === "failed") {
-        const state = readProductResolutionProgress(existing.progress.maintenance);
-        if (state.validatorVersion !== existingVersion)
-          throw new InventoryDomainError("Product maintenance retained progress does not match its validator.");
-        if (!input.reactivateFailed || validatorVersion <= state.validatorVersion) {
-          throw new InventoryDomainError(
-            "Failed Product maintenance requires fenced higher-validatorVersion reactivation of the same job and unit.",
-          );
-        }
-        const reactivated = await workUnitStore.requeueFailed({
-          jobId,
-          unitId: PRODUCT_RESOLUTION_UNIT_ID,
-          expectedPayload: existing.payload,
-          expectedProgress: existing.progress,
-          payload: { ...existing.payload, maintenance: { validatorVersion } },
-          progress: {
-            ...existing.progress,
-            phase: "queued",
-            message: "Product maintenance reactivated.",
-            maintenance: readProductResolutionProgress({ ...state, validatorVersion, poison: null }),
-          },
-        });
-        if (!reactivated) throw new InventoryDomainError("Product maintenance reactivation fence changed.");
-        return (await jobStore.get(jobId))!;
-      }
-      if (
-        (input.validatorVersion !== undefined && validatorVersion !== existing.payload.maintenance?.validatorVersion) ||
-        input.reactivateFailed
-      ) {
-        throw new InventoryDomainError("Active Product maintenance cannot be replaced by another validator version.");
-      }
-      await enqueueProductMaintenanceUnit(jobId);
-      return existing;
-    }
-    const job = await jobStore.enqueue({
-      jobId,
-      jobKind: INVENTORY_IMPORT_PRODUCT_RESOLUTION_MAINTENANCE_JOB_KIND,
-      payload: { accountId: "system", maintenance: { validatorVersion } },
-      progress: importBatchJobProgress("queued", 0, 0, null, "Product resolution maintenance queued."),
-      eventContext: null,
-    });
-    await enqueueProductMaintenanceUnit(jobId);
-    return job;
-  }
-
-  async function enqueueProductMaintenanceUnit(jobId: string) {
-    await workUnitStore.enqueue({
-      jobId,
-      units: [
-        {
-          unitId: INVENTORY_IMPORT_PRODUCT_RESOLUTION_MAINTENANCE_UNIT_KIND,
-          unitKind: INVENTORY_IMPORT_PRODUCT_RESOLUTION_MAINTENANCE_UNIT_KIND,
-          payload: { rowNumber: 0 },
-        },
-      ],
-    });
-  }
-
-  async function processNextImportProductResolutionMaintenanceJob(input: {
-    claimOwnerId: string;
-    claimTtlMs: number;
-    signal?: AbortSignal;
-    throwIfLeaseLost?: () => void;
-    normalizationEnabled?: boolean;
-  }): Promise<number> {
-    if (input.normalizationEnabled === false || deps.importProductRollout?.normalizationEnabled === false) return 0;
-    const claimResult = await workUnitStore.claimNext({
-      claimOwnerId: input.claimOwnerId,
-      claimTtlMs: input.claimTtlMs,
-      workflowMaxActiveClaims: 1,
-      jobMaxActiveClaims: 1,
-      jobKinds: [INVENTORY_IMPORT_PRODUCT_RESOLUTION_MAINTENANCE_JOB_KIND],
-      jobId: PRODUCT_RESOLUTION_JOB_ID,
-      unitId: PRODUCT_RESOLUTION_UNIT_ID,
-      laneName: "maintenance",
-    });
-    const claim = claimResult.claim;
-    if (!claim) return 0;
-    const fence = {
-      jobId: claim.job.jobId,
-      unitId: claim.unit.unitId,
-      claimOwnerId: claim.claimOwnerId,
-      claimToken: claim.claimToken,
-      claimTtlMs: input.claimTtlMs,
-    };
-    let progress = claim.job.progress;
-    const checkLease = () => {
-      input.throwIfLeaseLost?.();
-      if (input.signal?.aborted) throw new InventoryDomainError("Product resolution maintenance was cancelled.");
-    };
-    try {
-      checkLease();
-      const validatorVersion =
-        claim.job.payload.maintenance?.validatorVersion ?? INVENTORY_IMPORT_PRODUCT_RESOLUTION_VALIDATOR_VERSION;
-      if (!progress.maintenance) {
-        const initialized = await workUnitStore.checkpoint({
-          ...fence,
-          resolveProgress: async (db, current) => ({
-            ...current,
-            phase: "processing",
-            maintenance: await initializeProductResolutionProgress(db, validatorVersion),
-          }),
-        });
-        if (!initialized) throw new InventoryDomainError("Product maintenance claim was lost during initialization.");
-        progress = initialized;
-      }
-      for (;;) {
-        checkLease();
-        let exhausted = false;
-        const checkpoint = await workUnitStore.checkpoint({
-          ...fence,
-          resolveProgress: async (db, current) => {
-            const state = readProductResolutionProgress(current.maintenance);
-            if (state.validatorVersion !== validatorVersion)
-              throw new InventoryDomainError("Product maintenance checkpoint validator does not match its job.");
-            const transactionStore = createPostgresDurableJobWorkUnitStore<
-              InventoryImportBatchJobPayload,
-              InventoryImportBatchJobProgress,
-              InventoryImportBatchJobResult,
-              InventoryImportBatchWorkUnitPayload,
-              InventoryImportBatchWorkUnitResult
-            >(
-              db,
-              {
-                jobsTable: "inventory_import_batch_jobs",
-                eventsTable: "inventory_import_batch_job_events",
-                workUnitsTable: "inventory_import_batch_work_units",
-              },
-              { workflowName: "inventory.import-batch" },
-            );
-            const result = await normalizeProductResolutionPage(db, state, async () => {
-              checkLease();
-              if (!(await transactionStore.renewClaim(fence)))
-                throw new InventoryDomainError("Product maintenance claim expired.");
-            });
-            exhausted = result.exhausted;
-            return {
-              ...current,
-              phase: "processing",
-              completed: result.state.scannedCount,
-              total: result.state.scannedCount,
-              currentRowId: result.state.finalCursor?.rowId ?? null,
-              maintenance: result.state,
-            };
-          },
-        });
-        if (!checkpoint) throw new InventoryDomainError("Product maintenance claim was lost during checkpoint.");
-        progress = checkpoint;
-        if (exhausted) break;
-      }
-      const outcome = await workUnitStore.recordTerminal({
-        jobId: claim.job.jobId,
-        unitId: claim.unit.unitId,
-        claimOwnerId: claim.claimOwnerId,
-        claimToken: claim.claimToken,
-        state: "completed",
-        unitResult: { rowId: PRODUCT_RESOLUTION_UNIT_ID, status: "rejected" },
-        parentProgress: progress,
-        completeJob: true,
-        resolveParentUpdate: async (db) => {
-          checkLease();
-          const receipt = await productResolutionReceipt(db, readProductResolutionProgress(progress.maintenance));
-          return {
-            parentProgress: {
-              ...progress,
-              phase: "completed",
-              currentRowId: null,
-              message: "Product resolution maintenance completed.",
-            },
-            parentResult: { maintenanceReceipt: receipt },
-            completeJob: true,
-          };
-        },
-      });
-      if (outcome !== "recorded") {
-        throw new InventoryDomainError("Product resolution maintenance claim was lost before completion.");
-      }
-      return 1;
-    } catch (error) {
-      if (isImportBatchJobHandoff(error, input)) {
-        await workUnitStore.releaseClaim(fence);
-        return 0;
-      }
-      if (!progress.maintenance) {
-        await workUnitStore.releaseClaim(fence);
-        throw error;
-      }
-      const previous = readProductResolutionProgress(progress.maintenance);
-      const rowId =
-        error instanceof ProductResolutionMaintenanceError ? error.rowId : (previous.finalCursor?.rowId ?? "");
-      const errorClass = error instanceof ProductResolutionMaintenanceError ? error.errorClass : "checkpoint";
-      const attempts = Math.min(3, previous.poison?.rowId === rowId ? previous.poison.attempts + 1 : 1);
-      const failed = await workUnitStore.checkpoint({
-        ...fence,
-        resolveProgress: async (_db, current) => ({
-          ...current,
-          message: `Product maintenance ${errorClass}; row=${rowId.slice(0, 200)}; attempt=${attempts}/3.`,
-          maintenance: readProductResolutionProgress({
-            ...previous,
-            recoveryRowId: errorClass === "convergence" ? rowId : previous.recoveryRowId,
-            poison: { rowId: rowId.slice(0, 200), cursor: previous.finalCursor, errorClass, attempts },
-          }),
-        }),
-      });
-      if (!failed) return 0;
-      progress = failed;
-      if (attempts < 3) {
-        await workUnitStore.releaseClaim(fence);
-        return 1;
-      }
-      await workUnitStore.recordTerminal({
-        jobId: claim.job.jobId,
-        unitId: claim.unit.unitId,
-        claimOwnerId: claim.claimOwnerId,
-        claimToken: claim.claimToken,
-        state: "failed",
-        unitResult: { rowId: claim.unit.unitId, status: "rejected" },
-        errorMessage: progress.message,
-        parentProgress: { ...progress, phase: "failed" },
-        parentResult: claim.job.result,
-        failJob: true,
-      });
-      return 1;
-    }
-  }
-
   return {
     getBatch: (batchId, accountId, page) => readBatch(batchId, accountId, page ?? { limit: 100 }),
     listBatches: (params) => listImportBatches(deps.db, params),
@@ -2702,7 +2420,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       };
     },
     enqueueCommitBatchJob: async (params, context) => {
-      const detail = await readBatch(params.batchId, params.accountId);
+      const detail = await readBatch(params.batchId, params.accountId, undefined, { itemNames: false });
       if (!detail) {
         throw new InventoryDomainError("Import batch not found.");
       }
@@ -3016,8 +2734,6 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     },
     processNextImportDraftListingDelivery: () =>
       processNextInventoryDraftListingDelivery(deps.db, deps.draftListingDelivery),
-    enqueueProductResolutionMaintenanceJob,
-    processNextImportProductResolutionMaintenanceJob,
     getImportBatchWorkUnitSummary: (input = {}) => workUnitStore.summarize(input),
   };
 
@@ -3122,7 +2838,13 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
           });
           let parentResult = claim.job.result;
           if (census.complete) {
-            const completedBatch = await getImportBatch(db, batchId, accountId, { limit: 10_000 });
+            const completedBatch = await getImportBatch(
+              db,
+              batchId,
+              accountId,
+              { limit: 10_000 },
+              { itemNames: false },
+            );
             if (!completedBatch) throw new InventoryDomainError("Import batch not found.");
             parentResult = { batch: completedBatch };
           }

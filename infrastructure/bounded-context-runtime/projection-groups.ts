@@ -6,6 +6,7 @@ import type {
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
 import { compareGlobalPosition, type GlobalPosition } from "@chase-sets/event-core/storage";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { ProjectionDrainMemory } from "./projection-drain-memory";
 import { withProjectionTransaction } from "./projection-transactions";
 import { PROJECTION_GROUP_GENERATIONS_TABLE, PROJECTION_GROUP_REVISIONS_TABLE, SQL_IDENTIFIER_RE } from "./schema";
 import type {
@@ -1358,16 +1359,23 @@ async function syncProjectionGroupsInOrder(
  * Drains groups in order until a pass applies nothing. A group held by a dependency wait gets another
  * pass, because the group it waits on may have drained before the event was appended. A group held
  * twice on one event fails, whatever the other groups applied in between.
+ * With a memory, a pass goes over a group that it proves has nothing to apply. `visitEveryGroup` makes
+ * the first pass visit them all.
  */
 async function drainProjectionGroupsInOrder(
   groups: readonly ContextProjectionGroup[],
   drain: (group: ContextProjectionGroup) => Promise<number>,
+  memory?: ProjectionDrainMemory,
+  visitEveryGroup = false,
 ): Promise<void> {
   let previousHolds: ReadonlyMap<ContextProjectionGroup, string> = new Map();
-  for (;;) {
+  for (let firstPass = true; ; firstPass = false) {
     let processed = 0;
     const holds = new Map<ContextProjectionGroup, string>();
+    // Read once a pass: anything a pass applies causes another pass, which reads again.
+    const settled = firstPass && visitEveryGroup ? undefined : await memory?.readSettledGroups(groups);
     for (const group of groups) {
+      if (settled?.has(group)) continue;
       try {
         processed += await drain(group);
       } catch (error) {
@@ -1496,7 +1504,12 @@ export async function syncContextProjectionGroups(
   );
 }
 
-/** Drain every declared projection group, optionally fencing each group. */
+/**
+ * Drain every declared projection group, optionally fencing each group. A caller that drains one runtime
+ * repeatedly may pass one memory to every call. A drain that settles idle checkpoints visits every group
+ * once, because an earlier drain may have left one behind its source head. That visit saves the checkpoint
+ * at the head, so a later pass goes over the group until its source grows again.
+ */
 export async function drainProjectionGroups(
   runtime: Readonly<{
     projectionGroups: readonly ContextProjectionGroup[];
@@ -1504,6 +1517,7 @@ export async function drainProjectionGroups(
   }>,
   context?: ProjectionRunContext,
   runWithLease?: ProjectionGroupLeaseRunner,
+  memory?: ProjectionDrainMemory,
 ): Promise<void> {
   if (runWithLease && runtime.subscriptionRunners) {
     const groupedRunnerKeys = new Set(
@@ -1516,8 +1530,11 @@ export async function drainProjectionGroups(
       throw new Error("Runtime has ungrouped subscriptions; refusing an unleased seed drain.");
     }
   }
-  await drainProjectionGroupsInOrder(sortProjectionGroups(runtime.projectionGroups), (group) =>
-    drainProjectionGroup(group, context, runWithLease),
+  await drainProjectionGroupsInOrder(
+    sortProjectionGroups(runtime.projectionGroups),
+    (group) => drainProjectionGroup(group, context, runWithLease, memory),
+    memory,
+    context?.settleIdleCheckpoints === true,
   );
 }
 
@@ -1525,13 +1542,17 @@ function drainProjectionGroup(
   group: ContextProjectionGroup,
   context: ProjectionRunContext | undefined,
   runWithLease: ProjectionGroupLeaseRunner | undefined,
+  memory?: ProjectionDrainMemory,
 ): Promise<number> {
   const { subscriptionRunners } = group;
+  const drain = async (runContext: ProjectionRunContext | undefined) => {
+    const processed = await drainContextProcesses({ subscriptionRunners }, runContext);
+    await memory?.recordSettled(group);
+    return processed;
+  };
   return runWithLease
-    ? runWithLease(group, context?.signal, (leaseContext) =>
-        drainContextProcesses({ subscriptionRunners }, mergeProjectionRunContexts(context, leaseContext)),
-      )
-    : drainContextProcesses({ subscriptionRunners }, context);
+    ? runWithLease(group, context?.signal, (leaseContext) => drain(mergeProjectionRunContexts(context, leaseContext)))
+    : drain(context);
 }
 
 function mergeProjectionRunContexts(

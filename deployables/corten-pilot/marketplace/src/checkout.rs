@@ -7,9 +7,9 @@
 //! `/checkout/payments/{id}`.
 //!
 //! A purchase intent (an offer's checkout, `source_type` `offer-intent`, marketplace's
-//! `isOfferIntent`) makes no order and takes no payment: every step but payment is a form (it is
-//! neither a signed-in buy checkout nor a guest's, so nothing collapses into a row), the email is
-//! optional, the summary prices each line at its offer and says No payment today, and Submit offer
+//! `isOfferIntent`) makes no order and takes no payment, and an accepted offer always ships standard,
+//! so its steps are contact, delivery and review: each is a form (it is neither a signed-in buy checkout
+//! nor a guest's, so nothing collapses into a row), the email is optional, the summary prices each line at its offer and says No payment today, and Submit offer
 //! confirms it. The Checkout API submits the offer; the page then shows it, read after the write.
 //! The wallet, saved addresses, saved methods and Payments' quote are not read for it, as
 //! marketplace's page shows none of them.
@@ -49,8 +49,8 @@ use serde_json::json;
 
 use crate::{
     api::{
-        ApiError, AuthenticityChoice, CheckoutSession, CheckoutSessions as _, ConfirmBody, ConfirmRefusal, FulfillmentPreview,
-        PaymentPreview, PaymentStart, PaymentSummary, SavedAddress, SavedInstrument, SellerGroup, SessionAddress, Wallet,
+        ApiError, AuthenticityChoice, CheckoutSession, CheckoutSessions as _, ConfirmBody, ConfirmRefusal, DeliveryEstimate,
+        FulfillmentPreview, PaymentPreview, PaymentStart, PaymentSummary, SavedAddress, SavedInstrument, SessionAddress, Wallet,
     },
     app::{ACCOUNTS_VIEW, GUEST_CHECKOUT, ORDERS_MANAGE, PAYOUTS_VIEW, Shared, sign_in, sign_in_back_to, url},
     auth::{CheckoutBuyer, Viewer},
@@ -471,6 +471,15 @@ async fn settle_contact(
     }
 }
 
+/// When an order is expected, over all its sellers.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Arrival<'a> {
+    pub earliest: &'a str,
+    pub latest: &'a str,
+    pub packages: u64,
+    pub signature: bool,
+}
+
 /// The page, worked out from the reads (`useCheckoutSessionModel` for a signed-in buyer).
 pub struct Screen {
     pub session: CheckoutSession,
@@ -751,7 +760,7 @@ impl Screen {
         let first_group = preview.as_ref().and_then(|p| p.seller_groups.first()).is_some();
         // A guest's steps other than its contact are never rows (`signedInBuyCheckout`), and its
         // contact cannot be opened again (`canEditCollapsedContact`). A purchase intent's steps are
-        // all forms, and it has no payment step.
+        // all forms, and it has no shipping or payment step.
         let rows = !guest && !offer;
         // Only Auth's answer, never a shipping value, makes a guest's contact ready.
         let contact = match &guest_contact {
@@ -768,7 +777,7 @@ impl Screen {
             payment: payment_ready,
             show_contact: !contact || (!guest && edit == Some(Edit::Contact)),
             show_delivery: !delivery || edit == Some(Edit::Delivery),
-            show_shipping: !first_group || edit == Some(Edit::Shipping),
+            show_shipping: !offer && (!first_group || edit == Some(Edit::Shipping)),
             show_payment: !offer && (!payment_ready || edit == Some(Edit::Payment)),
         };
 
@@ -885,8 +894,20 @@ impl Screen {
             .unwrap_or_else(|| self.address.email.as_deref().unwrap_or(""))
     }
 
-    pub fn first_group(&self) -> Option<&SellerGroup> {
-        self.preview.as_ref().and_then(|p| p.seller_groups.first())
+    /// When the whole order is expected, across every seller: the first package's earliest day to
+    /// the last one's latest, how many packages, and whether any of them must be signed for.
+    pub fn arrival(&self) -> Option<Arrival<'_>> {
+        let groups = &self.preview.as_ref()?.seller_groups;
+        let days = |day: fn(&DeliveryEstimate) -> &str| {
+            groups.iter().map(move |g| day(&g.delivery_estimate)).filter(|day| !day.trim().is_empty())
+        };
+        (!groups.is_empty()).then(|| Arrival {
+            // The API sends days as `2026-11-04`, which sort as they fall.
+            earliest: days(|e| &e.earliest_date).min().unwrap_or(""),
+            latest: days(|e| &e.latest_date).max().unwrap_or(""),
+            packages: groups.iter().map(|g| g.delivery_estimate.package_count).sum(),
+            signature: groups.iter().any(|g| g.postage_requirements.signature_required),
+        })
     }
 
     /// Only Payments quotes the payable total. Fulfillment's preview excludes the checkout fee.
@@ -1390,7 +1411,7 @@ pub(crate) async fn write(
                 Err(error) => return refused(error, here).await,
             };
             let writes = async {
-                let a = caller.select_shipping_option(&id, &option).await?;
+                let a = select_shipping_option(&caller, &session, &option).await?;
                 let b = caller.select_shipping_address(&id, &address).await?;
                 let c = select_authenticity_check(&caller, &session, &form).await?;
                 Ok::<_, ApiError>([a, b, c])
@@ -1460,7 +1481,7 @@ pub(crate) async fn write(
             let mut receipts = Vec::new();
             if !committed && !choices_go_with_confirm {
                 let writes = async {
-                    let a = caller.select_shipping_option(&id, &option).await?;
+                    let a = select_shipping_option(&caller, &session, &option).await?;
                     let b = select_authenticity_check(&caller, &session, &form).await?;
                     Ok::<_, ApiError>([a, b])
                 };
@@ -1482,7 +1503,7 @@ pub(crate) async fn write(
                 // Refreshing the review starts no payment, so a guest's choices are written here.
                 if choices_go_with_confirm {
                     let writes = async {
-                        let a = caller.select_shipping_option(&id, &option).await?;
+                        let a = select_shipping_option(&caller, &session, &option).await?;
                         let b = select_authenticity_check(&caller, &session, &form).await?;
                         Ok::<_, ApiError>([a, b])
                     };
@@ -1523,7 +1544,7 @@ pub(crate) async fn write(
                 fulfillment_preview_revision: reviewed(&form.fulfillment_preview_revision).map(str::to_owned),
                 acknowledged_material_changes: form.acknowledged_material_changes == "true",
                 shipping_address: address,
-                shipping_option: (choices_go_with_confirm && !committed).then(|| option.clone()),
+                shipping_option: (choices_go_with_confirm && !committed && !offer).then(|| option.clone()),
                 authenticity_check_opt_in: (choices_go_with_confirm && !committed && !offer).then(|| AuthenticityChoice {
                     selected: form.opted_in(),
                     quote_fingerprint: form.quote().map(str::to_owned),
@@ -1651,6 +1672,18 @@ pub(crate) async fn write(
     }
 }
 
+/// Writes the shipping option, except for a purchase intent: an accepted offer always ships standard.
+async fn select_shipping_option(
+    caller: &crate::api::Caller<'_>,
+    session: &CheckoutSession,
+    option: &str,
+) -> Result<Option<Receipt>, ApiError> {
+    if session.source_type == "offer-intent" {
+        return Ok(None);
+    }
+    caller.select_shipping_option(&session.session_id, option).await
+}
+
 /// Writes the authenticity check choice, except for a purchase intent, which Checkout refuses it
 /// for; marketplace's action skips it for one too (chase-sets/chase-sets#10821).
 async fn select_authenticity_check(
@@ -1684,7 +1717,7 @@ async fn record_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{AuthenticityOffer, FeeQuote, PreviewLine, PreviewTotals};
+    use crate::api::{AuthenticityOffer, FeeQuote, PostageRequirements, PreviewLine, PreviewTotals, SellerGroup};
 
     #[test]
     fn pay_now_follows_only_stripes_hosted_check() {
@@ -1855,6 +1888,31 @@ mod tests {
         assert_eq!(screen.notice, Some(Notice::ReviewUpdated));
         let place = Place { payment_method_category: Some("cash".into()), ..Place::default() };
         assert_eq!(Screen::new(reads(vec![home()], true), place, None).method, "card");
+    }
+
+    #[test]
+    fn the_delivery_estimate_covers_every_seller() {
+        let group = |earliest: &str, latest: &str, packages, signature_required| SellerGroup {
+            delivery_estimate: DeliveryEstimate {
+                earliest_date: earliest.into(),
+                latest_date: latest.into(),
+                package_count: packages,
+            },
+            postage_requirements: PostageRequirements { signature_required },
+            ..Default::default()
+        };
+        let mut r = reads(vec![home()], true);
+        let preview = r.session.fulfillment_preview_snapshot.as_mut().unwrap();
+        preview.seller_groups = vec![
+            group("2026-11-04", "2026-11-09", 1, false),
+            group("2026-11-02", "2026-11-06", 2, true),
+            group("", "", 0, false),
+        ];
+        let screen = Screen::new(r, Place::default(), None);
+        assert_eq!(
+            screen.arrival(),
+            Some(Arrival { earliest: "2026-11-02", latest: "2026-11-09", packages: 3, signature: true })
+        );
     }
 
     #[test]

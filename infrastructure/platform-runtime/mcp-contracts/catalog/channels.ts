@@ -1,0 +1,159 @@
+import { agentOAuthScopesForPermissions } from "@chase-sets/auth-context";
+import {
+  type McpServiceDescriptor,
+  arrayProperty,
+  booleanProperty,
+  integerProperty,
+  nullableProperty,
+  objectSchema,
+  readBoundary,
+  readTool,
+  service,
+  stringProperty,
+} from "@chase-sets/platform-runtime/mcp-contracts/builders";
+
+/** What a sale earned shows the seller's costs and margins, so it needs every permission those come from. */
+const saleEarningsPermissions = ["orders.view", "inventory.view", "payouts.view"] as const;
+
+const saleChannels = ["tcgplayer", "ebay"] as const;
+const earningsParts = ["total", "refund", "fees", "postage", "cost"] as const;
+
+const saleEarningsOutputSchema = objectSchema(
+  {
+    accountId: stringProperty("Authenticated account scope."),
+    days: integerProperty("Length of the period in days."),
+    limited: booleanProperty("True when the period has more sales than are added up; the newest are used."),
+    orderCount: integerProperty("Sales in the period."),
+    completeCount: integerProperty("Sales whose every part is known. Only these are in the totals."),
+    missing: {
+      type: "object",
+      description: "How many of the sales left out of the totals lack each part. One sale can lack several.",
+      additionalProperties: false,
+      required: earningsParts,
+      properties: {
+        total: integerProperty("Sales whose order total is not known."),
+        refund: integerProperty("Sales whose refunds are not known."),
+        fees: integerProperty("Sales whose TCGplayer or eBay fees are not known."),
+        postage: integerProperty("Sales with no recorded postage."),
+        cost: integerProperty("Sales with a card whose cost is not known."),
+      },
+    },
+    gross: stringProperty(
+      "Order totals of the complete sales before refunds, in US dollars. eBay's leave out the sales tax eBay collects.",
+    ),
+    refund: stringProperty("Refunds on the complete sales, in US dollars."),
+    fees: stringProperty("Fees TCGplayer and eBay reported on the complete sales, in US dollars."),
+    postage: stringProperty("Postage bought for the complete sales, in US dollars."),
+    cost: stringProperty("What the cards of the complete sales cost, in US dollars."),
+    earned: stringProperty("What the complete sales earned after all of these, in US dollars. It can be negative."),
+    estimated: booleanProperty("True when a total includes an estimated cost or a refund whose fees may change."),
+    items: arrayProperty("One page of the period's sales, newest first.", {
+      type: "object",
+      description: "What one sale earned. An amount is null when it is not known, never zero.",
+      additionalProperties: false,
+      required: [
+        "channel",
+        "orderNumber",
+        "soldAt",
+        "quantity",
+        "gross",
+        "refund",
+        "fees",
+        "postage",
+        "cost",
+        "earned",
+        "missing",
+        "estimated",
+        "uncostedItemId",
+      ],
+      properties: {
+        channel: stringProperty("Where the order was sold.", saleChannels),
+        orderNumber: stringProperty("The channel's order number."),
+        soldAt: stringProperty("When the order was placed."),
+        quantity: integerProperty("Units sold."),
+        gross: nullableProperty({
+          type: "string",
+          description:
+            "The order total before refunds, in US dollars. For eBay, items and delivery after discounts, without the sales tax eBay collects.",
+        }),
+        refund: nullableProperty({ type: "string", description: "What was refunded, in US dollars." }),
+        fees: nullableProperty({
+          type: "string",
+          description: "The fees TCGplayer or eBay reported on the order, in US dollars.",
+        }),
+        postage: nullableProperty({ type: "string", description: "Postage bought, in US dollars." }),
+        cost: nullableProperty({ type: "string", description: "What the cards cost, in US dollars." }),
+        earned: nullableProperty({
+          type: "string",
+          description: "What is left after every part that is known, in US dollars. Not final while a part is missing.",
+        }),
+        missing: arrayProperty("The parts that are not known.", stringProperty("Part.", earningsParts)),
+        estimated: booleanProperty("True when the cost is an estimate or the sale has a refund."),
+        uncostedItemId: nullableProperty({
+          type: "string",
+          description: "An inventory item whose cost the seller can still record.",
+        }),
+      },
+    }),
+    next: nullableProperty({ type: "integer", description: "Offset of the next page, or null on the last." }),
+    previous: nullableProperty({ type: "integer", description: "Offset of the previous page, or null on the first." }),
+  },
+  [
+    "accountId",
+    "days",
+    "limited",
+    "orderCount",
+    "completeCount",
+    "missing",
+    "gross",
+    "refund",
+    "fees",
+    "postage",
+    "cost",
+    "earned",
+    "estimated",
+    "items",
+    "next",
+    "previous",
+  ],
+);
+
+export const channelsService = {
+  ...service(
+    "channels",
+    "Channels",
+    "bounded-contexts/channels",
+    "Connected sales channels and what their sales earned.",
+    "orders.view",
+    ["sale"],
+  ),
+  resources: [],
+  tools: [
+    {
+      ...readTool(
+        "channels",
+        "get-sale-earnings",
+        "Get Sale Earnings",
+        "Read what TCGplayer and eBay sales earned after refunds, fees, postage and the cards' cost, and which parts are still unknown.",
+        "orders.view",
+        objectSchema(
+          {
+            accountId: stringProperty("Authenticated account scope."),
+            days: integerProperty("Length of the period: 7, 30 or 90 days. 30 when left out."),
+            offset: integerProperty("Number of sales to skip."),
+          },
+          ["accountId"],
+        ),
+        "sale-earnings",
+        ["Use to report what sales earned. Say how many sales are left out because a part is not known."],
+      ),
+      availability: "available",
+      permissionBoundary: {
+        ...readBoundary("orders.view"),
+        requiredPermissions: saleEarningsPermissions,
+        requiredScopes: agentOAuthScopesForPermissions(saleEarningsPermissions),
+      },
+      outputSchema: saleEarningsOutputSchema,
+    },
+  ],
+} as const satisfies McpServiceDescriptor;

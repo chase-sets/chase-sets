@@ -9,6 +9,23 @@ export const marketplaceRetentionSweeps: readonly BcRetentionSweep[] = [
     intervalMs: 24 * 60 * 60 * 1_000,
     batchLimit: 500,
   },
+  {
+    name: "old-unlisted-stock-reviews",
+    tableName: "marketplace_unlisted_stock_reviews",
+    predicateSql: "candidate.status IN ('ready', 'completed') AND candidate.updated_at < now() - interval '30 days'",
+    orderBySql: "candidate.updated_at ASC",
+    intervalMs: 24 * 60 * 60 * 1_000,
+    batchLimit: 500,
+  },
+  {
+    name: "old-unlisted-stock-review-items",
+    tableName: "marketplace_unlisted_stock_review_items",
+    predicateSql:
+      "NOT EXISTS (SELECT 1 FROM marketplace_unlisted_stock_reviews AS review WHERE review.account_id = candidate.account_id)",
+    orderBySql: "candidate.updated_at ASC",
+    intervalMs: 24 * 60 * 60 * 1_000,
+    batchLimit: 5_000,
+  },
 ];
 
 export const marketplaceRetentionExemptions: readonly BcRetentionExemption[] = [

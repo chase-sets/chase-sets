@@ -167,8 +167,13 @@
 .table tr[data-priority="info"] {
   box-shadow: inset 3px 0 var(--color-primary);
 }
-.table tbody tr:is(:hover, :focus-within) {
+.table tbody tr:focus-within {
   background: color-mix(in srgb, var(--color-primary) 6%, var(--color-surface));
+}
+@media (hover: hover) {
+  .table tbody tr:hover {
+    background: color-mix(in srgb, var(--color-primary) 6%, var(--color-surface));
+  }
 }
 .item,
 .scope {

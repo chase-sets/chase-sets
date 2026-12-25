@@ -9,6 +9,12 @@
   max-width: 48rem;
   min-width: 0;
 }
+.header p,
+.section p,
+.tight p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .title {
   margin: 0;
   font: 600 1.875rem/1.2 var(--font-display);
@@ -16,23 +22,28 @@
 }
 .part-title {
   margin: 0;
-  font: 600 1.125rem/1.4 var(--font-display);
+  font: 600 1.25rem/1.35 var(--font-display);
   overflow-wrap: anywhere;
 }
-.goal-name {
+.sub-title {
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
-.muted {
+.eyebrow {
   margin: 0;
   color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
-}
-.strong {
-  margin: 0;
+  font-size: 0.875rem;
   font-weight: 600;
-  overflow-wrap: anywhere;
+}
+.muted {
+  color: var(--color-text-secondary);
+}
+.small {
+  color: var(--color-text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 400;
 }
 .code {
   font-family: var(--font-mono, monospace);
@@ -43,12 +54,11 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-  align-items: center;
-  margin: 0;
+  margin-block-start: var(--space-2);
 }
 .tight {
   display: grid;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-width: 0;
 }
 .section {
@@ -56,40 +66,29 @@
   gap: var(--space-4);
   min-width: 0;
 }
+/* Below the shell's sticky header when a link goes to it. */
+.target {
+  scroll-margin-block-start: calc(var(--shell-header-height, 0px) + var(--space-3));
+}
 .section-head {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
-  align-items: center;
+  align-items: start;
   justify-content: space-between;
+}
+.section-head > :first-child {
+  flex: 1 1 18rem;
+  max-width: 44rem;
 }
 .section-head form {
   margin: 0;
 }
-.card {
+.picker {
   display: grid;
   gap: var(--space-3);
-  min-width: 0;
-  padding: var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.card > p {
-  margin: 0;
-}
-.cards {
-  display: grid;
-  gap: var(--space-4);
-  min-width: 0;
-}
-@media (min-width: 64rem) {
-  .cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-.picker {
   align-items: end;
+  margin: 0;
 }
 @media (min-width: 40rem) {
   .picker {
@@ -106,89 +105,27 @@
   font-size: 0.875rem;
   font-weight: 600;
 }
-.select {
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
-  max-width: 100%;
-}
-.banner {
+.notes {
   display: grid;
   gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
+  max-width: 48rem;
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
 }
-.banner p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.banner .row {
-  margin-block-start: var(--space-2);
-}
-.banner[data-tone="success"] {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-}
-.banner[data-tone="danger"] {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
-.banner[data-tone="info"] {
-  background: var(--color-info-soft, var(--color-surface-2));
-}
-.badge {
-  display: inline-block;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.badge[data-tone="success"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.badge[data-tone="warning"] {
-  background: var(--color-warning-soft, var(--color-surface-2));
-  color: var(--color-warning, var(--color-text));
-}
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  text-align: center;
-  cursor: pointer;
-}
-.button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.secondary {
-  border-color: var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-text);
-}
-.caution {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
-  color: var(--color-danger-contrast);
+.notes:empty {
+  display: none;
 }
 
-/* A signal and its value: stacked on a phone, side by side from 40rem. */
+/* The disclosure's rule is the section's own edge, so it does not draw another. */
+.fold {
+  border-block-end: 0;
+}
+.fold > summary {
+  justify-content: flex-start;
+  min-height: 2.75rem;
+}
+
+/* A fact and its value: stacked on a phone, side by side from 40rem. */
 .pairs {
   display: grid;
   gap: var(--space-2);
@@ -204,11 +141,9 @@
 }
 .pairs > div:first-child {
   border-top: 0;
-  padding-block-start: 0;
 }
 .pairs dt {
   color: var(--color-text-secondary);
-  font-size: 0.875rem;
 }
 .pairs dd {
   margin: 0;
@@ -221,23 +156,23 @@
     gap: var(--space-3);
   }
 }
-.counts {
-  display: grid;
-  gap: var(--space-1);
-  margin: 0;
+
+/* From 40rem six figures fill two rows of three, and seven fill rows of two, two and three (four and
+   three from 64rem), so none is left alone. A long figure still takes the width it needs. */
+@media (min-width: 40rem) {
+  dl.figure-row > * {
+    flex-basis: calc(100% / 3 - 1rem);
+  }
+  dl.figure-row:has(> :nth-child(7)) > :nth-child(-n + 4) {
+    flex-basis: calc(100% / 2 - 1rem);
+  }
 }
-.counts > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  justify-content: space-between;
+@media (min-width: 64rem) {
+  dl.figure-row:has(> :nth-child(7)) > :nth-child(-n + 4) {
+    flex-basis: calc(100% / 4 - 1rem);
+  }
 }
-.counts dt,
-.counts dd {
-  margin: 0;
-  color: inherit;
-  font-size: inherit;
-}
+
 .goal-list {
   display: grid;
   gap: var(--space-3);
@@ -256,114 +191,30 @@
   border-top: 0;
 }
 
-/* The comparison: a card per goal below 64rem; a table from 64rem that scrolls in its own region. */
-.scroll {
-  min-width: 0;
+/* A header wraps before the table is wider than its box, so a goal's choice stays in view. */
+.compare th {
+  white-space: normal;
 }
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-  font-variant-numeric: tabular-nums;
+.compare td > button {
+  white-space: nowrap;
 }
-.table th,
-.table td {
-  padding: var(--space-2);
-  text-align: start;
-  vertical-align: top;
-  overflow-wrap: anywhere;
-}
-.table thead th {
-  color: var(--color-text-secondary);
+/* A goal's name leads its row on a phone. */
+.goal-cell {
+  min-width: 9rem;
   font-weight: 600;
 }
-.table tbody tr {
-  border-top: 1px solid var(--color-border);
+.line {
+  display: block;
 }
-@media (min-width: 64rem) {
-  .scroll {
-    overflow-x: auto;
-  }
-  .table {
-    min-width: 96rem;
-  }
-  .table th,
-  .table td {
-    overflow-wrap: normal;
-    word-break: normal;
-  }
-  .table .code {
-    overflow-wrap: anywhere;
-    min-width: 10rem;
-  }
+.why {
+  display: block;
+  max-width: 18rem;
 }
-@media (max-width: 63.99rem) {
-  .table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .table,
-  .table tbody,
-  .table tr,
-  .table th,
-  .table td {
-    display: block;
-  }
-  .table tbody {
-    display: grid;
-    gap: var(--space-3);
-  }
-  .table tbody tr {
-    display: grid;
-    gap: var(--space-2);
-    padding: var(--space-3);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
-    background: var(--color-surface);
-  }
-  .table th,
-  .table td {
-    padding: 0;
-  }
-  .table tbody th {
-    font-size: 1rem;
-  }
-  .table [data-label]::before {
-    content: attr(data-label);
-    display: block;
-    color: var(--color-text-secondary);
-    font-size: 0.75rem;
-    font-weight: 600;
-  }
-}
-
-.dialog {
-  width: min(36rem, calc(100vw - 2 * var(--space-4)));
-  padding: var(--space-5);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
+.question {
   color: var(--color-text);
+  white-space: normal;
 }
-.dialog[open] {
-  display: grid;
-  gap: var(--space-3);
-}
-.dialog::backdrop {
-  background: var(--color-overlay);
-}
-.confirm {
-  display: grid;
-  gap: var(--space-2);
-  font-size: 0.875rem;
-}
-.confirm p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.actions {
-  justify-content: flex-end;
+/* What the choice does, so not the muted text the kit gives a dialog's description. */
+dialog.question > p {
+  color: var(--color-text);
 }

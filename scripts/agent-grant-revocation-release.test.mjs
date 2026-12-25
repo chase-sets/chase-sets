@@ -1,13 +1,15 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import {
+  ADMITTED_DIGEST_LIMIT,
   admissionResources,
   captureServingSet,
   failureCategory,
@@ -112,13 +114,15 @@ describe("revocation release CLI decisions", () => {
     logs = "",
     childDiagnostic = null,
     leftovers = [],
+    floorDigests = [minimumDigest],
+    servingDigest = imageDigest,
   } = {}) {
     let floor = absent
       ? null
       : admissionResources({
           namespace: "synthetic",
           minimumCommit,
-          imageDigests: [minimumDigest],
+          imageDigests: floorDigests,
           frozen: true,
         })[0];
     const applied = [];
@@ -129,7 +133,7 @@ describe("revocation release CLI decisions", () => {
     const pods = {
       items: ["platform-api", "platform-worker"].map((role) => ({
         metadata: { name: `synthetic-${role}`, namespace: "synthetic", uid: `synthetic-uid-${role}` },
-        spec: { containers: [{ name: role, image: `registry.example/synthetic@${imageDigest}` }] },
+        spec: { containers: [{ name: role, image: `registry.example/synthetic@${servingDigest}` }] },
         status: {
           phase: "Running",
           containerStatuses: [
@@ -137,7 +141,7 @@ describe("revocation release CLI decisions", () => {
               name: role,
               ready: true,
               state: { running: {} },
-              imageID: `registry.example/synthetic@${imageDigest}`,
+              imageID: `registry.example/synthetic@${servingDigest}`,
             },
           ],
         },
@@ -312,6 +316,28 @@ describe("revocation release CLI decisions", () => {
       }
     },
   );
+  it("prepare keeps the serving digest when a full floor drops its oldest one", async () => {
+    // A floor stored by an earlier version is in hash order, so the serving release can be the first to drop.
+    const floorDigests = Array.from(
+      { length: ADMITTED_DIGEST_LIMIT },
+      (_, index) => `sha256:${index.toString(16).padStart(64, "0")}`,
+    );
+    const f = fixture({ floorDigests, servingDigest: floorDigests[0] });
+    await main(args("prepare"), f);
+    expect(JSON.parse(policies(f)[0].metadata.annotations["chase-sets.com/revocation-image-digests"])).toEqual([
+      ...floorDigests.slice(2),
+      floorDigests[0],
+      imageDigest,
+    ]);
+  });
+  it("prepare does not admit a serving digest that the floor never listed", async () => {
+    const f = fixture({ servingDigest: `sha256:${"c".repeat(64)}` });
+    await main(args("prepare"), f);
+    expect(JSON.parse(policies(f)[0].metadata.annotations["chase-sets.com/revocation-image-digests"])).toEqual([
+      minimumDigest,
+      imageDigest,
+    ]);
+  });
   it("check-rollback allows a floor-compatible commit without writes", async () => {
     const f = fixture();
     await main(args("check-rollback"), f);
@@ -433,7 +459,7 @@ describe("revocation release CLI decisions", () => {
     await main(args("activate"), f);
     const podExecs = [f.spawn.mock.calls[0][1], ...f.calls.filter((call) => call[1] === "exec")];
     for (const call of podExecs) {
-      expect(call.slice(call.indexOf("--") + 1).slice(0, 4)).toEqual([
+      expect(call.slice(call.indexOf("env")).slice(0, 4)).toEqual([
         "env",
         "pnpm_config_reporter=silent",
         "pnpm",
@@ -453,6 +479,61 @@ describe("revocation release CLI decisions", () => {
     expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({
       proof: f.writes[0],
       receipt: { state: "activated", proofDigest: proofDigest(f.writes[0]) },
+    });
+  });
+  describe.each(["prepare", "check-rollback"])("%s reads the pod's status", (action) => {
+    const bundle = "deployables/platform-api/dist/activate-agent-grant-revocation.js";
+    const sourceCommand = [
+      "--silent --filter @chase-sets/app-platform-api exec tsx",
+      "scripts/activate-agent-grant-revocation.mts --status",
+    ].join(" ");
+    /** Runs the pod command in a real shell, inside an image that has `files` and a pnpm that starts the source. */
+    function podFixture(files) {
+      const f = fixture();
+      const app = join(directory, "app");
+      const bin = join(directory, "bin");
+      const trace = join(directory, "trace");
+      for (const path of [join(app, "deployables/platform-api/dist"), bin]) mkdirSync(path, { recursive: true });
+      for (const [name, contents] of Object.entries(files)) writeFileSync(join(app, name), contents);
+      writeFileSync(join(bin, "pnpm"), `#!/bin/sh\necho "pnpm $*" >> "$TRACE"\necho '${JSON.stringify(activated)}'\n`, {
+        mode: 0o755,
+      });
+      const run = (file, command, input) => {
+        if (command[0] !== "exec") return f.run(file, command, input);
+        const [shell, ...rest] = command.slice(command.indexOf("--") + 1);
+        expect(shell).toBe("sh");
+        return execFileSync(process.platform === "win32" ? gitBash : shell, rest, {
+          cwd: app,
+          encoding: "utf8",
+          stdio: ["pipe", "pipe", "pipe"],
+          env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, TRACE: trace },
+        });
+      };
+      return { ...f, run, started: () => [...new Set(readFileSync(trace, "utf8").trim().split("\n"))] };
+    }
+    const bundled = (body) =>
+      `require("node:fs").appendFileSync(process.env.TRACE, "bundle " + process.argv.slice(2).join(" ") + " in " + require("node:path").basename(process.cwd()) + "\\n");\n${body}\n`;
+
+    it("from the source while the serving image has no bundle for it", async () => {
+      const f = podFixture({ "deployables/platform-api/dist/bootstrap.js": "process.exit(1);" });
+      await main(args(action), f);
+      expect(f.started()).toEqual([`pnpm ${sourceCommand}`]);
+    });
+    it("from the bundle, in the directory the source starts in", async () => {
+      const f = podFixture({ [bundle]: bundled(`console.log(${JSON.stringify(JSON.stringify(activated))});`) });
+      await main(args(action), f);
+      expect(f.started()).toEqual(["bundle --status in platform-api"]);
+    });
+    it.each([
+      ["refuses", `console.error(${JSON.stringify(permissionDenied)}); process.exitCode = 1;`, permissionDenied],
+      ["cannot load", 'require("./missing-chunk.js");', "revocation_status_exec_failed"],
+    ])("and never starts the source when the bundle %s", async (_name, body, refusal) => {
+      const f = podFixture({ [bundle]: bundled(body) });
+      await expect(main(args(action), f)).rejects.toThrow(refusal);
+      expect(f.started()).toEqual(["bundle --status in platform-api"]);
+      expect(f.applied).toEqual([]);
+      expect(f.deleted).toEqual([]);
+      if (action === "prepare") expect(status()).toMatchObject({ result: "refused", refusal });
     });
   });
   it.each(["prepare", "activate"])("%s passes over evicted pods that will never run again", async (action) => {
@@ -945,6 +1026,53 @@ describe("revocation-floor serving membership and admission", () => {
     expect(permanent.spec.validations[0].expression).toContain(imageDigest);
     expect(permanent.spec.validations[0].expression).toContain("c.image.endsWith('@' + d)");
     expect(permanent.metadata.annotations["chase-sets.com/revocation-minimum-commit"]).toBe(input.minimumCommit);
+  });
+  it("keeps the newest digests, and a full floor fits the Kubernetes annotation limit", () => {
+    const digest = (index) => `sha256:${index.toString(16).padStart(64, "0")}`;
+    const releases = Array.from({ length: ADMITTED_DIGEST_LIMIT + 2 }, (_, index) => digest(index));
+    const floor = (imageDigests) =>
+      admissionResources({
+        namespace: "chase-sets-platform",
+        minimumCommit: "a".repeat(40),
+        imageDigests,
+        frozen: false,
+      })[0];
+    const admitted = (policy) => JSON.parse(policy.metadata.annotations["chase-sets.com/revocation-image-digests"]);
+
+    // Releasing the oldest digest again makes it the newest, so the next two oldest are dropped instead.
+    const full = floor([...releases, digest(0)]);
+    expect(admitted(full)).toEqual([...releases.slice(3), digest(0)]);
+    expect(full.spec.validations[0].expression).not.toContain(digest(2));
+    expect(full.spec.validations[0].expression).toContain(digest(3));
+    expect(admitted(floor(admitted(full)))).toEqual(admitted(full));
+
+    // `kubectl apply` adds the whole object as one more annotation.
+    const annotations = {
+      ...full.metadata.annotations,
+      "kubectl.kubernetes.io/last-applied-configuration": `${JSON.stringify(full)}\n`,
+    };
+    const bytes = Object.entries(annotations).reduce((total, [key, value]) => total + key.length + value.length, 0);
+    expect(bytes).toBeLessThan(256 * 1024 * 0.9);
+  });
+  it("drops no release appended after a floor that an earlier version stored in hash order", () => {
+    const digest = (label) => `sha256:${createHash("sha256").update(label).digest("hex")}`;
+    const admitted = (imageDigests) =>
+      JSON.parse(
+        admissionResources({ namespace: "synthetic", minimumCommit: "a".repeat(40), imageDigests, frozen: false })[0]
+          .metadata.annotations["chase-sets.com/revocation-image-digests"],
+      );
+    // Staging held 707 digests, sorted by hash, when the bound was added.
+    const legacy = Array.from({ length: 707 }, (_, index) => digest(`legacy-${index}`)).sort();
+    const appended = [];
+    let floor = legacy;
+    while (appended.length < ADMITTED_DIGEST_LIMIT) {
+      appended.push(digest(`release-${appended.length}`));
+      floor = admitted([...floor, appended.at(-1)]);
+      const keptLegacy = Math.min(legacy.length, ADMITTED_DIGEST_LIMIT - appended.length);
+      // Nothing is dropped before 293 newer releases follow, and then only from the legacy block.
+      if (floor.length !== keptLegacy + appended.length) throw new Error(`unexpected size after ${appended.length}`);
+    }
+    expect(floor).toEqual(appended);
   });
 });
 

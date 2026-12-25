@@ -115,7 +115,6 @@ const SELLER_JOURNEY_PERMISSIONS = [
   "fulfillment.view",
   "fulfillment.manage",
   "payouts.view",
-  "channels.view",
   "payouts.request",
 ] as const;
 

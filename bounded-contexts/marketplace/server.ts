@@ -74,6 +74,7 @@ export type {
 } from "./features/listings/domain/evidence-gallery";
 export type { ListingPhotoDelivery } from "./features/listings/domain/listing-photo-urls";
 export { readSellerListingPhotos } from "./features/listings/read-model/channel-photos";
+export { readSellerListingNames } from "./features/listings/read-model/listing-names";
 export { evaluateEvidenceCoverage } from "./features/listings/domain/evidence-coverage";
 export type {
   EvidenceCoverageCode,
@@ -128,6 +129,7 @@ export type {
   MarketplaceLockedFeeListingCohortSummary,
   MarketplaceLockedFeeListingCohortWeeklyPoint,
 } from "./features/listings/read-model/queries";
+export type { OpeningPrices } from "./features/unlisted-stock/api/runtime";
 export type { ManagedOfferPricing } from "./features/offers/api/managed-authority";
 export { createMarketplaceOfferRuntime } from "./features/offers/api/runtime";
 export { createManagedOfferWork } from "./features/offers/integrations/managed-work";
@@ -140,6 +142,7 @@ export {
 export {
   createMarketplaceReviewOpportunityPublicationRunners,
   createMarketplaceManagedOfferWorkRunners,
+  createMarketplaceUnlistedStockWorkRunners,
   createMarketplaceReviewWindowSweepRunners,
   createMarketplaceReviewOpportunityReminderSweepRunners,
   createMarketplaceSellerAvailabilityRestoreSweepRunners,

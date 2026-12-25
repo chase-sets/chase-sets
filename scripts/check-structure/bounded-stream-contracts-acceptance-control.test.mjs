@@ -33,12 +33,6 @@ const boundedSites = [
     consumption: "presence",
   },
   {
-    id: "bounded-contexts/catalog/features/source-observations/api/source-observation-merge-candidate-runtime.ts#readStream#2",
-    pointer:
-      "bounded-contexts/catalog/features/source-observations/api/source-observation-merge-candidate-runtime.test.ts",
-    consumption: "presence",
-  },
-  {
     id: "bounded-contexts/channels/features/manual-sync/api/seed.ts#readStream#1",
     pointer: "bounded-contexts/channels/features/manual-sync/api/seed.db.test.ts",
     consumption: "presence",
@@ -82,6 +76,11 @@ const expectedInventory = [
   [
     "bounded-contexts/catalog/features/source-observations/api/promotion/promotion-material-guards.ts#readStream#1",
     null,
+  ],
+  // A promotion reloads exactly the payload chunks its revision's recording event declares, a page at a time.
+  [
+    "bounded-contexts/catalog/features/source-observations/api/promotion/promotion-target-discovery.ts#readStream#1",
+    "Math.min(lastVersion - fromVersion + 1, EVENT_STORE_READ_PAGE_SIZE_MAX)",
   ],
   // Fenced enrollment reads the creation event; its decorator still forwards complete caller requests.
   ["bounded-contexts/identity/features/account-management/api/fences.ts#readStream#1", "1"],
@@ -387,7 +386,7 @@ describe("bounded-stream-contracts-acceptance-control", () => {
       errorCodes(
         mutatedInventory(
           catalogFile,
-          catalogSource.replace("existingEvents.length > 0", "existingEvents.some(Boolean)"),
+          catalogSource.replace("existingSplitEvents.length > 0", "existingSplitEvents.some(Boolean)"),
         ),
       ),
     ).toContain("presence-consumption-changed");

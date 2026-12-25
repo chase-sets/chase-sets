@@ -29,6 +29,7 @@ import type { createStagedImportDispatchPolicyReader } from "../../features/conn
 import type { ConnectorLivenessServices } from "../../features/connector-feed/read-model/liveness";
 import type { ChannelCredentialServices } from "../../features/credentials/api/runtime";
 import type { TcgplayerOrderServices } from "../../features/tcgplayer-orders/api/runtime";
+import type { SaleEarningsServices } from "../../features/sale-earnings/api/runtime";
 import type { LiveExportListingLinkServices } from "../../features/live-export-snapshot/api/listing-links";
 import type { TcgplayerLiveExportSnapshotServices } from "../../features/live-export-snapshot/api/runtime";
 import type { FulfillmentObservationServices } from "../../features/order-fulfillment-observations/api/runtime";
@@ -60,6 +61,7 @@ export type ChannelsServices = Readonly<{
   reconciliation: ChannelReconciliationServices;
   tcgplayerCsv: TcgplayerCsvServices;
   tcgplayerOrders: TcgplayerOrderServices;
+  saleEarnings: SaleEarningsServices;
   liveExportSnapshots: TcgplayerLiveExportSnapshotServices & LiveExportListingLinkServices;
   fulfillmentObservations: FulfillmentObservationServices;
   manualSync: ManualSyncServices;
@@ -108,6 +110,7 @@ export const channelsServicesMembers = defineChannelsServicesMembers([
   "reconciliation",
   "tcgplayerCsv",
   "tcgplayerOrders",
+  "saleEarnings",
   "liveExportSnapshots",
   "fulfillmentObservations",
   "manualSync",
@@ -207,6 +210,8 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     typeof Reflect.get(reconciliation, "deliverHealthObservations") === "function" &&
     isObject(tcgplayerCsv) &&
     isObject(Reflect.get(value, "tcgplayerOrders")) &&
+    isObject(Reflect.get(value, "saleEarnings")) &&
+    typeof Reflect.get(Reflect.get(value, "saleEarnings"), "read") === "function" &&
     isObject(liveExportSnapshots) &&
     typeof Reflect.get(liveExportSnapshots, "consumeConnection") === "function" &&
     typeof Reflect.get(liveExportSnapshots, "consumeDueConnections") === "function" &&
@@ -214,6 +219,7 @@ export function isChannelsServices(value: unknown): value is ChannelsServices {
     isObject(Reflect.get(value, "fulfillmentObservations")) &&
     typeof Reflect.get(Reflect.get(value, "fulfillmentObservations"), "shippingAddresses") === "function" &&
     isObject(manualSync) &&
+    typeof Reflect.get(manualSync, "resumeEndedRuns") === "function" &&
     isObject(connectorFeed) &&
     typeof Reflect.get(connectorFeed, "readConnectorLivenessAuthority") === "function" &&
     typeof Reflect.get(connectorFeed, "readConnectorLivenessAuthorityInTransaction") === "function" &&

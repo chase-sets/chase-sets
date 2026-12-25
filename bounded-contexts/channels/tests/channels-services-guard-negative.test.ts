@@ -187,6 +187,7 @@ function validCandidate() {
     },
     tcgplayerCsv: {},
     tcgplayerOrders: { interpretConnection: vi.fn(), interpretDueConnections: vi.fn() },
+    saleEarnings: { read: vi.fn() },
     liveExportSnapshots: {
       consumeConnection: vi.fn<ChannelsServices["liveExportSnapshots"]["consumeConnection"]>(),
       consumeDueConnections: vi.fn<ChannelsServices["liveExportSnapshots"]["consumeDueConnections"]>(),
@@ -197,7 +198,7 @@ function validCandidate() {
       interpretDueConnections: vi.fn(),
       shippingAddresses: vi.fn(),
     },
-    manualSync: {},
+    manualSync: { resumeEndedRuns: vi.fn() },
     connectorFeed: {
       readAuthority: vi.fn(),
       withAuthority: vi.fn(),

@@ -34,6 +34,7 @@ function buildApp(
       rows: [
         {
           listingId: `listing-${account}`,
+          listing: { status: "found" as const, title: "Air Balloon", subtitle: null, productSummary: "Form: Raw" },
           evaluationId: "evaluation-a",
           policyId,
           productKey: { catalogItemId: "catalog-a", productId: "product-a" },
@@ -63,6 +64,7 @@ function buildApp(
     attention: vi.fn(async (account) => ({
       floorBinding: account === "account-a" ? 1 : 2,
       pausedForMissingInput: 0,
+      notifyRequested: 0,
       budgetExhaustedToday: [],
       haltEngaged: false,
       frozenProducts: [],
@@ -151,6 +153,12 @@ describe("repricing activity routes", () => {
       expect((await app.request(`${base}/policy-a/activity?${query}`)).status).toBe(400);
     }
     expect((await app.request(`${base}/attention-summary?accountId=account-b`)).status).toBe(400);
+  });
+  it("sends what each row's listing sells", async () => {
+    const response = await buildApp().app.request(`${base}/policy-a/activity`);
+    expect(await response.json()).toMatchObject({
+      rows: [{ listing: { status: "found", title: "Air Balloon", subtitle: null, productSummary: "Form: Raw" } }],
+    });
   });
   it("names the threshold under a snapped price, and none for a kept or floor decision", async () => {
     const { app, services } = buildApp();

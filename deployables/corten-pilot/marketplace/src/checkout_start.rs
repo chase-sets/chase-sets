@@ -6,12 +6,14 @@
 //! The address names the entry (`sourceFromUrl`), and it is the one checkout starts from; a form's
 //! fields are read only when the address names none. The page shows the entry and the checkout's
 //! summary, and Continue to checkout for someone signed in or a guest checkout already running; a
-//! visitor sees Sign in (and, for an offer, Register). Continue posts to the page's own address:
+//! visitor sees Continue as a guest and Sign in (for an offer, Sign in and Create an account).
+//! Continue posts to the page's own address:
 //!
 //! 1. Signed in, or a guest checkout running: the guest cart the browser carries is moved into the
 //!    account's (best effort), the session starts (the cart's from a fresh readiness snapshot), and
 //!    the buyer goes to the checkout. A guest checkout whose guest access no longer matches gets one
-//!    fresh guest identity, handed the same form as in 2.
+//!    fresh guest identity, handed the same form as in 2. An offer needs an account, so a guest
+//!    checkout is asked to sign in, as a visitor is.
 //! 2. A visitor: an offer needs an account; an empty guest cart is the page saying so; otherwise
 //!    Auth starts a contact-less guest checkout and the answer writes nothing more: a 307 to the
 //!    same address with `guestEntry=1`, carrying only the guest's token
@@ -36,7 +38,7 @@ use serde_json::{Value, json};
 
 use crate::{
     api::{ApiError, Caller as ApiCaller, Checkout as _, CheckoutStart as _, Decisions, Entry, GuestCheckout, Started},
-    app::{GUEST_CHECKOUT, Shared, read_failed, sign_in_back_to, url},
+    app::{Shared, read_failed, sign_in_back_to, url},
     auth::{Session, Viewer},
     cart::{ANONYMOUS_CART_COOKIE, anonymous_cart},
     checkout_entry::{self, Opened},
@@ -153,14 +155,6 @@ impl Source {
         (self.kind == Kind::BuyNow).then(|| self.some("sellerName")).flatten()
     }
 
-    pub fn availability(&self) -> Option<&str> {
-        self.some("availability")
-    }
-
-    pub fn fulfillment(&self) -> Option<&str> {
-        self.some("fulfillment")
-    }
-
     /// `parseSelectedOptions`: the `{dimensionId, optionId}` pairs, else none.
     fn options(&self) -> Value {
         let parsed: Value =
@@ -234,7 +228,7 @@ pub enum Who {
 
 fn who(session: Option<&Session>) -> Result<(Who, Option<&Viewer>), corten::Error> {
     match session {
-        Some(Session::Account(viewer)) if viewer.actor.can(GUEST_CHECKOUT) => Ok((Who::Guest, Some(viewer))),
+        Some(Session::Account(viewer)) if viewer.guest() => Ok((Who::Guest, Some(viewer))),
         Some(Session::Account(viewer)) => Ok((Who::Account, Some(viewer))),
         Some(Session::Unavailable) => Err(corten::Error::status(StatusCode::BAD_GATEWAY)),
         None => Ok((Who::Visitor, None)),
@@ -333,9 +327,36 @@ pub struct StartScreen {
 }
 
 impl StartScreen {
-    /// Continue to checkout is offered: someone who can check out, and an entry or a ready cart.
+    /// Continue to checkout is offered: someone who can check out, and an entry or a ready cart. An
+    /// offer needs an account, so a guest checkout cannot continue one.
     pub fn can_continue(&self) -> bool {
-        self.who != Who::Visitor && (self.source.is_some() || self.cart.as_ref().is_none_or(|c| c.ready))
+        let able = match self.who {
+            Who::Account => true,
+            Who::Guest => !self.offer(),
+            Who::Visitor => false,
+        };
+        able && !self.stopped() && (self.source.is_some() || self.cart.as_ref().is_none_or(|c| c.ready))
+    }
+
+    /// Continue as a guest is offered: a visitor with something to buy, unless a start was just
+    /// refused, whose recovery says what to do instead.
+    pub fn can_be_guest(&self) -> bool {
+        self.who == Who::Visitor && !self.offer() && self.said.is_none() && !self.nothing_to_buy()
+    }
+
+    /// The checkout is for an empty cart.
+    pub fn nothing_to_buy(&self) -> bool {
+        self.said == Some(Said::Recovery(Recovery::CartEmpty))
+    }
+
+    /// No start can work for now: the cart is empty, or checkout is closed.
+    fn stopped(&self) -> bool {
+        matches!(self.said, Some(Said::Recovery(Recovery::CartEmpty | Recovery::Closed)))
+    }
+
+    /// An account's cart has something to fix before it can be checked out.
+    pub fn cart_needs_review(&self) -> bool {
+        self.who == Who::Account && self.source.is_none() && self.cart.as_ref().is_some_and(|c| !c.ready)
     }
 
     pub fn offer(&self) -> bool {
@@ -368,14 +389,14 @@ async fn draw(
     status: StatusCode,
 ) -> HtmlResult {
     let t: CheckoutMsg = req.t();
-    let here = here(uri);
+    let here = if who == Who::Visitor { without_guest_entry(uri) } else { here(uri) };
     let sign_in = sign_in_back_to(&here).map_or_else(|| "/sign-in".to_owned(), |u| u.to_string());
     let register = format!("/register?returnTo={}", segment(&here));
     let screen = StartScreen { who, source, cart, cart_count, entry_key: new_entry_key(), here, sign_in, register, said };
     let head = html! { <meta name="robots" content="noindex"> };
     let page = html! {
         <Layout req={req} viewer={viewer} title={t.start_secure_checkout()} head={head}>
-            <views::CheckoutStartPage t={t} screen={&screen} />
+            <views::CheckoutStartPage t={t} p={req.t()} screen={&screen} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
@@ -395,7 +416,8 @@ pub(crate) async fn page(
     let caller = config.platform.caller(&headers, config.proto, None);
     let (cart, count) = match (&source, who) {
         (Some(_), _) => (None, 1),
-        (None, Who::Account) => match caller.cart_readiness(&Decisions::default(), None).await {
+        // With the guest cart this browser carries, which Continue moves into the account's.
+        (None, Who::Account) => match caller.cart_readiness(&Decisions::default(), anonymous_cart(&headers)).await {
             Ok(snapshot) => {
                 let fact = snapshot.customer_safe_facts.first().cloned();
                 (Some(CartState { ready: snapshot.status == "ready", fact }), snapshot.line_count)
@@ -408,7 +430,11 @@ pub(crate) async fn page(
             Err(error) => return read_failed(&req, viewer, error, None),
         },
     };
-    draw(&req, viewer, &uri, who, source, cart, count, None, StatusCode::OK).await
+    // Nothing in the cart: the page says so instead of offering a checkout of nothing. A running guest
+    // checkout's cart is not read here, so its count stays unknown.
+    let empty = source.is_none() && who != Who::Guest && count == 0;
+    let said = empty.then_some(Said::Recovery(Recovery::CartEmpty));
+    draw(&req, viewer, &uri, who, source, cart, count, said, StatusCode::OK).await
 }
 
 /// Starts the session with `caller`: the cart's from a fresh readiness snapshot (the guest cart
@@ -440,6 +466,14 @@ async fn begin(
 
 /// Marks the form a guest entry's 307 sent on (marketplace's `guestEntry=1`).
 const GUEST_ENTRY: &str = "guestEntry";
+
+/// The page's own address without the mark of a followed form, so a visitor's next Continue starts
+/// afresh.
+fn without_guest_entry(uri: &Uri) -> String {
+    let mark = format!("{GUEST_ENTRY}=1");
+    let kept: Vec<_> = uri.query().unwrap_or_default().split('&').filter(|p| !p.is_empty() && *p != mark).collect();
+    if kept.is_empty() { uri.path().to_owned() } else { format!("{}?{}", uri.path(), kept.join("&")) }
+}
 
 /// Whether the request is a form a guest entry's 307 sent on, presenting the guest it started.
 fn followed(at: &Uri) -> bool {
@@ -585,7 +619,8 @@ async fn start_at(
     let anonymous = anonymous_cart(headers);
     let said = |who: Who, said: Said, status: StatusCode| {
         let source = source.clone();
-        async move { draw(req, viewer, uri, who, source, None, 1, Some(said), status).await }
+        // A refused start of a cart does not read it, so its count is left out.
+        async move { draw(req, viewer, uri, who, source, None, 0, Some(said), status).await }
     };
     let refuse = |who: Who, error: ApiError| async move {
         match Recovery::of(&error, who) {
@@ -594,6 +629,9 @@ async fn start_at(
         }
     };
     let changed = || said(who, Said::Recovery(Recovery::AttemptChanged), Recovery::AttemptChanged.status());
+    if who != Who::Account && source.as_ref().is_some_and(|s| s.kind == Kind::OfferIntent) {
+        return said(who, Said::SignInRequired, StatusCode::UNAUTHORIZED).await;
+    }
     if who != Who::Visitor {
         if refused_before_send {
             return changed().await;
@@ -615,9 +653,6 @@ async fn start_at(
             }
             Err(error) => refuse(who, error).await,
         };
-    }
-    if source.as_ref().is_some_and(|s| s.kind == Kind::OfferIntent) {
-        return draw(req, None, uri, who, source, None, 1, Some(Said::SignInRequired), StatusCode::UNAUTHORIZED).await;
     }
     if refused_before_send {
         return changed().await;

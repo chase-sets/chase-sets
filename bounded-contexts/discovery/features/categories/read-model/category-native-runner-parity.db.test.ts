@@ -27,6 +27,7 @@ import {
   createProjectionGroupWorkerRunner,
   createWorkerRunnerLoop,
   ProjectionDispatchRecoveryRequiredError,
+  ProjectionRebuildBlockedError,
   startProjectionDispatchPump,
   tryRunWithRenewedLease,
 } from "@chase-sets/platform-runtime/worker";
@@ -1052,7 +1053,7 @@ it.skipIf(!config?.host)(
         expect(await blockedState(native)).toEqual(await blockedState(inc));
         await untouched(native);
       }
-      await withCategoryHost(config, fixture, async (run, socket) => {
+      await withCategoryHost(config, fixture, async (run, socket, server) => {
         const adapter = createCategoryProjectionSocket(socket);
         const pass = async (position: string) => {
           const match = /^applied native-category-[a-f0-9]{32} [1-9]\d* (\d+) \d+\n$/u.exec(await run());
@@ -1154,6 +1155,62 @@ it.skipIf(!config?.host)(
         expect((await blockedState(native)).streams).toEqual([
           expect.objectContaining({ stream_id: stream, state: "blocked" }),
         ]);
+        // The worker's recovery tells that apart from a failed step: each call applies the
+        // other streams' new facts, records how far they are current and publishes the state.
+        const { group } = fixtureRunner(native, source);
+        const [runner] = group.subscriptionRunners;
+        const dispatch = createProjectionDispatch({
+          projectionGroups: [group],
+          publish: createProjectionReceiptPublisher(control),
+          binding: { ...runner!, eventTypes: runner!.eventTypes!, projectionRevision: group.projectionRevision },
+          host: {
+            build: process.env.CHASE_SETS_BUILD_ID ?? "unversioned",
+            allowUnversioned: true,
+            databases: hostDatabases(fixture, server),
+          },
+          port: adapter,
+        });
+        const recover = createNativeProjectionDispatchRecovery(dispatch, {
+          workSignalStore: createPostgresWorkSignalStore(control),
+          publishBlocked: async (status) => {
+            await leased(control, ({ fencingToken }) =>
+              createProjectionReceiptPublisher(control)({
+                runnerName: leaseName.replace("projection-group:", ""),
+                ownerId: "worker-blocked",
+                fencingToken: BigInt(fencingToken!),
+                processed: 0,
+                status,
+              }),
+            );
+          },
+        });
+        const reached = async () => ({
+          ready: (
+            await control.query<{ ready_position: string }>(
+              "SELECT ready_position::text FROM platform_projection_checkpoint_readiness WHERE checkpoint_key=$1",
+              [key],
+            )
+          ).rows.map((row) => row.ready_position),
+          published: (
+            await control.query<{ state: string }>("SELECT state FROM platform_runner_statuses WHERE owner_id=$1", [
+              "worker-blocked",
+            ])
+          ).rows,
+        });
+        for (const other of ["other", "another"]) {
+          const position = await append("catalog.item-" + other, "catalog-item.created", { itemId: other });
+          const refused = await dispatch.pass().catch((error: unknown) => error);
+          expect(refused).toBeInstanceOf(ProjectionDispatchRecoveryRequiredError);
+          expect((refused as ProjectionDispatchRecoveryRequiredError).rebuiltTo?.get(key)).toBeLessThan(
+            BigInt(position),
+          );
+          await expect(recover(AbortSignal.timeout(60_000))).rejects.toBeInstanceOf(ProjectionRebuildBlockedError);
+          expect((await data(native)).items.map((row) => row.catalog_item_id)).toContain(other);
+          expect(await reached()).toEqual({ ready: [position], published: [{ state: "degraded" }] });
+          const after = await dispatch.pass().catch((error: unknown) => error);
+          expect((after as ProjectionDispatchRecoveryRequiredError).rebuiltTo?.get(key)).toBe(BigInt(position));
+        }
+        expect(await generation()).toEqual(rebuilding);
         await mode("off");
         const intoRebuild = await adapter.retry!(fingerprint, AbortSignal.timeout(90_000), stream);
         expect(intoRebuild).toMatchObject({ kind: "retry", state: "resolved" });

@@ -12,12 +12,14 @@ use corten::{
 use platform::{
     theme::gap_2,
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         meter::Meter,
+        missing_picture::MissingPicture,
         stack::{Gap, Stack as KitStack},
     },
 };
 
-use super::{DEFAULT_PRODUCT_IMAGE, listing_page::options, on_marketplace};
+use super::{on_marketplace, product_options::options};
 use crate::{
     accounts::{AccountScreen, MOST_DETAILS, REASONS, ReviewNotice, ReviewReportFields, Role},
     api::{AccountListing, AccountReview, PublicAccount},
@@ -294,8 +296,8 @@ fn Listings<'a>(t: AccountMsg, account: &'a PublicAccount, name: &'a str) -> imp
             </section>
         } else {
             <ul id={AccountListingsId} class={Listings} aria-label={t.page_active_listings()}>
-                for (index, listing) in account.listings.iter().enumerate() {
-                    <ListingCard t={t} account={account} name={name} listing={listing} index={index} />
+                for listing in &account.listings {
+                    <ListingCard t={t} account={account} name={name} listing={listing} />
                 }
             </ul>
         }
@@ -323,14 +325,24 @@ fn Header<'a>(t: AccountMsg, account: &'a PublicAccount, name: &'a str) -> impl 
                 <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
                     <div class={Inline}>
                         <h1 id="account-name" class={Title}>{name}</h1>
-                        <span class={Badge} data-tone="trust">{t.page_verified_account()}</span>
+                        <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                            {t.page_verified_account()}
+                        </span>
                         if account.badges.iter().any(|b| b == "trusted-seller") {
-                            <span class={Badge} data-tone="policy" title={t.badges_trusted_seller_explainer()}>
+                            <span
+                                class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}
+                                title={t.badges_trusted_seller_explainer()}
+                            >
                                 {t.badges_trusted_seller()}
                             </span>
                         }
                         if let Some(founder) = &founder {
-                            <span class={Badge} data-tone="trust" title={t.badges_founder_explainer()}>{founder}</span>
+                            <span
+                                class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}
+                                title={t.badges_founder_explainer()}
+                            >
+                                {founder}
+                            </span>
                         }
                     </div>
                     <p class={Muted}>{summary}</p>
@@ -397,7 +409,7 @@ fn Chips<'a>(t: AccountMsg, screen: &'a AccountScreen) -> impl Render {
         if !labels.is_empty() {
             <ul class={Inline}>
                 for label in &labels {
-                    <li class={Badge} data-tone="success">{*label}</li>
+                    <li class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{*label}</li>
                 }
             </ul>
         }
@@ -483,11 +495,15 @@ fn ReviewCard<'a>(t: AccountMsg, p: Pilot, screen: &'a AccountScreen, review: &'
                 </div>
                 <div class={Inline}>
                     <Stars value={f64::from(review.rating)} count={None} />
-                    <span class={Badge} data-tone="trust">{p.account_verified_purchase()}</span>
+                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
+                        {p.account_verified_purchase()}
+                    </span>
                 </div>
             </div>
             if review.scoring_disposition.as_deref() == Some("context-only") {
-                <span class={Badge}>{t.page_context_only_rating()}</span>
+                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                    {t.page_context_only_rating()}
+                </span>
             }
             <Scoring t={t} review={review} />
             <p class={Body}>{review.feedback.as_deref().unwrap_or(t.page_no_written_feedback())}</p>
@@ -526,14 +542,16 @@ fn Scoring<'a>(t: AccountMsg, review: &'a AccountReview) -> impl Render {
         if review.scoring_disposition.is_some() {
             <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
                 <div class={Inline}>
-                    <span class={Badge} data-tone={if included { "success" } else { "neutral" }}>
+                    <span
+                        class={Badge { tone: if included { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
+                    >
                         {if included { t.scoring_included() } else { t.scoring_excluded() }}
                     </span>
                     if let Some(outcome) = outcome {
-                        <span class={Badge}>{outcome}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{outcome}</span>
                     }
                     if let Some(remedy) = remedy {
-                        <span class={Badge} data-tone="accent">{remedy}</span>
+                        <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>{remedy}</span>
                     }
                 </div>
                 <p class={Muted}>{if included { t.scoring_included_description() } else { t.scoring_excluded_description() }}</p>
@@ -697,21 +715,9 @@ fn Pager<'a>(p: Pilot, screen: &'a AccountScreen) -> impl Render {
 /// One of the account's listings (`ListingCard`): the picture, its product's options and how many
 /// there are, the title, the price, the seller, where it ships from, and View listing and Compare.
 #[component(css = AccountPage)]
-fn ListingCard<'a>(
-    t: AccountMsg,
-    account: &'a PublicAccount,
-    name: &'a str,
-    listing: &'a AccountListing,
-    index: usize,
-) -> impl Render {
+fn ListingCard<'a>(t: AccountMsg, account: &'a PublicAccount, name: &'a str, listing: &'a AccountListing) -> impl Render {
     let title = listing.item_title.as_deref().unwrap_or(t.page_marketplace_listing());
     let chips = options(listing.product_summary.as_deref());
-    let alt = match (listing.item_title.as_deref().map(str::trim).filter(|s| !s.is_empty()), chips.is_empty()) {
-        (Some(title), false) => format!("{title}, {}", chips.join(", ")),
-        (Some(title), true) => title.to_owned(),
-        (None, false) => chips.join(", "),
-        (None, true) => t.page_marketplace_listing().to_owned(),
-    };
     let available = t.page_quantity_available(listing.visible_quantity).to_string();
     let detail = match limit(listing) {
         Some(limit) => format!("{available} | {limit}"),
@@ -731,19 +737,17 @@ fn ListingCard<'a>(
     let feedback = crate::accounts::feedback(&account.account_slug);
     html! {
         <li class={Listing}>
-            <img
-                class={Media}
-                src={&on_marketplace(DEFAULT_PRODUCT_IMAGE)}
-                alt={&alt}
-                loading={if index < 2 { "eager" } else { "lazy" }}
-                decoding="async"
-            >
+            <div class={Media}><MissingPicture caption={None} /></div>
             <div class={ListingBody}>
                 <div class={Inline}>
                     if chips.is_empty() {
-                        <span class={Chip}>{t.page_standard_product()}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {t.page_standard_product()}
+                        </span>
                     } else {
-                        <span class={Chip}>{&chips.join(" \u{2022} ")}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {&chips.join(" \u{2022} ")}
+                        </span>
                     }
                     <span class={Faint}>{&available}</span>
                 </div>
@@ -756,10 +760,10 @@ fn ListingCard<'a>(
                     if let Some(value) = seller {
                         <Stars value={value} count={Some(account.rating_count_as_seller)} />
                     }
-                    <span class={Badge} data-tone="trust">{&trust}</span>
+                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{&trust}</span>
                 </div>
                 <p class={Muted}>{&fulfillment(t, listing.ship_from_code.as_deref())}</p>
-                <span class={Badge} data-tone="success">{t.page_buyer_protected()}</span>
+                <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>{t.page_buyer_protected()}</span>
                 <div class={Inline}>
                     <a
                         class={Secondary}

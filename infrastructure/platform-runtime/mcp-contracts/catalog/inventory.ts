@@ -9,6 +9,7 @@ import {
   idempotencyKeyProperty,
   integerProperty,
   mutationInput,
+  nullableProperty,
   objectSchema,
   readTool,
   resource,
@@ -103,6 +104,23 @@ const importBatchRowOutputProperty: McpJsonSchemaProperty = {
     status: stringProperty("Import row status.", ["accepted", "rejected", "committed"]),
     quantity_mode: stringProperty("How row quantities affect stock.", ["add", "replace"]),
     resolution_status: stringProperty("Catalog resolution status.", ["native", "resolved", "unresolved"]),
+    item_title: nullableProperty({
+      type: "string",
+      description: "Name of the matched item. Null until the row is matched and its item has arrived.",
+    }),
+    item_language_code: nullableProperty({
+      type: "string",
+      description: "Language of that item, such as en. An English and a Japanese printing can share a title.",
+    }),
+    item_subtitle: nullableProperty({ type: "string", description: "Set and number, or other detail, of that item." }),
+    card_variant: nullableProperty({
+      type: "string",
+      description: "Printing of that item, such as Reverse Foil. Two printings of a card can share a title.",
+    }),
+    product_summary: nullableProperty({
+      type: "string",
+      description: "Chosen options in words, such as a condition or a grade.",
+    }),
     validation_errors: arrayProperty("Validation errors for the row.", stringProperty("Validation error.")),
     created_at: stringProperty("Creation timestamp."),
     updated_at: stringProperty("Last update timestamp."),
@@ -143,6 +161,69 @@ const inventoryImportBatchDetailOutputSchema: McpJsonSchema = {
     "rows",
   ],
 };
+
+const selectedOptionProperty: McpJsonSchemaProperty = {
+  type: "object",
+  description: "One chosen option.",
+  additionalProperties: false,
+  required: ["dimensionId", "optionId"],
+  properties: {
+    dimensionId: stringProperty("Catalog dimension, such as condition."),
+    optionId: stringProperty("Chosen option of that dimension."),
+  },
+};
+
+const intakeCardsOutputSchema = objectSchema(
+  {
+    accountId: stringProperty("Authenticated account scope."),
+    items: arrayProperty("The active cards that were asked for, in that order.", {
+      type: "object",
+      description: "One card.",
+      additionalProperties: false,
+      required: ["catalogItemId", "choices"],
+      properties: {
+        catalogItemId: stringProperty("Catalog Item identifier."),
+        choices: arrayProperty("Every ungraded way to count the card in. Empty when it needs more than one choice.", {
+          type: "object",
+          description: "One way to count the card in, such as a condition.",
+          additionalProperties: false,
+          required: ["code", "label", "selectedOptions", "onHand"],
+          properties: {
+            code: nullableProperty({ type: "string", description: "Option code, such as near-mint." }),
+            label: nullableProperty({ type: "string", description: "Option name." }),
+            selectedOptions: arrayProperty("Send these back when adding stock.", selectedOptionProperty),
+            onHand: integerProperty("Copies the account already holds, at every storage location."),
+          },
+        }),
+      },
+    }),
+    total: integerProperty("Cards returned."),
+    count: integerProperty("Cards returned."),
+  },
+  ["accountId", "items", "total", "count"],
+);
+
+const addStockOutputSchema = objectSchema(
+  {
+    accountId: stringProperty("Authenticated account scope."),
+    storageLocationId: stringProperty("Storage location the cards were counted into."),
+    quantityAdded: integerProperty("Copies added in total."),
+    status: stringProperty("Always added: a refused request adds nothing.", ["added"]),
+    lines: arrayProperty("What each line added, in the order sent.", {
+      type: "object",
+      description: "One line.",
+      additionalProperties: false,
+      required: ["catalogItemId", "itemId", "quantity", "created"],
+      properties: {
+        catalogItemId: stringProperty("Catalog Item identifier."),
+        itemId: stringProperty("Inventory item that holds the copies."),
+        quantity: integerProperty("Copies added."),
+        created: booleanProperty("Whether the inventory item is new."),
+      },
+    }),
+  },
+  ["accountId", "storageLocationId", "quantityAdded", "status", "lines"],
+);
 
 const recoveredItemInputEnums: Readonly<Record<string, readonly string[]>> = {
   outcome: ["authentic", "not-authentic", "inconclusive"],
@@ -371,6 +452,66 @@ export const inventoryService = {
       ),
       availability: "available",
       guardrails: guardrails("sensitive", { idempotencyAuthority: "owner", dryRunSupported: false }),
+    },
+    {
+      ...readTool(
+        "inventory",
+        "list-intake-cards",
+        "List Cards To Count In",
+        "Read what each card can be counted in as, such as its conditions, and how many copies the account already holds.",
+        "inventory.view",
+        objectSchema(
+          {
+            accountId: stringProperty("Authenticated account scope."),
+            catalogItemIds: arrayProperty("1 to 100 Catalog Items.", stringProperty("Catalog Item identifier.")),
+          },
+          ["accountId", "catalogItemIds"],
+        ),
+        "inventory-item",
+        ["Use before adding stock, to get the selected options for each card."],
+      ),
+      availability: "available",
+      outputSchema: intakeCardsOutputSchema,
+    },
+    {
+      ...writeTool(
+        "inventory",
+        "add-stock",
+        "Add Stock",
+        "Count many cards into one storage location at once. Copies are added to stock that is already there. If one line is refused, nothing is added.",
+        "inventory.manage",
+        objectSchema(
+          {
+            accountId: stringProperty("Authenticated account scope."),
+            storageLocationId: stringProperty("Storage location that receives the cards (ULID)."),
+            lines: arrayProperty("1 to 100 cards. Graded cards are added one at a time instead.", {
+              type: "object",
+              description: "One card and how many copies to add.",
+              additionalProperties: false,
+              required: ["catalogItemId", "selectedOptions", "quantity"],
+              properties: {
+                catalogItemId: stringProperty("Catalog Item identifier."),
+                selectedOptions: arrayProperty("Options from inventory.list-intake-cards.", selectedOptionProperty),
+                quantity: integerProperty("Copies to add, from 1 to 10,000."),
+              },
+            }),
+            acquisitionCostAmount: stringProperty(
+              "What each copy cost, in decimal currency format. Send it with its currency.",
+            ),
+            acquisitionCostCurrencyCode: stringProperty("Three-letter ISO-4217 currency code."),
+            idempotencyKey: stringProperty(
+              "Caller-created Inventory mutation attempt UUIDv4. Reuse only for the same normalized intent; after response loss read the original result.",
+            ),
+            confirmationText: stringProperty("Exact user or policy confirmation text."),
+          },
+          ["accountId", "storageLocationId", "lines", "idempotencyKey", "confirmationText"],
+        ),
+        "inventory-item",
+        ["Use to add new stock a set or a stack at a time. Use inventory.adjust-item to correct a count."],
+      ),
+      availability: "available",
+      guardrails: guardrails("sensitive", { idempotencyAuthority: "owner", dryRunSupported: false }),
+      outputSchema: addStockOutputSchema,
     },
     {
       ...readTool(

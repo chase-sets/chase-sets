@@ -1,5 +1,5 @@
-//! The account's own page (Identity's marketplace `account` route): the profile, who is signed
-//! in, the readiness signals and trust details, and Update Profile. Every rule is the API's.
+//! The account's own page (Identity's marketplace `account` route): its names, who is signed in,
+//! and the way to each of the account's other pages. Every rule is the API's.
 //!
 //! The profile write is an Identity account-management attempt (`update-profile`, its target
 //! the account), as the shipping addresses' are: the form's `SubmitKey` is the `Idempotency-Key`,
@@ -25,7 +25,10 @@ use serde::Serialize;
 
 use crate::{
     addresses::Said,
-    api::{AccountAction, AccountAnswer, AccountCalls, AccountProfile, ActorDisplay, Addresses as _, ApiError, ProfileCommand},
+    api::{
+        AccountAction, AccountAnswer, AccountCalls, AccountProfile, ActorDisplay, Addresses as _, ApiError, ProfileCommand,
+        UNRECORDED,
+    },
     app::{Shared, read_failed, sign_in, url},
     auth::{AccountOwner, Viewer},
     recovery::valid_attempt,
@@ -146,11 +149,11 @@ async fn check(caller: &crate::api::Caller<'_>, account: &str, attempt: &str) ->
         target: Some(account.to_owned()),
     };
     if !valid_attempt(attempt) {
-        return Said::NotSaved;
+        return Said::NotFound;
     }
     match caller.account_attempt(AccountAction::UpdateProfile, Some(account), attempt).await {
         Ok(AccountAnswer::Committed(_)) => Said::Saved,
-        Ok(AccountAnswer::NotRecorded { .. }) => Said::NotSaved,
+        Ok(AccountAnswer::NotRecorded { .. }) => Said::NotFound,
         Ok(AccountAnswer::Conflict) => Said::Conflict,
         Ok(AccountAnswer::Indeterminate) => unconfirmed(),
         Err(error) => {
@@ -192,7 +195,7 @@ async fn render(
             <ReadAgain after={std::time::Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::AccountHomePage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::AccountHomePage t={t} p={req.t()} viewer={viewer} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_title()} head={head}>{view}</Layout>
     };
@@ -257,6 +260,7 @@ pub(crate) async fn update(
             }
             refuse(errors, false).await
         }
+        AccountAnswer::NotRecorded { code, .. } if code == UNRECORDED => refuse(form(t.manage_state_not_found()), false).await,
         AccountAnswer::NotRecorded { code, .. } => match name_fix(t, &code) {
             // Identity refused the marketplace name for what it contains: how to fix it, on its field.
             Some(fix) => {

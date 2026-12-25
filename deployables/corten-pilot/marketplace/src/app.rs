@@ -235,7 +235,7 @@ pub mod url {
     pub use guest_payments::{GuestPayment, GuestPaymentStatus};
     pub use home::{FakeCdnAsset, Home, Sitemap, SitemapPage, SocialSignIn};
     pub use inventory::{
-        Archive, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports, Inventory, Ledger,
+        AddStock, Archive, ImportBatch, ImportCommit, ImportExport, ImportResolve, ImportTemplate, Imports, Inventory, Ledger,
         LedgerActivate, LedgerTemplate, Location, Locations, OfflineSale, Restock, Restocked, SkuReview, StockHold, StockItem,
         StockRelease, StockSale, WrittenOff,
     };
@@ -263,7 +263,7 @@ pub mod url {
         Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageDocumentAction,
         PostageDocuments, PostageLabels, SaleShipment, SaleShipments,
     };
-    pub use sales::{OrderHistory, Sale, SaleCancel, Sales};
+    pub use sales::{OrderHistory, Sale, SaleCancel, SaleEarnings, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
     pub use security::Security;
     pub use sell_checkout::{SellCheckout, SellConfirmation};
@@ -280,6 +280,7 @@ pub mod url {
     pub use support::{SupportCase, SupportList};
     pub use team::Team;
     pub use turnaround::Turnaround;
+    pub use unlisted_stock::UnlistedStock;
 
     /// The routes in no area, all public. The home page: marketplace's index route is its search
     /// route, so it is the search at `/` (with nothing asked, the landing and its shelf); an area's
@@ -632,6 +633,14 @@ pub mod url {
             pub check: Check,
         }
 
+        /// Many cards counted into stock at once (see `stock_intake`): the search, and its form.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/inventory/add", get = crate::stock_intake::page, post = crate::stock_intake::act)]
+        pub struct AddStock {
+            #[route(query)]
+            pub place: crate::stock_intake::Place,
+        }
+
         /// Record an offline sale of the item, from the list's page.
         #[route("/account/inventory/items/{id}/offline-sales", post = crate::inventory_list::sale)]
         pub struct OfflineSale<'a> {
@@ -641,7 +650,7 @@ pub mod url {
         }
 
         /// An inventory item's page: the ledger's filter, what the last sale did, and the write
-        /// to confirm. Adjust Quantity posts here: an adjustment the API records as a collision
+        /// to confirm. Change quantity posts here: an adjustment the API records as a collision
         /// with orders' holds changes nothing on hand and is drawn at the page's own address.
         #[derive(Clone, Debug)]
         #[route("/account/inventory/items/{id}", get = crate::inventory_item::open, post = crate::inventory_item::adjust)]
@@ -653,7 +662,7 @@ pub mod url {
             pub check: Check,
         }
 
-        /// Create Hold, from the item's page.
+        /// Hold stock, from the item's page.
         #[route("/account/inventory/items/{id}/holds", post = crate::inventory_item::hold)]
         pub struct StockHold<'a> {
             pub id: &'a str,
@@ -768,6 +777,20 @@ pub mod url {
         #[route("/account/inventory/restock-decisions/{id}/write-off", post = crate::restock::write_off)]
         pub struct WrittenOff<'a> {
             pub id: &'a str,
+        }
+    }
+
+    /// What is in stock and not for sale yet (Marketplace's `unlisted-stock`, see `unlisted_stock`),
+    /// in the inventory screens' area: it needs `listings.view` to read and `listings.manage` to
+    /// write, not theirs, so its caller is its own.
+    #[corten::routes(state = crate::app::Shared, area = super::inventory::Inventory, caller = crate::auth::ListingManager)]
+    pub mod unlisted_stock {
+        /// The review and a page of its items; working prices out, changing them and listing post to it.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/inventory/unlisted", get = crate::unlisted_stock::page, post = crate::unlisted_stock::act)]
+        pub struct UnlistedStock {
+            #[route(query)]
+            pub place: crate::unlisted_stock::Place,
         }
     }
 
@@ -1469,7 +1492,7 @@ pub mod url {
             pub id: &'a str,
         }
 
-        /// Clamp and download CSV: Channels' Staged batch for the composed run.
+        /// Pause listings and download the file: Channels' Staged batch for the composed run.
         #[route("/account/channels/{id}/manual-sync/download", post = crate::channels::manual_sync_download)]
         pub struct ChannelManualSyncDownload<'a> {
             pub id: &'a str,
@@ -1621,7 +1644,7 @@ pub mod url {
         #[route("/account/offers/matches/live", get = crate::offer_matches::live)]
         pub struct OfferMatchesLive;
 
-        /// A match, and its writes: Add selected offer to Sell List (and Accept offer match) and
+        /// A match, and its writes: Add to Sell List and
         /// Decline.
         #[route("/account/offers/matches/{id}", get = crate::offer_matches::page, post = crate::offer_matches::write)]
         pub struct OfferMatch<'a> {
@@ -1734,6 +1757,14 @@ pub mod url {
         pub struct OrderHistory {
             #[route(query)]
             pub place: crate::order_history::Place,
+        }
+
+        /// What the seller's sales earned after fees, postage and cost.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/sales/earnings", get = crate::sale_earnings::page)]
+        pub struct SaleEarnings {
+            #[route(query)]
+            pub place: crate::sale_earnings::Place,
         }
 
         /// A sale, read after the write whose receipt it carries.
@@ -2183,7 +2214,9 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
         .components(views::SEARCH)
         .components(views::ACCOUNT_HOME)
         .area(|area| url::account_home::area(area, shared.clone()))
-        .area(|area| url::inventory::area(area, shared.clone()).components(views::INVENTORY))
+        .area(|area| {
+            url::unlisted_stock::area(url::inventory::area(area, shared.clone()), shared.clone()).components(views::INVENTORY)
+        })
         .area(|area| url::cart::area(area, shared.clone()).components(views::CART))
         // The checkout page takes a new card in its payment step and confirms it on Pay now, so it
         // loads Stripe.js as the payment pages do.

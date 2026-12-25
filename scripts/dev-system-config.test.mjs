@@ -23,7 +23,6 @@ import {
   browserE2eCortenAdminTarget,
   browserE2eCortenMarketplaceTarget,
   browserE2eCortenPublicTarget,
-  resolveBrowserE2ePlatformAdminEnv,
   cortenAdminBinaryPath,
   cortenPublicBinaryPath,
   cortenMarketplaceBinaryPath,
@@ -34,6 +33,9 @@ import {
   resolveBrowserE2eSystemTarget,
   resolveDevDiscoveryHost,
 } from "./dev-system-config.mjs";
+import { doksProductionNativeProjectionGroups } from "./render-platform-helm-values.mjs";
+import { loadNativeJobs } from "../deployables/platform-worker/src/native-jobs.ts";
+import { hostContexts, loadNativeProjectionGroups } from "../deployables/platform-worker/src/native-shared-groups.ts";
 
 const temporaryDirectories = [];
 
@@ -266,30 +268,6 @@ describe("dev system target env overrides", () => {
     }
   });
 
-  it("derives isolated platform-admin credentials and IDs per Corten admin shard", () => {
-    expect(resolveBrowserE2ePlatformAdminEnv({})).toEqual(browserE2ePlatformAdminEnv);
-    expect(
-      resolveBrowserE2ePlatformAdminEnv({
-        CHASE_SETS_BROWSER_E2E_SYSTEM: "corten-admin",
-        BROWSER_E2E_ADMIN_SHARD: "2",
-      }),
-    ).toEqual({
-      PLATFORM_ADMIN_EMAIL: "browser-e2e-platform-admin-s2@chasesets.test",
-      PLATFORM_ADMIN_PASSWORD: "browser-e2e-platform-admin-password-s2",
-      PLATFORM_ADMIN_USER_ID: "usr_browser_e2e_s2",
-      PLATFORM_ADMIN_ACCOUNT_ID: "acc_browser_e2e_s2",
-      PLATFORM_ADMIN_MEMBERSHIP_ID: "mbr_browser_e2e_s2",
-      PLATFORM_ADMIN_CREDENTIAL_ID: "crd_browser_e2e_s2",
-    });
-    expect(
-      resolveBrowserE2ePlatformAdminEnv({
-        CHASE_SETS_BROWSER_E2E_SYSTEM: "corten-public",
-        BROWSER_E2E_ADMIN_SHARD: "2",
-      }),
-    ).toEqual(browserE2ePlatformAdminEnv);
-    expect(resolveBrowserE2ePlatformAdminEnv({ BROWSER_E2E_ADMIN_SHARD: "0" })).toEqual(browserE2ePlatformAdminEnv);
-  });
-
   it("serves admin from the Corten pilot's admin binary behind an ingress on the admin port, with the API's internal capability", () => {
     expect(resolveBrowserE2eSystemTarget({ CHASE_SETS_BROWSER_E2E_SYSTEM: "corten-admin" })).toBe(
       browserE2eCortenAdminTarget,
@@ -316,18 +294,6 @@ describe("dev system target env overrides", () => {
     expect(api.env.PLATFORM_INTERNAL_AUTH_SECRET).toBe(admin.env.PLATFORM_INTERNAL_AUTH_SECRET);
     expect(api.env.PLATFORM_INTERNAL_AUTH_SECRET).toMatch(/\S/);
     expect(api.env.CHASE_SETS_TRUST_FORWARDED_HEADERS).toBe("true");
-    const [shardedApi] = applyDevTargetEnvOverrides(browserE2eCortenAdminTarget, processes, {
-      ci: true,
-      environment: { CHASE_SETS_BROWSER_E2E_SYSTEM: "corten-admin", BROWSER_E2E_ADMIN_SHARD: "2" },
-      platform: "linux",
-    });
-    expect(shardedApi.env).toEqual(
-      expect.objectContaining({
-        PLATFORM_ADMIN_EMAIL: "browser-e2e-platform-admin-s2@chasesets.test",
-        PLATFORM_ADMIN_USER_ID: "usr_browser_e2e_s2",
-        PLATFORM_ADMIN_ACCOUNT_ID: "acc_browser_e2e_s2",
-      }),
-    );
     expect(admin).toEqual({
       name: "admin-web",
       command: cortenAdminBinaryPath({}, "linux"),
@@ -760,21 +726,35 @@ describe("dev system target env overrides", () => {
 describe("native Discovery host in a development stack", () => {
   const ca = path.resolve("/synthetic/artifacts/dev-postgres/ca.crt");
   const binary = path.resolve("/synthetic/discovery-projections");
+  const owners = [
+    "auth",
+    "authenticity",
+    "catalog",
+    "channels",
+    "checkout",
+    "collections",
+    "commercial-terms",
+    "customer-feedback",
+    "discovery",
+    "fulfillment",
+    "identity",
+    "inventory",
+    "marketplace",
+    "notifications",
+    "ordering",
+    "payments",
+    "platform-operations",
+    "pricing",
+    "public-presence",
+    "settlement",
+  ];
   const sandbox = {
-    contextDatabaseUrls: {
-      catalog: "postgresql://cs_x_catalog:cs_x_catalog@localhost:6400/cs_x_catalog",
-      channels: "postgresql://cs_x_channels:cs_x_channels@localhost:6400/cs_x_channels",
-      collections: "postgresql://cs_x_collections:cs_x_collections@localhost:6400/cs_x_collections",
-      "customer-feedback":
-        "postgresql://cs_x_customer_feedback:cs_x_customer_feedback@localhost:6400/cs_x_customer_feedback",
-      discovery: "postgresql://cs_x_discovery:cs_x_discovery@localhost:6400/cs_x_discovery",
-      inventory: "postgresql://cs_x_inventory:cs_x_inventory@localhost:6400/cs_x_inventory",
-      marketplace: "postgresql://cs_x_marketplace:cs_x_marketplace@localhost:6400/cs_x_marketplace",
-      "platform-operations":
-        "postgresql://cs_x_platform_operations:cs_x_platform_operations@localhost:6400/cs_x_platform_operations",
-      pricing: "postgresql://cs_x_pricing:cs_x_pricing@localhost:6400/cs_x_pricing",
-      settlement: "postgresql://cs_x_settlement:cs_x_settlement@localhost:6400/cs_x_settlement",
-    },
+    contextDatabaseUrls: Object.fromEntries(
+      owners.map((owner) => {
+        const name = `cs_x_${owner.replaceAll("-", "_")}`;
+        return [owner, `postgresql://${name}:${name}@localhost:6400/${name}`];
+      }),
+    ),
     controlDatabaseUrl: "postgresql://cs_x_control:cs_x_control@localhost:6400/cs_x_control",
   };
 
@@ -799,23 +779,21 @@ describe("native Discovery host in a development stack", () => {
       WORKER_DISCOVERY_CATEGORY_HOST: "native",
       WORKER_DISCOVERY_SEARCH_HOST: "native",
       WORKER_DISCOVERY_PICKER_HOST: "native",
-      WORKER_NATIVE_PROJECTION_GROUPS: "allocation",
+      WORKER_NATIVE_PROJECTION_GROUPS: doksProductionNativeProjectionGroups.join(","),
       WORKER_NATIVE_JOBS:
-        "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,marketplace.managed-offer-work,marketplace.managed-offer-recovery,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,customer-feedback.attention-digest,platform-operations.support-request-deadline-sweep,platform-operations.gmv-reconciliation,platform-operations.seller-compliance-cohort-sweep,channels.connector-liveness-sweep,durable-jobs.retention",
+        "marketplace.seller-availability-restore-sweep,marketplace.seller-away-window-start-sweep,marketplace.review-window-sweep,marketplace.review-opportunity-reminder-sweep,marketplace.review-opportunity-publication,marketplace.review-opportunity-backfill,marketplace.managed-offer-work,marketplace.managed-offer-recovery,settlement.spend-hold-sweep,settlement.seller-funds-release,settlement.account-linkage-closer,pricing.market-rollups-closer,pricing.repricing-drift-sweep,pricing.repricing-activity-digest,pricing.forecast-grading,pricing.market-estimates-closer,pricing.demand-curve-closer,pricing.evaluated-decision-recovery,customer-feedback.attention-digest,platform-operations.support-request-deadline-sweep,platform-operations.gmv-reconciliation,platform-operations.seller-compliance-cohort-sweep,channels.connector-liveness-sweep,channels.ebay-account-deletion-receipt-expiry,durable-jobs.retention,work-signals.cleanup",
       WORKER_DISCOVERY_HOST_BINARY: binary,
       CHASE_SETS_DEV_POSTGRES_CA: ca,
     });
+    // A group or job that production adds in another context needs its owner bound here too.
+    const groups = loadNativeProjectionGroups(env.WORKER_NATIVE_PROJECTION_GROUPS, "native");
+    const jobs = loadNativeJobs(env.WORKER_NATIVE_JOBS, "native");
+    expect(hostContexts(true, groups, jobs).filter((context) => !owners.includes(context))).toEqual([]);
     for (const [name, database] of [
-      ["BOOTSTRAP_DATABASE_URL_CATALOG", "cs_x_catalog"],
-      ["BOOTSTRAP_DATABASE_URL_CHANNELS", "cs_x_channels"],
-      ["BOOTSTRAP_DATABASE_URL_COLLECTIONS", "cs_x_collections"],
-      ["BOOTSTRAP_DATABASE_URL_CUSTOMER_FEEDBACK", "cs_x_customer_feedback"],
-      ["BOOTSTRAP_DATABASE_URL_DISCOVERY", "cs_x_discovery"],
-      ["BOOTSTRAP_DATABASE_URL_INVENTORY", "cs_x_inventory"],
-      ["BOOTSTRAP_DATABASE_URL_MARKETPLACE", "cs_x_marketplace"],
-      ["BOOTSTRAP_DATABASE_URL_PLATFORM_OPERATIONS", "cs_x_platform_operations"],
-      ["BOOTSTRAP_DATABASE_URL_PRICING", "cs_x_pricing"],
-      ["BOOTSTRAP_DATABASE_URL_SETTLEMENT", "cs_x_settlement"],
+      ...owners.map((owner) => {
+        const token = owner.replaceAll("-", "_");
+        return [`BOOTSTRAP_DATABASE_URL_${token.toUpperCase()}`, `cs_x_${token}`];
+      }),
       ["BOOTSTRAP_PLATFORM_CONTROL_DATABASE_URL", "cs_x_control"],
     ]) {
       const url = new URL(env[name]);

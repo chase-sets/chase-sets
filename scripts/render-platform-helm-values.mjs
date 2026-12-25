@@ -232,11 +232,16 @@ export const doksWorkerPickerHostEnv = [
 // back clean in both environments by 2026-12-22. None of their tables references another group's, but the CSAT
 // invitation group reads the policy group's documents, so the policy group comes first.
 //
-// Last come the remaining groups of Discovery, Marketplace, Authenticity, Catalog, Checkout, Collections, Pricing,
+// Then come the remaining groups of Discovery, Marketplace, Authenticity, Catalog, Checkout, Collections, Pricing,
 // Identity and Inventory that only keep read models; the ones that also queue notifications are left out. Their
 // censuses came back clean in both environments by 2026-12-23. Some read several contexts: a pass of the market or
 // the market trades group opens the most, one session for each of its six sources. Every worker already binds
 // Settlement for its own startup step.
+//
+// Last come Catalog's scope registry and the read models left in Ordering, Payments, Settlement, Fulfillment and
+// Platform Operations, which need no new binding. Their censuses came back clean in both environments by 2026-12-24.
+// None reads more than four sources. The payment page is left out: production's has a blocked stream, so its rebuild
+// cannot finish, and the host runs no pass of a group until it does.
 export const doksProductionNativeProjectionGroups = [
   "allocation",
   "storage-location",
@@ -341,6 +346,43 @@ export const doksProductionNativeProjectionGroups = [
   "founder-claim",
   "inv-catalog",
   "turnaround-pub",
+  "scope-registry",
+  "postage-policy",
+  "policy-ordering",
+  "ordering-supply",
+  "ordering-account",
+  "review-opp",
+  "money-timeline",
+  "policy-payments",
+  "dispute-evidence",
+  "payment-orders",
+  "refunds",
+  "wallet-funding",
+  "payments-risk",
+  "payout-readiness",
+  "coverage",
+  "payouts",
+  "support-hold",
+  "policy-settle",
+  "settle-risk",
+  "fulfill-account",
+  "channel-record",
+  "shipment-page",
+  "return-shipment",
+  "policy-ops",
+  "account-appeal",
+  "terms-attention",
+  "support-orders",
+  "return-label",
+  "ops-feedback",
+  "evidence-locator",
+  "support-page",
+  "affected-line",
+  "doc-review",
+  "risk-alert",
+  "reported-content",
+  "appeal-interest",
+  "compliance-sales",
 ];
 export const doksProductionWorkerNativeGroupsEnv = [
   { name: "WORKER_NATIVE_PROJECTION_GROUPS", value: doksProductionNativeProjectionGroups.join(",") },
@@ -362,10 +404,49 @@ export const doksProductionWorkerNativeGroupsEnv = [
   ].map((name) => ({ name, secret: true, secretKey: name })),
 ];
 
-// Staging hands the host the same groups. It listed 44 more, with ten scheduled jobs, for part of 2026-12-24, but its
-// worker then ran out of CPU and a release waited too long for search. The cutover runbook lists them and says what must
-// hold before they return.
-export const doksStagingWorkerNativeGroupsEnv = doksProductionWorkerNativeGroupsEnv;
+// Staging hands the host the same groups and the payment page, then the read models of Channels and Public Presence,
+// on a binding each. It listed these and the last groups above all at once, with ten scheduled jobs, for part of
+// 2026-12-24, while a large Catalog import ran, but its worker then ran out of CPU and a release waited too long for
+// search. The cutover runbook says what must hold before each step.
+export const doksStagingNativeProjectionGroups = [
+  ...doksProductionNativeProjectionGroups.flatMap((group) =>
+    group === "policy-payments" ? ["payment-page", group] : [group],
+  ),
+  "item-facts",
+  "channel-connect",
+  "sync-run",
+  "policy-channels",
+  "waitlist",
+  "policy-presence",
+];
+// Staging also hands the host the scheduled jobs of Marketplace, Settlement and Pricing that ask nobody outside the
+// databases and need no binding beyond those of the groups above.
+export const doksStagingNativeJobs = [
+  "marketplace.seller-availability-restore-sweep",
+  "marketplace.seller-away-window-start-sweep",
+  "marketplace.review-window-sweep",
+  "marketplace.review-opportunity-reminder-sweep",
+  "marketplace.review-opportunity-publication",
+  "marketplace.review-opportunity-backfill",
+  "settlement.spend-hold-sweep",
+  "settlement.seller-funds-release",
+  "settlement.account-linkage-closer",
+  "pricing.market-rollups-closer",
+];
+export const doksStagingWorkerNativeGroupsEnv = [
+  ...doksProductionWorkerNativeGroupsEnv.map((entry) =>
+    entry.name === "WORKER_NATIVE_PROJECTION_GROUPS"
+      ? { ...entry, value: doksStagingNativeProjectionGroups.join(",") }
+      : entry,
+  ),
+  // The databases only staging's own steps read or write.
+  ...["BOOTSTRAP_DATABASE_URL_CHANNELS", "BOOTSTRAP_DATABASE_URL_PUBLIC_PRESENCE"].map((name) => ({
+    name,
+    secret: true,
+    secretKey: name,
+  })),
+  { name: "WORKER_NATIVE_JOBS", value: doksStagingNativeJobs.join(",") },
+];
 
 // The worker drains its relay, push dispatcher, runner loops and dispatch pump
 // before the native host gets its own 85 s drain. The grace covers that sequence
@@ -435,6 +516,8 @@ export const doksStagingApiOverrides = {
   replicas: 2,
   envOverrides: {
     PROJECTION_INLINE_APPLY_ENABLED: "true",
+    // Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
+    CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true",
   },
   resources: {
     requests: {
@@ -836,6 +919,9 @@ const productionAppComponentRequests = {
 
 const productionAppComponentLimits = { cpu: "1", memory: "1Gi" };
 
+// Every worker reads the offer lifecycle events; admission still refuses while an older one could run.
+const productionApiEnvOverrides = { CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true" };
+
 // Soft hostname spread: the scheduler prefers the node holding fewer of this
 // component's pods, so a rolling cutover places the replacement pod away from
 // the outgoing one instead of doubling up. ScheduleAnyway keeps it a
@@ -878,6 +964,7 @@ export function buildPlatformHelmProductionValues(options = {}) {
           {
             resources: { requests, limits: productionAppComponentLimits },
             topologySpreadConstraints: productionHostnameSpread,
+            ...(name === "platform-api" ? { envOverrides: productionApiEnvOverrides } : {}),
             ...(name === "platform-worker" ? productionWorker : {}),
           },
         ]),

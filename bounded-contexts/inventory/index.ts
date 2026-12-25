@@ -1,6 +1,5 @@
 import {
   createInventoryChannelSkuRematchRunners,
-  createInventoryImportProductResolutionMaintenanceEnqueueRunners,
   createInventoryJobRunners,
 } from "./support/runtime-support/worker-jobs";
 export { default as contextManifest } from "./context.json" with { type: "json" };
@@ -45,6 +44,7 @@ import { inventoryUnloggedProjectionSchemaMigrations } from "./support/runtime-s
 import { inspectInventorySeedState, seedInventoryDatabase } from "./support/runtime-support/seed";
 import { createInventoryImportBatchMcpHandlers } from "./features/import-batches/api/mcp";
 import { createInventoryItemMcpHandlers } from "./features/inventory-items/api/mcp";
+import { createStockIntakeMcpHandlers } from "./features/inventory-items/api/stock-intake-mcp";
 import { createRecoveredItemMcpHandlers } from "./features/recovered-items/api/mcp";
 import { resetInventoryItemProjection } from "./features/inventory-items/read-model/projection";
 import { resetStorageLocationProjection } from "./features/storage-locations/read-model/projection";
@@ -81,6 +81,7 @@ const baseModule = defineBoundedContextModule<InventoryServices, PgTransactional
       toolHandlers: {
         ...importBatches.toolHandlers,
         ...items.toolHandlers,
+        ...createStockIntakeMcpHandlers(services.items),
         ...recoveredItems.toolHandlers,
       },
       resourceHandlers: {
@@ -333,7 +334,6 @@ export const module = {
   ...contextModule,
   workerJobFactories: {
     createInventoryChannelSkuRematchRunners,
-    createInventoryImportProductResolutionMaintenanceEnqueueRunners,
     createInventoryJobRunners,
   },
 };

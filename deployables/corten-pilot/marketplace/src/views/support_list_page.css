@@ -68,9 +68,6 @@
   margin: 0;
   min-width: 0;
 }
-.row > .badge {
-  align-self: center;
-}
 .end {
   display: flex;
   flex-wrap: wrap;
@@ -132,30 +129,6 @@
 .banner[data-tone="success"] {
   border-color: var(--color-success);
   background: var(--color-success-soft);
-}
-/* As wide as its words, in a column too. */
-.badge {
-  align-self: start;
-  justify-self: start;
-  display: inline-block;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  font: 600 0.75rem/1.5 var(--font-body);
-}
-.badge[data-tone="success"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.badge[data-tone="warning"] {
-  background: var(--color-warning-soft);
-}
-.badge[data-tone="danger"] {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
-.badge[data-tone="info"] {
-  background: var(--color-info-soft, var(--color-surface-2));
 }
 .steps {
   display: flex;

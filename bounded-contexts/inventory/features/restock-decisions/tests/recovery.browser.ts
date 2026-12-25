@@ -201,7 +201,7 @@ export function registerRestockRecoveryBrowserTests(
           const responseLoss = page.waitForEvent("requestfailed", { predicate: mutationRequest });
           await button.click({ noWaitAfter: true });
           try {
-            await expect(page.getByRole("status").filter({ hasText: "Submitting" })).toBeVisible();
+            await expect(page.getByRole("status").filter({ hasText: "Saving" })).toBeVisible();
             await expect(forms.getByRole("button", { name: "Restock", exact: true })).toBeDisabled();
             await expect(forms.getByRole("button", { name: "Write off", exact: true })).toBeDisabled();
           } finally {
@@ -210,7 +210,7 @@ export function registerRestockRecoveryBrowserTests(
           await committed;
           await responseLoss;
           await page.goto(path);
-          const status = page.getByRole("status").filter({ hasText: "original Inventory change is confirmed" });
+          const status = page.getByRole("status").filter({ hasText: "inventory change is saved" });
           await expect(status).toBeVisible();
           await expect(status).toBeFocused();
           await expect(status).toHaveAttribute("aria-live", "polite");
@@ -274,19 +274,19 @@ export function registerRestockRecoveryBrowserTests(
         await page.goto(path);
         for (const width of [390, 1280]) {
           await page.setViewportSize({ width, height: 850 });
-          const status = page.getByRole("status").filter({ hasText: "result is uncertain" });
+          const status = page.getByRole("status").filter({ hasText: "couldn't confirm your last change" });
           await expect(status).toBeVisible();
           await expect(status).toBeFocused();
           await expect(forms.getByRole("button", { name: "Restock", exact: true })).toBeDisabled();
           await expect(forms.getByRole("button", { name: "Write off", exact: true })).toBeDisabled();
-          await expect(page.getByRole("button", { name: "Check original result", exact: true })).toBeVisible();
+          await expect(page.getByRole("button", { name: "Check again", exact: true })).toBeVisible();
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
           await info.attach(`restock-ambiguous-${width}.png`, {
             body: await page.screenshot({ fullPage: true }),
             contentType: "image/png",
           });
         }
-        await page.getByRole("button", { name: "Check original result", exact: true }).click();
+        await page.getByRole("button", { name: "Check again", exact: true }).click();
         expect(posts).toBe(1);
         const history = await owned.events.readStream({ streamId: `inventory.restock-decision-${owned.decisionId}` });
         expect(history).toHaveLength(1);

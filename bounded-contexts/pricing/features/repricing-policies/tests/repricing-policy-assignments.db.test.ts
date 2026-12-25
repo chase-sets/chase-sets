@@ -1,11 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createMultiContextTestSnapshots,
+  type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { module as pricingModule } from "../../../index";
 import {
@@ -27,7 +24,10 @@ import {
   loadRepricingRoundInputsPage,
 } from "../../repricing-engine/read-model/queries";
 import { seedDryRunListings } from "../../repricing-engine/tests/dry-run-fixture";
-import { roundCapture } from "../../repricing-engine/tests/round-capture-fixture";
+import { economicsNeverResolved, roundCapture } from "../../repricing-engine/tests/round-capture-fixture";
+import { createRepricingEngineRuntime } from "../../repricing-engine/api/runtime";
+import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../../repricing-engine/domain/policy";
+import { planRepricingRound } from "../../repricing-engine/domain/round";
 
 // phantom-SQL rule: exercised against a real Postgres sandbox
 // (TEST_DATABASE_URL, see .env.sandbox.local / dev:bootstrap), never mocked.
@@ -36,7 +36,6 @@ if (!databaseBaseUrl && process.env.CI) {
   throw new Error("TEST_DATABASE_URL is required for database-backed tests in CI.");
 }
 const describeDb = databaseBaseUrl ? describe : describe.skip;
-const contextNames = ["pricing"] as const;
 
 // Monotonic version stamped in delivery order so the projection's stream-version
 // guards advance across an entity's lifecycle events even when these seed events
@@ -69,7 +68,8 @@ const defaultRule: RepricingRule = {
 };
 
 describeDb("pricing repricing-policy assignment resolution (#4330)", () => {
-  let pools: Readonly<Record<(typeof contextNames)[number], PgTransactionalPool>>;
+  let snapshots: MultiContextTestSnapshots<"pricing"> | undefined;
+  let pools: Readonly<Record<"pricing", PgTransactionalPool>>;
 
   it("loads a 500-product competing-ask page when only listing statistics exist at scale", async () => {
     const client = await pools.pricing.connect();
@@ -231,13 +231,9 @@ describeDb("pricing repricing-policy assignment resolution (#4330)", () => {
   );
 
   beforeAll(async () => {
-    const databaseUrls = createMultiContextTestDatabaseUrls(
-      databaseBaseUrl!,
-      contextNames,
-      "pricing_repricing_policies",
-    );
-    await ensureMultiContextTestDatabases(databaseBaseUrl!, databaseUrls);
-    pools = createMultiContextTestPools(databaseUrls);
+    snapshots = await createMultiContextTestSnapshots(databaseBaseUrl!, "pricing_repricing_policies", {
+      pricing: (pool) => pool.query(pricingModule.schemaSql),
+    });
   });
 
   it("candidate predicate yields to an equally specific newer policy and removes replacement precedence", async () => {
@@ -260,13 +256,10 @@ describeDb("pricing repricing-policy assignment resolution (#4330)", () => {
   });
 
   beforeEach(async () => {
-    await resetMultiContextTestSchemas(pools);
-    await pools.pricing.query(pricingModule.schemaSql);
+    pools = await snapshots!.restore();
   });
 
-  afterAll(async () => {
-    await closeMultiContextTestPools(pools);
-  });
+  afterAll(async () => snapshots?.close());
 
   async function seedListingsAndCatalog(pool: PgTransactionalPool) {
     const catalogHandlers = buildPricingCatalogInputProjectionHandlers(pool);
@@ -327,6 +320,7 @@ describeDb("pricing repricing-policy assignment resolution (#4330)", () => {
       policyId: string;
       scope: RepricingPolicyScope;
       excludedListingIds?: readonly string[];
+      rules?: readonly RepricingRule[];
       updatedAt: string;
     }>,
   ) {
@@ -340,7 +334,7 @@ describeDb("pricing repricing-policy assignment resolution (#4330)", () => {
           name: params.policyId,
           scope: params.scope,
           excludedListingIds: params.excludedListingIds ?? [],
-          rules: [defaultRule],
+          rules: params.rules ?? [defaultRule],
           maxChangesPerDay: 10,
           createdAt: params.updatedAt,
         },
@@ -475,6 +469,70 @@ describeDb("pricing repricing-policy assignment resolution (#4330)", () => {
       ),
     );
     expect(await getRepricingPolicyAssignmentForListing(pool, "lst_2")).toBeNull();
+  });
+
+  it("prices unlisted stock at what the next round sets for the same products already listed", async () => {
+    const pool = pools.pricing;
+    await seedListingsAndCatalog(pool);
+    await seedPolicy(pool, {
+      policyId: "rpp_catalog",
+      scope: { kind: "catalog-filter", categoryIds: ["catx"] },
+      rules: [{ ...defaultRule, directive: { ...defaultRule.directive, offset: { mode: "percent", percent: -10 } } }],
+      updatedAt: "2026-07-01T01:00:00.000Z",
+    });
+    // Newer, but it covers everything, so the category policy still wins for cat_1.
+    await seedPolicy(pool, {
+      policyId: "rpp_all",
+      scope: { kind: "all-listings" },
+      updatedAt: "2026-07-01T02:00:00.000Z",
+    });
+    await pool.query("UPDATE pricing_market_listing_inputs SET price_currency_code = 'USD'");
+    await pool.query(
+      `INSERT INTO pricing_market_price_estimates
+         (catalog_catalog_item_id, product_id, estimate_version, window_started_at, window_ended_at, amount,
+          currency_code, confidence, estimated_at, fresh_until, disclosure, updated_at)
+       SELECT item, item || '::', 1, now() - interval '1 day', now(), amount, 'USD', 'high', now(),
+         now() + interval '1 day', 'public', now()
+       FROM (VALUES ('cat_1', 20.00), ('cat_2', 8.00)) AS estimates(item, amount)`,
+    );
+
+    const products = ["cat_1", "cat_2"].map((catalogItemId) => ({ catalogItemId, productId: `${catalogItemId}::` }));
+    const capture = roundCapture();
+    const rounds = await loadRepricingRoundInputsPage(pool, { products, ...capture });
+    const live = Object.fromEntries(
+      [...rounds.values()].flatMap((round) =>
+        planRepricingRound(round, capture.capturedAt, REPRICING_ENGINE_LAUNCH_POLICY_VALUE).map((evaluation) => [
+          evaluation.listingId,
+          evaluation.targetPriceAmount,
+        ]),
+      ),
+    );
+    expect(live).toEqual({ lst_1: "18.00", lst_2: "7.92", lst_3: "18.00" });
+
+    const { priceUnlistedStock } = createRepricingEngineRuntime({
+      economics: economicsNeverResolved,
+      db: pool,
+      eventStore: createPostgresEventStore({ pool }),
+    });
+    const items = ["cat_1", "cat_2", "cat_unpriced"].map((catalogItemId) => ({
+      listingId: `new_${catalogItemId}`,
+      inventoryItemId: `inv_${catalogItemId}`,
+      catalogItemId,
+      productId: `${catalogItemId}::`,
+      grading: "raw" as const,
+      quantity: 2,
+    }));
+    expect(await priceUnlistedStock({ sellerAccountId: "acc_seller", items })).toEqual([
+      { listingId: "new_cat_1", amount: live.lst_1, currencyCode: "USD", basis: "rules" },
+      { listingId: "new_cat_2", amount: live.lst_2, currencyCode: "USD", basis: "rules" },
+      { listingId: "new_cat_unpriced", amount: null, currencyCode: "USD", reason: "rules-set-no-price" },
+    ]);
+    // A seller without rules starts from the market, and another seller's rules are never theirs.
+    expect(await priceUnlistedStock({ sellerAccountId: "acc_other", items })).toEqual([
+      { listingId: "new_cat_1", amount: "20.00", currencyCode: "USD", basis: "market" },
+      { listingId: "new_cat_2", amount: "8.00", currencyCode: "USD", basis: "market" },
+      { listingId: "new_cat_unpriced", amount: null, currencyCode: null, reason: "no-market-price" },
+    ]);
   });
 
   it("resolves a cost-basis-plus-margin floor from Inventory's acquisition_cost_amount fact", async () => {

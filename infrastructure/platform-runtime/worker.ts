@@ -39,6 +39,7 @@ import {
   projectionPassFailure,
   projectionRecoveryOwned,
   raceAbort,
+  rebuildingInPlace,
   type PassFailure,
   type ProjectionDispatch,
 } from "./projection-dispatch";
@@ -84,8 +85,10 @@ export {
 } from "./projection-socket";
 export { createProjectionReceiptPublisher } from "./control-plane";
 import { attachRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from "./runtime-lifecycle";
+import type { NativeRecoveryOutcome } from "./native-recovery-health";
 import type { PostgresWorkSignalStore } from "./work-signal-store";
 import { runtimeProfileMatches, sourceRuntimeHostMatches } from "./host-runtime-selection";
+import { WorkerStoppedError } from "./worker-stop";
 import {
   createProjectionGroupRunnerLeaseName,
   createProjectionGroupRunnerName,
@@ -564,6 +567,18 @@ export function createProjectionDispatchRecovery(
 }
 
 /**
+ * A natively hosted group's rebuild has replayed everything but cannot complete while a
+ * stream is blocked. Its other streams are current up to `status`, and each further
+ * recovery applies what arrived since, as the TypeScript runner does in that state.
+ */
+export class ProjectionRebuildBlockedError extends Error {
+  constructor(readonly status: ContextProjectionGroupStatus) {
+    super("Native projection group rebuild cannot complete with blocked streams; retry them.");
+    this.name = "ProjectionRebuildBlockedError";
+  }
+}
+
+/**
  * Recovers a natively hosted group on its host: repeats leased reset-and-replay
  * steps until the host reports the group current or its rebuild completed, and
  * false when another holder has the lease. Serialized with this worker's passes.
@@ -576,17 +591,26 @@ export function createProjectionDispatchRecovery(
  * retries it with backoff, and a later call continues a rebuild the host started.
  * Readiness a failed step had not yet cleared stays until that later call's first
  * step finds recovery due.
+ *
+ * The host also reports a failed step when a rebuild has replayed everything and only a
+ * blocked stream keeps it from completing. That call throws ProjectionRebuildBlockedError
+ * instead, once the group's readiness covers the positions it reached; `publishBlocked`
+ * then publishes the group's status, which no pass does while its rebuild is open.
  */
 export function createNativeProjectionDispatchRecovery(
   dispatch: ProjectionDispatch,
   options: Readonly<{
     workSignalStore?: Pick<PostgresWorkSignalStore, "recordCheckpointReady" | "clearCheckpointReadiness">;
+    /** Best-effort: a failure never changes the recovery's outcome. */
+    publishBlocked?: (status: ContextProjectionGroupStatus, signal: AbortSignal) => Promise<void>;
   }> = {},
 ) {
   if (!dispatch.recoversNatively) throw new Error("Projection host does not recover its group.");
   const { group } = dispatch;
   const store = options.workSignalStore;
   const record = store ? createCheckpointReadinessRecorder(store) : undefined;
+  // The rebuild the last call left blocked, and the positions whose readiness it recorded.
+  let waiting: Readonly<{ rebuild: string; status: ContextProjectionGroupStatus }> | undefined;
   // `rebuild` is an operator's rebuild: its first step resets a serving group or
   // continues one already rebuilding. `progress` records, for the caller, that
   // the rebuild has started, so a later call continues it as a recovery.
@@ -605,6 +629,11 @@ export function createNativeProjectionDispatchRecovery(
     }
   }
   async function recover(signal: AbortSignal, request: RecoveryRequest, progress: RecoveryProgress) {
+    // The source heads before the first step, which a finished replay has reached. Read here
+    // because an operator's rebuild can be this worker's first read of the group.
+    for (const runner of group.subscriptionRunners)
+      await raceAbort(runner.refreshStatus(), signal, () => new Error("Native projection group recovery stopped."));
+    const heads = group.getStatus().subscriptions.map((status) => BigInt(status.sourceHeadGlobalPosition));
     let resets = 0;
     let cleared = false;
     let next = request;
@@ -613,6 +642,7 @@ export function createNativeProjectionDispatchRecovery(
       const reply = await dispatch.recoverStep(signal, next);
       if (reply.kind !== "recovery") {
         if (reply.kind === "contended") return false;
+        await throwIfBlocked(signal, heads, cleared);
         throw new Error("Native projection group recovery step failed; handback required.");
       }
       if (next === "rebuild" && reply.step === "current")
@@ -628,6 +658,40 @@ export function createNativeProjectionDispatchRecovery(
       }
       if (reply.step === "current" || reply.step === "completed") return settled(signal);
     }
+  }
+  // Why the host refused the step, read back inside exclusive(). Anything but a finished
+  // replay that a blocked stream holds open stays a failed step. Whatever else went wrong
+  // while completing the rebuild, it could not have completed; a fault that stops new facts
+  // from applying leaves the group behind its heads, so the next call fails.
+  async function throwIfBlocked(signal: AbortSignal, heads: readonly bigint[], cleared: boolean): Promise<void> {
+    const revision = await group.refreshStatus({ captureRevisionSyncToken: true });
+    // After the revision, so that a reset in between shows as positions behind the heads.
+    for (const runner of group.subscriptionRunners) await runner.refreshStatus();
+    if (signal.aborted) throw new Error("Native projection group recovery stopped.");
+    const token = revision.revisionSyncToken;
+    const status = group.getStatus();
+    if (
+      !token ||
+      !("generation" in token) ||
+      !rebuildingInPlace(group, revision, status.recoveryRequired === true) ||
+      !projectionRecoveryOwned(revision, dispatch.binding.projectionRevision) ||
+      status.blockedStreamCount === 0 ||
+      !status.subscriptions.every((member, i) => BigInt(member.lastGlobalPosition) >= (heads[i] ?? 0n))
+    )
+      return;
+    const rebuild = `${token.generation} ${token.startedAt}`;
+    // A reset starts another rebuild, so an unchanged one has only moved forward since.
+    const previous = !cleared && waiting?.rebuild === rebuild ? waiting.status : undefined;
+    if (!cleared && !previous) await clearReadiness();
+    waiting = undefined;
+    try {
+      await record?.(status, previous);
+      waiting = { rebuild, status };
+    } catch {
+      // Best-effort; the next call clears and records every position again.
+    }
+    await options.publishBlocked?.(status, signal).catch(() => {});
+    throw new ProjectionRebuildBlockedError(status);
   }
   // The dispatcher's own health read, still inside exclusive(): a group the host
   // reports recovered must no longer need recovery before passes resume.
@@ -700,7 +764,9 @@ const IDLE_HEAD_READ_LIMIT_MS = 5_000;
 // This pump owns no lease: the socket host acquires and releases the group. A
 // group that needs recovery is handed to `recover`, which the worker wires to the
 // host's own leased reset and replay (createNativeProjectionDispatchRecovery); a
-// failed recovery counts as a failure and backs off like a failed pass.
+// failed recovery counts as a failure and backs off like a failed pass. A rebuild that
+// only a blocked stream holds open is not one: each later recovery applies the other
+// streams' new events, so it is polled like a caught-up group.
 export function startProjectionDispatchPump(
   options: Readonly<{
     dispatch: ProjectionDispatch;
@@ -709,7 +775,8 @@ export function startProjectionDispatchPump(
     /** A pass failed, or its readiness could not be recorded; `failure` is safe to log. */
     onFailure: (failure: PassFailure) => void;
     recover?: (signal: AbortSignal) => Promise<boolean>;
-    onRecovery?: (outcome: "recovered" | "contended" | "failed", error?: unknown) => void;
+    /** `blocked` is reported once, until the group's recovery ends another way. */
+    onRecovery?: (outcome: NativeRecoveryOutcome, error?: unknown) => void;
     /** Spreads the idle passes of groups that went quiet together; defaults to Math.random. */
     random?: () => number;
     /** Monotonic milliseconds; defaults to performance.now(). */
@@ -725,6 +792,8 @@ export function startProjectionDispatchPump(
   let failures = 0;
   // Where the last pass confirmed every subscription caught up, and until when a poll may rely on it.
   let caughtUp: Readonly<{ positions: readonly bigint[]; until: number }> | undefined;
+  // Whether a blocked stream held the group's rebuild open when a recovery last ended here.
+  let blocked = false;
   let current: Promise<void>;
   async function sourcesUnmoved(positions: readonly bigint[]): Promise<boolean> {
     const limit = deadlineSignal(IDLE_HEAD_READ_LIMIT_MS);
@@ -741,6 +810,12 @@ export function startProjectionDispatchPump(
     } finally {
       limit.clear();
     }
+  }
+  function restAt(status: ContextProjectionGroupStatus) {
+    caughtUp = {
+      positions: status.subscriptions.map((member) => BigInt(member.lastGlobalPosition)),
+      until: clock() + IDLE_PASS_INTERVAL_MS * (1 - random() / 4),
+    };
   }
   function schedule(delay: number) {
     timer = setTimeout(() => {
@@ -761,6 +836,11 @@ export function startProjectionDispatchPump(
       const result = await options.dispatch.pass({ signal: controller.signal });
       passed = true;
       if (controller.signal.aborted) return;
+      if (blocked && result.kind !== "contended") {
+        // The rebuild completed on another worker, so no recovery here reported it.
+        blocked = false;
+        options.onRecovery?.("recovered");
+      }
       if (result.kind === "applied") {
         // The dispatcher tracks this write until it settles, so stop() reports
         // an uncertain drain while it can still land.
@@ -774,10 +854,7 @@ export function startProjectionDispatchPump(
       } else if (result.kind === "satisfied") {
         // A poll is satisfied only when no source head is past its checkpoint.
         failures = 0;
-        caughtUp = {
-          positions: result.after.snapshot.subscriptions.map((status) => BigInt(status.lastGlobalPosition)),
-          until: clock() + IDLE_PASS_INTERVAL_MS * (1 - random() / 4),
-        };
+        restAt(result.after.snapshot);
       }
       // Contended: another owner holds the group or the host's admission. That is not
       // a failure, so the poll keeps its cadence. Groups that fell behind together and
@@ -785,18 +862,29 @@ export function startProjectionDispatchPump(
     } catch (error) {
       if (controller.signal.aborted) return;
       if (error instanceof ProjectionDispatchRecoveryRequiredError && options.recover) {
-        let outcome: "recovered" | "contended" | "failed";
+        let outcome: NativeRecoveryOutcome;
         let cause: unknown;
         try {
           outcome = (await options.recover(controller.signal)) ? "recovered" : "contended";
         } catch (recoveryError) {
           // Busy: a pass or another recovery is queued here; poll again normally.
-          outcome = recoveryError instanceof ProjectionDispatchBusyError ? "contended" : "failed";
+          outcome =
+            recoveryError instanceof ProjectionDispatchBusyError
+              ? "contended"
+              : recoveryError instanceof ProjectionRebuildBlockedError
+                ? "blocked"
+                : "failed";
           cause = recoveryError;
         }
         if (controller.signal.aborted) return;
-        options.onRecovery?.(outcome, cause);
-        if (outcome === "recovered") {
+        // Another worker applying the other streams leaves the rebuild as blocked as it was.
+        const still = blocked && (outcome === "blocked" || outcome === "contended");
+        blocked = still || outcome === "blocked";
+        if (!still) options.onRecovery?.(outcome, cause);
+        if (blocked) {
+          failures = 0;
+          if (cause instanceof ProjectionRebuildBlockedError) restAt(cause.status);
+        } else if (outcome === "recovered") {
           failures = 0;
           delay = 1;
         } else failures++;
@@ -1499,7 +1587,7 @@ export function createWorkerRunnerLoop(options: WorkerRunnerLoopOptions): Worker
         priorityRefreshTimer = null;
       }
       for (const abortController of activeAbortControllers.values()) {
-        abortController.abort();
+        abortController.abort(new WorkerStoppedError());
       }
       await Promise.allSettled([...active]);
       await Promise.allSettled([...heldRunnerLeases.values()].map((heldLease) => releaseHeldRunnerLease(heldLease)));
@@ -1701,10 +1789,10 @@ async function runLeasedRunner(
   const lease = heldLease.lease;
   heldLease.activeRunCount += 1;
   const abortController = new AbortController();
-  const abortForStop = () => abortController.abort();
+  const abortForStop = () => abortController.abort(runSignal?.reason);
   const abortForLeaseLoss = () => abortController.abort();
   if (runSignal?.aborted) {
-    abortController.abort();
+    abortForStop();
   } else {
     runSignal?.addEventListener("abort", abortForStop, { once: true });
   }
@@ -1950,6 +2038,9 @@ export function createProjectionGroupWorkerRunner(
     runOnce: async (context) => {
       const runContext: ProjectionRunContext = {
         ...context,
+        // A tail with no events for this group is saved at once. Left unsaved, it reads as
+        // backlog, so the loop leases and runs the group again until the save is due.
+        settleIdleCheckpoints: context?.settleIdleCheckpoints ?? true,
         idleInTransactionSessionTimeoutMs:
           context?.idleInTransactionSessionTimeoutMs ?? idleInTransactionSessionTimeoutMs,
       };

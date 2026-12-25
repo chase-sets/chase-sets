@@ -237,7 +237,7 @@ describe("FulfillmentShipmentDetailPage", () => {
       />,
     );
     const text = container.textContent ?? "";
-    for (const sentence of ["No shipment exceptions recorded.", "No postage operations recorded."]) {
+    for (const sentence of ["No problems reported.", "No postage operations recorded."]) {
       expect(text.split(sentence)).toHaveLength(2);
       expect([...container.querySelectorAll("h2")].some((heading) => heading.textContent === sentence)).toBe(true);
     }

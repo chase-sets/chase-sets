@@ -13,7 +13,9 @@ async function open(page: Page, path: string) {
 }
 
 function bookLink(page: Page, name: string) {
-  return page.getByRole("navigation", { name: "Market book", exact: true }).getByRole("link", { name, exact: true });
+  return page
+    .getByRole("navigation", { name: "Market activity", exact: true })
+    .getByRole("link", { name, exact: true });
 }
 
 function rangeLink(page: Page, name: string) {
@@ -159,7 +161,7 @@ export function registerMarketplaceInteractionTests() {
         await expect(condition).toHaveValue(excellent);
 
         const clear = page
-          .getByRole("region", { name: "Market book", exact: true })
+          .getByRole("region", { name: "Market activity", exact: true })
           .getByRole("link", { name: "Clear filters", exact: true });
         const previousY = await activateBelowFold(page, clear);
         await expect(clear).toHaveCount(0);
@@ -291,7 +293,7 @@ export function registerMarketplaceInteractionTests() {
           await sales.click();
           await expect(sales).toHaveAttribute("aria-current", "page");
           await expect(page).toHaveURL((url) => url.hash === "#market-book");
-          await expect(page.getByRole("heading", { name: "Market book", exact: true })).toBeInViewport();
+          await expect(page.getByRole("heading", { name: "Market activity", exact: true })).toBeInViewport();
           const year = rangeLink(page, "1 year");
           await year.click();
           await expect(year).toHaveAttribute("aria-current", "page");

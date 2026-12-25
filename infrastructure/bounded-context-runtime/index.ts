@@ -86,6 +86,7 @@ export {
   hasProjectionAppliedEvent,
   loadSubscriptionCheckpoint,
   loadSubscriptionWriterReceipt,
+  restoreZeroSubscriptionRecoveryMarker,
 } from "./subscription-store";
 export type {
   ContextProjectionGroup,
@@ -99,6 +100,7 @@ export type {
   ProjectionReplaySummary,
   RefreshedContextProjectionGroupStatus,
 } from "./projection-groups";
+export { createProjectionDrainMemory, type ProjectionDrainMemory } from "./projection-drain-memory";
 export {
   cleanupRuntimeProjectionGenerations,
   getProjectionGroup,

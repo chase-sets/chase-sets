@@ -18,6 +18,26 @@ const podPnpmExec = [
   "exec",
   "tsx",
 ];
+const activationCommand = "scripts/activate-agent-grant-revocation.mts";
+const apiDirectory = "deployables/platform-api";
+const activationBundle = "dist/activate-agent-grant-revocation.js";
+// The read runs in the pod of the release being replaced, whose image may predate the bundle. Only a missing bundle
+// starts the source: one that exists and fails must refuse, so nothing after `then` can reach the last line.
+const podStatusCommand = [
+  "sh",
+  "-c",
+  [
+    `if [ -e ${apiDirectory}/${activationBundle} ]; then`,
+    `  cd ${apiDirectory} || exit 1`,
+    `  exec node --enable-source-maps ${activationBundle} --status`,
+    "fi",
+    'exec "$@"',
+  ].join("\n"),
+  "sh",
+  ...podPnpmExec,
+  activationCommand,
+  "--status",
+];
 const component = "app.kubernetes.io/component";
 const sha = /^[a-f0-9]{40}$/;
 const digestPattern = /^sha256:[a-f0-9]{64}$/;
@@ -73,6 +93,9 @@ export const SESSION_GENERATION_REPORT_SCHEMA = "auth-session-generation-capabil
 export const SESSION_GENERATION_CAPABILITY_FLOOR = 1;
 export const SESSION_GENERATION_SCHEMA_MIGRATION_ID = "20261102_auth_session_generation";
 const logWindow = { since: "5m", tail: 200, overflowTail: 8000, maxPods: 100 };
+// Kubernetes refuses an object whose annotations exceed 256 KiB, and `kubectl apply` stores the digests three times
+// there. Without a bound, enough releases would make every later `prepare` fail.
+export const ADMITTED_DIGEST_LIMIT = 1000;
 const failureCategories = new Set([
   "pod_exec",
   "rbac",
@@ -345,7 +368,8 @@ export function admissionResources({ namespace, minimumCommit, imageDigests, fro
   )
     throw new Error("revocation_floor_invalid");
   const name = `agent-grant-revocation-${namespace}`;
-  const digests = [...new Set(imageDigests)].sort();
+  // Oldest first, a repeated digest at its latest position, so the bound drops the releases furthest back.
+  const digests = [...new Set([...imageDigests].reverse())].slice(0, ADMITTED_DIGEST_LIMIT).reverse();
   return [
     {
       apiVersion: "admissionregistration.k8s.io/v1",
@@ -505,22 +529,16 @@ function activationStatus(namespace, run) {
   if (!pod?.metadata?.name) throw new Error("revocation_status_api_pod_missing");
   const status = readStatusJson(
     run,
-    [
-      "exec",
-      "-n",
-      namespace,
-      pod.metadata.name,
-      "-c",
-      "platform-api",
-      "--",
-      ...podPnpmExec,
-      "scripts/activate-agent-grant-revocation.mts",
-      "--status",
-    ],
+    ["exec", "-n", namespace, pod.metadata.name, "-c", "platform-api", "--", ...podStatusCommand],
     "exec",
   );
   if (!["activated", "dormant"].includes(status?.state)) throw new Error("revocation_status_response_invalid");
-  return status;
+  const servingImages = pods.items.flatMap((pod) =>
+    (pod?.spec?.containers ?? [])
+      .filter((container) => roles.includes(container.name))
+      .map((container) => String(container.image)),
+  );
+  return { ...status, servingImages };
 }
 
 function releaseUnactivatedFence(namespace, run) {
@@ -565,18 +583,21 @@ function checkRollback(namespace, commit, run) {
 function prepare(options, run) {
   const { floor, decisionIdentity } = durableFloor(options.namespace, run);
   if (!floor) return decisionIdentity;
-  if (activationStatus(options.namespace, run).state === "dormant") {
+  const { state, servingImages } = activationStatus(options.namespace, run);
+  if (state === "dormant") {
     releaseUnactivatedFence(options.namespace, run);
     return;
   }
   const minimumCommit = floor.metadata.annotations["chase-sets.com/revocation-minimum-commit"];
   assertCompatible(options.releaseCommit, minimumCommit, run);
   const imageDigests = JSON.parse(floor.metadata.annotations["chase-sets.com/revocation-image-digests"]);
+  // However many releases have failed since, what is serving now must survive a reschedule or a rollback.
+  const serving = imageDigests.filter((digest) => servingImages.some((image) => image.endsWith(`@${digest}`)));
   installFloor(
     admissionResources({
       namespace: options.namespace,
       minimumCommit,
-      imageDigests: [...imageDigests, options.imageDigest],
+      imageDigests: [...imageDigests, ...serving, options.imageDigest],
       frozen: false,
     }),
     run,
@@ -618,7 +639,7 @@ async function activate(options, { run, spawn }) {
           container.name,
           "--",
           ...podPnpmExec,
-          "scripts/activate-agent-grant-revocation.mts",
+          activationCommand,
           "--support",
         ]),
       );
@@ -640,18 +661,7 @@ async function activate(options, { run, spawn }) {
   // Removing it after a lost commit reply would allow a pre-support rollback.
   const child = spawn(
     "kubectl",
-    [
-      "exec",
-      "-i",
-      "-n",
-      options.namespace,
-      api.id,
-      "-c",
-      "platform-api",
-      "--",
-      ...podPnpmExec,
-      "scripts/activate-agent-grant-revocation.mts",
-    ],
+    ["exec", "-i", "-n", options.namespace, api.id, "-c", "platform-api", "--", ...podPnpmExec, activationCommand],
     { stdio: ["pipe", "pipe", "pipe"], timeout: 60_000 },
   );
   const exited = new Promise((resolve, reject) => {

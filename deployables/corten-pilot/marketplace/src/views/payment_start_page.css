@@ -103,21 +103,6 @@
   border-color: var(--color-danger);
   background: var(--color-danger-soft);
 }
-.badge {
-  display: inline-block;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  font: 600 0.75rem/1.5 var(--font-body);
-}
-.badge[data-tone="success"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.badge[data-tone="accent"] {
-  background: var(--color-info-soft, var(--color-surface-2));
-  color: var(--color-primary);
-}
 .button {
   display: inline-flex;
   align-items: center;
@@ -240,31 +225,6 @@
 .aside {
   display: none;
 }
-.mobile-summary {
-  min-width: 0;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-}
-.mobile-summary > .card {
-  border: 0;
-  border-block-start: 1px solid var(--color-border);
-  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-}
-.mobile-summary-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-3);
-  align-items: center;
-  min-height: var(--control-height);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-}
-.amount {
-  margin-inline-start: auto;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
 
 /* Every method's quote, and the purchases. */
 .quotes,
@@ -331,8 +291,5 @@
     display: block;
     position: sticky;
     top: var(--space-4);
-  }
-  .mobile-summary {
-    display: none;
   }
 }

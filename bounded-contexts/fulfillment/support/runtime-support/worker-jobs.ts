@@ -1,6 +1,7 @@
 import type { WorkerRunner } from "@chase-sets/bounded-context-module";
 
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
+import { problemOf } from "../../features/return-shipments/api/problem";
 import type { FulfillmentServices } from "./services";
 
 const SYSTEM_CONTEXT = {
@@ -36,7 +37,10 @@ export function createFulfillmentPostageOperationReconciliationRunners({
           let afterUpdatedAt: string | null = null;
           let afterOperationId: string | null = null;
           let checked = 0;
+          let failed = 0;
+          let failure: unknown;
           let quarantined = 0;
+          let closed = 0;
           while (true) {
             const locators = await fulfillment.shipments!.listStalePostageOperationLocators!({
               staleBefore,
@@ -45,9 +49,22 @@ export function createFulfillmentPostageOperationReconciliationRunners({
               limit: 100,
             });
             for (const locator of locators) {
-              const result = await fulfillment.shipments!.reconcilePostageOperationLocator!(locator);
               checked += 1;
-              if (result.outcome === "quarantined") quarantined += 1;
+              try {
+                const result = await fulfillment.shipments!.reconcilePostageOperationLocator!(locator);
+                if (result.outcome === "quarantined") quarantined += 1;
+                if (result.outcome === "closed") closed += 1;
+              } catch (error) {
+                // It stays as it was for the next pass. The operations after it must not wait for it.
+                failed += 1;
+                failure = error;
+                logger.warn("A stale postage operation was not reconciled.", {
+                  type: "fulfillment.postage-operation-reconciliation",
+                  operationId: locator.operationId,
+                  shipmentId: locator.subjectId,
+                  detail: problemOf(error),
+                });
+              }
             }
             if (locators.length < 100) break;
             const last = locators.at(-1)!;
@@ -57,8 +74,12 @@ export function createFulfillmentPostageOperationReconciliationRunners({
           logger.info("Fulfillment postage operation reconciliation completed.", {
             type: "fulfillment.postage-operation-reconciliation",
             checked,
+            failed,
             quarantined,
+            closed,
           });
+          // Nothing went through, so more than one operation may be at fault.
+          if (failed > 0 && failed === checked) throw failure;
           return checked;
         },
       ),
@@ -98,27 +119,20 @@ export function createFulfillmentPostageLabelVoidReconciliationRunners({
   const fulfillment = services.fulfillment as FulfillmentServices | undefined;
   const runners: WorkerRunner[] = [];
   const channelPostage = fulfillment?.channelFulfillment?.postage;
-  if (fulfillment?.shipments?.reconcileStalePostageLabelVoids) {
+  if (channelPostage?.settleVoids) {
     runners.push(
       createScheduledJobRunner(
         "fulfillment.postage-label-void-reconciliation",
         5 * 60 * 1000,
         controlPlane,
         async () => {
-          const channelLabels = (await channelPostage?.settleVoids()) ?? { checked: 0, failed: 0 };
+          // A shipment's own voids are followed by `fulfillment.postage-operation-reconciliation`.
+          const channelLabels = await channelPostage.settleVoids();
           logger.info("Channel order label voids followed up.", {
             type: "fulfillment.channel-label-void-reconciliation",
             result: channelLabels,
           });
-          const result = await fulfillment.shipments!.reconcileStalePostageLabelVoids!({
-            staleAfterMs: 24 * 60 * 60 * 1000,
-            limit: 100,
-          });
-          logger.info("Fulfillment postage label void reconciliation completed.", {
-            type: "fulfillment.postage-label-void-reconciliation",
-            result,
-          });
-          return result.checked + channelLabels.checked;
+          return channelLabels.checked;
         },
       ),
     );
@@ -140,7 +154,16 @@ export function createFulfillmentReturnShipmentDeadlineSweepRunners({
   if (fulfillment?.returnShipments?.sweepReturnShipmentDeadlines) {
     runners.push(
       createScheduledJobRunner("fulfillment.return-shipment-deadline-sweep", 5 * 60 * 1000, controlPlane, async () => {
-        const result = await fulfillment.returnShipments!.sweepReturnShipmentDeadlines!({ limit: 100 }, SYSTEM_CONTEXT);
+        const { problems, ...result } = await fulfillment.returnShipments!.sweepReturnShipmentDeadlines!(
+          { limit: 100 },
+          SYSTEM_CONTEXT,
+        );
+        for (const problem of problems) {
+          logger.warn("A lapsed return shipment was not expired.", {
+            type: "fulfillment.return-shipment-deadline-sweep",
+            ...problem,
+          });
+        }
         logger.info("Fulfillment return-shipment deadline sweep completed.", {
           type: "fulfillment.return-shipment-deadline-sweep",
           result,
@@ -170,10 +193,17 @@ export function createFulfillmentReturnLabelPurchaseReconciliationRunners({
         5 * 60 * 1000,
         controlPlane,
         async () => {
-          const result = await fulfillment.returnShipments!.labelPurchase!.reconcileStaleReturnLabelPurchases!({
+          const { problems, ...result } = await fulfillment.returnShipments!.labelPurchase!
+            .reconcileStaleReturnLabelPurchases!({
             staleAfterMs: 5 * 60 * 1000,
             limit: 100,
           });
+          for (const problem of problems) {
+            logger.warn("A stale return label purchase was not reconciled.", {
+              type: "fulfillment.return-label-purchase-reconciliation",
+              ...problem,
+            });
+          }
           logger.info("Fulfillment return-label purchase reconciliation completed.", {
             type: "fulfillment.return-label-purchase-reconciliation",
             result,

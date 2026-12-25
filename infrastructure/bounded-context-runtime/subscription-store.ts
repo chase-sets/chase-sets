@@ -125,6 +125,7 @@ export function subscriptionCheckpointsRequireRecoverySql(parameterIndex: number
 export type SubscriptionCheckpointRecoveryState = Readonly<{
   checkpoint: GlobalPosition | null;
   recoveryRequired: boolean;
+  missingZeroMarker: boolean;
 }>;
 
 type ProjectionGroupRevisionRow = Readonly<{
@@ -203,7 +204,24 @@ export async function loadSubscriptionCheckpointRecoveryState(
     [checkpointKey],
   );
   const row = result.rows[0];
-  return row ? parseSubscriptionCheckpointRecoveryState(row) : { checkpoint: null, recoveryRequired: false };
+  return row
+    ? parseSubscriptionCheckpointRecoveryState(row)
+    : { checkpoint: null, recoveryRequired: false, missingZeroMarker: false };
+}
+
+/** The recovery state of each stored checkpoint among the given keys, in one read. */
+export async function loadSubscriptionCheckpointRecoveryStates(
+  db: PgQueryable,
+  checkpointKeys: readonly string[],
+): Promise<ReadonlyMap<string, SubscriptionCheckpointRecoveryState>> {
+  const result = await db.query<SubscriptionCheckpointRecoveryRow & Readonly<{ checkpoint_key: string }>>(
+    `SELECT checkpoint.checkpoint_key, checkpoint.last_global_position,
+            recovery.last_global_position AS recovery_global_position
+     ${subscriptionCheckpointRecoveryJoinSql}
+     WHERE checkpoint.checkpoint_key = ANY($1::text[])`,
+    [checkpointKeys],
+  );
+  return new Map(result.rows.map((row) => [row.checkpoint_key, parseSubscriptionCheckpointRecoveryState(row)]));
 }
 
 function parseSubscriptionCheckpointRecoveryState(
@@ -217,7 +235,34 @@ function parseSubscriptionCheckpointRecoveryState(
     recoveryRequired:
       checkpoint !== ZERO_GLOBAL_POSITION &&
       (recoveryPosition === null || BigInt(recoveryPosition) < BigInt(checkpoint)),
+    missingZeroMarker: checkpoint === ZERO_GLOBAL_POSITION && recoveryPosition === null,
   };
+}
+
+/**
+ * Writes the marker a crash truncated from a checkpoint still at 0. Such a checkpoint needs no
+ * recovery, but freshness reads join the marker and stay unproven without it. It only ever inserts,
+ * and only at 0, so a caller without the group lease cannot vouch for a checkpoint that has moved.
+ */
+export async function restoreZeroSubscriptionRecoveryMarker(
+  db: PgTransactionalPool,
+  checkpointKey: string,
+  context?: ProjectionRunContext,
+): Promise<void> {
+  await withProjectionTransaction(db, context, async (client) => {
+    // Recheck under the checkpoint row lock; the caller's earlier read may be stale.
+    await client.query(
+      `INSERT INTO ${PROJECTION_RECOVERY_MARKERS_TABLE} (
+       projection_kind, projection_key, last_global_position, updated_at
+     )
+     SELECT 'subscription', checkpoint_key, last_global_position, now()
+     FROM ${SUBSCRIPTION_CHECKPOINTS_TABLE}
+     WHERE checkpoint_key = $1 AND last_global_position = 0
+     FOR UPDATE
+     ON CONFLICT (projection_kind, projection_key) DO NOTHING`,
+      [checkpointKey],
+    );
+  });
 }
 
 export async function saveSubscriptionCheckpoint(

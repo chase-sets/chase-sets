@@ -13,14 +13,15 @@ export async function checkSectionPanel(page, name) {
     const fits = el.scrollWidth <= el.clientWidth + 1 && bounds.left >= -1 && bounds.right <= innerWidth + 1;
     const reference = document.createElement("div");
     reference.style.cssText =
-      "position:absolute;color:var(--color-text);background:var(--muted);padding:var(--card-padding)";
+      "position:absolute;color:var(--color-text);background:var(--card);padding:var(--card-padding)";
     el.append(reference);
     const expected = getComputedStyle(reference);
     const result = {
       foreground: style.color === expected.color,
-      muted: style.backgroundColor === expected.backgroundColor && style.backgroundColor !== "rgba(0, 0, 0, 0)",
+      surface: style.backgroundColor === expected.backgroundColor && style.backgroundColor !== "rgba(0, 0, 0, 0)",
       padding: style.paddingLeft === expected.paddingLeft && parseFloat(style.paddingLeft) > 0,
-      quiet: style.borderTopWidth === "0px" && style.boxShadow === "none",
+      // Its edge is drawn, so the panel is told from the page in both color modes.
+      outlined: style.borderTopWidth === "1px" && style.boxShadow === "none",
       fits,
     };
     reference.remove();

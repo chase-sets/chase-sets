@@ -588,6 +588,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-channels-ebay-receipt-expiry-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+]
+
+[[package]]
 name = "chase-sets-channels-ebay-setup-runner"
 version = "0.1.0"
 dependencies = [
@@ -1128,6 +1135,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-easypost"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde_json",
+]
+
+[[package]]
 name = "chase-sets-event-core-postgres-read-model"
 version = "0.1.0"
 
@@ -1200,6 +1215,25 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "tokio-postgres",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-postage-operation-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-easypost",
+ "chase-sets-projection-runner",
+ "chase-sets-settlement-fulfillment-source-runner",
+ "serde_json",
+]
+
+[[package]]
+name = "chase-sets-fulfillment-return-label-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-easypost",
+ "chase-sets-projection-runner",
+ "serde_json",
 ]
 
 [[package]]
@@ -1696,6 +1730,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chase-sets-marketplace-listing-stock-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-marketplace-inventory-supply-runner",
+ "chase-sets-projection-runner",
+ "chrono",
+ "serde_json",
+ "tokio",
+ "tokio-postgres",
+ "url",
+]
+
+[[package]]
 name = "chase-sets-marketplace-managed-offer-request-runner"
 version = "0.1.0"
 dependencies = [
@@ -1902,6 +1949,17 @@ name = "chase-sets-native-fresh-policy-window"
 version = "0.1.0"
 dependencies = [
  "time",
+]
+
+[[package]]
+name = "chase-sets-notification-dispatch-runner"
+version = "0.1.0"
+dependencies = [
+ "chase-sets-projection-runner",
+ "chase-sets-ses-email",
+ "chrono",
+ "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -2256,6 +2314,7 @@ dependencies = [
  "chase-sets-channels-connection-health-runner",
  "chase-sets-channels-connection-runner",
  "chase-sets-channels-desired-state-runner",
+ "chase-sets-channels-ebay-receipt-expiry-runner",
  "chase-sets-channels-ebay-setup-runner",
  "chase-sets-channels-observation-retry-runner",
  "chase-sets-channels-sync-run-runner",
@@ -2293,6 +2352,7 @@ dependencies = [
  "chase-sets-discovery-product-alert-page-runner",
  "chase-sets-discovery-saved-list-picker-runner",
  "chase-sets-discovery-search-runner",
+ "chase-sets-easypost",
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-fulfillment-account-runner",
  "chase-sets-fulfillment-channel-record-runner",
@@ -2300,6 +2360,8 @@ dependencies = [
  "chase-sets-fulfillment-group-admission-runner",
  "chase-sets-fulfillment-order-observation-runner",
  "chase-sets-fulfillment-order-source-runner",
+ "chase-sets-fulfillment-postage-operation-runner",
+ "chase-sets-fulfillment-return-label-runner",
  "chase-sets-fulfillment-return-shipment-runner",
  "chase-sets-fulfillment-shipment-email-runner",
  "chase-sets-fulfillment-shipment-page-runner",
@@ -2338,6 +2400,7 @@ dependencies = [
  "chase-sets-marketplace-inventory-supply-runner",
  "chase-sets-marketplace-listing-moderation-runner",
  "chase-sets-marketplace-listing-runner",
+ "chase-sets-marketplace-listing-stock-runner",
  "chase-sets-marketplace-managed-offer-request-runner",
  "chase-sets-marketplace-managed-offer-runner",
  "chase-sets-marketplace-managed-offer-work-runner",
@@ -2355,6 +2418,7 @@ dependencies = [
  "chase-sets-marketplace-review-sweeps-runner",
  "chase-sets-marketplace-seller-availability-sweeps-runner",
  "chase-sets-marketplace-seller-metrics-runner",
+ "chase-sets-notification-dispatch-runner",
  "chase-sets-notification-source-facts-runner",
  "chase-sets-ordering-account-runner",
  "chase-sets-ordering-inventory-supply-runner",
@@ -2404,6 +2468,7 @@ dependencies = [
  "chase-sets-reported-content-runner",
  "chase-sets-risk-alert-runner",
  "chase-sets-seller-compliance-sales-runner",
+ "chase-sets-ses-email",
  "chase-sets-settlement-account-risk-runner",
  "chase-sets-settlement-coverage-command-runner",
  "chase-sets-settlement-fulfillment-source-runner",
@@ -2577,6 +2642,7 @@ dependencies = [
  "chase-sets-event-core-postgres-read-model",
  "chase-sets-projection-runner",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "tokio-postgres",
  "url",
@@ -2736,6 +2802,18 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "url",
+]
+
+[[package]]
+name = "chase-sets-ses-email"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hmac",
+ "reqwest",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
 ]
 
 [[package]]

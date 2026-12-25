@@ -140,7 +140,7 @@ These dispatchers are scheduled/poll-driven over durable outbox rows (documented
 ### 10. Cleanup lag (observation)
 
 1. Pull wake-status before and after a load drill: `wakeStore.intentSummary.expiredCount` and checkpoint-signal expired counts must return to steady-state within ~2 cleanup intervals (default 60 s each).
-2. `work-signals.cleanup.completed` logs must show pruned counts below the batch cap (500) in steady state. Sustained max-batch runs -> "Cleanup lag" class in Push-Wake Operations.
+2. `work-signals.cleanup.completed` logs must show pruned counts below the batch cap (500) in steady state; native `work-signals.cleanup` logs must name no `batch-full` task. Sustained max-batch runs -> "Cleanup lag" class in Push-Wake Operations.
 
 ### 11. Database failover / connection-limit catch-up (operator-driven)
 

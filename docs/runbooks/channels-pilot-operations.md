@@ -153,16 +153,21 @@ applying recommendations on this route.
 
 ### Inbound-Dark Clamp
 
-For TCGplayer phase 1, inbound sale coverage is hard-coded dark: `buildPanel`
-in `bounded-contexts/channels/features/manual-sync/api/runtime.ts` always
-returns `inboundCoverage: { state: "dark", reason: "no-inbound-authority" }`.
-This means the connector does not observe TCGplayer sales — a sale made on
-TCGplayer will not automatically decrement Chase Sets inventory. Read this
-value from the Manual Sync Panel
-(`bounded-contexts/channels/features/manual-sync/ui/manual-sync-panel.tsx`)
-before relying on cross-channel inventory accuracy, and treat any TCGplayer
-sale as a manual inventory correction until Reconciliation phase 2 lands
-(see #7700).
+The manual sync section on `/account/channels/<connectionId>` shows whether
+TCGplayer sales can reach Chase Sets (`inboundCoverage`). It is `live` while the
+connection has a paired extension, and `dark` otherwise.
+
+- **Live:** downloading the file pauses nothing, because sales made on TCGplayer
+  arrive on their own.
+- **Dark:** a sale made on TCGplayer does not reduce Chase Sets stock, so
+  downloading the file pauses its listings on Chase Sets. Treat a TCGplayer sale
+  as a manual inventory correction until the extension is paired again.
+
+Paused listings go back on sale when the run is released or its upload is
+cancelled, when the seller puts them back from the same section, or on their own
+within about a minute of the run ending while a paired extension is checking in.
+If the run ended while coverage was dark, first check that TCGplayer sales made
+since the upload are reflected in stock, then put the listings back.
 
 ### Ready to Ship Founder Canary
 
@@ -266,25 +271,26 @@ exposes the actions gated by `resolveManualSyncActions` in
 `bounded-contexts/channels/features/manual-sync/domain/contracts.ts`, keyed
 on the run's current state:
 
-1. **Compose** (`compose`, no run yet): builds a new outbound
+1. **Prepare the file** (`compose`, no run yet): builds a new outbound
    reservation into a run.
-2. **Claim and download** (`download`, run state `composed`): claims the
+2. **Pause listings and download the file** (`download`, run state
+   `composed`): claims the
    reservation as a side effect of the download call — the run lands in
    `claimed` only afterward — and downloads the CSV export, posted to
    `/account/channels/${connectionId}/manual-sync/download`.
 3. **Seller Portal Import Prices**: manual, off-platform. Upload the
    downloaded CSV in the TCGplayer Seller Portal price-import flow. Chase
    Sets has no API visibility into this step.
-4. **Record upload attempt** (`record-upload-attempt`): tell the panel the
+4. **I uploaded the file** (`record-upload-attempt`): tell the panel the
    Seller Portal import was submitted. This sets `uploadAttemptedAt` on the
    run and is irreversible for that run — see "Release, Abandon, And The
    No-Redelivery Rule" below.
 5. **Import Summary receipt**: manual, off-platform. Capture the Seller
    Portal's Import Summary (success/row-error counts) as evidence.
-6. **Verify** (`verify`, run state `awaiting-verification`): record the
+6. **Check the update** (`verify`, run state `awaiting-verification`): record the
    Import Summary outcome against the run.
-7. **Export From Staged ingest** (`ingest-staged`) / **Export From Live
-   ingest** (`ingest-live`): ingest the resulting TCGplayer export file back
+7. **Send Staged export** (`ingest-staged`) / **Send Live export**
+   (`ingest-live`): ingest the resulting TCGplayer export file back
    into Chase Sets to reconcile applied prices.
 
 Byte and row limits for downloads and ingests
@@ -304,7 +310,7 @@ defines exactly two ways a run reaches `abandoned`:
 `release` (and `recordValidationCancellation`) in
 `bounded-contexts/channels/features/manual-sync/api/runtime.ts` refuse the
 action once `uploadAttemptedAt` is set on the run — this is the
-release-before-submission rule. Once "record upload attempt" has been used,
+release-before-submission rule. Once **I uploaded the file** has been used,
 the run can only move forward through verify/ingest, never back through
 release. This is the no-redelivery rule: a run that may have reached the
 Seller Portal is never recomposed or reclaimed for redelivery; it is settled

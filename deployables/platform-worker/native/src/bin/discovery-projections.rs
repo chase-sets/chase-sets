@@ -387,7 +387,8 @@ fn build_valid(build: &str) -> bool {
 /// projection, revision and lease, then each member in member order (its
 /// source, subscription, checkpoint, manifest order, events and any stream
 /// prefixes), that it is a reaction, the indexing decision of a group that reads
-/// it, then the bindings of every source, the target and the control plane.
+/// it, then the bindings of every source, the target, each further context its
+/// handlers read and the control plane.
 fn group_fingerprint(
     build: &str,
     members: &[shared::Member],
@@ -1186,6 +1187,8 @@ async fn host() -> Result<(), ()> {
     let mut term = Termination::new()?;
     let mut config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
     let stripe = config.stripe.take();
+    let easypost = config.easypost.take();
+    let ses = config.ses.take();
     let path = Path::new(&config.socket);
     private_endpoint(path)?;
     let binding = config.binding();
@@ -1317,6 +1320,12 @@ async fn host() -> Result<(), ()> {
         return Err(());
     }
     if stripe.is_some_and(|stripe| !chase_sets_stripe::keep(stripe)) {
+        return Err(());
+    }
+    if easypost.is_some_and(|easypost| !chase_sets_easypost::keep(easypost)) {
+        return Err(());
+    }
+    if ses.is_some_and(|ses| !chase_sets_ses_email::keep(ses)) {
         return Err(());
     }
     let mut paths = vec![path];

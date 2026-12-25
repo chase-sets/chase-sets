@@ -28,8 +28,12 @@ class DiscoveryProjectionDb implements PgTransactionalPool {
   public similarItemsReaderViewInstalled = false;
 
   constructor() {
-    this.searchCatalogItems.set("cat_1", catalogItemRow("old-title-cat-1"));
-    this.detailCatalogItems.set("cat_1", catalogItemRow("old-title-cat-1"));
+    this.addCatalogItem("cat_1", "old-title-cat-1");
+  }
+
+  addCatalogItem(catalogItemId: string, slug: string): void {
+    this.searchCatalogItems.set(catalogItemId, { ...catalogItemRow(slug), catalog_item_id: catalogItemId });
+    this.detailCatalogItems.set(catalogItemId, { ...catalogItemRow(slug), catalog_item_id: catalogItemId });
   }
 
   async connect() {
@@ -301,14 +305,15 @@ function catalogItemRow(slug: string): Record<string, unknown> {
   };
 }
 
-function displayIdentityEvent(): TransportEvent {
+function displayIdentityEvent(overrides: Readonly<{ catalogItemId?: string; subtitle?: string }> = {}): TransportEvent {
+  const catalogItemId = overrides.catalogItemId ?? "cat_1";
   return buildTransportEvent(
     "catalog.catalog-item.display-identity-resolved",
     {
-      catalogItemId: "cat_1",
+      catalogItemId,
       languageCode: "en",
       title: "Charizard 4/102",
-      subtitle: "Base Set Rare Holo",
+      subtitle: overrides.subtitle ?? "Base Set Rare Holo",
       badges: [
         { kind: "set-code", label: "BS" },
         { kind: "number", label: "4/102" },
@@ -317,7 +322,7 @@ function displayIdentityEvent(): TransportEvent {
     },
     {
       id: "evt_1",
-      streamId: "catalog.item-cat_1",
+      streamId: `catalog.item-${catalogItemId}`,
       streamVersion: 2,
       globalPosition: "2",
       tenantId: "tnt_1",
@@ -472,6 +477,54 @@ describe("Discovery display identity projection", () => {
     });
     expect(db.redirectWrites).toHaveLength(0);
     expect(db.derivedWrites).toContain("search");
+  });
+
+  it.each([
+    ["search", buildDiscoverySearchItemProjectionHandlers, "searchCatalogItems"],
+    ["item detail", buildDiscoveryItemDetailProjectionHandlers, "detailCatalogItems"],
+  ] as const)("redirects each old address to the new one in %s, once per change", async (_name, build, rows) => {
+    const db = new DiscoveryProjectionDb();
+    const handlers = build(db);
+    const apply = (subtitle: string) =>
+      handlers["catalog.catalog-item.display-identity-resolved"]?.(displayIdentityEvent({ subtitle }));
+    const slug = () => db[rows].get("cat_1")?.slug;
+
+    await apply("Base Set Rare Holo");
+    const first = slug();
+    await apply("Base Set Rare Holo - 1st Edition");
+    const second = slug();
+    await apply("Base Set Rare Holo - 1st Edition");
+
+    expect(new Set(["old-title-cat-1", first, second]).size).toBe(3);
+    expect(slug()).toBe(second);
+    expect(db.redirectWrites.map((write) => write.slice(0, 4))).toEqual([
+      ["item", "old-title-cat-1", "cat_1", first],
+      ["item", first, "cat_1", second],
+    ]);
+  });
+
+  it.each([
+    ["search", buildDiscoverySearchItemProjectionHandlers, "searchCatalogItems"],
+    ["item detail", buildDiscoveryItemDetailProjectionHandlers, "detailCatalogItems"],
+  ] as const)("gives two printings of one card their own words and address in %s", async (_name, build, rows) => {
+    const db = new DiscoveryProjectionDb();
+    db.addCatalogItem("cat_2", "old-title-cat-2");
+    const handlers = build(db);
+
+    for (const event of [
+      displayIdentityEvent({ catalogItemId: "cat_1", subtitle: "Base Set - Unlimited" }),
+      displayIdentityEvent({ catalogItemId: "cat_2", subtitle: "Base Set - 1st Edition" }),
+    ])
+      await handlers["catalog.catalog-item.display-identity-resolved"]?.(event);
+
+    expect(db[rows].get("cat_1")).toMatchObject({
+      subtitle: "Base Set - Unlimited",
+      slug: expect.stringMatching(/^charizard-4-102-base-set-unlimited-cat-1-/),
+    });
+    expect(db[rows].get("cat_2")).toMatchObject({
+      subtitle: "Base Set - 1st Edition",
+      slug: expect.stringMatching(/^charizard-4-102-base-set-1st-edition-cat-2-/),
+    });
   });
 
   it("keeps item detail display labels and slug stable when fallback metadata is revised", async () => {

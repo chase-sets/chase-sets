@@ -19,6 +19,7 @@ import {
 const apiPoolsPath = "deployables/platform-api/src/database-pools.ts";
 const workerPoolsPath = "deployables/platform-worker/src/database-pools.ts";
 const contextPoolsPath = "infrastructure/platform-runtime/context-pools.ts";
+const runtimeLifecyclePath = "infrastructure/platform-runtime/runtime-lifecycle.ts";
 const nativeHostSessionsPath = "infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/lease.rs";
 const recoveryPoolsPath = "bounded-contexts/channels/support/seed-support/manual-sync-browser.ts";
 const constructorRoots = [
@@ -258,6 +259,7 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
   const contextPools = module(contextPoolsPath, { "@chase-sets/event-core-postgres": postgresFactory });
   const api = module(apiPoolsPath, {
     "@chase-sets/platform-runtime/context-pools": contextPools,
+    "@chase-sets/platform-runtime/runtime-lifecycle": module(runtimeLifecyclePath, {}),
     "@chase-sets/event-core-postgres": postgresFactory,
     "./config": { getContextDatabaseEnvName, getPlatformApiContextsForRuntimeProfile: () => apiContexts },
   });
@@ -399,13 +401,13 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
   const require = createRequire(import.meta.url);
   const pgPoolSource = readFileSync(createRequire(require.resolve("pg")).resolve("pg-pool"), "utf8");
   const defaultMaximum = positiveInteger(Number(/this\.options\.max\s*=.*?\|\|\s*(\d+)/.exec(pgPoolSource)?.[1]));
-  // The native Discovery host a worker may run: one session per binding (Catalog, Discovery,
-  // control) for each of its two services' single pass in flight.
+  // The native host a worker runs admits one pass at a time, and a dev stack gives it production's
+  // groups: the most one pass opens is the eight nativeHostPassSessions counts for them.
   add(
     "platform-worker",
     "runtime/test/teardown",
     "native Discovery host sessions",
-    6,
+    8,
     1,
     "infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/lease.rs",
   );
@@ -584,6 +586,7 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
   const workerContexts = contextRegistry(readSource, "worker");
   const api = load(apiPoolsPath, {
     "@chase-sets/platform-runtime/context-pools": contextPools,
+    "@chase-sets/platform-runtime/runtime-lifecycle": load(runtimeLifecyclePath, {}),
     "@chase-sets/event-core-postgres": postgresFactory,
     "./config": {
       getContextDatabaseEnvName: configSchema.getContextDatabaseEnvName,
@@ -674,7 +677,7 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
           );
         }
         // The native Discovery host beside the worker's pools: one direct session per binding (Catalog,
-        // Discovery, control) for each of its two services' single pass in flight, as in a dev stack.
+        // Discovery, control) for each of its two services' single pass in flight.
         for (const key of [
           "BOOTSTRAP_DATABASE_URL_CATALOG",
           "BOOTSTRAP_DATABASE_URL_DISCOVERY",

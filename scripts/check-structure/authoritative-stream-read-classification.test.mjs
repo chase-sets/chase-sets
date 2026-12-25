@@ -88,7 +88,7 @@ describe("authoritative-stream-read-classification-acceptance-control", () => {
       ["bounded-contexts/catalog/features/operator-session/api/market-observations.ts", "CANONICAL"],
       ["bounded-contexts/catalog/features/source-observations/api/promotion/promotion-material-guards.ts", "CANONICAL"],
       [
-        "bounded-contexts/catalog/features/source-observations/api/source-observation-merge-candidate-runtime.ts",
+        "bounded-contexts/catalog/features/source-observations/api/promotion/promotion-target-discovery.ts",
         "CANONICAL",
       ],
       [

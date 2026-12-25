@@ -25,8 +25,13 @@
   text-decoration: none;
   box-shadow: var(--shadow-sm);
 }
-.work-links > a:is(:hover, :focus-visible) {
+.work-links > a:focus-visible {
   border-color: var(--color-primary);
+}
+@media (hover: hover) {
+  .work-links > a:hover {
+    border-color: var(--color-primary);
+  }
 }
 .work-links svg {
   width: 1.125rem;
@@ -312,8 +317,10 @@
   font-size: 0.875rem;
   text-decoration: none;
 }
-.choices a:hover {
-  border-color: var(--color-border-strong);
+@media (hover: hover) {
+  .choices a:hover {
+    border-color: var(--color-border-strong);
+  }
 }
 .choices .chosen {
   border-color: var(--color-primary);

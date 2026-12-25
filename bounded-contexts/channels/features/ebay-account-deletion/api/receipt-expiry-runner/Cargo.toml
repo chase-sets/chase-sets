@@ -1,0 +1,20 @@
+[package]
+name = "chase-sets-channels-ebay-receipt-expiry-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = ["chase-sets-projection-runner/native-postgres"]
+
+[dependencies]
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+
+[dev-dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros"] }
+url = "2"
+
+[[example]]
+name = "channels_ebay_receipt_expiry_runner_parity"
+required-features = ["native-postgres"]

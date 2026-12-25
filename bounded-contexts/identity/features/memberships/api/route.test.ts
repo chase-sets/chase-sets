@@ -18,10 +18,10 @@ const actor: ResolvedActor = {
   permissions: ["memberships.manage", "memberships.view"],
 };
 
-function buildApp(services: MembershipServices, accounts: MembershipAccountReader) {
+function buildApp(services: MembershipServices, accounts: MembershipAccountReader, roleKey = actor.roleKey) {
   const app = new Hono<IdentityApiEnv>();
   app.use("*", async (c, next) => {
-    c.set("actor", actor);
+    c.set("actor", { ...actor, roleKey });
     c.set("context", {
       tenantId: actor.tenantId,
       audit: {
@@ -112,6 +112,52 @@ describe("membership list", () => {
     });
     await admin.request("/memberships?accountId=");
     expect(services.listMemberships).toHaveBeenLastCalledWith(expect.objectContaining({ accountId: undefined }));
+  });
+});
+
+describe("acting on someone with a higher role", () => {
+  const writes = [
+    ["change", "/memberships/mbr_owner/role", { method: "PUT", body: JSON.stringify({ roleKey: "viewer" }) }],
+    ["remove", "/memberships/mbr_owner/revoke", { method: "POST" }],
+    ["restore", "/memberships/mbr_owner/reinstate", { method: "POST" }],
+  ] as const;
+
+  it.each(writes)("refuses a manager who tries to %s an owner", async (_operation, path, init) => {
+    const { services, accounts, commandHandler } = createServices();
+    const response = await buildApp(services, accounts, "manager").request(path, {
+      ...init,
+      headers: { "Content-Type": "application/json" },
+    });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toMatchObject({ error: { code: "authorization_forbidden" } });
+    expect(commandHandler).not.toHaveBeenCalled();
+  });
+
+  it.each(writes)("refuses an actor with an unknown role who tries to %s a viewer", async (_operation, path, init) => {
+    const { services, accounts, commandHandler } = createServices({ membershipRoleKey: "viewer" });
+    const response = await buildApp(services, accounts, "mystery").request(path, {
+      ...init,
+      headers: { "Content-Type": "application/json" },
+    });
+
+    expect(response.status).toBe(403);
+    expect(commandHandler).not.toHaveBeenCalled();
+  });
+
+  it.each(writes)("lets a manager %s another manager, and says who acted", async (_operation, path, init) => {
+    const { services, accounts, commandHandler } = createServices({ membershipRoleKey: "manager" });
+    const response = await buildApp(services, accounts, "manager").request(path, {
+      ...init,
+      headers: { "Content-Type": "application/json" },
+    });
+
+    expect(response.status).toBe(200);
+    expect(commandHandler).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        command: expect.objectContaining({ assignmentAuthority: { type: "actor", roleKey: "manager" } }),
+      }),
+    );
   });
 });
 

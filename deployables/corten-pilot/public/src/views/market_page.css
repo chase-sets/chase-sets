@@ -35,9 +35,11 @@
   color: var(--color-text-secondary);
   text-decoration: none;
 }
-.crumbs a:hover {
-  color: var(--color-text);
-  text-decoration: underline;
+@media (hover: hover) {
+  .crumbs a:hover {
+    color: var(--color-text);
+    text-decoration: underline;
+  }
 }
 .crumbs [aria-current] {
   font-weight: 600;

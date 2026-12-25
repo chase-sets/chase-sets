@@ -314,9 +314,6 @@ pub struct Screen {
     pub decisions: Option<ReadinessDecisions>,
     /// The last confirm, when it is not known to have finished or finished in part.
     pub attempt: Option<Attempt>,
-    /// The page answers a form the seller sent, which Checkout refused or did not finish: seller
-    /// readiness is then said by the refusal, not by the readiness row.
-    pub posted: bool,
 }
 
 /// A confirm not known to have finished, or finished only in part (marketplace's
@@ -494,7 +491,6 @@ async fn load(
         payout: None,
         decisions: None,
         attempt: None,
-        posted: false,
     };
     let guest = guest_id(headers);
     if account {
@@ -635,7 +631,6 @@ pub(crate) async fn write(
         Err(error) => return read_failed(&req, session.and_then(Session::viewer), error, None),
     };
     screen.values = Values::read(&raw).with_saved(&screen.addresses);
-    screen.posted = true;
     if unknown {
         screen.attempt = Some(Attempt { state: Attempted::Ambiguous, lines: Vec::new(), resend: retained(&raw) });
         return render(&req, session, screen, StatusCode::CONFLICT);
@@ -809,7 +804,7 @@ fn render_confirmation(req: &Req, session: Option<&Session>, saved: &SellListCon
     let t: SellCheckoutMsg = req.t();
     let (title, description) = views::confirmation_words(t, saved);
     let head = html! {
-        <meta name="description" content={&description}>
+        <meta name="description" content={description}>
         <meta name="robots" content="noindex">
     };
     req.page_with_status(
@@ -818,10 +813,10 @@ fn render_confirmation(req: &Req, session: Option<&Session>, saved: &SellListCon
             <Layout
                 req={req}
                 viewer={session.and_then(Session::viewer)}
-                title={&title}
+                title={title}
                 head={head}
             >
-                <views::SellConfirmationPage t={t} s={req.t()} confirmation={saved} />
+                <views::SellConfirmationPage t={t} s={req.t()} p={req.t()} confirmation={saved} />
             </Layout>
         },
     )

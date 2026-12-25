@@ -96,6 +96,16 @@ function fail(parts, message) {
 }
 
 /**
+ * The fields never loaded: their place goes too, so the reason is all that is left. A refused card
+ * keeps its fields, to be corrected.
+ * @param {Parts} parts @param {string} message
+ */
+function failToLoad(parts, message) {
+  fail(parts, message);
+  if (parts.fields.parentElement) parts.fields.parentElement.hidden = true;
+}
+
+/**
  * Every Pay now on the page (the form's and the phone bar's): on or off.
  * @param {ParentNode} scope @param {boolean} off
  */
@@ -129,7 +139,7 @@ export async function mount(target, parts, scope, card, couldNotComplete, signal
   const deadline = setTimeout(() => {
     late = true;
     unmount(state);
-    fail(parts, couldNotComplete);
+    failToLoad(parts, couldNotComplete);
   }, DEADLINE_MS);
   signal.addEventListener("abort", () => {
     clearTimeout(deadline);
@@ -157,7 +167,7 @@ export async function mount(target, parts, scope, card, couldNotComplete, signal
       if (abandoned()) return;
       clearTimeout(deadline);
       unmount(state);
-      fail(parts, couldNotComplete);
+      failToLoad(parts, couldNotComplete);
     });
     element.on("ready", () => {
       if (abandoned() || state.element !== element) return;
@@ -171,7 +181,7 @@ export async function mount(target, parts, scope, card, couldNotComplete, signal
   } catch {
     clearTimeout(deadline);
     unmount(state);
-    if (!abandoned()) fail(parts, couldNotComplete);
+    if (!abandoned()) failToLoad(parts, couldNotComplete);
   }
 }
 

@@ -167,25 +167,6 @@
   gap: var(--space-1);
   margin: 0;
 }
-.badge {
-  display: inline-block;
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.badge[data-tone="success"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.badge[data-tone="warning"] {
-  background: var(--color-warning-soft, var(--color-surface-2));
-  color: var(--color-warning, var(--color-text));
-}
-.badge[data-tone="info"] {
-  background: var(--color-info-soft, var(--color-surface-2));
-}
 .button {
   display: inline-flex;
   align-items: center;
@@ -207,15 +188,11 @@
   background: var(--color-surface);
   color: var(--color-text);
 }
-.ghost {
-  border-color: transparent;
-  background: transparent;
-  color: var(--color-text);
-}
+/* Ending something is offered beside the page's own step, so it stays quieter than it. */
 .danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
-  color: var(--color-danger-contrast);
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-danger);
 }
 .area {
   min-height: 6rem;
@@ -231,10 +208,6 @@
 }
 .banner[data-tone="info"] {
   background: var(--color-info-soft, var(--color-surface-2));
-}
-.badge[data-tone="danger"] {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
 }
 .facts {
   display: grid;
@@ -258,6 +231,11 @@
 }
 .form {
   grid-template-columns: minmax(0, 1fr);
+}
+@media (width >= 48rem) {
+  .form > .button {
+    justify-self: start;
+  }
 }
 /* Manual sync, the fallback behind a disclosure: its summary is one line as tall as a control
    (--control-height), and what it folds keeps the card's rhythm. */

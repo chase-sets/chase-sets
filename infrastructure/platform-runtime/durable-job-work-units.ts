@@ -95,22 +95,6 @@ export function isDurableJobWorkUnitTerminalAccepted(outcome: boolean | DurableJ
 }
 
 export type DurableJobWorkUnitStore<TJobPayload, TJobProgress, TJobResult, TUnitPayload, TUnitResult> = Readonly<{
-  checkpoint: (input: {
-    jobId: string;
-    unitId: string;
-    claimOwnerId: string;
-    claimToken: string;
-    claimTtlMs: number;
-    resolveProgress: (queryable: PgQueryable, progress: TJobProgress) => Promise<TJobProgress>;
-  }) => Promise<TJobProgress | null>;
-  requeueFailed: (input: {
-    jobId: string;
-    unitId: string;
-    expectedPayload: TJobPayload;
-    expectedProgress: TJobProgress;
-    payload: TJobPayload;
-    progress: TJobProgress;
-  }) => Promise<boolean>;
   enqueue: (input: {
     jobId: string;
     units: readonly Readonly<{ unitId: string; unitKind?: string; payload: TUnitPayload }>[];
@@ -314,69 +298,6 @@ export function createPostgresDurableJobWorkUnitStore<
   }
 
   return {
-    checkpoint: async (input) =>
-      runDurableWorkUnitWrite(db, async (queryable) => {
-        const locked = await queryable.query<{ progress: TJobProgress }>(
-          `SELECT job.progress FROM ${workUnitsTable} AS unit
-         JOIN ${jobsTable} AS job ON job.job_id = unit.job_id
-         WHERE unit.job_id = $1 AND unit.unit_id = $2
-           AND unit.claim_owner_id = $3 AND unit.claim_token = $4
-           AND unit.state = 'running' AND unit.claimed_until > clock_timestamp()
-           AND job.status = 'running'
-         FOR UPDATE OF unit, job`,
-          [input.jobId, input.unitId, input.claimOwnerId, input.claimToken],
-        );
-        if (!locked.rows[0]) return null;
-        const progress = await input.resolveProgress(queryable, readJson<TJobProgress>(locked.rows[0].progress));
-        const renewed = await queryable.query(
-          `UPDATE ${workUnitsTable} SET claimed_until = clock_timestamp() + ($5::text || ' milliseconds')::interval,
-           updated_at = clock_timestamp()
-         WHERE job_id = $1 AND unit_id = $2 AND claim_owner_id = $3 AND claim_token = $4
-           AND state = 'running' AND claimed_until > clock_timestamp()`,
-          [input.jobId, input.unitId, input.claimOwnerId, input.claimToken, input.claimTtlMs],
-        );
-        if (Number(renewed.rowCount ?? 0) !== 1) throw new Error("Durable work-unit claim expired during checkpoint.");
-        const result = await queryable.query<PrefixedJobRow>(
-          `UPDATE ${jobsTable} AS job SET progress = $2::jsonb, updated_at = clock_timestamp()
-         WHERE job.job_id = $1 AND job.status = 'running'
-         RETURNING ${prefixedJobColumns("job")}`,
-          [input.jobId, JSON.stringify(progress)],
-        );
-        if (!result.rows[0]) throw new Error("Durable work-unit parent changed during checkpoint.");
-        await appendEvent(queryable, mapPrefixedJobRow<TJobPayload, TJobProgress, TJobResult>(result.rows[0]));
-        return progress;
-      }),
-    requeueFailed: async (input) =>
-      runDurableWorkUnitWrite(db, async (queryable) => {
-        const locked = await queryable.query(
-          `SELECT unit.unit_id FROM ${workUnitsTable} AS unit
-         JOIN ${jobsTable} AS job ON job.job_id = unit.job_id
-         WHERE unit.job_id = $1 AND unit.unit_id = $2 AND unit.state = 'failed'
-           AND job.status = 'failed' AND job.payload = $3::jsonb
-           AND job.progress = $4::jsonb
-           AND (unit.claimed_until IS NULL OR unit.claimed_until <= clock_timestamp())
-         FOR UPDATE OF unit, job`,
-          [input.jobId, input.unitId, JSON.stringify(input.expectedPayload), JSON.stringify(input.expectedProgress)],
-        );
-        if (Number(locked.rowCount ?? 0) !== 1) return false;
-        const requeued = await queryable.query(
-          `UPDATE ${workUnitsTable} SET state = 'queued', error_message = NULL, claim_owner_id = NULL,
-           claim_token = NULL, claimed_until = NULL, completed_at = NULL, updated_at = now()
-         WHERE job_id = $1 AND unit_id = $2 AND state = 'failed'`,
-          [input.jobId, input.unitId],
-        );
-        if (Number(requeued.rowCount ?? 0) !== 1)
-          throw new Error("Durable work-unit state changed during reactivation.");
-        const result = await queryable.query<PrefixedJobRow>(
-          `UPDATE ${jobsTable} AS job SET status = 'queued', payload = $2::jsonb, progress = $3::jsonb,
-           error_message = NULL, completed_at = NULL, updated_at = now()
-         WHERE job.job_id = $1 AND job.status = 'failed' RETURNING ${prefixedJobColumns("job")}`,
-          [input.jobId, JSON.stringify(input.payload), JSON.stringify(input.progress)],
-        );
-        if (!result.rows[0]) throw new Error("Durable work-unit parent changed during reactivation.");
-        await appendEvent(queryable, mapPrefixedJobRow<TJobPayload, TJobProgress, TJobResult>(result.rows[0]));
-        return true;
-      }),
     enqueue: async (input) => {
       if (input.units.length === 0) {
         return 0;
@@ -462,7 +383,9 @@ export function createPostgresDurableJobWorkUnitStore<
                AND coalesce(active_job.active_claims, 0) < $5
              ORDER BY coalesce(active_job.active_claims, 0) ASC, job.created_at ASC, unit.created_at ASC, unit.unit_id ASC
              LIMIT 1
+             -- Locking the job rechecks its status, so a claim never revives a job cancelled at the same moment.
              FOR UPDATE OF unit SKIP LOCKED
+             FOR NO KEY UPDATE OF job
            ),
            claimed_unit AS (
              UPDATE ${workUnitsTable} AS unit

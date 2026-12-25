@@ -20,7 +20,6 @@ export function validateImportProduct(
     selectedOptions: readonly InventorySelectedOptionEntry[];
     sourceProductId: string | null;
     authority: "native" | "resolved";
-    requireExistingProduct?: boolean;
   }>,
 ): ImportProductValidation {
   const invalid = (message: string): ImportProductValidation => ({
@@ -32,9 +31,6 @@ export function validateImportProduct(
   if (!input.catalogItemId) return invalid("Catalog item id is required.");
   if (!input.catalogItem) return invalid("Catalog item was not found.");
   if (input.catalogItem.status !== "active") return invalid("Catalog item must be active.");
-  if (input.requireExistingProduct && !input.sourceProductId) {
-    return invalid("Selected options require seller confirmation of the Product.");
-  }
   try {
     const schema = input.catalogItem.product_schema;
     if (schema) {
@@ -77,22 +73,4 @@ export function validateImportProduct(
         : "Selected options schema is invalid.",
     );
   }
-}
-
-export function isImportProductError(message: string): boolean {
-  return (
-    message === "Catalog item was not found." ||
-    message === "Catalog item must be active." ||
-    message === "Catalog item id is required." ||
-    message === "The source Product no longer matches the current Catalog selection." ||
-    message.startsWith("Selected options ")
-  );
-}
-
-export function replaceImportProductErrors(previous: readonly string[], next: readonly string[]): readonly string[] {
-  const first = previous.findIndex(isImportProductError);
-  const retained = previous.filter((message) => !isImportProductError(message));
-  const index =
-    first < 0 ? retained.length : previous.slice(0, first).filter((message) => !isImportProductError(message)).length;
-  return [...retained.slice(0, index), ...next, ...retained.slice(index)];
 }

@@ -6,6 +6,7 @@ import { listConsumedEventTypes } from "./worker-event-capability";
 import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
 import { createProjectionDependencyWaitError, type ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
 import type { PlatformControlPlane, PlatformLease, ProjectionOperationRecord } from "./control-plane";
+import { stoppedByWorker } from "./worker-stop";
 import {
   categoryHostFingerprint,
   collectProjectionOperationRunners,
@@ -1776,6 +1777,44 @@ describe("worker runner loop", () => {
       await loop.stop();
     }
     expect(holderLifecycle).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the worker is asked to stop", true],
+    ["the runner's lease is lost", false],
+  ])("tells a runner whether %s", async (_case, stops) => {
+    let first: AbortSignal | undefined;
+    const loop = createWorkerRunnerLoop({
+      workerId: "worker-a",
+      controlPlane: createAlwaysLeasedControlPlane({ renewLease: async () => stops }),
+      runners: [
+        {
+          name: "catalog.import",
+          kind: "job",
+          runOnce: async (context) => {
+            const signal = context!.signal!;
+            first ??= signal;
+            await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+            return { processed: 0, lastGlobalPosition: "0" as never };
+          },
+        },
+      ],
+      maxConcurrentRunners: 1,
+      leaseTtlMs: 1_000,
+      leaseRenewIntervalMs: 5,
+      pollIntervalMs: 5,
+      onError: () => undefined,
+    });
+
+    loop.start();
+    try {
+      await vi.waitFor(() => expect(first).toBeDefined());
+      if (!stops) await vi.waitFor(() => expect(first?.aborted).toBe(true));
+    } finally {
+      await loop.stop();
+    }
+    expect(first?.aborted).toBe(true);
+    expect(stoppedByWorker(first)).toBe(stops);
   });
 
   it("retains a thrown projection-group pass through failure backoff", async () => {

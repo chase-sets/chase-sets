@@ -22,7 +22,7 @@ use serde::Serialize;
 
 use crate::{
     api::{ApiError, ChannelCalls as _, InventorySyncHold, OrderDetail, OrderList, Orders as _, Side},
-    app::{CHANNELS_VIEW, Config, ORDERS_MANAGE, Shared, read_failed, sign_in, url},
+    app::{CHANNELS_VIEW, Config, ORDERS_MANAGE, PAYOUTS_VIEW, Shared, VIEW as INVENTORY_VIEW, read_failed, sign_in, url},
     auth::{OrderBuyer, OrderSeller, Viewer},
     cart::AfterWrite,
     email_verification::{self, Purpose},
@@ -69,6 +69,7 @@ pub struct ListScreen {
     pub side: Side,
     pub orders: OrderList,
     pub may_view_history: bool,
+    pub may_view_earnings: bool,
     #[serde(rename = "syncHolds", skip_serializing_if = "Vec::is_empty")]
     pub sync_holds: Vec<InventorySyncHold>,
     #[serde(rename = "syncUnavailable", skip_serializing_if = "std::ops::Not::not")]
@@ -82,9 +83,9 @@ impl ListScreen {
         (self.orders.offset / size + 1, self.orders.total.div_ceil(size).max(1))
     }
 
-    /// Whether the list has more than one page (`showPagination`).
+    /// Whether the list has more than one page (`showPagination`) and this is one of them.
     pub fn paged(&self) -> bool {
-        self.orders.total > self.orders.limit || self.orders.offset > 0
+        self.orders.total > self.orders.limit && !self.orders.items.is_empty()
     }
 
     /// The list's page `page` (from 1).
@@ -226,6 +227,8 @@ async fn list(req: &Req, viewer: &Viewer, config: &Config, headers: &HeaderMap, 
         side,
         orders,
         may_view_history: side == Side::Seller && viewer.actor.can(CHANNELS_VIEW),
+        may_view_earnings: side == Side::Seller
+            && [CHANNELS_VIEW, INVENTORY_VIEW, PAYOUTS_VIEW].iter().all(|need| viewer.actor.can(need)),
         sync_unavailable: holds.is_none(),
         sync_holds: holds.unwrap_or_default(),
     };
