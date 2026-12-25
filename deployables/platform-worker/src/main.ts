@@ -154,7 +154,7 @@ import {
   type ProjectionWakeIntentOutcomeSignal,
 } from "@chase-sets/observability";
 import { loadConfig } from "./config";
-import { createAgentWebhookOrderResolvers } from "@chase-sets/auth/server";
+import { createAgentWebhookOrderResolvers, createMountedConnectorPairingRevocation } from "@chase-sets/auth/server";
 import {
   createTaxQuoteHostPort,
   getActivePolicy,
@@ -424,6 +424,8 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       marketplaceChannelInboundClamp,
       channelCredentialKeyring: config.channelCredentialKeyring,
       ebayOAuthConfiguration: config.ebayOAuthConfiguration,
+      // Closing an account here ends its TCGplayer extension's grant in Auth.
+      connectorPairingRevocation: createMountedConnectorPairingRevocation(() => runtime?.services.auth),
       ...(pools.inventory
         ? { channelSaleRecorder: createChannelsWorkerExternalChannelSaleRecorder(pools.inventory, pools.marketplace) }
         : {}),

@@ -31,6 +31,7 @@ describe("channel-publication-port-scope-fence", () => {
       "manual-sync",
       "reconciliation",
       "sale-earnings",
+      "account-closure",
     ]);
     expect(manifest.hostPorts).toEqual([
       {
@@ -66,6 +67,11 @@ describe("channel-publication-port-scope-fence", () => {
         portName: "connectorOAuth",
         providedBy: "platform-api",
         purpose: "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority.",
+      },
+      {
+        portName: "connectorPairingRevocation",
+        providedBy: "platform-worker",
+        purpose: "End a disconnected connection's connector grant in Auth. It cannot issue, read or resolve one.",
       },
       {
         portName: "marketplaceChannelInboundClamp",

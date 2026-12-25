@@ -2106,7 +2106,7 @@ const citedRefPattern = /^(.+?):(\d+)(?:-(\d+))?$/;
 // derives) in its reviewed paths, and derived evidence in a module the inventory scans.
 // Shared evidence objects may be cited by several facts, never redefined by another.
 const isPilotEvidenceFile = (file) =>
-  /^(?:deployables\/corten-pilot\/(?:(?:marketplace|admin)\/src\/[\w/-]+\.(?:rs|js)|platform\/src\/(?:session|ui\/appearance)\.rs|public\/src\/home\.rs)|bounded-contexts\/(?:channels\/features\/(?:ebay-(?:connection|orders)|tcgplayer-orders|order-fulfillment-observations|connector-(?:client|feed))|fulfillment\/features\/channel-fulfillment)\/(?:api|domain|read-model)\/[\w-]+\.ts)$/.test(
+  /^(?:deployables\/corten-pilot\/(?:(?:marketplace|admin)\/src\/[\w/-]+\.(?:rs|js)|platform\/src\/(?:session|ui\/appearance)\.rs|public\/src\/home\.rs)|bounded-contexts\/(?:channels\/features\/(?:account-closure|ebay-(?:connection|orders)|tcgplayer-orders|order-fulfillment-observations|connector-(?:client|feed))|fulfillment\/features\/channel-fulfillment)\/(?:api|domain|read-model)\/[\w-]+\.ts)$/.test(
     file,
   );
 const pilotEvidence = new Set([...privacyPilotEvidencedFacts.flatMap((fact) => fact.evidence), ...colorModeWriters]);

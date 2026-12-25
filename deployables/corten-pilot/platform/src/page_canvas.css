@@ -16,6 +16,11 @@
 :where(.canvas main) [data-theme] {
   --background: var(--color-surface);
 }
+/* A closed fold keeps a box for what it hides, so one laid out as a grid would leave its gap below the
+   summary with nothing in it. */
+.canvas details:not([open]) {
+  row-gap: 0;
+}
 /* The saved Reduce setting also applies on a device that allows motion. */
 .canvas[data-reduced-motion="true"],
 .canvas[data-reduced-motion="true"] *,

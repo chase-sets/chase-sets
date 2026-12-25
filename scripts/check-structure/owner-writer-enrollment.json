@@ -675,6 +675,24 @@
       "enrollment": "bounded-contexts/channels/features/ebay-account-deletion/api/consumer.ts::createEbayAccountDeletionConsumer > consumeAdmitted"
     },
     {
+      "file": "bounded-contexts/channels/features/ebay-connection/api/account-closure.ts",
+      "symbol": "createEbayAccountClosure > clear",
+      "sink": "deps.connectorFeed.disconnectChannelConnectionInTransaction",
+      "ordinal": 1,
+      "keys": ["connection"],
+      "disposition": "enrolled",
+      "enrollment": "bounded-contexts/channels/features/ebay-connection/api/account-closure.ts::createEbayAccountClosure > clear"
+    },
+    {
+      "file": "bounded-contexts/channels/features/account-closure/api/tcgplayer.ts",
+      "symbol": "createTcgplayerAccountClosure > clear",
+      "sink": "deps.connectorFeed.disconnectChannelConnectionInTransaction",
+      "ordinal": 1,
+      "keys": ["connection"],
+      "disposition": "enrolled",
+      "enrollment": "bounded-contexts/channels/features/account-closure/api/tcgplayer.ts::createTcgplayerAccountClosure > clear"
+    },
+    {
       "file": "bounded-contexts/channels/features/connector-feed/api/runtime.ts",
       "symbol": "createConnectorFeedRuntime > publishPairing",
       "sink": "deps.eventStore.appendToStreamInTransaction",
