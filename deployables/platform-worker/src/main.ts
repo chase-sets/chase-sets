@@ -577,10 +577,17 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,
 });
 // Wallet Funding facts kept while Prepaid Balance was off are applied when a worker starts with it
-// on; with it off this reads nothing. A failure leaves them kept and does not stop the worker:
-// Settlement's payout reconciliation schedule and arriving facts apply them again.
+// on; with it off this reads nothing. The worker does not wait for it: every step is safe to run
+// beside the schedule and arriving facts, which apply the same facts again. A failure leaves them
+// kept and does not stop the worker.
 if (config.runtimeProfile !== "landing") {
-  await applyKeptSettlementWalletFundingFacts(pools.settlement)
+  void applyKeptSettlementWalletFundingFacts(pools.settlement, (accountId, error) =>
+    logger.warn("Could not apply an account's kept wallet funding facts; they stay kept.", {
+      type: "settlement.prepaid_balance.kept_facts_account_failed",
+      accountId,
+      error: error instanceof Error ? error.message : String(error),
+    }),
+  )
     .then((result) => {
       if (result.applied > 0 || result.held > 0 || result.failed > 0) {
         logger.info("Applied wallet funding facts kept while Prepaid Balance was off.", {

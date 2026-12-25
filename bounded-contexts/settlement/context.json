@@ -1031,6 +1031,23 @@
       }
     },
     {
+      "id": "settlement.wallet-prepaid-kept-fact-operator-snapshots",
+      "owner": "settlement",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/settlement/features/wallets/api/route.ts:POST /wallet/prepaid/kept-facts/:eventId/set-aside",
+        "api-route:bounded-contexts/settlement/features/wallets/api/route.ts:POST /wallet/prepaid/kept-facts/:eventId/return"
+      ],
+      "visibleDestination": {
+        "description": "Setting a kept Wallet Funding fact aside, or returning it, answers with the outcome of the statement that changed the kept fact, without waiting for a read model."
+      },
+      "proof": {
+        "authoritativeResponse": "setAsideKeptFundingFact and returnKeptFundingFacts return what the single UPDATE of settlement_wallet_funding_kept_facts changed: the fact's account and funding, or the number of facts returned, or a refusal when nothing matched.",
+        "tests": ["bounded-contexts/settlement/features/wallets/api/route.test.ts"]
+      }
+    },
+    {
       "id": "settlement.wallet-adjustment-api-command-snapshots",
       "owner": "settlement",
       "risk": "critical",

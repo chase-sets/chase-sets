@@ -5,6 +5,7 @@ import { createWalletRuntime } from "../../api/runtime";
 import {
   applyKeptWalletFundingFacts,
   buildSettlementWalletFundingSourceHandlers,
+  KEPT_FACT_OPERATOR_HOLD_REASON,
   type KeptWalletFundingFactStore,
   type WalletFundingFact,
 } from "./wallet-funding-source-projection";
@@ -87,13 +88,32 @@ function createKeptFacts() {
       row.nextAttemptAt = Date.parse(now) + Math.min(60, 2 ** Math.min(row.attemptCount, 6)) * 60_000;
       row.attemptCount += 1;
     },
-    listHeldFundingIds: async (accountId) => [
-      ...new Set(
-        rows
-          .filter((row) => row.heldReason !== null && row.fact.accountId === accountId)
-          .map((row) => row.fact.fundingId),
-      ),
-    ],
+    listHeldFundings: async (accountId) => {
+      const held = new Map<string, string>();
+      for (const row of rows) {
+        if (row.heldReason !== null && row.fact.accountId === accountId && !held.has(row.fact.fundingId))
+          held.set(row.fact.fundingId, row.heldReason);
+      }
+      return [...held].map(([fundingId, heldReason]) => ({ fundingId, heldReason }));
+    },
+    setAside: async (eventId) => {
+      const row = rows.find((candidate) => candidate.fact.eventId === eventId);
+      if (!row || row.heldReason !== null || row.attemptCount === 0) return null;
+      row.heldReason = KEPT_FACT_OPERATOR_HOLD_REASON;
+      return { accountId: row.fact.accountId, fundingId: row.fact.fundingId };
+    },
+    returnToWaiting: async (eventId) => {
+      const named = rows.find((candidate) => candidate.fact.eventId === eventId);
+      if (named?.heldReason !== KEPT_FACT_OPERATOR_HOLD_REASON) return 0;
+      const returned = rows.filter(
+        (row) =>
+          row.heldReason === KEPT_FACT_OPERATOR_HOLD_REASON &&
+          row.fact.accountId === named.fact.accountId &&
+          row.fact.fundingId === named.fact.fundingId,
+      );
+      for (const row of returned) Object.assign(row, { heldReason: null, attemptCount: 0, nextAttemptAt: null });
+      return returned.length;
+    },
     hold: async (eventId, heldReason) => {
       const row = rows.find((candidate) => candidate.fact.eventId === eventId);
       if (row && row.heldReason === null) row.heldReason = heldReason;
@@ -651,6 +671,112 @@ describe("settlement wallet funding source projection", () => {
       const detail = await wallets.getPrepaidBalance(SELLER);
       expect(detail.prepaidBalanceAmount).toBe("15.00");
       expect(detail.refundExceptions).toEqual([]);
+    });
+
+    describe("when an operator sets aside the fact an account is stuck on", () => {
+      const operator = { userId: "usr_operator", at: OCCURRED_AT };
+      /** One account whose second fact can never be applied, with another funding waiting behind it. */
+      async function stuckAccount() {
+        const composed = compose({ enabled: false });
+        await composed.deliver(captured());
+        const stuck = capturedFor(SELLER, "wfp_1", "30.00");
+        await composed.deliver(stuck);
+        await composed.deliver(capturedFor(SELLER, "wfp_2", "40.00"));
+        composed.setting.enabled = true;
+        expect(await composed.catchUp()).toEqual({ applied: 1, held: 0, failed: 1 });
+        return { ...composed, stuck };
+      }
+
+      it("applies the account's other fundings and holds later facts of the same funding", async () => {
+        const { kept, wallets, catchUp, deliver, stuck } = await stuckAccount();
+
+        expect(await kept.store.setAside(stuck.id, operator)).toEqual({ accountId: SELLER, fundingId: "wfp_1" });
+        // The account no longer waits after a failure: its other funding is credited on the next pass.
+        expect(await catchUp()).toEqual({ applied: 1, held: 0, failed: 0 });
+        expect((await wallets.loadWalletState(SELLER)).prepaidBalanceAmount).toBe("65.00");
+
+        const lost = dispute("lost");
+        await deliver(lost);
+        expect(kept.held.map((row) => [row.fact.eventId, row.heldReason])).toEqual([
+          [stuck.id, KEPT_FACT_OPERATOR_HOLD_REASON],
+          [lost.id, KEPT_FACT_OPERATOR_HOLD_REASON],
+        ]);
+        const state = await wallets.loadWalletState(SELLER);
+        expect([state.prepaidBalanceAmount, state.prepaidDisputes]).toEqual(["65.00", []]);
+        expect(await catchUp()).toEqual({ applied: 0, held: 0, failed: 0 });
+      });
+
+      it("sets aside only a waiting fact that has failed", async () => {
+        const { kept, wallets, deliver, setting, stuck } = await stuckAccount();
+        const [, behind] = kept.facts;
+
+        expect(await kept.store.setAside(behind!.eventId, operator)).toBeNull();
+        expect(await kept.store.setAside("evt_unknown", operator)).toBeNull();
+        expect(await kept.store.setAside(stuck.id, operator)).not.toBeNull();
+        expect(await kept.store.setAside(stuck.id, operator)).toBeNull();
+
+        // A fact held because its refund was paid before it was credited is not the operator's to return.
+        setting.enabled = false;
+        const capture = capturedFor("acc_refunded", "wfp_refunded");
+        await deliver(capture);
+        await deliver(
+          fact("payments.wallet-funding-refunded", {
+            ...funding,
+            accountId: "acc_refunded",
+            fundingId: "wfp_refunded",
+            refundId: "wfr_9",
+            refundAmount: "5.00",
+            reservationId: "prr_wfp_refunded_wfr_9",
+            processorRefundReference: "re_9",
+            factId: "fact_refund_9",
+          }),
+        );
+        setting.enabled = true;
+        await applyKeptWalletFundingFacts(wallets, kept.store, { limit: 100 });
+        expect(await kept.store.setAside(capture.id, operator)).toBeNull();
+        expect(await kept.store.returnToWaiting(capture.id, operator)).toBe(0);
+      });
+
+      it("puts the funding's facts back in the order they arrived when the operator returns them", async () => {
+        const { kept, wallets, catchUp, deliver, stuck } = await stuckAccount();
+        await kept.store.setAside(stuck.id, operator);
+        await catchUp();
+        const lost = dispute("lost");
+        await deliver(lost);
+
+        expect(await kept.store.returnToWaiting(lost.id, operator)).toBe(2);
+        expect(kept.held).toEqual([]);
+        expect(kept.attempts).toEqual([
+          [stuck.id, 0],
+          [lost.id, 0],
+        ]);
+        // Still not creditable, so it fails again and the lost dispute waits behind it.
+        expect(await catchUp()).toEqual({ applied: 0, held: 0, failed: 1 });
+        expect((await wallets.loadWalletState(SELLER)).prepaidDisputes).toEqual([]);
+        expect(await kept.store.returnToWaiting(lost.id, operator)).toBe(0);
+      });
+    });
+
+    it("reports why an account failed before it records the wait", async () => {
+      const { deliver, kept, wallets, setting } = compose({ enabled: false });
+      await deliver(captured());
+      await deliver(capturedFor(SELLER, "wfp_1", "30.00"));
+      setting.enabled = true;
+      const reported: string[] = [];
+
+      await expect(
+        applyKeptWalletFundingFacts(
+          wallets,
+          {
+            ...kept.store,
+            recordFailure: async () => {
+              throw new Error("could not record the wait");
+            },
+          },
+          { limit: 100, onFailure: (accountId) => reported.push(accountId) },
+        ),
+      ).rejects.toThrow("could not record the wait");
+      expect(reported).toEqual([SELLER]);
     });
 
     it("keeps facts again if it is turned off after being on, and loses none", async () => {

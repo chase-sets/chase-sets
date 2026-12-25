@@ -24,6 +24,7 @@ import {
   type SettlementWalletRow,
 } from "../read-model/queries";
 import { buildWalletProjectionHandlers } from "../read-model/projection";
+import { createKeptWalletFundingFactStore } from "../integrations/wallet-funding-source/wallet-funding-source-projection";
 import { buildWalletAdjustmentProjectionHandlers } from "../read-model/wallet-adjustment-projection";
 import {
   getWalletAdjustmentForAccount,
@@ -344,7 +345,29 @@ export type WalletServices = Readonly<{
    */
   getPrepaidBalance: (accountId: AccountId) => Promise<WalletPrepaidBalanceDetail>;
   /** Lists what an operator still has to look at across accounts. See `listOpenPrepaidItems`. */
-  listOpenPrepaidItems: (params?: Readonly<{ limit?: number; offset?: number }>) => Promise<SettlementOpenPrepaidItems>;
+  listOpenPrepaidItems: (
+    params?: Readonly<{ limit?: number; offset?: number; heldOffset?: number; failingOffset?: number }>,
+  ) => Promise<SettlementOpenPrepaidItems>;
+  /**
+   * Sets aside the kept Wallet Funding fact an account is stuck on, so the account's other fundings
+   * are applied. Only a waiting fact that has failed can be set aside. It moves no money: the
+   * operator settles what the account is owed for that funding by hand, or returns the fact.
+   */
+  setAsideKeptFundingFact: (
+    eventId: string,
+    context: EventStoreContext,
+  ) => Promise<
+    | Readonly<{ outcome: "set-aside"; event_id: string; account_id: string; funding_id: string }>
+    | Readonly<{ outcome: "refused"; reason: "not-applicable" }>
+  >;
+  /** Returns the kept facts of a funding an operator set aside, to be applied again in the order they arrived. */
+  returnKeptFundingFacts: (
+    eventId: string,
+    context: EventStoreContext,
+  ) => Promise<
+    | Readonly<{ outcome: "returned"; returned_fact_count: number }>
+    | Readonly<{ outcome: "refused"; reason: "not-applicable" }>
+  >;
   /**
    * What a purchase can use from this wallet. A wallet that holds no Prepaid Balance answers its
    * available balance, as before. One that does is read from the wallet stream: unreserved prepaid
@@ -895,6 +918,24 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       await commitPrepaidChange(accountId, { ...dispute, type: "RecordPrepaidDisputeLost" }, context);
     },
     listOpenPrepaidItems: (params = {}) => listOpenPrepaidItems(deps.db, params),
+    async setAsideKeptFundingFact(eventId, context) {
+      const fact = await createKeptWalletFundingFactStore(deps.db).setAside(eventId, {
+        userId: context.audit.performedByUserId,
+        at: new Date().toISOString(),
+      });
+      return fact
+        ? { outcome: "set-aside", event_id: eventId, account_id: fact.accountId, funding_id: fact.fundingId }
+        : { outcome: "refused", reason: "not-applicable" };
+    },
+    async returnKeptFundingFacts(eventId, context) {
+      const returned = await createKeptWalletFundingFactStore(deps.db).returnToWaiting(eventId, {
+        userId: context.audit.performedByUserId,
+        at: new Date().toISOString(),
+      });
+      return returned > 0
+        ? { outcome: "returned", returned_fact_count: returned }
+        : { outcome: "refused", reason: "not-applicable" };
+    },
     async getSpendableBalanceAmount(wallet) {
       if (compareMoney(wallet.prepaid_balance_amount ?? "0.00", "0.00") <= 0) return wallet.available_balance_amount;
       const { state } = await repository.load(`settlement.wallet-${wallet.account_id}`);

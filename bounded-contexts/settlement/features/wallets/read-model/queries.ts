@@ -618,6 +618,9 @@ export type SettlementHeldFundingFactRow = Readonly<{
   account_id: string;
   funding_id: string;
   held_reason: string;
+  /** The operator who set this fact aside, when one did. */
+  operator_user_id: string | null;
+  operator_action_at: string | null;
   kept_at: string;
 }>;
 
@@ -642,11 +645,11 @@ export type SettlementOpenPrepaidItems = Readonly<{
   /** Every Wallet Funding fact not yet applied, waiting or held. */
   kept_funding_fact_count: number;
   held_funding_fact_count: number;
-  /** The oldest held facts, at most 50. */
+  /** One page of the held facts, oldest first. */
   held_funding_facts: SettlementHeldFundingFactRow[];
   /** Waiting facts that have failed at least once and are still kept. */
   failing_funding_fact_count: number;
-  /** The facts that have failed most often, at most 50. */
+  /** One page of the failing facts, the ones that have failed most often first. */
   failing_funding_facts: SettlementFailingFundingFactRow[];
 }>;
 
@@ -654,14 +657,16 @@ export type SettlementOpenPrepaidItems = Readonly<{
  * What an operator needs to look at for Prepaid Balance, oldest first: refund reservations that have
  * not ended, paid refunds that matched no reservation, and lost disputes not yet taken back. Also
  * counts Wallet Funding facts still kept from a time Prepaid Balance was off, and lists the ones
- * that are held for an operator and the ones that keep failing.
+ * that are held for an operator and the ones that keep failing. Each of the three lists is one page
+ * of `limit` rows, from its own offset.
  */
 export async function listOpenPrepaidItems(
   db: PgQueryable,
-  params: Readonly<{ limit?: number; offset?: number }> = {},
+  params: Readonly<{ limit?: number; offset?: number; heldOffset?: number; failingOffset?: number }> = {},
 ): Promise<SettlementOpenPrepaidItems> {
   const limit = Math.min(Math.max(Math.trunc(params.limit ?? 50) || 50, 1), 200);
-  const offset = Math.max(Math.trunc(params.offset ?? 0) || 0, 0);
+  const from = (value: number | undefined) => Math.max(Math.trunc(value ?? 0) || 0, 0);
+  const offset = from(params.offset);
   const [items, totals, held, failing] = await Promise.all([
     db.query<SettlementPrepaidItemRow>(
       `SELECT account_id, item_kind, item_id, funding_id, refund_id,
@@ -684,18 +689,21 @@ export async function listOpenPrepaidItems(
            WHERE held_reason IS NULL AND attempt_count > 0)::text AS failing_facts`,
     ),
     db.query<SettlementHeldFundingFactRow>(
-      `SELECT event_id, event_type, account_id, funding_id, held_reason, kept_at
+      `SELECT event_id, event_type, account_id, funding_id, held_reason,
+              operator_user_id, operator_action_at, kept_at
        FROM settlement_wallet_funding_kept_facts
        WHERE held_reason IS NOT NULL
        ORDER BY kept_sequence ASC
-       LIMIT 50`,
+       LIMIT $1 OFFSET $2`,
+      [limit, from(params.heldOffset)],
     ),
     db.query<SettlementFailingFundingFactRow>(
       `SELECT event_id, event_type, account_id, funding_id, attempt_count, next_attempt_at, kept_at
        FROM settlement_wallet_funding_kept_facts
        WHERE held_reason IS NULL AND attempt_count > 0
        ORDER BY attempt_count DESC, kept_sequence ASC
-       LIMIT 50`,
+       LIMIT $1 OFFSET $2`,
+      [limit, from(params.failingOffset)],
     ),
   ]);
   return {

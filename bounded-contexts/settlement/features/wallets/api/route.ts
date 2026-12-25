@@ -47,6 +47,33 @@ function requireWalletAccess(
   return { actor, response: null };
 }
 
+/** A reconciling operator with the context an operator action is recorded under. */
+function requireKeptFactOperator(c: {
+  get(key: "actor"): SettlementApiEnv["Variables"]["actor"];
+  get(key: "context"): SettlementApiEnv["Variables"]["context"];
+}) {
+  const access = requireWalletAccess(c, "payouts.reconcile");
+  if (access.response) {
+    return { context: null, response: access.response };
+  }
+  const context = c.get("context");
+  if (!context) {
+    return {
+      context: null,
+      response: new Response(
+        JSON.stringify({
+          error: {
+            code: "authentication_required",
+            message: t("settlement.features.wallets.api.route.authentication.context.missing"),
+          },
+        }),
+        { status: 401, headers: { "Content-Type": "application/json" } },
+      ),
+    };
+  }
+  return { context, response: null };
+}
+
 export function createWalletRoutes(services: WalletServices) {
   const app = new Hono<SettlementApiEnv>();
 
@@ -66,6 +93,7 @@ export function createWalletRoutes(services: WalletServices) {
    * paid refunds the wallet did not debit, lost disputes not yet taken back, how many Wallet
    * Funding facts are still kept from a time Prepaid Balance was off, which of them are held for
    * an operator instead of being applied, and which keep failing and when they are tried again.
+   * `limit` sizes all three lists; `offset`, `held_offset` and `failing_offset` page each one.
    */
   app.get("/wallet/prepaid/attention", async (c) => {
     const access = requireWalletAccess(c, "payouts.reconcile");
@@ -75,6 +103,8 @@ export function createWalletRoutes(services: WalletServices) {
     const result = await services.listOpenPrepaidItems({
       limit: Number(c.req.query("limit") ?? 50),
       offset: Number(c.req.query("offset") ?? 0),
+      heldOffset: Number(c.req.query("held_offset") ?? 0),
+      failingOffset: Number(c.req.query("failing_offset") ?? 0),
     });
     return c.json({
       prepaid_balance_enabled: services.prepaidBalanceEnabled(),
@@ -87,6 +117,29 @@ export function createWalletRoutes(services: WalletServices) {
       total: result.total,
       count: result.items.length,
     });
+  });
+
+  /**
+   * Operator actions on a kept Wallet Funding fact. `set-aside` holds the fact an account is stuck
+   * on so the account's other fundings are applied; `return` puts a set-aside funding's facts back
+   * to be applied again. Neither moves money. 409 means the fact is not in a state the action fits.
+   */
+  app.post("/wallet/prepaid/kept-facts/:eventId/set-aside", async (c) => {
+    const access = requireKeptFactOperator(c);
+    if (access.response) {
+      return access.response;
+    }
+    const result = await services.setAsideKeptFundingFact(c.req.param("eventId"), access.context);
+    return c.json(result, result.outcome === "refused" ? 409 : 200);
+  });
+
+  app.post("/wallet/prepaid/kept-facts/:eventId/return", async (c) => {
+    const access = requireKeptFactOperator(c);
+    if (access.response) {
+      return access.response;
+    }
+    const result = await services.returnKeptFundingFacts(c.req.param("eventId"), access.context);
+    return c.json(result, result.outcome === "refused" ? 409 : 200);
   });
 
   /** Operator view of one account's Prepaid Balance, read from its wallet stream. */
