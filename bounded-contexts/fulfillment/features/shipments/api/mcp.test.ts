@@ -128,7 +128,14 @@ function services(): FulfillmentShipmentServices {
     listBuyerShipments: vi.fn(async () => ({ items: [shipmentRow({ shipping_origin_snapshot: null })], total: 1 })),
     getBuyerShipment: vi.fn(async (shipmentId, buyerAccountId) =>
       buyerAccountId === "acc_buyer"
-        ? shipmentRow({ shipment_id: shipmentId, buyer_account_id: buyerAccountId, shipping_origin_snapshot: null })
+        ? shipmentRow({
+            shipment_id: shipmentId,
+            buyer_account_id: buyerAccountId,
+            shipping_origin_snapshot: null,
+            postage_provider_events: [
+              { status: "in_transit", status_detail: "arrived_at_facility", occurred_at: "2026-07-08T00:04:00.000Z" },
+            ],
+          })
         : null,
     ),
     listSellerShipments: vi.fn(async () => ({ items: [shipmentRow()], total: 1 })),
@@ -366,6 +373,9 @@ describe("fulfillment shipment MCP handlers", () => {
       shipment_id: "shp_1",
       buyer_account_id: "acc_buyer",
       shipping_origin_snapshot: null,
+      postage_provider_events: [
+        { status: "in_transit", status_detail: "arrived_at_facility", occurred_at: "2026-07-08T00:04:00.000Z" },
+      ],
     });
     expect(fakeServices.getBuyerShipment).toHaveBeenCalledWith("shp_1", "acc_buyer");
   });
@@ -383,9 +393,19 @@ describe("fulfillment shipment MCP handlers", () => {
       shipmentId: "shp_1",
       status: "label-attached",
       trackingIdentifier: "940000000000000000",
-      providerEvents: [expect.objectContaining({ provider_event_id: "evt_1", status: "in_transit" })],
+      dispatchedAt: "2026-07-08T00:04:00.000Z",
       resourceUri: "chase-sets://fulfillment/acc_buyer/shipments/shp_1",
     });
+    expect((result as { providerEvents: unknown }).providerEvents).toEqual([
+      { status: "in_transit", status_detail: "arrived_at_facility", occurred_at: "2026-07-08T00:04:00.000Z" },
+    ]);
     expect(fakeServices.getBuyerShipment).toHaveBeenCalledWith("shp_1", "acc_buyer");
+
+    await expect(
+      handlers.toolHandlers["fulfillment.get-tracking"]?.(mcpRequest({ accountId: "acc_seller", shipmentId: "shp_1" })),
+    ).resolves.toMatchObject({
+      accountId: "acc_seller",
+      providerEvents: [expect.objectContaining({ provider_event_id: "evt_1", status: "in_transit" })],
+    });
   });
 });
