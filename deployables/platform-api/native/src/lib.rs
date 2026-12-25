@@ -1,0 +1,32 @@
+//! The platform API's native host. It answers the bounded contexts it is told to and relays every
+//! other request to the TypeScript API. README.md lists what a request passes and how a context
+//! moves here and back.
+
+pub mod caller;
+pub mod config;
+mod errors;
+#[cfg(test)]
+mod incumbent_tests;
+mod native;
+mod observe;
+pub mod ownership;
+pub mod relay;
+
+use chase_sets_api_mounts::Context;
+use corten::{App, Routes};
+use native::Native;
+use observe::Observed;
+use relay::Relay;
+
+/// Every context this build can answer. Which of them it does answer is configuration.
+pub static CONTEXTS: &[&Context] = &[&chase_sets_collections_api::CONTEXT];
+
+/// The app with the relay outside everything else it does.
+pub fn app(config: config::Config) -> App {
+    let native = Native::new(&config);
+    App::new(Routes::new())
+        .api(|api| native::routes::api(api).errors(errors::shape))
+        .layer(Observed::for_service())
+        .layer(platform::telemetry::SpansWithRemoteParent)
+        .layer(Relay::new(config.upstream, config.ownership, native))
+}

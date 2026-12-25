@@ -111,6 +111,8 @@ export class ChannelConnectionError extends Error {
   public constructor(
     public readonly code: ChannelConnectionErrorCode,
     message: string = code,
+    /** Trying again fails the same way until someone repairs the cause. */
+    public readonly permanent: boolean = false,
   ) {
     super(message);
     this.name = "ChannelConnectionError";

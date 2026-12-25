@@ -57,6 +57,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `catalog:catalog-provider-scope-mapping-projection` | Catalog | **catalog** | push-enabled | 1/1 |
 | `catalog:catalog-scope-registry-projection` | Catalog | **catalog** | push-enabled | 1/1 |
 | `catalog:catalog-source-observation-projection` | Catalog | **catalog** | push-enabled | 1/1 |
+| `channels:channel-account-closure` | Channels | **identity** | push-enabled | 1/1 |
 | `channels:channel-catalog-publication-facts` | Channels | **catalog** | push-enabled | 1/1 |
 | `channels:channel-connection-projection` | Channels | channels | push-eligible | 0/1 |
 | `channels:channel-inventory-publication-facts` | Channels | **inventory** | push-enabled | 1/1 |

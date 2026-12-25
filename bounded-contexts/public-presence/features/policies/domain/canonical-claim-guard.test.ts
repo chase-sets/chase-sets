@@ -805,7 +805,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
     occurrence: {
       policyKey: "privacy-policy",
       sectionId: "data-categories-and-sources",
-      fieldPath: "reviewManifest.productTruthRefs[31]",
+      fieldPath: "reviewManifest.productTruthRefs[33]",
       ref: registrationFieldsRef,
     },
     union: "fields",
@@ -1153,7 +1153,11 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned for #13645: the categories section says what is kept about an eBay order's total, fees and refunds. Its
   // new pilot-evidenced ref moves the registration ref from productTruthRefs[30] to [31] with its citation
   // unchanged. C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "4dfb061bc02d21d70409cf7ebade1281049947035de3a520c5988e7585d77134",
+  // Repinned for #13735: the categories section says what is deleted when a Chase Sets account closes: the latest eBay
+  // listing check, and the TCGplayer buyer names, addresses and imported order history. Its two new pilot-evidenced
+  // refs move the registration ref from productTruthRefs[31] to [33] with its citation unchanged. C1-C7 normalization
+  // is unchanged.
+  [citationFencePaths.privacyPolicy]: "bbaa15598d7dab038c40d59e51958b09c88d8ee33ce492341820e5d1e8838b43",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
