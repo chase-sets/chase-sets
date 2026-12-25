@@ -60,8 +60,6 @@ The support label job differs in these too:
   label at once, and fails the purchase when it finds none yet.
 - A return and its purchase keep a general sentence about the failure. The incumbent
   keeps what the carrier said, which can repeat an address.
-- Work whose stored context cannot be read is tried again. The incumbent refuses an
-  issue for good.
 - A pass claims nothing after its first three seconds and asks nothing after five. What
   it did not reach waits for the next.
 

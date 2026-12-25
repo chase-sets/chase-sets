@@ -901,7 +901,7 @@ it.skipIf(!config)(
           await comeDue();
           note(tag, await probe(job), abouts(easypost.asked()), await news(), await open());
         };
-        // Nor does it refuse work for good whose context it cannot read.
+        // Both try work again whose context they cannot read.
         for (const id of ["lost", "gone", "unread"]) {
           await cases(id);
           await asks(id, "issue", "product-damaged", id === "unread" ? { tenantId: "tnt_support" } : settledBy);
@@ -1007,7 +1007,7 @@ const RECEIPTS: string[] = [
   "k-incumbent=- | new back, POST eps_back/buy",
   "k-native-waits=not due",
   "l-unknown=ran 3 0 0 lost:issue:carrier-unreachable gone:issue:carrier-refused-500 unread:issue:context-unreadable | new lost, POST eps_lost/buy, new gone, POST eps_gone/buy | over+requested over+label-ready back+requested back+label-ready lost+requested gone+requested | gone:issue:1:1 lost:issue:1:1 unread:issue:1:1",
-  "l-incumbent=gone:issue:refused unread:issue:refused | new lost, POST eps_lost/buy, GET lost, new gone, POST eps_gone/buy, GET gone, GET ?page_size=100",
+  "l-incumbent=gone:issue:refused unread:issue:error | new lost, POST eps_lost/buy, GET lost, new gone, POST eps_gone/buy, GET gone, GET ?page_size=100",
   "l-claimed=ran 2 2 0 |  |  | gone:issue:2:5 lost:issue:2:5",
   "l-found=ran 2 1 1 gone:not-purchased | GET gone, GET ?page_size=100, GET lost | lost+label-ready | gone:issue:2:5 lost:issue:2:5",
   "l-settled=ran 2 1 0 gone:issue:not-purchased |  | gone+label-purchase-failed | ",
