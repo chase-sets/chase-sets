@@ -1,6 +1,8 @@
 import type { WorkerRunner } from "@chase-sets/bounded-context-module";
+import { refreshProjectionGroupStatuses } from "@chase-sets/bounded-context-runtime";
 import { createDurableJobLaneRunners } from "@chase-sets/platform-runtime/worker-jobs";
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
+import type { DisplayIdentityRecomputeHealth } from "../../features/catalog-items/read-model/display-identity-recompute";
 import type { CatalogServices } from "../authoring-support/services";
 
 export function createCatalogDurableJobRetentionTasks(
@@ -37,6 +39,10 @@ export function readCatalogDurableWorkflowStatuses(services: unknown) {
     catalog?.authoringBulkJobs?.getWorkUnitSummary?.().then((summary) => ({
       workflowName: "catalog.authoring-bulk",
       summary,
+    })),
+    catalog?.items?.getDisplayIdentityRecomputeHealth?.().then((health) => ({
+      workflowName: DISPLAY_IDENTITY_RECOMPUTE_JOB,
+      summary: boundedDisplayIdentityHealth(health),
     })),
   ];
 }
@@ -95,6 +101,90 @@ export function createCatalogProviderScopeRefreshRunners({
     );
   }
   return runners;
+}
+
+const DISPLAY_IDENTITY_RECOMPUTE_JOB = "catalog.display-identity-recompute";
+// The worker also carries checkout projections, and its scheduled jobs can share
+// one slot. Small, time-limited passes with a pause between them leave room for both.
+const DISPLAY_IDENTITY_RECOMPUTE_INTERVAL_MS = 60_000;
+const DISPLAY_IDENTITY_RECOMPUTE_PASS = { limit: 50, maxDurationMs: 5_000 };
+const MAX_FAILURE_MESSAGE_LENGTH = 500;
+
+function boundedDisplayIdentityHealth(health: DisplayIdentityRecomputeHealth): DisplayIdentityRecomputeHealth {
+  return {
+    ...health,
+    latestFailureMessage: health.latestFailureMessage?.slice(0, MAX_FAILURE_MESSAGE_LENGTH) ?? null,
+  };
+}
+
+// The job publishes what catalog_items says. While that projection replays or is
+// behind, its rows can hold old words, and a published fact cannot be taken back.
+async function readCatalogItemProjectionStatus(runtime: Pick<WorkerJobInput<unknown>["runtime"], "projectionGroups">) {
+  const projectionGroups = runtime.projectionGroups.filter(
+    (group) => group.targetContextName === "catalog" && group.projectionName === "catalog-item-projection",
+  );
+  const [status] = await refreshProjectionGroupStatuses({ projectionGroups });
+  return status;
+}
+
+type CreateCatalogDisplayIdentityRecomputeRunnersConfig = Readonly<{
+  catalogDisplayIdentityRecomputeEnabled: boolean;
+}>;
+export function createCatalogDisplayIdentityRecomputeRunners({
+  services,
+  config: input,
+  controlPlane,
+  logger,
+  runtime,
+}: Pick<
+  WorkerJobInput<CreateCatalogDisplayIdentityRecomputeRunnersConfig>,
+  "services" | "config" | "controlPlane" | "logger" | "runtime"
+>): readonly WorkerRunner[] {
+  const items = (services.catalog as CatalogServices | undefined)?.items;
+  if (!items || !input.catalogDisplayIdentityRecomputeEnabled) {
+    return [];
+  }
+  const type = DISPLAY_IDENTITY_RECOMPUTE_JOB;
+  const readHealth = async () => boundedDisplayIdentityHealth(await items.getDisplayIdentityRecomputeHealth());
+  let firstPass = true;
+  return [
+    createScheduledJobRunner(type, DISPLAY_IDENTITY_RECOMPUTE_INTERVAL_MS, controlPlane, async () => {
+      const projection = await readCatalogItemProjectionStatus(runtime);
+      if (!projection?.caughtUp || projection.revisionStale) {
+        logger.info("Catalog display identity recompute skipped: the catalog item projection is not current.", {
+          type,
+          projection: projection
+            ? {
+                state: projection.state,
+                outstandingEventCount: projection.outstandingEventCount,
+                blockedStreamCount: projection.blockedStreamCount,
+                revisionStale: projection.revisionStale,
+              }
+            : null,
+        });
+        return 0;
+      }
+      if (firstPass) {
+        logger.info("Catalog display identity recompute queue before the first pass.", {
+          type,
+          health: await readHealth(),
+        });
+        firstPass = false;
+      }
+      const result = await items.processDisplayIdentityRecomputeBatch(SYSTEM_CONTEXT, DISPLAY_IDENTITY_RECOMPUTE_PASS);
+      const health = await readHealth();
+      logger.info("Catalog display identity recompute sweep completed.", { type, result, health });
+      // Failed items are already queued for a retry. Failing the runner as well
+      // makes the worker log an error, so they cannot pass unnoticed. An item that
+      // fails again with the same error stays visible in `pendingWithError`.
+      if (result.newFailures > 0) {
+        throw new Error(
+          `Catalog display identity recompute has ${result.newFailures} new failure(s). Latest failure: ${health.latestFailureMessage ?? "unknown error"}`,
+        );
+      }
+      return result.processed + result.missing;
+    }),
+  ];
 }
 
 type CreateCatalogBulkJobRunnersConfig = Readonly<{

@@ -177,6 +177,9 @@
   vertical-align: top;
   overflow-wrap: anywhere;
 }
+.details {
+  color: var(--color-text-secondary);
+}
 .qty {
   width: 3rem;
   text-align: right;
@@ -290,7 +293,20 @@
     border: 0;
     page: batch-documents-page-letter;
     width: 8.5in;
-    height: 11in;
+    min-height: 11in;
+    /* A slip with more lines than one page holds goes on, with the paper's margins on every page. */
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  .sheet :is(tr, header, .addresses) {
+    break-inside: avoid;
+  }
+  .sheet .section-title {
+    break-after: avoid;
+  }
+  /* A thermal printer has no gray. */
+  .sheet .details {
+    color: inherit;
   }
   .sheets[data-format] .sheet {
     aspect-ratio: auto;
@@ -302,6 +318,6 @@
   .sheets[data-format="thermal-4x6"] .sheet {
     page: batch-documents-page-thermal;
     width: 4in;
-    height: 6in;
+    min-height: 6in;
   }
 }
