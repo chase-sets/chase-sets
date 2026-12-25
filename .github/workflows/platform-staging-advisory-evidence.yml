@@ -864,11 +864,13 @@ jobs:
             return response.json();
           };
           // GitHub serves at most 1,000 results of a filtered run listing, so a longer creation window is read in
-          // halves. Each part must match its own total, and one request budget bounds the whole census.
+          // halves. Each part must match its own total, and the halves must add up to the whole. The request budget is
+          // per workflow: at about 116 deploy runs a day, the 30-day window takes about 39 requests.
           const queryRuns = async (workflow, from, to) => {
             const pageSize = 100;
             const resultCeiling = 1_000;
-            const requestBudget = 40;
+            const totalCeiling = 2_500;
+            const requestBudget = 80;
             const incomplete = () => new Error(`GitHub authority census is incomplete for ${workflow}`);
             const instant = (second) => new Date(second * 1000).toISOString().replace(".000Z", "Z");
             const ids = new Set();
@@ -889,7 +891,10 @@ jobs:
               if (expectedTotal > resultCeiling) {
                 if (first >= last) throw incomplete();
                 const middle = Math.floor((first + last) / 2);
-                return [...(await createdBetween(first, middle)), ...(await createdBetween(middle + 1, last))];
+                const halves = [...(await createdBetween(first, middle)), ...(await createdBetween(middle + 1, last))];
+                // GitHub stops counting at 2,500, so that total only says there are at least as many runs.
+                if (expectedTotal === totalCeiling ? halves.length < expectedTotal : halves.length !== expectedTotal) throw incomplete();
+                return halves;
               }
               const runs = [];
               for (let pageNumber = 1; ; pageNumber += 1) {

@@ -211,6 +211,8 @@ function condition(expression, { needs = {}, status = "success", success = statu
     if (trigger) return github[trigger[1]] === trigger[2];
     const dependency = /^needs\.([\w-]+)\.result == '([^']+)'$/.exec(value);
     if (dependency) return needs[dependency[1]]?.result === dependency[2];
+    const output = /^needs\.([\w-]+)\.outputs\.(\w+) != '([^']+)'$/.exec(value);
+    if (output) return needs[output[1]]?.outputs?.[output[2]] !== output[3];
     const contains = /^contains\(needs\.\*\.(result|outputs\.alert_status), '([^']+)'\)$/.exec(value);
     if (contains) {
       return Object.values(needs).some(
@@ -231,8 +233,8 @@ function condition(expression, { needs = {}, status = "success", success = statu
   return (/\b(always|success|failure|cancelled)\(\)/.test(source) || success) && result;
 }
 
-function producerResult(job, { result = "success", failedStep = 0, error = "" } = {}) {
-  const outputs = {};
+function producerResult(job, { result = "success", failedStep = 0, error = "", outputs: reported = {} } = {}) {
+  const outputs = { ...reported };
   if (job.outputs?.alert_status) {
     const binding = /^\$\{\{ steps\.([\w-]+)\.outputs\.status \}\}$/.exec(job.outputs.alert_status);
     if (!binding) throw new Error("Unsupported alert status output binding");
@@ -372,6 +374,15 @@ describe("preview cleanup recovery", () => {
       expect(statuses({ [producer]: { result: "cancelled" } }, daily)).toEqual([]);
     },
   );
+
+  // The sweep exits 0 when it could not list every kind of leftover, and says so only in its result output.
+  it("keeps the alert open when the sweep succeeded but was incomplete", () => {
+    const sweep = "discover-preview-cleanup";
+    expect(workflow.jobs[sweep].outputs.result).toBe("${{ steps.targets.outputs.result }}");
+    expect(statuses({ [sweep]: { outputs: { result: "warning" } } }, daily)).toEqual([]);
+    expect(statuses({ [sweep]: { outputs: { result: "success" } } }, daily)).toEqual(["success"]);
+    expect(statuses({ [sweep]: { outputs: { result: "empty" } } }, daily)).toEqual(["success"]);
+  });
 });
 
 describe.each(callerCases)("scheduled workflow caller $file", (entry) => {
