@@ -28,6 +28,10 @@ The **Wallet Funding Fee** is the non-refundable processing fee quoted from the 
 
 A **Wallet Funding Refund** returns an exact reserved amount of unspent prepaid money to the original card, subject to processor acceptance. Pending or unknown provider outcomes retain their reservation and require reconciliation, not expiry or another refund attempt.
 
+## Wallet Funding Dispute
+
+A **Wallet Funding Dispute** is a card dispute on a Wallet Funding Payment. Payments records it as opened, won or lost, with the disputed amount and the processor's dispute fee. Only a lost dispute moves money: Settlement takes the disputed amount and the fee back from the account.
+
 ## Refund Reservation
 
 A **Refund Reservation** is Settlement's durable authorization of one account, funding, refund, currency and amount. Payments persists the identity before provider submission, commits it after one successful refund fact, and releases it only after definitive terminal non-execution evidence. It is not a refundable-balance snapshot or a Payments wallet write.

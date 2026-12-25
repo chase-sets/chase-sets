@@ -218,9 +218,16 @@ export type PostLedgerEntryCommand = Readonly<{
   /**
    * Marks an available debit as a wallet spend, which uses Prepaid Balance before available balance.
    * While the named hold is active the debit uses exactly what that hold reserved. Otherwise it uses
-   * unreserved prepaid money, oldest lot first, and then available balance.
+   * unreserved prepaid money, oldest lot first, and then available balance. A debit larger than
+   * its hold takes the excess the same way.
    */
   spendHoldId?: string;
+  /**
+   * Marks an available debit that has no hold as a wallet spend: it uses unreserved prepaid money,
+   * oldest lot first, and then available balance. A debit without this and without `spendHoldId`
+   * never uses Prepaid Balance.
+   */
+  spendFromPrepaid?: boolean;
   /**
    * Marks an available credit as the return of an earlier spend. What that spend took from Prepaid
    * Balance goes back to the same lots first, so returned prepaid money never becomes payable.
@@ -641,6 +648,7 @@ type PrepaidSpendSource = Readonly<{
   /** The hold that still reserves `reserved`, or null once it has been released. */
   holdId: string | null;
   fresh: boolean;
+  freshLimit?: string;
 }>;
 
 /** What a credit that returns an earlier spend gives back to the lots that spend used, prepaid first. */
@@ -690,6 +698,7 @@ function decideLedgerEntryPosting(
       reserved: spendSource.reserved,
       reservedStillHeld: spendSource.holdId !== null,
       fresh: spendSource.fresh,
+      ...(spendSource.freshLimit === undefined ? {} : { freshLimit: spendSource.freshLimit }),
     });
   } else if (movesAvailable && command.direction === "credit" && command.refundOfLedgerEntryId) {
     prepaidPortions = returnedPrepaidPortions(state, command.refundOfLedgerEntryId, ledgerAmount);
@@ -1008,17 +1017,27 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
       return events;
     }
     case "PostLedgerEntry": {
-      if (command.spendHoldId === undefined) return decideLedgerEntryPosting(state, command, null);
+      const freshSpend: PrepaidSpendSource = { reserved: [], holdId: null, fresh: true };
+      if (command.spendHoldId === undefined) {
+        return decideLedgerEntryPosting(state, command, command.spendFromPrepaid === true ? freshSpend : null);
+      }
       const hold = state.spendHolds.find(
         (candidate) => candidate.holdId === command.spendHoldId && candidate.status === "active",
       );
-      return decideLedgerEntryPosting(
-        state,
-        command,
-        hold
-          ? { reserved: hold.prepaidPortions ?? [], holdId: hold.holdId, fresh: false }
-          : { reserved: [], holdId: null, fresh: true },
-      );
+      if (!hold) return decideLedgerEntryPosting(state, command, freshSpend);
+      // A debit larger than its hold takes the excess from unreserved prepaid money before available
+      // balance. What the hold itself reserved from available balance stays an available debit.
+      const excess =
+        state.prepaidLots.length === 0
+          ? "0.00"
+          : subtractMoney(normalizeMoneyAmount(command.amount, { fieldName: "Ledger entry amount" }), hold.amount);
+      const hasExcess = compareMoney(excess, "0.00") > 0;
+      return decideLedgerEntryPosting(state, command, {
+        reserved: hold.prepaidPortions ?? [],
+        holdId: hold.holdId,
+        fresh: hasExcess,
+        ...(hasExcess ? { freshLimit: excess } : {}),
+      });
     }
     case "MarkLedgerEntryAvailable": {
       assert(state.accountId !== null, "Wallet must be opened first.");

@@ -11,6 +11,7 @@ import {
 import {
   evaluatePrepaidRefundReservation,
   prepaidLotRemainingAmount,
+  prepaidRefundableAmount,
   prepaidLotUnreservedAmount,
   prepaidSpendableAmount,
 } from "./prepaid";
@@ -409,6 +410,82 @@ describe("Prepaid Balance: spend order", () => {
     expect(debited.state.prepaidBalanceAmount).toBe("30.00");
   });
 
+  it("takes a capture larger than its hold from unreserved added funds before available balance", () => {
+    // hold_1 reserves 10.00 of lot 1 and 5.00 of lot 2; lot 2 still has 15.00 that nothing reserved.
+    const placed = apply(wallet, hold("hold_1", "15.00"));
+    const debited = run(placed, spend("led_spend", "22.00", "hold_1"));
+    expect(debited.events[0]!.data).toMatchObject({
+      spendHoldId: "hold_1",
+      prepaidPortions: [
+        { fundingId: "wfp_1", amount: "10.00" },
+        { fundingId: "wfp_2", amount: "12.00" },
+      ],
+    });
+    expect(debited.state.availableBalanceAmount).toBe("50.00");
+    expect(debited.state.prepaidBalanceAmount).toBe("8.00");
+    const settled = apply(debited.state, release("hold_1"));
+    expect(walletSpendableBalanceAmount(settled)).toBe("58.00");
+    expectPrepaidIsSound(settled);
+  });
+
+  it("limits what a larger capture adds from added funds to the excess over its hold", () => {
+    // The hold reserves 5.00 of added funds and 5.00 of available balance. Funds added afterwards
+    // pay only for the 2.00 the capture exceeds the hold by; the hold's available part stays a debit
+    // of available balance.
+    const placed = apply(
+      apply(initialWalletState, open, fund("wfp_1", "5.00"), earn("20.00")),
+      hold("hold_1", "10.00"),
+      fund("wfp_2", "10.00", 4),
+    );
+    const debited = run(placed, spend("led_spend", "12.00", "hold_1"));
+    expect(debited.events[0]!.data).toMatchObject({
+      prepaidPortions: [
+        { fundingId: "wfp_1", amount: "5.00" },
+        { fundingId: "wfp_2", amount: "2.00" },
+      ],
+    });
+    expect(debited.state.availableBalanceAmount).toBe("15.00");
+    expect(debited.state.prepaidBalanceAmount).toBe("8.00");
+    expectPrepaidIsSound(apply(debited.state, release("hold_1")));
+  });
+
+  it("spends added funds first for a wallet spend that has no hold, and only when it is marked as one", () => {
+    const postage = (ledgerEntryId: string, spendFromPrepaid: boolean) =>
+      ({
+        type: "PostLedgerEntry",
+        ledgerEntryId,
+        kind: "platform-purchase",
+        direction: "debit",
+        amount: "35.00",
+        currencyCode: "usd",
+        fundsStatus: "available",
+        postedAt: at(5),
+        allowNegativeBalance: true,
+        ...(spendFromPrepaid ? { spendFromPrepaid: true } : {}),
+      }) as WalletCommand;
+    const marked = run(wallet, postage("led_label", true));
+    expect(marked.events[0]!.data).toMatchObject({
+      prepaidPortions: [
+        { fundingId: "wfp_1", amount: "10.00" },
+        { fundingId: "wfp_2", amount: "20.00" },
+      ],
+    });
+    expect(Object.keys(marked.events[0]!.data)).not.toContain("spendHoldId");
+    expect(marked.state.prepaidBalanceAmount).toBe("0.00");
+    expect(marked.state.availableBalanceAmount).toBe("45.00");
+
+    // It never takes what a hold or a refund has set aside.
+    const reserved = apply(wallet, hold("hold_1", "10.00"), reserve("wfp_2", "wfr_1", "15.00"));
+    expect(run(reserved, postage("led_label", true)).events[0]!.data).toMatchObject({
+      prepaidPortions: [{ fundingId: "wfp_2", amount: "5.00" }],
+    });
+
+    const unmarked = run(wallet, postage("led_other", false));
+    expect(Object.keys(unmarked.events[0]!.data)).not.toContain("prepaidPortions");
+    expect(unmarked.state.prepaidBalanceAmount).toBe("30.00");
+    expect(unmarked.state.availableBalanceAmount).toBe("15.00");
+  });
+
   it("never pays added funds out: a debit that is not a wallet spend uses available balance only", () => {
     const payout = (amount: string) =>
       ({
@@ -634,6 +711,77 @@ describe("Prepaid Balance: refund reservations", () => {
     expect(Object.keys(debited.events[0]!.data)).not.toContain("prepaidPortions");
     expect(debited.state.prepaidBalanceAmount).toBe("10.00");
     expect(debited.state.availableBalanceAmount).toBe("-10.00");
+  });
+});
+
+describe("Prepaid Balance: refund while money is owed", () => {
+  const owe = (amount: string, id = "led_owed"): WalletCommand => ({
+    type: "PostLedgerEntry",
+    ledgerEntryId: id as never,
+    kind: "fee",
+    direction: "debit",
+    amount,
+    currencyCode: "usd",
+    fundsStatus: "available",
+    postedAt: at(2),
+    allowNegativeBalance: true,
+  });
+
+  it("keeps back the part of added funds that covers a negative available balance", () => {
+    const owing = apply(initialWalletState, open, fund("wfp_1", "25.00"), owe("10.00"));
+    expect(owing.availableBalanceAmount).toBe("-10.00");
+    // Spending and refunding see the same 15.00.
+    expect(walletSpendableBalanceAmount(owing)).toBe("15.00");
+    expect(prepaidRefundableAmount(owing)).toBe("15.00");
+    expect(decideWallet(owing, reserve("wfp_1", "wfr_1", "15.01"))).toEqual([]);
+    expect(evaluatePrepaidRefundReservation(owing, identity("wfp_1", "wfr_1", "15.01"))).toEqual({
+      outcome: "refused",
+      reason: "insufficient-unspent",
+    });
+
+    const reserved = run(owing, reserve("wfp_1", "wfr_1", "15.00"));
+    expect(reserved.events).toHaveLength(1);
+    // What is left only covers the debt, so no further refund and no purchase can use it.
+    expect(decideWallet(reserved.state, reserve("wfp_1", "wfr_2", "0.01"))).toEqual([]);
+    expect(walletSpendableBalanceAmount(reserved.state)).toBe("0.00");
+  });
+
+  it("nets the debt once across every lot", () => {
+    const owing = apply(initialWalletState, open, fund("wfp_1", "10.00"), fund("wfp_2", "10.00", 2), owe("15.00"));
+    expect(prepaidRefundableAmount(owing)).toBe("5.00");
+    expect(decideWallet(owing, reserve("wfp_1", "wfr_1", "5.01"))).toEqual([]);
+    const reserved = apply(owing, reserve("wfp_1", "wfr_1", "5.00"));
+    expect(decideWallet(reserved, reserve("wfp_2", "wfr_2", "0.01"))).toEqual([]);
+  });
+
+  it("refunds nothing while the debt is larger than the added funds, including in collections", () => {
+    const owing = apply(initialWalletState, open, fund("wfp_1", "25.00"), owe("40.00"), {
+      type: "EvaluateNegativeBalanceCollections",
+      collectionsThresholdAmount: "25.00",
+      collectionsGracePeriodDays: 0,
+      evaluatedAt: at(9),
+    });
+    expect(owing.negativeBalanceStatus).toBe("collections");
+    expect(prepaidRefundableAmount(owing)).toBe("0.00");
+    expect(decideWallet(owing, reserve("wfp_1", "wfr_1", "0.01"))).toEqual([]);
+  });
+
+  it("refunds the whole lot again once the debt is paid, and keeps a refund reserved before the debt", () => {
+    const owing = apply(initialWalletState, open, fund("wfp_1", "25.00"), owe("10.00"));
+    const cleared = apply(owing, earn("10.00"));
+    expect(run(cleared, reserve("wfp_1", "wfr_1", "25.00")).events).toHaveLength(1);
+
+    // A refund reserved while nothing was owed still commits after a debt appears.
+    const early = apply(
+      initialWalletState,
+      open,
+      fund("wfp_1", "25.00"),
+      reserve("wfp_1", "wfr_1", "25.00"),
+      owe("10.00"),
+    );
+    const committed = run(early, commit("wfp_1", "wfr_1", "25.00"));
+    expect(types(committed.events)).toEqual(["settlement.wallet.prepaid-refund-committed.v1"]);
+    expect(committed.state.prepaidBalanceAmount).toBe("0.00");
   });
 });
 

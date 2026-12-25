@@ -17,6 +17,7 @@ async function setup(available?: string, now = () => new Date("2026-12-22T10:00:
     eventStore,
     checkpointStore: { loadCheckpoint: async () => ZERO_GLOBAL_POSITION, saveCheckpoint: async () => {} },
     db: { query: async () => ({ rows: [] }) } as never,
+    prepaidBalanceEnabled: () => true,
   });
   if (available)
     await wallets.postEntry(

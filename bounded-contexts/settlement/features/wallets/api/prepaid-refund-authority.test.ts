@@ -23,7 +23,7 @@ const failed = {
   evidenceId: "evt_1",
 } as const;
 
-function createWallets() {
+function createWallets(prepaidBalanceEnabled: () => boolean = () => true) {
   const { eventStore } = createInMemoryEventStore();
   const checkpointStore: ProjectionCheckpointStore = {
     loadCheckpoint: async () => ZERO_GLOBAL_POSITION,
@@ -33,6 +33,7 @@ function createWallets() {
     eventStore,
     checkpointStore,
     db: { query: async () => ({ rows: [] }) } as never,
+    prepaidBalanceEnabled,
   });
 }
 
@@ -154,5 +155,12 @@ describe("prepaid refund authority", () => {
       },
       expect.objectContaining(audit),
     );
+  });
+
+  it("answers as Payments' own unbound authority does while Prepaid Balance is turned off", async () => {
+    const authority = createPrepaidRefundAuthority(createWallets(() => false));
+    expect(await authority.reserve(identity)).toEqual({ outcome: "refused", reason: "unavailable" });
+    await expect(authority.commit(paid)).rejects.toThrow("Prepaid Balance is not turned on.");
+    await expect(authority.release(failed)).rejects.toThrow("Prepaid Balance is not turned on.");
   });
 });

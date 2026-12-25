@@ -5,6 +5,7 @@ import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import type { AccountId, PaymentId } from "@chase-sets/primitives/typed-ids";
 import { addMoney } from "../../../support/runtime-support/common";
 import { walletSpendableBalanceAmount } from "../domain/domain";
+import { isPrepaidBalanceEnabled } from "./prepaid-balance-setting";
 import { createWalletRuntime, type WalletServices } from "./runtime";
 
 function createCheckpointStore(): ProjectionCheckpointStore {
@@ -25,12 +26,13 @@ const context = {
 };
 
 /** A wallet runtime over the in-memory event store, whose append is the same compare-and-set gate. */
-function createWallets() {
+function createWallets(prepaidBalanceEnabled: () => boolean = () => true) {
   const { eventStore } = createInMemoryEventStore();
   return createWalletRuntime({
     eventStore,
     checkpointStore: createCheckpointStore(),
     db: { query: async () => ({ rows: [] }) } as never,
+    prepaidBalanceEnabled,
   });
 }
 
@@ -452,5 +454,150 @@ describe("Prepaid Balance in the wallet runtime", () => {
     expect(settled.disputes[0]).toMatchObject({ status: "applied" });
     expect(settled.prepaidBalanceAmount).toBe("0.00");
     expect((await wallets.loadWalletState(SELLER)).availableBalanceAmount).toBe("0.00");
+  });
+
+  it("pays a label from added funds first and returns a refunded label to the same funds", async () => {
+    const wallets = createWallets();
+    await fund(wallets, "wfp_1", "10.00");
+    await earn(wallets, "5.00");
+    const label = {
+      accountId: SELLER,
+      kind: "platform-purchase" as const,
+      amount: "12.00",
+      currencyCode: "usd" as const,
+      fundsStatus: "available" as const,
+      postedAt: AT,
+    };
+    await wallets.postEntry(
+      {
+        ...label,
+        ledgerEntryId: "led_label" as never,
+        direction: "debit",
+        allowNegativeBalance: true,
+        spendFromPrepaid: true,
+      },
+      context,
+    );
+    const spent = await wallets.loadWalletState(SELLER);
+    expect(spent.prepaidBalanceAmount).toBe("0.00");
+    expect(spent.availableBalanceAmount).toBe("3.00");
+
+    await wallets.postEntry(
+      {
+        ...label,
+        ledgerEntryId: "led_label_refund" as never,
+        direction: "credit",
+        refundOfLedgerEntryId: "led_label" as never,
+      },
+      context,
+    );
+    const refunded = await wallets.loadWalletState(SELLER);
+    expect(refunded.prepaidBalanceAmount).toBe("10.00");
+    expect(refunded.availableBalanceAmount).toBe("5.00");
+  });
+
+  it("leaves added funds alone for a debit that is not a wallet spend", async () => {
+    const wallets = createWallets();
+    await fund(wallets, "wfp_1", "10.00");
+    await earn(wallets, "5.00");
+    await wallets.postEntry(
+      {
+        accountId: SELLER,
+        ledgerEntryId: "led_fee" as never,
+        kind: "platform-purchase",
+        direction: "debit",
+        amount: "4.00",
+        currencyCode: "usd",
+        fundsStatus: "available",
+        postedAt: AT,
+      },
+      context,
+    );
+    const state = await wallets.loadWalletState(SELLER);
+    expect(state.prepaidBalanceAmount).toBe("10.00");
+    expect(state.availableBalanceAmount).toBe("1.00");
+  });
+
+  it("answers what a purchase can use: available balance alone until funds are added", async () => {
+    const wallets = createWallets();
+    // No added funds: the read model's available balance is the answer, even when money is owed.
+    expect(
+      await wallets.getSpendableBalanceAmount({
+        account_id: SELLER,
+        available_balance_amount: "-4.00",
+        prepaid_balance_amount: "0.00",
+      } as never),
+    ).toBe("-4.00");
+
+    await fund(wallets, "wfp_1", "10.00");
+    await earn(wallets, "5.00");
+    await hold(wallets, "hold_1", "12.00");
+    // With added funds the wallet stream answers: 15.00 less the 12.00 a checkout holds.
+    expect(
+      await wallets.getSpendableBalanceAmount({
+        account_id: SELLER,
+        available_balance_amount: "5.00",
+        prepaid_balance_amount: "10.00",
+      } as never),
+    ).toBe("3.00");
+  });
+
+  it("writes nothing to a wallet stream while Prepaid Balance is turned off", async () => {
+    const setting = { enabled: false };
+    const wallets = createWallets(() => setting.enabled);
+    await expect(fund(wallets, "wfp_1", "25.00")).rejects.toThrow("Prepaid Balance is not turned on.");
+    expect(
+      await wallets.reservePrepaidRefund(
+        { accountId: SELLER, fundingId: "wfp_1", refundId: "wfr_1", amount: "5.00", currencyCode: "usd" },
+        context,
+      ),
+    ).toEqual({ outcome: "refused", reason: "unavailable" });
+    const refund = {
+      accountId: SELLER,
+      reservationId: "prr_wfp_1_wfr_1",
+      fundingId: "wfp_1",
+      refundId: "wfr_1",
+      amount: "5.00",
+    };
+    await expect(
+      wallets.commitPrepaidRefund({ ...refund, currencyCode: "usd", factId: "fact_1" }, context),
+    ).rejects.toThrow("Prepaid Balance is not turned on.");
+    await expect(
+      wallets.releasePrepaidRefund({ ...refund, processorStatus: "failed", evidenceId: "evt_1" }, context),
+    ).rejects.toThrow("Prepaid Balance is not turned on.");
+    await expect(
+      wallets.recordPrepaidDisputeLost(
+        {
+          accountId: SELLER,
+          disputeId: "dp_1",
+          fundingId: "wfp_1",
+          disputeAmount: "25.89",
+          disputeFeeAmount: "15.00",
+          currencyCode: "usd",
+          recordedAt: AT,
+        },
+        context,
+      ),
+    ).rejects.toThrow("Prepaid Balance is not turned on.");
+    // No wallet was opened for any of it.
+    expect((await wallets.loadWalletState(SELLER)).accountId).toBeNull();
+
+    setting.enabled = true;
+    await fund(wallets, "wfp_1", "25.00");
+    expect((await wallets.loadWalletState(SELLER)).prepaidBalanceAmount).toBe("25.00");
+  });
+
+  it("is off unless the deployment setting is exactly true", () => {
+    expect(isPrepaidBalanceEnabled({})).toBe(false);
+    expect(isPrepaidBalanceEnabled({ SETTLEMENT_PREPAID_BALANCE_ENABLED: "1" })).toBe(false);
+    expect(isPrepaidBalanceEnabled({ SETTLEMENT_PREPAID_BALANCE_ENABLED: "TRUE" })).toBe(false);
+    expect(isPrepaidBalanceEnabled({ SETTLEMENT_PREPAID_BALANCE_ENABLED: "true" })).toBe(true);
+    const { eventStore } = createInMemoryEventStore();
+    const byDefault = createWalletRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: { query: async () => ({ rows: [] }) } as never,
+    });
+    expect(byDefault.prepaidBalanceEnabled()).toBe(isPrepaidBalanceEnabled());
   });
 });

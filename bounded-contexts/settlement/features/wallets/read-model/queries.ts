@@ -591,3 +591,55 @@ export async function getLedgerSaleCreditTotalForMonth(
 
   return result.rows[0]?.amount ?? "0.00";
 }
+
+/** A refund reservation, a paid refund the wallet did not debit, or a lost card dispute on added funds. */
+export type SettlementPrepaidItemRow = Readonly<{
+  account_id: string;
+  item_kind: "refund-reservation" | "refund-exception" | "dispute";
+  item_id: string;
+  funding_id: string;
+  refund_id: string | null;
+  amount: string;
+  fee_amount: string | null;
+  status: "active" | "committed" | "released" | "open" | "pending" | "applied";
+  reason: string | null;
+  opened_at: string;
+  closed_at: string | null;
+  updated_at: string;
+}>;
+
+/**
+ * What an operator needs to look at for Prepaid Balance, oldest first: refund reservations that have
+ * not ended, paid refunds that matched no reservation, and lost disputes not yet taken back. Also
+ * counts Wallet Funding facts still kept from a time Prepaid Balance was off.
+ */
+export async function listOpenPrepaidItems(
+  db: PgQueryable,
+  params: Readonly<{ limit?: number; offset?: number }> = {},
+): Promise<{ items: SettlementPrepaidItemRow[]; total: number; kept_funding_fact_count: number }> {
+  const limit = Math.min(Math.max(Math.trunc(params.limit ?? 50) || 50, 1), 200);
+  const offset = Math.max(Math.trunc(params.offset ?? 0) || 0, 0);
+  const [items, totals] = await Promise.all([
+    db.query<SettlementPrepaidItemRow>(
+      `SELECT account_id, item_kind, item_id, funding_id, refund_id,
+              amount::text AS amount, fee_amount::text AS fee_amount, status, reason,
+              opened_at, closed_at, updated_at
+       FROM settlement_wallet_prepaid_items
+       WHERE status IN ('active', 'open', 'pending')
+       ORDER BY opened_at ASC, account_id ASC, item_kind ASC, item_id ASC
+       LIMIT $1 OFFSET $2`,
+      [limit, offset],
+    ),
+    db.query<{ open_items: string; kept_facts: string }>(
+      `SELECT
+         (SELECT COUNT(*) FROM settlement_wallet_prepaid_items
+           WHERE status IN ('active', 'open', 'pending'))::text AS open_items,
+         (SELECT COUNT(*) FROM settlement_wallet_funding_kept_facts)::text AS kept_facts`,
+    ),
+  ]);
+  return {
+    items: items.rows,
+    total: Number(totals.rows[0]?.open_items ?? 0),
+    kept_funding_fact_count: Number(totals.rows[0]?.kept_facts ?? 0),
+  };
+}

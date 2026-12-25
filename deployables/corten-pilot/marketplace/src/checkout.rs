@@ -1077,7 +1077,7 @@ async fn render(
             return WalletRead::NotAsked;
         }
         match caller.wallet().await {
-            Ok(w) if platform::money::decimal(&w.available_balance_amount).is_some() && w.currency_code.trim().len() == 3 => {
+            Ok(w) if platform::money::decimal(w.balance()).is_some() && w.currency_code.trim().len() == 3 => {
                 WalletRead::Read(Wallet { currency_code: w.currency_code.trim().to_lowercase(), ..w })
             }
             Ok(_) => WalletRead::Unavailable,
@@ -1121,7 +1121,7 @@ async fn render(
         (Some(_), WalletRead::Unavailable, _) | (None, _, _) | (_, _, true) => None,
         (Some(total), wallet, false) => {
             let (currency, credit) = match wallet {
-                WalletRead::Read(w) => (w.currency_code.as_str(), w.available_balance_amount.as_str()),
+                WalletRead::Read(w) => (w.currency_code.as_str(), w.balance()),
                 _ => ("usd", "0.00"),
             };
             let method = asked_method(&place, &instruments);

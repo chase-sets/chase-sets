@@ -73,10 +73,12 @@ A **Balance** is the current computed financial position of an account derived f
 Notes:
 
 - A **Prepaid Lot** is the money of one captured Wallet Funding Payment. It is credited with the requested amount, not the card fee, exactly once.
-- A wallet spend (a Spend Hold, applied balance credit, a channel label charge) uses Prepaid Balance first, oldest lot first, then available balance. No other debit uses it.
+- A wallet spend (a Spend Hold, applied balance credit, a channel label charge, marketplace label postage) uses Prepaid Balance first, oldest lot first, then available balance. No other debit uses it.
+- **Spendable balance** is the one amount a purchase can use: unreserved Prepaid Balance plus available balance, less what Spend Holds reserve and less money owed, never below zero. For a Wallet without Prepaid Balance it is the available balance.
 - A **Wallet Funding Ledger Entry** is a read-model row for a movement of Prepaid Balance alone: kind `wallet-funding`, `wallet-funding-refund` or `wallet-funding-clawback`, with funds status `prepaid`.
-- A **Refund Reservation** sets an exact amount of one lot aside for one Wallet Funding Refund. It ends when the refund is known to be paid (one debit of that lot) or known not to have happened (released), never on a timer.
+- A **Refund Reservation** sets an exact amount of one lot aside for one Wallet Funding Refund. It ends when the refund is known to be paid (one debit of that lot) or known not to have happened (released), never on a timer. Prepaid money that covers money the account owes is not refundable.
 - A **Refund Exception** records a paid refund that matches no exact open Refund Reservation. Nothing is debited for it.
+- A **Kept Wallet Funding Fact** is a fact from Payments that arrived while Prepaid Balance was turned off. It is applied to the Wallet, in arrival order, once the setting is on.
 - A **Prepaid Clawback** takes a lost card dispute's amount back from its lot, then other lots' unreserved money, then available balance. The processor's dispute fee is a separate `fee` debit. Money held or reserved before the dispute was recorded is not taken from under that hold or reservation.
 
 ## Account Linkage

@@ -430,7 +430,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, pm: PaymentMsg, screen: &'a Screen) -> i
     } else {
         payment
             .map(|p| p.wallet_credit.requested_amount.clone())
-            .or_else(|| screen.wallet.as_ref().map(|w| w.available_balance_amount.clone()))
+            .or_else(|| screen.wallet.as_ref().map(|w| w.balance().to_owned()))
             .unwrap_or_else(|| "0.00".into())
     };
     let option = s.shipping_option.as_deref().unwrap_or("standard");
@@ -736,7 +736,7 @@ fn PaymentPart<'a>(t: CheckoutMsg, pm: PaymentMsg, screen: &'a Screen) -> impl R
                         <p class={Strong}>{t.page_payment_review_next()}</p>
                         if let Some(w) = &screen.wallet {
                             <p>
-                                {t.page_payment_review_next_with_wallet(crate::text::checkout_msg::PagePaymentReviewNextWithWallet { amount: &w.available_balance_amount, currency: &w.currency_code.to_uppercase() })}
+                                {t.page_payment_review_next_with_wallet(crate::text::checkout_msg::PagePaymentReviewNextWithWallet { amount: w.balance(), currency: &w.currency_code.to_uppercase() })}
                             </p>
                         } else {
                             <p>{t.page_payment_review_next_description()}</p>
@@ -1283,7 +1283,7 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
                 if let Some(w) = &screen.wallet {
                     <div class={Quiet}>
                         <dt>{t.page_available_balance()}</dt>
-                        <dd>{money(t, &w.available_balance_amount)}</dd>
+                        <dd>{money(t, w.balance())}</dd>
                     </div>
                 }
             </dl>

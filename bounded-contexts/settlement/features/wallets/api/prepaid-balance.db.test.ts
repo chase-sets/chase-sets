@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -14,7 +14,13 @@ import { module as settlementModule } from "../../../index";
 import { addMoney } from "../../../support/runtime-support/common";
 import { createSettlementServices } from "../../../support/runtime-support/services";
 import { queryLiabilitySnapshot } from "../../liability-reconciliation/read-model/liability-reconciliation";
+import {
+  applyKeptWalletFundingFacts,
+  buildSettlementWalletFundingSourceHandlers,
+  createKeptWalletFundingFactStore,
+} from "../integrations/wallet-funding-source/wallet-funding-source-projection";
 import { buildWalletProjectionHandlers } from "../read-model/projection";
+import { listOpenPrepaidItems } from "../read-model/queries";
 import { createSettlementPrepaidRefundAuthority } from "./prepaid-refund-authority";
 
 // Exercised against a real Postgres sandbox (TEST_DATABASE_URL), never mocked: the wallet stream's
@@ -38,6 +44,8 @@ describeDb("Prepaid Balance on real Postgres", () => {
   let pool: PgTransactionalPool;
 
   beforeAll(async () => {
+    // Services built from a pool read the deployment setting, which is off by default.
+    vi.stubEnv("SETTLEMENT_PREPAID_BALANCE_ENABLED", "true");
     const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["settlement"], "prepaid_balance");
     await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
     pools = createMultiContextTestPools(urls);
@@ -48,6 +56,7 @@ describeDb("Prepaid Balance on real Postgres", () => {
     await pool.query(settlementModule.schemaSql);
   });
   afterAll(async () => {
+    vi.unstubAllEnvs();
     if (pools) await closeMultiContextTestPools(pools);
   });
 
@@ -321,5 +330,125 @@ describeDb("Prepaid Balance on real Postgres", () => {
     expect(await readModel()).toEqual(first);
     const state = await wallets().loadWalletState(SELLER);
     expect([state.prepaidBalanceAmount, state.availableBalanceAmount]).toEqual(["10.00", "5.00"]);
+  });
+
+  it("shows open refunds, refund exceptions and lost disputes to an operator and closes them once", async () => {
+    await fund("wfp_1", "10.00");
+    await fund("wfp_2", "20.00");
+    await wallets().reservePrepaidRefund(refundOf("wfp_1", "wfr_1", "4.00"), context);
+    // A paid refund that matches no reservation debits nothing and stays open for an operator.
+    await wallets().commitPrepaidRefund(
+      { ...refundOf("wfp_2", "wfr_9", "3.00"), reservationId: "prr_wfp_2_wfr_9", factId: "fact_9" },
+      context,
+    );
+    // The lost dispute waits: the refund reservation still sets money aside in its lot.
+    await wallets().recordPrepaidDisputeLost(
+      {
+        accountId: SELLER,
+        disputeId: "dp_1",
+        fundingId: "wfp_1",
+        disputeAmount: "10.89",
+        disputeFeeAmount: "15.00",
+        currencyCode: "usd",
+        recordedAt: AT,
+      },
+      context,
+    );
+
+    await project();
+    await project();
+    const open = await listOpenPrepaidItems(pool);
+    expect(open.total).toBe(3);
+    expect(open.items.map((item) => [item.item_kind, item.status, item.amount]).sort()).toEqual([
+      ["dispute", "pending", "10.89"],
+      ["refund-exception", "open", "3.00"],
+      ["refund-reservation", "active", "4.00"],
+    ]);
+    expect(open.items.find((item) => item.item_kind === "dispute")?.fee_amount).toBe("15.00");
+    expect(open.items.find((item) => item.item_kind === "refund-exception")?.reason).toBe("reservation-missing");
+
+    // The refund is paid, so nothing reserved before the dispute depends on the lot any more.
+    await wallets().commitPrepaidRefund(
+      { ...refundOf("wfp_1", "wfr_1", "4.00"), reservationId: "prr_wfp_1_wfr_1", factId: "fact_1" },
+      context,
+    );
+    await project();
+    await project();
+    const left = await listOpenPrepaidItems(pool);
+    // Only the exception is left: an operator has to settle it by hand.
+    expect(left.items.map((item) => item.item_kind)).toEqual(["refund-exception"]);
+    const closed = await pool.query<{ item_kind: string; status: string; closed: boolean }>(
+      `SELECT item_kind, status, closed_at IS NOT NULL AS closed
+       FROM settlement_wallet_prepaid_items WHERE status NOT IN ('active', 'open', 'pending')
+       ORDER BY item_kind`,
+    );
+    expect(closed.rows).toEqual([
+      { item_kind: "dispute", status: "applied", closed: true },
+      { item_kind: "refund-reservation", status: "committed", closed: true },
+    ]);
+  });
+
+  it("keeps a funding fact while turned off, writes nothing, and credits it once when turned on", async () => {
+    const kept = createKeptWalletFundingFactStore(pool);
+    const handlers = buildSettlementWalletFundingSourceHandlers(wallets(), kept);
+    const captured = (fundingId: string, sequence: number) =>
+      buildTransportEvent(
+        "payments.wallet-funding-captured",
+        {
+          fundingId,
+          accountId: SELLER,
+          requestedAmount: "25.00",
+          feeAmount: "0.89",
+          grossAmount: "25.89",
+          currencyCode: "usd",
+          processorPaymentReference: `pi_${fundingId}`,
+          occurredAt: AT,
+        },
+        {
+          id: `evt_kept_${sequence}`,
+          streamId: `payments.wallet-funding-${fundingId}`,
+          streamVersion: 1,
+          globalPosition: String(sequence),
+          tenantId: context.tenantId,
+          audit: context.audit,
+          trace: {},
+          timing: { occurredAt: AT, recordedAt: AT },
+        },
+      );
+    const deliver = (event: ReturnType<typeof captured>) => handlers[event.type]!(event);
+    const prepaidEvents = async () =>
+      (
+        await readCompleteStream(createPostgresEventStore({ pool }), { streamId: `settlement.wallet-${SELLER}` })
+      ).filter((event) => event.eventType.startsWith("settlement.wallet.prepaid-"));
+
+    vi.stubEnv("SETTLEMENT_PREPAID_BALANCE_ENABLED", "false");
+    try {
+      const first = captured("wfp_kept_1", 1);
+      await deliver(first);
+      await deliver(first);
+      await deliver(captured("wfp_kept_2", 2));
+      expect(await kept.count()).toBe(2);
+      expect(await prepaidEvents()).toEqual([]);
+      expect((await listOpenPrepaidItems(pool)).kept_funding_fact_count).toBe(2);
+      // Still off: the catch-up applies nothing.
+      expect(await applyKeptWalletFundingFacts(wallets(), kept, { limit: 10 })).toEqual({ applied: 0, failed: 0 });
+      expect(await kept.count()).toBe(2);
+    } finally {
+      vi.stubEnv("SETTLEMENT_PREPAID_BALANCE_ENABLED", "true");
+    }
+
+    // Two workers start at once after it is turned on. Each funding is still credited once.
+    await Promise.all([
+      applyKeptWalletFundingFacts(wallets(), kept, { limit: 10 }),
+      applyKeptWalletFundingFacts(wallets(), kept, { limit: 10 }),
+    ]);
+    expect(await kept.count()).toBe(0);
+    expect((await prepaidEvents()).map((event) => event.eventType)).toEqual([
+      "settlement.wallet.prepaid-funded.v1",
+      "settlement.wallet.prepaid-funded.v1",
+    ]);
+    const state = await wallets().loadWalletState(SELLER);
+    expect(state.prepaidLots.map((lot) => lot.fundingId)).toEqual(["wfp_kept_1", "wfp_kept_2"]);
+    expect(state.prepaidBalanceAmount).toBe("50.00");
   });
 });

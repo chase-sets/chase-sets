@@ -14,11 +14,13 @@ import {
   getLedgerSaleCreditTotalForMonth,
   getWallet,
   listExpiredActiveSpendHolds,
+  listOpenPrepaidItems,
   listNegativeBalanceAccounts,
   listNegativeBalanceCollectionsCandidates,
   listPendingCreditEntriesMaturedBy,
   listWalletEntries,
   type SettlementLedgerEntryRow,
+  type SettlementPrepaidItemRow,
   type SettlementWalletRow,
 } from "../read-model/queries";
 import { buildWalletProjectionHandlers } from "../read-model/projection";
@@ -31,6 +33,7 @@ import {
   decideWallet,
   evolveWallet,
   initialWalletState,
+  walletSpendableBalanceAmount,
   type ChargeSpendHoldCommand,
   type CommitPrepaidRefundCommand,
   type CreditPrepaidFundingCommand,
@@ -56,14 +59,17 @@ import {
   prepaidLotRemainingAmount,
   prepaidLotReservedAmount,
   prepaidLotUnreservedAmount,
+  prepaidRefundableAmount,
   type PrepaidRefundRefusalReason,
   type WalletPrepaidDispute,
   type WalletPrepaidRefundException,
   type WalletPrepaidRefundExceptionReason,
   type WalletPrepaidRefundReservation,
 } from "../domain/prepaid";
+import { isPrepaidBalanceEnabled, PREPAID_BALANCE_OFF_MESSAGE } from "./prepaid-balance-setting";
 import {
   SettlementDomainError,
+  compareMoney,
   normalizeCurrencyCode,
   normalizeLedgerEntryDirection,
   normalizeLedgerEntryFundsStatus,
@@ -84,6 +90,8 @@ type WalletRuntimeDeps = Readonly<{
   policies?: Pick<PolicyRuntime, "resolvePolicy">;
   /** Enqueues Wallet Adjustment account notices; omitted in tests that don't exercise notifications. */
   notificationOutbox?: NotificationOutbox;
+  /** Whether prepaid events may be written. Absent reads the deployment setting, which is off by default. */
+  prepaidBalanceEnabled?: () => boolean;
 }>;
 
 export type NegativeBalancePolicy = Readonly<{
@@ -195,6 +203,8 @@ export type WalletServices = Readonly<{
       allowNegativeBalance?: boolean;
       /** Marks a wallet spend, which uses Prepaid Balance before available balance. See `PostLedgerEntryCommand`. */
       spendHoldId?: string;
+      /** Marks a wallet spend that has no hold. See `PostLedgerEntryCommand`. */
+      spendFromPrepaid?: boolean;
       /** Marks the return of an earlier spend, which gives its prepaid part back to the same lots. */
       refundOfLedgerEntryId?: LedgerEntryId;
     }>,
@@ -323,8 +333,28 @@ export type WalletServices = Readonly<{
     params: Omit<RecordPrepaidDisputeLostCommand, "type"> & Readonly<{ accountId: AccountId }>,
     context: EventStoreContext,
   ) => Promise<void>;
-  /** Reads Prepaid Balance, its lots, refund reservations, disputes and exceptions from the wallet stream. */
+  /**
+   * Whether this process may write prepaid events. While it is off, `reservePrepaidRefund` refuses
+   * as unavailable and the other prepaid writes throw without touching the wallet stream.
+   */
+  prepaidBalanceEnabled: () => boolean;
+  /**
+   * Reads Prepaid Balance, its lots, refund reservations, disputes and exceptions from the wallet
+   * stream, for an operator looking at one account.
+   */
   getPrepaidBalance: (accountId: AccountId) => Promise<WalletPrepaidBalanceDetail>;
+  /** Lists what an operator still has to look at across accounts. See `listOpenPrepaidItems`. */
+  listOpenPrepaidItems: (
+    params?: Readonly<{ limit?: number; offset?: number }>,
+  ) => Promise<{ items: SettlementPrepaidItemRow[]; total: number; kept_funding_fact_count: number }>;
+  /**
+   * What a purchase can use from this wallet. A wallet that holds no Prepaid Balance answers its
+   * available balance, as before. One that does is read from the wallet stream: unreserved prepaid
+   * money plus available balance, less what holds reserve and less money owed, never below zero.
+   */
+  getSpendableBalanceAmount: (
+    wallet: Pick<SettlementWalletRow, "account_id" | "available_balance_amount" | "prepaid_balance_amount">,
+  ) => Promise<string>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
@@ -356,6 +386,10 @@ function postedEntrySnapshot(event: WalletLedgerEntryPostedEvent): PostedLedgerE
 
 export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
   const negativeBalancePolicy = deps.negativeBalancePolicy ?? defaultNegativeBalancePolicy;
+  const prepaidBalanceEnabled = deps.prepaidBalanceEnabled ?? (() => isPrepaidBalanceEnabled());
+  const requirePrepaidBalance = () => {
+    if (!prepaidBalanceEnabled()) throw new SettlementDomainError(PREPAID_BALANCE_OFF_MESSAGE);
+  };
   const { commandHandler, repository } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
     codec: createPassthroughDomainEventCodec<WalletEvent>(),
@@ -542,6 +576,7 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
               postedAt,
               allowNegativeBalance: params.allowNegativeBalance,
               ...(params.spendHoldId === undefined ? {} : { spendHoldId: params.spendHoldId }),
+              ...(params.spendFromPrepaid === true ? { spendFromPrepaid: true } : {}),
               ...(params.refundOfLedgerEntryId === undefined
                 ? {}
                 : { refundOfLedgerEntryId: params.refundOfLedgerEntryId }),
@@ -768,11 +803,14 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       return { escalated, skipped };
     },
     getLedgerSaleCreditTotalForMonth: (params) => getLedgerSaleCreditTotalForMonth(deps.db, params),
+    prepaidBalanceEnabled,
     async creditPrepaidFunding({ accountId, ...funding }, context) {
+      requirePrepaidBalance();
       await ensureWallet({ accountId, currencyCode: funding.currencyCode, openedAt: funding.capturedAt }, context);
       await commitPrepaidChange(accountId, { ...funding, type: "CreditPrepaidFunding" }, context);
     },
     async reservePrepaidRefund({ accountId, reservedAt, ...refund }, context) {
+      if (!prepaidBalanceEnabled()) return { outcome: "refused", reason: "unavailable" };
       const identity = { ...refund, amount: normalizeMoneyAmount(refund.amount, { fieldName: "Refund amount" }) };
       const { state } = await commitPrepaidChange(
         accountId,
@@ -789,6 +827,7 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       throw new SettlementDomainError("Refund reservation has no durable acknowledgement.");
     },
     async commitPrepaidRefund({ accountId, committedAt, ...refund }, context) {
+      requirePrepaidBalance();
       const paidAt = committedAt ?? new Date().toISOString();
       // A paid refund is never dropped: even with no wallet yet, one is opened to hold its exception.
       await ensureWallet({ accountId, openedAt: paidAt }, context);
@@ -806,6 +845,7 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       throw new SettlementDomainError("Refund commit has no durable acknowledgement.");
     },
     async releasePrepaidRefund({ accountId, releasedAt, ...refund }, context) {
+      requirePrepaidBalance();
       await commitPrepaidChange(
         accountId,
         { ...refund, type: "ReleasePrepaidRefund", releasedAt: releasedAt ?? new Date().toISOString() },
@@ -813,8 +853,15 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       );
     },
     async recordPrepaidDisputeLost({ accountId, ...dispute }, context) {
+      requirePrepaidBalance();
       await ensureWallet({ accountId, currencyCode: dispute.currencyCode, openedAt: dispute.recordedAt }, context);
       await commitPrepaidChange(accountId, { ...dispute, type: "RecordPrepaidDisputeLost" }, context);
+    },
+    listOpenPrepaidItems: (params = {}) => listOpenPrepaidItems(deps.db, params),
+    async getSpendableBalanceAmount(wallet) {
+      if (compareMoney(wallet.prepaid_balance_amount ?? "0.00", "0.00") <= 0) return wallet.available_balance_amount;
+      const { state } = await repository.load(`settlement.wallet-${wallet.account_id}`);
+      return walletSpendableBalanceAmount(state);
     },
     async getPrepaidBalance(accountId) {
       const { state } = await repository.load(`settlement.wallet-${accountId}`);
@@ -831,7 +878,11 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
             heldAmount: prepaidLotHeldAmount(state, lot.fundingId),
             reservedForRefundAmount: prepaidLotReservedAmount(state, lot.fundingId),
             spendableAmount: hasPendingPrepaidDispute(state, lot.fundingId) ? "0.00" : unreserved,
-            refundableAmount: disputed ? "0.00" : unreserved,
+            refundableAmount: disputed
+              ? "0.00"
+              : compareMoney(unreserved, prepaidRefundableAmount(state)) <= 0
+                ? unreserved
+                : prepaidRefundableAmount(state),
           };
         }),
         refundReservations: state.prepaidRefundReservations,

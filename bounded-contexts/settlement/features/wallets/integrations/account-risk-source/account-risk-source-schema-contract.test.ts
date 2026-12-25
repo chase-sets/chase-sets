@@ -61,19 +61,21 @@ const migrationIds = [
 
 // Fixed Settlement lifecycle evidence at abb4857e, plus the Settlement hold projection wiring in index.ts and the
 // unlogged projection migration without the dropped velocity source table, and the policy document stream version
-// column with its ledger, which index.ts spreads last. Prepaid Balance adds the wallet funding source handlers to
-// index.ts, three additive wallet read-model columns with their migration, and Prepaid Balance in the liability sum.
+// column with its ledger, which index.ts spreads last. Prepaid Balance adds the wallet funding source handlers and
+// their kept-fact store to index.ts, three additive wallet read-model columns with boot expansions and a migration,
+// the prepaid items and kept funding facts tables, a retention exemption for the items, and Prepaid Balance in the
+// liability sum.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
-  "bounded-contexts/settlement/index.ts": "0af76957ab485b6da221903d41649033b7ceab8e8e74315b7edd8adcd54b0157",
+  "bounded-contexts/settlement/index.ts": "8e844bfed878ab95e3fa36dcc6595ec80a3920f30088f24fa874cb84f04c47d8",
   "bounded-contexts/settlement/support/runtime-support/schema.ts":
     "2274e4327827a68c647aa383821fe93b6157dadfceba961918ebbe3fe88ca7be",
   "bounded-contexts/settlement/support/runtime-support/unlogged-projection-migrations.ts":
     "56108e18c26ef81dd582536493c83cdbec04befc41751cddb08e88d64f9f155b",
   "bounded-contexts/settlement/support/runtime-support/retention-policy.ts":
-    "26eeeb90a1a35cc56857dc8f2ab5bcc7cfdf9fd5a080b3e27ed9a861023e9380",
+    "f8679678c0d30f3e0502ba52e4e96b8cd9df8044b73e88ad87f48e877aa9f27d",
   "bounded-contexts/settlement/features/wallets/read-model/schema.ts":
-    "4c6f3d68b49d61f0326d00f3d1a8a50a5855a9fbc9e4d30cb2784f7217d6a96f",
+    "327eeca380cf0cf45770b745b0a2c16cb6e463078f2394cb23234ef08d77cd2f",
   "bounded-contexts/settlement/features/wallets/read-model/wallet-adjustment-schema.ts":
     "824578ded8157062918cab45d3d456f61f819ec6337df52979ce647f6311eb7d",
   "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-schema.ts":

@@ -113,3 +113,81 @@ describe("settlement account-facing Wallet Adjustment detail route", () => {
     expect(getWalletAdjustmentForAccount).not.toHaveBeenCalled();
   });
 });
+
+describe("settlement wallet reads for Prepaid Balance", () => {
+  const wallet = {
+    account_id: "acc_operator",
+    currency_code: "usd",
+    pending_balance_amount: "0.00",
+    available_balance_amount: "5.00",
+    prepaid_balance_amount: "10.00",
+  };
+
+  it("adds the one amount a purchase can use to the account's own wallet", async () => {
+    const getWallet = vi.fn(async () => wallet);
+    const getSpendableBalanceAmount = vi.fn(async () => "15.00");
+    const response = await createApp({ getWallet, getSpendableBalanceAmount }, ["payouts.view"]).request("/wallet");
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ ...wallet, spendable_balance_amount: "15.00" });
+    expect(getWallet).toHaveBeenCalledWith("acc_operator");
+    expect(getSpendableBalanceAmount).toHaveBeenCalledWith(wallet);
+  });
+
+  it("lists open refund and dispute work, and kept funding facts, for a reconciling operator", async () => {
+    const item = {
+      account_id: "acc_seller",
+      item_kind: "refund-exception",
+      item_id: "prr_wfp_1_wfr_1:fact_3:reservation-missing",
+      funding_id: "wfp_1",
+      refund_id: "wfr_1",
+      amount: "10.00",
+      fee_amount: null,
+      status: "open",
+      reason: "reservation-missing",
+      opened_at: "2026-12-02T02:00:00.000Z",
+      closed_at: null,
+      updated_at: "2026-12-02T02:00:00.000Z",
+    };
+    const listOpenPrepaidItems = vi.fn(async () => ({ items: [item], total: 4, kept_funding_fact_count: 2 }));
+    const app = createApp({ listOpenPrepaidItems, prepaidBalanceEnabled: () => false }, ["payouts.reconcile"]);
+
+    const response = await app.request("/wallet/prepaid/attention?limit=1&offset=3");
+
+    expect(response.status).toBe(200);
+    expect(listOpenPrepaidItems).toHaveBeenCalledWith({ limit: 1, offset: 3 });
+    await expect(response.json()).resolves.toEqual({
+      prepaid_balance_enabled: false,
+      kept_funding_fact_count: 2,
+      items: [item],
+      total: 4,
+      count: 1,
+    });
+  });
+
+  it("reads one account's Prepaid Balance for a reconciling operator", async () => {
+    const detail = { accountId: "acc_seller", currencyCode: "usd", prepaidBalanceAmount: "10.00", lots: [] };
+    const getPrepaidBalance = vi.fn(async () => detail);
+    const app = createApp({ getPrepaidBalance }, ["payouts.reconcile"]);
+
+    const response = await app.request("/wallet/prepaid/accounts/acc_seller");
+
+    expect(response.status).toBe(200);
+    expect(getPrepaidBalance).toHaveBeenCalledWith("acc_seller");
+    await expect(response.json()).resolves.toEqual(detail);
+  });
+
+  it.each(["/wallet/prepaid/attention", "/wallet/prepaid/accounts/acc_seller"])(
+    "keeps %s from an account that can only view its own payouts",
+    async (path) => {
+      const listOpenPrepaidItems = vi.fn();
+      const getPrepaidBalance = vi.fn();
+      const services = { listOpenPrepaidItems, getPrepaidBalance, prepaidBalanceEnabled: () => true };
+
+      expect((await createApp(services, ["payouts.view", "payouts.manage"]).request(path)).status).toBe(403);
+      expect((await createApp(services, null).request(path)).status).toBe(401);
+      expect(listOpenPrepaidItems).not.toHaveBeenCalled();
+      expect(getPrepaidBalance).not.toHaveBeenCalled();
+    },
+  );
+});

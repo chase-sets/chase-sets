@@ -166,6 +166,17 @@ export function prepaidSpendableAmount(state: WalletState): string {
   return spendable;
 }
 
+/**
+ * Prepaid money that may go back to a card: every open lot's unreserved remainder, less money the
+ * account owes. Money owed is a negative available balance, or holds that available balance no
+ * longer covers. A purchase nets the same debt off what prepaid money can buy, so an account
+ * cannot move to its card the money that covers what it owes.
+ */
+export function prepaidRefundableAmount(state: WalletState): string {
+  const owed = nonNegative(subtractMoney(state.heldBalanceAmount, state.availableBalanceAmount));
+  return nonNegative(subtractMoney(prepaidSpendableAmount(state), owed));
+}
+
 /** Takes up to `amount` from the front of `portions`, in their order. */
 export function takePrepaidPortions(
   portions: readonly WalletPrepaidPortion[] | undefined,
@@ -200,12 +211,19 @@ export function subtractPrepaidPortions(
  * Chooses the prepaid money a spend of `amount` uses, oldest lot first. `reserved` is what a hold set
  * aside for this spend and is used before anything else, even from a lot a lost dispute has since
  * closed: a dispute never takes money a purchase already reserved. `reservedStillHeld` says whether
- * that hold is still active in `state`. `fresh` then adds unreserved money from open lots.
+ * that hold is still active in `state`. `fresh` then adds unreserved money from open lots, up to
+ * `freshLimit` when one is given.
  */
 export function drawPrepaidPortions(
   state: WalletState,
   amount: string,
-  source: Readonly<{ reserved: readonly WalletPrepaidPortion[]; reservedStillHeld: boolean; fresh: boolean }>,
+  source: Readonly<{
+    reserved: readonly WalletPrepaidPortion[];
+    reservedStillHeld: boolean;
+    fresh: boolean;
+    /** The most `fresh` may add. Absent means as much as the spend still needs. */
+    freshLimit?: string;
+  }>,
 ): WalletPrepaidPortion[] {
   if (state.prepaidLots.length === 0) return [];
   let need = amount;
@@ -227,9 +245,12 @@ export function drawPrepaidPortions(
     else take(lot.fundingId, minMoney(portion.amount, unreserved(lot)), true);
   }
   if (source.fresh) {
+    let freshLeft = source.freshLimit ?? need;
     for (const lot of state.prepaidLots) {
       if (hasPendingPrepaidDispute(state, lot.fundingId)) continue;
-      take(lot.fundingId, unreserved(lot), true);
+      const before = need;
+      take(lot.fundingId, minMoney(unreserved(lot), nonNegative(freshLeft)), true);
+      freshLeft = subtractMoney(freshLeft, subtractMoney(before, need));
     }
   }
   return state.prepaidLots.flatMap((lot) => {
@@ -240,8 +261,9 @@ export function drawPrepaidPortions(
 
 /**
  * Decides a refund reservation against the wallet's own state. A refund may only use what is left of
- * the named lot that no hold and no other refund has set aside. A lot with a lost dispute is never
- * refundable: the card payment it came from has already been taken back.
+ * the named lot that no hold and no other refund has set aside, and never the part of Prepaid
+ * Balance that covers money the account owes. A lot with a lost dispute is never refundable: the
+ * card payment it came from has already been taken back.
  */
 export function evaluatePrepaidRefundReservation(
   state: WalletState,
@@ -263,7 +285,8 @@ export function evaluatePrepaidRefundReservation(
   if (!lot || state.prepaidDisputes.some((dispute) => dispute.fundingId === identity.fundingId)) {
     return { outcome: "refused", reason: "unavailable" };
   }
-  if (compareMoney(prepaidLotUnreservedAmount(state, lot), identity.amount) < 0) {
+  const refundable = minMoney(prepaidLotUnreservedAmount(state, lot), prepaidRefundableAmount(state));
+  if (compareMoney(refundable, identity.amount) < 0) {
     return { outcome: "refused", reason: "insufficient-unspent" };
   }
   return { outcome: "grant", reservationId: prepaidRefundReservationId(identity.fundingId, identity.refundId) };

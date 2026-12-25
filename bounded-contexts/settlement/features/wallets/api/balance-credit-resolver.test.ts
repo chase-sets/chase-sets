@@ -275,6 +275,7 @@ describe("createSettlementBalanceCreditResolver with Prepaid Balance", () => {
       eventStore,
       checkpointStore: {} as never,
       db: { query: async () => ({ rows: [] }) } as never,
+      prepaidBalanceEnabled: () => true,
     });
     const context = { tenantId: "tnt_test", audit: { performedByUserId: "usr_test", forAccountId: "acc_1" } } as never;
     await wallets.creditPrepaidFunding(

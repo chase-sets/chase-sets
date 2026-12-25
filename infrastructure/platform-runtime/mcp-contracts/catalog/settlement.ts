@@ -28,7 +28,7 @@ const settlementWalletOutputSchema = objectSchema(
         pending_balance_amount: stringProperty("Pending balance amount."),
         available_balance_amount: stringProperty("Available balance amount."),
         prepaid_balance_amount: stringProperty(
-          "Money added by card. It can be spent on the platform but is never paid out to a bank.",
+          "Money added by card and not yet spent. It pays for purchases and labels before available balance, is never paid out to a bank, and can only go back to the card it came from.",
         ),
       },
     },
@@ -48,7 +48,9 @@ const settlementLedgerEntryOutputProperty: McpJsonSchemaProperty = {
     direction: stringProperty("Debit or credit direction."),
     amount: stringProperty("Ledger entry amount."),
     currency_code: stringProperty("Ledger entry currency code."),
-    funds_status: stringProperty("Funds status."),
+    funds_status: stringProperty(
+      "Funds status: pending, available, or prepaid for an entry that moved only money added by card.",
+    ),
     prepaid_amount: stringProperty("The part of the amount that moved money added by card."),
   },
 };

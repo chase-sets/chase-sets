@@ -304,6 +304,15 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Ren
                     note={t.page_pending_balance(&money(t, &wallet.pending_balance_amount, currency))}
                     tone={StatTone::Neutral}
                 />
+                // Shown only to an account that added money by card; it is never part of a payout.
+                if let Some(added) = wallet.added_funds() {
+                    <Stat
+                        label={p.money_prepaid()}
+                        value={money(t, added, currency)}
+                        note={p.money_prepaid_note()}
+                        tone={StatTone::Neutral}
+                    />
+                }
                 if complete {
                     <Stat label={t.page_next_payout()} value={next.0} note={next.1} tone={StatTone::Neutral} />
                 }
@@ -693,6 +702,9 @@ fn activity(p: Pilot, entry: &WalletEntry) -> &'static str {
         ("adjustment", false) if disputed(entry) => p.money_activity_dispute(),
         ("adjustment", true) if disputed(entry) => p.money_activity_dispute_back(),
         ("adjustment", _) => p.money_activity_adjustment(),
+        ("wallet-funding", true) => p.money_activity_added(),
+        ("wallet-funding-refund", false) => p.money_activity_added_back(),
+        ("wallet-funding-clawback", false) => p.money_activity_added_dispute(),
         _ => p.money_activity_other(),
     }
 }

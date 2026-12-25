@@ -2,13 +2,76 @@ import { resolveProjectionDb, type ProjectorHandlerMap } from "@chase-sets/event
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type {
   WalletPrepaidClawedBackEvent,
+  WalletPrepaidDisputeLostRecordedEvent,
   WalletPrepaidFundedEvent,
   WalletPrepaidRefundCommittedEvent,
+  WalletPrepaidRefundExceptionRecordedEvent,
+  WalletPrepaidRefundReleasedEvent,
+  WalletPrepaidRefundReservedEvent,
   WalletSpendHoldExpirySetEvent,
   WalletSpendHoldRetiredEvent,
 } from "../domain/domain";
 import { sumPrepaidPortions, type WalletPrepaidPortion } from "../domain/prepaid";
 import { compareMoney, subtractMoney } from "../../../support/runtime-support/common";
+
+/**
+ * Opens one row for a refund reservation, a refund exception or a lost dispute, so an operator can
+ * see it. The row's key is the item's own id, so a replayed event opens it once.
+ */
+async function openPrepaidItem(
+  projectionDb: PgQueryable,
+  item: Readonly<{
+    accountId: string;
+    kind: "refund-reservation" | "refund-exception" | "dispute";
+    itemId: string;
+    fundingId: string;
+    refundId: string | null;
+    amount: string;
+    feeAmount: string | null;
+    status: "active" | "open" | "pending";
+    reason: string | null;
+    openedAt: string;
+  }>,
+) {
+  await projectionDb.query(
+    `INSERT INTO settlement_wallet_prepaid_items (
+       account_id, item_kind, item_id, funding_id, refund_id, amount, fee_amount, status, reason,
+       opened_at, closed_at, updated_at
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL, $10)
+     ON CONFLICT (account_id, item_kind, item_id) DO NOTHING`,
+    [
+      item.accountId,
+      item.kind,
+      item.itemId,
+      item.fundingId,
+      item.refundId,
+      item.amount,
+      item.feeAmount,
+      item.status,
+      item.reason,
+      item.openedAt,
+    ],
+  );
+}
+
+/** Ends an open reservation or dispute row. A row that has already ended is left as it is. */
+async function closePrepaidItem(
+  projectionDb: PgQueryable,
+  item: Readonly<{
+    accountId: string;
+    kind: "refund-reservation" | "dispute";
+    itemId: string;
+    status: "committed" | "released" | "applied";
+    closedAt: string;
+  }>,
+) {
+  await projectionDb.query(
+    `UPDATE settlement_wallet_prepaid_items
+     SET status = $4, closed_at = $5, updated_at = $5
+     WHERE account_id = $1 AND item_kind = $2 AND item_id = $3 AND status IN ('active', 'pending')`,
+    [item.accountId, item.kind, item.itemId, item.status, item.closedAt],
+  );
+}
 
 /**
  * Projects one movement of Prepaid Balance that touched no other balance: a funding credit, a refund
@@ -361,6 +424,13 @@ export function buildWalletProjectionHandlers(db: PgQueryable): ProjectorHandler
     },
     "settlement.wallet.prepaid-refund-committed.v1": async (event, context) => {
       const data = event.data as WalletPrepaidRefundCommittedEvent["data"];
+      await closePrepaidItem(resolveProjectionDb(context, db), {
+        accountId: data.accountId,
+        kind: "refund-reservation",
+        itemId: data.reservationId,
+        status: "committed",
+        closedAt: data.committedAt,
+      });
       await projectPrepaidMovement(resolveProjectionDb(context, db), {
         ledgerEntryId: data.ledgerEntryId,
         accountId: data.accountId,
@@ -375,6 +445,13 @@ export function buildWalletProjectionHandlers(db: PgQueryable): ProjectorHandler
     "settlement.wallet.prepaid-clawed-back.v1": async (event, context) => {
       const data = event.data as WalletPrepaidClawedBackEvent["data"];
       const prepaidAmount = sumPrepaidPortions(data.prepaidPortions);
+      await closePrepaidItem(resolveProjectionDb(context, db), {
+        accountId: data.accountId,
+        kind: "dispute",
+        itemId: data.disputeId,
+        status: "applied",
+        closedAt: data.appliedAt,
+      });
       // What a lost dispute took from available balance is its own ledger entry; only the prepaid part is projected here.
       if (compareMoney(prepaidAmount, "0.00") <= 0) return;
       await projectPrepaidMovement(resolveProjectionDb(context, db), {
@@ -389,10 +466,62 @@ export function buildWalletProjectionHandlers(db: PgQueryable): ProjectorHandler
       });
     },
     // Refund reservations, refund exceptions and lost disputes waiting to be taken back move no
-    // money. The wallet stream is their only authority, so nothing is projected for them.
-    "settlement.wallet.prepaid-refund-reserved.v1": async () => {},
-    "settlement.wallet.prepaid-refund-released.v1": async () => {},
-    "settlement.wallet.prepaid-refund-exception-recorded.v1": async () => {},
-    "settlement.wallet.prepaid-dispute-lost-recorded.v1": async () => {},
+    // money. The wallet stream stays their authority; each gets a row an operator can read.
+    "settlement.wallet.prepaid-refund-reserved.v1": async (event, context) => {
+      const data = event.data as WalletPrepaidRefundReservedEvent["data"];
+      await openPrepaidItem(resolveProjectionDb(context, db), {
+        accountId: data.accountId,
+        kind: "refund-reservation",
+        itemId: data.reservationId,
+        fundingId: data.fundingId,
+        refundId: data.refundId,
+        amount: data.amount,
+        feeAmount: null,
+        status: "active",
+        reason: null,
+        openedAt: data.reservedAt,
+      });
+    },
+    "settlement.wallet.prepaid-refund-released.v1": async (event, context) => {
+      const data = event.data as WalletPrepaidRefundReleasedEvent["data"];
+      await closePrepaidItem(resolveProjectionDb(context, db), {
+        accountId: data.accountId,
+        kind: "refund-reservation",
+        itemId: data.reservationId,
+        status: "released",
+        closedAt: data.releasedAt,
+      });
+    },
+    "settlement.wallet.prepaid-refund-exception-recorded.v1": async (event, context) => {
+      const data = event.data as WalletPrepaidRefundExceptionRecordedEvent["data"];
+      await openPrepaidItem(resolveProjectionDb(context, db), {
+        accountId: data.accountId,
+        kind: "refund-exception",
+        // One wallet records an exception once per reservation, fact and reason.
+        itemId: `${data.reservationId}:${data.factId}:${data.reason}`,
+        fundingId: data.fundingId,
+        refundId: data.refundId,
+        amount: data.amount,
+        feeAmount: null,
+        status: "open",
+        reason: data.reason,
+        openedAt: data.recordedAt,
+      });
+    },
+    "settlement.wallet.prepaid-dispute-lost-recorded.v1": async (event, context) => {
+      const data = event.data as WalletPrepaidDisputeLostRecordedEvent["data"];
+      await openPrepaidItem(resolveProjectionDb(context, db), {
+        accountId: data.accountId,
+        kind: "dispute",
+        itemId: data.disputeId,
+        fundingId: data.fundingId,
+        refundId: null,
+        amount: data.disputeAmount,
+        feeAmount: data.disputeFeeAmount,
+        status: "pending",
+        reason: null,
+        openedAt: data.recordedAt,
+      });
+    },
   };
 }

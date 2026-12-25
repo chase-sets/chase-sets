@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
-import { addSignedMoneyAmounts, compareMoneyAmounts } from "@chase-sets/primitives/money";
+import { compareMoneyAmounts } from "@chase-sets/primitives/money";
 import type { SettlementServices } from "./support/runtime-support/services";
 import { createWalletRoutes } from "./features/wallets/api/route";
 import { createWalletAdjustmentRoutes } from "./features/wallets/api/wallet-adjustment-route";
@@ -47,10 +47,12 @@ export function buildSettlementApi(services: SettlementServices) {
       services.wallets.getWallet(actor.accountId),
       services.payoutReadiness.getPayoutReadiness(actor.accountId),
     ]);
-    // Balance credit spends Prepaid Balance before available balance, so either one makes it usable.
+    // Balance credit spends Prepaid Balance before available balance. It is usable only when a
+    // purchase could actually take something: holds, refunds being paid out, lost disputes and money
+    // owed all come off first for a wallet that holds added funds.
     const prepaidBalanceAmount = wallet.prepaid_balance_amount ?? "0.00";
-    const canUseBalanceCredit =
-      compareMoneyAmounts(addSignedMoneyAmounts(wallet.available_balance_amount, prepaidBalanceAmount), "0.00") > 0;
+    const spendableBalanceAmount = await services.wallets.getSpendableBalanceAmount(wallet);
+    const canUseBalanceCredit = compareMoneyAmounts(spendableBalanceAmount, "0.00") > 0;
     const setupReady = payoutReadiness.status === "ready";
     const availability = buildPayoutAvailability({
       wallet,
@@ -70,6 +72,7 @@ export function buildSettlementApi(services: SettlementServices) {
         pending_balance_amount: wallet.pending_balance_amount,
         available_balance_amount: wallet.available_balance_amount,
         prepaid_balance_amount: prepaidBalanceAmount,
+        spendable_balance_amount: spendableBalanceAmount,
         can_use_balance_credit: canUseBalanceCredit,
       },
       payout_setup: {

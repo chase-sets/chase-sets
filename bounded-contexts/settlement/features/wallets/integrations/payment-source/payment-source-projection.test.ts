@@ -1028,7 +1028,12 @@ describe("settlement payment source projection", () => {
     it("debits what the payment's hold reserved at capture: added funds first, once", async () => {
       const { db } = createDb();
       const { eventStore } = createInMemoryEventStore();
-      const wallets = createWalletRuntime({ eventStore, db, checkpointStore: {} as never });
+      const wallets = createWalletRuntime({
+        eventStore,
+        db,
+        checkpointStore: {} as never,
+        prepaidBalanceEnabled: () => true,
+      });
       const handlers = buildSettlementPaymentInputProjectionHandlers(db, wallets);
       const buyer = "acc_buyer" as never;
       const context = { tenantId: "tnt_test" as never, audit: { performedByUserId: "usr_test" as never } as never };

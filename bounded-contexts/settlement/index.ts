@@ -37,7 +37,10 @@ import { buildSettlementSupportHoldProjectionHandlers } from "./features/wallets
 import { buildSettlementCoverageReservationHandlers } from "./features/liability-allocation/integrations/coverage-request/coverage-reservation-projection";
 import { buildSupportHoldLifecycleReactionHandlers } from "./features/wallets/integrations/support-hold-lifecycle/support-hold-lifecycle-reaction";
 import { buildSettlementFulfillmentSourceProjectionHandlers } from "./features/wallets/integrations/fulfillment-source/fulfillment-source-projection";
-import { buildSettlementWalletFundingSourceHandlers } from "./features/wallets/integrations/wallet-funding-source/wallet-funding-source-projection";
+import {
+  buildSettlementWalletFundingSourceHandlers,
+  createKeptWalletFundingFactStore,
+} from "./features/wallets/integrations/wallet-funding-source/wallet-funding-source-projection";
 import {
   buildSettlementIdentityAccountRiskSourceProjectionHandlers,
   buildSettlementPaymentsAccountRiskSourceProjectionHandlers,
@@ -111,7 +114,7 @@ const contextModule = defineBoundedContextModule<SettlementServices, PgTransacti
         "platform-operations.settlement-liability-allocation-reserve-projection": () =>
           buildSettlementCoverageReservationHandlers(services.protectionCoverage),
         "payments.settlement-wallet-funding-source-projection": () =>
-          buildSettlementWalletFundingSourceHandlers(services.wallets),
+          buildSettlementWalletFundingSourceHandlers(services.wallets, createKeptWalletFundingFactStore(services.db)),
         "platform-operations.settlement-support-hold-lifecycle-projection": () =>
           buildSupportHoldLifecycleReactionHandlers(services.supportHoldLifecycle),
         ...(activation === undefined

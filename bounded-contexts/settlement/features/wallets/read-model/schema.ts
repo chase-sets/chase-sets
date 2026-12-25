@@ -65,6 +65,56 @@ CREATE INDEX IF NOT EXISTS settlement_wallet_spend_holds_active_account_idx
 CREATE INDEX IF NOT EXISTS settlement_wallet_spend_holds_active_expiry_idx
   ON settlement_wallet_spend_holds (expires_at)
   WHERE status = 'active' AND expires_at IS NOT NULL;
+
+-- A retained database gets the Prepaid Balance columns here, before anything reads them. Each is a
+-- constant NOT NULL default, so adding it rewrites nothing and repeating it changes nothing.
+ALTER TABLE settlement_wallet_pages
+  ADD COLUMN IF NOT EXISTS prepaid_balance_amount numeric(12, 2) NOT NULL DEFAULT 0;
+
+ALTER TABLE settlement_ledger_entry_pages
+  ADD COLUMN IF NOT EXISTS prepaid_amount numeric(12, 2) NOT NULL DEFAULT 0;
+
+ALTER TABLE settlement_wallet_spend_holds
+  ADD COLUMN IF NOT EXISTS prepaid_amount numeric(12, 2) NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS settlement_wallet_prepaid_items (
+  account_id text NOT NULL,
+  item_kind text NOT NULL
+    CHECK (item_kind IN ('refund-reservation', 'refund-exception', 'dispute')),
+  item_id text NOT NULL,
+  funding_id text NOT NULL,
+  refund_id text NULL,
+  amount numeric(12, 2) NOT NULL,
+  fee_amount numeric(12, 2) NULL,
+  status text NOT NULL
+    CHECK (status IN ('active', 'committed', 'released', 'open', 'pending', 'applied')),
+  reason text NULL,
+  opened_at timestamptz NOT NULL,
+  closed_at timestamptz NULL,
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, item_kind, item_id)
+);
+
+CREATE INDEX IF NOT EXISTS settlement_wallet_prepaid_items_open_idx
+  ON settlement_wallet_prepaid_items (opened_at)
+  WHERE status IN ('active', 'open', 'pending');
+
+CREATE TABLE IF NOT EXISTS settlement_wallet_funding_kept_facts (
+  event_id text PRIMARY KEY,
+  kept_sequence bigserial NOT NULL,
+  event_type text NOT NULL,
+  account_id text NOT NULL,
+  funding_id text NOT NULL,
+  event_data jsonb NOT NULL,
+  event_context jsonb NOT NULL,
+  kept_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS settlement_wallet_funding_kept_facts_order_idx
+  ON settlement_wallet_funding_kept_facts (kept_sequence);
+
+CREATE INDEX IF NOT EXISTS settlement_wallet_funding_kept_facts_account_idx
+  ON settlement_wallet_funding_kept_facts (account_id, kept_sequence);
 `;
 
 const settlementWalletSpendHoldsTableSql = `CREATE TABLE IF NOT EXISTS settlement_wallet_spend_holds (
@@ -136,6 +186,55 @@ const settlementLedgerEntryPrepaidAmountColumnSql = `ALTER TABLE settlement_ledg
 const settlementWalletSpendHoldPrepaidAmountColumnSql = `ALTER TABLE settlement_wallet_spend_holds
   ADD COLUMN IF NOT EXISTS prepaid_amount numeric(12, 2) NOT NULL DEFAULT 0;`;
 
+// Refund reservations, paid refunds that matched no reservation, and lost card disputes, one row per
+// item, so an operator can see what is still open without reading wallet streams. The wallet stream
+// stays the authority; this table is rebuilt from it.
+//   item_kind 'refund-reservation': status active, committed or released.
+//   item_kind 'refund-exception': status open. The card processor paid a refund the wallet did not
+//     debit; reason says why.
+//   item_kind 'dispute': status pending (waiting to be taken back) or applied.
+const settlementWalletPrepaidItemsTableSql = `CREATE TABLE IF NOT EXISTS settlement_wallet_prepaid_items (
+  account_id text NOT NULL,
+  item_kind text NOT NULL
+    CHECK (item_kind IN ('refund-reservation', 'refund-exception', 'dispute')),
+  item_id text NOT NULL,
+  funding_id text NOT NULL,
+  refund_id text NULL,
+  amount numeric(12, 2) NOT NULL,
+  fee_amount numeric(12, 2) NULL,
+  status text NOT NULL
+    CHECK (status IN ('active', 'committed', 'released', 'open', 'pending', 'applied')),
+  reason text NULL,
+  opened_at timestamptz NOT NULL,
+  closed_at timestamptz NULL,
+  updated_at timestamptz NOT NULL,
+  PRIMARY KEY (account_id, item_kind, item_id)
+);`;
+
+const settlementWalletPrepaidItemsOpenIndexSql = `CREATE INDEX CONCURRENTLY IF NOT EXISTS settlement_wallet_prepaid_items_open_idx
+  ON settlement_wallet_prepaid_items (opened_at)
+  WHERE status IN ('active', 'open', 'pending');`;
+
+// Wallet Funding facts from Payments that arrived while Prepaid Balance was turned off, in arrival
+// order. Normally empty: a row is deleted once its fact has been applied to the wallet. It is an
+// ordinary logged table and no projection group owns it, so neither a crash nor a rebuild empties it.
+const settlementWalletFundingKeptFactsTableSql = `CREATE TABLE IF NOT EXISTS settlement_wallet_funding_kept_facts (
+  event_id text PRIMARY KEY,
+  kept_sequence bigserial NOT NULL,
+  event_type text NOT NULL,
+  account_id text NOT NULL,
+  funding_id text NOT NULL,
+  event_data jsonb NOT NULL,
+  event_context jsonb NOT NULL,
+  kept_at timestamptz NOT NULL DEFAULT now()
+);`;
+
+const settlementWalletFundingKeptFactsOrderIndexSql = `CREATE INDEX CONCURRENTLY IF NOT EXISTS settlement_wallet_funding_kept_facts_order_idx
+  ON settlement_wallet_funding_kept_facts (kept_sequence);`;
+
+const settlementWalletFundingKeptFactsAccountIndexSql = `CREATE INDEX CONCURRENTLY IF NOT EXISTS settlement_wallet_funding_kept_facts_account_idx
+  ON settlement_wallet_funding_kept_facts (account_id, kept_sequence);`;
+
 export const settlementWalletSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20260707_settlement_wallet_negative_balance_columns",
@@ -166,6 +265,19 @@ export const settlementWalletSchemaMigrations: readonly BcSchemaMigration[] = [
       settlementWalletPrepaidBalanceColumnSql,
       settlementLedgerEntryPrepaidAmountColumnSql,
       settlementWalletSpendHoldPrepaidAmountColumnSql,
+    ],
+  },
+  {
+    migrationId: "20261225_settlement_wallet_prepaid_items_and_kept_facts",
+    description:
+      "Create the prepaid refund and dispute read model, and the table that keeps Wallet Funding facts while Prepaid Balance is off.",
+    statements: [
+      "SET lock_timeout = '5s';",
+      settlementWalletPrepaidItemsTableSql,
+      settlementWalletPrepaidItemsOpenIndexSql,
+      settlementWalletFundingKeptFactsTableSql,
+      settlementWalletFundingKeptFactsOrderIndexSql,
+      settlementWalletFundingKeptFactsAccountIndexSql,
     ],
   },
 ];

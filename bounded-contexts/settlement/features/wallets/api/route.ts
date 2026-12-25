@@ -1,4 +1,5 @@
 import { t } from "@chase-sets/localization";
+import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { Hono } from "hono";
 import type { SettlementApiEnv } from "../../../api";
 import type { WalletServices } from "./runtime";
@@ -56,7 +57,40 @@ export function createWalletRoutes(services: WalletServices) {
     }
 
     const wallet = await services.getWallet(access.actor.accountId);
-    return c.json(wallet);
+    // One figure a page can offer for a purchase, so it never adds balances up itself.
+    return c.json({ ...wallet, spendable_balance_amount: await services.getSpendableBalanceAmount(wallet) });
+  });
+
+  /**
+   * Operator view of Prepaid Balance work across accounts: refund reservations that have not ended,
+   * paid refunds the wallet did not debit, lost disputes not yet taken back, and how many Wallet
+   * Funding facts are still kept from a time Prepaid Balance was off.
+   */
+  app.get("/wallet/prepaid/attention", async (c) => {
+    const access = requireWalletAccess(c, "payouts.reconcile");
+    if (access.response) {
+      return access.response;
+    }
+    const result = await services.listOpenPrepaidItems({
+      limit: Number(c.req.query("limit") ?? 50),
+      offset: Number(c.req.query("offset") ?? 0),
+    });
+    return c.json({
+      prepaid_balance_enabled: services.prepaidBalanceEnabled(),
+      kept_funding_fact_count: result.kept_funding_fact_count,
+      items: result.items,
+      total: result.total,
+      count: result.items.length,
+    });
+  });
+
+  /** Operator view of one account's Prepaid Balance, read from its wallet stream. */
+  app.get("/wallet/prepaid/accounts/:accountId", async (c) => {
+    const access = requireWalletAccess(c, "payouts.reconcile");
+    if (access.response) {
+      return access.response;
+    }
+    return c.json(await services.getPrepaidBalance(c.req.param("accountId") as AccountId));
   });
 
   app.get("/wallet/entries", async (c) => {

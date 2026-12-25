@@ -129,7 +129,9 @@ describe("wallet read model: Prepaid Balance", () => {
       prepaidPortions: [],
       availableAmount: "25.89",
     });
-    expect(none.calls).toEqual([]);
+    // Only the dispute's own row changes; no ledger row and no balance.
+    expect(none.calls).toHaveLength(1);
+    expect(none.calls[0]!.sql).toMatch(/^UPDATE settlement_wallet_prepaid_items/);
   });
 
   it("splits a spend between the prepaid balance and available balance", async () => {
@@ -210,14 +212,148 @@ describe("wallet read model: Prepaid Balance", () => {
     expect(without.calls[0]!.values[7]).toBe("0.00");
   });
 
-  it.each([
-    "settlement.wallet.prepaid-refund-reserved.v1",
-    "settlement.wallet.prepaid-refund-released.v1",
-    "settlement.wallet.prepaid-refund-exception-recorded.v1",
-    "settlement.wallet.prepaid-dispute-lost-recorded.v1",
-  ])("writes nothing for %s, which moves no money", async (type) => {
-    const { db, calls } = createDb();
-    await apply(db, type, { accountId: "acc_seller" });
-    expect(calls).toEqual([]);
+  describe("rows an operator reads", () => {
+    const itemCalls = (calls: ReturnType<typeof createDb>["calls"]) =>
+      calls.filter((call) => call.sql.includes("settlement_wallet_prepaid_items"));
+    const reservation = {
+      accountId: "acc_seller",
+      reservationId: "prr_wfp_1_wfr_1",
+      fundingId: "wfp_1",
+      refundId: "wfr_1",
+      amount: "10.00",
+      currencyCode: "usd",
+    };
+
+    it("opens a row for a refund reservation and moves no money", async () => {
+      const { db, calls } = createDb();
+      await apply(db, "settlement.wallet.prepaid-refund-reserved.v1", {
+        ...reservation,
+        reservedAt: "2026-12-02T00:00:00.000Z",
+      });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.sql).toMatch(/^INSERT INTO settlement_wallet_prepaid_items/);
+      // A replayed event finds the row and leaves it.
+      expect(calls[0]!.sql).toContain("ON CONFLICT (account_id, item_kind, item_id) DO NOTHING");
+      expect(calls[0]!.values).toEqual([
+        "acc_seller",
+        "refund-reservation",
+        "prr_wfp_1_wfr_1",
+        "wfp_1",
+        "wfr_1",
+        "10.00",
+        null,
+        "active",
+        null,
+        "2026-12-02T00:00:00.000Z",
+      ]);
+    });
+
+    it("ends the reservation's row when the refund is released", async () => {
+      const { db, calls } = createDb();
+      await apply(db, "settlement.wallet.prepaid-refund-released.v1", {
+        ...reservation,
+        factId: "fact_2",
+        releasedAt: "2026-12-02T01:00:00.000Z",
+      });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.sql).toMatch(/^UPDATE settlement_wallet_prepaid_items/);
+      // Only a row that is still open ends, so a replay changes nothing.
+      expect(calls[0]!.sql).toContain("status IN ('active', 'pending')");
+      expect(calls[0]!.values).toEqual([
+        "acc_seller",
+        "refund-reservation",
+        "prr_wfp_1_wfr_1",
+        "released",
+        "2026-12-02T01:00:00.000Z",
+      ]);
+    });
+
+    it("ends the reservation's row when the refund is committed", async () => {
+      const { db, calls } = createDb();
+      await apply(db, "settlement.wallet.prepaid-refund-committed.v1", {
+        ...reservation,
+        ledgerEntryId: "led_wallet_funding_refund_wfp_1_wfr_1",
+        factId: "fact_1",
+        committedAt: "2026-12-02T00:00:00.000Z",
+      });
+      expect(itemCalls(calls)).toHaveLength(1);
+      expect(itemCalls(calls)[0]!.values).toEqual([
+        "acc_seller",
+        "refund-reservation",
+        "prr_wfp_1_wfr_1",
+        "committed",
+        "2026-12-02T00:00:00.000Z",
+      ]);
+    });
+
+    it("opens one row per refund the card processor paid without a wallet debit", async () => {
+      const { db, calls } = createDb();
+      await apply(db, "settlement.wallet.prepaid-refund-exception-recorded.v1", {
+        ...reservation,
+        factId: "fact_3",
+        reason: "reservation-missing",
+        recordedAt: "2026-12-02T02:00:00.000Z",
+      });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.values).toEqual([
+        "acc_seller",
+        "refund-exception",
+        "prr_wfp_1_wfr_1:fact_3:reservation-missing",
+        "wfp_1",
+        "wfr_1",
+        "10.00",
+        null,
+        "open",
+        "reservation-missing",
+        "2026-12-02T02:00:00.000Z",
+      ]);
+    });
+
+    it("opens a row for a lost dispute that waits, and ends it when the money is taken back", async () => {
+      const { db, calls } = createDb();
+      await apply(db, "settlement.wallet.prepaid-dispute-lost-recorded.v1", {
+        accountId: "acc_seller",
+        disputeId: "dp_1",
+        fundingId: "wfp_1",
+        disputeAmount: "25.89",
+        disputeFeeAmount: "15.00",
+        currencyCode: "usd",
+        recordedAt: "2026-12-03T00:00:00.000Z",
+      });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.values).toEqual([
+        "acc_seller",
+        "dispute",
+        "dp_1",
+        "wfp_1",
+        null,
+        "25.89",
+        "15.00",
+        "pending",
+        null,
+        "2026-12-03T00:00:00.000Z",
+      ]);
+
+      const applied = createDb();
+      await apply(applied.db, "settlement.wallet.prepaid-clawed-back.v1", {
+        accountId: "acc_seller",
+        disputeId: "dp_1",
+        fundingId: "wfp_1",
+        ledgerEntryId: "led_wallet_funding_clawback_dp_1",
+        disputeAmount: "25.89",
+        disputeFeeAmount: "15.00",
+        prepaidPortions: [{ fundingId: "wfp_1", amount: "25.00" }],
+        availableAmount: "0.89",
+        currencyCode: "usd",
+        appliedAt: "2026-12-03T00:05:00.000Z",
+      });
+      expect(itemCalls(applied.calls)[0]!.values).toEqual([
+        "acc_seller",
+        "dispute",
+        "dp_1",
+        "applied",
+        "2026-12-03T00:05:00.000Z",
+      ]);
+    });
   });
 });

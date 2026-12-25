@@ -3,6 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { buildSettlementApi, type SettlementApiEnv } from "../api";
 import type { SettlementServices } from "../support/runtime-support/services";
 
+/** A wallet without added funds: a purchase can use its available balance, as before. */
+const getSpendableBalanceAmount = async (wallet: { available_balance_amount: string }) =>
+  wallet.available_balance_amount;
+
 describe("account status route", () => {
   it.each([
     { amount: "0.00", payable: false },
@@ -25,7 +29,7 @@ describe("account status route", () => {
       updated_at: new Date().toISOString(),
     }));
     const services = {
-      wallets: { getWallet },
+      wallets: { getWallet, getSpendableBalanceAmount },
       payoutReadiness: { getPayoutReadiness },
     } as unknown as SettlementServices;
     const app = new Hono<SettlementApiEnv>();
@@ -60,14 +64,21 @@ describe("account status route", () => {
   });
 
   it.each([
-    { name: "added funds only", prepaid: "25.00", available: "0.00", credit: true, payable: false },
-    { name: "added funds and money owed", prepaid: "5.00", available: "-5.00", credit: false, payable: false },
-    { name: "added funds above money owed", prepaid: "5.01", available: "-5.00", credit: true, payable: false },
-    { name: "added funds and earnings", prepaid: "25.00", available: "0.01", credit: true, payable: true },
-    { name: "no prepaid column yet", prepaid: undefined, available: "0.01", credit: true, payable: true },
+    { name: "added funds only", prepaid: "25.00", available: "0.00", spendable: "25.00", payable: false },
+    { name: "added funds and money owed", prepaid: "5.00", available: "-5.00", spendable: "0.00", payable: false },
+    { name: "added funds above money owed", prepaid: "5.01", available: "-5.00", spendable: "0.01", payable: false },
+    {
+      name: "added funds all held for a checkout",
+      prepaid: "25.00",
+      available: "0.00",
+      spendable: "0.00",
+      payable: false,
+    },
+    { name: "added funds and earnings", prepaid: "25.00", available: "0.01", spendable: "25.01", payable: true },
+    { name: "no prepaid column yet", prepaid: undefined, available: "0.01", spendable: "0.01", payable: true },
   ])(
     "shows added funds beside available balance and never as payable: $name",
-    async ({ prepaid, available, credit, payable }) => {
+    async ({ prepaid, available, spendable, payable }) => {
       const services = {
         wallets: {
           getWallet: vi.fn(async () => ({
@@ -76,6 +87,8 @@ describe("account status route", () => {
             available_balance_amount: available,
             ...(prepaid === undefined ? {} : { prepaid_balance_amount: prepaid }),
           })),
+          // What a purchase can use is the wallet's own answer; the route never adds balances up.
+          getSpendableBalanceAmount: vi.fn(async () => spendable),
         },
         payoutReadiness: {
           getPayoutReadiness: vi.fn(async () => ({
@@ -108,7 +121,8 @@ describe("account status route", () => {
       const result = await (await app.request("/account-status")).json();
       expect(result.wallet.prepaid_balance_amount).toBe(prepaid ?? "0.00");
       expect(result.wallet.available_balance_amount).toBe(available);
-      expect(result.wallet.can_use_balance_credit).toBe(credit);
+      expect(result.wallet.spendable_balance_amount).toBe(spendable);
+      expect(result.wallet.can_use_balance_credit).toBe(spendable !== "0.00");
       // Added funds never make a payout requestable.
       expect(result.payouts.can_request).toBe(payable);
       expect(result.payouts.unavailable_reasons).toEqual(payable ? [] : ["no-available-wallet-balance"]);
@@ -138,6 +152,7 @@ describe("account status route", () => {
             pending_balance_amount: "0.00",
             available_balance_amount: "1.00",
           })),
+          getSpendableBalanceAmount,
         },
         payoutReadiness: {
           getPayoutReadiness: vi.fn(async () => ({
@@ -179,6 +194,7 @@ describe("account status route", () => {
             pending_balance_amount: "0.00",
             available_balance_amount: "1.00",
           })),
+          getSpendableBalanceAmount,
         },
         payoutReadiness: {
           getPayoutReadiness: vi.fn(async () => ({
@@ -220,6 +236,7 @@ describe("account status route", () => {
             pending_balance_amount: "0.00",
             available_balance_amount: "1.00",
           })),
+          getSpendableBalanceAmount,
         },
         payoutReadiness: {
           getPayoutReadiness: vi.fn(async () => ({
