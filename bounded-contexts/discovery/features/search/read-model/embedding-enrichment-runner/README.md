@@ -14,6 +14,9 @@ key, and while `DISCOVERY_SEARCH_EMBEDDINGS` does not switch the enrichment off 
 `off`, `false`, `0` or `kill`). Otherwise the job is refused with the reason `voyage`, and
 the host is never given the key.
 
+The key and the texts go to the configured address only: a redirect is refused. So is a
+reply far larger than the vectors asked for.
+
 ## Sharing the table
 
 The search projection, its rebuild and the market refresh write the same rows. Every
@@ -27,9 +30,9 @@ No transaction is open while Voyage is asked.
 
 ## Differences from the incumbent
 
-- The incumbent sleeps for as long as Voyage asks it to. A native pass has a minute, so
-  it ends instead, and the job is due again when Voyage asked for it, after an hour at
-  most.
+- When Voyage asks for a wait the pass has no time for, the pass ends. The job is due
+  again when Voyage asked for it, after half a minute at least and an hour at most, and the
+  schedule holds every worker to that.
 - After any batch Voyage did not answer, or an item it could not store, the job is due
   again after half a minute. The incumbent's worker waits longer after each failure, up
   to half a minute, and each worker for itself.
@@ -40,13 +43,10 @@ No transaction is open while Voyage is asked.
   later pass, and the others are asked for. The incumbent writes them all, however long
   that takes.
 - An item the database refuses, or whose row is held for more than five seconds, is named
-  and the others are stored. The incumbent stops at the first, and pays for the rest
-  again. If a row is held while its text's hash is written, before Voyage is asked, the
-  pass ends and nothing was paid for.
+  and the others are stored. If a row is held while its text's hash is written, before
+  Voyage is asked, the pass ends and nothing was paid for.
 - When another worker takes the lease while Voyage is asked, what it answered is stored
   and nothing more is asked.
-- A redirect is refused, so the key and the texts go to the configured address only.
-- A reply far larger than the vectors asked for is refused.
 
 A pass counts the items it read, those Voyage answered for and the vectors it stored, and
 `totalTokensAmount`. Of a failure it says the model or the item and a short code:

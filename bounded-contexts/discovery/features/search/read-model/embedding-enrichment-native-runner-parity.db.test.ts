@@ -549,7 +549,7 @@ it.skipIf(!config)(
           await comeDue();
           return both(tag, given);
         };
-        /** Where they differ, only the native job is asked. */
+        /** Only the native job is asked, and says when it is due again. */
         const alone = async (tag: string, given: Partial<Settings> = {}) => {
           await comeDue();
           voyage.replays();
@@ -726,17 +726,17 @@ it.skipIf(!config)(
         }
         voyage.says(refuses(500), replies(200, "<html>"), hangsUp, embeds());
         await again("e-answered-last");
-        // Voyage may ask for longer than the job would wait.
+        // Voyage may ask for longer than the job would wait, up to the longest backoff.
         await items(...titled("e3"));
         voyage.says(refuses(429, { "retry-after": "1" }), embeds());
         voyage.gaps();
-        await again("e-told-to-wait");
+        await again("e-told-to-wait", { retryBackoffMaxMs: 2_000 });
         const gaps = voyage.gaps();
         expect([gaps[0], gaps[2]].map((gap) => gap! > 990)).toEqual([true, true]);
         console.info("e: refused answers");
 
-        // The incumbent sleeps as long as it is told to and follows a redirect. The native
-        // job ends its pass, and is due again when Voyage asked for it or half a minute later.
+        // What Voyage says can end the native job's pass, which is then due again when Voyage
+        // asked for it, or half a minute later.
         await items(...titled("f1"));
         const often = { interval: 1_000 };
         const until: Answer = (response, texts) =>
@@ -821,8 +821,8 @@ it.skipIf(!config)(
         ).toEqual([{ id: "g2", price: "12.34" }]);
         console.info("g: changed items");
 
-        // A row held for longer than a statement may wait, or refused by the database. The
-        // incumbent waits for the first without end, and stops at the second.
+        // Of a row held for longer than a statement may wait, or refused by the database, the
+        // native job names the item and stores the others.
         await items(...titled("h1", "h2", "h3"));
         const holder = await native.connect();
         try {
@@ -845,8 +845,6 @@ it.skipIf(!config)(
           CREATE TRIGGER refuse_h2 BEFORE UPDATE OF search_embedding ON discovery_search_items FOR EACH ROW
           WHEN (OLD.catalog_item_id='h2' AND NEW.search_embedding IS NOT NULL) EXECUTE FUNCTION refuse_h2()`);
         await alone("h-refused", often);
-        await comeDue();
-        note("h-refused-incumbent", await ts(), voyage.asked().length, await state(inc));
         await onBoth("DROP FUNCTION refuse_h2() CASCADE");
         await alone("h-accepted", often);
         await level("h-accepted-level");
@@ -1010,7 +1008,6 @@ h-held=ran 3 2 2 h2:record-unavailable totalTokensAmount=45.00 | 1 | h1+ h2~ h3+
 h-released=ran 1 1 1 totalTokensAmount=15.00 | 1 | h1+ h2+ h3+ | again
 h-level=ran 0 0 0 | embedded 0 | 0 | h1+ h2+ h3+
 h-refused=ran 3 2 2 h2:record-refused totalTokensAmount=45.00 | 1 | h1+ h2~ h3+ | again in 30 s
-h-refused-incumbent=failed | 1 | h1+ h2~ h3~
 h-accepted=ran 1 1 1 totalTokensAmount=15.00 | 1 | h1+ h2+ h3+ | again
 h-accepted-level=ran 0 0 0 | embedded 0 | 0 | h1+ h2+ h3+
 i-taken=lease lost | 1 | i1+ i2+ | again in 3600 s

@@ -22,23 +22,22 @@ An answer never holds the key, a token, the names of the account, data source an
 or what the sign-in endpoint wrote beside its error code. This crate logs nothing. The
 incumbent logs the outcome of each question.
 
+## What it refuses
+
+- A credential, account or address that no request could use, when the host names it.
+- A key that is not PKCS#8 (`BEGIN PRIVATE KEY`), which is what Google issues, and an
+  address that is not HTTPS. Plain HTTP is taken from the same machine only.
+- A redirect, and a reply of more than 1 MiB.
+
 ## Differences from the incumbent
 
-- A request may take ten seconds. The incumbent sets no limit. One that takes longer fails
-  its row, as a lost connection does, and is not sent again: only a refusal that may pass
-  is, up to three times in all. A question takes 40.75 seconds at most (`LONGEST`).
-- A redirect is a refusal. The incumbent follows it.
-- A reply of more than 1 MiB is refused.
+- A request may take ten seconds. One that takes longer fails its row, as a lost connection
+  does, and is not sent again: only a refusal that may pass is, up to three times in all. A
+  question takes 40.75 seconds at most (`LONGEST`).
 - A token is kept for the whole process, until five minutes before it ends or a request is
   refused with 401. The incumbent signs in again for every job.
 - An `expires_in` that is not a whole number counts as none left, so the next question
   signs in again.
-- Of a refused sign-in the row says the error code. The incumbent also copies the
-  description, which can name the service account.
-- A credential, account or address that no request could use is refused when the host
-  names it. The incumbent starts, and then fails each row.
-- The credential's key has to be PKCS#8 (`BEGIN PRIVATE KEY`), which is what Google
-  issues, and its addresses HTTPS. Plain HTTP is taken from the same machine only.
 - Three messages differ: of a payload without a price, of a sign-in reply that is cut
   off, and of a refusal that says nothing under a status phrase of its own.
 - The fields of a body come in another order.
