@@ -7,7 +7,8 @@ The opt-in `native-postgres` feature runs two of the worker's scheduled jobs.
   and leaves the return open if the refund is refused or cannot be asked for.
 - `fulfillment.return-label-purchase-reconciliation` finds out what became of a label
   purchase that was started and never settled. It attaches a label it finds to a
-  return that still waits for one, and marks the purchase failed when there is none.
+  return that still waits for one. A purchase without one stays open until 30 minutes
+  after it was started, since its label may still appear, and is then marked failed.
 
 Neither buys a label. A refund is only asked for after EasyPost says that none was
 asked for yet, so a pass that ends before it recorded the answer asks how the refund
@@ -22,8 +23,8 @@ account with `chase_sets_easypost::keep` before the first pass.
   with the refund's operation, and the attached label with its purchase. A purchase
   is therefore never left at `provider-succeeded`, and one the incumbent left there is
   settled like any other.
-- A purchase that could not be settled goes behind the others, and is tried again
-  after about ten minutes instead of five. The incumbent leaves it first in line, so
+- A purchase that could not be settled, or whose label may still appear, goes behind
+  the others, and is tried again after about ten minutes instead of five. The incumbent leaves it first in line, so
   a hundred of them would hold up every later one.
 - A fact recorded while the refund is asked for does not matter unless the parcel is
   in custody by then. The incumbent refuses any, and settles on its next pass. If the
@@ -62,6 +63,7 @@ The host binds Fulfillment and the control plane. The target role needs:
 - SELECT and INSERT on `event_store_events`, and USAGE on its position sequence
 
 Before the cutover, confirm that the worker's pods reach EasyPost directly, since the
-host uses no proxy, and that the configured address is the one that sells labels: an
-address that answers 404 to every request would mark each stale purchase failed for
-good.
+host uses no proxy, and that the configured address is the one that sells labels. An
+address that answers 404 to every request settles nothing: a stale purchase is
+`not-purchased` only when EasyPost lists the account's latest hundred shipments and
+none of them is this one.

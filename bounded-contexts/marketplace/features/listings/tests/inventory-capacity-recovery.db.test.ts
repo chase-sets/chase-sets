@@ -1,5 +1,5 @@
 import { listingTestCommand } from "./listing-attempt-test-support";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase, eventSubscriptionSchemaSql } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -28,6 +28,7 @@ import {
   marketplaceSupplyCheckpointKey,
 } from "../integrations/supply/listing-stock-reaction";
 import { buildMarketplaceInventoryProjectionHandlers } from "../integrations/supply/supply-projection";
+import { LISTINGS_CREATED_FOR_ITEMS_SQL } from "../read-model/created-listings";
 import { buildMarketplaceListingProjectionHandlers } from "../read-model/projection";
 import { createListingActionAttentionSourceFromReadModel } from "../read-model/seller-attention-source";
 
@@ -308,6 +309,62 @@ describeDb("inventory capacity recovery through stored events and projections", 
     },
   );
 
+  it("saves no snapshot of a quantity change that only replayed the same request's earlier write", async () => {
+    const f = await fixture(pools.marketplace, 3);
+    const listingId = "lst_replayed";
+    const streamId = `marketplace.listing-${listingId}`;
+    await f.create(listingId, 1);
+    const change = (quantityCap: number) =>
+      listingTestCommand("listing.update-quantity", { accountId: "acc_seller", listingId, quantityCap });
+    const quote = await f.listings.previewListingTerms({ accountId: "acc_seller", priceAmount: "10.00" });
+    const raise = { ...change(3), feeQuoteFingerprint: quote.fee_quote_fingerprint };
+    const purchaseLimits = { maxUnitsPerOrder: null, maxUnitsPerDay: null, maxUnitsPerCustomerAccount: null };
+    let raced = false;
+    const racingStore: EventStore = {
+      ...f.store,
+      readStream: async (input) => {
+        const read = await f.store.readStream(input);
+        if (!raced && input.streamId === streamId) {
+          raced = true;
+          // After the retry found no receipt: the first request commits, the seller lowers the quantity again,
+          // and the stream becomes due for a snapshot.
+          await f.listings.updateListingQuantityCap(raise, context);
+          await f.listings.updateListingQuantityCap(change(1), context);
+          await f.store.appendToStream({
+            streamId,
+            expectedVersion: (await f.events(listingId)).length,
+            context,
+            events: Array.from({ length: 100 }, () => ({
+              eventType: "marketplace.listing.purchase-limits-updated",
+              payload: { purchaseLimits },
+            })),
+          });
+        }
+        return read;
+      },
+    };
+    const query = vi.spyOn(pools.marketplace, "query");
+    try {
+      await f.restart(undefined, racingStore).updateListingQuantityCap(raise, context);
+      const { length } = await f.events(listingId);
+      await f.listings.updateListingPurchaseLimits(
+        listingTestCommand("listing.update-purchase-limits", {
+          accountId: "acc_seller",
+          listingId,
+          purchaseLimits: { maxUnitsPerOrder: 1 },
+        }),
+        context,
+      );
+      const saves = query.mock.calls.filter(([sql]) =>
+        String(sql).includes("INSERT INTO event_store_aggregate_snapshots"),
+      );
+      expect(saves.map(([, params]) => params?.slice(0, 2))).toEqual([[streamId, length + 1]]);
+      expect(saves[0]?.[1]?.[3]).toMatchObject({ quantityCap: 1, purchaseLimits: { maxUnitsPerOrder: 1 } });
+    } finally {
+      query.mockRestore();
+    }
+  });
+
   it("recovers from existing item-created/adjusted availability callbacks without publishing from attention reads", async () => {
     const f = await fixture(pools.marketplace, 1);
     await f.create("lst_adjust", 1);
@@ -345,6 +402,239 @@ describeDb("inventory capacity recovery through stored events and projections", 
   });
 });
 
+describeDb("finding the Listings already created for a stock item", () => {
+  let pools: Readonly<Record<"marketplace", PgTransactionalPool>>;
+  beforeAll(async () => {
+    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, contextNames, "marketplace_created_listings");
+    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
+    pools = createMultiContextTestPools(urls);
+  });
+  beforeEach(async () => {
+    await resetMultiContextTestSchemas(pools);
+    await bootstrapContextDatabase(marketplaceModule, pools.marketplace);
+  });
+  afterAll(async () => closeMultiContextTestPools(pools));
+
+  const capacityStream = "marketplace.inventory-listing-capacity-inv_shared";
+  const createdIndex = "marketplace_listing_created_item_idx";
+  const createdIndexMigration = "20261225_marketplace_listing_created_item_index";
+
+  /** Listings made before the registry existed: only their creation events name the item. */
+  async function forgetRegistry() {
+    await pools.marketplace.query("DELETE FROM event_store_events WHERE stream_id = $1", [capacityStream]);
+    await pools.marketplace.query("DELETE FROM event_store_streams WHERE stream_id = $1", [capacityStream]);
+  }
+
+  async function registered() {
+    const events = await createPostgresEventStore({ pool: pools.marketplace }).readStream({ streamId: capacityStream });
+    return events.flatMap((event) => (event.payload as { listingIds?: string[] }).listingIds ?? []).sort();
+  }
+
+  /** Creations of other sellers' Listings, each for an item of its own. */
+  async function unrelatedListings(count: number) {
+    await pools.marketplace.query(
+      `INSERT INTO event_store_streams (stream_id, current_version, updated_at)
+       SELECT 'marketplace.listing-lst_other_' || number, 1, now() FROM generate_series(1, $1::integer) AS number`,
+      [count],
+    );
+    await pools.marketplace.query(
+      `INSERT INTO event_store_events (
+         event_id, stream_id, stream_version, tenant_id, stream_context_name, stream_category,
+         event_type, payload, occurred_at, recorded_at, performed_by_user_id, for_account_id
+       )
+       SELECT 'evt_other_' || number, 'marketplace.listing-lst_other_' || number, 1, 'tnt_test', 'marketplace',
+         'marketplace.listing', 'marketplace.listing.created',
+         jsonb_build_object('listingId', 'lst_other_' || number, 'inventoryItemId', 'inv_other_' || number),
+         now(), now(), 'usr_other', 'acc_other'
+       FROM generate_series(1, $1::integer) AS number`,
+      [count],
+    );
+    await pools.marketplace.query("ANALYZE event_store_events");
+  }
+
+  const draft = (listingId: string) =>
+    listingTestCommand("listing.create", {
+      accountId: "acc_seller" as never,
+      inventoryItemId: "inv_shared",
+      priceAmount: "10.00",
+      priceCurrencyCode: "USD",
+      quantityCap: 1,
+      listingIdOverride: listingId as never,
+    });
+
+  it.each([
+    { name: "none", earlier: [] },
+    { name: "one", earlier: ["lst_one"] },
+    { name: "several, one of them withdrawn", earlier: ["lst_b", "lst_a", "lst_withdrawn"] },
+  ])("registers the item's earlier Listings with its next one: $name", async ({ earlier }) => {
+    const f = await fixture(pools.marketplace, 5);
+    await unrelatedListings(3);
+    for (const listingId of earlier) await f.listings.createListing(draft(listingId), context);
+    if (earlier.includes("lst_withdrawn"))
+      await f.listings.withdrawListing(
+        listingTestCommand("listing.withdraw", { accountId: "acc_seller", listingId: "lst_withdrawn" }),
+        context,
+      );
+    await forgetRegistry();
+
+    expect([...(await f.listings.findListingIdsByInventoryItem(["inv_shared", "inv_other_2", "inv_never"]))]).toEqual([
+      ["inv_shared", [...earlier].sort()],
+      ["inv_other_2", ["lst_other_2"]],
+      ["inv_never", []],
+    ]);
+    await f.listings.createListing(draft("lst_next"), context);
+    expect(await registered()).toEqual([...earlier, "lst_next"].sort());
+  });
+
+  it("reads the same rows for an item's first Listing however many unrelated Listings exist", async () => {
+    const f = await fixture(pools.marketplace, 5);
+    async function readsOfFirstListing(listingId: string) {
+      const reads = { queries: 0, rows: 0 };
+      const counted = {
+        connect: () => pools.marketplace.connect(),
+        query: async (sql: string, values?: readonly unknown[]) => {
+          const result = await pools.marketplace.query(sql, values);
+          reads.queries += 1;
+          reads.rows += result.rows.length;
+          return result;
+        },
+      } as PgTransactionalPool;
+      await f
+        .restart(undefined, createPostgresEventStore({ pool: counted }), counted)
+        .createListing(draft(listingId), context);
+      await pools.marketplace.query("DELETE FROM event_store_events WHERE stream_id = $1", [
+        `marketplace.listing-${listingId}`,
+      ]);
+      await forgetRegistry();
+      return reads;
+    }
+    const alone = await readsOfFirstListing("lst_alone");
+    await unrelatedListings(1_200);
+    expect(await readsOfFirstListing("lst_among_many")).toEqual(alone);
+  });
+
+  it("keeps one Listing for an item when the first is still being written as the second looks for it", async () => {
+    const f = await fixture(pools.marketplace, 5);
+    const writer = await pools.marketplace.connect();
+    let written!: () => void;
+    let finish!: () => void;
+    const firstWritten = new Promise<void>((resolve) => (written = resolve));
+    const commitAllowed = new Promise<void>((resolve) => (finish = resolve));
+    const slowStore: EventStore = {
+      ...f.store,
+      appendToStreams: async (inputs) => {
+        await writer.query("BEGIN");
+        const results = await f.store.appendToStreamsInTransaction(writer, inputs);
+        written();
+        await commitAllowed;
+        await writer.query("COMMIT");
+        return results;
+      },
+    };
+    let secondAppends = 0;
+    const secondStore: EventStore = {
+      ...f.store,
+      appendToStreams: (inputs) => {
+        secondAppends += 1;
+        finish();
+        return f.store.appendToStreams!(inputs);
+      },
+    };
+    const list = (runtime: typeof f.listings, idempotencyKey: string, earlierListingIds: readonly string[]) =>
+      runtime.createListingForUnlistedStock(
+        {
+          accountId: "acc_seller" as never,
+          inventoryItemId: "inv_shared",
+          priceAmount: "10.00",
+          priceCurrencyCode: "USD",
+          idempotencyKey,
+          earlierListingIds,
+        },
+        context,
+      );
+    try {
+      const first = list(f.restart(undefined, slowStore), "unlisted_stock_first_writer", []);
+      await firstWritten;
+      const second = f.restart(undefined, secondStore);
+      // The first Listing is not committed, so the second seller's request cannot see it and goes on to append.
+      const earlier = await second.findListingIdsByInventoryItem(["inv_shared"]);
+      expect(earlier.get("inv_shared")).toEqual([]);
+      await expect(list(second, "unlisted_stock_second_writer", earlier.get("inv_shared")!)).rejects.toMatchObject({
+        code: "already-listed",
+      });
+      expect(secondAppends).toBe(1);
+      expect(await registered()).toEqual([(await first).listingId]);
+    } finally {
+      finish();
+      writer.release();
+    }
+  });
+
+  it("lists an item once and registers every Listing when many first requests arrive together", async () => {
+    const f = await fixture(pools.marketplace, 5);
+    const attempts = await Promise.allSettled(
+      Array.from({ length: 4 }, async (_, index) => {
+        const runtime = f.restart();
+        return runtime.createListingForUnlistedStock(
+          {
+            accountId: "acc_seller" as never,
+            inventoryItemId: "inv_shared",
+            priceAmount: "10.00",
+            priceCurrencyCode: "USD",
+            idempotencyKey: `unlisted_stock_together_${index}`,
+            earlierListingIds: (await runtime.findListingIdsByInventoryItem(["inv_shared"])).get("inv_shared")!,
+          },
+          context,
+        );
+      }),
+    );
+    const listed = attempts.flatMap((attempt) => (attempt.status === "fulfilled" ? [attempt.value.listingId] : []));
+    expect(listed).toHaveLength(1);
+    for (const attempt of attempts)
+      if (attempt.status === "rejected") expect(attempt.reason).toMatchObject({ code: "already-listed" });
+
+    // Ordinary creation allows several Listings of one item, and none may be missing from the registry.
+    await f.listings.withdrawListing(
+      listingTestCommand("listing.withdraw", { accountId: "acc_seller", listingId: listed[0]! }),
+      context,
+    );
+    await forgetRegistry();
+    const together = ["lst_first", "lst_second", "lst_third"];
+    await Promise.all(together.map((listingId) => f.restart().createListing(draft(listingId), context)));
+    expect(await registered()).toEqual([...listed, ...together].sort());
+  });
+
+  it("finds them through its own index, which a failed earlier build does not leave unusable", async () => {
+    const pool = pools.marketplace;
+    const index = async () =>
+      (
+        await pool.query<{ valid: boolean; definition: string }>(
+          `SELECT indisvalid AND indisready AS valid, pg_get_indexdef(indexrelid) AS definition
+           FROM pg_index WHERE indexrelid = to_regclass($1)`,
+          [createdIndex],
+        )
+      ).rows;
+    const fresh = await index();
+    expect(fresh).toMatchObject([{ valid: true }]);
+
+    await unrelatedListings(5_000);
+    const plan = await pool.query<{ "QUERY PLAN": string }>(`EXPLAIN ${LISTINGS_CREATED_FOR_ITEMS_SQL}`, [
+      [JSON.stringify("inv_other_7"), JSON.stringify("inv_never")],
+    ]);
+    expect(plan.rows.map((row) => row["QUERY PLAN"]).join("\n")).toContain(createdIndex);
+
+    // A concurrent build that stops part way leaves an invalid index and no ledger row.
+    await pool.query(`DROP INDEX ${createdIndex}`);
+    await expect(
+      pool.query(`CREATE UNIQUE INDEX CONCURRENTLY ${createdIndex} ON event_store_events (event_type)`),
+    ).rejects.toMatchObject({ code: "23505" });
+    expect(await index()).toMatchObject([{ valid: false }]);
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [createdIndexMigration]);
+    await bootstrapContextDatabase(marketplaceModule, pool);
+    expect(await index()).toEqual(fresh);
+  });
+});
+
 async function fixture(pool: PgTransactionalPool, total: number) {
   const store = createPostgresEventStore({ pool });
   const restart = (
@@ -352,11 +642,12 @@ async function fixture(pool: PgTransactionalPool, total: number) {
       typeof createMarketplaceListingRuntime
     >[0]["listingEvidencePolicyEvaluator"],
     eventStore: EventStore = store,
+    db: PgTransactionalPool = pool,
   ) =>
     createMarketplaceListingRuntime({
       eventStore,
-      db: pool,
-      checkpointStore: createPostgresProjectionStore({ db: pool }),
+      db,
+      checkpointStore: createPostgresProjectionStore({ db }),
       listingEvidencePolicyEvaluator,
       commercialTermsResolver: {
         resolveListingTerms: async ({ amount, accountId }: { amount: string; accountId: string }) => ({

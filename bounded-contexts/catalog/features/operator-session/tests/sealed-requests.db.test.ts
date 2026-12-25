@@ -232,6 +232,48 @@ describeDb("durable Scope Sync sealed requests", () => {
     ]);
   });
 
+  it("fails the child at once, as reported by the extension, when the extension broke before it had a result", async () => {
+    const h = await harness();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const failure = { kind: "failure", code: "extension-unavailable", endpointCode: null };
+    expect(await (await h.send(JSON.stringify(failure))).json()).toEqual(failure);
+    expect(await h.settle()).toMatchObject({
+      status: "failed",
+      units: [{ state: "failed", errorMessage: "extension-unavailable" }],
+    });
+    expect(failureLines(warn)).toEqual([
+      expect.objectContaining({ failureCode: "extension-unavailable", reason: "extension-reported" }),
+    ]);
+  });
+
+  // The extension sends no failure after a part: only a browser that stops storing its pairing
+  // breaks that late, and it then stops sending. So the attempt's own limit settles the child.
+  it("refuses a failure once a part is staged, and closes the child when the attempt runs out", async () => {
+    const h = await harness();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect((await h.send(JSON.stringify(sealedPost()), 0)).status).toBe(200);
+    const refused = await h.send(
+      JSON.stringify({ kind: "failure", code: "extension-unavailable", endpointCode: null }),
+    );
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ code: "observation-manifest-mismatch" });
+    expect(await h.settle()).toMatchObject({ status: "running" });
+    await h.pool.query(
+      "UPDATE catalog_set_name_requests SET attempt_until = clock_timestamp() WHERE closed_at IS NULL",
+    );
+    // One turn closes the child. The batch settles once its own claim from the turn above has expired.
+    await expect
+      .poll(() => h.settle(), { interval: 250, timeout: 15_000 })
+      .toMatchObject({
+        status: "failed",
+        units: [{ state: "failed", errorMessage: "extension-unavailable" }],
+      });
+    expect(failureLines(warn)).toEqual([
+      expect.objectContaining({ failureCode: "extension-unavailable", reason: "deadline-expired" }),
+    ]);
+    expect(await h.events()).toEqual([]);
+  });
+
   it("keeps and logs the value-free response shape the extension reports", async () => {
     const h = await harness();
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

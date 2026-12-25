@@ -5,6 +5,19 @@ const file = new URL("../../../packages/design-system/ROUTE_VISUAL_CONTRACT.json
 
 export const readRouteContract = () => JSON.parse(readFileSync(file, "utf8"));
 
+/** Fails with `message` once `ms` have passed. Playwright's own limits do not end a wait on a frozen page. */
+export async function within(ms, work, message) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The states a route draws, each with what it takes to draw it. A loading page is on its way to the ready one. */
 export function drawnStates(route) {
   return Object.entries(route.states)

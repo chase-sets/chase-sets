@@ -339,7 +339,7 @@ const rollbackValues = {
     },
   },
   components: {
-    "platform-worker": { enabled: true, kind: "worker" },
+    "platform-worker": { enabled: true, kind: "worker", replicas: 1 },
     "platform-bootstrap": { enabled: true, kind: "job", job: { hook: { enabled: true } } },
   },
 };
@@ -348,7 +348,7 @@ function helmHistory(entries) {
   return JSON.stringify(entries);
 }
 
-function rollbackWorkloadList(image = rollbackImageRef) {
+function rollbackWorkloadList(image = rollbackImageRef, { replicas = 1, readyReplicas = replicas } = {}) {
   return JSON.stringify({
     apiVersion: "v1",
     kind: "List",
@@ -364,12 +364,14 @@ function rollbackWorkloadList(image = rollbackImageRef) {
           },
         },
         spec: {
+          replicas,
           template: {
             spec: {
               containers: [{ name: "platform-worker", image }],
             },
           },
         },
+        status: { readyReplicas },
       },
       {
         apiVersion: "batch/v1",
@@ -487,8 +489,14 @@ function successfulSpawn(calls) {
   return (command, args, options) => {
     calls.push({ command, args, options });
     const child = new EventEmitter();
+    child.stdout = new EventEmitter();
     child.stdin = { end: () => {} };
-    queueMicrotask(() => child.emit("close", 0));
+    queueMicrotask(() => {
+      if (args[0] === "get" && args[1]?.startsWith("rollout/")) {
+        child.stdout.emit("data", '{"status":{"phase":"Healthy"}}');
+      }
+      child.emit("close", 0);
+    });
     return child;
   };
 }
@@ -3089,24 +3097,197 @@ describe("platform Kubernetes deployment", () => {
         expectMarkerRefused(await expectRetained({ source }));
       });
 
+      it("retains a stale Helm recovery successor changing its group", async () => {
+        const control = await collect({ current: recovery, source: revise(recoveryDocument, driftRecovery) });
+        expect(queuedIds(control)).toEqual([91002]);
+        const census = await expectRetained({
+          current: recovery,
+          source: revise(recoveryDocument, driftRecovery, (document) =>
+            document.setIn(["concurrency", "group"], "platform-registry-mutation-v2"),
+          ),
+        });
+        expect(() => assertExclusiveProductionHelmWriter(census, { currentRunId: "91001" })).toThrow(
+          /only active writer; observed 2/,
+        );
+      });
+
+      // The recovery's group is already the constant one, so its jobs and env cannot start it early.
       it.each([
-        ["its group", (document) => document.setIn(["concurrency", "group"], "platform-registry-mutation-v2")],
-        ...recoveryJobIds.map((id) => [`job ${id}`, (document) => document.deleteIn(["jobs", id])]),
-        ["an added workflow-level env.BASH_ENV", addWorkflowBashEnv],
-      ])(
-        "projects the real stale Helm recovery contract, retaining a successor changing %s",
-        async (_label, change) => {
-          const control = await collect({ current: recovery, source: revise(recoveryDocument, driftRecovery) });
-          expect(queuedIds(control)).toEqual([91002]);
-          const census = await expectRetained({
-            current: recovery,
-            source: revise(recoveryDocument, driftRecovery, change),
-          });
-          expect(() => assertExclusiveProductionHelmWriter(census, { currentRunId: "91001" })).toThrow(
-            /only active writer; observed 2/,
+        ...recoveryJobIds.map((id) => [`removing job ${id}`, (document) => document.deleteIn(["jobs", id])]),
+        ["adding a workflow-level env.BASH_ENV", addWorkflowBashEnv],
+      ])("admits a waiting stale Helm recovery successor %s", async (_label, change) => {
+        const result = await collect({ current: recovery, source: revise(recoveryDocument, change) });
+        expect(queuedIds(result)).toEqual([91002]);
+        expect(assertExclusiveProductionHelmWriter(result.census, { currentRunId: "91001" }).id).toBe(91001);
+      });
+
+      describe("successor holding the constant release group", () => {
+        const holdConstantGroup = (document) =>
+          document.set(
+            "concurrency",
+            document.createNode({ group: "platform-registry-mutation", "cancel-in-progress": false }),
           );
-        },
-      );
+        const dropDecommissionPlan = (document) => {
+          document.deleteIn(decommissionInput);
+          document.deleteIn(["jobs", "decommission-live-plan"]);
+        };
+        const reviseConstant = (...changes) => revise(deployDocument, holdConstantGroup, ...changes);
+        const constantSource = reviseConstant();
+        const expectConstantControlAdmitted = async () =>
+          expect(queuedIds(await collect({ source: constantSource }))).toEqual([91002]);
+
+        it.each([
+          ["nothing else changed", () => {}],
+          ["the decommission plan retired", dropDecommissionPlan],
+          [
+            "an added job",
+            (document) =>
+              document.setIn(
+                ["jobs", "synthetic-job"],
+                document.createNode({ "runs-on": "ubuntu-latest", steps: [{ run: "echo synthetic" }] }),
+              ),
+          ],
+          ["a removed job", (document) => document.deleteIn(["jobs", "notify-production-rollback-incident"])],
+          ["a changed job if", (document) => document.setIn(["jobs", "resolve-release", "if"], "always()")],
+          [
+            "changed job needs",
+            (document) =>
+              document.setIn(["jobs", "deploy-production", "needs"], document.createNode(["resolve-release"])),
+          ],
+          ["workflow-level env", addWorkflowBashEnv],
+          [
+            "workflow-level defaults",
+            (document) => document.set("defaults", document.createNode({ run: { shell: "bash" } })),
+          ],
+        ])("admits a waiting successor with %s", async (_label, change) => {
+          const source = reviseConstant(change);
+          for (const status of ["pending", "queued"]) {
+            const result = await collect({ source, successor: { status } });
+            expect(queuedIds(result)).toEqual([91002]);
+            expect(writerIds(result)).toEqual([91001]);
+            expect(() => assertExclusiveMarkerWriter(result.census, "91001")).not.toThrow();
+          }
+        });
+
+        it.each([
+          ["cancels the run in progress", (document) => document.setIn(["concurrency", "cancel-in-progress"], true)],
+          [
+            "computes whether to cancel",
+            (document) => document.setIn(["concurrency", "cancel-in-progress"], "${{ false }}"),
+          ],
+          ["omits cancel-in-progress", (document) => document.deleteIn(["concurrency", "cancel-in-progress"])],
+          ["adds another concurrency key", (document) => document.setIn(["concurrency", "synthetic"], "value")],
+          ["names another group", (document) => document.setIn(["concurrency", "group"], "platform-registry-other")],
+          [
+            "computes the group",
+            (document) => document.setIn(["concurrency", "group"], "${{ 'platform-registry-mutation' }}"),
+          ],
+          ["uses the short concurrency form", (document) => document.set("concurrency", "platform-registry-mutation")],
+          [
+            "holds the group in one job only",
+            (document) => {
+              document.delete("concurrency");
+              document.setIn(["jobs", "deploy-production", "concurrency"], "platform-registry-mutation");
+            },
+          ],
+          ["has another name", (document) => document.set("name", "Platform Deploy Synthetic")],
+        ])("retains a successor that %s", async (_label, change) => {
+          await expectConstantControlAdmitted();
+          expectMarkerRefused(await expectRetained({ source: reviseConstant(dropDecommissionPlan, change) }));
+        });
+
+        it.each([
+          ["has started", { successor: { status: "in_progress" } }],
+          ["waits on an environment", { successor: { status: "waiting" } }],
+          ["was only requested", { successor: { status: "requested" } }],
+          ["is a rerun", { successor: { run_attempt: 2 } }],
+          ["has job records", { jobs: { total_count: 1, jobs: [{ status: "queued", started_at: null }] } }],
+          ["is not on main", { successor: { head_branch: "untrusted" } }],
+          ["was not dispatched", { successor: { event: "push" } }],
+          ["belongs to another workflow id", { successor: { workflow_id: 911 } }],
+        ])("retains a successor that %s", async (_label, overrides) => {
+          await expectConstantControlAdmitted();
+          expectMarkerRefused(await expectRetained({ source: constantSource, ...overrides }));
+        });
+
+        it("retains the successor when the current run is not proven to hold the group", async () => {
+          await expectConstantControlAdmitted();
+          const currentSource = revise(deployDocument, (document) => document.delete("concurrency"));
+          expectMarkerRefused(await expectRetained({ source: constantSource, currentSource }));
+        });
+      });
+
+      describe("marker refusal detail", () => {
+        const refusal = (census) => {
+          try {
+            assertExclusiveMarkerWriter(census, "91001");
+          } catch (error) {
+            return error.message;
+          }
+          throw new Error("expected the marker to refuse");
+        };
+
+        it.each([
+          [
+            "definition drift",
+            { source: revise(deployDocument, addWorkflowBashEnv) },
+            "run 91002 (pending): its workflow definition neither uses the constant release group nor matches this run's",
+          ],
+          [
+            "a started run",
+            { successor: { status: "in_progress" } },
+            "run 91002 (in_progress): it is not waiting to start",
+          ],
+          ["a rerun", { successor: { run_attempt: 2 } }, "run 91002 (pending): it is a rerun"],
+          [
+            "job records",
+            { jobs: { total_count: 1, jobs: [{ status: "queued", started_at: null }] } },
+            "run 91002 (pending): it already has job records",
+          ],
+          [
+            "the other writer workflow",
+            { successor: { name: "Platform Production Stale Helm Recovery", path: recoveryPath, workflow_id: 911 } },
+            "run 91002 (pending): it is a different production workflow",
+          ],
+          [
+            "an unproven identity",
+            { successor: { head_branch: "untrusted" } },
+            "run 91002 (pending): it is not a verified dispatch of this workflow on main",
+          ],
+          [
+            "an unproven current run",
+            { currentSource: driftedDeploySource },
+            "run 91002 (pending): this run's own workflow definition could not be confirmed",
+          ],
+        ])("names the other run for %s", async (_label, overrides, detail) => {
+          const { census } = await collect(overrides);
+          expect(refusal(census)).toBe(`active or conflicting production writer: ${detail}`);
+        });
+
+        it("quotes nothing from the other run beyond its id and status", async () => {
+          const { census } = await collect({
+            source: revise(deployDocument, (document) => document.set("name", "SYNTHETIC-PRIVATE-NAME")),
+            successor: { display_title: "SYNTHETIC-PRIVATE-TITLE", actor: { login: "SYNTHETIC-PRIVATE-ACTOR" } },
+          });
+          expect(refusal(census)).toContain("run 91002 (pending)");
+          expect(refusal(census)).not.toMatch(/SYNTHETIC|\n/);
+        });
+
+        it("names at most five runs and counts the rest", async () => {
+          const { census } = await collect({ successor: { status: "in_progress" } });
+          const [other] = census.conflictingRuns;
+          const conflictingRuns = Array.from({ length: 101 }, (_, index) => ({ ...other, id: 92001 + index }));
+          const message = refusal({ ...census, conflictingRuns });
+          expect(message.match(/run \d+ \(/g)).toHaveLength(5);
+          expect(message).toMatch(/; and 96 more$/);
+        });
+
+        it("still refuses a census that carries no detail", async () => {
+          const { census } = await collect({ successor: { status: "in_progress" } });
+          delete census.conflictingRuns;
+          expect(refusal(census)).toBe("active or conflicting production writer");
+        });
+      });
     });
   });
 
@@ -4090,6 +4271,7 @@ describe("platform Kubernetes deployment", () => {
       sourceDescription: "Upgrade complete",
       pendingDescription: "Preparing upgrade",
       issueNumber: 7504,
+      platformDigest: rollbackDigest,
       registryName: "chase-sets",
       repository: "chase-sets-platform",
       tag: rollbackTag,
@@ -4111,8 +4293,10 @@ describe("platform Kubernetes deployment", () => {
         { code: 0, stdout: helmHistory(admittedHistory) },
         { code: 0, stdout: JSON.stringify(rollbackValues) },
         { code: 0, stdout: rollbackWorkloadList() },
+        { code: 0, stdout: rollbackWorkloadList(rollbackImageRef, { replicas: 0 }) },
         { code: 0, stdout: helmHistory(admittedHistory) },
         { code: 0, stdout: helmHistory(recoveredHistory) },
+        { code: 0, stdout: rollbackWorkloadList() },
         { code: 0, stdout: helmHistory(recoveredHistory) },
       ]),
     });
@@ -4126,8 +4310,11 @@ describe("platform Kubernetes deployment", () => {
         pendingRevision: 309,
         sourceUpdated: "2026-08-24T15:35:51Z",
         pendingUpdated: "2026-08-24T16:57:26Z",
+        pendingStatus: "pending-upgrade",
+        workloadReplicas: [{ releaseReplicas: 1, desiredReplicas: 0, readyReplicas: 0 }],
       },
       rollback: { result: "success", rollbackIdentity: { resultingRevision: 310 } },
+      postRecoveryReplicas: [{ releaseReplicas: 1, desiredReplicas: 1, readyReplicas: 1 }],
     });
     expect(admissions).toHaveLength(1);
     expect(rollback).toHaveBeenCalledTimes(1);
@@ -4144,6 +4331,7 @@ describe("platform Kubernetes deployment", () => {
       sourceDescription: "Upgrade complete",
       pendingDescription: "Preparing upgrade",
       issueNumber: 7504,
+      platformDigest: rollbackDigest,
       registryName: "chase-sets",
       repository: "chase-sets-platform",
       tag: rollbackTag,
@@ -4194,6 +4382,7 @@ describe("platform Kubernetes deployment", () => {
       sourceDescription: "Upgrade complete",
       pendingDescription: "Preparing upgrade",
       issueNumber: 7504,
+      platformDigest: rollbackDigest,
       registryName: "chase-sets",
       repository: "chase-sets-platform",
       tag: rollbackTag,
@@ -4247,6 +4436,7 @@ describe("platform Kubernetes deployment", () => {
         { code: 0, stdout: helmHistory(history) },
         { code: 0, stdout: JSON.stringify(rollbackValues) },
         { code: 0, stdout: rollbackWorkloadList() },
+        { code: 0, stdout: rollbackWorkloadList() },
         {
           code: 0,
           stdout: helmHistory([
@@ -4289,6 +4479,7 @@ describe("platform Kubernetes deployment", () => {
 
   it.each([
     ["wrong source revision", { sourceRevision: 307 }],
+    ["pending rollback under the pending-upgrade shape", { pendingStatus: "pending-rollback" }],
     ["wrong source status", { sourceStatus: "superseded" }],
     ["wrong source description", { sourceDescription: "Install complete" }],
     ["wrong pending status", { pendingStatus: "failed" }],
@@ -4317,6 +4508,262 @@ describe("platform Kubernetes deployment", () => {
         pendingDescription: "Preparing upgrade",
       }),
     ).toThrow(/Stale pending-upgrade recovery/);
+  });
+
+  describe("stale Helm recovery of workload replicas and interrupted rollbacks", () => {
+    const hookFailure = 'Upgrade "proof" failed: pre-upgrade hooks failed: timed out waiting for the condition';
+    const at = (revision, status, description) => ({
+      revision,
+      status,
+      description,
+      updated: `2026-12-24T10:0${revision % 10}:00Z`,
+    });
+    const pendingUpgrade = [at(801, "deployed", "Rollback to 799"), at(802, "pending-upgrade", "Preparing upgrade")];
+    const pendingRollback = [
+      at(801, "deployed", "Rollback to 799"),
+      at(802, "failed", hookFailure),
+      at(803, "pending-rollback", "Rollback to 801"),
+    ];
+    const recovered = (history) => [
+      { ...history[0], status: "superseded" },
+      ...history.slice(1),
+      at(history.at(-1).revision + 1, "deployed", "Rollback to 801"),
+    ];
+    const frontier = (history) => ({
+      release: "proof",
+      sourceRevision: 801,
+      sourceDescription: "Rollback to 799",
+      pendingRevision: history.at(-1).revision,
+      pendingDescription: history.at(-1).description,
+      pendingStatus: history.at(-1).status,
+    });
+    const quiesced = () => rollbackWorkloadList(rollbackImageRef, { replicas: 0 });
+
+    async function recover(
+      history,
+      { values = rollbackValues, live = rollbackWorkloadList(), after, platformDigest = rollbackDigest } = {},
+    ) {
+      const calls = [];
+      const rollback = vi.fn(async () => ({
+        action: "rollback",
+        result: "success",
+        rollbackIdentity: { sourceRevision: 801, resultingRevision: history.at(-1).revision + 1 },
+      }));
+      const result = await recoverStableStalePendingUpgrade({
+        ...frontier(history),
+        namespace: "production",
+        issueNumber: 9001,
+        registryName: "chase-sets",
+        repository: "chase-sets-platform",
+        tag: rollbackTag,
+        digest: rollbackDigest,
+        platformDigest,
+        lastKnownGoodCommit: rollbackTag,
+        releaseTag: "release-synthetic-proof",
+        env: { GITHUB_RUN_ID: "9001" },
+        readWriterCensus: async () => ({
+          schemaVersion: "github-actions-production-writer-census/v1",
+          currentRunId: "9001",
+          writerRuns: [{ id: 9001, name: "Platform Production Stale Helm Recovery", status: "in_progress" }],
+        }),
+        readOperationCensus: async () => ({
+          schemaVersion: "platform-kubernetes-helm-operation-census/v1",
+          activeOperations: [],
+        }),
+        rollback,
+        spawn: completedSpawn(
+          calls,
+          [
+            helmHistory(history),
+            JSON.stringify(values),
+            live,
+            quiesced(),
+            helmHistory(history),
+            helmHistory(recovered(history)),
+            after ?? rollbackWorkloadList(),
+            helmHistory(recovered(history)),
+          ].map((stdout) => ({ code: 0, stdout })),
+        ),
+      });
+      return { result, rollback };
+    }
+
+    it.each([
+      ["pending upgrade", pendingUpgrade],
+      ["pending rollback", pendingRollback],
+    ])("recovers a %s that left the worker at 0 and records both replica counts", async (_label, history) => {
+      const { result, rollback } = await recover(history);
+      expect(result).toMatchObject({
+        result: "success",
+        admission: {
+          pendingStatus: history.at(-1).status,
+          workloadReplicas: [{ releaseReplicas: 1, desiredReplicas: 0, readyReplicas: 0 }],
+        },
+        postRecoveryReplicas: [{ releaseReplicas: 1, desiredReplicas: 1, readyReplicas: 1 }],
+      });
+      expect(rollback).toHaveBeenCalledTimes(1);
+      expect(rollback.mock.calls[0][0].revision).toBe(801);
+    });
+
+    it.each([
+      ["still asks for 0", { replicas: 0 }, "needs 1, asks for 0 and has 0 ready"],
+      ["has no ready pod", { replicas: 1, readyReplicas: 0 }, "needs 1, asks for 1 and has 0 ready"],
+    ])("fails when the worker %s after the rollback", async (_label, replicas, reason) => {
+      const { result, rollback } = await recover(pendingUpgrade, {
+        after: rollbackWorkloadList(rollbackImageRef, replicas),
+      });
+      expect(rollback).toHaveBeenCalledTimes(1);
+      expect(result).toMatchObject({
+        result: "failure",
+        reason: expect.stringContaining(reason),
+        observations: { postRecoveryReplicas: [{ releaseReplicas: 1 }] },
+      });
+    });
+
+    it.each([
+      ["autoscaled", { replicas: 1, autoscaling: { enabled: true } }, "is autoscaled"],
+      ["without a replica count", { replicas: undefined }, "has no fixed replica count"],
+    ])("refuses a source worker %s before the rollback", async (_label, worker, reason) => {
+      const values = structuredClone(rollbackValues);
+      Object.assign(values.components["platform-worker"], worker);
+      const { result, rollback } = await recover(pendingUpgrade, { values });
+      expect(result).toMatchObject({ result: "refused", reason: expect.stringContaining(reason) });
+      expect(rollback).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["pending upgrade", pendingUpgrade],
+      ["pending rollback", pendingRollback],
+    ])("refuses a %s whose workloads were already partly patched", async (_label, history) => {
+      const { result, rollback } = await recover(history, {
+        live: rollbackWorkloadList(`registry.digitalocean.com/chase-sets/chase-sets-platform@${failedCandidateDigest}`),
+      });
+      expect(result).toMatchObject({ result: "refused", reason: expect.stringContaining("does not match") });
+      expect(rollback).not.toHaveBeenCalled();
+    });
+
+    const failedWith = (description) => [pendingRollback[0], at(802, "failed", description), pendingRollback[2]];
+    const liveWith = (kind, component, annotations = {}) => {
+      const list = JSON.parse(rollbackWorkloadList());
+      const labels = component ? { "app.kubernetes.io/component": component } : {};
+      list.items.push({
+        kind,
+        metadata: { name: `proof-chase-sets-platform-${component ?? "unlabeled"}`, labels, annotations },
+        spec: { template: { spec: { containers: [{ name: component ?? "unlabeled", image: rollbackImageRef }] } } },
+      });
+      return JSON.stringify(list);
+    };
+    const withDisabledComponent = {
+      ...rollbackValues,
+      components: { ...rollbackValues.components, added: { enabled: false, kind: "service", replicas: 1 } },
+    };
+
+    it.each([
+      ["Deployment that the source does not declare", "Deployment", "added", rollbackValues],
+      ["Deployment that the source has disabled", "Deployment", "added", withDisabledComponent],
+      ["Rollout", "Rollout", "added", rollbackValues],
+      ["Job", "Job", "added", rollbackValues],
+      ["Deployment without a component label", "Deployment", undefined, rollbackValues],
+      ["collector while the source has observability off", "Deployment", "observability-cluster", rollbackValues],
+    ])("refuses a live %s, even on the source image", async (_label, kind, component, values) => {
+      for (const history of [pendingUpgrade, pendingRollback]) {
+        const { result, rollback } = await recover(history, { values, live: liveWith(kind, component) });
+        expect(result).toMatchObject({
+          result: "refused",
+          reason: expect.stringContaining(
+            `do not exist in Helm revision 801: ${kind}/proof-chase-sets-platform-${component ?? "unlabeled"}`,
+          ),
+        });
+        expect(rollback).not.toHaveBeenCalled();
+      }
+    });
+
+    it.each([
+      ["hook Job", liveWith("Job", "added", { "helm.sh/hook": "pre-upgrade" }), rollbackValues],
+      [
+        "collector of the source",
+        liveWith("Deployment", "observability-cluster"),
+        { ...rollbackValues, observability: { enabled: true } },
+      ],
+    ])("still recovers beside a %s", async (_label, live, values) => {
+      const { result, rollback } = await recover(pendingUpgrade, { live, values });
+      expect(result).toMatchObject({ result: "success" });
+      expect(rollback).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["another digest", failedCandidateDigest, "not the reviewed"],
+      ["no digest", undefined, "platformDigest"],
+      ["a malformed digest", "sha256:abc", "platformDigest must be a sha256 digest"],
+    ])("refuses before the rollback when the reviewed record has %s", async (_label, digest, reason) => {
+      const { result, rollback } = await recover(pendingUpgrade, { platformDigest: digest ?? null });
+      expect(result).toMatchObject({ result: "refused", reason: expect.stringContaining(reason) });
+      expect(rollback).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["an upgrade that failed while patching", failedWith('Upgrade "proof" failed: cannot patch "x"')],
+      [
+        "an upgrade that failed in its post-upgrade hooks",
+        failedWith('Upgrade "proof" failed: post-upgrade hooks failed: x'),
+      ],
+      ["a canceled upgrade", failedWith('Upgrade "proof" failed: context canceled')],
+      ["another release's hook failure", failedWith(hookFailure.replace("proof", "other"))],
+      [
+        "an upgrade that is not failed",
+        [pendingRollback[0], { ...pendingRollback[1], status: "superseded" }, pendingRollback[2]],
+      ],
+      ["no failed upgrade", [pendingRollback[0], at(802, "pending-rollback", "Rollback to 801")]],
+      ["another rollback target", [...pendingRollback.slice(0, 2), at(803, "pending-rollback", "Rollback to 799")]],
+      ["a missing revision", [...pendingRollback.slice(0, 2), at(804, "pending-rollback", "Rollback to 801")]],
+      [
+        "a second failed upgrade",
+        [
+          ...pendingRollback.slice(0, 2),
+          at(803, "failed", hookFailure),
+          at(804, "pending-rollback", "Rollback to 801"),
+        ],
+      ],
+      ["a later revision", [...pendingRollback, at(804, "failed", hookFailure)]],
+    ])("refuses a pending rollback after %s", (_label, history) => {
+      expect(selectStableStalePendingUpgrade(pendingRollback, frontier(pendingRollback)).pending.revision).toBe(803);
+      const pending = history.findLast(({ status }) => status === "pending-rollback");
+      expect(() => selectStableStalePendingUpgrade(history, frontier([pending]))).toThrow(
+        "Stale pending-rollback recovery requires",
+      );
+    });
+
+    it("refuses other pending states and requires the failed upgrade to stay in the history", () => {
+      expect(() =>
+        selectStableStalePendingUpgrade(pendingUpgrade, {
+          ...frontier(pendingUpgrade),
+          pendingStatus: "pending-install",
+        }),
+      ).toThrow("pendingStatus must be pending-upgrade or pending-rollback");
+      const revisions = { sourceRevision: 801, pendingRevision: 803 };
+      const after = recovered(pendingRollback);
+      expect(verifyStalePendingRecoveryTransition(pendingRollback, after, revisions)).toEqual(after.at(-1));
+      expect(() =>
+        verifyStalePendingRecoveryTransition(
+          pendingRollback,
+          after.filter(({ revision }) => revision !== 802),
+          revisions,
+        ),
+      ).toThrow("removed required revision 802");
+    });
+  });
+
+  it("does not read an empty Argo Rollout answer as a finished rollout", async () => {
+    await expect(
+      promotePlatformRollouts({
+        values: sampleValues,
+        rolloutsEnabled: true,
+        release: "proof",
+        namespace: "staging",
+        timeout: "30s",
+        spawn: completedSpawn([], []),
+      }),
+    ).rejects.toThrow("kubectl returned no output for Argo Rollout");
   });
 
   it("verifies only the exact post-recovery revision and preserved pending frontier", () => {
@@ -5352,6 +5799,8 @@ describe("platform Kubernetes deployment", () => {
           "recover-stale-pending-upgrade",
           "--revision=308",
           "--pending-revision=309",
+          "--pending-status=pending-rollback",
+          `--platform-digest=${rollbackDigest}`,
           "--source-description=Upgrade complete",
           "--pending-description=Preparing upgrade",
           "--issue-number=7504",
@@ -5363,6 +5812,8 @@ describe("platform Kubernetes deployment", () => {
       command: "recover-stale-pending-upgrade",
       sourceRevision: "308",
       pendingRevision: "309",
+      pendingStatus: "pending-rollback",
+      platformDigest: rollbackDigest,
       sourceDescription: "Upgrade complete",
       pendingDescription: "Preparing upgrade",
       issueNumber: "7504",

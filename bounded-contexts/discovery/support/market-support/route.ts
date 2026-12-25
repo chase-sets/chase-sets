@@ -29,6 +29,8 @@ export function discoveryMarketRoutes(services: DiscoveryMarketServices) {
       reviewRole: readAccountReviewRoleFilter(c.req.query("role")),
       reviewLimit: Number(c.req.query("limit") ?? 10),
       reviewOffset: Number(c.req.query("offset") ?? 0),
+      listingsAfter: c.req.query("listingsAfter"),
+      boundedListingCount: c.req.query("listingCount") === "bounded",
     });
 
     if (!account) {

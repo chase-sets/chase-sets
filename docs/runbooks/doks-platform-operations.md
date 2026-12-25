@@ -10,7 +10,7 @@ This runbook is the current runtime-compute operating guide for staging and prod
 | Namespace | `chase-sets-platform` |
 | Ingress controller | `ingress-nginx` |
 | Runtime secret | `chase-sets-platform-runtime` |
-| Bootstrap hook | `platform-bootstrap` |
+| Bootstrap hook | Job `chase-sets-platform-chase-sets-platform-platform-bootstrap` |
 
 Use the environment-specific kubeconfig output from the DOKS Terraform root. Never reuse staging credentials for production.
 
@@ -195,12 +195,16 @@ The registry redaction boundary is strict: never request or retain Secret payloa
 
 ## Diagnostics
 
-Start with the workflow summary and uploaded deployment diagnostics. Then inspect:
+Start with the workflow summary and uploaded deployment diagnostics. Workloads are named `chase-sets-platform-chase-sets-platform-<component>`, and the API runs as an Argo Rollout where Rollouts are enabled, so select pods by label instead of by Deployment name. Then inspect:
 
 ```bash
-kubectl --namespace chase-sets-platform describe ingress chase-sets-platform
-kubectl --namespace chase-sets-platform logs deployment/platform-api --tail=200
-kubectl --namespace chase-sets-platform logs deployment/platform-worker --tail=200
+kubectl --namespace chase-sets-platform describe ingress chase-sets-platform-chase-sets-platform
+kubectl --namespace chase-sets-platform logs \
+  --selector app.kubernetes.io/instance=chase-sets-platform,app.kubernetes.io/component=platform-api \
+  --tail=200 --prefix
+kubectl --namespace chase-sets-platform logs \
+  --selector app.kubernetes.io/instance=chase-sets-platform,app.kubernetes.io/component=platform-worker \
+  --tail=200 --prefix
 kubectl --namespace chase-sets-platform get certificate,certificaterequest,challenge
 ```
 
@@ -230,7 +234,7 @@ The source run is the Platform Deploy run whose release commit equals the served
 gh workflow run platform-production-marker-recovery-receipt.yml --ref main --field source_run_id="$SOURCE_RUN_ID"
 ```
 
-The receipt publishes by itself after a failed Platform Deploy run. After a cancelled run it must be dispatched by hand.
+The receipt is the artifact `production-marker-recovery-<source run id>-<attempt>`, and the run summary shows its verdict. A failed Platform Deploy run also gets one without a dispatch, but not at once: automatic deploys are dispatched with `GITHUB_TOKEN`, so GitHub sends no event when they fail. The next merge group to finish, or the hourly schedule, publishes every receipt missing from the last 24 hours. GitHub can delay a scheduled run by hours, so during an incident dispatch it by hand instead of waiting. After a cancelled run it must always be dispatched by hand.
 
 ### What An Interrupted Job Reports
 
@@ -355,12 +359,14 @@ kubectl --namespace chase-sets-platform scale deployments,rollouts \
 
 Use exactly one source:
 
-1. **Retained pre-migrate restore point.** Download `production-release-health` from the affected Platform Deploy and inspect `production-db-restore-point.json`. Use its `restorePoint.clusterId` only when `type` is `digitalocean-database-fork`, `status` is `online`, and `preMigrateState.key` identifies the last known-good production marker. The fork name begins `cs-prod-rp-`. Add that exact name to the production Environment variable `PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES` before its six-hour cleanup window; preserve any existing comma-separated holds.
-2. **Managed-Postgres PITR.** Use this when there is no matching online restore-point fork or when the required recovery time predates it. DigitalOcean supports a point-in-time fork within its managed restoration window. Choose the last known-good UTC timestamp before the corrupting write or migration, not the incident-detection time.
+1. **Retained pre-migrate restore point.** Download `production-release-health` from the affected Platform Deploy and inspect `production-db-restore-point.json`. Use its `restorePoint.clusterId` only when `type` is `digitalocean-database-fork`, `status` is `online`, and `preMigrateState.key` identifies the last known-good production marker. The key is `production-marker:<commit>/helm-revision:<n>`, where `<n>` is the newest Helm revision when the restore point was chosen. If the production Environment variable `PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY` is set, its value replaces only the marker part. The marker moves only after a release succeeds, but migrations run inside the Helm upgrade, so a failed release can migrate the database and leave the marker where it was. Each upgrade or rollback adds a revision, so the next release that needs a fork takes a new one. If `<n>` is newer than the revision that first deployed the marker commit, the fork may already contain migrations from an earlier failed release. To go back before that release, use the restore point its own run recorded, or PITR. The fork name begins `cs-prod-rp-`. Add that exact name to the production Environment variable `PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES` before its six-hour cleanup window; preserve any existing comma-separated holds.
+2. **Managed-Postgres PITR.** Use this when there is no matching online restore-point fork, when the required recovery time predates it, or when production took writes that must be kept after the fork was created. DigitalOcean supports a point-in-time fork within its managed restoration window. Choose the last known-good UTC timestamp before the corrupting write or migration, not the incident-detection time.
 
-When DigitalOcean's answer to the fork request is lost, the release looks for a cluster with the exact requested name for up to two minutes. It uses that cluster, or requests one more fork whose name ends in `-r2` if none exists. `restorePointCreate` in the artifact lists both requests. `unusedForks` lists a fork that turned up but was not used, and is `null` when the last listing could not be read. Later releases reuse neither fork of such a pair, because the unused one can hold data from after a migration began. Do not delete only the `-r2` fork by hand, because the first one then looks reusable. An unused fork is billed until the restore-point cleanup deletes it, which can happen once both are six hours old. An id after `request` in an error is a request id, never a cluster id.
+**A fork loses every write made after it was created.** That includes orders, payments, refunds and payouts. A fork taken by the affected release misses the writes made while that release was still preparing. A reused fork can miss much more: when `restorePointReuse.reused` is `true`, an earlier run created it up to two hours before this release chose it. Before using a fork, compare `restorePoint.createdAt` in the artifact with the time the affected Helm upgrade started, which `helm history chase-sets-platform --namespace chase-sets-platform` shows. If production took writes in between, prefer PITR to just before that upgrade started, because it keeps them. Either source loses what was written after its own recovery time. Record that gap in the incident: payment providers still hold their side of the payments, refunds and payouts made in it.
 
-If the status of a new fork cannot be read ten times in a row, the release stops and keeps the fork. `restorePointCleanup.status` is then `kept`.
+When DigitalOcean's answer to the fork request is lost, the release looks for a cluster with the exact requested name for up to two minutes. It uses that cluster, or requests one more fork whose name ends in `-r2` if none exists. `restorePointCreate` in the artifact lists both requests. `unusedForks` lists a fork that turned up but was not used, and is `null` when the last listing could not be read. Later releases reuse neither fork of such a pair, because the unused one can hold data from after a migration began. Do not delete only the `-r2` fork by hand, because the first one then looks reusable. A manual cleanup with a minimum age under six hours can leave the same result when the first fork is held or its delete fails. An unused fork is billed until the restore-point cleanup deletes it, which can happen once both are six hours old. An id after `request` in an error is a request id, never a cluster id.
+
+If the status of a new fork cannot be read ten times in a row, the release stops and keeps the fork. It also keeps the fork when the 75-minute wait ends on a failed read. `restorePointCleanup.status` is then `kept`. If DigitalOcean answers a status read with 401, 403 or 404, the release stops at once and still tries to delete the fork that this run requested.
 
 Inventory both the Terraform-owned source and any retained restore points without printing connection URIs:
 
@@ -372,16 +378,18 @@ doctl databases backups "$SOURCE_CLUSTER_ID"
 doctl databases list --format ID,Name,Status,Created --no-header | grep 'cs-prod-rp-' || true
 ```
 
-For PITR, create a new recovery cluster and wait for it to become online. `RECOVERY_TIMESTAMP` must use DigitalOcean's UTC form, for example `2026-07-19 14:35:00 +0000 UTC`:
+For PITR, create a new recovery cluster and wait for it to become online. `RECOVERY_TIMESTAMP` must use DigitalOcean's UTC form, for example `2026-07-19 14:35:00 +0000 UTC`. `doctl databases fork` has no `--format` option and its JSON output includes the new cluster's connection credentials, so discard its output and record named columns afterwards:
 
 ```bash
 RECOVERY_NAME="cs-prod-recovery-$(date -u +%Y%m%d%H%M%S)"
 doctl databases fork "$RECOVERY_NAME" \
   --restore-from-cluster-id "$SOURCE_CLUSTER_ID" \
   --restore-from-timestamp "$RECOVERY_TIMESTAMP" \
-  --wait --output json > artifacts/recovery/pitr-fork.json
+  --wait > /dev/null
 RECOVERY_CLUSTER_ID="$(doctl databases list --format ID,Name,Status --no-header | awk -v name="$RECOVERY_NAME" '$2 == name && $3 == "online" { print $1; exit }')"
 test -n "$RECOVERY_CLUSTER_ID"
+doctl databases get "$RECOVERY_CLUSTER_ID" --format ID,Name,Status,Created --no-header \
+  | tee artifacts/recovery/pitr-fork.txt
 ```
 
 For a retained restore point, set `RECOVERY_NAME` and `RECOVERY_CLUSTER_ID` from the reviewed artifact, then prove the live inventory matches it:
@@ -394,35 +402,46 @@ UPDATED_HOLDS="$(printf '%s\n%s\n' "$EXISTING_HOLDS" "$RECOVERY_NAME" | tr ',' '
 gh variable set PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES --env production --body "$UPDATED_HOLDS"
 ```
 
-For either source, compare the complete database inventory and run the repository-owned restore validation against the fork. The connection URI stays only in the child process environment; never print or persist it:
+For either source, run the two blocks below in order. Run each one whole, including the parentheses: they stop it at the first failure without closing your shell. Both refuse a recovery cluster that is really the source.
+
+First compare the complete database inventory. This is what catches a database missing from the fork:
 
 ```bash
-doctl databases db list "$SOURCE_CLUSTER_ID" --format Name --no-header | sort \
-  > artifacts/recovery/source-databases.txt
-doctl databases db list "$RECOVERY_CLUSTER_ID" --format Name --no-header | sort \
-  > artifacts/recovery/recovered-databases.txt
-diff --unified artifacts/recovery/source-databases.txt artifacts/recovery/recovered-databases.txt
-
-RECOVERY_DATABASE_URI="$(doctl databases connection "$RECOVERY_CLUSTER_ID" --format URI --no-header)" \
-  node --input-type=module <<'NODE'
-import pg from "pg";
-import {
-  discoverForkDatabaseChecks,
-  validateForkDatabases,
-} from "./scripts/digitalocean-database-restore-drill.mjs";
-
-const connectionUri = process.env.RECOVERY_DATABASE_URI;
-const databaseChecks = await discoverForkDatabaseChecks({ connectionUri, ClientClass: pg.Client });
-const validation = await validateForkDatabases({ connectionUri, databaseChecks, ClientClass: pg.Client });
-const failures = validation.checks.filter((check) => check.status !== "success");
-console.log(JSON.stringify({
-  expectedDatabaseCount: validation.expectedDatabaseCount,
-  checkedDatabaseCount: validation.checkedDatabaseCount,
-  failures: failures.map(({ contextName, errors }) => ({ contextName, errors })),
-}, null, 2));
-if (failures.length > 0 || validation.checkedDatabaseCount !== validation.expectedDatabaseCount) process.exit(1);
-NODE
+(
+  set -euo pipefail
+  test "$RECOVERY_CLUSTER_ID" != "$SOURCE_CLUSTER_ID" || { echo "RECOVERY_CLUSTER_ID is the source cluster." >&2; exit 1; }
+  doctl databases db list "$SOURCE_CLUSTER_ID" --format Name --no-header | sort \
+    > artifacts/recovery/source-databases.txt
+  doctl databases db list "$RECOVERY_CLUSTER_ID" --format Name --no-header | sort \
+    > artifacts/recovery/recovered-databases.txt
+  diff --unified artifacts/recovery/source-databases.txt artifacts/recovery/recovered-databases.txt
+)
+echo "Database inventory exit code: $?"
 ```
+
+When the exit code is `0`, go on to the validation. When `diff` prints a difference, stop: the incident owner decides whether it is expected, for example a database created after the recovery point. If it is, the owner records the difference and the reason in the incident record, and only then runs the validation block. If it is not, choose another recovery point. A non-zero code without a difference means a command failed; fix that and run the block again.
+
+Then run the repository-owned restore validation against the fork. It is read-only. It reads `DIGITALOCEAN_ACCESS_TOKEN` from the environment, verifies TLS against the fork's own CA certificate, checks every `chase_sets_production_*` context database it finds, and never prints or persists the connection string:
+
+```bash
+(
+  set -euo pipefail
+  test "$RECOVERY_CLUSTER_ID" != "$SOURCE_CLUSTER_ID" || { echo "RECOVERY_CLUSTER_ID is the source cluster." >&2; exit 1; }
+  RECOVERY_CA_DIR="$(mktemp -d)"
+  trap 'rm -rf -- "$RECOVERY_CA_DIR"' EXIT
+  node ./scripts/digitalocean-database-restore-drill.mjs validate-recovered \
+    --environment production \
+    --cluster-id "$RECOVERY_CLUSTER_ID" \
+    --ca-path "$RECOVERY_CA_DIR/recovery-ca.pem"
+)
+echo "Recovery validation exit code: $?"
+```
+
+Continue only when this exit code is `0` and the record says `"result": "success"`. The validation counts only the context databases it finds on the fork, so its counts still match when one is missing; only the inventory shows that.
+
+The validation connects to each database and, except for `control` and the retired `reputation` database, reads its event-store tables. The record names a failure class for each database that did not validate. It also fails when the fork has no production context database.
+
+The command refuses a `--ca-path` that already exists, and removes the CA file it wrote, also when interrupted.
 
 The official [PostgreSQL fork procedure](https://docs.digitalocean.com/products/databases/postgresql/how-to/fork-clusters/) and [`doctl databases fork` reference](https://docs.digitalocean.com/reference/doctl/reference/databases/fork/) define the provider restoration window and timestamp format. A fork copies the cluster-level databases and users. The monthly **Platform Database Restore Drill** is the supported rehearsal and its artifact is the expected validation shape.
 
@@ -553,6 +572,84 @@ kubectl --namespace chase-sets-platform get pods \
 
 A failed `helm rollback` whose resource patch is rejected (for example the cert-manager webhook refusing a Certificate patch, as in #8104) leaves Helm history with zero deployed revisions: Helm marks the previous head superseded and records the rollback revision as failed with the description `Rollback "chase-sets-platform" failed: <error>`, discarding the target number. The production deploy's `Capture production rollback target` step heals exactly that shape before it captures the rollback target: it identifies the target T from a trailing tail of one to three failed rollback revisions, either from a surviving `Rollback to <T>` description or, for the failure form, as the newest superseded revision before the tail whose `helm get values --all` output equals the failed revision's values (Helm copies T's values into the rollback revision verbatim). It then requires T's image tag to equal the last-known-good commit, every live application workload to already run T's image, no active Helm hook Job or Pod, and an unchanged history across two reads, and only then runs the existing exact `helm rollback chase-sets-platform <T>` once. The capture record carries the heal under `failedRollbackRecovery` and proceeds from the new deployed `Rollback to <T>` head; any other zero-deployed history, any mismatch, or a failed heal stops the deploy with `Failed-rollback recovery to revision <T> failed` or the usual `observed 0` refusal and never runs the upgrade, so the operator steps above remain the fallback.
 
+#### Interrupted Helm Client
+
+A Helm client that dies during a production upgrade leaves the newest revision in `pending-upgrade`, or in `pending-rollback` if it died during the automatic rollback. Every later release then refuses to start. If it died after the bootstrap hook began, `platform-worker` can also stay at 0 replicas: production has no autoscaler to bring it back. The database may already be migrated, and this recovery does not undo that.
+
+**Platform Production Stale Helm Recovery** handles two shapes, where N is the only `deployed` revision and N's image tag is the production marker commit:
+
+1. `N deployed`, `N+1 pending-upgrade` ("Preparing upgrade").
+2. `N deployed`, `N+1 failed` in its pre-upgrade hooks, `N+2 pending-rollback` ("Rollback to N").
+
+It refuses unless N's values name the reviewed platform digest, every live workload exists in N and already runs N's image, no Helm hook is still active, no other production writer is running, and two reads of the history agree. It then runs one Helm rollback to N, and fails unless every service and worker has the replica count in N's values with that many pods ready. It never moves the production marker.
+
+The workflow compares workloads and images, nothing else, so it does not detect every partial patch:
+
+- Helm may have died after it patched objects such as ConfigMaps or Services, but before any Deployment. The workloads then still look like N.
+- If N+1 redeployed N's commit with other settings, the images match even after Helm patched the Deployments.
+
+Before the record is merged, have the reviewer compare the manifests of N and N+1 and check the live objects that differ. The rollback returns the objects in those manifests to N.
+
+To use it:
+
+1. Keep the release lock on and open the incident issue. Save `helm history` and the workload list as in section 4.
+2. Open a pull request that changes only `incident` in `.github/deployment/production-stale-helm-recovery.json`. Get it independently reviewed against the saved evidence. The bootstrap hook may already have migrated the database, so the reviewer must also confirm that N can run against the migrated schema. If it cannot, do not use this workflow; fix forward instead. Link the review on the incident issue before you merge: GitHub does not enforce it.
+
+   ```json
+   {
+     "schemaVersion": "production-stale-helm-recovery-incident/v1",
+     "incident": {
+       "issueNumber": 9001,
+       "sourceRevision": 801,
+       "sourceDescription": "Upgrade complete",
+       "pendingRevision": 802,
+       "pendingStatus": "pending-upgrade",
+       "markerCommit": "<origin/production commit>",
+       "releaseTag": "<newest release-* tag on that commit>",
+       "ociIndexDigest": "<TARGET_DIGEST from section 4>",
+       "platformDigest": "<global.image.digest in the values of sourceRevision>"
+     }
+   }
+   ```
+
+3. Pause merges until the recovery ends. The workflow refuses if `main` moved after its dispatch, and each merge can start another release. The release lock does not stop merges and nothing enforces the pause, so everyone who can queue a pull request must stop: every person and every agent session, including any that queues automatically. Post the pause on the incident issue, send each of them the link directly, and get a reply from each. Then wait until the queue is empty (`totalCount` is 0):
+
+   ```bash
+   gh api graphql -f query='{repository(owner:"chase-sets",name:"chase-sets"){mergeQueue(branch:"main"){entries(first:50){totalCount nodes{position pullRequest{number title author{login}}}}}}}' \
+     --jq '.data.repository.mergeQueue.entries'
+   ```
+
+   Queue the record pull request only then, and check that it is still the only entry until it merges.
+4. That merge can start a release too. Wait for its **Platform Release Candidate Dispatch** run to finish and look for the **Platform Deploy** run it started. That run holds the `platform-registry-mutation` group, which the recovery also needs. The release lock keeps it out of production. Let it finish, or cancel it before **Deploy Staging** starts. Do not cancel it later: that can interrupt Helm on staging in the same way.
+5. When no run in that group is active or waiting, dispatch the workflow once from `main` with the issue URL and the confirmation `recover issue <number> stale <pendingStatus>`. The group keeps only one waiting run, so a newer one can cancel it. If that happened, or if the workflow refused because `main` moved, return to step 4 before you dispatch again.
+6. Continue with section 5. Then announce in the same places that merges can resume, and set `incident` back to `null` in a second pull request. A record left behind cannot recover anything twice, because the history no longer matches it.
+
+If `recovery.json` reports `failure` rather than `refused`, the rollback was attempted. If the recovery job was cancelled or reached its 45-minute limit after it started, treat the rollback as attempted too, even without a `recovery.json`. In both cases read the current `helm history` first, and do not dispatch the workflow again: Helm may have been interrupted a second time. If the newest revision is `deployed` with the description `Rollback to <N>`, compare each Deployment's `spec.replicas` with N's values and continue with section 5. Otherwise use the manual path below.
+
+**Any other shape stays manual, including live workloads that run another image or do not exist in N.** Once Helm has started to patch, the live objects are a mix of two releases, and new pods may already have written to the migrated database. The history does not show how far Helm got, so no automatic check can prove that going back is safe. Use section 4 with these extra steps:
+
+1. Confirm that the interrupted run has ended and that no hook Job or Pod is active: `kubectl --namespace chase-sets-platform get jobs,pods --selector app.kubernetes.io/instance=chase-sets-platform`.
+2. Compare `helm get manifest chase-sets-platform --revision <N>` with the failed or pending upgrade's manifest. Have the reviewer confirm that N can run against the migrated schema. If it cannot, fix forward instead.
+3. Check the Agent Grant floor just before the rollback. This is not a pure read: if the admission policy exists and Identity reports `dormant`, the command deletes the policy and its binding. Save them first, and run it only once the rollback is approved:
+
+   ```bash
+   kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding \
+     agent-grant-revocation-chase-sets-platform --ignore-not-found --output yaml \
+     > artifacts/recovery/agent-grant-floor.yaml
+   kubectl --namespace chase-sets-platform get pods \
+     --selector app.kubernetes.io/instance=chase-sets-platform,app.kubernetes.io/component=platform-api
+   node ./scripts/agent-grant-revocation-release.mjs check-rollback \
+     --namespace chase-sets-platform --commit "$TARGET_COMMIT"
+   ```
+
+   Stop if it refuses. It reads Identity's state through a running `platform-api` pod:
+
+   - With the policy but no such pod, it refuses with `revocation_status_api_pod_missing`. A new release refuses for the same reason, because `prepare` needs that pod too. There is no supported way around this. Do not delete the policy or skip the check. Find out why no pod runs, using read-only commands, and attach that and the saved policy to the incident. The incident owner decides what happens next, including any change that brings an API pod back, and takes operator-only actions to Todd.
+   - With neither the policy nor a pod that answers, it succeeds without having checked anything. Treat that as unknown, not as approval, and take it to the incident owner in the same way.
+
+4. After the section 4 rollback, compare each Deployment's `spec.replicas` with N's values. A rollout check also passes at 0 replicas.
+5. If the newest revision was `pending-rollback`, look for objects that only the failed upgrade's manifest contains. Helm compares with the newest revision, so it does not remove them. Record them on the incident and have their removal reviewed.
+
 ### 5. Verify, Reconcile, And Unlock
 
 Check readiness for every application workload in the restored Helm revision. Use `rollbackIdentity.workloadIdentities` in `artifacts/recovery/production-rollback.json` as the inventory. Verify the authoritative live surfaces, then run the production-profile smoke with protected admin credentials already exported:
@@ -590,7 +687,7 @@ Delete local Secret snapshots and kubeconfig files when evidence capture is comp
 
 ## Platform Staging Bootstrap Hook Drill
 
-Run the **Platform Staging Bootstrap Hook Drill** workflow and choose `run staging bootstrap hook drill`. It verifies both the held-lock failure posture and a normal Helm upgrade without mutating production.
+Run the **Platform Staging Bootstrap Hook Drill** workflow and type `run staging bootstrap hook drill` in its `confirm` input. It verifies both the held-lock failure posture and a normal Helm upgrade without mutating production.
 
 Required evidence includes:
 
@@ -651,7 +748,7 @@ kubectl --namespace chase-sets-platform get ingress
 
 For an approved ingress-only apply, first retain the read-only preflight on the reviewed commit currently at `main`; older ancestors are refused. Verify the current chart, app version, revision, Service UID and addresses, and ready controller digests. In the apply dispatch set `preflight_only=false` and `expected_ingress_release` to the exact preflight `revision,chart,app_version`. The apply rechecks that tuple, requires the configured staging load-balancer Service, and never installs a release or namespace.
 
-For either apply outcome, inspect the exact run's Helm inventory, Service identity and controller image receipts. On success, compare every ready controller runtime image ID with the immutable controller digest in the reviewed deployment render for the staged architecture, check the Kubernetes server version, then verify staging TLS and application routes and run smoke tests. On a failed apply, the readback compares the prior chart and app version, controller image set, and Service UID and addresses; `restored-baseline` is not an app or provider health proof. Confirm Helm history, smoke the incumbent, and stop on drift or unavailable readback. Do not infer or trigger an extra rollback; any separately approved staging rollback must target the exact recorded prior revision and repeat the checks. This workflow alone does not prove production readiness, start Platform Deploy or change the production marker.
+For either apply outcome, inspect the exact run's Helm inventory, Service identity and controller image receipts. On success, compare every ready controller runtime image ID with the immutable controller digest in the reviewed deployment render for the staged architecture, check the Kubernetes server version, then verify staging TLS and application routes and run smoke tests. On a failed apply, the readback compares the prior chart and app version, controller image set, and Service UID and addresses; the readback passes as `unchanged-baseline` or `verified-template-rollback` and fails as `drifted` or `unverified`. A passing readback is not an app or provider health proof. Confirm Helm history, smoke the incumbent, and stop on drift or unavailable readback. Do not infer or trigger an extra rollback; any separately approved staging rollback must target the exact recorded prior revision and repeat the checks. This workflow alone does not prove production readiness, start Platform Deploy or change the production marker.
 
 To rehearse the restore after a successful ingress-only apply, retain its source run ID, exact latest successful attempt, and the SHA it applied. Keep the staging writer window exclusive across the source capture and restore. Dispatch from the current trusted `main` SHA, which must include the source commit. Do not supply the apply preflight tuple in restore mode.
 

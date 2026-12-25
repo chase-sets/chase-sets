@@ -9,7 +9,7 @@ const repoRoot = path.resolve(import.meta.dirname, "../..");
 const expectedInventory = [
   ["bounded-contexts/checkout/features/sessions/api/session-cleanup.ts", "readCleanupCommitMetadata"],
   ["bounded-contexts/checkout/features/sessions/api/session-entry.ts", "existingStartedSession"],
-  ["bounded-contexts/settlement/features/payouts/api/payout-primitives.ts", "getCommittedPayoutLedgerEntry"],
+  ["bounded-contexts/settlement/features/payouts/api/payout-primitives.ts", "loadCommittedPayoutLedger"],
   ["bounded-contexts/settlement/features/payouts/api/payout-primitives.ts", "loadCommittedPayoutFunds"],
   [
     "bounded-contexts/inventory/support/runtime-support/inventory-adjustment-idempotency.ts",

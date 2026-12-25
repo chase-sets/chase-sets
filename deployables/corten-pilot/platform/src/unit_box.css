@@ -1,0 +1,9 @@
+/* The box draws the border and the fill, so the field inside stays within it. */
+.unit {
+  background: var(--color-surface);
+}
+.unit > input[type] {
+  min-height: 0;
+  border-radius: 0;
+  background: transparent;
+}

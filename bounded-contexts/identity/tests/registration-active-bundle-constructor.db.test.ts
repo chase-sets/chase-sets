@@ -145,7 +145,7 @@ it("keeps the registration endpoint-invoker census explicit and fail-closed", ()
       ":(glob)bounded-contexts/identity/**/*.test.ts",
       ":(glob)bounded-contexts/identity/**/*.test.tsx",
     ],
-    { cwd: repoRoot, encoding: "utf8" },
+    { cwd: repoRoot, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 },
   )
     .split(/\r?\n/)
     .filter(Boolean);

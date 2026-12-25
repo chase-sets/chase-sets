@@ -7,7 +7,7 @@ This runbook covers the kill switches and rollout controls for the push-first pr
 No switch in this runbook removes durable correctness. Disabling any push path leaves intact:
 
 - Exact read-after-write waits: the read-consistency middleware's bounded durable polls against projection checkpoints run unconditionally; wake-before-wait only accelerates them.
-- Fallback polling: the worker `projections` runner group keeps draining every projection group on its poll interval regardless of wake configuration.
+- Fallback polling: the worker keeps polling every projection group regardless of wake configuration. Without wakes, a quiet group can take up to about 5s to notice a new event; see [Push-Wake Operations](./push-wake-operations.md).
 - Durable job and realtime SSE replay: both replay from durable rows/cursors and never depend on a wake being delivered.
 - Recovery: wake intents that nothing consumes are bounded by `expires_at` TTLs and reaped by the `work-signals.cleanup` runner; durable event rows remain the source of truth.
 
@@ -87,6 +87,12 @@ Production currently has emission and relay on; staging has emission off and rel
 2. Set the value to exactly `0` — empty or non-numeric values keep the default of `1` by design.
 3. Expect intents in that lane to sit queued until `expires_at` (default 5 minutes) and be reaped by cleanup; the affected projections fall back to poll-bounded freshness.
 
+### Before enabling api-wait wakes
+
+`READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED` is `false` in every hosted environment. Before turning it on, show that the control pool can carry the enqueues. Each one runs in a transaction on the pooled control connection, and if another transaction holds that intent's row it waits up to 2 s (`DEFAULT_WAKE_ENQUEUE_LOCK_TIMEOUT_MS` in `infrastructure/platform-runtime/work-signal-store.ts`) with the connection held. Production has 3 control connections, which worker leases and API readiness also use, so a few blocked enqueues can hold up both.
+
+READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED is also off. Before turning it on, make the API stop the checkpoint-readiness listener at shutdown. Today nothing stops it, so its connection stays checked out and shutdown waits for the 30 s lifecycle limit. While the direct connection is unavailable, each wait can also take the 5 s connect timeout before it falls back to polling.
+
 ### Disable api-wait wakes
 
 1. Set `READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED=false` in the base API env in `infrastructure/helm/platform/runtime-values.json` (already `false` everywhere), re-render with `node scripts/render-platform-helm-values.mjs`, check with `--check`, and ship through a Platform Deploy.
@@ -115,7 +121,7 @@ Production currently has emission and relay on; staging has emission off and rel
    - Relay: `projection-wake-relay.session.ended` (status `no-enabled-sources` once idle), `projection-wake-relay.fan_out.*`, `projection-wake-relay.listener.*`, `projection-wake-relay.catch_up.*`.
    - Scheduler: `projection-wake.intent.claimed/completed/not_ready/deferred/unknown_target/run_failed/attempts_exhausted`, `work-signals.cleanup.completed`.
    - Controls: `projection-wake.controls.projections_disabled` (worker startup, includes `unknownDisabledProjectionKeys`).
-4. Confirm the invariant: run the [Buy Now Freshness Probe](./guest-buy-now-freshness-probe.md) (`pnpm run guest-buy-now:freshness-probe`) against the affected environment and verify it still reaches pay-ready checkout within the readiness budget on polling alone; cross-check the route audit via the [Projection Freshness Audit runbook](./projection-freshness-audit.md). A rollback that leaves the probe failing is not a completed rollback — keep the release held and escalate per [Push-Wake Operations](./push-wake-operations.md).
+4. Confirm the invariant: run the [Buy Now Freshness Probe](./guest-buy-now-freshness-probe.md) (`pnpm run guest-buy-now:freshness-probe`) against the affected environment and verify it still reaches pay-ready checkout within the readiness budget on polling alone; cross-check the route audit via the [Projection Freshness Audit runbook](./projection-freshness-audit.md). The probe cannot pass in production while checkout is closed; follow its [Production Decision](./guest-buy-now-freshness-probe.md#production-decision-proof-mode) there. Otherwise, a rollback that leaves the probe failing is not a completed rollback — keep the release held and escalate per [Push-Wake Operations](./push-wake-operations.md).
 
 ## Related Documents
 
