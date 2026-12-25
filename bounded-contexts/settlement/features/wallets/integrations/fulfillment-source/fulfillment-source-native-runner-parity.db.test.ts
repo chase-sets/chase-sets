@@ -900,9 +900,9 @@ it.skipIf(!config)(
           "p ledger-entry-posted debit 9.00 wfp_2:4.75",
           "p ledger-entry-posted credit 9.00 wfp_2:4.75",
         ]);
-        // Two lost card disputes close their lots to new spending. The next
-        // label takes one back, below zero with its fee; the other waits for
-        // the hold on its lot, and is taken back with the label after that.
+        // Two lost card disputes close their lots to new spending. Opening the
+        // wallet for the next label takes one back, below zero with its fee;
+        // the other waits for the hold on its lot, until the label after that.
         const lost = (disputeId: string, fundingId: string, disputeAmount: string, disputeFeeAmount: string) =>
           stored("p", "prepaid-dispute-lost-recorded.v1", {
             disputeId,
@@ -921,11 +921,11 @@ it.skipIf(!config)(
         await ts();
         await parity();
         expect(await facts(spending)).toEqual([
-          "p ledger-entry-posted debit 1.00",
           "p prepaid-clawed-back 1.25 wfp_2:4.75",
           "p ledger-entry-posted debit 1.25",
           "p ledger-entry-posted debit 20.00",
-          "p negative-balance-entered -2.25",
+          "p negative-balance-entered -1.25",
+          "p ledger-entry-posted debit 1.00",
           "p ledger-entry-posted credit 7.25 wfp_1:2.00 wfp_2:5.25",
         ]);
         await stored("p", "spend-hold-released", {
@@ -939,9 +939,9 @@ it.skipIf(!config)(
         await ts();
         await parity();
         expect(await facts(spending)).toEqual([
-          "p ledger-entry-posted debit 1.00 wfp_2:1.00",
           "p prepaid-clawed-back 0.00 wfp_1:3.00",
           "p ledger-entry-posted debit 15.00",
+          "p ledger-entry-posted debit 1.00 wfp_2:1.00",
         ]);
         console.info("p: added funds spent, returned and taken back for a lost dispute");
 

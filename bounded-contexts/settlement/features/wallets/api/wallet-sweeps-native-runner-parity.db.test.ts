@@ -711,7 +711,7 @@ it.skipIf(!config)(
           });
           await holdRow("acc_u", id, amount, expires);
         };
-        const lost = (disputeId: string, fundingId: string, disputeAmount: string, disputeFeeAmount: string) =>
+        const disputed = (disputeId: string, fundingId: string, disputeAmount: string, disputeFeeAmount: string) =>
           stored(stream("acc_u"), "settlement.wallet.prepaid-dispute-lost-recorded.v1", {
             accountId: "acc_u",
             disputeId,
@@ -725,10 +725,10 @@ it.skipIf(!config)(
         await added("u_two", "10.00", "10.50");
         await setAside("u_first", "4.00", at(1), { u_one: "3.00", u_two: "1.00" });
         await setAside("u_last", "2.00", at(2), { u_two: "2.00" });
-        await lost("dp_two", "u_two", "10.00", "15.00");
+        await disputed("dp_two", "u_two", "10.00", "15.00");
         await comeDue();
         await both("u-holds", "holds");
-        await lost("dp_one", "u_one", "5.00", "0.00");
+        await disputed("dp_one", "u_one", "5.00", "0.00");
         await entry("acc_u", "u_sale", { posted: 3.5 });
         await comeDue();
         await both("u-funds", "funds");
