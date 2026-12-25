@@ -7431,7 +7431,7 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
     assert!(html.contains("Refunded five.") && html.contains("Refund still settling"), "{html}");
     assert!(html.contains("<dt>Return label</dt>") && html.contains("refund a label that was bought for this return"), "{html}");
     let (_, _, other) = pilot.send(get("/support/requests?requestId=req_remedy", Some("support-agent"))).await;
-    assert!(other.contains("came from another postage account. Check its refund in that account."), "{other}");
+    assert!(other.contains("Check in that account whether it was refunded, and request the refund if it"), "{other}");
     assert!(html.contains(r#"value="close""#) && !html.contains(r#"value="cancel""#), "a resolved request: {html}");
     let origin = crate::app::admin_web_origin();
     assert!(html.contains(r#"value="preview-remedy""#), "a refund decision offers a remedy: {html}");

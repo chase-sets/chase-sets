@@ -13313,7 +13313,7 @@ export const englishTranslations = {
   "support.features.supportRequests.ui.supportOperationsPage.responses": "Responses",
   "support.features.supportRequests.ui.supportOperationsPage.return.context": "Return context",
   "support.features.supportRequests.ui.supportOperationsPage.return.label": "Return label",
-  "support.features.supportRequests.ui.supportOperationsPage.return.label.accountChanged": "A label that was bought for this return but never used came from another postage account. Check its refund in that account.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.label.accountChanged": "A label that was bought for this return but never used came from another postage account, so we can't ask for its refund here. Check in that account whether it was refunded, and request the refund if it wasn't.",
   "support.features.supportRequests.ui.supportOperationsPage.return.label.refundRefused": "The carrier won't refund a label that was bought for this return but never used.",
   "support.features.supportRequests.ui.supportOperationsPage.role": "Role",
   "support.features.supportRequests.ui.supportOperationsPage.search": "Search",

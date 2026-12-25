@@ -77,6 +77,8 @@ describeDb("a return label found after its return moved on", () => {
     voidLabel,
     ...overrides,
   });
+  /** The account a worker is set up with after the one that bought the label. */
+  const replaced = () => provider({ providerMode: "production", refundUspsShipment: undefined });
   const returns = (postageLabelProvider = provider()) =>
     fulfillmentModule.createServices(
       {
@@ -372,20 +374,20 @@ describeDb("a return label found after its return moved on", () => {
   });
 
   it.each([
-    ["has not answered", "pending", "6 minutes"],
-    ["has not decided", "provider-succeeded", "1 day"],
-  ])("tells support when its postage account is replaced while the carrier %s", async (_, status, due) => {
+    ["has not answered", "pending"],
+    ["has not decided", "provider-succeeded"],
+  ])("tells support when its postage account is replaced while the carrier %s", async (_, status) => {
     await cancel();
     if (status === "pending") refundUspsShipment.mockRejectedValueOnce(new Error("connection lost"));
     await reconcile();
     expect((await operations())[1]).toBe(`orphan-label-void shp_found ${status}`);
     refundUspsShipment.mockClear();
 
-    // The worker that holds it may still be asking.
-    const other = provider({ providerMode: "production", refundUspsShipment: undefined });
-    expect((await reconcile(other)).checked).toBe(0);
-    await wait(due);
-    expect(await reconcile(other)).toMatchObject({ checked: 1, voided: 0, refused: 1, problems: [] });
+    // Its own account has two days to come back.
+    await wait("47 hours");
+    expect((await reconcile(replaced())).checked).toBe(0);
+    await wait("1 hour");
+    expect(await reconcile(replaced())).toMatchObject({ checked: 1, voided: 0, refused: 1, problems: [] });
     expect((await operations())[1]).toBe("orphan-label-void shp_found failed");
     expect(refundUspsShipment).not.toHaveBeenCalled();
     const facts = await recorded();
@@ -398,6 +400,38 @@ describeDb("a return label found after its return moved on", () => {
     });
     await wait("2 days");
     expect((await reconcile()).checked).toBe(0);
+  });
+
+  it("is given back by its own account when that returns in time", async () => {
+    await cancel();
+    // The worker that finds the purchase is set up with another account.
+    expect(await reconcile(replaced())).toMatchObject({ checked: 1, voided: 0, refused: 0, problems: [] });
+    expect((await operations())[1]).toBe("orphan-label-void shp_found pending");
+    await wait("47 hours");
+    expect((await reconcile(replaced())).checked).toBe(0);
+    expect(await recorded()).toEqual([]);
+    expect(await reconcile()).toMatchObject({ checked: 1, voided: 1, refused: 0 });
+    expect(requests).toEqual(["shp_found"]);
+  });
+
+  it("is named by the pass when its account is replaced and the return has a label of its own", async () => {
+    await attach("own");
+    await reconcile();
+    await wait("2 days");
+    expect(await reconcile(replaced())).toMatchObject({
+      checked: 1,
+      refused: 1,
+      problems: [
+        {
+          returnShipmentId: "rsh_1",
+          detail: "The refund of an unused label has to be checked in the carrier test account.",
+        },
+      ],
+    });
+    expect((await operations())[1]).toBe("orphan-label-void shp_found failed");
+    expect(await recorded()).toEqual([]);
+    await wait("2 days");
+    expect((await reconcile(replaced())).checked).toBe(0);
   });
 
   it("waits while its own account cannot refund labels", async () => {

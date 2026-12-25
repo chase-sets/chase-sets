@@ -335,7 +335,7 @@ export async function openUnusedReturnLabelVoid(
 
 /**
  * Takes the void that has waited longest, if one is due, so that no other worker asks for it too. One that
- * another account bought is due like the rest, because this account has to close it.
+ * another account bought is due when that account has stopped asking, because then this one has to close it.
  */
 export async function claimUnusedReturnLabelVoid(
   db: PgQueryable,
@@ -349,6 +349,8 @@ export async function claimUnusedReturnLabelVoid(
     unansweredBefore: string;
     /** The carrier has the request and has not decided since. */
     undecidedBefore: string;
+    /** The account that bought the label has not asked since. */
+    abandonedBefore: string;
   }>,
 ): Promise<ReturnShipmentLabelOperationRecord | null> {
   const result = await db.query<ReturnShipmentLabelOperationRecord>(
@@ -358,11 +360,12 @@ export async function claimUnusedReturnLabelVoid(
        SELECT due.operation_key
        FROM fulfillment_return_shipment_label_operations AS due
        WHERE due.operation_kind = 'orphan-label-void'
-         AND ($6::boolean OR due.provider_name <> $2 OR due.provider_mode <> $3)
-         AND (
-           (due.status = 'pending' AND due.updated_at <= $4)
-           OR (due.status = 'provider-succeeded' AND due.updated_at <= $5)
-         )
+         AND due.status IN ('pending', 'provider-succeeded')
+         AND CASE
+           WHEN due.provider_name <> $2 OR due.provider_mode <> $3 THEN due.updated_at <= $7
+           WHEN due.status = 'pending' THEN $6::boolean AND due.updated_at <= $4
+           ELSE $6::boolean AND due.updated_at <= $5
+         END
        ORDER BY due.updated_at ASC, due.operation_key ASC
        LIMIT 1
        FOR UPDATE SKIP LOCKED
@@ -375,6 +378,7 @@ export async function claimUnusedReturnLabelVoid(
       params.unansweredBefore,
       params.undecidedBefore,
       params.canRefund,
+      params.abandonedBefore,
     ],
   );
   return result.rows[0] ?? null;
