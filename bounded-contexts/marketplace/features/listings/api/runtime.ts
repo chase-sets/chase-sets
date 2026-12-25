@@ -1036,7 +1036,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     recordCommittedEvents(storedEvents);
     const state = applyEvents(loaded.state, owner.evolve, newEvents);
     const version = storedEvents.at(-1)?.streamVersion ?? loaded.version;
-    owner.repository.scheduleSnapshot?.({ streamId: input.streamId, priorVersion: loaded.version, version, state });
+    owner.repository.scheduleSnapshot?.({ streamId: input.streamId, loaded, storedEvents, state });
     return { state, version, newEvents };
   }
   function assertExpectedListingVersion(streamId: string, expected: number | undefined, actual: number) {
@@ -1318,8 +1318,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
         recordCommittedEvents(results.flatMap((result) => result.storedEvents));
         repository.scheduleSnapshot?.({
           streamId: listingStreamId,
-          priorVersion: listing.version,
-          version: listing.version + listingEvents.length,
+          loaded: listing,
+          storedEvents: results.find((result) => result.streamId === listingStreamId)?.storedEvents ?? [],
           state: nextListing,
         });
         return listing.version + listingEvents.length;
