@@ -308,20 +308,24 @@
   color: var(--color-link, var(--color-primary));
 }
 
-/* The phone's bar: the total beside Pay now in one row, over the bottom of the page. */
+/* The phone's bar: the total beside Pay now in one row, floating over the page like the shell's
+   navigation under it, so no strip of the page shows between two flat edges. */
 .bar {
   position: fixed;
-  inset-inline: 0;
+  inset-inline: var(--space-3);
   inset-block-end: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px));
   z-index: 10;
   display: grid;
   grid-template-columns: auto minmax(8rem, 1fr);
   gap: var(--space-2) var(--space-3);
   align-items: center;
-  padding: var(--space-3) var(--space-4);
-  border-block-start: 1px solid var(--color-border);
+  max-width: 32rem;
+  margin-inline: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
   background: var(--color-surface);
-  box-shadow: 0 -4px 12px rgb(0 0 0 / 0.08);
+  box-shadow: var(--shadow-md);
 }
 .bar-total {
   display: grid;

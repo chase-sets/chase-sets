@@ -290,10 +290,10 @@ contract is what brings it into the run; a path on its own proves nothing.
 
 Use `packages/design-system/src/` as the canonical component inventory. Avoid maintaining hand-written component lists that can drift from exports.
 
-Marketplace Corten views that have completed semantic paint migration are
-ratcheted by `check:corten-paint-drift`; the six core inventory, imports,
-packing, pricing, channels, and search views may not reintroduce raw color
-literals.
+No page of the Corten apps may write a raw color: `check:corten-paint-drift`
+refuses one in admin, marketplace, and public views. Only the platform's copies
+of the kit still hold some, in a budget that may only go down. The same check
+keeps the surface roles in React, Corten, and `INK_FOIL_LANGUAGE.md` the same.
 
 ## Motion
 

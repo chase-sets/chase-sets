@@ -386,7 +386,7 @@
   object-fit: contain;
 }
 .window > .spotlight:focus-visible {
-  outline: 3px solid white;
+  outline: 3px solid var(--color-spotlight-foreground);
   outline-offset: 3px;
 }
 .window:not(:has(.spotlight)) .pitch {
