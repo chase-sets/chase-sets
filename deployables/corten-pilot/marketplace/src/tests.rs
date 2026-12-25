@@ -24799,7 +24799,7 @@ fn support_list_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
 }
 
 /// The buyer's case `sup_2`, as a side's list reads it: its next deadline and its remedy's status for
-/// that side are the API's (`customerRemedyStatus`), the raw remedy left in as the API leaves it.
+/// that side are the API's (`customerRemedyStatus`); of the remedy itself the API says only how far it is.
 fn support_row(side: &str) -> Value {
     let status = if side == "buyer" {
         json!({ "state": "return-label-ready", "terminal": false, "role": "buyer", "outcome": "fullRefund", "coverage": "full",
@@ -24817,12 +24817,7 @@ fn support_row(side: &str) -> Value {
         "support_review_due_at": null, "seller_condition_attestation_due_at": null,
         "checklist": [{ "key": "damage-photo", "label": "Photo", "ownerRole": "buyer", "evidenceTypes": ["photo"], "required": true,
             "satisfiedAt": "2026-10-26 10:00:00+00" }],
-        "remedy": { "remedy": { "kind": "full-refund", "amount": "25.00", "currencyCode": "USD" },
-            "allocation": { "fundingKind": "platform-funded", "sellerFundedAmount": "0.00", "platformFundedAmount": "25.00", "currencyCode": "USD" },
-            "returnDirective": "return-to-platform", "refundTrigger": "facility-intake", "status": "in-progress",
-            "effects": [{ "effect": "return-label-available", "status": "satisfied" }, { "effect": "carrier-accepted", "status": "pending" }],
-            "refundReleasedAt": null },
-        "remedy_approval": null,
+        "remedy": { "status": "in-progress" },
         "return_shipping": { "return_shipment_id": "rsh_1", "status": "label-created", "label_status": "ready", "cost_payer": "seller",
             "tracking_identifier": "9400TEST", "label_document_url": "/labels/rsh_1.pdf", "postage_amount_cents": 550, "postage_currency": "USD" },
     })
