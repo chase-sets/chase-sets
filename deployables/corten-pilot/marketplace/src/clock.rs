@@ -22,7 +22,8 @@ use platform::session::Appearance;
 
 use crate::text::Pilot;
 
-/// The query field that carries a page's zone to its live stream ([`Clock::keep`]).
+/// The query field that carries a page's zone to its live stream ([`Clock::keep`]), until
+/// <https://github.com/corten-run/corten/issues/3695> closes and Corten sends it.
 const DRAWN_IN: &str = "clock";
 
 /// The zones pages have been drawn in, by their database name, so a [`Clock`] is copied into the
