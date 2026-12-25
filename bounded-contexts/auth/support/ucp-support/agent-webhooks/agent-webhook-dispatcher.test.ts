@@ -313,6 +313,56 @@ describe("agent webhook dispatcher", () => {
     ]);
   });
 
+  it("records one outcome for a host with no usable address, whatever the lookup answered", async () => {
+    const hosts = ["unresolved.example", "empty.example", "private.example"];
+    const { outbox, failed, sent } = fakeOutbox(
+      hosts.flatMap((host) => [
+        claimed({ deliveryId: `${host}:retry`, callbackUrl: `https://${host}/hooks`, attemptCount: 2 }),
+        claimed({ deliveryId: `${host}:last`, callbackUrl: `https://${host}/hooks`, attemptCount: 8, maxAttempts: 8 }),
+      ]),
+    );
+    const lookup = vi.fn(async (host: string) => {
+      if (host === "unresolved.example") {
+        throw Object.assign(new Error("getaddrinfo ENOTFOUND unresolved.example"), { code: "ENOTFOUND" });
+      }
+      return host === "empty.example" ? [] : [{ address: "10.0.0.5", family: 4 }];
+    });
+    const request = vi.fn(() => {
+      throw new Error("the transport must not be reached");
+    });
+    const dispatcher = createAgentWebhookDispatcher({
+      outbox,
+      withActiveGrants: allowedFence,
+      resolveSigningSecret: async () => "whsec_secret",
+      send: createPinnedAgentWebhookSender({ lookup, request }),
+      claimOwnerId: "worker-1",
+      now,
+    });
+
+    await dispatcher.runOnce();
+
+    expect(lookup).toHaveBeenCalledTimes(6);
+    expect(request).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(0);
+    const recorded = (deliveryId: string) => failed.find((entry) => entry.deliveryId === deliveryId);
+    for (const host of hosts) {
+      expect(recorded(`${host}:retry`), host).toEqual({
+        deliveryId: `${host}:retry`,
+        error: "callback_destination_refused",
+        responseStatus: null,
+        retryAt: new Date(now().getTime() + defaultAgentWebhookRetryDelayMs(2)).toISOString(),
+        now: now().toISOString(),
+      });
+      expect(recorded(`${host}:last`), host).toEqual({
+        deliveryId: `${host}:last`,
+        error: "callback_destination_refused",
+        responseStatus: null,
+        retryAt: null,
+        now: now().toISOString(),
+      });
+    }
+  });
+
   it("sends nothing for a stored loopback or private callback and records why", async () => {
     const { outbox, failed, sent } = fakeOutbox([
       claimed({ callbackUrl: "http://localhost:4000/hooks" }),

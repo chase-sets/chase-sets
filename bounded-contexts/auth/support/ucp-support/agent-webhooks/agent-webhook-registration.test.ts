@@ -65,7 +65,7 @@ describe("parseWebhookRegistration", () => {
   ])("refuses %s", (_name, callbackUrl) => {
     expect(parseWebhookRegistration({ webhook_callback_url: callbackUrl })).toEqual({
       ok: false,
-      error: "webhook callback URL must be an HTTPS URL on a public internet host, without credentials or a fragment.",
+      error: "webhook callback URL must be a public HTTPS address, without credentials or a fragment.",
     });
     expect(parseWebhookConfiguration({ callback_url: callbackUrl })).toMatchObject({ ok: false });
   });

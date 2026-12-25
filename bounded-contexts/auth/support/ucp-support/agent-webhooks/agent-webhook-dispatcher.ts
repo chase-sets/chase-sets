@@ -36,9 +36,12 @@ export const AGENT_WEBHOOK_DESTINATION_REFUSED = "callback_destination_refused";
 
 /**
  * Either the callback's HTTP status, or a refusal: nothing was sent because the
- * callback URL, or an address its host resolves to, is not an accepted
- * destination. `retry` is false when the URL itself can never be accepted and
- * true when only the current DNS answer was refused.
+ * callback URL is not an accepted destination, or its host gave no address the
+ * platform sends to. `retry` is false when the URL itself can never be accepted
+ * and true when the host had no usable address this time. A host that does not
+ * resolve, one whose lookup fails or times out, and one that resolves to a
+ * refused address all give the same refusal, so the recorded result does not
+ * depend on which of those happened.
  */
 export type AgentWebhookSendResult =
   | Readonly<{ status: number }>
@@ -257,7 +260,8 @@ export type AgentWebhookSenderOptions = Readonly<
  * resolves the host once, requires every resolved address to be public, and
  * connects to the address it checked. One POST is made per call: a redirect or
  * any other non-2xx answer is returned as its status and never followed or
- * repeated here. DNS and the request share one bounded timeout.
+ * repeated here. DNS and the request share one bounded timeout. Anything that
+ * goes wrong before an address is chosen is answered as the same refusal.
  */
 export function createPinnedAgentWebhookSender(options: AgentWebhookSenderOptions = {}): AgentWebhookSender {
   const timeoutMs = options.timeoutMs ?? DEFAULT_SEND_TIMEOUT_MS;
@@ -273,7 +277,7 @@ export function createPinnedAgentWebhookSender(options: AgentWebhookSenderOption
       const address = await Promise.race([
         resolveOutboundDestination(url, { lookup: options.lookup, allowLoopback: policy.allowLoopback }),
         rejectOnAbort(controller.signal),
-      ]);
+      ]).catch(() => null);
       if (!address) return { refused: "destination", retry: true };
       const transport = options.request ?? (url.protocol === "http:" ? httpRequest : httpsRequest);
       return { status: await postPinned(url, address, request, controller.signal, transport) };

@@ -82,7 +82,7 @@ export function parseWebhookRegistration(
   if (!isAcceptedAgentWebhookCallbackUrl(callbackUrl, policy)) {
     return {
       ok: false,
-      error: "webhook callback URL must be an HTTPS URL on a public internet host, without credentials or a fragment.",
+      error: "webhook callback URL must be a public HTTPS address, without credentials or a fragment.",
     };
   }
   return { ok: true, registration: { callbackUrl } };
@@ -94,7 +94,7 @@ export function parseWebhookConfiguration(
   policy: AgentWebhookCallbackPolicy = {},
 ): { ok: true; configuration: ParsedWebhookConfiguration } | { ok: false; error: string } {
   if (!body || !Object.prototype.hasOwnProperty.call(body, "callback_url")) {
-    return { ok: false, error: "callback_url is required and must be an HTTPS URL or null." };
+    return { ok: false, error: "callback_url is required and must be a public HTTPS address or null." };
   }
 
   if (body.callback_url === null) {
@@ -106,7 +106,7 @@ export function parseWebhookConfiguration(
     return result;
   }
   if (!result.registration) {
-    return { ok: false, error: "callback_url is required and must be an HTTPS URL or null." };
+    return { ok: false, error: "callback_url is required and must be a public HTTPS address or null." };
   }
   return { ok: true, configuration: { callbackUrl: result.registration.callbackUrl } };
 }

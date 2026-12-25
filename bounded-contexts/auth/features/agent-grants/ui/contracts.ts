@@ -74,7 +74,7 @@ export type AgentGrantActivityPage = Readonly<{
 
 export type AgentGrantWebhook = Readonly<{
   callback_url: string;
-  /** Present on reads. False when the stored callback is one deliveries are no longer sent to. */
+  /** Present on reads. False when deliveries are not sent to the stored callback. */
   callback_url_accepted?: boolean;
   signing_secret_preview: string | null;
   signing_secret_created_at: string | null;

@@ -170,7 +170,7 @@ describe("pinned agent webhook sender", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("rejects when the lookup fails, so the dispatcher records a transport failure", async () => {
+  it("answers a failed lookup the same way as a refused address", async () => {
     const { request } = fakeTransport();
     const send = createPinnedAgentWebhookSender({
       lookup: async () => {
@@ -179,7 +179,10 @@ describe("pinned agent webhook sender", () => {
       request,
     });
 
-    await expect(send(sendRequest("https://agent.example/hooks"))).rejects.toThrow("synthetic lookup failure");
+    await expect(send(sendRequest("https://agent.example/hooks"))).resolves.toEqual({
+      refused: "destination",
+      retry: true,
+    });
     expect(request).not.toHaveBeenCalled();
   });
 
@@ -194,7 +197,10 @@ describe("pinned agent webhook sender", () => {
     const { request } = fakeTransport();
     const send = createPinnedAgentWebhookSender({ lookup: () => new Promise(() => undefined), request, timeoutMs: 20 });
 
-    await expect(send(sendRequest("https://agent.example/hooks"))).rejects.toThrow("agent_webhook_send_timeout");
+    await expect(send(sendRequest("https://agent.example/hooks"))).resolves.toEqual({
+      refused: "destination",
+      retry: true,
+    });
     expect(request).not.toHaveBeenCalled();
   });
 
