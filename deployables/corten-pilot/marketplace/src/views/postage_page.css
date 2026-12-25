@@ -123,8 +123,9 @@
     padding: var(--space-3) 0;
     background: var(--color-surface);
   }
-  /* While the keyboard is among the orders it stays below them, so it covers no focused control. */
-  .page:has(:focus-visible:not(.confirm *)) .confirm {
+  /* While the keyboard is among the orders or their weights it stays below them, so it covers no
+     focused control. */
+  .page:has(:focus-visible:not(.confirm *), .weigh :focus-visible) .confirm {
     position: static;
   }
   .confirm button {

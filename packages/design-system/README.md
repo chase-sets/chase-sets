@@ -99,7 +99,7 @@ Use `text-2xs` for compact labels, pills, and dense secondary metadata that prev
 - Each list action slot should wrap bulk actions in one `BulkActionSurface` and render at most one `BulkActionBar`. Combine selected-scope and matching-scope work into that one bar instead of stacking bottom action bars.
 - `BulkActionBar` should keep the selected-count fact visible, place the most likely safe action or configuration trigger in `primaryActions`, place supporting actions such as clearing selection in `secondaryActions`, and move advanced, rare, risky, or large action sets into `BulkActionPanel` or `overflowActions`.
 - `DetailPanel` applies default vertical spacing between direct child content blocks.
-- A bar at the foot of a phone's screen never covers the control with focus. In the Corten marketplace, a page with a fixed bar sets `--page-bar-height`, which the shared scroll margin adds to the navigation's; a bar that sticks goes back to its place in the page while the keyboard is among the other controls. A new page with such a bar joins `focusStaysInSight` in `smoke-mobile-buyer.mjs`, which tabs through each one.
+- A bar at the foot of a phone's screen never covers the control with focus. In the Corten marketplace, a page whose bar stays in view sets `--page-bar-height`, which the shared scroll margin adds to the navigation's. Any other bar goes back to its place in the page while the keyboard is among the other controls. The Buy Cart and adding stock set a scroll margin of their own. A new page with such a bar joins `focusStaysInSight` in `smoke-mobile-buyer.mjs`, which tabs through each one.
 
 ## Forms
 

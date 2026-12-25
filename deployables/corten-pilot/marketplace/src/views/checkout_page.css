@@ -22,6 +22,10 @@
     --page-bar-height: 9rem;
     padding-block-end: 10rem;
   }
+  .checkout:has(> .bar > .step-description) {
+    --page-bar-height: 11rem;
+    padding-block-end: 12rem;
+  }
 }
 @media (--md) {
   .checkout:has(> .bar),
