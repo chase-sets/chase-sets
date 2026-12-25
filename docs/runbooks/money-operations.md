@@ -736,7 +736,7 @@ reconciliation path after the underlying issue is fixed.
 
 ### How A Reconciliation Run Works
 
-- Every run takes the payouts no run has reached for longest, so each due payout has its turn however many are due. Half of a run is kept for payouts whose money is neither with the seller nor on its way (failed payouts that still hold wallet money or an unreturned transfer, and requested payouts not sent after 15 minutes), and a run works on these and the others in turn. When more of the first kind wait than half a run takes, the ones no run has reached yet come before payouts in transit. A run that is slow leaves the rest to a later run, where they keep their place.
+- Every run takes the payouts no run has reached for longest, so each due payout has its turn however many are due. Half of a run is kept for payouts whose money is neither with the seller nor on its way (failed payouts that still hold wallet money or an unreturned transfer, and requested payouts not sent after 15 minutes), and a run works on these and the others in turn. When more of the first kind wait than half a run takes, the ones no run has reached yet come before payouts in transit that a run has already reached. A run that is slow leaves the rest to a later run, where they keep their place.
 - A payout Stripe reported paid is asked about again once a day for 10 days, because a bank can return it without the report reaching us.
 - One caller at a time sends or closes a payout. A run skips a payout that its own request or another run holds, and a failure recorded meanwhile is settled by a later run, not at once.
 - A payout stays with the Stripe account its transfer named, also after the seller connects another account. Status reads, the bank payout and the transfer reversal all use that account.
@@ -749,14 +749,14 @@ reconciliation path after the underlying issue is fixed.
 List the open reviews with their reasons (read-only):
 
 ```sql
-SELECT r.payout_id, r.account_id, p.status, r.request_json->>'reason' AS reason, r.created_at
+SELECT r.payout_id, r.account_id, p.status, r.request_json->>'reason' AS reason, r.created_at, r.updated_at
 FROM settlement_provider_operations r
 LEFT JOIN settlement_payout_pages p ON p.payout_id = r.payout_id
 WHERE r.operation_kind = 'payout-review-required' AND r.status = 'pending'
 ORDER BY r.created_at;
 ```
 
-A review is marked `succeeded` when the payout settles, paid or failed, and that answers its question. A review that suspects the seller was paid twice stays open after that, and so can one about an earlier attempt when the payout is paid later: read the status next to it.
+`updated_at` is later than `created_at` when an answered review was opened again. A review is marked `succeeded` when the payout settles, paid or failed, and that answers its question. A review that suspects the seller was paid twice stays open after that, and so can one about an earlier attempt when the payout is paid later: read the status next to it.
 
 Look at the last column before anything else. **Where a run settles the payout, never correct the wallet**: a run does not see a Wallet Adjustment, so it credits the seller a second time or sends money the wallet already got back.
 
