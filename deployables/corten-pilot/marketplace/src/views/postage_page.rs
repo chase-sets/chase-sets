@@ -470,7 +470,7 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
                         <p>{recovery(t,&exclusion.reason,&exclusion.next_action)}</p>
                         if exclusion.can_correct_address && !exclusion.record_id.is_empty() {
                             <a href={url::PostageAddress{order:Some(&exclusion.record_id),saved:None}}>
-                                if exclusion.code == "address-changed" {
+                                if exclusion.code == "address-changed" || exclusion.code == "address-expired" {
                                     {t.postage_address_choose()}
                                 } else {
                                     {t.postage_address_fix()}

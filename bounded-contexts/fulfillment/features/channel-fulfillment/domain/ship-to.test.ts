@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { changedShipToFields, correctedShipTo, sameShipTo, shipToBasis, shipToCorrectable } from "./ship-to";
+import {
+  changedShipToFields,
+  correctedShipTo,
+  identicalShipTo,
+  sameShipTo,
+  shipToBasis,
+  shipToCorrectable,
+} from "./ship-to";
 
 const entered = {
   name: "Synthetic Recipient",
@@ -60,6 +67,32 @@ describe("a corrected ship-to address", () => {
       expect(correctedShipTo({ ...entered, postalCode })).toEqual({ invalid: ["postalCode"] });
     }
     expect(correctedShipTo({ ...entered, postalCode: " 60601 " })).toMatchObject({ shipTo: { postalCode: "60601" } });
+  });
+
+  it("refuses text that is not well-formed Unicode, which the database would reject by quoting it", () => {
+    // Half of a surrogate pair on its own, at the start, in the middle and at the end.
+    for (const broken of ["\uD83D12 Corrected Ave", "12 Corrected\uDC00 Ave", "12 Corrected Ave\uD83D"]) {
+      expect(correctedShipTo({ ...entered, line1: broken })).toEqual({ invalid: ["line1"] });
+    }
+    expect(correctedShipTo({ ...entered, name: "\uDE00\uD83D", city: "Chi\uD800cago" })).toEqual({
+      invalid: ["name", "city"],
+    });
+    // A whole pair is ordinary text.
+    const paired = correctedShipTo({ ...entered, name: "Synthetic \uD83D\uDE00 Recipient" });
+    expect(paired).toMatchObject({ shipTo: { name: "Synthetic \uD83D\uDE00 Recipient" } });
+  });
+
+  it("tells the same correction from one that differs in any part as kept", () => {
+    const kept = (correctedShipTo(entered) as { shipTo: Parameters<typeof identicalShipTo>[0] }).shipTo!;
+    expect(identicalShipTo(kept, { ...kept })).toBe(true);
+    expect(identicalShipTo(null, null)).toBe(true);
+    expect(identicalShipTo(kept, null)).toBe(false);
+    expect(identicalShipTo(null, kept)).toBe(false);
+    expect(identicalShipTo(kept, { ...kept, line1: "12 CORRECTED AVE" })).toBe(false);
+    const { line2, ...without } = kept;
+    expect(line2).toBe("Unit 3");
+    expect(identicalShipTo(kept, without)).toBe(false);
+    expect(identicalShipTo(without, { ...without })).toBe(true);
   });
 
   it("refuses a control character that is not spacing", () => {

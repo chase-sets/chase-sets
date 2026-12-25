@@ -7,15 +7,16 @@ import {
   type PgTransactionalPool,
   type PostgresEventStore,
 } from "@chase-sets/event-core-postgres";
-import type { CorrectedShipTo, ShipToField } from "../domain/ship-to";
+import { identicalShipTo, type CorrectedShipTo, type ShipToField } from "../domain/ship-to";
 
 /**
  * A seller's correction of where one channel order ships. The marketplace's address is never
  * changed or copied: the correction is kept beside it, with a hash of the address it corrects. It
  * holds a buyer's name and address, so it is private to Fulfillment, never put in an event, and
- * deleted 90 days after the seller gave it, as the seller's read of the order is 90 days after it
- * was received. A correction the seller took back keeps its row, without an address, so its
- * revision never starts again while a purchase could still be comparing it.
+ * kept no longer than the address it corrects: `original_received_at` is when Chase Sets received
+ * that address, and both are deleted 90 days after it. A correction the seller took back keeps its
+ * row, without an address, so its revision never starts again while a purchase could still be
+ * comparing it.
  */
 const correctionTableSql = `CREATE TABLE IF NOT EXISTS fulfillment_channel_ship_to_corrections (
   record_id text PRIMARY KEY,
@@ -26,13 +27,14 @@ const correctionTableSql = `CREATE TABLE IF NOT EXISTS fulfillment_channel_ship_
   ship_to jsonb NULL,
   attempt text NOT NULL,
   corrected_by_user_id text NOT NULL,
-  corrected_at timestamptz NOT NULL
+  corrected_at timestamptz NOT NULL,
+  original_received_at timestamptz NOT NULL
 )`;
 
 export const channelShipToCorrectionSchemaSql = `
 ${correctionTableSql};
 CREATE INDEX IF NOT EXISTS fulfillment_channel_ship_to_corrections_age_idx
-  ON fulfillment_channel_ship_to_corrections (corrected_at, record_id);
+  ON fulfillment_channel_ship_to_corrections (original_received_at, record_id);
 `;
 
 export const channelShipToCorrectionSchemaMigrations: readonly BcSchemaMigration[] = [
@@ -42,13 +44,23 @@ export const channelShipToCorrectionSchemaMigrations: readonly BcSchemaMigration
     statements: [
       correctionTableSql,
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS fulfillment_channel_ship_to_corrections_age_idx
-         ON fulfillment_channel_ship_to_corrections (corrected_at, record_id)`,
+         ON fulfillment_channel_ship_to_corrections (original_received_at, record_id)`,
     ],
   },
 ];
 
-/** How long a correction is kept after the seller gave it, in days. */
-export const shipToCorrectionRetentionDays = 90;
+/** How long the marketplace's address is kept after Chase Sets received it, and so its correction: 90 days. */
+export const shipToCorrectionRetentionSeconds = 90 * 24 * 60 * 60;
+
+/**
+ * When a correction is deleted: 90 days after Chase Sets received the marketplace address it sits
+ * beside, which is when that address is deleted too, and as soon as its seller's account is closed.
+ */
+export const shipToCorrectionExpirySql = `candidate.original_received_at < CURRENT_TIMESTAMP - make_interval(secs => ${shipToCorrectionRetentionSeconds})
+      OR EXISTS (
+        SELECT 1 FROM fulfillment_account_pages account
+        WHERE account.account_id = candidate.seller_account_id AND account.status = 'closed'
+      )`;
 
 export type ShipToCorrection = Readonly<{
   recordId: string;
@@ -80,13 +92,16 @@ export type ShipToCorrectionChange = Readonly<{
   shipTo: CorrectedShipTo | null;
   /** Which parts of the address changed, by name, for the record of the change. */
   changed: readonly ShipToField[];
+  /** When Chase Sets received the marketplace address this sits beside: its 90 days run from then. */
+  originalReceivedAt: string;
   now: string;
 }>;
 
 export type ShipToCorrectionOutcome = Readonly<{
   /**
    * `busy` when a label for the order is bought, being bought or not yet known. `stale` when the
-   * correction changed since the seller saw it.
+   * correction changed since the seller saw it, or when this attempt was already saved with another
+   * address.
    */
   outcome: "saved" | "busy" | "stale";
   correction: ShipToCorrection | null;
@@ -98,6 +113,13 @@ export type ShipToCorrections = Readonly<{
     input: Readonly<{ sellerAccountId: string; recordIds: readonly string[] }>,
   ) => Promise<ReadonlyMap<string, ShipToCorrection>>;
   change: (input: ShipToCorrectionChange) => Promise<ShipToCorrectionOutcome>;
+  /**
+   * Which of these orders had a correction that has since been deleted: the record of their last
+   * change says an address was given, and no row holds one. The record never holds an address, so
+   * this is known for as long as the order is. Such an order ships nowhere until its seller chooses
+   * again: the address they last chose is gone, and no other is used in its place.
+   */
+  lapsed: (input: Readonly<{ sellerAccountId: string; recordIds: readonly string[] }>) => Promise<ReadonlySet<string>>;
   /**
    * Whether each of these orders' corrections is still the one given, as `shipToCorrectionStamp`
    * names it, read under each order's lock. A purchase asks once it holds every order's label
@@ -207,7 +229,10 @@ export async function changeShipToCorrection(
     // A record belongs to one seller. Another seller's row is never read, changed or replaced.
     if (row && row.seller_account_id !== input.sellerAccountId) return { outcome: "stale", correction: null };
     const existing = row ? correction(row) : null;
-    if (existing?.attempt === input.attempt) return { outcome: "saved", correction: existing };
+    // The same change sent again changes nothing more. The same attempt with another address is
+    // not the same change, and is never answered as saved.
+    if (existing?.attempt === input.attempt)
+      return { outcome: identicalShipTo(existing.shipTo, input.shipTo) ? "saved" : "stale", correction: existing };
     if ((existing?.revision ?? 0) !== input.expectedRevision) return { outcome: "stale", correction: existing };
     const held = await db.query(
       `SELECT 1 FROM fulfillment_postage_label_operations
@@ -221,12 +246,13 @@ export async function changeShipToCorrection(
     const revision = input.expectedRevision + 1;
     const saved = await db.query<Row>(
       `INSERT INTO fulfillment_channel_ship_to_corrections
-         (record_id, tenant_id, seller_account_id, revision, basis, ship_to, attempt, corrected_by_user_id, corrected_at)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
+         (record_id, tenant_id, seller_account_id, revision, basis, ship_to, attempt, corrected_by_user_id,
+          corrected_at, original_received_at)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10)
        ON CONFLICT (record_id) DO UPDATE SET
          revision = EXCLUDED.revision, basis = EXCLUDED.basis, ship_to = EXCLUDED.ship_to,
          attempt = EXCLUDED.attempt, corrected_by_user_id = EXCLUDED.corrected_by_user_id,
-         corrected_at = EXCLUDED.corrected_at
+         corrected_at = EXCLUDED.corrected_at, original_received_at = EXCLUDED.original_received_at
        RETURNING ${columns}`,
       [
         input.recordId,
@@ -238,11 +264,37 @@ export async function changeShipToCorrection(
         input.attempt,
         input.context.audit.performedByUserId,
         input.now,
+        input.originalReceivedAt,
       ],
     );
     await store.appendToStreamInTransaction(db, shipToCorrectionEvent(input, revision));
     return { outcome: "saved", correction: correction(saved.rows[0]!) };
   });
+}
+
+/**
+ * The orders whose last recorded change gave an address that no row holds any more. One statement
+ * reads the record and the rows together, so a correction saved meanwhile is never taken for one
+ * that was deleted.
+ */
+export async function readLapsedShipToCorrections(
+  db: PgQueryable,
+  input: Readonly<{ sellerAccountId: string; recordIds: readonly string[] }>,
+): Promise<ReadonlySet<string>> {
+  if (!input.recordIds.length) return new Set();
+  const { rows } = await db.query<{ record_id: string }>(
+    `SELECT asked.record_id
+     FROM unnest($1::text[], $2::text[]) AS asked(record_id, stream_id)
+     JOIN event_store_streams stream ON stream.stream_id = asked.stream_id
+     JOIN event_store_events last
+       ON last.stream_id = stream.stream_id AND last.stream_version = stream.current_version
+     WHERE last.event_type = $3 AND last.for_account_id = $4
+       AND NOT EXISTS (
+         SELECT 1 FROM fulfillment_channel_ship_to_corrections kept WHERE kept.record_id = asked.record_id
+       )`,
+    [input.recordIds, input.recordIds.map(shipToCorrectionStream), shipToCorrectedType, input.sellerAccountId],
+  );
+  return new Set(rows.map((row) => row.record_id));
 }
 
 /** Reads these orders' corrections under their locks, taken in one order so two readers never wait on each other. */
@@ -271,6 +323,7 @@ export function postgresShipToCorrections(
   return {
     read: (input) => readShipToCorrections(pool, input),
     change: (input) => changeShipToCorrection(pool, store, input),
+    lapsed: (input) => readLapsedShipToCorrections(pool, input),
     unchanged: (input) => shipToCorrectionsUnchanged(pool, input),
   };
 }

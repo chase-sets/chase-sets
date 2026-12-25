@@ -25,7 +25,9 @@ Notes:
 - The marketplace's address is the original. It is read again each time and is never changed or copied; the correction keeps a hash of the address it corrects.
 - A correction applies only while the marketplace still gives the address that was corrected. When the marketplace gives another one, the order gets no label until the seller chooses the marketplace's new address or keeps their own.
 - Saving, changing or taking back a correction voids any review that held the order, and an order whose address no longer matches the others leaves their combined package.
-- Each change records who made it, when and which parts changed. The address itself is never put in an event, and the row is deleted 90 days after the seller gave it.
+- Each change records who made it, when and which parts changed. The address itself is never put in an event.
+- A correction is kept no longer than the address it corrects: its row is deleted 90 days after Chase Sets received that address, or once the seller's account is closed. It is shown only beside that address.
+- The record of a change outlives the row. An order whose last recorded change gave an address that is no longer kept gets no label until the seller enters it again or chooses the marketplace's address: the marketplace's address is never used in place of the one the seller last chose.
 
 ## Shipment
 

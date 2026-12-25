@@ -200,8 +200,8 @@ const pilotAdmin = "deployables/corten-pilot/admin/src";
 const channelAddressUse: PrivacyPilotEvidence = {
   ref: `${channelFulfillment}/api/postage.ts#address-use`,
   token: "async function addressed(",
-  before: 6,
-  after: 23,
+  before: 20,
+  after: 68,
 };
 // The TypeScript inventory still derives Identity's writer. The Rust writers for
 // the same subject supplement those mandatory refs; they do not replace them.
@@ -534,7 +534,7 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
   {
     factId: "tcgplayer-order-shipping",
     reason:
-      "The seller's browser extension reads TCGplayer orders without buyer details, and adds the name and delivery address of an order ready to ship only while its sale is recorded here. Channels keeps them with that read for 90 days, puts them in no event, and gives Fulfillment the latest one while the order waits to ship.",
+      "The seller's browser extension reads TCGplayer orders without buyer details, and adds the name and delivery address of an order ready to ship only while its sale is recorded here. Channels keeps them with that read for 90 days, puts them in no event, and gives Fulfillment the latest one while the order waits to ship. A seller's correction of that address is kept in Fulfillment beside it, in no event, and deleted 90 days after the read it corrects arrived or once the seller's account is closed; the label and slip use it while the marketplace still gives the address it corrects.",
     evidence: [
       {
         ref: `${tcgplayerOrders}/domain/history.ts#order-facts`,
@@ -575,9 +575,21 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
         ref: `${fulfillmentObservations}/read-model/ship-to.ts#address-read`,
         token: "export async function readKeptShipTo(",
         before: 5,
-        after: 30,
+        after: 35,
       },
       channelAddressUse,
+      {
+        ref: `${channelFulfillment}/read-model/ship-to-corrections.ts#correction-kept`,
+        token: "const correctionTableSql = `CREATE TABLE IF NOT EXISTS fulfillment_channel_ship_to_corrections (",
+        before: 9,
+        after: 11,
+      },
+      {
+        ref: `${channelFulfillment}/read-model/ship-to-corrections.ts#correction-expiry`,
+        token: "export const shipToCorrectionExpirySql =",
+        before: 4,
+        after: 4,
+      },
     ],
   },
   {
@@ -927,11 +939,11 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     inventorySubject: "tcgplayer-order-shipping",
     evidenceRefs: pilotEvidenceRefs("tcgplayer-order-shipping"),
     factualSummary:
-      "When a seller connects a TCGplayer account and allows the Chase Sets browser extension to read orders, the extension reads them in the seller's own signed-in browser and sends each order's number, sale time, status, items, amounts, fees and refunds, and nothing about the buyer. While automatic sales are on, it also sends the shipping choice and the buyer's name and delivery address of an order that is ready to ship. Channels keeps them with that read, which is deleted 90 days after it arrived, and records them in no event. When the seller reviews or buys the order's label or prints its slip, Fulfillment takes the latest address from Channels, passes it to the postage provider and the slip, and keeps a SHA-256 hash of the reviewed shipment.",
+      "When a seller connects a TCGplayer account and allows the Chase Sets browser extension to read orders, the extension reads them in the seller's own signed-in browser and sends each order's number, sale time, status, items, amounts, fees and refunds, and nothing about the buyer. While automatic sales are on, it also sends the shipping choice and the buyer's name and delivery address of an order that is ready to ship. Channels keeps them with that read, which is deleted 90 days after it arrived, and records them in no event. When the seller reviews or buys the order's label or prints its slip, Fulfillment takes the latest address from Channels, passes it to the postage provider and the slip, and keeps a SHA-256 hash of the reviewed shipment. A seller may correct that address before buying the label. Fulfillment keeps the correction beside the original, in no event, uses it for the postage provider and the slip in place of the original, and deletes it 90 days after the original arrived or once the seller's account is closed.",
     disclosures: [
       {
         sectionId: sourcesSection,
-        requiredTokens: ["tcgplayer", "browser", "buyer", "name", "address", "label", "slip", "90"],
+        requiredTokens: ["tcgplayer", "browser", "buyer", "name", "address", "label", "slip", "90", "correct"],
       },
     ],
   },

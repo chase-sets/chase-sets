@@ -50,6 +50,16 @@ pub enum Standing {
     Corrected,
     /// The marketplace's address changed after the correction: no label until the seller chooses.
     MarketplaceChanged,
+    /// The correction was deleted when its time ran out: no label until the seller enters it again
+    /// or chooses the marketplace's address.
+    CorrectionExpired,
+}
+
+impl Standing {
+    /// No label is bought until the seller chooses where the order ships.
+    pub fn undecided(self) -> bool {
+        matches!(self, Standing::MarketplaceChanged | Standing::CorrectionExpired)
+    }
 }
 
 #[derive(Deserialize)]

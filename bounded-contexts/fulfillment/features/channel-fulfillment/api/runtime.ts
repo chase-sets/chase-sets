@@ -91,6 +91,7 @@ export function createChannelFulfillmentRuntime(
     operations: postgresPostageOperations(pool),
     provider,
     shipTo: ports?.channelShipToResolver,
+    shipToKept: ports?.channelKeptShipToResolver,
     corrections: postgresShipToCorrections(pool, store),
     shipFrom: ports?.storageLocationShipFromResolver,
     funding:

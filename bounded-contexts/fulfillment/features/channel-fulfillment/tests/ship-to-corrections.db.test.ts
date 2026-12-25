@@ -47,11 +47,14 @@ const describeDb = databaseUrl ? describe : describe.skip;
 /** Hosted PostgreSQL coverage. Never run this file on a workstation. */
 describeDb("a seller's corrected ship-to address (hosted DB)", () => {
   let pool: PgTransactionalPool;
+  /** A second connection pool, for the other party to a lock. */
+  let other: PgTransactionalPool;
 
   beforeAll(async () => {
     const urls = createMultiContextTestDatabaseUrls(databaseUrl!, ["fulfillment"], "channel_ship_to_corrections");
     await ensureMultiContextTestDatabases(databaseUrl!, urls);
     pool = createMultiContextTestPools(urls).fulfillment;
+    other = createMultiContextTestPools(urls).fulfillment;
   });
 
   beforeEach(async () => {
@@ -60,6 +63,7 @@ describeDb("a seller's corrected ship-to address (hosted DB)", () => {
   });
 
   afterAll(async () => {
+    if (other) await closeMultiContextTestPools({ fulfillment: other });
     if (pool) await closeMultiContextTestPools({ fulfillment: pool });
   });
 
@@ -77,9 +81,22 @@ describeDb("a seller's corrected ship-to address (hosted DB)", () => {
     basis: shipToBasis(marketplace),
     shipTo: corrected,
     changed: ["line1"],
+    originalReceivedAt: "2026-12-20T08:00:00.000Z",
     now: "2026-12-24T12:00:00.000Z",
     ...over,
   });
+  const lapsed = async (
+    corrections: ReturnType<typeof setup>["corrections"],
+    sellerAccountId = seller.sellerAccountId,
+  ) => [...(await corrections.lapsed({ sellerAccountId, recordIds: [recordId] }))];
+  const received = async () =>
+    (
+      await pool.query<{ at: Date }>(
+        "SELECT original_received_at AS at FROM fulfillment_channel_ship_to_corrections WHERE record_id = $1",
+        [recordId],
+      )
+    ).rows[0]?.at.toISOString();
+  const sweep = () => fulfillment.retentionSweeps!.find(({ name }) => name === "channel-ship-to-corrections")!;
   const read = async (corrections: ReturnType<typeof setup>["corrections"], sellerAccountId = seller.sellerAccountId) =>
     (await corrections.read({ sellerAccountId, recordIds: [recordId] })).get(recordId);
   /** A purchase of the order's label in one provider mode, left reserved. */
@@ -124,6 +141,15 @@ describeDb("a seller's corrected ship-to address (hosted DB)", () => {
     const again = await corrections.change(change({ now: "2026-12-24T12:05:00.000Z" }));
     expect(again).toEqual(first);
     expect(await read(corrections)).toEqual(first.correction);
+    expect(await received()).toBe("2026-12-20T08:00:00.000Z");
+
+    // The same attempt with another address, or with none, is not the same change: it is never
+    // answered as saved, and nothing changes.
+    for (const shipTo of [{ ...corrected, line1: "14 Other Ave" }, { ...corrected, line1: "12 CORRECTED AVE" }, null]) {
+      expect(await corrections.change(change({ shipTo }))).toEqual({ outcome: "stale", correction: first.correction });
+    }
+    expect(await read(corrections)).toEqual(first.correction);
+    expect(await store.readStream({ streamId: shipToCorrectionStream(recordId) })).toHaveLength(1);
 
     const removed = await corrections.change(
       change({ attempt: "22222222-2222-4222-8222-222222222222", expectedRevision: 1, shipTo: null, changed: [] }),
@@ -205,10 +231,10 @@ describeDb("a seller's corrected ship-to address (hosted DB)", () => {
     expect(await corrections.unchanged({ ...seller, stamps: none })).toBe(false);
     expect(await corrections.unchanged({ ...seller, stamps: stamp })).toBe(true);
 
-    // A change that holds the order's lock is waited for, then seen.
+    // A change that holds the order's lock, on its own connection, is waited for, then seen.
     let answered: boolean | undefined;
     let asked: Promise<void> | undefined;
-    await withPgTransaction(pool, async (db) => {
+    await withPgTransaction(other, async (db) => {
       await db.query("SELECT pg_advisory_xact_lock(hashtextextended('fulfillment-channel-ship-to:' || $1, 0))", [
         recordId,
       ]);
@@ -224,25 +250,69 @@ describeDb("a seller's corrected ship-to address (hosted DB)", () => {
     expect(answered).toBe(false);
   });
 
-  it("deletes a correction 90 days after it was given, and not before", async () => {
+  it("deletes a correction 90 days after the address it corrects was received, however late it was given", async () => {
     const { corrections } = setup();
-    await corrections.change(change({ now: new Date().toISOString() }));
-    const sweep = fulfillment.retentionSweeps!.find(({ name }) => name === "channel-ship-to-corrections")!;
-
-    await pool.query(
-      "UPDATE fulfillment_channel_ship_to_corrections SET corrected_at = now() - interval '89 days' WHERE record_id = $1",
-      [recordId],
-    );
-    await expect(executeRetentionSweepBatch(pool, sweep)).resolves.toBe(0);
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    // Given today, of an address received 89 days ago: it has one day left, not ninety.
+    await corrections.change(change({ now: new Date().toISOString(), originalReceivedAt: ago(89) }));
+    expect(sweep().intervalMs).toBe(3_600_000);
+    await expect(executeRetentionSweepBatch(pool, sweep())).resolves.toBe(0);
     expect(await read(corrections)).toMatchObject({ revision: 1 });
+    expect(await lapsed(corrections)).toEqual([]);
 
     await pool.query(
-      "UPDATE fulfillment_channel_ship_to_corrections SET corrected_at = now() - interval '91 days' WHERE record_id = $1",
+      "UPDATE fulfillment_channel_ship_to_corrections SET original_received_at = now() - interval '90 days 1 minute' WHERE record_id = $1",
       [recordId],
     );
-    await expect(executeRetentionSweepBatch(pool, sweep)).resolves.toBe(1);
+    await expect(executeRetentionSweepBatch(pool, sweep())).resolves.toBe(1);
     expect(await read(corrections)).toBeUndefined();
     // Its stamp no longer stands, so a purchase planned with it is not made.
     expect(await corrections.unchanged({ ...seller, stamps: new Map([[recordId, "1:x"]]) })).toBe(false);
+  });
+
+  it("deletes a closed account's corrections at once, and no other account's", async () => {
+    const { corrections } = setup();
+    await corrections.change(change({ now: new Date().toISOString(), originalReceivedAt: new Date().toISOString() }));
+    const account = (accountId: string, status: string) =>
+      pool.query(
+        `INSERT INTO fulfillment_account_pages (account_id, display_name, status, updated_at)
+         VALUES ($1, 'Synthetic Seller', $2, now())
+         ON CONFLICT (account_id) DO UPDATE SET status = EXCLUDED.status`,
+        [accountId, status],
+      );
+    await account(seller.sellerAccountId, "active");
+    await account("acc_other", "closed");
+    await expect(executeRetentionSweepBatch(pool, sweep())).resolves.toBe(0);
+    expect(await read(corrections)).toMatchObject({ revision: 1 });
+
+    await account(seller.sellerAccountId, "closed");
+    await expect(executeRetentionSweepBatch(pool, sweep())).resolves.toBe(1);
+    expect(await read(corrections)).toBeUndefined();
+  });
+
+  it("knows an order's correction was deleted from the record of it, which holds no address", async () => {
+    const { store, corrections } = setup();
+    expect(await lapsed(corrections)).toEqual([]);
+    await corrections.change(change());
+    // A correction that is kept has not lapsed.
+    expect(await lapsed(corrections)).toEqual([]);
+
+    await pool.query("DELETE FROM fulfillment_channel_ship_to_corrections WHERE record_id = $1", [recordId]);
+    expect(await lapsed(corrections)).toEqual([recordId]);
+    // Another seller is told nothing about it.
+    expect(await lapsed(corrections, "acc_other")).toEqual([]);
+    expect([...(await corrections.lapsed({ ...seller, recordIds: [] }))]).toEqual([]);
+
+    // The seller chooses the marketplace's address: that is recorded, and the order is theirs to ship again.
+    const chosen = await corrections.change(
+      change({ attempt: "77777777-7777-4777-8777-777777777777", shipTo: null, changed: [] }),
+    );
+    expect(chosen).toMatchObject({ outcome: "saved", correction: { revision: 1, shipTo: null } });
+    expect(await lapsed(corrections)).toEqual([]);
+    // That row holds no address. Once it is deleted too, the record still says what the seller chose.
+    await pool.query("DELETE FROM fulfillment_channel_ship_to_corrections WHERE record_id = $1", [recordId]);
+    expect(await lapsed(corrections)).toEqual([]);
+    const events = await store.readStream({ streamId: shipToCorrectionStream(recordId) });
+    expect(events.map((event) => event.eventType)).toEqual([shipToCorrectedType, shipToCorrectionRemovedType]);
   });
 });

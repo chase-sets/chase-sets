@@ -59,9 +59,13 @@ export const channelFulfillmentEnglishTranslations = {
     "We couldn't get the address for order {order} from {channel}.",
   "fulfillment.features.channelFulfillment.postage.addressAction": "Review again in a moment.",
   "fulfillment.features.channelFulfillment.postage.addressChanged":
-    "The address for order {order} changed on {channel} after you corrected it.",
+    "The address for order {order} changed on {channel} after it was corrected here.",
   "fulfillment.features.channelFulfillment.postage.addressChangedAction":
     "Open the order's address and choose which one to ship to.",
+  "fulfillment.features.channelFulfillment.postage.addressExpired":
+    "The corrected address for order {order} has been deleted. We keep a buyer's address for 90 days.",
+  "fulfillment.features.channelFulfillment.postage.addressExpiredAction":
+    "Open the order's address and enter it again, or ship to the address from {channel}.",
   "fulfillment.features.channelFulfillment.postage.onHold": "Order {order} is no longer ready to ship on {channel}.",
   "fulfillment.features.channelFulfillment.postage.onHoldAction": "Check the order on {channel}.",
   "fulfillment.features.channelFulfillment.postage.channelLabel": "Order {order} needs a label from {channel}.",
@@ -170,7 +174,8 @@ export const channelFulfillmentEnglishTranslations = {
     "Void the label first if the order should ship somewhere else.",
   "fulfillment.features.channelFulfillment.shipTo.busy":
     "A label for order {order} is being bought, so its address can't be changed right now.",
-  "fulfillment.features.channelFulfillment.shipTo.busyAction": "Wait for that purchase to finish, then try again.",
+  "fulfillment.features.channelFulfillment.shipTo.busyAction":
+    "Open its batch under Buy labels to see where that purchase stands. You can change the address once no label is being bought.",
   "fulfillment.features.channelFulfillment.shipTo.channelAddress":
     "{channel} keeps the address for order {order}, so it can't be changed here.",
   "fulfillment.features.channelFulfillment.shipTo.channelAddressAction":

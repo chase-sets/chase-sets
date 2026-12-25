@@ -28,15 +28,25 @@ const longest: Readonly<Record<ShipToField, number>> = {
   postalCode: 10,
 };
 
-/** Text as a seller typed it, on one line: runs of spaces, tabs and line breaks become one space. */
+/** Half of a surrogate pair on its own: text that is not well-formed Unicode. */
+const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/**
+ * Text as a seller typed it, on one line: runs of spaces, tabs and line breaks become one space.
+ * Null for anything that is not text, or not well-formed Unicode, which no label prints and the
+ * database refuses.
+ */
 function line(value: unknown) {
-  return typeof value === "string" ? value.normalize("NFC").replace(/\s+/gu, " ").trim() : null;
+  return typeof value === "string" && !loneSurrogate.test(value)
+    ? value.normalize("NFC").replace(/\s+/gu, " ").trim()
+    : null;
 }
 
 /**
  * The address a seller entered, as it is kept, or the parts that cannot be a US address a label
- * prints: a missing name, street, city, state or ZIP code, a part that is too long, a state that
- * is not two letters, or a ZIP code that is not five digits or five and four.
+ * prints: a missing name, street, city, state or ZIP code, a part that is too long or is not
+ * well-formed text, a state that is not two letters, or a ZIP code that is not five digits or five
+ * and four.
  */
 export function correctedShipTo(
   input: unknown,
@@ -76,6 +86,12 @@ export function shipToBasis(shipTo: ShipTo) {
 /** Whether two addresses print the same label: case, spacing and Unicode form never differ. */
 export function sameShipTo(left: ShipTo | CorrectedShipTo, right: ShipTo | CorrectedShipTo) {
   return addressKey({ shipTo: left }) === addressKey({ shipTo: right });
+}
+
+/** Whether two corrections are the same address exactly as kept, part for part. */
+export function identicalShipTo(left: CorrectedShipTo | null, right: CorrectedShipTo | null) {
+  if (!left || !right) return left === right;
+  return shipToFields.every((field) => (left[field] ?? "") === (right[field] ?? ""));
 }
 
 /** The parts of the address the seller changed, by name only. */

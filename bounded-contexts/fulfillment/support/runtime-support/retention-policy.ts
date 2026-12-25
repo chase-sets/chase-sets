@@ -1,5 +1,5 @@
 import type { BcRetentionExemption, BcRetentionSweep } from "@chase-sets/bounded-context-module";
-import { shipToCorrectionRetentionDays } from "../../features/channel-fulfillment/read-model/ship-to-corrections";
+import { shipToCorrectionExpirySql } from "../../features/channel-fulfillment/read-model/ship-to-corrections";
 
 export const fulfillmentRetentionSweeps: readonly BcRetentionSweep[] = [
   {
@@ -19,13 +19,14 @@ export const fulfillmentRetentionSweeps: readonly BcRetentionSweep[] = [
     batchLimit: 500,
   },
   {
-    // A seller's corrected ship-to address is a buyer's name and address. It is kept as long as the
-    // seller's own read of the order is: 90 days from when it was given.
+    // A seller's corrected ship-to address is a buyer's name and address. It is deleted when the
+    // marketplace address it corrects is, 90 days after that address was received, and once the
+    // seller's account is closed. It runs hourly, as the sweep of the marketplace address does.
     name: "channel-ship-to-corrections",
     tableName: "fulfillment_channel_ship_to_corrections",
-    predicateSql: `candidate.corrected_at < now() - interval '${shipToCorrectionRetentionDays} days'`,
-    orderBySql: "candidate.corrected_at ASC, candidate.record_id ASC",
-    intervalMs: 6 * 60 * 60 * 1_000,
+    predicateSql: shipToCorrectionExpirySql,
+    orderBySql: "candidate.original_received_at ASC, candidate.record_id ASC",
+    intervalMs: 60 * 60 * 1_000,
     batchLimit: 500,
   },
 ];

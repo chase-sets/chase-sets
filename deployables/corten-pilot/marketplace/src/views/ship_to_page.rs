@@ -2,7 +2,8 @@
 //! which address the label is bought to, shows the marketplace's address beside the seller's
 //! correction, and gives a seller who may buy labels one plain form to correct it. When the
 //! marketplace's address changed after a correction, the seller chooses between the two before any
-//! label is bought. When the address cannot be changed (a label is bought or being bought, or the
+//! label is bought. When a correction was deleted because its time ran out, the seller enters it
+//! again or chooses the marketplace's address. When the address cannot be changed (a label is bought or being bought, or the
 //! channel keeps it), the page says why and offers no form. Every form works without a script.
 use corten::{
     i18n::{DateStyle, parse_timestamp},
@@ -49,6 +50,7 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
         Standing::Marketplace => t.postage_address_from(channel).to_string(),
         Standing::Corrected => t.postage_address_corrected().to_owned(),
         Standing::MarketplaceChanged => t.postage_address_changed(channel).to_string(),
+        Standing::CorrectionExpired => t.postage_address_expired(channel).to_string(),
     };
     let correction = ship_to.correction.as_ref();
     let open = ship_to.can_correct && ship_to.blocked.is_none();
@@ -75,7 +77,7 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
                     <a href={url::Postage{batch:None}}>{t.postage_review()}</a>
                 </div>
             }
-            if ship_to.state == Standing::MarketplaceChanged {
+            if ship_to.state.undecided() {
                 <div role="alert" class={Warning}><p>{standing}</p></div>
             } else {
                 <p>{standing}</p>
@@ -107,7 +109,7 @@ pub fn ShipToPage<'a>(t: Pilot, c: ChannelsMsg, screen: &'a Screen) -> impl Rend
             } else if open && !screen.can_manage {
                 <p class={Warning}>{t.postage_address_ask()}</p>
             } else if open {
-                if ship_to.state == Standing::MarketplaceChanged {
+                if ship_to.state.undecided() {
                     <div class={Actions}>
                         if ship_to.marketplace.is_some() {
                             <form method="post" action={here()}>
