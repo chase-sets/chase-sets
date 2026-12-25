@@ -814,7 +814,15 @@ export function createPayoutReconciliation(
           claimTtlMs: params.claimTtlMs,
         });
         if (!claimRenewed) {
-          throw new SettlementDomainError("Payout reconciliation work claim was lost before processing completed.");
+          // The claim ran out before the pass reached this payout, so another pass may have it. This pass leaves it
+          // and goes on, so the payouts after it are still reconciled and the pass is recorded.
+          skipped += 1;
+          completed += 1;
+          await progressCheckpoint?.checkpoint(
+            payoutReconciliationJobProgress("processing", completed, payouts.length, "Skipped payout."),
+            compactPayoutReconciliationJobResult({ checked: completed, reconciled, ignored, skipped }),
+          );
+          continue;
         }
       }
 

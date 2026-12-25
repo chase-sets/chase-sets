@@ -3079,7 +3079,8 @@ function createRelocationHarness(
   options: Readonly<{
     payoutRows?: () => Record<string, unknown>[];
     gateway?: MoneyMovementGateway;
-    renewWorkClaims?: boolean;
+    /** Whether a pass still holds its claim on a payout when it reaches it. Left out, the claim is as stored. */
+    renewWorkClaims?: boolean | ((payoutId: string) => boolean);
     payoutPostingFault?: PayoutRuntimeDeps["payoutPostingFault"];
     wrapWallets?: (wallets: WalletServices) => WalletServices;
     beforeQuery?: (sql: string, values?: readonly unknown[]) => Promise<void>;
@@ -3120,7 +3121,11 @@ function createRelocationHarness(
         sql.includes("UPDATE settlement_work_claims") &&
         sql.includes("'payout-reconciliation'")
       ) {
-        return { rows: [], rowCount: options.renewWorkClaims ? 1 : 0 };
+        const renewed =
+          typeof options.renewWorkClaims === "function"
+            ? options.renewWorkClaims(String(values?.[0]))
+            : options.renewWorkClaims;
+        return { rows: [], rowCount: renewed ? 1 : 0 };
       }
       return operationDb.query(sql, values);
     },
@@ -3524,20 +3529,43 @@ describe("payout relocation preserves ordered effects and transaction rollback",
     ]);
   });
 
-  it("stops before provider I/O when the payout work claim cannot be renewed", async () => {
+  it("skips a payout whose work claim cannot be renewed, before any provider I/O, and records the pass", async () => {
     const harness = createRelocationHarness({
       payoutRows: () => [relocationPayoutRow("pyo_relocation_claim")],
       renewWorkClaims: false,
     });
 
-    await expectNamedSettlementRejection(
+    await expect(
       harness.payouts.reconcilePayoutsNeedingAttention(
         { accountId: "acc_seller", limit: 1, claimOwnerId: "worker_relocation", claimTtlMs: 60_000 },
         context,
       ),
-      "Payout reconciliation work claim was lost before processing completed.",
+    ).resolves.toEqual({ checked: 1, reconciled: 0, ignored: 0, skipped: 1, errors: [] });
+    expect(harness.takeEffects()).toEqual([
+      "db WITH candidates",
+      "db UPDATE settlement_work_claims",
+      "db INSERT settlement_reconciliation_runs",
+    ]);
+  });
+
+  it("goes on to the next payout when the claim on one was lost", async () => {
+    const harness = createRelocationHarness({
+      payoutRows: () => [relocationPayoutRow("pyo_claim_lost"), relocationPayoutRow("pyo_claim_kept")],
+      renewWorkClaims: (payoutId) => payoutId !== "pyo_claim_lost",
+    });
+
+    const result = await harness.payouts.reconcilePayoutsNeedingAttention(
+      { accountId: "acc_seller", limit: 2, claimOwnerId: "worker_relocation", claimTtlMs: 60_000 },
+      context,
     );
-    expect(harness.takeEffects()).toEqual(["db WITH candidates", "db UPDATE settlement_work_claims"]);
+
+    expect(result).toMatchObject({ checked: 2, skipped: 1, errors: [] });
+    expect(result.reconciled + result.ignored).toBe(1);
+    const effects = harness.takeEffects();
+    const providerCalls = effects.filter((effect) => effect.startsWith("gateway "));
+    expect(providerCalls).toHaveLength(1);
+    expect(providerCalls[0]).toContain('"providerPayoutReference":"po_pyo_claim_kept"');
+    expect(effects.at(-1)).toBe("db INSERT settlement_reconciliation_runs");
   });
 
   it("resubmits a missing transfer and payout through reconciliation with the recorded idempotency identities", async () => {
