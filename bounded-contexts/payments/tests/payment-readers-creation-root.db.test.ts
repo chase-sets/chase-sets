@@ -465,6 +465,110 @@ describe("Payment reader roots and locks over Postgres", () => {
     ).toEqual([{ readiness: "removed", removed: true }]);
   });
 
+  it.each(["saved-payment-setup-succeeded", "saved-payment-method-detached"] as const)(
+    "a %s webhook waits for the change in progress on the account, then leaves the method removed",
+    async (kind) => {
+      const accountId = "acc_payment_lock";
+      const agentGrantId = "grant_synthetic_webhook";
+      const providerReference = "pm_synthetic_webhook";
+      const savedMethod = {
+        processorName: "stripe",
+        providerCustomerReference: "cus_synthetic_webhook",
+        providerReference,
+        paymentMethodCategory: "card",
+        displayLabel: "Synthetic card",
+        readiness: "ready",
+        allowRedisplay: "always",
+        removed: kind === "saved-payment-method-detached",
+      } as const;
+      const saveReady = (db: PgQueryable) =>
+        upsertSavedCheckoutInstrument(db, {
+          instrumentId: "sci_synthetic_webhook",
+          accountId,
+          paymentMethodCategory: "card",
+          provider: "stripe",
+          providerCustomerReference: "cus_synthetic_webhook",
+          providerReference,
+          displayLabel: "Synthetic card",
+          confirmationExperience: "off-session-token",
+          readiness: "ready",
+        });
+      if (kind === "saved-payment-method-detached") await saveReady(pool);
+      else
+        await recordSavedCheckoutSetupSession(pool, {
+          accountId,
+          agentGrantId,
+          provider: "stripe",
+          setupReferenceId: "setup_synthetic_webhook",
+          providerCustomerReference: "cus_synthetic_webhook",
+          processorSetupReference: "seti_synthetic_webhook",
+          processorStatus: "pending",
+          consentId: "synthetic-consent",
+          consentText: "Synthetic consent.",
+        });
+      const payments = createPaymentsServices(pool, {
+        processorGateway: {
+          ...createFakePaymentProcessorGateway(),
+          parseWebhook: async () => ({
+            eventId: "evt_synthetic_webhook",
+            kind,
+            processorName: "stripe",
+            processorPaymentKind: "payment-intent",
+            processorPaymentReference: "seti_synthetic_webhook",
+            processorSetupReference: kind === "saved-payment-setup-succeeded" ? "seti_synthetic_webhook" : null,
+            savedPaymentMethod: savedMethod,
+            processorStatus: "succeeded",
+            failureCode: null,
+            failureMessage: null,
+            occurredAt: at,
+          }),
+        },
+      }).payments;
+
+      const held = deferred<number>();
+      const finish = deferred<void>();
+      // The change in progress writes only after the webhook has arrived.
+      const changing = createPaymentTransactionRunner(
+        pool,
+        store(),
+      )(async (tx) => {
+        await tx.lock(`account:${accountId}`);
+        held.resolve(await backendPid(tx.db));
+        await finish.promise;
+        if (kind === "saved-payment-method-detached") await saveReady(tx.db);
+        else await recordRevokedAgentGrant(tx.db, { accountId, agentGrantId, revokedAt: at });
+      });
+      let delivering: Promise<unknown> = Promise.resolve();
+      try {
+        const owner = await held.promise;
+        delivering = payments.processWebhook({ rawBody: "{}", signatureHeader: "synthetic" }, context);
+        await vi.waitFor(
+          async () => {
+            const { rows } = await pool.query<{ waiting: number }>(
+              "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+              [owner],
+            );
+            expect(rows[0]?.waiting).toBe(1);
+          },
+          { timeout: 5_000, interval: 50 },
+        );
+      } finally {
+        finish.resolve();
+        await Promise.allSettled([changing, delivering]);
+      }
+      await changing;
+      await expect(delivering).resolves.toEqual(accepted);
+      expect(
+        (
+          await pool.query(
+            "SELECT readiness, removed_at IS NOT NULL AS removed FROM payments_saved_checkout_instruments WHERE provider_reference = $1",
+            [providerReference],
+          )
+        ).rows,
+      ).toEqual([{ readiness: "removed", removed: true }]);
+    },
+  );
+
   it("revoked setup commits removal and one detach obligation before the gateway and retries after failure", async () => {
     const accountId = "acc_payment_lock";
     const agentGrantId = "grant_synthetic_revoked";
