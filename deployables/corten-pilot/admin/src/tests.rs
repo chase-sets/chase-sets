@@ -5409,7 +5409,7 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
         "Support case SR-1042 needs review",
         "Order ORD-A1B2C3D4 is unpaid past its payment deadline.",
         "Reported Content: critical; accountable role: trust-and-safety",
-        r#"<td data-label="Needs you" id="attention-item-3" class="attention-page__words">Platform feedback</td>"#,
+        r#"<td data-label="Needs you" id="attention-item-4" class="attention-page__words">Platform feedback</td>"#,
     ];
     let at: Vec<usize> = rows.iter().map(|row| html.find(row).unwrap_or_else(|| panic!("{row}: {html}"))).collect();
     assert!(at.windows(2).all(|w| w[0] < w[1]), "in the API's order: {at:?}");
