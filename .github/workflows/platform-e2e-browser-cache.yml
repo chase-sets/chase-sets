@@ -13,7 +13,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: platform-e2e-browser-cache-main
@@ -52,8 +51,5 @@ jobs:
         timeout-minutes: 10
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.e2e-browser-cache.outputs.path }}
-          PLAYWRIGHT_INSTALL_POLICY: e2e-acquisition
-          PLAYWRIGHT_INSTALL_JOB_NAME: Seed Platform E2E Chromium Cache
-          GH_TOKEN: ${{ github.token }}
-          BOUNDARY_HEAD_SHA: ${{ github.sha }}
+          PLAYWRIGHT_INSTALL_SITE: platform-e2e-browser-cache
         run: node scripts/playwright-chromium-install.mjs

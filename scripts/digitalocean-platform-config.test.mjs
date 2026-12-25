@@ -2070,6 +2070,33 @@ describe("Platform Deploy staging recovery", () => {
           evalExpression(expression, selected, needs, { staging_applied: { outputs: rawOutputs } }),
         ]),
     );
+  // Plays a whole run and lists the jobs GitHub starts. Without a status function in its condition, a job
+  // also needs every job before it in the chain to have succeeded, not only the ones it names.
+  const startedJobs = (selected, { deploymentRequired = "true", forced = {} } = {}) => {
+    const outputs = {
+      "resolve-release": { deployment_required: deploymentRequired },
+      "build-corten-pilot-images": cortenReceipts,
+      "deploy-staging": { ...cortenReceipts, ...stagingOutputs(selected, { deployed: "true", applied: "true" }) },
+    };
+    const results = {};
+    const started = [];
+    const direct = (name) => [jobs[name].needs ?? []].flat();
+    const chain = (name) => direct(name).flatMap((id) => [id, ...chain(id)]);
+    const settle = (name) => {
+      if (results[name]) return;
+      direct(name).forEach(settle);
+      const starts =
+        forced[name] !== "skipped" &&
+        admitted(name, selected, results) &&
+        (/\b(?:always|cancelled)\(\)/.test(jobs[name].if) ||
+          chain(name).every((id) => results[id].result === "success"));
+      if (starts) started.push(name);
+      const result = starts ? (forced[name] ?? "success") : "skipped";
+      results[name] = jobResult(result, result === "success" ? outputs[name] : {});
+    };
+    Object.keys(jobs).forEach(settle);
+    return started;
+  };
   const resolve = jobs["resolve-release"];
   const validation = resolve.steps.find((step) => step.name === "Validate staging-only recovery request");
 
@@ -2734,6 +2761,65 @@ describe("Platform Deploy staging recovery", () => {
     const promoted = { ...needs, "deploy-production": jobResult("success") };
     expect(admitted("dispatch-ephemeral-verification", inputs, promoted)).toBe(true);
     expect(admitted("close-resolved-deploy-incidents", inputs, promoted)).toBe(true);
+  });
+
+  const buildJobs = ["build-image", "build-corten-pilot-images"];
+  it.each([
+    {
+      label: "a normal release",
+      jobs: [
+        "resolve-release",
+        "deployment-contract-preflight",
+        ...buildJobs,
+        "deploy-staging",
+        "deploy-production",
+        "dispatch-ephemeral-verification",
+        "close-resolved-deploy-incidents",
+      ],
+    },
+    {
+      label: "a staging recovery",
+      selected: recovery,
+      jobs: ["resolve-release", "deployment-contract-preflight", ...buildJobs, "deploy-staging"],
+    },
+    {
+      label: "a release with nothing to deploy",
+      deploymentRequired: "false",
+      jobs: ["resolve-release", "reconcile-managed-postgres-ca-staging", "reconcile-managed-postgres-ca-production"],
+    },
+    {
+      label: "a marker-only recovery",
+      selected: { ...inputs, reconcile_marker_only: true },
+      jobs: ["reconcile-production-marker"],
+    },
+    // From here on the preflight has not passed: images may build, but nothing may reach an environment.
+    ...["failure", "cancelled"].flatMap((preflight) => [
+      {
+        label: `release, preflight ${preflight}`,
+        preflight,
+        jobs: [
+          "resolve-release",
+          "deployment-contract-preflight",
+          ...buildJobs,
+          "record-staging-release-health",
+          "notify-production-deploy-incident",
+        ],
+      },
+      {
+        label: `recovery, preflight ${preflight}`,
+        selected: recovery,
+        preflight,
+        jobs: ["resolve-release", "deployment-contract-preflight", ...buildJobs, "record-staging-release-health"],
+      },
+    ]),
+    {
+      label: "release, preflight skipped",
+      preflight: "skipped",
+      jobs: ["resolve-release", ...buildJobs, "record-staging-release-health"],
+    },
+  ])("starts exactly the expected jobs: $label", ({ selected = inputs, preflight, deploymentRequired, jobs }) => {
+    const forced = preflight ? { "deployment-contract-preflight": preflight } : {};
+    expect(startedJobs(selected, { deploymentRequired, forced }).sort()).toEqual([...jobs].sort());
   });
 });
 
