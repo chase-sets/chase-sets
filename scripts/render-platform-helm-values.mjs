@@ -115,9 +115,9 @@ const secretEnvFallbacks = new Set([
 
 const databasePoolMaxByComponent = {
   "platform-api": "6",
-  // Must cover every worker runner group summed by the runtime capacity guard
-  // and the Terraform worker_runner_capacity check: 1 projection + 1 operations
-  // + 1 job + 1 inventory-import + 1 dispatch + 1 scheduled + 2 wake = 8.
+  // Must cover every worker runner group summed by the worker's startup
+  // capacity assertion: 1 projection + 1 operations + 1 job
+  // + 1 inventory-import + 1 dispatch + 1 scheduled + 2 wake = 8.
   "platform-worker": "8",
   "platform-bootstrap": "4",
 };
