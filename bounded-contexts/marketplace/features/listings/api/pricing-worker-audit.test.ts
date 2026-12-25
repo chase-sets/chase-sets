@@ -21,19 +21,26 @@ describe("Pricing worker seller audit composition", () => {
       new MarketplaceListingDomainError("inventory-item-not-found", "Inventory item not found."),
       createEventStoreError("concurrency_conflict", "Stream is locked."),
       createEventStoreError("infrastructure_failure", "Database is away."),
+      new Error("timeout exceeded when trying to connect"),
     ];
     const pending = [...failures];
     const refusals: unknown[] = [];
-    const listings: Pick<MarketplaceListingServices, "createListing" | "loadListingState"> = {
+    const listings: Pick<MarketplaceListingServices, "createListing" | "loadOwnedListing"> = {
       createListing: async () => Promise.reject(pending.shift()),
-      loadListingState: async (listingId) => ({
-        ...initialMarketplaceListingState,
-        listingId: (owners[listingId] ? listingId : null) as never,
-        accountId: owners[listingId] as never,
-        priceAmount: "9.99",
-        priceCurrencyCode: "USD",
-        quantityCap: 3,
-      }),
+      loadOwnedListing: async ({ listingId, accountId }) =>
+        owners[listingId] === accountId
+          ? {
+              state: {
+                ...initialMarketplaceListingState,
+                listingId: listingId as never,
+                accountId: accountId as never,
+                priceAmount: "9.99",
+                priceCurrencyCode: "USD",
+                quantityCap: 3,
+              },
+              version: 7,
+            }
+          : null,
     };
     const seen: unknown[] = [];
     const processNext: PricingRecommendationServices["processNextRecommendationJob"] = async (input) => {
@@ -63,7 +70,7 @@ describe("Pricing worker seller audit composition", () => {
     });
     await runners[0]!.runOnce();
     expect(seen).toEqual([
-      expect.objectContaining({ priceAmount: "9.99", priceCurrencyCode: "USD", quantityCap: 3 }),
+      expect.objectContaining({ priceAmount: "9.99", priceCurrencyCode: "USD", quantityCap: 3, version: 7 }),
       null,
       null,
     ]);
@@ -71,6 +78,7 @@ describe("Pricing worker seller audit composition", () => {
       expect.objectContaining({ name: "PricingListingRefusedError", message: "Inventory item not found." }),
       failures[1],
       failures[2],
+      failures[3],
     ]);
   });
 
