@@ -322,7 +322,7 @@ pub const ENQUEUE_SQL: &str = r#"INSERT INTO catalog_item_display_identity_recom
          WHEN work.status = 'completed' THEN EXCLUDED.available_at
          ELSE GREATEST(
            LEAST(EXCLUDED.available_at, work.created_at + interval '15 minutes'),
-           LEAST(work.available_at, now() + interval '15 minutes')
+           CASE WHEN work.last_error IS NOT NULL THEN LEAST(work.available_at, now() + interval '15 minutes') END
          )
        END,
        created_at = CASE WHEN work.status = 'completed' THEN now() ELSE work.created_at END,

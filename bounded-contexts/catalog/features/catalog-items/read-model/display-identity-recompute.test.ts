@@ -245,7 +245,9 @@ describe("display identity recomputation work", () => {
     const sql = (query.mock.calls as unknown as [string][])[0]![0].replace(/\s+/g, " ");
     expect(sql).toContain("attempts = CASE WHEN work.status = 'completed' THEN 0 ELSE work.attempts END");
     expect(sql).toContain("last_error = CASE WHEN work.status = 'completed' THEN NULL ELSE work.last_error END");
-    expect(sql).toContain("LEAST(work.available_at, now() + interval '15 minutes')");
+    expect(sql).toContain(
+      "CASE WHEN work.last_error IS NOT NULL THEN LEAST(work.available_at, now() + interval '15 minutes') END",
+    );
   });
 
   it("queues an item with a settle delay that repeated changes cannot extend past its limit", async () => {
