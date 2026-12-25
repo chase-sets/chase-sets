@@ -206,6 +206,8 @@ describe("Corten paint drift guard", () => {
         (line) => `${page}:${line}: draw the control that opens a question as outline; only its confirm is red.`,
       ),
     );
+    const tests = "deployables/corten-pilot/admin/src/tests.rs";
+    expect(checkQuietOpeners({ [tests]: 'body.contains("<a "); look(destructive()); Vec::<u8>::new()' })).toEqual([]);
   });
 
   it("lets the pages' own buttons only go down", () => {

@@ -191,6 +191,8 @@ const openerTag = new RegExp(String.raw`<(button|summary|a)\b(?:[^>{"]|"[^"]*"|$
 export function checkQuietOpeners(sources) {
   const violations = [];
   for (const [file, source] of Object.entries(sources)) {
+    // A test quotes pieces of tags, which have no end to read to.
+    if (file.endsWith("/tests.rs")) continue;
     for (const tag of source.matchAll(openerTag)) {
       const opens = tag[1] !== "button" || /command="show-modal"/.test(tag[0]);
       if (opens && /destructive\(\)|ButtonVariant::Destructive/.test(tag[0])) {
