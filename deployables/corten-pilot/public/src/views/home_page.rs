@@ -99,10 +99,6 @@ pub fn HomePage<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prin
 #[route("/search")]
 struct Search;
 
-#[derive(Route)]
-#[route("/account/sales")]
-struct Sales;
-
 #[derive(Id)]
 struct CompareShippingId;
 #[derive(Id)]
@@ -113,7 +109,6 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a 
     let variant = screen.variant();
     let origin = screen.marketplace.trim_end_matches('/');
     let search = format!("{origin}{}", Search.href());
-    let seller = format!("{origin}{}", Sales.href());
     html! {
         <section class={Hero} data-section="hero">
             <div class={HeroGrid}>
@@ -130,7 +125,7 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a 
                     <SignupPanel t={t} screen={screen} panel={Panel::Hero} />
                 </div>
             </div>
-            <StartHere t={t} search={&search} seller={&seller} />
+            <StartHere t={t} search={&search} />
             <div class={Showcase}>
                 <SampleOrder t={t} />
                 <HeroCopy t={t} p={p} variant={Variant::SellerFirst} shown={variant == Variant::SellerFirst} />
@@ -140,27 +135,26 @@ fn Hero<'a>(req: &'a Req, t: HomeMsg, p: Pilot, screen: &'a Screen, prints: &'a 
     }
 }
 
-/// The two ways in for someone already invited, on the orientation rail shared with marketplace
-/// discovery. Asking for an invitation is the form above, so it is not a third choice here, and
-/// the page around the rail already says what each side is for.
+/// What someone can do before trading opens, on the orientation rail shared with marketplace
+/// discovery: look through the catalog, or ask for an invitation with the form above.
 #[component(css = HomePage)]
-fn StartHere(t: HomeMsg, search: &str, seller: &str) -> impl Render {
-    use platform::ui::orientation::OrientationDestination::Raw;
+fn StartHere(t: HomeMsg, search: &str) -> impl Render {
+    use platform::ui::orientation::OrientationDestination::{Href, Raw};
     let choices = vec![
         OrientationPath {
-            glyph: glyphs::TAG,
-            label: t.waitlist_hero_intent_buy(),
+            glyph: glyphs::SEARCH,
+            label: t.home_collection_start_catalog(),
             detail: "",
             action: t.home_collection_search(),
             destination: Raw(search),
             cta: None,
         },
         OrientationPath {
-            glyph: glyphs::STORE,
-            label: t.waitlist_hero_intent_sell(),
+            glyph: glyphs::ROCKET,
+            label: t.home_collection_access(),
             detail: "",
-            action: t.home_collection_seller(),
-            destination: Raw(seller),
+            action: t.home_sticky_cta_action(),
+            destination: Href(Box::new(crate::app::url::files::Home.at(WaitlistFormId))),
             cta: None,
         },
     ];
@@ -168,8 +162,8 @@ fn StartHere(t: HomeMsg, search: &str, seller: &str) -> impl Render {
         <div class={Start}>
             <OrientationRail
                 title_id="home-orientation-rail-title"
-                eyebrow={t.home_collection_access()}
-                title={t.home_collection_invited()}
+                eyebrow={t.home_collection_start_eyebrow()}
+                title={t.home_collection_start_title()}
                 description={t.home_collection_start_detail()}
                 choices={choices}
             />

@@ -993,8 +993,12 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         let sent: Value = serde_json::from_str(&body).unwrap();
         assert!(sent.get("detail").is_none(), "the API draws every allocation: {sent}");
         // The second order names the case: `stale`, `down`, `legacy`, `plain` (an item with no SKU,
-        // condition or printing), `unlinked` (a card known only by its channel listing), `shared` (in another saved list) or `max` (the largest list, 50,000 rows).
+        // condition or printing), `unlinked` (a card known only by its channel listing), `shared` (in another saved list),
+        // `by-name` (this person last sorted by name) or `max` (the largest list, 50,000 rows).
         let case = sent["recordIds"][1].as_str().unwrap_or_default().to_owned();
+        assert!(sent.get("sort").is_none_or(|sort| sort == "set" || sort == "name"), "{sent}");
+        assert!(case != "legacy" || sent.get("sort").is_none(), "an API without sorts is not sent one: {sent}");
+        let sort = sent["sort"].as_str().unwrap_or(if case == "by-name" { "name" } else { "set" }).to_owned();
         if sent.get("counts").is_some() {
             assert_eq!(session, "shipper");
             if sent["revision"] == "moved" {
@@ -1030,11 +1034,11 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             return Json(json!({
                 "orderCount":2, "packageCount":2, "blockedCount":0,"quantity":50_000,"revision":"version1",
                 "status":"ready","remainingQuantity":50_000,"pickedQuantity":0,"shortageQuantity":0,
-                "nextAction":format!("Saved {saved} rows."),"rows":rows
+                "nextAction":format!("Saved {saved} rows."),"sort":sort,"rows":rows
             }))
             .into_response();
         }
-        if !matches!(case.as_str(), "legacy" | "plain" | "shared" | "unlinked") {
+        if !matches!(case.as_str(), "legacy" | "plain" | "shared" | "unlinked" | "by-name") {
             assert_eq!(sent["recordIds"], json!(["first", "second"]));
         }
         let picked = sent["counts"][0]["pickedQuantity"].as_u64().unwrap_or_default();
@@ -1049,13 +1053,19 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         }
         let mut row = json!({
             "rowId":"luffy","locationCode":"Main","bin":"A-02","itemTitle":"Monkey D. Luffy",
-            "orderReferences":["SHOP-31","SHOP-32"],
+            "setName":"Romance Dawn","number":"OP01-003","orderReferences":["SHOP-31","SHOP-32"],
             "sku":"900987650","condition":"Near Mint","printing":"Normal","language":"English",
             "quantity":3, "pickedQuantity":picked, "shortageQuantity":1,"refusedQuantity":1,
             "shortage":{"reason":"One copy is missing.","nextAction":"Review stock before packing."}
         });
         if case == "legacy" {
-            row.as_object_mut().unwrap().remove("orderReferences");
+            for later in ["orderReferences", "setName", "number"] {
+                row.as_object_mut().unwrap().remove(later);
+            }
+        }
+        if case == "unlinked" || case == "plain" {
+            row["setName"] = Value::Null;
+            row["number"] = Value::Null;
         }
         if case == "unlinked" {
             row["unlinked"] = json!(true);
@@ -1073,14 +1083,17 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             {"externalOrderReference":"SHOP-31","packageNumber":1,"quantity":2},
             {"externalOrderReference":"SHOP-32","packageNumber":1,"quantity":1}
         ]);
-        return Json(json!({
-            "orderCount":2, "packageCount":2, "blockedCount":0,"quantity":3,"revision":"version1",
+        let mut list = json!({
+            "orderCount":2, "packageCount":2, "blockedCount":0,"quantity":3,"revision":"version1","sort":sort,
             "replacesSaved":case == "shared" && sent["replace"] != true,
             "status":"short","remainingQuantity":2-picked,
             "pickedQuantity":picked,"shortageQuantity":1, "nextAction":"Review the missing copy before packing.",
             "rows":[row]
-        }))
-        .into_response();
+        });
+        if case == "legacy" {
+            list.as_object_mut().unwrap().remove("sort");
+        }
+        return Json(list).into_response();
     }
     if let Some(answer) = command_center(session, &method, uri.path(), &headers, &body) {
         return answer;
@@ -7266,7 +7279,7 @@ async fn a_guest_sees_what_an_offer_pays_and_saves_it_or_its_product_to_a_sell_l
     // 380.00 x 2: a 5% fee, the rest paid out, and 5% of the offer's value for shipping.
     assert!(page.contains("$760.00 offer"), "{page}");
     assert!(page.contains("Requested 2 requested"), "{page}");
-    assert!(page.contains("Seller payout $722.00 after $38.00 fee"), "{page}");
+    assert!(page.contains("You get $722.00 after the $38.00 sales fee, before shipping and order protection"), "{page}");
     assert!(page.contains("Shipping allowance $38.00 (5%)"), "{page}");
     let calls = sell_calls(&pilot);
     assert_eq!(calls.len(), 1, "the terms for the offer shown, once");
@@ -7294,7 +7307,7 @@ async fn a_guest_sees_what_an_offer_pays_and_saves_it_or_its_product_to_a_sell_l
         plain(&html).contains(r#"role="alert">Selected offer sell-list lines must reference an Offer and exact Listing.<"#),
         "{html}"
     );
-    assert!(text(&html).contains("$722.00 after $38.00 fee"), "the refusal keeps the payout: {html}");
+    assert!(text(&html).contains("$722.00 after the $38.00 sales fee"), "the refusal keeps the payout: {html}");
     let sent = sell_calls(&pilot).into_iter().find(|c| c.path == GUEST_SELL_LIST).expect("the guest's sell list");
     assert!(sent.headers["x-checkout-anonymous-sell-list-id"].to_str().unwrap().starts_with("anon_cmd_"));
     let line: Value = serde_json::from_str(&sent.body).unwrap();
@@ -10369,6 +10382,7 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
             _ if none => Vec::new(),
             "buyer" => vec![
                 order("ord_open", "pending-payment", Some("payment-pending")),
+                order("ord_paying", "pending-payment", Some("payment-unresolved")),
                 order("ord_packed", "cancelled", Some("already-cancelled")),
             ],
             _ if offset > 0 => Vec::new(),
@@ -10636,11 +10650,13 @@ async fn the_purchases_are_cards_with_their_counts_and_pages_as_links() {
         shown.contains("Twilight Masquerade Elite Trainer Box +1 more Purchase \u{b7} Oct 25, 2026 \u{b7} ORD-OPEN Payment due"),
         "{shown}"
     );
-    // The one that still needs paying leads with that; the other only opens.
+    // The one that still needs paying leads with that. One whose payment is being confirmed has
+    // nothing to pay, so it only opens, like the rest.
     assert!(shown.contains("Quantity 2 Total $57.32 View and pay"), "{shown}");
     assert!(!shown.contains("You get") && !shown.contains("Buyer’s total"), "a buyer sees no seller figure: {shown}");
     assert_eq!(hrefs(&html, "View and pay"), ["/account/purchases/ord_open"], "{html}");
-    assert_eq!(hrefs(&html, "Open order"), ["/account/purchases/ord_packed"], "{html}");
+    assert!(shown.contains("ORD-PAYING Confirming payment") && !shown.contains("ORD-PAYING Payment due"), "{shown}");
+    assert_eq!(hrefs(&html, "Open order"), ["/account/purchases/ord_paying", "/account/purchases/ord_packed"], "{html}");
     // Page 2 of 3, as links that work without a script.
     assert!(html.contains(r#"href="/account/purchases?limit=100&amp;offset=0">Previous page</a>"#), "{html}");
     assert!(html.contains(r#"href="/account/purchases?limit=100&amp;offset=100" aria-current="page""#), "{html}");
@@ -10907,7 +10923,7 @@ async fn a_sale_shows_the_sellers_money_holds_and_a_cancel_that_asks_first() {
     // the seller's to pay out after delivery and a waiting period, and a refund can still take it back.
     assert!(
         shown.contains(
-            "This went to your balance as pending when the buyer paid. It becomes available to pay out after tracking shows the order delivered and a waiting period has passed. A refund or payment dispute can still take money back, even after that."
+            "This went to your balance as pending when the buyer paid. It becomes available to pay out after the order is marked delivered and a waiting period has passed. A refund or payment dispute can still take money back, even after that."
         ),
         "{shown}"
     );
@@ -10929,7 +10945,7 @@ async fn a_sale_shows_the_sellers_money_holds_and_a_cancel_that_asks_first() {
     // The hold does not promise the money back: a case that ends in a refund pays the refund from it.
     assert!(
         shown.contains(
-            "Money from this sale is on hold $53.70 from this sale is on hold while a support case is open. If the case ends without a refund, the hold is released. If it ends in a refund, your part of the refund comes out of this money."
+            "Money from this sale is on hold $53.70 from this sale is on hold while a support case is open. If this money was already available, you can’t request a payout until the case ends. If the case ends without a refund, the hold is released. If it ends in a refund, your part of the refund comes out of this money."
         ),
         "{shown}"
     );
@@ -11786,6 +11802,58 @@ async fn pick_list_keeps_counts_through_search_pictures_and_shows_where_each_cop
     let (_, _, asked) = pilot.send(post(uri, "shipper", &format!("{typing}&apply=1"), false)).await;
     assert!(asked.contains("No items match") && asked.contains(r#"name="applied_query" value="not-here""#), "{asked}");
     assert!(asked.contains(r#"name="applied_view" value="pictures""#), "{asked}");
+}
+
+#[tokio::test]
+async fn pick_list_names_each_card_and_sorts_by_set_and_number_or_by_name() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/pick-list";
+    let selected = "order=first&order=second";
+    let (by_set, by_name) = (r#"<option value="set" selected>"#, r#"<option value="name" selected>"#);
+    let (status, _, html) = pilot.send(post(uri, "shipper", selected, false)).await;
+    assert_eq!(status, StatusCode::OK);
+    let card = "Romance Dawn · #OP01-003 · Near Mint · Normal · English";
+    assert!(text(&html).contains(card), "{html}");
+    assert!(text(&html).contains("Sort by") && html.contains(by_set) && !html.contains(by_name), "{html}");
+    assert!(html.contains(r#"name="applied_sort" value="set""#), "{html}");
+    // The set and the number find the card.
+    for found in ["romance", "op01-003"] {
+        let (_, _, page) = pilot.send(post(uri, "shipper", &format!("{selected}&query={found}"), false)).await;
+        assert!(page.contains(r#"name="picked""#), "{found}: {page}");
+    }
+    // Update list and Print pick list ask for the chosen sort; a plain form post is enough.
+    let chosen = format!("{selected}&query=&view=table&sort=name&applied_query=&applied_view=table&applied_sort=set&applied=1");
+    let (_, _, sorted) = pilot.send(post(uri, "shipper", &format!("{chosen}&apply=1"), false)).await;
+    assert!(sorted.contains(by_name) && sorted.contains(r#"name="applied_sort" value="name""#), "{sorted}");
+    let (_, _, print) = pilot.send(post(uri, "shipper", &format!("{chosen}&detail=all"), true)).await;
+    assert!(text(&print).contains(card) && print.contains(r#"value="name""#), "{print}");
+    // A save keeps the rows where they are, and keeps the choice not asked for yet.
+    let (_, _, saved) =
+        pilot.send(post(uri, "shipper", &format!("{chosen}&row=luffy&picked=1&missing=1&revision=version1"), false)).await;
+    assert!(saved.contains(by_name) && saved.contains(r#"name="applied_sort" value="set""#), "{saved}");
+    // Someone who only looks can sort too, and the next list opens with the sort last asked for.
+    let (_, _, view) = pilot.send(post(uri, "tracker", &format!("{chosen}&apply=1"), false)).await;
+    assert!(view.contains(by_name), "{view}");
+    let (_, _, remembered) = pilot.send(post(uri, "shipper", "order=first&order=by-name", false)).await;
+    assert!(remembered.contains(by_name) && !remembered.contains(by_set), "{remembered}");
+    // What the page shows is what it asks for, though another tab has chosen a different sort since.
+    let same = "order=first&order=by-name&sort=set&applied_sort=set&applied=1";
+    for ask in ["apply=1", "detail=all"] {
+        let (_, _, shown) = pilot.send(post(uri, "shipper", &format!("{same}&{ask}"), false)).await;
+        assert!(shown.contains(by_set) && !shown.contains(by_name), "{ask}: {shown}");
+    }
+    // An API that cannot sort offers no choice.
+    let (_, _, legacy) = pilot.send(post(uri, "shipper", "order=first&order=legacy", false)).await;
+    assert!(!legacy.contains(r#"name="sort""#) && text(&legacy).contains("Near Mint · Normal · English"), "{legacy}");
+    // A new sort starts at the first items; a sort that is not one is left out.
+    let far = "order=first&order=max&start=49900&applied_sort=set&applied=1&apply=1";
+    let (_, _, first) = pilot.send(post(uri, "shipper", &format!("{far}&sort=name"), false)).await;
+    assert!(text(&first).contains("Items 1–100 of 50000"), "a new sort starts over");
+    let (status, _, kept) = pilot.send(post(uri, "shipper", &format!("{far}&sort=price"), false)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(text(&kept).contains("Items 49901–50000 of 50000"), "an unknown sort changes nothing");
+    let (_, _, again) = pilot.send(post(uri, "shipper", &format!("{far}&sort=set"), false)).await;
+    assert!(text(&again).contains("Items 49901–50000 of 50000"), "the same sort keeps the page");
 }
 
 #[tokio::test]
@@ -13435,6 +13503,37 @@ fn grant(id: &str, status: &str, name: Option<&str>, mandate: bool) -> Value {
     grant
 }
 
+/// Every reason Auth's activity read can send (`AGENT_ACTIVITY_REASONS`), and one it cannot yet: the
+/// code, its outcome, the tool called and what the page says.
+const ACTIVITY_REASONS: [(&str, &str, &str, &str); 11] = [
+    ("access-removed", "denied", "tool_access", "The access it needed had been removed."),
+    ("permission-not-granted", "denied", "tool_permission", "It didn\u{2019}t have permission to do this."),
+    ("account-mismatch", "denied", "tool_account", "It asked for a different account."),
+    ("confirmation-missing", "denied", "tool_confirmation", "The action wasn\u{2019}t confirmed."),
+    ("invalid-request", "denied", "tool_request", "The request was incomplete or incorrect."),
+    ("too-many-requests", "denied", "tool_limit", "There were too many requests at the time."),
+    ("unavailable", "denied", "tool_unavailable", "This wasn\u{2019}t available at the time."),
+    ("repeated-request", "allowed", "tool_repeat", "It repeated an earlier request, so nothing was done again."),
+    ("request-failed", "failed", "tool_failed", "The request ended with an error."),
+    ("other", "denied", "tool_other", "The exact reason isn\u{2019}t available."),
+    ("a-later-code", "denied", "tool_later", "The exact reason isn\u{2019}t available."),
+];
+
+/// A reason Auth can send and the page has no sentence for would read as one that is not available.
+#[test]
+fn every_agent_activity_reason_has_its_own_sentence() {
+    let source = include_str!("../../../../infrastructure/platform-runtime/mcp-activity-reasons.ts");
+    let (_, list) = source.split_once("export const AGENT_ACTIVITY_REASONS = [").expect("the list of reasons");
+    let (list, _) = list.split_once("] as const").expect("the end of the list");
+    let sent: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+    let (later, worded) = ACTIVITY_REASONS.split_last().unwrap();
+    assert_eq!(sent, worded.iter().map(|(code, ..)| *code).collect::<Vec<_>>());
+    let mut words = std::collections::HashSet::from([later.3]);
+    for (code, _, _, sentence) in worded.iter().filter(|(code, ..)| *code != "other") {
+        assert!(words.insert(*sentence), "{code} has no sentence of its own");
+    }
+}
+
 /// The stand-in UCP OAuth routes. Grants: `lpa_one` (active, with a mandate, a webhook and
 /// activity; revocation is an attempt), `lpa_old` (revoked, named by its address, cleanup done),
 /// `lpa_plain` (active; revocation is not an attempt, no activity or mandates are configured) and
@@ -13471,13 +13570,20 @@ fn ucp_oauth(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opt
         .into_response(),
         ("GET", "/authorizations/lpa_one/activity") => {
             assert_eq!(query, "limit=50&offset=0", "marketplace's page of activity");
-            Json(json!({ "total": 2, "activity": [
+            let mut activity = json!([
                 { "id": "act_1", "occurred_at": "2026-10-21T10:00:00.000Z", "outcome": "allowed", "method": "tools/call", "tool_name": "search_catalog",
-                  "resource_uri": null, "audit_event_name": null, "target_type": null, "reason": null, "limit_kind": null },
+                  "resource_uri": null, "audit_event_name": null, "target_type": null, "reason_code": null, "limit_kind": null },
                 { "id": "act_2", "occurred_at": "2026-10-21T11:00:00.000Z", "outcome": "denied", "method": "tools/call", "tool_name": null,
-                  "resource_uri": "ucp://orders/ord_1", "audit_event_name": null, "target_type": null, "reason": "daily_cap_exceeded", "limit_kind": "daily" },
-            ] }))
-            .into_response()
+                  "resource_uri": "ucp://orders/ord_1", "audit_event_name": null, "target_type": null, "reason_code": "unavailable", "limit_kind": "read" },
+            ]);
+            for (code, outcome, tool, _) in ACTIVITY_REASONS {
+                activity.as_array_mut().unwrap().push(json!({
+                    "id": tool, "occurred_at": "2026-10-21T09:00:00.000Z", "outcome": outcome, "method": "tools/call", "tool_name": tool,
+                    "resource_uri": null, "audit_event_name": null, "target_type": null,
+                    "reason_code": code, "limit_kind": null,
+                }));
+            }
+            Json(json!({ "total": activity.as_array().unwrap().len(), "activity": activity })).into_response()
         }
         ("GET", "/authorizations/lpa_plain/activity") => error(StatusCode::NOT_FOUND, "unsupported"),
         ("GET", path) if path.starts_with("/authorizations/lpa_") && path.ends_with("/activity") => {
@@ -13635,8 +13741,13 @@ async fn a_grant_shows_its_scopes_spend_mandate_webhook_and_activity() {
     assert!(html.contains(r#"value="handoff-only" checked"#) && !html.contains(r#"value="stored-pm" checked"#), "{html}");
     assert!(html.contains(r#"value="https://agent.example/hooks""#) && shown.contains("Signing secret whsec_...abcd"), "{shown}");
     assert!(html.contains(r#"formaction="/account/agents/lpa_one/webhook/disable""#), "{html}");
-    assert!(shown.contains("Tool search_catalog Outcome Allowed Reason \u{2014}"), "{shown}");
-    assert!(shown.contains("Tool ucp://orders/ord_1 Outcome Denied Reason daily_cap_exceeded"), "{shown}");
+    assert!(shown.contains("Tool search_catalog Outcome Allowed When"), "no reason, no Reason: {shown}");
+    assert!(shown.contains("Tool ucp://orders/ord_1 Outcome Denied Reason This wasn\u{2019}t available at the time."), "{shown}");
+    for (_, outcome, tool, words) in ACTIVITY_REASONS {
+        let outcome = format!("{}{}", outcome[..1].to_uppercase(), &outcome[1..]);
+        assert!(shown.contains(&format!("Tool {tool} Outcome {outcome} Reason {words}")), "{tool}: {shown}");
+    }
+    assert!(!html.contains("a-later-code"), "never a code the page does not know: {html}");
     assert!(html.contains(r#"action="/account/agents/lpa_one/revoke""#) && html.contains(r#"command="show-modal""#), "{html}");
     assert!(shown.contains("Synthetic Assistant immediately loses access"), "{shown}");
 
@@ -33157,7 +33268,7 @@ fn postage_api(action: &str, body: &str) -> Response {
         // A batch of two hundred and fifty letters prints in three sheets of up to a hundred packages.
         "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174222" => Json(json!({
             "attempt":"123e4567-e89b-42d3-a456-426614174222","packageCount":250,"labelCount":0,"testLabelCount":250,
-            "labelsReady":false,"omittedCount":250,"packages":[],
+            "labelsReady":false,"omittedCount":250,"packages":[],"cardDetailsIncomplete":true,
             "sheets":[
                 {"size":"7x3","mode":"test","count":100,"testCount":100,"part":1,"firstPackage":1,"lastPackage":100},
                 {"size":"7x3","mode":"test","count":100,"testCount":100,"part":2,"firstPackage":101,"lastPackage":200},
@@ -33249,7 +33360,13 @@ fn postage_api(action: &str, body: &str) -> Response {
                 "sheets":[{"size":"4x6","mode":"test","count":1,"testCount":1},{"size":"4x6","mode":"production","count":1,"testCount":0}],
                 "packages":[
                     {"number":1,"shipTo":to,"shipFrom":from,"state":"bought","labelUrl":"https://labels.test/1.pdf","testLabel":true,"orders":[
-                        {"externalOrderReference":"SHOP-51","lines":lines("Charizard ex")},
+                        {"externalOrderReference":"SHOP-51","lines":[
+                            {"itemTitle":"Charizard ex","setName":"Obsidian Flames","number":"125/197","condition":"Near Mint","printing":"Holofoil","language":"English","quantity":2},
+                            {"itemTitle":"Mewtwo 10/102","setName":"Base Set","number":"10/102","condition":"Near Mint","quantity":1},
+                            {"itemTitle":"Raichu 14/62","setName":"Fossil","number":"14","condition":"Near Mint","quantity":1},
+                            {"itemTitle":"Porygon 139","setName":"Base Set","number":"39","condition":"Near Mint","quantity":1},
+                            {"itemTitle":"Booster Box","setName":"Obsidian Flames","number":null,"condition":null,"printing":null,"language":"English","quantity":1}
+                        ]},
                         {"externalOrderReference":"SHOP-55","lines":lines("Pikachu")}
                     ]},
                     {"number":2,"packageId":"pkg_2","packageVersion":0,"shipTo":null,"shipFrom":null,"state":"bought","labelUrl":"https://labels.test/2.pdf","orders":[
@@ -33495,6 +33612,18 @@ async fn printing_a_label_batch_lists_labels_in_package_order_and_one_slip_per_p
     assert_eq!(page.matches("<article").count(), 2, "{page}");
     assert!(shown.contains("Order SHOP-51") && shown.contains("Charizard ex") && shown.contains("Order SHOP-55"), "{shown}");
     assert!(shown.contains("Pikachu") && shown.contains("Pat Buyer") && shown.contains("Apt 2") && shown.contains("Card Shop"));
+    // Each line says which card it is, as far as that is known; an older API's lines still print.
+    assert!(shown.contains("Charizard ex Obsidian Flames · #125/197 · Near Mint · Holofoil · English 2"), "{shown}");
+    assert!(shown.contains("Booster Box Obsidian Flames · English 1") && shown.contains("Pikachu 2"), "{shown}");
+    // A number the title ends with is not said twice.
+    assert!(shown.contains("Mewtwo 10/102 Base Set · Near Mint 1") && shown.contains("Raichu 14/62 Fossil · Near Mint 1"));
+    assert!(shown.contains("Porygon 139 Base Set · #39 · Near Mint 1"), "{shown}");
+    // Print repeats a table's head on every page, so each order's head names its package too.
+    assert!(
+        page.contains("Order SHOP-55 · Package 1 of 2</th>") && page.contains("Order SHOP-52 · Package 2 of 2</th>"),
+        "{page}"
+    );
+    assert!(!shown.contains("load the card details"), "{shown}");
     // The second package's channel did not give its address, so only its label shows it.
     assert_eq!(shown.matches("Ship to").count(), 1, "{shown}");
     assert!(page.contains(r#"data-format="thermal-4x6""#) && shown.contains("Print packing slips"), "{page}");
@@ -33845,6 +33974,9 @@ async fn printing_hundreds_of_labels_offers_one_sheet_per_hundred_packages() {
     assert!(shown.contains("Print 100 7x3 test labels, packages 1 to 100"), "{shown}");
     assert!(shown.contains("Print 100 7x3 test labels, packages 101 to 200"), "{shown}");
     assert!(shown.contains("Print 50 7x3 test labels, packages 201 to 250"), "{shown}");
+    // Labels stay printable when the card details could not be read, and the slips say to wait.
+    let wait = "We couldn’t load the card details. Refresh this page before you print the packing slips.";
+    assert!(shown.contains(wait), "{shown}");
     // The first sheet's link names no part, so it reads as it always has; the later ones name theirs.
     assert!(page.contains("part=2") && page.contains("part=3") && !page.contains("part=1"), "{page}");
 

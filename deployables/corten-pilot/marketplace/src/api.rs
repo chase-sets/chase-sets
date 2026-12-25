@@ -4242,6 +4242,8 @@ pub struct OrderCard {
     pub total_amount: String,
     pub seller_payout_amount: String,
     pub item_titles: Vec<String>,
+    /// As [`OrderDetail::cancellation_unavailable_reason`].
+    pub cancellation_unavailable_reason: Option<String>,
 }
 
 /// An order as its page shows it (`PurchaseDetail` or `SaleDetail`, the fields shown). Each
@@ -6170,7 +6172,8 @@ pub struct GrantDetail {
     pub revocation_active: bool,
 }
 
-/// One call an agent made with its grant (`AgentGrantActivityRecord`).
+/// One call an agent made with its grant (`AgentGrantActivityRecord`). `reason_code` is one of Auth's
+/// closed set.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct GrantActivity {
@@ -6180,7 +6183,7 @@ pub struct GrantActivity {
     pub method: String,
     pub tool_name: Option<String>,
     pub resource_uri: Option<String>,
-    pub reason: Option<String>,
+    pub reason_code: Option<String>,
 }
 
 impl GrantActivity {

@@ -63,16 +63,13 @@ async function open(width, javaScriptEnabled = true, forcedColors = "none") {
     "href",
     "https://marketplace.chasesets.com/search",
   );
-  await expect(page.getByRole("link", { name: "Seller access" })).toHaveAttribute(
-    "href",
-    "https://marketplace.chasesets.com/account/sales",
-  );
-  // The invited get two ways in. Asking for an invitation is the form, not a third choice.
-  const rail = page.getByRole("region", { name: "Already invited?" });
+  // Trading is not open: the rail offers the catalog and the form, and no way in to buy or sell.
+  const rail = page.getByRole("region", { name: "Take a look" });
   await expect(rail.getByRole("listitem")).toHaveCount(2);
-  await expect(rail.getByRole("link")).toHaveText(["Search the marketplace", "Seller access"]);
+  await expect(rail.getByRole("link")).toHaveText(["Search the marketplace", "Request early access"]);
+  await expect(rail.getByRole("link", { name: "Request early access" })).toHaveAttribute("href", "/#waitlist-form");
   const ways = await rail.getByRole("listitem").evaluateAll((all) => all.map((item) => item.getBoundingClientRect()));
-  assert(Math.abs(ways[0].top - ways[1].top) <= 1 && ways[1].left > ways[0].right, "the two ways in share one row");
+  assert(Math.abs(ways[0].top - ways[1].top) <= 1 && ways[1].left > ways[0].right, "the two choices share one row");
   // The sample order is on the page with or without script: a table, labelled as a sample.
   const sample = page.locator("#compare-shipping");
   await expect(sample.getByText("Sample order", { exact: true })).toBeVisible();

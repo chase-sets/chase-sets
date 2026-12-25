@@ -137,7 +137,7 @@
   "write.resolution.secondary.description": "Feedback shares your experience but does not request a refund, return, replacement, or payment hold.",
   "write.resolution.secondary.acknowledge": "I understand that leaving feedback only will not request a refund, return, replacement, or payment hold.",
   "write.resolution.secondary.action": "Continue with feedback only",
-  "write.resolution.privacy.note": "Your review text stays private and is not submitted as evidence for the support case.",
+  "write.resolution.privacy.note": "Your review text is not submitted as evidence for the support case.",
   "write.resolution.dismiss": "Go back",
   "write.resolution.unavailable.title": "A problem can't be reported for this order",
   "write.resolution.unavailable.description": "The support window for this order has closed, so a new support case can't be opened. You can still leave feedback below.",

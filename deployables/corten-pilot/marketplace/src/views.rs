@@ -1073,7 +1073,7 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
     let search = cart_item::link("/search");
     html! {
         if screen.pending || screen.lines.is_empty() {
-            <PageHeader eyebrow={t.page_buy_cart()} title={t.page_your_cart()} description={t.page_simple_cart_description()} />
+            <PageHeader eyebrow="" title={t.page_your_cart()} description={t.page_simple_cart_description()} />
         } else {
             <CartHeading t={t} search={&search} />
         }
