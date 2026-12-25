@@ -1101,6 +1101,49 @@ describe("wallet-funding-dispute-fraud-reconcile", () => {
     );
     expect(h.authority.release).not.toHaveBeenCalled();
   });
+  it.each(["read", "cancellation"] as const)("credits a capture only for the amount asked for (%s)", async (source) => {
+    const h = harness();
+    await h.runtime.create({ ...createInput, quoteFingerprint: h.quote.quote_fingerprint }, context);
+    let amount = "0.01";
+    const result = {
+      processorName: "stripe" as const,
+      processorPaymentKind: "payment-intent" as const,
+      processorPaymentReference: "pi_synthetic",
+      processorStatus: "succeeded",
+      currencyCode: "usd",
+      occurredAt: at,
+    };
+    let returnedMoney: "all" | null = null;
+    const captured = async () => ({ ...result, amount, returnedMoney, outcome: "captured" as const });
+    // The cancellation's own answer decides, not the read before it.
+    h.gateway.retrievePaymentResult = vi.fn(
+      source === "read"
+        ? captured
+        : async () => ({ ...result, amount: h.quote.processor_amount, outcome: "pending" as const }),
+    );
+    h.gateway.cancelPayment = vi.fn(captured);
+    const later = harness({
+      eventStore: h.store,
+      pool: h.pool,
+      processorGateway: h.gateway,
+      now: () => new Date("2026-09-29T00:00:00Z"),
+    });
+    await expect(later.runtime.reconcile(context)).resolves.toMatchObject({
+      attention: [{ fundingId, classification: "funding-provider-amount-mismatch" }],
+    });
+    amount = h.quote.processor_amount;
+    returnedMoney = "all";
+    await expect(later.runtime.reconcile(context)).resolves.toMatchObject({
+      attention: [{ fundingId, classification: "funding-provider-money-returned" }],
+    });
+    const webhook = { ...result, eventId: "evt_captured", kind: "payment-captured", internalPaymentId: fundingId };
+    await expect(later.runtime.processWebhook({ ...webhook, returnedMoney } as never, context)).resolves.toBe(true);
+    expect((await later.runtime.stateFor(fundingId)).capturedAt).toBeNull();
+
+    returnedMoney = null;
+    await expect(later.runtime.reconcile(context)).resolves.toMatchObject({ attention: [] });
+    expect((await later.runtime.stateFor(fundingId)).capturedAt).not.toBeNull();
+  });
   it("refunding all requested principal reaches refunded without returning the fee", async () => {
     const h = harness();
     await h.captured();

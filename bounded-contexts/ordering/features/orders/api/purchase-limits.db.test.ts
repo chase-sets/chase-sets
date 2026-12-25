@@ -16,6 +16,7 @@ import {
 import {
   createPostgresEventStore,
   eventCorePostgresSchemaSql,
+  withPgTransaction,
   type PgQueryable,
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
@@ -805,12 +806,90 @@ describeDb("ordering purchase limits db", () => {
       lines: [{ listing_id: "lst_a" }],
     };
     await Promise.all([
-      releasePurchaseLimitClaimsForOrder(pools.ordering, order),
-      releasePurchaseLimitClaimsForOrder(pools.ordering, order),
+      withPgTransaction(pools.ordering, (client) => releasePurchaseLimitClaimsForOrder(client, order)),
+      withPgTransaction(pools.ordering, (client) => releasePurchaseLimitClaimsForOrder(client, order)),
     ]);
     expect((await snapshot()).usage).toEqual([
       expect.objectContaining({ marketplace_day: retryDay, day_quantity: 0, customer_account_quantity: 0 }),
     ]);
+  });
+
+  it.each([
+    ["purchase", "release"],
+    ["purchase", "append"],
+    ["sale", "release"],
+    ["sale", "append"],
+    ["deadline", "release"],
+    ["deadline", "append"],
+  ] as const)("cancels a %s and gives its limit back, or neither when the %s fails", async (path, failure) => {
+    await supply("lst_a");
+    const store = createPostgresEventStore({ pool: pools.ordering });
+    const { orderIds } = await runtime().createOrdersFromCheckout(checkout(), context);
+    const orderId = orderIds[0]!;
+    const streamId = `ordering.order-${orderId}`;
+    if (path === "deadline") {
+      for (const event of await store.readStream({ streamId })) {
+        for (const { reservationRequestId } of (event.payload.reservationRequests ?? []) as {
+          reservationRequestId: string;
+        }[]) {
+          await runtime().commandHandler({
+            streamId,
+            command: {
+              type: "RecordReservationConfirmed",
+              reservationRequestId,
+              holdId: "hld_limit",
+              confirmedAt: new Date().toISOString(),
+            },
+            context,
+          });
+        }
+      }
+    }
+    const projection = buildOrderingOrderProjectionHandlers(pools.ordering);
+    for (const stored of await store.readStream({ streamId })) {
+      const event = toTransportEvent(stored);
+      await projection[event.type]?.(event);
+    }
+    const cancel = (services: ReturnType<typeof runtime>) =>
+      path === "purchase"
+        ? services.cancelPurchase({ orderId, buyerAccountId: context.audit.forAccountId }, context)
+        : path === "sale"
+          ? services.cancelSale({ orderId, sellerAccountId: "acc_lst_a" }, context)
+          : services.sweepBreachedPaymentDeadlines(
+              { now: "2099-01-01T00:00:00.000Z", limit: 10, reconcilePayment: async () => "not-captured" },
+              context,
+            );
+    const cancellations = async () =>
+      (await store.readStream({ streamId })).filter((event) => event.eventType === "ordering.order.cancelled");
+    const before = await snapshot();
+    expect(before.claims).toEqual([expect.objectContaining({ status: "claimed" })]);
+
+    const failing =
+      failure === "release"
+        ? runtime(store, failQuery("UPDATE ordering_listing_purchase_limit_usage"))
+        : runtime({
+            ...store,
+            appendToStreamInTransaction: async () => {
+              throw new Error("append failed");
+            },
+          } as EventStore);
+    if (path === "deadline") {
+      await expect(cancel(failing)).resolves.toMatchObject({
+        cancelled: 0,
+        failed: 1,
+        deferredOrders: [{ orderId, reason: "cancel-failed" }],
+      });
+    } else {
+      await expect(cancel(failing)).rejects.toThrow("fail");
+    }
+    expect(await snapshot()).toEqual(before);
+    expect(await cancellations()).toEqual([]);
+
+    await cancel(runtime());
+    expect(await cancellations()).toHaveLength(1);
+    const after = await snapshot();
+    expect(after.claims).toEqual([expect.objectContaining({ status: "released" })]);
+    expect(after.usage).toEqual([expect.objectContaining({ day_quantity: 0, customer_account_quantity: 0 })]);
   });
 
   it("stale compensation cannot release a replacement pending source", async () => {
@@ -890,12 +969,14 @@ describeDb("ordering purchase limits db", () => {
        VALUES ('acct_buyer', 'lst_1', '2026-07-02'::date, 2, 2, now())`,
     );
 
-    await releasePurchaseLimitClaimsForOrder(pools.ordering, {
-      source_type: "cart-checkout",
-      source_reference_id: "chk_1",
-      buyer_account_id: "acct_buyer",
-      lines: [{ listing_id: "lst_1" }],
-    });
+    await withPgTransaction(pools.ordering, (client) =>
+      releasePurchaseLimitClaimsForOrder(client, {
+        source_type: "cart-checkout",
+        source_reference_id: "chk_1",
+        buyer_account_id: "acct_buyer",
+        lines: [{ listing_id: "lst_1" }],
+      }),
+    );
 
     const claim = await pools.ordering.query<{ status: string; released_at: Date | null }>(
       `SELECT status, released_at

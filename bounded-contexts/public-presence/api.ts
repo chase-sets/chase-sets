@@ -228,7 +228,12 @@ export function createPublicWaitlistRoutes(services: WaitlistServices, resolveRa
       return c.json({ error: { code: "validation_failed", message: t("publicPresence.api.request.failed") } }, 400);
     }
 
-    return c.json(await services.getWaitlistReferralSummary(signupId));
+    const summary = await services.getWaitlistReferralSummary(signupId);
+    if (!summary) {
+      return c.json({ error: { code: "not_found", message: t("publicPresence.api.waitlist.signup.not.found") } }, 404);
+    }
+
+    return c.json(summary);
   });
 
   return app;
