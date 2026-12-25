@@ -157,6 +157,7 @@ function fixture(
     createBuyNow,
     resolveEntryAttempt: vi.fn(async () => null),
     firstPreviewShippingAddress: vi.fn(async () => null),
+    describeCatalogLine: vi.fn(async () => ({ itemTitle: "Synthetic card", itemSubtitle: null, productSummary: null })),
     recordFulfillmentPreview,
     recordOrdersCreated,
     recordPaymentStarted,
@@ -625,6 +626,7 @@ describe("mounted Checkout session capabilities", () => {
     ["get_checkout", "getLastRecordedQuote", "malformed"],
     ["create_checkout", "resolveEntryAttempt", "missing"],
     ["create_checkout", "firstPreviewShippingAddress", "malformed"],
+    ["create_checkout", "describeCatalogLine", "missing"],
     ["create_checkout", "createBuyNow", "missing"],
     ["cancel_checkout", "readSessionForCancellation", "missing"],
     ["cancel_checkout", "cancelSession", "malformed"],
@@ -670,6 +672,7 @@ describe("mounted Checkout session capabilities", () => {
       checkoutService: ({
         resolveEntryAttempt: _resolve,
         firstPreviewShippingAddress: _address,
+        describeCatalogLine: _words,
         createBuyNow: _create,
         ...sessions
       }) => ({ sessions }),
@@ -708,6 +711,7 @@ describe("mounted Checkout session capabilities", () => {
     for (const method of [
       "resolveEntryAttempt",
       "firstPreviewShippingAddress",
+      "describeCatalogLine",
       "createBuyNow",
       "getSession",
       "getLastRecordedQuote",
