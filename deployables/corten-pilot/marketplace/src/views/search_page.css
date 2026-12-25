@@ -486,7 +486,8 @@
   .words input {
     font-size: 1rem;
   }
-  .filters .choices a {
+  .filters .choices a,
+  .filters .game-name:not(:has(a)) {
     min-height: var(--control-height);
     display: flex;
     align-items: center;
@@ -607,7 +608,8 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-/* A game with a page of its own is a link with a choice's padding, so every name is as tall. */
+/* A game with a page of its own is a link with a choice's padding, so every name is as tall. On a
+   phone a name without one takes a link's height too (above). */
 .game-name:has(a) {
   padding: 0;
 }
