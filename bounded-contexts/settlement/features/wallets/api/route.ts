@@ -6,7 +6,7 @@ import type { SettlementApiEnv } from "../../../api";
 import {
   findPrepaidFundingCandidate,
   pagePrepaidFundingCandidates,
-  PREPAID_FUNDING_CANDIDATES_PAGE_LIMIT,
+  PREPAID_FUNDING_CANDIDATES_PAGE_SIZE,
   type PrepaidFundingCandidatesRequest,
 } from "./prepaid-funding-candidates";
 import type { WalletServices } from "./runtime";
@@ -16,8 +16,8 @@ function prepaidFundingCandidatesRequest(
   query: Readonly<Record<string, string | undefined>>,
 ): PrepaidFundingCandidatesRequest | null {
   const whole = (value: string) => (/^\d{1,15}$/.test(value) ? Number(value) : null);
-  const limit = whole(query.limit ?? String(PREPAID_FUNDING_CANDIDATES_PAGE_LIMIT));
-  if (!limit || limit > PREPAID_FUNDING_CANDIDATES_PAGE_LIMIT) return null;
+  const limit = whole(query.limit ?? String(PREPAID_FUNDING_CANDIDATES_PAGE_SIZE));
+  if (!limit || limit > PREPAID_FUNDING_CANDIDATES_PAGE_SIZE) return null;
   if (query.after === undefined && query.revision === undefined) return { limit };
   const revision = whole(query.revision ?? "");
   return query.after && revision !== null ? { limit, after: { fundingId: query.after, revision } } : null;

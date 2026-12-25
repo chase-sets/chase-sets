@@ -1,7 +1,7 @@
 import { compareMoney } from "../../../support/runtime-support/common";
 import type { WalletPrepaidBalanceDetail } from "./runtime";
 
-export const PREPAID_FUNDING_CANDIDATES_PAGE_LIMIT = 100;
+export const PREPAID_FUNDING_CANDIDATES_PAGE_SIZE = 100;
 
 /** An account's funded lots together with the version of the wallet stream they were read at. */
 export type WalletPrepaidFundingLots = Readonly<{ revision: number; detail: WalletPrepaidBalanceDetail }>;
