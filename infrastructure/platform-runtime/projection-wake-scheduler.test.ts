@@ -1565,6 +1565,7 @@ describe("delegated projection wakes", () => {
     await f.runner.runOnce();
     expect(f.port.run).toHaveBeenCalledTimes(progress ? 2 : 1);
     expect(f.store.failures[0].error?.reason).toBe(progress ? "checkpoint-progressing" : "checkpoint-not-ready");
+    expect(f.store.failures[0].madeProgress).toBe(progress);
     expect(f.store.completions).toEqual([]);
   });
   it.each(["attestation", "pass", "publication"])(
@@ -2189,7 +2190,7 @@ describe("projection wake scheduler", () => {
     expect(result).toMatchObject({ processed: 0 });
     expect(projection.runCount()).toBe(1);
     expect(projection.subscriptionRefreshCount()).toBe(2);
-    expect(store.failures[0]).toMatchObject({ retryAfterMs: 750 });
+    expect(store.failures[0]).toMatchObject({ retryAfterMs: 750, madeProgress: true });
     expect(store.failures[0].error).toMatchObject({
       reason: "checkpoint-progressing",
       checkpointPosition: "95",

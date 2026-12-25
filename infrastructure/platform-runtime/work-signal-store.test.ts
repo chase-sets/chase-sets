@@ -516,6 +516,10 @@ describe("work signal store", () => {
     expect(calls[1].sql).toContain("expires_at = GREATEST(expires_at, $6::timestamptz)");
     expect(calls[1].values[4]).toBe(JSON.stringify({ code: "projection_conflict" }));
     expect(calls[1].values[5]).toBe("2026-06-10T12:00:10.250Z");
+    // Attempts count failures in a row: success and progress start over.
+    expect(calls[0].sql).toContain("attempt_count = 0");
+    expect(calls[1].sql).toContain("attempt_count = CASE WHEN $7::boolean THEN 0 ELSE attempt_count END");
+    expect(calls[1].values[6]).toBe(false);
   });
 
   it("defers a fenced wake claim back to queued without consuming the transient claim attempt", async () => {
