@@ -48,6 +48,18 @@ const refunded = (refundAmount = "10.00") =>
     processorRefundReference: "re_1",
     factId: "fact_refund_1",
   });
+const refundFailed = (patch: Record<string, unknown> = {}) =>
+  fact("payments.wallet-funding-refund-failed", {
+    ...funding,
+    refundId: "wfr_1",
+    refundAmount: "10.00",
+    reservationId: "prr_wfp_1_wfr_1",
+    processorRefundReference: "re_1",
+    failureReason: "expired_or_canceled_card",
+    failureBalanceTransactionReference: "txn_1",
+    factId: "fact_refund_failed_1",
+    ...patch,
+  });
 const dispute = (lifecycle: "opened" | "won" | "lost") =>
   fact("payments.wallet-funding-dispute-recorded", {
     ...funding,
@@ -117,18 +129,107 @@ function fakeWallets() {
     prepaidBalanceEnabled: () => true,
     creditPrepaidFunding: vi.fn(),
     commitPrepaidRefund: vi.fn(),
+    creditPrepaidRefundFailure: vi.fn(),
     recordPrepaidDisputeLost: vi.fn(),
     loadWalletState: vi.fn(async () => ({ prepaidLots: [] }) as never),
   };
 }
 
 describe("settlement wallet funding source projection", () => {
-  it("handles exactly the three funding facts that move money", () => {
+  it("handles exactly the four funding facts that move money", () => {
     expect(Object.keys(compose().handlers).sort()).toEqual([
       "payments.wallet-funding-captured",
       "payments.wallet-funding-dispute-recorded",
+      "payments.wallet-funding-refund-failed",
       "payments.wallet-funding-refunded",
     ]);
+  });
+
+  describe("a refund that failed after it was paid", () => {
+    const reserve = (wallets: ReturnType<typeof compose>["wallets"]) =>
+      wallets.reservePrepaidRefund(
+        { accountId: SELLER, fundingId: "wfp_1", refundId: "wfr_1", amount: "10.00", currencyCode: "usd" },
+        { tenantId: "tnt_test" as never, audit: { performedByUserId: "usr_test" as never, forAccountId: SELLER } },
+      );
+
+    it("returns the refunded amount to Prepaid Balance once, however often it is delivered", async () => {
+      const { wallets, deliver } = compose();
+      await deliver(captured());
+      await reserve(wallets);
+      await deliver(refunded());
+      expect((await wallets.loadWalletState(SELLER)).prepaidBalanceAmount).toBe("15.00");
+      const event = refundFailed();
+      await deliver(event);
+      await deliver(event);
+      await deliver(refundFailed());
+      // The refund's own fact arriving again after the failure changes nothing either.
+      await deliver(refunded());
+      const state = await wallets.loadWalletState(SELLER);
+      expect(state.prepaidBalanceAmount).toBe("25.00");
+      expect(state.prepaidLots[0]).toMatchObject({ refundedAmount: "0.00" });
+      expect(state.prepaidRefundReservations).toEqual([expect.objectContaining({ status: "credited" })]);
+      expect(state.prepaidRefundExceptions).toEqual([]);
+    });
+
+    it.each([
+      ["a refund that was never committed here", {}, false, "failure-reservation-not-committed"],
+      ["another processor refund", { processorRefundReference: "re_other" }, true, "failure-reservation-mismatch"],
+      ["another amount", { refundAmount: "9.00" }, true, "failure-reservation-mismatch"],
+      ["a reservation that does not exist", { reservationId: "prr_wfp_1_wfr_9" }, true, "failure-reservation-missing"],
+    ] as const)("records a failure for %s and credits nothing", async (_name, patch, commit, reason) => {
+      const { wallets, deliver } = compose();
+      await deliver(captured());
+      await reserve(wallets);
+      if (commit) await deliver(refunded());
+      const before = (await wallets.loadWalletState(SELLER)).prepaidBalanceAmount;
+      const event = refundFailed(patch);
+      await deliver(event);
+      await deliver(event);
+      const state = await wallets.loadWalletState(SELLER);
+      expect(state.prepaidBalanceAmount).toBe(before);
+      expect(state.prepaidRefundExceptions.map((exception) => exception.reason)).toEqual([reason]);
+    });
+
+    it("keeps the fact in order while turned off and applies it after the refund's own fact", async () => {
+      const { wallets, deliver, setting, kept } = compose();
+      await deliver(captured());
+      await reserve(wallets);
+      setting.enabled = false;
+      await deliver(refunded());
+      await deliver(refundFailed());
+      expect(kept.facts.map((kept) => kept.eventType)).toEqual([
+        "payments.wallet-funding-refunded",
+        "payments.wallet-funding-refund-failed",
+      ]);
+      expect((await wallets.loadWalletState(SELLER)).prepaidBalanceAmount).toBe("25.00");
+      expect((await wallets.loadWalletState(SELLER)).prepaidRefundReservations[0]!.status).toBe("active");
+      setting.enabled = true;
+      expect(await applyKeptWalletFundingFacts(wallets, kept.store, { limit: 10 })).toEqual({
+        applied: 2,
+        held: 0,
+        failed: 0,
+      });
+      const state = await wallets.loadWalletState(SELLER);
+      expect(state.prepaidBalanceAmount).toBe("25.00");
+      expect(state.prepaidRefundReservations[0]!.status).toBe("credited");
+      expect(state.prepaidRefundExceptions).toEqual([]);
+      expect(kept.facts).toEqual([]);
+    });
+
+    it("holds the fact with its funding when that funding was never credited here", async () => {
+      const { wallets, deliver, setting, kept } = compose({ enabled: false });
+      await deliver(captured());
+      await deliver(refunded());
+      await deliver(refundFailed());
+      setting.enabled = true;
+      await applyKeptWalletFundingFacts(wallets, kept.store, { limit: 10 });
+      expect(kept.held.map((row) => row.fact.eventType)).toEqual([
+        "payments.wallet-funding-captured",
+        "payments.wallet-funding-refunded",
+        "payments.wallet-funding-refund-failed",
+      ]);
+      expect((await wallets.loadWalletState(SELLER)).prepaidBalanceAmount).toBe("0.00");
+    });
   });
 
   it("credits the requested amount to Prepaid Balance once, without the card fee", async () => {
@@ -251,6 +352,7 @@ describe("settlement wallet funding source projection", () => {
     const handlers = buildSettlementWalletFundingSourceHandlers(wallets, createKeptFacts().store);
     await handlers["payments.wallet-funding-captured"]!(captured());
     await handlers["payments.wallet-funding-refunded"]!(refunded());
+    await handlers["payments.wallet-funding-refund-failed"]!(refundFailed());
     await handlers["payments.wallet-funding-dispute-recorded"]!(dispute("lost"));
 
     const context = expect.objectContaining({ tenantId: "tnt_test" });
@@ -266,6 +368,22 @@ describe("settlement wallet funding source projection", () => {
       },
       context,
     );
+    expect(wallets.creditPrepaidRefundFailure).toHaveBeenCalledWith(
+      {
+        accountId: SELLER,
+        reservationId: "prr_wfp_1_wfr_1",
+        fundingId: "wfp_1",
+        refundId: "wfr_1",
+        amount: "10.00",
+        currencyCode: "usd",
+        processorRefundReference: "re_1",
+        failureReason: "expired_or_canceled_card",
+        failureBalanceTransactionReference: "txn_1",
+        factId: "fact_refund_failed_1",
+        creditedAt: OCCURRED_AT,
+      },
+      context,
+    );
     expect(wallets.commitPrepaidRefund).toHaveBeenCalledWith(
       {
         accountId: SELLER,
@@ -274,6 +392,7 @@ describe("settlement wallet funding source projection", () => {
         refundId: "wfr_1",
         amount: "10.00",
         currencyCode: "usd",
+        processorRefundReference: "re_1",
         factId: "fact_refund_1",
         committedAt: OCCURRED_AT,
       },

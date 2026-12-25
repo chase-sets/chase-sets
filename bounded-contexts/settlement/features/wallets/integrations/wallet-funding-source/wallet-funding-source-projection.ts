@@ -12,13 +12,17 @@ export type WalletFundingSourcePort = Pick<
   | "prepaidBalanceEnabled"
   | "creditPrepaidFunding"
   | "commitPrepaidRefund"
+  | "creditPrepaidRefundFailure"
   | "recordPrepaidDisputeLost"
   | "loadWalletState"
 >;
 
 type WalletFundingPayloads = Pick<
   ChaseSetsEventPayloads,
-  "payments.wallet-funding-captured" | "payments.wallet-funding-refunded" | "payments.wallet-funding-dispute-recorded"
+  | "payments.wallet-funding-captured"
+  | "payments.wallet-funding-refunded"
+  | "payments.wallet-funding-refund-failed"
+  | "payments.wallet-funding-dispute-recorded"
 >;
 
 /** One Payments fact that moves Prepaid Balance, with everything needed to apply it later. */
@@ -176,6 +180,28 @@ async function applyWalletFundingFact(wallets: WalletFundingSourcePort, fact: Wa
           currencyCode: data.currencyCode,
           factId: data.factId,
           committedAt: data.occurredAt,
+          processorRefundReference: data.processorRefundReference,
+        },
+        fact.context,
+      );
+      return;
+    }
+    case "payments.wallet-funding-refund-failed": {
+      const { data } = fact;
+      await wallets.creditPrepaidRefundFailure(
+        {
+          accountId: data.accountId,
+          reservationId: data.reservationId,
+          fundingId: data.fundingId,
+          refundId: data.refundId,
+          amount: data.refundAmount,
+          // Passed as written: a currency the wallet does not hold is recorded as a mismatch.
+          currencyCode: data.currencyCode,
+          processorRefundReference: data.processorRefundReference,
+          failureReason: data.failureReason,
+          failureBalanceTransactionReference: data.failureBalanceTransactionReference,
+          factId: data.factId,
+          creditedAt: data.occurredAt,
         },
         fact.context,
       );
@@ -298,6 +324,10 @@ export async function applyKeptWalletFundingFacts(
  * - refunded: commits the refund's reservation through the same command the refund authority uses.
  *   A fact that matches no exact open reservation is recorded on the wallet as an exception and
  *   debits nothing; the fact is not rejected, so later facts of that funding still apply.
+ * - refund failed: returns a committed refund's money to its lot through the same command the refund
+ *   authority uses. Payments reports it after the refund's own fact, so the commit is decided first.
+ *   A report that matches no exact committed reservation is recorded as an exception and credits
+ *   nothing.
  * - dispute lost: records the disputed amount and the processor's dispute fee to be taken back.
  *   An opened or won dispute moves no money and is not kept.
  *
@@ -333,6 +363,8 @@ export function buildSettlementWalletFundingSourceHandlers(
       handle({ ...identity(event), eventType: "payments.wallet-funding-captured", data: event.data }),
     "payments.wallet-funding-refunded": (event) =>
       handle({ ...identity(event), eventType: "payments.wallet-funding-refunded", data: event.data }),
+    "payments.wallet-funding-refund-failed": (event) =>
+      handle({ ...identity(event), eventType: "payments.wallet-funding-refund-failed", data: event.data }),
     "payments.wallet-funding-dispute-recorded": async (event) => {
       if (event.data.lifecycle !== "lost") return;
       await handle({ ...identity(event), eventType: "payments.wallet-funding-dispute-recorded", data: event.data });

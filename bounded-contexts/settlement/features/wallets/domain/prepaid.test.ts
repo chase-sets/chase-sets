@@ -9,6 +9,7 @@ import {
   type WalletState,
 } from "./domain";
 import {
+  evaluatePrepaidRefundFailureCredit,
   evaluatePrepaidRefundReservation,
   prepaidLotRemainingAmount,
   prepaidRefundableAmount,
@@ -1190,5 +1191,250 @@ describe("Prepaid Balance: replay", () => {
     expect(types(resumed.events)).toContain("settlement.wallet.prepaid-clawed-back.v1");
     expect(resumed.state.prepaidDisputes[0]).toMatchObject({ status: "applied" });
     expectPrepaidIsSound(resumed.state);
+  });
+});
+
+describe("Prepaid Balance: refund that the processor refused to make", () => {
+  const wallet = apply(initialWalletState, open, fund("wfp_1", "10.00"));
+  const reserved = apply(wallet, reserve("wfp_1", "wfr_1", "6.00"));
+  const refused = {
+    type: "ReleasePrepaidRefund" as const,
+    reservationId: "prr_wfp_1_wfr_1",
+    fundingId: "wfp_1",
+    refundId: "wfr_1",
+    amount: "6.00",
+    evidence: "create-rejected" as const,
+    providerRequestId: "req_refused",
+    rejectionCode: "charge_disputed",
+    absenceEvidenceId: "req_listed",
+    releasedAt: at(7),
+  };
+
+  it("frees the reservation once, on the refusal and the complete list together", () => {
+    const released = run(reserved, refused);
+    expect(released.events).toEqual([
+      {
+        type: "settlement.wallet.prepaid-refund-released.v1",
+        data: {
+          accountId: "acc_seller",
+          reservationId: "prr_wfp_1_wfr_1",
+          fundingId: "wfp_1",
+          refundId: "wfr_1",
+          amount: "6.00",
+          evidence: "create-rejected",
+          providerRequestId: "req_refused",
+          rejectionCode: "charge_disputed",
+          absenceEvidenceId: "req_listed",
+          releasedAt: at(7),
+        },
+      },
+    ]);
+    expect(released.state.prepaidBalanceAmount).toBe("10.00");
+    expect(prepaidLotUnreservedAmount(released.state, lot(released.state, "wfp_1"))).toBe("10.00");
+    expect(released.state.prepaidRefundReservations[0]).toMatchObject({ status: "released" });
+    expect(decideWallet(released.state, refused)).toEqual([]);
+    expect(decideWallet(released.state, releaseRefund("wfp_1", "wfr_1", "6.00"))).toEqual([]);
+    expectPrepaidIsSound(released.state);
+  });
+
+  it.each(["providerRequestId", "rejectionCode", "absenceEvidenceId"] as const)("frees nothing without %s", (field) => {
+    expect(() => decideWallet(reserved, { ...refused, [field]: " " })).toThrow("evidence");
+  });
+
+  it("never frees a refund that was paid, and keeps the old release shape as it was", () => {
+    const committed = apply(reserved, commit("wfp_1", "wfr_1", "6.00"));
+    expect(() => decideWallet(committed, refused)).toThrow("A paid refund cannot be released.");
+    expect(() => decideWallet(reserved, { ...refused, amount: "5.00" })).toThrow("does not match");
+    expect(run(reserved, releaseRefund("wfp_1", "wfr_1", "6.00")).events[0]!.data).toEqual({
+      accountId: "acc_seller",
+      reservationId: "prr_wfp_1_wfr_1",
+      fundingId: "wfp_1",
+      refundId: "wfr_1",
+      amount: "6.00",
+      processorStatus: "failed",
+      evidenceId: "evt_processor_1",
+      releasedAt: at(7),
+    });
+  });
+});
+
+describe("Prepaid Balance: refund that failed after it was paid", () => {
+  const wallet = apply(initialWalletState, open, fund("wfp_1", "10.00"), fund("wfp_2", "5.00", 2), earn("50.00"));
+  const reserved = apply(wallet, reserve("wfp_1", "wfr_1", "6.00"));
+  const paid = (reference: string | null = "re_1") => ({
+    ...commit("wfp_1", "wfr_1", "6.00"),
+    ...(reference ? { processorRefundReference: reference } : {}),
+  });
+  const failed = (patch: Record<string, unknown> = {}) =>
+    ({
+      type: "CreditPrepaidRefundFailure",
+      reservationId: "prr_wfp_1_wfr_1",
+      fundingId: "wfp_1",
+      refundId: "wfr_1",
+      amount: "6.00",
+      currencyCode: "usd",
+      processorRefundReference: "re_1",
+      failureReason: "expired_or_canceled_card",
+      failureBalanceTransactionReference: "txn_1",
+      factId: "fact_failed_1",
+      creditedAt: at(9),
+      ...patch,
+    }) as WalletCommand;
+  const committed = apply(reserved, paid());
+
+  it("keeps the processor's refund with the commit, and commits the same without one", () => {
+    expect(run(reserved, paid()).events[0]!.data).toMatchObject({ processorRefundReference: "re_1" });
+    expect(committed.prepaidRefundReservations[0]).toMatchObject({
+      status: "committed",
+      processorRefundReference: "re_1",
+    });
+    expect(run(reserved, paid(null)).events[0]!.data).not.toHaveProperty("processorRefundReference");
+  });
+
+  it("returns the refund's money to its own lot exactly once", () => {
+    const credited = run(committed, failed());
+    expect(credited.events).toEqual([
+      {
+        type: "settlement.wallet.prepaid-refund-failure-credited.v1",
+        data: {
+          accountId: "acc_seller",
+          reservationId: "prr_wfp_1_wfr_1",
+          fundingId: "wfp_1",
+          refundId: "wfr_1",
+          ledgerEntryId: "led_wallet_funding_refund_failure_wfp_1_wfr_1",
+          amount: "6.00",
+          currencyCode: "usd",
+          processorRefundReference: "re_1",
+          failureReason: "expired_or_canceled_card",
+          failureBalanceTransactionReference: "txn_1",
+          factId: "fact_failed_1",
+          creditedAt: at(9),
+        },
+      },
+    ]);
+    expect(credited.state.prepaidBalanceAmount).toBe("15.00");
+    expect(lot(credited.state, "wfp_1")).toMatchObject({ refundedAmount: "0.00", requestedAmount: "10.00" });
+    expect(lot(credited.state, "wfp_2").refundedAmount).toBe("0.00");
+    expect(credited.state.availableBalanceAmount).toBe("50.00");
+    expect(credited.state.prepaidRefundReservations[0]).toMatchObject({ status: "credited", settledAt: at(9) });
+    expect(prepaidLotUnreservedAmount(credited.state, lot(credited.state, "wfp_1"))).toBe("10.00");
+    expectPrepaidIsSound(credited.state);
+
+    // The authority's call and the integration's fact, in either order and any number of times.
+    expect(decideWallet(credited.state, failed())).toEqual([]);
+    expect(decideWallet(credited.state, failed({ factId: "fact_other", creditedAt: at(30) }))).toEqual([]);
+    // Neither a late commit nor a release can follow the credit.
+    expect(decideWallet(credited.state, paid())).toEqual([]);
+    expect(() => decideWallet(credited.state, releaseRefund("wfp_1", "wfr_1", "6.00"))).toThrow(
+      "A paid refund cannot be released.",
+    );
+    // The refund is over. Sending the money to the card again needs a new refund.
+    expect(evaluatePrepaidRefundReservation(credited.state, identity("wfp_1", "wfr_1", "6.00"))).toEqual({
+      outcome: "refused",
+      reason: "identity-conflict",
+    });
+    expect(run(credited.state, reserve("wfp_1", "wfr_2", "10.00")).events).toHaveLength(1);
+  });
+
+  it("returns the money beside spend holds and another refund of the same lot", () => {
+    const busy = apply(committed, hold("hold_1", "2.00"), reserve("wfp_1", "wfr_2", "1.00"), {
+      ...commit("wfp_1", "wfr_2", "1.00", "fact_2"),
+      processorRefundReference: "re_2",
+    } as WalletCommand);
+    const credited = apply(busy, failed());
+    expect(lot(credited, "wfp_1").refundedAmount).toBe("1.00");
+    expect(credited.prepaidBalanceAmount).toBe("14.00");
+    expect(prepaidLotUnreservedAmount(credited, lot(credited, "wfp_1"))).toBe("7.00");
+    expect(credited.prepaidRefundReservations.map((reservation) => reservation.status)).toEqual([
+      "credited",
+      "committed",
+    ]);
+    expectPrepaidIsSound(credited);
+  });
+
+  it.each([
+    ["no reservation", wallet, failed(), "failure-reservation-missing"],
+    ["a reservation that was never committed", reserved, failed(), "failure-reservation-not-committed"],
+    [
+      "a released reservation",
+      apply(reserved, releaseRefund("wfp_1", "wfr_1", "6.00")),
+      failed(),
+      "failure-reservation-not-committed",
+    ],
+    ["another amount", committed, failed({ amount: "7.00" }), "failure-reservation-mismatch"],
+    ["another currency", committed, failed({ currencyCode: "eur" }), "failure-reservation-mismatch"],
+    ["another funding", committed, failed({ fundingId: "wfp_2" }), "failure-reservation-mismatch"],
+    ["another refund", committed, failed({ refundId: "wfr_9" }), "failure-reservation-mismatch"],
+    [
+      "another processor refund",
+      committed,
+      failed({ processorRefundReference: "re_other" }),
+      "failure-reservation-mismatch",
+    ],
+    ["a commit that named no processor refund", apply(reserved, paid(null)), failed(), "failure-reservation-mismatch"],
+  ])("records a failure for %s as an exception and credits nothing", (_name, state, command, reason) => {
+    const before = state.prepaidBalanceAmount;
+    const recorded = run(state, command);
+    expect(recorded.events).toHaveLength(1);
+    expect(recorded.events[0]).toMatchObject({
+      type: "settlement.wallet.prepaid-refund-exception-recorded.v1",
+      data: { reason, factId: "fact_failed_1" },
+    });
+    expect(recorded.state.prepaidBalanceAmount).toBe(before);
+    expect(recorded.state.prepaidRefundReservations).toEqual(state.prepaidRefundReservations);
+    // The same report is kept once.
+    expect(decideWallet(recorded.state, command)).toEqual([]);
+    expect(
+      evaluatePrepaidRefundFailureCredit(recorded.state, {
+        reservationId: "prr_wfp_1_wfr_1",
+        fundingId: "wfp_1",
+        refundId: "wfr_1",
+        amount: "6.00",
+        currencyCode: "usd",
+        processorRefundReference: "re_1",
+      }).outcome,
+    ).not.toBe("credited");
+  });
+
+  it("credits a report that was first held back once its commit has arrived", () => {
+    const early = apply(reserved, failed());
+    expect(early.prepaidRefundExceptions).toHaveLength(1);
+    const credited = apply(early, paid(), failed());
+    expect(credited.prepaidRefundReservations[0]).toMatchObject({ status: "credited" });
+    expect(credited.prepaidBalanceAmount).toBe("15.00");
+  });
+
+  it("leaves a lost dispute's taking as it was and returns only the refund's own money", () => {
+    // Refund 6.00 paid, then the card payment is lost in full, then the refund fails.
+    const disputed = apply(committed, lostDispute("dp_1", "wfp_1", "10.89"));
+    const before = cents(disputed.prepaidBalanceAmount) + cents(disputed.availableBalanceAmount);
+    const credited = apply(disputed, failed());
+    expect(cents(credited.prepaidBalanceAmount) + cents(credited.availableBalanceAmount)).toBe(before + 600);
+    expect(lot(credited, "wfp_1").refundedAmount).toBe("0.00");
+    expectPrepaidIsSound(credited);
+    // A disputed lot still never goes back to the card.
+    expect(evaluatePrepaidRefundReservation(credited, identity("wfp_1", "wfr_3", "1.00"))).toEqual({
+      outcome: "refused",
+      reason: "unavailable",
+    });
+  });
+
+  it("replays events written before this change to the same state", () => {
+    const old = [
+      ...decideWallet(reserved, commit("wfp_1", "wfr_1", "6.00")),
+      ...decideWallet(apply(reserved), releaseRefund("wfp_1", "wfr_1", "6.00")),
+    ];
+    expect(old[0]!.data).not.toHaveProperty("processorRefundReference");
+    expect(old[1]!.data).not.toHaveProperty("evidence");
+    expect(evolveWallet(reserved, old[0]!).prepaidRefundReservations[0]).toEqual({
+      reservationId: "prr_wfp_1_wfr_1",
+      fundingId: "wfp_1",
+      refundId: "wfr_1",
+      amount: "6.00",
+      status: "committed",
+      reservedAt: at(6),
+      settledAt: at(7),
+    });
+    expect(evolveWallet(reserved, old[1]!).prepaidRefundReservations[0]).toMatchObject({ status: "released" });
   });
 });

@@ -687,6 +687,7 @@ describe("platform worker projection wake interest graph", () => {
           "payments.wallet-funding-fraud-warning-recorded",
           "payments.wallet-funding-quoted",
           "payments.wallet-funding-refund-attention-recorded",
+          "payments.wallet-funding-refund-failed",
           "payments.wallet-funding-refund-operation-recorded",
           "payments.wallet-funding-refunded",
           "payments.wallet-funding-submission-claimed",

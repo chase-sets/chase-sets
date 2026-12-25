@@ -176,6 +176,7 @@
       "eventTypes": [
         "payments.wallet-funding-captured",
         "payments.wallet-funding-refunded",
+        "payments.wallet-funding-refund-failed",
         "payments.wallet-funding-dispute-recorded"
       ],
       "order": 14,

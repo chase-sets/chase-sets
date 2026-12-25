@@ -36,6 +36,8 @@ import {
   walletSpendableBalanceAmount,
   type ChargeSpendHoldCommand,
   type CommitPrepaidRefundCommand,
+  type CreditPrepaidRefundFailureCommand,
+  type PrepaidRefundNonExecutionEvidence,
   type CreditPrepaidFundingCommand,
   type CreditSellerCaptureCommand,
   type RecordPrepaidDisputeLostCommand,
@@ -53,6 +55,7 @@ import {
 } from "../domain/domain";
 import {
   evaluatePrepaidRefundCommit,
+  evaluatePrepaidRefundFailureCredit,
   evaluatePrepaidRefundReservation,
   hasPendingPrepaidDispute,
   prepaidLotHeldAmount,
@@ -324,10 +327,29 @@ export type WalletServices = Readonly<{
   >;
   /** Ends the reservation of a refund that did not happen. Throws for a paid refund or one that does not match. */
   releasePrepaidRefund: (
-    params: Omit<ReleasePrepaidRefundCommand, "type" | "releasedAt"> &
-      Readonly<{ accountId: AccountId; releasedAt?: string }>,
+    params: Readonly<{
+      accountId: AccountId;
+      reservationId: string;
+      fundingId: string;
+      refundId: string;
+      amount: string;
+      releasedAt?: string;
+    }> &
+      PrepaidRefundNonExecutionEvidence,
     context: EventStoreContext,
   ) => Promise<void>;
+  /**
+   * Returns to its lot, once, the money of a committed refund that the processor then failed or
+   * cancelled. `exception` means no exact committed reservation of that processor refund matched:
+   * the report is recorded on the wallet and nothing was credited.
+   */
+  creditPrepaidRefundFailure: (
+    params: Omit<CreditPrepaidRefundFailureCommand, "type" | "creditedAt"> &
+      Readonly<{ accountId: AccountId; creditedAt?: string }>,
+    context: EventStoreContext,
+  ) => Promise<
+    Readonly<{ outcome: "credited" }> | Readonly<{ outcome: "exception"; reason: WalletPrepaidRefundExceptionReason }>
+  >;
   /** Records a lost card dispute once. Its amount and fee are taken back as soon as nothing reserved earlier depends on the lot. */
   recordPrepaidDisputeLost: (
     params: Omit<RecordPrepaidDisputeLostCommand, "type"> & Readonly<{ accountId: AccountId }>,
@@ -492,6 +514,7 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       | ReservePrepaidRefundCommand
       | CommitPrepaidRefundCommand
       | ReleasePrepaidRefundCommand
+      | CreditPrepaidRefundFailureCommand
       | RecordPrepaidDisputeLostCommand,
     context: EventStoreContext,
   ) {
@@ -867,6 +890,24 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
         { ...refund, type: "ReleasePrepaidRefund", releasedAt: releasedAt ?? new Date().toISOString() },
         context,
       );
+    },
+    async creditPrepaidRefundFailure({ accountId, creditedAt, ...failure }, context) {
+      requirePrepaidBalance();
+      const failedAt = creditedAt ?? new Date().toISOString();
+      // A failure report is never dropped: even with no wallet yet, one is opened to hold its exception.
+      await ensureWalletForPrepaid({ accountId, openedAt: failedAt }, context);
+      const { state } = await commitPrepaidChange(
+        accountId,
+        { ...failure, type: "CreditPrepaidRefundFailure", creditedAt: failedAt },
+        context,
+      );
+      const decision = evaluatePrepaidRefundFailureCredit(state, {
+        ...failure,
+        amount: normalizeMoneyAmount(failure.amount, { fieldName: "Refund amount" }),
+      });
+      if (decision.outcome === "credited") return { outcome: "credited" };
+      if (decision.outcome === "exception") return decision;
+      throw new SettlementDomainError("Refund failure credit has no durable acknowledgement.");
     },
     async recordPrepaidDisputeLost({ accountId, ...dispute }, context) {
       requirePrepaidBalance();

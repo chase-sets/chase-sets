@@ -73,11 +73,22 @@ Payments asks Settlement before it refunds added funds, through the `prepaidRefu
 2. `commit` turns the reservation of a refund the processor paid into one debit of that lot. The
    `payments.wallet-funding-refunded` fact drives the same command, so either may arrive first and
    both may repeat.
-3. `release` ends the reservation of a refund the processor says failed or was cancelled.
+3. `release` ends the reservation of a refund that did not happen. That is known in two ways
+   only: the processor made the refund and then says it failed or was cancelled before it was
+   paid, or the processor refused to make it and its complete list of the payment's refunds holds
+   none for it. A timeout, an outage, a rate limit, an access fault or a missing payment is none
+   of these, and keeps the reservation.
+4. `credit` returns to its lot, once, the money of a committed refund that the processor then
+   failed or cancelled. The `payments.wallet-funding-refund-failed` fact drives the same command.
+   Payments publishes that fact after the refund's own fact, so the commit is decided first. The
+   credit needs the committed reservation and the same processor refund the commit named. The
+   card fee was never part of the lot and is not returned.
 
-A reservation ends only one of those two ways, never on a timer, and neither ending is undone. A
-paid refund that matches no exact open reservation debits nothing and is recorded on the Wallet as
-a **Refund Exception** for an operator.
+A reservation ends only by commit or release, never on a timer, and neither ending is undone. The
+credit is the one step that can follow a commit, and nothing follows it: the refund is over, and
+sending that money to the card again takes a new refund. A paid refund that matches no exact open
+reservation debits nothing, a failed refund that matches no exact committed reservation credits
+nothing, and each is recorded on the Wallet as a **Refund Exception** for an operator.
 
 A Spend Hold and a Refund Reservation draw on the same unreserved money in the same commit
 boundary, so no cent is given to both, whichever is asked for first.
@@ -111,7 +122,9 @@ refundable to the card afterwards. An opened or won dispute moves no money.
 The Wallet read model carries `prepaid_balance_amount` beside the available and pending balances,
 and each ledger row carries the part of its amount that moved Prepaid Balance. Movements that
 touch only Prepaid Balance appear as rows with funds status `prepaid` and kind `wallet-funding`,
-`wallet-funding-refund` or `wallet-funding-clawback`. The account status read and the MCP wallet
+`wallet-funding-refund`, `wallet-funding-refund-failure` or `wallet-funding-clawback`. A refund
+that failed after it was paid keeps its reservation row as committed; the money coming back is
+its own credit row. The account status read and the MCP wallet
 read expose the prepaid amount additively. Liability reconciliation counts Prepaid Balance as
 money the platform owes.
 

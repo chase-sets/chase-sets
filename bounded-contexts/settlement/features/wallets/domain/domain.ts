@@ -10,6 +10,7 @@ import type { AccountId, LedgerEntryId, OrderId, PaymentId, PayoutId } from "@ch
 import {
   drawPrepaidPortions,
   evaluatePrepaidRefundCommit,
+  evaluatePrepaidRefundFailureCredit,
   evaluatePrepaidRefundReservation,
   hasPendingPrepaidDispute,
   prepaidLotHeldAmount,
@@ -342,7 +343,23 @@ export type CommitPrepaidRefundCommand = Readonly<{
   currencyCode: CurrencyCode;
   factId: string;
   committedAt: string;
+  /** The processor's refund that was paid. Kept so only a failure of that refund can be credited. */
+  processorRefundReference?: string;
 }>;
+
+/**
+ * Why a reserved refund is known not to have happened: the processor made it and then reported it
+ * failed or cancelled before it was paid, or it refused to make it and its complete list of the
+ * payment's refunds held none for it.
+ */
+export type PrepaidRefundNonExecutionEvidence =
+  | Readonly<{ evidence?: "refund-failed"; processorStatus: "failed" | "cancelled"; evidenceId: string }>
+  | Readonly<{
+      evidence: "create-rejected";
+      providerRequestId: string;
+      rejectionCode: string;
+      absenceEvidenceId: string;
+    }>;
 
 /** Ends a reservation whose refund is known not to have happened. Never undoes a committed refund. */
 export type ReleasePrepaidRefundCommand = Readonly<{
@@ -351,9 +368,26 @@ export type ReleasePrepaidRefundCommand = Readonly<{
   fundingId: string;
   refundId: string;
   amount: string;
-  processorStatus: "failed" | "cancelled";
-  evidenceId: string;
   releasedAt: string;
+}> &
+  PrepaidRefundNonExecutionEvidence;
+
+/**
+ * Returns to its lot, once, the money of a committed refund that the processor then failed or
+ * cancelled, or records why it cannot. The card fee was never part of the lot and is not returned.
+ */
+export type CreditPrepaidRefundFailureCommand = Readonly<{
+  type: "CreditPrepaidRefundFailure";
+  reservationId: string;
+  fundingId: string;
+  refundId: string;
+  amount: string;
+  currencyCode: CurrencyCode;
+  processorRefundReference: string;
+  failureReason: string | null;
+  failureBalanceTransactionReference: string | null;
+  factId: string;
+  creditedAt: string;
 }>;
 
 /** Records a card dispute the account lost, with the amounts the processor took back. */
@@ -383,6 +417,7 @@ export type WalletCommand =
   | ReservePrepaidRefundCommand
   | CommitPrepaidRefundCommand
   | ReleasePrepaidRefundCommand
+  | CreditPrepaidRefundFailureCommand
   | RecordPrepaidDisputeLostCommand;
 
 export type WalletOpenedEvent = DomainEvent<
@@ -544,8 +579,23 @@ export type WalletPrepaidRefundCommittedEvent = DomainEvent<
     currencyCode: CurrencyCode;
     factId: string;
     committedAt: string;
+    /** Absent on a commit that did not name the processor's refund. Such a refund is never credited. */
+    processorRefundReference?: string;
   }>
 >;
+
+/**
+ * A release on the processor's report of a failed or cancelled refund keeps the shape it always had,
+ * with no `evidence` field. A release after a refused creation carries `evidence` and its proof.
+ */
+export type WalletPrepaidRefundReleaseEvidence =
+  | Readonly<{ evidence?: undefined; processorStatus: "failed" | "cancelled"; evidenceId: string }>
+  | Readonly<{
+      evidence: "create-rejected";
+      providerRequestId: string;
+      rejectionCode: string;
+      absenceEvidenceId: string;
+    }>;
 
 export type WalletPrepaidRefundReleasedEvent = DomainEvent<
   "settlement.wallet.prepaid-refund-released.v1",
@@ -555,9 +605,27 @@ export type WalletPrepaidRefundReleasedEvent = DomainEvent<
     fundingId: string;
     refundId: string;
     amount: string;
-    processorStatus: "failed" | "cancelled";
-    evidenceId: string;
     releasedAt: string;
+  }> &
+    WalletPrepaidRefundReleaseEvidence
+>;
+
+/** A committed refund the processor then failed or cancelled: its money is back in its lot. */
+export type WalletPrepaidRefundFailureCreditedEvent = DomainEvent<
+  "settlement.wallet.prepaid-refund-failure-credited.v1",
+  Readonly<{
+    accountId: AccountId;
+    reservationId: string;
+    fundingId: string;
+    refundId: string;
+    ledgerEntryId: LedgerEntryId;
+    amount: string;
+    currencyCode: CurrencyCode;
+    processorRefundReference: string;
+    failureReason: string | null;
+    failureBalanceTransactionReference: string | null;
+    factId: string;
+    creditedAt: string;
   }>
 >;
 
@@ -625,6 +693,7 @@ export type WalletEvent =
   | WalletPrepaidRefundReservedEvent
   | WalletPrepaidRefundCommittedEvent
   | WalletPrepaidRefundReleasedEvent
+  | WalletPrepaidRefundFailureCreditedEvent
   | WalletPrepaidRefundExceptionRecordedEvent
   | WalletPrepaidDisputeLostRecordedEvent
   | WalletPrepaidClawedBackEvent;
@@ -636,6 +705,10 @@ export function prepaidFundingLedgerEntryId(fundingId: string): LedgerEntryId {
 
 export function prepaidRefundLedgerEntryId(fundingId: string, refundId: string): LedgerEntryId {
   return `led_wallet_funding_refund_${fundingId}_${refundId}` as LedgerEntryId;
+}
+
+export function prepaidRefundFailureLedgerEntryId(fundingId: string, refundId: string): LedgerEntryId {
+  return `led_wallet_funding_refund_failure_${fundingId}_${refundId}` as LedgerEntryId;
 }
 
 export function prepaidClawbackLedgerEntryId(disputeId: string): LedgerEntryId {
@@ -1391,20 +1464,104 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
             currencyCode,
             factId,
             committedAt,
+            ...(command.processorRefundReference?.trim()
+              ? { processorRefundReference: command.processorRefundReference.trim() }
+              : {}),
+          },
+        },
+      ];
+    }
+    case "CreditPrepaidRefundFailure": {
+      assert(state.accountId !== null, "Wallet must be opened first.");
+      assert(state.currencyCode !== null, "Wallet must be opened first.");
+      const amount = normalizeMoneyAmount(command.amount, { fieldName: "Refund amount" });
+      const factId = normalizeRequiredText(command.factId, "A failed refund must name the fact that reports it.");
+      const processorRefundReference = normalizeRequiredText(
+        command.processorRefundReference,
+        "A failed refund must name the processor's refund.",
+      );
+      const creditedAt = ensureIsoTimestamp(command.creditedAt, "A failed refund must record a timestamp.");
+      const decision = evaluatePrepaidRefundFailureCredit(state, {
+        reservationId: command.reservationId,
+        fundingId: command.fundingId,
+        refundId: command.refundId,
+        amount,
+        currencyCode: command.currencyCode,
+        processorRefundReference,
+      });
+      if (decision.outcome === "credited") return [];
+      if (decision.outcome === "exception") {
+        // The report is kept and shown, and nothing is credited: only the exact committed refund
+        // it names may get its money back.
+        const recorded = state.prepaidRefundExceptions.some(
+          (exception) =>
+            exception.reservationId === command.reservationId &&
+            exception.factId === factId &&
+            exception.reason === decision.reason,
+        );
+        if (recorded) return [];
+        return [
+          {
+            type: "settlement.wallet.prepaid-refund-exception-recorded.v1",
+            data: {
+              accountId: state.accountId,
+              reservationId: command.reservationId,
+              fundingId: command.fundingId,
+              refundId: command.refundId,
+              amount,
+              factId,
+              reason: decision.reason,
+              recordedAt: creditedAt,
+            },
+          },
+        ];
+      }
+      const lot = state.prepaidLots.find((candidate) => candidate.fundingId === command.fundingId);
+      assert(
+        lot && compareMoney(lot.refundedAmount, amount) >= 0,
+        "Added funds do not show this refund as paid; operator review required.",
+      );
+      return [
+        {
+          type: "settlement.wallet.prepaid-refund-failure-credited.v1",
+          data: {
+            accountId: state.accountId,
+            reservationId: decision.reservation.reservationId,
+            fundingId: command.fundingId,
+            refundId: command.refundId,
+            ledgerEntryId: prepaidRefundFailureLedgerEntryId(command.fundingId, command.refundId),
+            amount,
+            currencyCode: state.currencyCode,
+            processorRefundReference,
+            failureReason: command.failureReason?.trim() || null,
+            failureBalanceTransactionReference: command.failureBalanceTransactionReference?.trim() || null,
+            factId,
+            creditedAt,
           },
         },
       ];
     }
     case "ReleasePrepaidRefund": {
       assert(state.accountId !== null, "Wallet must be opened first.");
-      assert(
-        command.processorStatus === "failed" || command.processorStatus === "cancelled",
-        "A refund reservation ends only when the processor reports the refund failed or was cancelled.",
-      );
-      const evidenceId = normalizeRequiredText(
-        command.evidenceId,
-        "Ending a refund reservation needs the processor's evidence.",
-      );
+      const needsEvidence = "Ending a refund reservation needs the processor's evidence.";
+      let evidence: WalletPrepaidRefundReleaseEvidence;
+      if (command.evidence === "create-rejected") {
+        evidence = {
+          evidence: "create-rejected",
+          providerRequestId: normalizeRequiredText(command.providerRequestId, needsEvidence),
+          rejectionCode: normalizeRequiredText(command.rejectionCode, needsEvidence),
+          absenceEvidenceId: normalizeRequiredText(command.absenceEvidenceId, needsEvidence),
+        };
+      } else {
+        assert(
+          command.processorStatus === "failed" || command.processorStatus === "cancelled",
+          "A refund reservation ends only when the processor reports the refund failed or was cancelled.",
+        );
+        evidence = {
+          processorStatus: command.processorStatus,
+          evidenceId: normalizeRequiredText(command.evidenceId, needsEvidence),
+        };
+      }
       const amount = normalizeMoneyAmount(command.amount, { fieldName: "Refund amount" });
       const reservation = state.prepaidRefundReservations.find(
         (candidate) => candidate.reservationId === command.reservationId,
@@ -1416,7 +1573,10 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
           compareMoney(reservation.amount, amount) === 0,
         "Refund reservation does not match this release.",
       );
-      assert(reservation.status !== "committed", "A paid refund cannot be released.");
+      assert(
+        reservation.status !== "committed" && reservation.status !== "credited",
+        "A paid refund cannot be released.",
+      );
       if (reservation.status === "released") return [];
       return [
         {
@@ -1427,8 +1587,7 @@ const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEv
             fundingId: reservation.fundingId,
             refundId: reservation.refundId,
             amount: reservation.amount,
-            processorStatus: command.processorStatus,
-            evidenceId,
+            ...evidence,
             releasedAt: ensureIsoTimestamp(command.releasedAt, "Ending a refund reservation must record a timestamp."),
           },
         },
@@ -1740,10 +1899,33 @@ export const evolveWallet: AggregateEvolver<WalletState, WalletEvent> = (state, 
         ),
         prepaidRefundReservations: state.prepaidRefundReservations.map((reservation) =>
           reservation.reservationId === event.data.reservationId
-            ? { ...reservation, status: "committed", settledAt: event.data.committedAt }
+            ? {
+                ...reservation,
+                status: "committed",
+                settledAt: event.data.committedAt,
+                ...(event.data.processorRefundReference
+                  ? { processorRefundReference: event.data.processorRefundReference }
+                  : {}),
+              }
             : reservation,
         ),
         updatedAt: event.data.committedAt,
+      };
+    case "settlement.wallet.prepaid-refund-failure-credited.v1":
+      return {
+        ...state,
+        prepaidBalanceAmount: addMoney(state.prepaidBalanceAmount, event.data.amount),
+        prepaidLots: state.prepaidLots.map((lot) =>
+          lot.fundingId === event.data.fundingId
+            ? { ...lot, refundedAmount: subtractMoney(lot.refundedAmount, event.data.amount) }
+            : lot,
+        ),
+        prepaidRefundReservations: state.prepaidRefundReservations.map((reservation) =>
+          reservation.reservationId === event.data.reservationId
+            ? { ...reservation, status: "credited", settledAt: event.data.creditedAt }
+            : reservation,
+        ),
+        updatedAt: event.data.creditedAt,
       };
     case "settlement.wallet.prepaid-refund-released.v1":
       return {
