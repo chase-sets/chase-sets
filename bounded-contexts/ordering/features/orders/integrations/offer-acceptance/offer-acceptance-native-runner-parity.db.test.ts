@@ -1401,6 +1401,8 @@ it.skipIf(!config)(
         expect(await sources()).toEqual([["off_l3", 1]]);
         await sale("bat_l1", ["l1", "l2"]);
         await endBoth("l-ended-again");
+        // Once the order pages show its order.
+        await paged("ord_l3", "l3", 1, { source_type: "offer-acceptance", source_reference_id: "off_l3" });
         await accepted(offer("l3", { ...l1, quantityRequested: 2 }));
         await drained("l-late-again");
         expect(await created()).toEqual([]);
