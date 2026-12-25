@@ -52,6 +52,12 @@ export class ProviderTimeoutError extends ProviderAdapterError {
   }
 }
 
+/** Whether the provider answered that it will not do this. Any other failure leaves the outcome unknown. */
+export function isProviderRefusal(error: unknown): boolean {
+  const status = error instanceof ProviderAdapterError ? error.providerStatus : undefined;
+  return status !== undefined && status >= 400 && status < 500 && status !== 409 && status !== 429;
+}
+
 /**
  * The provider answered that it will never carry out this request as sent, for a reason about the
  * request itself. A fault of access, rate or availability is never one of these, because the same
