@@ -518,6 +518,11 @@ async function categoryNames(page, js, theme) {
     const games = sheet.locator("ul[aria-labelledby^=game-name]:visible");
     await expect(games).toHaveCount(6);
     await expect(games.nth(1).locator("[aria-current=page]")).toHaveText(/Magic: The Gathering\s+Singles \(602\)/);
+    const heights = await sheet
+      .locator("p[id^=game-name]:visible")
+      .evaluateAll((names) => names.map((el) => Math.round(el.getBoundingClientRect().height)));
+    assert.equal(heights.length, 6);
+    assert.equal(new Set(heights).size, 1, "game names with and without a page take the same space: " + heights);
     await expect(sheet.getByRole("link", { name: "Pokemon TCG Sealed Products (3)", exact: true })).toBeHidden();
     await at("category-filters");
     await sheet.getByText("Show more", { exact: true }).first().click();
