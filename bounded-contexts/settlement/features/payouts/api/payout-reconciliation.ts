@@ -6,6 +6,7 @@ import {
 } from "@chase-sets/platform-runtime/durable-job-store";
 import { sumMoneyAmounts } from "@chase-sets/primitives/money";
 import { createId } from "@chase-sets/primitives/typed-ids";
+import { ProviderAdapterError } from "@chase-sets/http/provider-errors";
 import type { AccountId, PayoutId } from "@chase-sets/primitives/typed-ids";
 import type { CreatedProviderPayout, CreatedProviderTransfer } from "@chase-sets/money-movement";
 import {
@@ -81,6 +82,20 @@ const PROVIDER_CLOCK_ALLOWANCE_MS = 24 * 60 * 60 * 1000;
 /** How long after its request a payout may keep being tried again before a person is asked to look at it. */
 const RETRY_REVIEW_AFTER_MS = 60 * 60 * 1000;
 
+const DIFFERENT_PROVIDER_ACCOUNTS = "A payout's transfer and provider payout name different provider accounts.";
+
+/** The provider account a recorded transfer or provider payout request named. Null when its record does not say. */
+function recordedProviderAccount(operation: SettlementProviderOperationRow | null): string | null {
+  const request = operation?.request_json;
+  const account =
+    request && typeof request === "object" ? (request as Record<string, unknown>).providerReference : null;
+  return typeof account === "string" && account.trim() ? account : null;
+}
+
+function isNotFoundAtProvider(error: unknown) {
+  return error instanceof ProviderAdapterError && error.providerStatus === 404;
+}
+
 function compactPayoutReconciliationJobResult(
   input: Readonly<{ checked: number; reconciled: number; ignored: number; skipped: number }>,
 ): PayoutReconciliationJobResult {
@@ -146,18 +161,51 @@ export function createPayoutReconciliation(
       return { received: true, ignored: true };
     }
 
-    const readiness = await deps.payoutReadiness.getPayoutReadiness(payout.account_id);
-    if (!readiness.provider_reference) {
+    // A provider payout stays on the account it was created on, whichever account the seller has set up since. A
+    // payout whose records name no account is read on the seller's account, as it was before accounts were kept.
+    const operations = await listSettlementProviderOperationsForPayout(deps.db, payout.payout_id);
+    const transferAccount = recordedProviderAccount(providerOperationByKind(operations, "platform-transfer-create"));
+    const payoutAccount = recordedProviderAccount(
+      providerOperationByKind(operations, "connected-account-payout-create"),
+    );
+    const requireReview = async (reason: string) => {
+      await recordOperation({
+        kind: "payout-review-required",
+        accountId: payout.account_id,
+        payoutId: payout.payout_id,
+        providerPayoutReference: params.providerPayoutReference,
+        reason,
+      });
+    };
+    if (transferAccount && payoutAccount && transferAccount !== payoutAccount) {
+      await requireReview(DIFFERENT_PROVIDER_ACCOUNTS);
+    }
+    const sentFrom = payoutAccount ?? transferAccount;
+    const providerReference =
+      sentFrom ?? (await deps.payoutReadiness.getPayoutReadiness(payout.account_id)).provider_reference;
+    if (!providerReference) {
       throw new SettlementDomainError("Payout setup must include a provider account for reconciliation.");
     }
 
-    const providerPayout = await deps.moneyMovementGateway.retrieveConnectedAccountPayout(
-      {
-        providerReference: readiness.provider_reference,
-        providerPayoutReference: params.providerPayoutReference,
-      },
-      options,
-    );
+    let providerPayout: Awaited<ReturnType<typeof deps.moneyMovementGateway.retrieveConnectedAccountPayout>>;
+    try {
+      providerPayout = await deps.moneyMovementGateway.retrieveConnectedAccountPayout(
+        { providerReference, providerPayoutReference: params.providerPayoutReference },
+        options,
+      );
+    } catch (error) {
+      const longMissing = Date.now() - Date.parse(payout.requested_at) > RETRY_REVIEW_AFTER_MS;
+      if (!isNotFoundAtProvider(error) || !longMissing) {
+        throw error;
+      }
+      // The provider does not have this payout where it should be. A person looks at it; no money moves by itself.
+      await requireReview(
+        sentFrom
+          ? "The provider has no payout by this reference on the account it was sent from."
+          : "The provider has no payout by this reference on the seller's provider account, and the account it was sent from is not on record.",
+      );
+      return { received: true, ignored: true };
+    }
 
     if (["paid", "succeeded", "completed"].includes(providerPayout.providerStatus)) {
       if (payout.status === "failed") {
@@ -228,7 +276,7 @@ export function createPayoutReconciliation(
     return {
       payoutId: typeof values.payoutId === "string" ? values.payoutId : payout.payout_id,
       accountId: typeof values.accountId === "string" ? values.accountId : payout.account_id,
-      providerReference: typeof values.providerReference === "string" ? values.providerReference : providerReference,
+      providerReference: recordedProviderAccount(operation) ?? providerReference,
       amount: typeof values.amount === "string" ? values.amount : amounts.netAmount,
       currencyCode: normalizeCurrencyCode(
         typeof values.currencyCode === "string" ? values.currencyCode : payout.currency_code,
@@ -316,13 +364,20 @@ export function createPayoutReconciliation(
     }
 
     const readiness = await deps.payoutReadiness.getPayoutReadiness(payout.account_id);
-    if (!readiness.provider_reference) {
-      throw new SettlementDomainError("Payout setup must include a provider account for reconciliation.");
-    }
-
     const operations = await listSettlementProviderOperationsForPayout(deps.db, payout.payout_id);
     const transferOperation = providerOperationByKind(operations, "platform-transfer-create");
     const payoutOperation = providerOperationByKind(operations, "connected-account-payout-create");
+    // A payout stays with the provider account its transfer named. The seller's account as set up now is used only
+    // for a payout that has nothing on record yet, or whose records name no account.
+    let transferAccount = recordedProviderAccount(transferOperation);
+    const payoutAccount = recordedProviderAccount(payoutOperation);
+    const accountOr = (recorded: string | null) => {
+      const account = recorded ?? readiness.provider_reference;
+      if (!account) {
+        throw new SettlementDomainError("Payout setup must include a provider account for reconciliation.");
+      }
+      return account;
+    };
     let providerTransferReference =
       payout.provider_transfer_reference ?? transferOperation?.provider_object_reference ?? null;
 
@@ -361,7 +416,8 @@ export function createPayoutReconciliation(
       const transferOperationKey = transferOperation?.operation_key ?? `payout:${payout.payout_id}:transfer`;
       const transferIdempotencyKey =
         transferOperation?.idempotency_key ?? `settlement:payout:${payout.payout_id}:transfer`;
-      const request = providerOperationRequest(transferOperation, payout, readiness.provider_reference);
+      const request = providerOperationRequest(transferOperation, payout, accountOr(transferAccount));
+      transferAccount = request.providerReference;
       const keepTransfer = async (transfer: CreatedProviderTransfer) => {
         await recordSettlementProviderOperationSucceeded(deps.db, {
           operationKey: transferOperationKey,
@@ -485,9 +541,12 @@ export function createPayoutReconciliation(
       return reconcileProviderPayout({ providerPayoutReference, attemptId: attempt.attemptId }, context);
     }
 
+    if (transferAccount && payoutAccount && transferAccount !== payoutAccount) {
+      return requireReview(DIFFERENT_PROVIDER_ACCOUNTS);
+    }
     const payoutOperationKey = payoutOperation?.operation_key ?? `payout:${payout.payout_id}:payout`;
     const payoutIdempotencyKey = payoutOperation?.idempotency_key ?? `settlement:payout:${payout.payout_id}:payout`;
-    const request = providerOperationRequest(payoutOperation, payout, readiness.provider_reference);
+    const request = providerOperationRequest(payoutOperation, payout, accountOr(transferAccount ?? payoutAccount));
     const keepProviderPayout = async (providerPayout: CreatedProviderPayout) => {
       await recordSettlementProviderOperationSucceeded(deps.db, {
         operationKey: payoutOperationKey,

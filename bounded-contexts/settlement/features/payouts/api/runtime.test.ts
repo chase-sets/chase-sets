@@ -3083,6 +3083,8 @@ function createRelocationHarness(
     payoutPostingFault?: PayoutRuntimeDeps["payoutPostingFault"];
     wrapWallets?: (wallets: WalletServices) => WalletServices;
     beforeQuery?: (sql: string, values?: readonly unknown[]) => Promise<void>;
+    /** The seller's provider account as payout setup reports it now. It is `acct_test` when this is left out. */
+    providerAccount?: () => string | null;
   }> = {},
 ) {
   const effects: string[] = [];
@@ -3104,7 +3106,11 @@ function createRelocationHarness(
       return results;
     },
   };
-  const { db: operationDb, expireProviderAttempts } = createPayoutProviderOperationDb(options.payoutRows ?? (() => []));
+  const {
+    db: operationDb,
+    operations,
+    expireProviderAttempts,
+  } = createPayoutProviderOperationDb(options.payoutRows ?? (() => []));
   const db = {
     query: async (sql: string, values?: readonly unknown[]) => {
       effects.push(`db ${sqlEffect(sql)}`);
@@ -3124,7 +3130,8 @@ function createRelocationHarness(
     ...readiness,
     getPayoutReadiness: async (...args) => {
       effects.push("readiness getPayoutReadiness");
-      return readiness.getPayoutReadiness(...args);
+      const current = await readiness.getPayoutReadiness(...args);
+      return options.providerAccount ? { ...current, provider_reference: options.providerAccount() } : current;
     },
   };
   const operationsRecorder: SettlementOperationsRecorder = {
@@ -3148,6 +3155,7 @@ function createRelocationHarness(
     payouts,
     wallets,
     readAllEvents,
+    operations,
     expireProviderAttempts,
     takeEffects(payoutId?: string) {
       return effects.splice(0).map((effect) => (payoutId ? effect.replaceAll(payoutId, RELOCATED_PAYOUT) : effect));
@@ -3498,7 +3506,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "db WITH candidates",
       "db UPDATE settlement_work_claims",
       "db SELECT settlement_payout_pages",
-      "readiness getPayoutReadiness",
+      "db SELECT settlement_provider_operations",
       'gateway retrieveConnectedAccountPayout {"providerReference":"acct_test","providerPayoutReference":"po_<payout>"} options=signal signal=live',
       "read settlement.payout-<payout>",
       "event settlement.payout.completed",
@@ -5369,6 +5377,255 @@ describe("payout relocation preserves ordered effects and transaction rollback",
     );
   });
 
+  describe("keeps a payout with the provider account its transfer went to", () => {
+    type Harness = ReturnType<typeof createRelocationHarness>;
+    type Left = "transfer unanswered" | "payout not started" | "payout unanswered" | "in transit";
+    const debited = ["debit 12.21", "debit 0.29"];
+    const differentAccounts = "A payout's transfer and provider payout name different provider accounts.";
+    const unanswered = () => new Error("The provider did not answer.");
+    const notFound = () => new ProviderAdapterError("unknown", "No such payout.", 404);
+
+    /**
+     * Requests a payout while the seller's provider account is `acct_test` and leaves it as `left` says. The test
+     * then changes the account payout setup reports through `setAccount`.
+     */
+    async function requested(left: Left, overrides: Partial<MoneyMovementGateway> = {}) {
+      let payoutRow: Record<string, unknown> | null = null;
+      let account: string | null = "acct_test";
+      let requesting = true;
+      const fake = createFakeMoneyMovementGateway();
+      const harness = createRelocationHarness({
+        payoutRows: () => (payoutRow ? [payoutRow] : []),
+        providerAccount: () => account,
+        gateway: {
+          ...fake,
+          async transferPlatformBalanceToConnectedAccount(input) {
+            const created = await fake.transferPlatformBalanceToConnectedAccount(input);
+            if (requesting && left === "transfer unanswered") {
+              throw unanswered();
+            }
+            return created;
+          },
+          async createConnectedAccountPayout(input) {
+            if (requesting && (left === "payout not started" || left === "payout unanswered")) {
+              throw unanswered();
+            }
+            return fake.createConnectedAccountPayout(input);
+          },
+          ...overrides,
+        },
+      });
+      await seedAvailableWallet(harness.wallets);
+      const { payoutId } = await harness.payouts.requestPayout(
+        { accountId: "acc_seller" as never, amount: "12.50" },
+        context,
+      );
+      requesting = false;
+      const sent = left === "in transit";
+      if (left === "payout not started") {
+        harness.operations.delete(`payout:${payoutId}:payout`);
+      }
+      payoutRow = relocationPayoutRow(payoutId, {
+        status: sent ? "in-transit" : "requested",
+        provider_transfer_reference: left === "transfer unanswered" ? null : `tr_${payoutId}`,
+        provider_payout_reference: sent ? `po_${payoutId}` : null,
+        provider_status: sent ? "pending" : null,
+        sent_at: sent ? "2026-04-02T00:00:00.000Z" : null,
+      });
+      harness.takeEffects();
+      return {
+        harness,
+        payoutId,
+        setAccount: (next: string | null) => {
+          account = next;
+        },
+        setRequestedAt: (requestedAt: string) => {
+          payoutRow = { ...payoutRow, requested_at: requestedAt };
+        },
+        /** Changes the provider account a recorded transfer or provider payout request names. */
+        setRecordedAccount: (step: "transfer" | "payout", recorded: string | null) => {
+          const operation = harness.operations.get(`payout:${payoutId}:${step}`)!;
+          const request = Object.fromEntries(
+            Object.entries(operation.request_json as Record<string, unknown>).filter(
+              ([field]) => field !== "providerReference",
+            ),
+          );
+          operation.request_json = recorded === null ? request : { ...request, providerReference: recorded };
+        },
+      };
+    }
+
+    function reconcile(harness: Harness) {
+      return harness.payouts.reconcilePayoutsNeedingAttention({ accountId: "acc_seller", limit: 1 }, context);
+    }
+
+    /** Each provider call of a pass with the provider account it named, such as `createConnectedAccountPayout acct_test`. */
+    function providerCalls(effects: readonly string[]) {
+      return effects
+        .filter((effect) => effect.startsWith("gateway "))
+        .map((effect) => {
+          const [, call] = effect.split(" ");
+          const account = /"providerReference":"([^"]+)"/.exec(effect)?.[1];
+          return account ? `${call} ${account}` : call;
+        });
+    }
+
+    function reviews(effects: readonly string[]) {
+      return effects
+        .filter((effect) => effect.startsWith("operation payout-review-required"))
+        .map((effect) => effect.slice("operation payout-review-required: ".length));
+    }
+
+    function payoutEvents(harness: Harness, payoutId: string) {
+      return harness
+        .readAllEvents()
+        .filter((event) => event.streamId === `settlement.payout-${payoutId}`)
+        .map((event) => event.eventType);
+    }
+
+    function walletEntries(harness: Harness, payoutId: string) {
+      return harness
+        .readAllEvents()
+        .filter((event) => event.eventType === "settlement.wallet.ledger-entry-posted")
+        .map((event) => event.payload as { payoutId?: string; direction: string; amount: string })
+        .filter((entry) => entry.payoutId === payoutId)
+        .map((entry) => `${entry.direction} ${entry.amount}`);
+    }
+
+    it("sends the provider payout to the account an unanswered transfer went to after the seller's account changed", async () => {
+      const { harness, payoutId, setAccount } = await requested("transfer unanswered");
+      setAccount("acct_new");
+
+      await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+
+      expect(providerCalls(harness.takeEffects(payoutId))).toEqual([
+        "findPlatformTransferForPayout acct_test",
+        "createConnectedAccountPayout acct_test",
+      ]);
+      expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+    });
+
+    it.each(["acct_new", null])(
+      "starts the provider payout on the account the transfer went to when the seller's account is now %s",
+      async (account) => {
+        const { harness, payoutId, setAccount } = await requested("payout not started");
+        setAccount(account);
+
+        await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+
+        expect(providerCalls(harness.takeEffects(payoutId))).toEqual(["createConnectedAccountPayout acct_test"]);
+        expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+      },
+    );
+
+    it.each(["acct_new", null])(
+      "reads a payout in transit on the account it was sent from when the seller's account is now %s",
+      async (account) => {
+        const { harness, payoutId, setAccount } = await requested("in transit", {
+          retrieveConnectedAccountPayout: async (input) => ({
+            providerPayoutReference: input.providerPayoutReference,
+            providerStatus: "paid",
+            failureCode: null,
+            failureMessage: null,
+          }),
+        });
+        setAccount(account);
+
+        await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+
+        expect(providerCalls(harness.takeEffects(payoutId))).toEqual(["retrieveConnectedAccountPayout acct_test"]);
+        expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.completed");
+      },
+    );
+
+    it("creates nothing for a payout whose transfer and provider payout name different accounts", async () => {
+      const { harness, payoutId, setRecordedAccount } = await requested("payout unanswered");
+      setRecordedAccount("payout", "acct_other");
+
+      for (let run = 0; run < 2; run += 1) {
+        await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+      }
+
+      const effects = harness.takeEffects(payoutId);
+      expect(providerCalls(effects)).toEqual([]);
+      expect(reviews(effects)).toEqual([differentAccounts]);
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    it("reads a provider payout that was created on another account than the transfer where it was created", async () => {
+      const { harness, payoutId, setRecordedAccount } = await requested("in transit");
+      setRecordedAccount("payout", "acct_other");
+
+      await expect(reconcile(harness)).resolves.toMatchObject({ errors: [] });
+
+      const effects = harness.takeEffects(payoutId);
+      expect(providerCalls(effects)).toEqual(["retrieveConnectedAccountPayout acct_other"]);
+      expect(reviews(effects)).toEqual([differentAccounts]);
+    });
+
+    it("sends a payout the provider does not have on the account it was sent from to review and returns no money", async () => {
+      const { harness, payoutId, setAccount } = await requested("in transit", {
+        retrieveConnectedAccountPayout: async () => {
+          throw notFound();
+        },
+      });
+      setAccount("acct_new");
+
+      for (let run = 0; run < 2; run += 1) {
+        await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+      }
+
+      const effects = harness.takeEffects(payoutId);
+      expect(providerCalls(effects)).toEqual([
+        "retrieveConnectedAccountPayout acct_test",
+        "retrieveConnectedAccountPayout acct_test",
+      ]);
+      expect(reviews(effects)).toEqual([
+        "The provider has no payout by this reference on the account it was sent from.",
+      ]);
+      expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    it("reports a payout the provider does not have yet as an error of the pass during its first hour", async () => {
+      const { harness, payoutId, setRequestedAt } = await requested("in transit", {
+        retrieveConnectedAccountPayout: async () => {
+          throw notFound();
+        },
+      });
+      setRequestedAt(new Date(Date.now() - 59 * 60 * 1000).toISOString());
+
+      await expect(reconcile(harness)).resolves.toMatchObject({
+        reconciled: 0,
+        errors: [{ payoutId, message: "No such payout." }],
+      });
+
+      expect(reviews(harness.takeEffects(payoutId))).toEqual([]);
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    it("reads a payout whose records name no account on the seller's account, and sends it to review when it is not there", async () => {
+      const { harness, payoutId, setAccount, setRecordedAccount } = await requested("in transit", {
+        retrieveConnectedAccountPayout: async () => {
+          throw notFound();
+        },
+      });
+      setRecordedAccount("transfer", null);
+      setRecordedAccount("payout", null);
+      setAccount("acct_new");
+
+      await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+
+      const effects = harness.takeEffects(payoutId);
+      expect(providerCalls(effects)).toEqual(["retrieveConnectedAccountPayout acct_new"]);
+      expect(reviews(effects)).toEqual([
+        "The provider has no payout by this reference on the seller's provider account, and the account it was sent from is not on record.",
+      ]);
+      expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+  });
+
   it("keeps the completed-run write inside the work-unit transaction that rolls back", async () => {
     const effects: string[] = [];
     const pool = createReconciliationJobPool(effects, {
@@ -5398,6 +5655,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "tx1 COMMIT",
       "tx1 release",
       "pool SELECT settlement_payout_pages",
+      "pool SELECT settlement_provider_operations",
       'gateway retrieveConnectedAccountPayout {"providerReference":"acct_test","providerPayoutReference":"po_pyo_relocation_rollback"} options=signal signal=none',
       "tx2 BEGIN",
       "tx2 WITH terminal_unit",
