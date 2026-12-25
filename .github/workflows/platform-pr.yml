@@ -2617,8 +2617,8 @@ jobs:
     # `!cancelled()`, not `always()`: GitHub keeps an always() job running when a
     # newer push cancels this run, and the newer run cannot start until it ends.
     # The static, type and unit checks run beside this job instead of before it:
-    # it uses nothing they produce, and waiting for them made it the last job to
-    # finish. PR Required holds the merge on all of them.
+    # it uses nothing they produce, and waiting for them often made it the last
+    # job to finish. PR Required holds the merge on all of them.
     if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.compose_preview_smoke_required == 'true'
     needs:
       - change-scope
