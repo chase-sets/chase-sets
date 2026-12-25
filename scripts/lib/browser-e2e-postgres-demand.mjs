@@ -19,6 +19,7 @@ import {
 const apiPoolsPath = "deployables/platform-api/src/database-pools.ts";
 const workerPoolsPath = "deployables/platform-worker/src/database-pools.ts";
 const contextPoolsPath = "infrastructure/platform-runtime/context-pools.ts";
+const runtimeLifecyclePath = "infrastructure/platform-runtime/runtime-lifecycle.ts";
 const nativeHostSessionsPath = "infrastructure/bounded-context-runtime/native-projection-runner/src/postgres/lease.rs";
 const recoveryPoolsPath = "bounded-contexts/channels/support/seed-support/manual-sync-browser.ts";
 const constructorRoots = [
@@ -258,6 +259,7 @@ export function browserE2ePostgresDemand({ readSource = defaultReadSource } = {}
   const contextPools = module(contextPoolsPath, { "@chase-sets/event-core-postgres": postgresFactory });
   const api = module(apiPoolsPath, {
     "@chase-sets/platform-runtime/context-pools": contextPools,
+    "@chase-sets/platform-runtime/runtime-lifecycle": module(runtimeLifecyclePath, {}),
     "@chase-sets/event-core-postgres": postgresFactory,
     "./config": { getContextDatabaseEnvName, getPlatformApiContextsForRuntimeProfile: () => apiContexts },
   });
@@ -584,6 +586,7 @@ export function previewPostgresDemand({ readSource = defaultReadSource } = {}) {
   const workerContexts = contextRegistry(readSource, "worker");
   const api = load(apiPoolsPath, {
     "@chase-sets/platform-runtime/context-pools": contextPools,
+    "@chase-sets/platform-runtime/runtime-lifecycle": load(runtimeLifecyclePath, {}),
     "@chase-sets/event-core-postgres": postgresFactory,
     "./config": {
       getContextDatabaseEnvName: configSchema.getContextDatabaseEnvName,

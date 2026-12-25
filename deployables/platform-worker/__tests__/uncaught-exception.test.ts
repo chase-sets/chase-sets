@@ -1,4 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
@@ -71,3 +74,40 @@ it.each([
   expect(child.stderr).toContain(message);
   expect(child.stderr).not.toContain("Ignored uncaught undici TLS response assertion");
 });
+
+// main.ts starts its HTTP server without awaiting `listening`.
+it("exits with status 1 when the worker's port is taken", async () => {
+  const holder = createServer().listen(0, "127.0.0.1");
+  await once(holder, "listening");
+  try {
+    const child = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "--eval",
+        `
+          import { createServer } from "node:http";
+          import ${JSON.stringify(guardUrl)};
+          import { startGracefulHttpServer } from "@chase-sets/platform-runtime/process-lifecycle";
+
+          setInterval(() => undefined, 1_000);
+          startGracefulHttpServer({
+            name: "platform-worker",
+            port: ${(holder.address() as AddressInfo).port},
+            serve: ({ port }, onListening) => createServer().listen(port, "127.0.0.1", () => onListening({ port })),
+            fetch: () => new Response("ok"),
+          });
+        `,
+      ],
+      { cwd: workerDirectory, encoding: "utf8", timeout: 30_000 },
+    );
+
+    expect(child.error).toBeUndefined();
+    expect(child.status, child.stderr).toBe(1);
+    expect(child.stderr).toContain("EADDRINUSE");
+  } finally {
+    holder.close();
+  }
+}, 35_000);
