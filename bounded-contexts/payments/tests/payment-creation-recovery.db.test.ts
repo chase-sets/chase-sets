@@ -240,6 +240,8 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       if (init.method === "GET" && url.includes("/checkout/sessions?")) return listSessions(new URL(url).searchParams);
       if (init.method === "GET" && url.endsWith("/checkout/sessions/cs_synthetic_creation")) return readSession();
       if (init.method === "GET" && url.endsWith("/payment_intents/pi_syntheticCreation")) return readIntent();
+      if (init.method === "GET" && url.endsWith("/charges/ch_synthetic_refunded"))
+        return Response.json({ id: "ch_synthetic_refunded", refunded: true, amount_refunded: 15_00 });
       if (init.method !== "POST") throw new Error("Unexpected provider read");
       const body = String(init.body);
       const request = { body, key: new Headers(init.headers).get("Idempotency-Key"), form: new URLSearchParams(body) };
@@ -325,13 +327,21 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       confirmationExperience: "off-session-token",
       readiness: "ready",
     });
-  function signedCapture(id: string) {
+  function signedCapture(id: string, charge?: string) {
     const at = Math.floor(Date.now() / 1000);
     const rawBody = JSON.stringify({
       id: "evt_synthetic_capture",
       created: at,
       type: "payment_intent.succeeded",
-      data: { object: { ...intent(id, "succeeded"), object: "payment_intent", amount: 15_00, currency: "usd" } },
+      data: {
+        object: {
+          ...intent(id, "succeeded"),
+          object: "payment_intent",
+          amount: 15_00,
+          currency: "usd",
+          ...(charge ? { latest_charge: charge } : {}),
+        },
+      },
     });
     const digest = createHmac("sha256", webhookSecret).update(`${at}.${rawBody}`).digest("hex");
     return { rawBody, signatureHeader: `t=${at},v1=${digest}` };
@@ -1100,6 +1110,11 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     const id = await original();
     await expireClaim();
     await scan();
+    expect(await history(id)).toEqual([created]);
+    await expect(services.processWebhook(signedCapture(id, "ch_synthetic_refunded"), context)).resolves.toMatchObject({
+      ignored: true,
+      failure_class: "handler-failure",
+    });
     expect(await history(id)).toEqual([created]);
 
     received = Number(posts[0]!.form.get("amount"));

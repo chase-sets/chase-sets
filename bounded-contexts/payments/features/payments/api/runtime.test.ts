@@ -4924,7 +4924,7 @@ describe("payment runtime", () => {
   });
 
   describe("a payment the processor captures after it failed", () => {
-    async function declinedPayment() {
+    async function declinedPayment({ declined = true } = {}) {
       const { eventStore, readAllEvents } = createInMemoryEventStore();
       const processorGateway = createProcessorGateway();
       const paymentsById = new Map<string, Record<string, unknown>>();
@@ -4977,13 +4977,15 @@ describe("payment runtime", () => {
       };
       const payment = await start();
       toReconcile = [payment];
-      await webhook({
-        ...provider(payment, "requires_payment_method"),
-        eventId: "evt_declined",
-        kind: "payment-failed",
-        failureCode: "card_declined",
-        failureMessage: "Declined",
-      });
+      if (declined) {
+        await webhook({
+          ...provider(payment, "requires_payment_method"),
+          eventId: "evt_declined",
+          kind: "payment-failed",
+          failureCode: "card_declined",
+          failureMessage: "Declined",
+        });
+      }
       const captured: Record<string, unknown> = provider(payment, "succeeded");
       processorGateway.retrievePaymentResult.mockImplementation(async (reference) =>
         reference === payment.processor_payment_reference ? ({ ...captured, outcome: "captured" } as never) : null,
@@ -5048,12 +5050,31 @@ describe("payment runtime", () => {
       expect(events()).toEqual(before);
     });
 
+    it.each(["all", "some"] as const)(
+      "is recorded from a webhook without a failure unless all of its money went back (%s)",
+      async (returnedMoney) => {
+        const { payment, captured, captureWebhook, events } = await declinedPayment({ declined: false });
+        captured.returnedMoney = returnedMoney;
+        const before = events();
+
+        await expect(captureWebhook()).resolves.toMatchObject(
+          returnedMoney === "all" ? { ignored: true, failure_class: "handler-failure" } : { ignored: false },
+        );
+        // A dispute of part of the money can only follow a recorded capture.
+        expect(events()).toEqual(
+          returnedMoney === "all" ? before : [...before, ["payments.payment-captured", payment.payment_id]],
+        );
+      },
+    );
+
     it("stays recorded when the processor returns its money later", async () => {
       const { captured, captureWebhook, scan, events } = await declinedPayment();
       await captureWebhook();
       captured.returnedMoney = "all";
       const before = events();
 
+      await expect(captureWebhook()).resolves.toMatchObject({ received: true });
+      expect(events()).toEqual(before);
       await expect(scan()).resolves.toMatchObject({ checked: 1, repaired: 0, attention: 0 });
       expect(events()).toEqual(before);
     });

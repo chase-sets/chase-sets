@@ -120,10 +120,12 @@ to retry by hand.
    result covers up to 100 orders and can end early, so look through the last
    few when the order is not in the newest one.
 
-   These orders are paid. A reason that is gone a few minutes later needs
-   nothing. If it stays, do not cancel the order or ask the buyer to pay again:
-   - `capture-not-recorded`: the processor holds the money and Payments could
-     not record it. Escalate to Payments.
+   The processor captured a payment for these orders. A reason that is gone a
+   few minutes later needs nothing. If it stays, do not cancel the order or ask
+   the buyer to pay again:
+   - `capture-not-recorded`: Payments could not record the capture. Some or all
+     of the money may have been returned since, so find the reason under
+     "Captured Payment That Payments Does Not Record" below first.
    - `capture-not-received`: Payments recorded the payment and Ordering has not
      received it. Check that Ordering's payment capture reaction is running and
      has no blocked stream for the payment.
@@ -164,13 +166,16 @@ appear in the next ones. Do not ask the buyer to pay again.
    Compare the amount received at the processor with the processor amount of the
    payment. Escalate to Payments to return the money or settle the difference.
 4. "Provider returned some or all of the captured money before the capture was
-   recorded." The charge at the processor has a refund or a dispute. The order
-   is not paid, so do not ship it. Escalate to Payments with the refund or
-   dispute reference.
+   recorded." The charge at the processor has a refund or a dispute. Do not ship
+   the order while the payment is listed. Escalate to Payments with the refund or
+   dispute reference; a dispute that was won still shows here. The list has no
+   way to settle a payment that did not fail, so it stays listed after the
+   answer.
 5. "Payment creation or wallet acknowledgement is unresolved after three
    reconciliation attempts." The processor's answer to the first request is
-   missing, or what it holds does not match the payment. Find the payment at the processor by its payment id and
-   compare amount, currency and refunds as in 3 and 4.
+   missing, or what it holds does not match the payment. Find the payment at the
+   processor by its payment id and compare amount, currency and refunds as in 3
+   and 4.
 
 A payment that failed leaves the list once all of its money is refunded at the
 processor: both sides then agree that nothing was paid. A disputed charge stays

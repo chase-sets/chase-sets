@@ -1136,6 +1136,8 @@ describe("wallet-funding-dispute-fraud-reconcile", () => {
     await expect(later.runtime.reconcile(context)).resolves.toMatchObject({
       attention: [{ fundingId, classification: "funding-provider-money-returned" }],
     });
+    const webhook = { ...result, eventId: "evt_captured", kind: "payment-captured", internalPaymentId: fundingId };
+    await expect(later.runtime.processWebhook({ ...webhook, returnedMoney } as never, context)).resolves.toBe(true);
     expect((await later.runtime.stateFor(fundingId)).capturedAt).toBeNull();
 
     returnedMoney = null;

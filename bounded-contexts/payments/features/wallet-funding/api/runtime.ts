@@ -529,6 +529,8 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       } else if (
         ["payment-authorized", "payment-captured", "payment-failed", "payment-cancelled"].includes(event.kind)
       ) {
+        // Reconciliation reports added funds whose money already went back.
+        if (event.kind === "payment-captured" && event.returnedMoney === "all" && !state.capturedAt) return true;
         const outcome =
           event.kind === "payment-authorized"
             ? "authorized"

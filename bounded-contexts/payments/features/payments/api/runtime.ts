@@ -3323,6 +3323,15 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           }
           await transaction.lock(`account:${payment.buyer_account_id}`);
           const streamId = `payments.payment-${payment.payment_id}`;
+          // Reconciliation reports a capture whose money already went back. Part of it may be in dispute, which
+          // needs the capture on record, so only a payment that had failed is refused for that.
+          if (
+            webhookEvent.kind === "payment-captured" &&
+            !payment.captured_at &&
+            (webhookEvent.returnedMoney === "all" || (webhookEvent.returnedMoney && state.status === "failed"))
+          ) {
+            throw new PaymentWebhookInvariant("RecordPaymentCapture:validation_failed");
+          }
           if (state.creation) {
             if (state.status === "provider-pending") {
               const outcome =
@@ -3386,8 +3395,6 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             case "payment-captured": {
               if (state.status === "failed") {
                 try {
-                  // Reconciliation reports a capture whose money already went back.
-                  assert(!webhookEvent.returnedMoney, "The processor returned money of this capture.");
                   await holdOrdersAgain(deps, payment, webhookEvent.occurredAt);
                 } catch (error) {
                   if (!(error instanceof PaymentsDomainError)) throw error;
