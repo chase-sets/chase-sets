@@ -66,7 +66,8 @@ Starter alerts intentionally stay low-noise:
 - target-context fallback on critical Checkout session reads when no documented rollback is active;
 - pending projection freshness rows with sanitized last-error presence;
 - UCP signature verification failures;
-- UCP idempotency conflicts.
+- UCP idempotency conflicts;
+- no worker running projections in staging or in production ([Missing Worker Alert](./projection-operations.md#missing-worker-alert)).
 
 Add SLO burn-rate alerts only after production traffic establishes realistic latency and availability baselines.
 
@@ -172,7 +173,9 @@ Also query one application metric, log stream, and trace from each environment u
 
 ### Shared Host Reconciliation
 
-The retained host is Droplet `577048531` with volume `chase-sets-observability-data`. Its Terraform lifecycle ignores first-boot `user_data` so a config change cannot replace the host. Reconcile `/opt/chase-sets-observability` in place over the approved SSH path, preserve the existing `.env` and Caddy tokens, validate `docker compose config`, then run `docker compose up -d --remove-orphans`. Confirm the diagnostics endpoint and Grafana health after every reconciliation.
+The retained host is Droplet `577048531` with volume `chase-sets-observability-data`. Its Terraform lifecycle ignores first-boot `user_data` so a config change cannot replace the host. Reconcile `/opt/chase-sets-observability` in place over the approved SSH path, preserve the existing `.env` and Caddy tokens, validate `docker compose config`, then run `docker compose up -d --remove-orphans`. That command does not restart a container when only a mounted file changed, and Grafana reads alert rules only when it starts. After changing files under `grafana/provisioning`, also run `docker compose restart grafana`. Confirm the diagnostics endpoint and Grafana health after every reconciliation, and that Grafana's alert rule list shows each new or changed rule.
+
+No workflow updates this host. Merging or releasing a rule change leaves the running rules as they were until an operator does this.
 
 `observability/shared.tfstate` holds the retained production resources, their production DNS records and the three staging DNS records. A shared-state plan is acceptable only when it retains Droplet `577048531`, retains its volume, changes staging aliases in place to the survivor address, and contains no replacement, detach, or deletion beyond an explicitly authorized post-acceptance cleanup.
 

@@ -577,6 +577,7 @@ async function executeAdvisoryPostWindow({
   shortNonfinalPage = false,
   completedOverlap = false,
   mutator = false,
+  shortJobReads = 0,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "advisory-post-window-"));
   const script = join(root, "advisory-post-window.mjs");
@@ -630,6 +631,7 @@ async function executeAdvisoryPostWindow({
     };
   });
   let deployCensusRequests = 0;
+  let jobReads = 0;
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const route = `${url.pathname}${url.search}`.replace("/repos/synthetic/chase-sets/", "");
@@ -806,7 +808,8 @@ async function executeAdvisoryPostWindow({
       if (skippedOverlapFixture && jobs[1] === "49050475652") {
         return send(skippedOverlapJobsFixture);
       }
-      if (caJob) return send({ total_count: 1, jobs: [caJob] });
+      jobReads += 1;
+      if (caJob) return send({ total_count: 1, jobs: jobReads > shortJobReads ? [caJob] : [] });
       if (attemptJobs) {
         const attemptJobList = attemptJobs[Number(jobs[2]) - 1] ?? [];
         return send({ total_count: attemptJobList.length, jobs: attemptJobList });
@@ -896,6 +899,7 @@ async function executeAdvisoryPostWindow({
       GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
       GITHUB_OUTPUT: output,
       HELM_STUB: helm,
+      ADVISORY_JOB_REREAD_MS: "1",
     };
     const result = await new Promise((resolveChild, rejectChild) => {
       const child = spawn(process.execPath, [script, "post-window"], { cwd: resolve("."), env });
@@ -917,7 +921,7 @@ async function executeAdvisoryPostWindow({
           return [line.slice(0, separator), line.slice(separator + 1)];
         }),
     );
-    return { ...result, evidence, outputs, deployCensusRequests };
+    return { ...result, evidence, outputs, deployCensusRequests, jobReads };
   } finally {
     server.close();
     rmSync(root, { recursive: true, force: true });
@@ -1115,6 +1119,8 @@ async function executeAdvisoryWait({
   helmHook = false,
   identityMismatch = false,
   oversizedCensus = false,
+  shortJobReads = 0,
+  uncountableJobs = false,
   source = null,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "advisory-wait-"));
@@ -1194,6 +1200,9 @@ async function executeAdvisoryWait({
       if (jobs[1] === "1001") {
         jobReads += 1;
         const done = jobReads > dispatcherDoneAfter;
+        if (uncountableJobs) return send({ total_count: 101, jobs: [] });
+        // The listing GitHub gave while a running deploy was adding its next job: a job counted but not listed.
+        if (jobReads <= shortJobReads) return send({ total_count: 2, jobs: [] });
         return send({
           total_count: 2,
           jobs: [
@@ -1294,6 +1303,7 @@ async function executeAdvisoryWait({
     ...declared,
     GITHUB_API_URL: apiUrl,
     ADVISORY_WAIT_POLL_MS: "1",
+    ADVISORY_JOB_REREAD_MS: "1",
     HELM_STUB_JSON: image,
     KUBECTL_STUB: kubectl,
     ...(identityMismatch ? { PLATFORM_IMAGE_DIGEST: "sha256:" + "c".repeat(64) } : {}),
@@ -7902,6 +7912,24 @@ cat "$GITHUB_OUTPUT"`,
     expect(oversized.outputs.freshness_status).toBe("unknown");
     expect(oversized.outputs.admission_outcome).toBe("unknown");
 
+    const incompleteJobs =
+      "advisory preflight authority unknown: GitHub authority job census is incomplete for platform-production.yml run 1001";
+    const reread = await executeAdvisoryWait({ shortJobReads: 3 });
+    expect(reread.status, reread.stderr).toBe(0);
+    expect(reread.outputs.admission_outcome).toBe("admitted");
+    expect(reread.jobReads).toBe(4);
+
+    const short = await executeAdvisoryWait({ shortJobReads: Number.POSITIVE_INFINITY });
+    expect(short.status, short.stderr).not.toBe(0);
+    expect(short.outputs.admission_outcome).toBe("unknown");
+    expect(short.outputs.freshness_reason).toBe(incompleteJobs);
+    expect(short.jobReads).toBe(4);
+
+    const uncountable = await executeAdvisoryWait({ uncountableJobs: true });
+    expect(uncountable.status, uncountable.stderr).not.toBe(0);
+    expect(uncountable.outputs.freshness_reason).toBe(incompleteJobs);
+    expect(uncountable.jobReads).toBe(1);
+
     const timeout = await executeAdvisoryWait({ dispatcherDoneAfter: Number.POSITIVE_INFINITY, anchorMinutesAgo: 46 });
     expect(timeout.status, timeout.stderr).not.toBe(0);
     expect(timeout.evidence).toContain("freshness_status=stale");
@@ -7982,6 +8010,19 @@ cat "$GITHUB_OUTPUT"`,
       "advisory post-window authority unknown: GitHub authority census is incomplete for platform-production.yml",
     );
     expect(census.deployCensusRequests).toBe(80);
+  });
+
+  it("reads a post-window job listing again when GitHub lists fewer jobs than it counts", async () => {
+    const steady = await executeAdvisoryPostWindow({ caJob: caReconcileJob() });
+    const reread = await executeAdvisoryPostWindow({ caJob: caReconcileJob(), shortJobReads: 3 });
+    expect(reread.outputs.freshness_status, reread.stderr).toBe(steady.outputs.freshness_status);
+    expect(reread.outputs.freshness_reason).toBe(steady.outputs.freshness_reason);
+    expect(reread.jobReads).toBe(steady.jobReads + 3);
+
+    const short = await executeAdvisoryPostWindow({ caJob: caReconcileJob(), shortJobReads: Number.POSITIVE_INFINITY });
+    expect(short.status).not.toBe(0);
+    expect(short.outputs.freshness_status).toBe("unknown");
+    expect(short.outputs.freshness_reason).toContain("GitHub authority job census is incomplete");
   });
 
   it("executes each post-window guard against the declared YAML environment", async () => {
