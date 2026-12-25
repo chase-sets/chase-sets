@@ -14959,15 +14959,6 @@
             },
             {
               "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": "steps.release_image.outputs.built == 'true'",
-              "outputReferences": ["steps.release_image.outputs.built"],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Boot smoke release image",
               "uses": null,
               "run": true,
