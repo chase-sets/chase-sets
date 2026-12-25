@@ -7,9 +7,17 @@ import ts from "@chase-sets/typescript-compiler-api";
 import { acquireHeavySlot } from "./lib/heavy-slot.mjs";
 
 const defaultRepoRoot = fileURLToPath(new URL("../", import.meta.url));
-// Each service lists the one-shot commands that releases start beside it, by source file name.
+// Each service lists the sources of the one-shot commands that releases start beside it, each built to dist/<name>.js.
 const services = new Map([
-  ["platform-api", ["bootstrap", "representative-commerce-state", "admin-qa-actor-fixtures"]],
+  [
+    "platform-api",
+    [
+      "src/bootstrap.ts",
+      "src/representative-commerce-state.ts",
+      "src/admin-qa-actor-fixtures.ts",
+      "scripts/activate-agent-grant-revocation.mts",
+    ],
+  ],
   ["platform-worker", []],
 ]);
 const assetCopies = [
@@ -124,7 +132,9 @@ export async function bundleNodeService({ repoRoot = defaultRepoRoot, deployable
 
 // Commands share chunks with each other but not with the service, whose own bundle they must not change.
 async function bundleCommands({ root, service, outdir, usedAssets, commands }) {
-  const entryPoints = Object.fromEntries(commands.map((name) => [name, path.join(service, `src/${name}.ts`)]));
+  const entryPoints = Object.fromEntries(
+    commands.map((source) => [path.parse(source).name, path.join(service, source)]),
+  );
   const guards = new Map(Object.values(entryPoints).map((entry) => [portable(path.relative(root, entry)), false]));
   const { metafile } = await bundle({ root, outdir, usedAssets, entryPoints, guards });
   for (const [source, guarded] of guards) {
