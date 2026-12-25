@@ -12,12 +12,14 @@ import type { MobileMessagingConfig, NotificationEmailConfig } from "@chase-sets
  * only beside the account the worker buys labels on, and one that sends notifications
  * only once the host knows how the worker sends email. One that looks for something
  * wrong acts only when it finds it, so its pass is then a warning. A long one works
- * through many products one at a time, for seconds where the others take milliseconds.
+ * through many products or cards one at a time, for seconds where the others take milliseconds.
+ * One whose TypeScript runner is a lane of durable work rather than a schedule says so.
  *
  * Both runtimes take the same lease and claim the same schedule row, so while a
  * job moves between them only one runs it for each interval. A notification
  * dispatcher is the exception: its TypeScript runner takes neither, and each
- * delivery is claimed in the outbox instead.
+ * delivery is claimed in the outbox instead. So is a lane: its TypeScript runner
+ * holds the lane's lease, and each row is claimed on its own.
  */
 /** One context's `<context>.notification-dispatcher`: sends what its outbox holds. */
 function notificationDispatcher<
@@ -195,6 +197,17 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "channels",
     intervalMs: 60_000,
   }),
+  // Inventory: matches the TCGplayer SKUs a seller's answer or a Catalog change reopened, from the facts they have.
+  "inventory.channel-sku-rematch": Object.freeze({
+    targetContextName: "inventory",
+    intervalMs: 1_000,
+    pendingSql:
+      "SELECT 1 FROM inventory_channel_sku_links WHERE state = 'matching' AND facts IS NOT NULL AND NOT ignored" +
+      // Unlike clock_timestamp(), this bounds the scan of the index on next_attempt_at.
+      " AND next_attempt_at <= statement_timestamp() LIMIT 1",
+    lane: true,
+    long: true,
+  }),
   // Every context and the control plane: deletes the rows each no longer keeps.
   // It runs hourly, as DEFAULT_RETENTION_SWEEP_RUNNER_INTERVAL_MS has it.
   "retention-sweeps": Object.freeze({
@@ -324,6 +337,11 @@ export function nativeJobRunsApart(name: NativeJobName) {
  */
 export function isNativeJobReason(code: string) {
   return /^[a-z]/u.test(code);
+}
+
+/** The name of the TypeScript runner a native job's runner replaces: its own, or that of the job's only lane. */
+export function nativeJobIncumbent(name: string) {
+  return isNativeJobName(name) && "lane" in NATIVE_JOBS[name] ? `job:${name}.lane-1` : name;
 }
 
 /** Whether a pass of this job that acted found something wrong. */
