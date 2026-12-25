@@ -213,6 +213,9 @@ export type ReturnLabelPurchaseReconciliation = Readonly<{
   problems: readonly ReturnShipmentPassProblem[];
 }>;
 
+/** How long a purchase the carrier shows no label for stays open: well past any request still on its way. */
+const unknownPurchaseWaitMs = 30 * 60 * 1000;
+
 /** Who a pass that no request asked for acts as. */
 const RECONCILIATION_CONTEXT: EventStoreContext = {
   tenantId: "tnt_fulfillment" as never,
@@ -642,12 +645,13 @@ export function createReturnShipmentLabelPurchaseService(
         package: postagePackageFromRequirements(state.packageRequirements!),
       });
     } catch (error) {
-      // The provider may have created the label before the call failed (a timeout
-      // after success). Recover it under the same idempotency key rather than buying
-      // a second label; only when nothing is recoverable is this a real failure.
-      const recovered = await recoverProviderLabel(reservation);
-      if (recovered) {
-        return attachReadyLabel(directive, operationKey, recovered, context);
+      if (!(error instanceof PostageLabelProviderError && error.nothingBought)) {
+        // The provider may have created the label before the call failed, or may still be creating it.
+        // Look it up under the same key rather than buying a second one. While there is none the purchase
+        // stays pending, and the reconciliation attaches a label that appears later or ends the wait.
+        const recovered = await recoverProviderLabel(reservation);
+        if (recovered) return attachReadyLabel(directive, operationKey, recovered, context);
+        return { outcome: "in-progress", returnShipmentId };
       }
       const failureReason = purchaseFailureReasonFromError(error);
       const detail = errorMessage(error, "The return label could not be purchased.");
@@ -773,9 +777,10 @@ export function createReturnShipmentLabelPurchaseService(
   async function reconcileStaleReturnLabelPurchase(
     operation: ReturnShipmentLabelOperationRecord,
     context: EventStoreContext,
-  ): Promise<"attached" | "failed"> {
+  ): Promise<"attached" | "failed" | "waiting"> {
     const recovered = await recoverProviderLabel(operation);
     if (!recovered) {
+      if (Date.parse(now()) - new Date(operation.created_at).getTime() < unknownPurchaseWaitMs) return "waiting";
       await recordReturnShipmentLabelOperationFailed(deps.db, {
         operationKey: operation.operation_key,
         errorMessage: "No purchased provider label was recoverable for the stale return-label operation.",
@@ -843,7 +848,8 @@ export function createReturnShipmentLabelPurchaseService(
     const problems: ReturnShipmentPassProblem[] = [];
     for (const operation of operations) {
       try {
-        counts[await reconcileStaleReturnLabelPurchase(operation, context)] += 1;
+        const outcome = await reconcileStaleReturnLabelPurchase(operation, context);
+        if (outcome !== "waiting") counts[outcome] += 1;
       } catch (error) {
         // It stays pending. The purchases after it must not wait for it.
         problems.push({ returnShipmentId: operation.return_shipment_id, detail: problemOf(error) });

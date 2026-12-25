@@ -766,6 +766,27 @@ it.skipIf(!config)(
           ...purchase("bare-label", sold("bare-label")),
         });
         await again("d-back", "reconciliation");
+        // One started less than 30 minutes ago may still get its label, so finding none settles nothing.
+        const unsold = (id: string) =>
+          purchase(id, { body: shipment(id, { tracking_code: null, postage_label: null }) });
+        const started = async (minutes: number) => {
+          for (const { db } of sides)
+            await db.query(
+              "UPDATE fulfillment_return_shipment_label_operations SET created_at=now()-$2*interval '1 minute' WHERE operation_key=ANY($1)",
+              [[purchaseKey("late"), purchaseKey("never")], minutes],
+            );
+        };
+        for (const id of ["late", "never"]) {
+          await returns(id, "2099-06-10T00:00:00.000Z", false);
+          await leaves("purchase", id, id === "late" ? 20 : 19);
+        }
+        await started(29);
+        easypost.says({ ...unsold("late"), ...unsold("never") });
+        await again("d-young", "reconciliation");
+        await started(90);
+        await age(["late", "never"]);
+        easypost.says({ ...purchase("late", sold("late")), ...unsold("never") });
+        await again("d-old", "reconciliation");
         console.info("d: stale purchases");
 
         // Where they differ, only the native job is asked: an answer it cannot make out asks for no refund,
@@ -862,6 +883,8 @@ const RECEIPTS: string[] = [
   "d-stale=ran 11 5 5 nothing:not-purchased unbought:not-purchased untracked:not-purchased off:carrier-refused-503 cut:carrier-unreachable bare-label:carrier-unreadable | 11 5 3 off cut bare-label | GET found, GET retried, GET labelled, GET over, GET unknown, GET nothing, GET unbought, GET untracked, GET off, GET cut, GET bare-label | found+label-ready retried+label-ready",
   "d-put-back=ran 0 0 0 | 0",
   "d-back=ran 3 3 3 | 3 3 0 | GET off, GET cut, GET bare-label | off+label-ready cut+label-ready bare-label+label-ready",
+  "d-young=ran 2 2 0 | 2 0 0 | GET late, GET never | ",
+  "d-old=ran 2 1 1 never:not-purchased | 2 1 1 | GET late, GET never | late+label-ready",
   "e-unreadable=ran 1 0 0 odd:carrier-unreadable | GET shp_odd | ",
   "e-readable=ran 1 1 1 | 1 1 0 | GET shp_odd, POST shp_odd/refund | odd+label-voided odd+expired",
   "e-blank=ran 1 0 0 blank:record-refused | GET blank | ",

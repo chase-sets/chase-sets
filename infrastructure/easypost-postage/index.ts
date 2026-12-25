@@ -588,7 +588,7 @@ export function createEasyPostPostageLabelProvider(
       );
 
       // Ends inside the caller's one-minute claim. Whether it bought is then for the recovery to find
-      // out. A return label is looked up only once, straight away, so its purchase waits for the answer.
+      // out. A return label's caller holds no such claim, so its purchase waits for the answer.
       const signal = request.subjectKind === "return-shipment" ? undefined : AbortSignal.timeout(40_000);
       const purchased = await easyPostRequest<EasyPostShipment>(`/shipments/${shipment.id}/buy`, {
         method: "POST",
