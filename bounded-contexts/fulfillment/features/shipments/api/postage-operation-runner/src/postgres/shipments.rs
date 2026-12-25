@@ -186,7 +186,7 @@ pub(crate) const NOT_NEEDED: &str = "label-voided";
 pub(crate) const UNINSURED: &str = "label-uninsured";
 /// What the shipment is told of the second.
 pub(crate) const UNINSURED_CODE: &str = "postage_label_uninsured";
-pub(crate) const UNINSURED_WORDS: &str = "The carrier sold this label without the insurance this shipment needs, so it was not used and is being returned for a refund. You were not charged for it. You can buy a new label. If this happens again, contact support.";
+pub(crate) const UNINSURED_WORDS: &str = "The carrier sold this label without the insurance this shipment needs, so we didn't use it and will ask for a refund. You weren't charged for it. You can buy a new label. If this happens again, contact support.";
 /// Why a purchase that bought nothing is closed: it failed before the label was asked for,
 /// or the carrier holds no label for it.
 pub(crate) const BEFORE_BUYING: &str = "refused-before-buying";

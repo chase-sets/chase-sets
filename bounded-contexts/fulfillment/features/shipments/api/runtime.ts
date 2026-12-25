@@ -134,7 +134,7 @@ const voidOfAnotherAccount =
 const labelNotNeeded = "This shipment no longer needs the label from this purchase. You were not charged for it.";
 const labelUninsured = "label-uninsured";
 const labelUninsuredMessage =
-  "The carrier sold this label without the insurance this shipment needs, so it was not used and is being returned for a refund. You were not charged for it. You can buy a new label. If this happens again, contact support.";
+  "The carrier sold this label without the insurance this shipment needs, so we didn't use it and will ask for a refund. You weren't charged for it. You can buy a new label. If this happens again, contact support.";
 
 type ShipmentRuntimeDeps = Readonly<{
   eventStore: EventStore;
