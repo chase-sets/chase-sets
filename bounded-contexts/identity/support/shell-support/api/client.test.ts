@@ -27,7 +27,7 @@ describe("Identity API account enforcement client", () => {
       execFileSync(
         "git",
         ["ls-files", "--cached", "--others", "--exclude-standard", "--", "bounded-contexts", "deployables"],
-        { cwd: root, encoding: "utf8" },
+        { cwd: root, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 },
       )
         .split(/\r?\n/)
         .filter(

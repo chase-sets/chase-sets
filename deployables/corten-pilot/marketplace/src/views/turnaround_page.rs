@@ -2,6 +2,7 @@
 //! the measurement behind a fold. A hop reads Unknown only when no attributed cents cover it.
 use corten::{i18n::Decimal, prelude::*, style::Class};
 
+use super::fold::Fold;
 use crate::{
     api::{PricingHealth, TurnaroundCurrency, TurnaroundHop},
     app::url,
@@ -57,12 +58,18 @@ fn of(t: TurnaroundMsg, part: u64, whole: u64) -> String {
     t.of(turnaround_msg::Of { part: &t.number(part).to_string(), whole: &t.number(whole).to_string() }).to_string()
 }
 
-/// The page's one sentence: the currency holding the most attributed money leads.
-pub fn headline(t: TurnaroundMsg, currencies: &[TurnaroundCurrency]) -> String {
+/// The currencies with the one holding the most attributed money first.
+fn ranked(currencies: &[TurnaroundCurrency]) -> Vec<&TurnaroundCurrency> {
     let total =
         |c: &TurnaroundCurrency| cents(&c.waiting_cents) + cents(&c.in_lots_unpublished_cents) + cents(&c.published_cents);
-    let Some(lead) = currencies.iter().max_by(|a, b| total(a).cmp(&total(b)).then_with(|| b.currency_code.cmp(&a.currency_code)))
-    else {
+    let mut ranked: Vec<_> = currencies.iter().collect();
+    ranked.sort_by(|a, b| total(b).cmp(&total(a)).then_with(|| a.currency_code.cmp(&b.currency_code)));
+    ranked
+}
+
+/// The page's one sentence, about the currency that leads (`ranked`).
+fn headline(t: TurnaroundMsg, lead: Option<&TurnaroundCurrency>) -> String {
+    let Some(lead) = lead else {
         return t.headline_empty().to_owned();
     };
     // Some proceeds are gross whenever Inventory could not net a fee; the details say which and why.
@@ -84,13 +91,22 @@ pub fn headline(t: TurnaroundMsg, currencies: &[TurnaroundCurrency]) -> String {
     }
 }
 
+fn wait(t: TurnaroundMsg, median: Option<f64>) -> String {
+    match median.filter(|d| d.is_finite()) {
+        Some(median) => word(t, "median_wait_days", &[("days", &days(median))]),
+        None => t.unknown().to_owned(),
+    }
+}
+
+/// Pricing's forecast of how long what is listed now takes to sell: a separate estimate.
 fn quantity_proxy(
     t: TurnaroundMsg,
     pricing: Option<&PricingHealth>,
     section: Class,
     part_title: Class,
+    currency_title: Class,
     muted: Class,
-    list: Class,
+    facts: Class,
 ) -> impl Render {
     let summary = pricing.and_then(|p| p.health.as_ref());
     html! {
@@ -98,18 +114,23 @@ fn quantity_proxy(
             <h2 id="turnaround-quantity-proxy" class={part_title}>{t.quantity_proxy()}</h2>
             <p class={muted}>{t.quantity_proxy_description()}</p>
             if let Some(summary) = summary {
-                <ul class={list}>
-                    for (currency, values) in &summary.currencies {
-                        <li>
-                            <strong>{word(t, "currency", &[("currency", currency)])}</strong>
-                            <span>
-                                {word(t, "median_wait", &[("days", &values.expected_wait.median_days.map_or_else(|| t.unknown().to_string(), |days| format!("{days:.1}")))])}
-                            </span>
-                            <span>{word(t, "coverage_units", &[("ratio", &ratio(t, values.coverage.unit_ratio))])}</span>
-                            <span>{word(t, "coverage_listings", &[("ratio", &ratio(t, values.coverage.listing_ratio))])}</span>
-                        </li>
-                    }
-                </ul>
+                for (currency, values) in &summary.currencies {
+                    <h3 class={currency_title}>{word(t, "currency", &[("currency", currency)])}</h3>
+                    <dl class={facts}>
+                        <div>
+                            <dt>{t.median_wait()}</dt>
+                            <dd data-turnaround="wait">{wait(t, values.expected_wait.median_days)}</dd>
+                        </div>
+                        <div>
+                            <dt>{t.coverage_units()}</dt>
+                            <dd>{ratio(t, values.coverage.unit_ratio)}</dd>
+                        </div>
+                        <div>
+                            <dt>{t.coverage_listings()}</dt>
+                            <dd>{ratio(t, values.coverage.listing_ratio)}</dd>
+                        </div>
+                    </dl>
+                }
             } else {
                 <p class={muted}>{t.pricing_unavailable()}</p>
             }
@@ -120,7 +141,7 @@ fn quantity_proxy(
 #[component(css)]
 pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> impl Render {
     let report = screen.report.as_ref();
-    let currencies = report.map_or(&[][..], |r| r.currencies.as_slice());
+    let currencies = report.map_or_else(Vec::new, |r| ranked(&r.currencies));
     html! {
         <div class={Page}>
             <header class={Header}>
@@ -134,8 +155,8 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
             <section class={Section} aria-labelledby="turnaround-publication">
                 <h2 id="turnaround-publication" class={PartTitle}>{t.timing_title()}</h2>
                 if let Some(summary) = report {
-                    <p class={Headline} data-turnaround="headline">{headline(t, currencies)}</p>
-                    for report in currencies {
+                    <p class={Headline} data-turnaround="headline">{headline(t, currencies.first().copied())}</p>
+                    for report in &currencies {
                         <section class={Currency} aria-label={word(t, "currency", &[("currency", &report.currency_code)])}>
                             <h3 class={CurrencyTitle}>{word(t, "currency", &[("currency", &report.currency_code)])}</h3>
                             <dl class={Facts}>
@@ -156,8 +177,7 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                                     </dd>
                                 </div>
                             </dl>
-                            <details class={Details}>
-                                <summary>{t.details()}</summary>
+                            <Fold title={t.details()} note={None} open={false}>
                                 <p class={Muted}>{t.method()}</p>
                                 <dl class={Facts}>
                                     <div>
@@ -215,7 +235,7 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                                         {t.fees_not_allocated(report.sales.fees_not_allocated)}
                                     </p>
                                 }
-                            </details>
+                            </Fold>
                         </section>
                     }
                     if summary.sales_without_price > 0 {
@@ -232,10 +252,7 @@ pub fn TurnaroundPage<'a>(t: TurnaroundMsg, screen: &'a TurnaroundScreen) -> imp
                     </div>
                 }
             </section>
-            if screen.pricing_error {
-                <p class={Muted}>{t.pricing_unavailable()}</p>
-            }
-            {quantity_proxy(t, screen.pricing.as_ref(), Section, PartTitle, Muted, List)}
+            {quantity_proxy(t, screen.pricing.as_ref(), Section, PartTitle, CurrencyTitle, Muted, Facts)}
         </div>
     }
 }

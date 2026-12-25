@@ -243,17 +243,19 @@
     font-size: 1rem;
   }
 }
+/* Smaller than a real picture on a phone, so an item without one still opens on what to do. */
 .no-image {
   display: grid;
-  gap: var(--space-1);
-  justify-items: center;
-  align-content: center;
-  min-height: clamp(14rem, 35dvh, 30rem);
-  padding: var(--space-6);
-  background: var(--color-surface-2);
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-lg);
-  text-align: center;
+  grid-template-columns: minmax(0, 9rem);
+  justify-content: center;
+  padding: var(--space-4);
+  background: radial-gradient(ellipse at 50% 25%, var(--color-primary-soft), var(--color-surface-2) 90%);
+  border-radius: var(--radius-xl);
+}
+@media (--md) {
+  .no-image {
+    grid-template-columns: minmax(0, 14rem);
+  }
 }
 .market-col > .intent-links > a[aria-current="page"] {
   background: var(--primary);
@@ -501,6 +503,12 @@
   font-weight: 600;
   line-height: 1.2;
 }
+.no-price {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
 .facts {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -524,8 +532,8 @@
 }
 /* The market in one strip: its price is a fact beside the others, because the rail leads with one. */
 .brief {
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 0 var(--space-4);
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 3fr);
+  gap: 0 var(--space-3);
   padding-block: var(--space-3);
 }
 .brief .label {
@@ -543,9 +551,6 @@
   grid-row: 1 / 3;
 }
 @media (width < 24rem) {
-  .brief {
-    column-gap: var(--space-3);
-  }
   .brief .facts {
     grid-template-columns: repeat(3, auto);
     gap: var(--space-2);
@@ -595,29 +600,8 @@
   border: 1px dashed var(--color-border);
   border-radius: var(--radius-lg);
 }
-.market-empty {
-  gap: var(--space-3);
-  border-style: solid;
-  background: var(--color-surface-2);
-}
-.market-empty p:first-child {
-  font-size: 1.0625rem;
-  letter-spacing: -0.01em;
-}
-.market-empty a {
-  width: fit-content;
-  padding-inline: var(--space-3);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-full);
-  color: var(--color-primary);
-  font-weight: 650;
-}
 .empty p {
   margin: 0;
-}
-.empty a {
-  display: inline-block;
-  padding: 0.625rem 0;
 }
 .rows {
   display: grid;
