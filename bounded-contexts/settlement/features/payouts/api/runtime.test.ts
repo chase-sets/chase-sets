@@ -3450,6 +3450,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "event settlement.payout.provider-references-recorded",
       "event settlement.payout.completed",
       "operation payout-completed",
+      "db SELECT settlement_provider_operations",
       "db INSERT settlement_money_movement_webhook_events",
     ]);
     expect(redelivery).toEqual({ received: true, ignored: true, failure_class: "inbox-conflict" });
@@ -3511,6 +3512,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "read settlement.payout-<payout>",
       "event settlement.payout.completed",
       "operation payout-completed",
+      "db SELECT settlement_provider_operations",
       "db INSERT settlement_reconciliation_runs",
     ]);
     expect(jobContext.throwIfCancelled).toHaveBeenCalledTimes(2);
@@ -4332,6 +4334,12 @@ describe("payout relocation preserves ordered effects and transaction rollback",
           "This failure names another provider payout.",
         );
         expect(walletEntries(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+        // Paying the payout on record does not answer why the provider paid another one.
+        expect(
+          [...harness.operations.values()]
+            .filter((operation) => operation.operation_kind === "payout-review-required")
+            .map((operation) => operation.status),
+        ).toEqual(["pending"]);
       },
     );
 
@@ -5378,6 +5386,66 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       },
     );
 
+    it.each(["transfer", "payout"] as const)(
+      "sends no %s from a request whose hold on the payout ran out before the provider was asked",
+      async (step) => {
+        let created = 0;
+        let runOut = false;
+        const { harness, payoutId, outcome } = await request(
+          step,
+          creating(step, async (_, send) => {
+            created += 1;
+            return send();
+          }),
+          async (requesting) => {
+            if (!runOut) {
+              runOut = true;
+              requesting.expireProviderAttempts();
+            }
+          },
+        );
+
+        expect(outcome).toBe("requested");
+        expect(created).toBe(0);
+        expect(payoutEvents(harness, payoutId)).not.toContain("settlement.payout.failed");
+        expect(walletEntries(harness, payoutId)).toEqual(debited);
+      },
+    );
+
+    it.each(["transfer", "payout"] as const)(
+      "sends no %s when renewing the hold took so long that it may run out during the request",
+      async (step) => {
+        let stage: "request" | "slow" | "normal" = "request";
+        let clock = 0;
+        const now = vi.spyOn(performance, "now").mockImplementation(() => {
+          clock += stage === "slow" ? 100_000 : 1;
+          return clock;
+        });
+        try {
+          const { harness, payoutId, row } = await request(
+            step,
+            creating(step, async (earlier, send) => {
+              if (earlier === 0) {
+                throw unanswered();
+              }
+              return send();
+            }),
+          );
+          stage = "slow";
+
+          await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+          expect(gatewayCalls(harness, payoutId)).not.toContain(creation[step]);
+
+          stage = "normal";
+          await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+          expect(gatewayCalls(harness, payoutId).filter((call) => call === creation[step])).toHaveLength(1);
+          expect(walletEntries(harness, payoutId)).toEqual(debited);
+        } finally {
+          now.mockRestore();
+        }
+      },
+    );
+
     /**
      * A payout that another path closed while its request sent the transfer, and whose request got no answer for
      * that transfer. `made` says whether the provider made the transfer.
@@ -5740,6 +5808,36 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       ]);
       expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
       expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    it("marks the review of a payout the provider could not report on done once the provider reports it paid", async () => {
+      let missing = true;
+      const { harness, payoutId } = await requested("in transit", {
+        retrieveConnectedAccountPayout: async (input) => {
+          if (missing) {
+            throw notFound();
+          }
+          return {
+            providerPayoutReference: input.providerPayoutReference,
+            providerStatus: "paid",
+            failureCode: null,
+            failureMessage: null,
+          };
+        },
+      });
+      const review = () =>
+        [...harness.operations.values()]
+          .filter((operation) => operation.operation_kind === "payout-review-required")
+          .map(({ status, provider_object_reference }) => ({ status, provider_object_reference }));
+
+      await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+      expect(review()).toEqual([{ status: "pending", provider_object_reference: null }]);
+
+      missing = false;
+      await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+
+      expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.completed");
+      expect(review()).toEqual([{ status: "succeeded", provider_object_reference: `po_${payoutId}` }]);
     });
 
     it.each([401, 403])(

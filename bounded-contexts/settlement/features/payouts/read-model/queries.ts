@@ -798,7 +798,11 @@ export async function recordSettlementProviderOperationPending(
          account_id = EXCLUDED.account_id,
          payout_id = EXCLUDED.payout_id,
          idempotency_key = EXCLUDED.idempotency_key,
-         request_json = EXCLUDED.request_json,
+         request_json = CASE
+           WHEN COALESCE(settlement_provider_operations.request_json->>'providerReference', '') <> ''
+             THEN settlement_provider_operations.request_json
+           ELSE EXCLUDED.request_json
+         END,
          updated_at = EXCLUDED.updated_at`,
     [
       operation.operationKey,

@@ -11,6 +11,8 @@ import { module as settlementModule } from "../../../index";
 import {
   claimPayoutProviderAttempt,
   isPayoutProviderAttemptHeldByAnother,
+  listSettlementProviderOperationsForPayout,
+  recordSettlementProviderOperationPending,
   releasePayoutProviderAttempt,
   renewPayoutProviderAttempt,
   renewPayoutReconciliationWorkClaim,
@@ -54,6 +56,39 @@ describeDb("settlement payout provider attempt (one holder at a time)", () => {
   const release = (payoutId: string, attemptId: string) => releasePayoutProviderAttempt(pool, { payoutId, attemptId });
   const heldByAnother = (payoutId: string, attemptId: string | null) =>
     isPayoutProviderAttemptHeldByAnother(pool, { payoutId, attemptId });
+
+  it("keeps the provider account an operation already names when it is recorded again", async () => {
+    const record = (operationKey: string, request: Readonly<Record<string, unknown>>) =>
+      recordSettlementProviderOperationPending(pool, {
+        operationKey,
+        providerName: "stripe",
+        operationKind: "platform-transfer-create",
+        accountId: "acc_seller",
+        payoutId: "pyo_a",
+        idempotencyKey: `settlement:${operationKey}`,
+        request,
+      });
+    const recorded = async () =>
+      Object.fromEntries(
+        (await listSettlementProviderOperationsForPayout(pool, "pyo_a")).map((operation) => [
+          operation.operation_key,
+          operation.request_json,
+        ]),
+      );
+
+    await record("payout:pyo_a:transfer", { payoutId: "pyo_a", providerReference: "acct_first", amount: "12.21" });
+    await record("payout:pyo_a:old-shape", { payoutId: "pyo_a", amount: "12.21" });
+
+    // A caller that read the seller's account before it changed records the operation again.
+    await record("payout:pyo_a:transfer", { payoutId: "pyo_a", providerReference: "acct_second", amount: "12.21" });
+    await record("payout:pyo_a:old-shape", { payoutId: "pyo_a", providerReference: "acct_second", amount: "12.21" });
+
+    expect(await recorded()).toEqual({
+      "payout:pyo_a:transfer": { payoutId: "pyo_a", providerReference: "acct_first", amount: "12.21" },
+      // An operation that named no account takes the one it is recorded with.
+      "payout:pyo_a:old-shape": { payoutId: "pyo_a", providerReference: "acct_second", amount: "12.21" },
+    });
+  });
 
   it("gives a payout to one caller until that caller releases it", async () => {
     expect(await claim("pyo_a", "first")).toBe(true);

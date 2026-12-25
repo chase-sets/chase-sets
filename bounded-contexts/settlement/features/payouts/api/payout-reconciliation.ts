@@ -35,10 +35,12 @@ import {
   calculateCanonicalMoneyOrThrow,
   isPayoutReconciliationJobHandoff,
   isTerminalProviderFailure,
+  PAYOUT_NOT_SENT_AFTER_REPEATED_ATTEMPTS,
   payoutAmounts,
   payoutReconciliationJobProgress,
   providerErrorMessage,
   providerOperationByKind,
+  providerSilentAboutPayout,
   type PayoutPrimitives,
   type PayoutProviderAttempt,
 } from "./payout-primitives";
@@ -206,13 +208,8 @@ export function createPayoutReconciliation(
       // The provider will not report on this payout where it should be, and asking again does not change that. A
       // person looks at it; no money moves by itself. A paid payout that is only being asked about again is left.
       if (payout.status !== "completed") {
-        const where = sentFrom
-          ? "on the account it was sent from"
-          : "on the seller's provider account, and the account it was sent from is not on record";
         await requireReview(
-          isNotFoundAtProvider(error)
-            ? `The provider has no payout by this reference ${where}.`
-            : `The provider refused to report on this payout ${where}.`,
+          providerSilentAboutPayout(isNotFoundAtProvider(error) ? "missing" : "refused", sentFrom !== null),
         );
       }
       return { received: true, ignored: true };
@@ -493,7 +490,7 @@ export function createPayoutReconciliation(
     /** The provider did not answer for good, so a later pass tries again. A payout tried for too long is reviewed. */
     const tryAgainLater = async () => {
       if (Date.now() - Date.parse(payout.requested_at) > RETRY_REVIEW_AFTER_MS) {
-        await requireReview("A payout has not been sent after repeated attempts.");
+        await requireReview(PAYOUT_NOT_SENT_AFTER_REPEATED_ATTEMPTS);
       }
       return { received: true, ignored: true };
     };

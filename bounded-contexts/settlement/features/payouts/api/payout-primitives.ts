@@ -72,11 +72,46 @@ export type { PayoutFailureCause };
 /** The operation kind of a payout sent to review, both when it is reported and where its reason is kept. */
 const PAYOUT_REVIEW_OPERATION_KIND = "payout-review-required";
 
+export const PAYOUT_NOT_SENT_AFTER_REPEATED_ATTEMPTS = "A payout has not been sent after repeated attempts.";
+const PAYOUT_REFUSED_AFTER_IT_WAS_SENT =
+  "The provider refused a payout that was already sent or has a provider payout on record.";
+
+/** Why a payout whose provider payout the provider will not report on is reviewed. */
+export function providerSilentAboutPayout(answer: "missing" | "refused", sentFromOnRecord: boolean) {
+  const where = sentFromOnRecord
+    ? "on the account it was sent from"
+    : "on the seller's provider account, and the account it was sent from is not on record";
+  return answer === "missing"
+    ? `The provider has no payout by this reference ${where}.`
+    : `The provider refused to report on this payout ${where}.`;
+}
+
+/**
+ * The reviews a payout's completion answers: each asks whether the payout would still be paid, and the provider has
+ * now reported it paid. Any other review stays open for a person.
+ */
+const REVIEWS_ANSWERED_BY_COMPLETION = [
+  PAYOUT_NOT_SENT_AFTER_REPEATED_ATTEMPTS,
+  PAYOUT_REFUSED_AFTER_IT_WAS_SENT,
+  providerSilentAboutPayout("missing", true),
+  providerSilentAboutPayout("missing", false),
+  providerSilentAboutPayout("refused", true),
+  providerSilentAboutPayout("refused", false),
+];
+
+/** Where a payout's review for `reason` is kept. One reason is kept, and reported, once for a payout. */
+function payoutReviewOperationKey(payoutId: string, reason: string) {
+  return `payout:${payoutId}:review:${createHash("sha256").update(reason, "utf8").digest("hex").slice(0, 16)}`;
+}
+
 /**
  * How long a caller holds a payout's provider attempt without renewing it. The hold is renewed right before each
  * request that creates something, and one request ends, answered or not, well inside this time.
  */
 const PROVIDER_ATTEMPT_TTL_MS = 2 * 60 * 1000;
+
+/** The part of a renewed hold that is left for the provider requests that follow the renewal. */
+const PROVIDER_REQUESTS_AFTER_RENEWAL_MS = 30 * 1000;
 
 /** One caller's hold on what a payout sends to the provider. */
 export type PayoutProviderAttempt = Readonly<{
@@ -233,7 +268,7 @@ export function createPayoutPrimitives(
         ? {
             payoutId: String(event.payoutId),
             reason: event.reason,
-            operationKey: `payout:${event.payoutId}:review:${createHash("sha256").update(event.reason, "utf8").digest("hex").slice(0, 16)}`,
+            operationKey: payoutReviewOperationKey(String(event.payoutId), event.reason),
           }
         : null;
     if (review) {
@@ -272,7 +307,12 @@ export function createPayoutPrimitives(
     }
     return {
       attemptId: attempt.attemptId,
-      stillHeld: () => renewPayoutProviderAttempt(deps.db, attempt),
+      stillHeld: async () => {
+        // A renewal answered so late that the hold may run out during the request that follows counts as lost.
+        const asked = performance.now();
+        const renewed = await renewPayoutProviderAttempt(deps.db, attempt);
+        return renewed && performance.now() - asked < PROVIDER_ATTEMPT_TTL_MS - PROVIDER_REQUESTS_AFTER_RENEWAL_MS;
+      },
       // A hold that could not be released runs out by itself.
       release: () => releasePayoutProviderAttempt(deps.db, attempt).catch(() => undefined),
     };
@@ -358,6 +398,18 @@ export function createPayoutPrimitives(
     }
     if (result.newEvents.some((event) => event.type === "settlement.payout.completed")) {
       await recordOperation({ ...operation, kind: "payout-completed" });
+    }
+    // The payout is paid, which answers the reviews that asked whether it would be.
+    const answered = new Set(
+      REVIEWS_ANSWERED_BY_COMPLETION.map((reason) => payoutReviewOperationKey(params.payoutId, reason)),
+    );
+    for (const review of await listSettlementProviderOperationsForPayout(deps.db, params.payoutId)) {
+      if (review.status === "pending" && answered.has(review.operation_key)) {
+        await recordSettlementProviderOperationSucceeded(deps.db, {
+          operationKey: review.operation_key,
+          providerObjectReference: params.providerPayoutReference,
+        });
+      }
     }
     return { changed: result.newEvents.length > 0, needsReview: false };
   }
@@ -652,7 +704,7 @@ export function createPayoutPrimitives(
         payoutId: payout.payout_id,
         providerTransferReference: kept.provider_transfer_reference,
         providerPayoutReference: kept.provider_payout_reference,
-        reason: "The provider refused a payout that was already sent or has a provider payout on record.",
+        reason: PAYOUT_REFUSED_AFTER_IT_WAS_SENT,
       });
       return { payoutId: params.payoutId, version: current.version, payout: kept, changed: false, needsReview: true };
     }
