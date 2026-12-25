@@ -6,6 +6,6 @@
     "examples/fulfillment_return_label_runner_parity.rs": "f821a3ee7fc0cb86f79f66871dd9c51f6593ddeea1c2c618dd543cdd17a6f50f",
     "src/lib.rs": "22006808cfdd9d48d63ab2c145175e5371dca2803088b311239e2ef2f78e3fff",
     "src/postgres.rs": "1379d82cde5c1988ffeb40a16fc2d4647c207c2498c38b84685bf61b709dfe7b",
-    "src/tests.rs": "38b5f54d0096a62f7abd05b54c9154a063cb1982596a72ac5fd372bcb1ee7672"
+    "src/tests.rs": "407d6e72ea9cb981f74b5e54eb05e03cc9de2e60342c14ec09001a867046b629"
   }
 }

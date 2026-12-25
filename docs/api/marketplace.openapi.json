@@ -505,9 +505,10 @@
           },
           "availability": {
             "type": "object",
-            "required": ["can_request", "unavailable_reasons", "unavailable_reason_details"],
+            "required": ["can_request", "unavailable_reasons", "unavailable_reason_details", "paused_until"],
             "properties": {
               "can_request": { "type": "boolean" },
+              "paused_until": { "type": ["string", "null"], "format": "date-time", "description": "When the pause after a failed payout ends. Null unless recent-payout-failure is among the reasons." },
               "unavailable_reasons": { "type": "array", "items": { "type": "string" } },
               "unavailable_reason_details": { "type": "array", "items": { "type": "object", "required": ["code", "message"], "properties": { "code": { "type": "string" }, "message": { "type": "string" } } } }
             }

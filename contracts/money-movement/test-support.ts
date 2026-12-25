@@ -95,6 +95,8 @@ export function createFakeMoneyMovementGateway(
   const accounts = new Map<AccountId, ProviderPayoutReadiness>();
   const payouts = new Map<string, RetrievedProviderPayout>();
   const reversedTransfers = new Set<string>();
+  const transfersByPayout = new Map<PayoutId, CreatedProviderTransfer>();
+  const payoutsByPayout = new Map<PayoutId, string>();
   const usedIdempotencyKeys: string[] = [];
   let availableAmount = normalizeMoneyAmount(options.availableAmount ?? "999999.00", "Platform balance");
 
@@ -179,10 +181,22 @@ export function createFakeMoneyMovementGateway(
         throw new Error("Platform balance is too low for this payout.");
       }
       availableAmount = subtractMoney(availableAmount, amount);
-      return {
+      const transfer = {
         providerTransferReference: `tr_${input.payoutId}`,
         providerStatus: "paid",
       };
+      transfersByPayout.set(input.payoutId, transfer);
+      return transfer;
+    },
+    async findPlatformTransferForPayout(input) {
+      const transfer = transfersByPayout.get(input.payoutId);
+      if (!transfer) {
+        return { outcome: "none" };
+      }
+      if (reversedTransfers.has(transfer.providerTransferReference)) {
+        return { outcome: "unclear", reason: "The transfer for the payout was returned." };
+      }
+      return { outcome: "found", ...transfer };
     },
     async reversePlatformTransfer(input): Promise<ReversedProviderTransfer> {
       usedIdempotencyKeys.push(input.idempotencyKey);
@@ -198,6 +212,7 @@ export function createFakeMoneyMovementGateway(
         throw new Error("Provider payout failed.");
       }
       const providerPayoutReference = `po_${input.payoutId}`;
+      payoutsByPayout.set(input.payoutId, providerPayoutReference);
       payouts.set(providerPayoutReference, {
         providerPayoutReference,
         providerStatus: "pending",
@@ -207,6 +222,17 @@ export function createFakeMoneyMovementGateway(
       return {
         providerPayoutReference,
         providerStatus: "pending",
+      };
+    },
+    async findConnectedAccountPayoutForPayout(input) {
+      const providerPayoutReference = payoutsByPayout.get(input.payoutId);
+      if (!providerPayoutReference) {
+        return { outcome: "none" };
+      }
+      return {
+        outcome: "found",
+        providerPayoutReference,
+        providerStatus: payouts.get(providerPayoutReference)?.providerStatus ?? "pending",
       };
     },
     async retrieveConnectedAccountPayout(input): Promise<RetrievedProviderPayout> {
