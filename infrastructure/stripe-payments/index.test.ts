@@ -2968,6 +2968,141 @@ describe("Stripe payment processor gateway", () => {
     vi.unstubAllGlobals();
   });
 
+  describe("closing a payment", () => {
+    const intent = (status: string, error?: string) => ({
+      id: "pi_deadline",
+      object: "payment_intent",
+      status,
+      metadata: { payment_id: "pay_deadline" },
+      ...(error ? { last_payment_error: { code: error, message: "Declined" } } : {}),
+    });
+    const session = (status: string, paymentIntent: string | null = null) => ({
+      id: "cs_deadline",
+      object: "checkout.session",
+      status,
+      payment_status: "unpaid",
+      payment_intent: paymentIntent,
+      metadata: { payment_id: "pay_deadline" },
+    });
+
+    type Processor = { intent?: ReturnType<typeof intent>; session?: ReturnType<typeof session> };
+
+    /** Answers reads with the processor's present state; a write moves it to `written` or is refused. */
+    function processor(state: Processor, written: Processor | null, refuse = false) {
+      const writes: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string, init?: RequestInit) => {
+          if (init?.method === "POST") {
+            writes.push(new URL(url).pathname);
+            state = written ?? state;
+            if (refuse) return stripeResponse({ error: { type: "invalid_request_error" } }, 400);
+          }
+          return stripeResponse(url.includes("/checkout/sessions/") ? state.session : state.intent);
+        }),
+      );
+      return writes;
+    }
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    const cancelIntent = "/v1/payment_intents/pi_deadline/cancel";
+    const expireSession = "/v1/checkout/sessions/cs_deadline/expire";
+
+    it.each([
+      ["requires_payment_method", undefined],
+      ["requires_payment_method", "card_declined"],
+      ["requires_confirmation", undefined],
+      ["requires_action", undefined],
+    ])("cancels an intent that waits on the buyer (%s, last error %s)", async (status, error) => {
+      const writes = processor({ intent: intent(status, error) }, { intent: intent("canceled") });
+      await expect(stripeGateway().closePayment("pi_deadline")).resolves.toMatchObject({
+        closed: true,
+        result: { processorPaymentReference: "pi_deadline", outcome: "cancelled", internalPaymentId: "pay_deadline" },
+      });
+      expect(writes).toEqual([cancelIntent]);
+    });
+
+    it.each([
+      ["processing", "pending"],
+      ["requires_capture", "authorized"],
+      ["succeeded", "captured"],
+    ])("leaves an intent that is %s alone", async (status, outcome) => {
+      const writes = processor({ intent: intent(status) }, null);
+      await expect(stripeGateway().closePayment("pi_deadline")).resolves.toMatchObject({
+        closed: false,
+        result: { outcome },
+      });
+      expect(writes).toEqual([]);
+    });
+
+    it.each([
+      ["processing", false, "pending"],
+      ["succeeded", false, "captured"],
+      ["canceled", true, "cancelled"],
+    ])("reports what the processor holds after a refused cancel (%s)", async (status, closed, outcome) => {
+      const writes = processor({ intent: intent("requires_action") }, { intent: intent(status) }, true);
+      await expect(stripeGateway().closePayment("pi_deadline")).resolves.toMatchObject({ closed, result: { outcome } });
+      expect(writes).toEqual([cancelIntent]);
+    });
+
+    it("expires an open session", async () => {
+      const writes = processor(
+        { session: session("open", "pi_deadline"), intent: intent("requires_payment_method", "card_declined") },
+        { session: session("expired", "pi_deadline"), intent: intent("canceled") },
+      );
+      await expect(stripeGateway().closePayment("cs_deadline")).resolves.toMatchObject({
+        closed: true,
+        result: {
+          processorPaymentKind: "checkout-session",
+          processorPaymentReference: "cs_deadline",
+          outcome: "cancelled",
+        },
+      });
+      expect(writes).toEqual([expireSession]);
+    });
+
+    it.each([
+      ["expired", null, true, "cancelled"],
+      ["expired", "processing", false, "cancelled"],
+      ["complete", "processing", false, "authorized"],
+      ["complete", "requires_action", false, "authorized"],
+      ["complete", "canceled", true, "cancelled"],
+      ["complete", "requires_payment_method", true, "failed"],
+    ])("only reads an ended session (%s, intent %s)", async (status, intentStatus, closed, outcome) => {
+      const writes = processor(
+        {
+          session: session(status, intentStatus && "pi_deadline"),
+          intent: intent(intentStatus ?? "", outcome === "failed" ? "bank_account_unverified" : undefined),
+        },
+        null,
+      );
+      await expect(stripeGateway().closePayment("cs_deadline")).resolves.toMatchObject({ closed, result: { outcome } });
+      expect(writes).toEqual([]);
+    });
+
+    it("changes nothing at the processor while an evidence window is open", async () => {
+      for (const [reference, state] of [
+        ["pi_deadline", { intent: intent("requires_action") }],
+        ["cs_deadline", { session: session("open") }],
+      ] as const) {
+        const writes = processor(state, null);
+        const gateway = stripeGateway("https://stripe.test", async () => ({
+          windowId: "a".repeat(32),
+          expiresAt: "2099-01-01T00:00:00Z",
+        }));
+        await expect(gateway.closePayment(reference)).resolves.toMatchObject({ closed: false });
+        expect(writes).toEqual([]);
+      }
+    });
+
+    it("answers for no other object than the one it was asked about", async () => {
+      const writes = processor({ intent: { ...intent("requires_action"), id: "pi_other" } }, null);
+      await expect(stripeGateway().closePayment("pi_deadline")).resolves.toBeNull();
+      expect(writes).toEqual([]);
+    });
+  });
+
   it("rejects tampered webhook payloads even when the original payload was signed", async () => {
     const now = Math.floor(Date.now() / 1000);
     const originalBody = JSON.stringify({ id: "evt_original", type: "payment_intent.succeeded", data: {} });

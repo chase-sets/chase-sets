@@ -15,6 +15,7 @@ import {
   checkoutSessionSourceCreatesOrders,
   toOrderingSourceForCheckoutOrderCreation,
 } from "@chase-sets/checkout-order-source";
+import { checkoutHoldLines } from "../../features/sessions/domain/fulfillment-preview";
 import type { CheckoutSessionRow } from "../../features/sessions/read-model/queries";
 import { CheckoutDomainError } from "../runtime-support/common";
 import type { GuestContactAuthority } from "./guest-contact-authority";
@@ -345,7 +346,7 @@ export async function createCheckoutInventoryReservations(
   const reservations: CheckoutInventoryReservation[] = [];
   const unavailableLines: CheckoutInventoryReservationUnavailableLine[] = [];
 
-  for (const line of preview.sellerGroups.flatMap((group) => group.lines)) {
+  for (const line of checkoutHoldLines(preview)) {
     const key = `${line.lineKey}|${line.sellerAccountId}|${line.inventoryItemId}`;
     const existingReservations = existingByLine.get(key) ?? [];
     const existingReservation = existingReservations.find((reservation) => reservationIsUsable(reservation, nowMs));

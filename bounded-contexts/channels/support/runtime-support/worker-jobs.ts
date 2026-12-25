@@ -14,6 +14,7 @@ import {
   type RecordExternalChannelSale,
 } from "@chase-sets/inventory/server";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { sellerInventoryTenantId } from "../../features/reconciliation/api/sale-recorder";
 
 export function createChannelsEbaySellerSetupReconciliationRunners({
   services,
@@ -263,7 +264,7 @@ export function createChannelsWorkerExternalChannelSaleRecorder(
   return async (command) =>
     createInventoryExternalChannelSaleRecorderForPool(
       pool,
-      accountScopedWorkerContext(command.accountId),
+      { ...accountScopedWorkerContext(command.accountId), tenantId: sellerInventoryTenantId },
       consumerPool,
     )(command);
 }

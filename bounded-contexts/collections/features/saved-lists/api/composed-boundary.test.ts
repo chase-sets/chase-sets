@@ -71,7 +71,7 @@ describe("Saved List composed actor boundary", () => {
             response: {
               command: { receipt: { replayed: false, lineResults: [{ status: "added" }] }, savedList: { lines: [{}] } },
               lineStatus: "added",
-              listId: "svl_x",
+              listId: "svl_01K0A000000000000000000001",
               title: "List",
               alreadyClaimed: false,
               analyticsLabel: "saved-list.added",
@@ -98,16 +98,16 @@ describe("Saved List composed actor boundary", () => {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        destination: { kind: "existing", listId: "svl_x" },
+        destination: { kind: "existing", listId: "svl_01K0A000000000000000000001" },
         addCommandId: "slc_x",
-        lineId: "sll_x",
+        lineId: "sll_01K0A000000000000000000001",
         product: { catalogItemId: "cat_x", productId: "cat_x::condition:near-mint", selectedOptions: [] },
         trackedQuantity: 1,
         sourceSurface: "search",
       }),
     });
     expect(addition.status).toBe(200);
-    expect((await app.request("/saved-lists/svl_x/valuation")).status).toBe(200);
+    expect((await app.request("/saved-lists/svl_01K0A000000000000000000001/valuation")).status).toBe(200);
     expect(record.mock.calls.map(([item]) => item.event)).toEqual(["product_added", "valuation_coverage_band"]);
   });
   it("admits one actorless guest capture before the actor fence", async () => {

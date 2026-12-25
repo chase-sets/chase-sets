@@ -33,6 +33,8 @@ export type DisplayIdentityRecomputeBatchResult = Readonly<{
   changed: number;
   unchanged: number;
   missing: number;
+  /** Items put back because they changed while they were being processed. */
+  postponed: number;
   failed: number;
   /** Failures that are not the same error the item was already waiting to retry. */
   newFailures: number;
@@ -54,7 +56,19 @@ export type DisplayIdentityRecomputeRetentionOptions = Readonly<{
 
 type DisplayIdentityRecomputeWorkRow = Readonly<{
   catalog_item_id: string;
+  queued_at: string;
 }>;
+
+/** The Catalog Item events that change a catalog_items column the resolver reads. */
+export const DISPLAY_IDENTITY_ITEM_INPUT_EVENT_TYPES = [
+  "catalog.catalog-item.created",
+  "catalog.catalog-item.metadata-revised",
+  "catalog.catalog-item.blueprint-assigned",
+  "catalog.catalog-item.field-value-set",
+  "catalog.catalog-item.field-value-cleared",
+  "catalog.catalog-item.category-assigned",
+  "catalog.catalog-item.category-removed",
+] as const satisfies readonly CatalogItemEvent["type"][];
 
 // A row is claimed just before its own item is processed, so this is the age of
 // one item's work, not of the batch. A claim older than this belongs to a worker
@@ -69,6 +83,8 @@ const DUE_WORK_SQL = `(
 // Items wait two minutes to settle, so an import can finish writing one before
 // it is published. Queueing an item again restarts the wait, but never past 15
 // minutes from when it was first queued: created_at restarts with each new wait.
+// A failing item keeps its error, its attempts and its retry delay, because most
+// changes do not fix it, but a change shortens that delay to 15 minutes at most.
 export async function enqueueCatalogItemDisplayIdentityRecomputeWork(
   db: PgQueryable,
   itemIds: readonly string[],
@@ -102,11 +118,14 @@ export async function enqueueCatalogItemDisplayIdentityRecomputeWork(
        source_stream_id = EXCLUDED.source_stream_id,
        source_recorded_at = EXCLUDED.source_recorded_at,
        status = 'pending',
-       attempts = 0,
-       last_error = NULL,
+       attempts = CASE WHEN work.status = 'completed' THEN 0 ELSE work.attempts END,
+       last_error = CASE WHEN work.status = 'completed' THEN NULL ELSE work.last_error END,
        available_at = CASE
          WHEN work.status = 'completed' THEN EXCLUDED.available_at
-         ELSE LEAST(EXCLUDED.available_at, work.created_at + interval '15 minutes')
+         ELSE GREATEST(
+           LEAST(EXCLUDED.available_at, work.created_at + interval '15 minutes'),
+           CASE WHEN work.last_error IS NOT NULL THEN LEAST(work.available_at, now() + interval '15 minutes') END
+         )
        END,
        created_at = CASE WHEN work.status = 'completed' THEN now() ELSE work.created_at END,
        updated_at = now(),
@@ -141,6 +160,11 @@ export async function processCatalogItemDisplayIdentityRecomputeBatch(
     limit?: number;
     /** Stop claiming items once this much time has passed. The item in hand is always finished. */
     maxDurationMs?: number;
+    /**
+     * Whether every projection the resolver reads is current. It is asked after the
+     * items are chosen, so a yes covers every change that queued one of them.
+     */
+    sourcesAreCurrent?: () => Promise<boolean>;
     afterPersist?: (catalogItemId: string) => Promise<void>;
   }> = {},
 ): Promise<DisplayIdentityRecomputeBatchResult> {
@@ -149,7 +173,7 @@ export async function processCatalogItemDisplayIdentityRecomputeBatch(
   // Only a list of candidates: another worker may read the same rows. The
   // conditional UPDATE in claimDisplayIdentityWork decides who processes each one.
   const work = await db.query<DisplayIdentityRecomputeWorkRow>(
-    `SELECT catalog_item_id
+    `SELECT catalog_item_id, updated_at::text AS queued_at
      FROM catalog_item_display_identity_recompute_work
      WHERE ${DUE_WORK_SQL}
      ORDER BY available_at ASC, catalog_item_id ASC
@@ -161,14 +185,16 @@ export async function processCatalogItemDisplayIdentityRecomputeBatch(
   let changed = 0;
   let unchanged = 0;
   let missing = 0;
+  let postponed = 0;
   let failed = 0;
   let newFailures = 0;
 
-  for (const row of work.rows) {
+  const candidates = (await (options.sourcesAreCurrent?.() ?? true)) ? work.rows : [];
+  for (const row of candidates) {
     if (options.maxDurationMs !== undefined && Date.now() - startedAt >= options.maxDurationMs) {
       break;
     }
-    const claim = await claimDisplayIdentityWork(db, row.catalog_item_id);
+    const claim = await claimDisplayIdentityWork(db, row);
     if (claim === null) {
       continue;
     }
@@ -182,10 +208,18 @@ export async function processCatalogItemDisplayIdentityRecomputeBatch(
         continue;
       }
 
+      if (isBehindItsStream(item)) {
+        postponed += 1;
+        await postponeDisplayIdentityWork(db, row.catalog_item_id, claimedAt);
+        continue;
+      }
+
       const result = await resolveAndPersistCatalogItemDisplayIdentity(db, item, new Date().toISOString());
       const published = result.publicationRequired && !(await lastPublishedCopyMatches(db, result));
-      if (published) {
-        await publishDisplayIdentity(commandHandler, context, result);
+      if (published && !(await publishDisplayIdentity(commandHandler, context, result, Number(item.stream_version)))) {
+        postponed += 1;
+        await postponeDisplayIdentityWork(db, row.catalog_item_id, claimedAt);
+        continue;
       }
       if (result.publicationRequired) {
         await recordPublishedDisplayIdentityHash(db, result, published ? result.resolvedAt : null);
@@ -215,6 +249,7 @@ export async function processCatalogItemDisplayIdentityRecomputeBatch(
     changed,
     unchanged,
     missing,
+    postponed,
     failed,
     newFailures,
   };
@@ -274,38 +309,75 @@ function retentionCutoff(retentionDays: number): string {
   return new Date(Date.now() - boundedDays * 24 * 60 * 60 * 1000).toISOString();
 }
 
-async function loadDisplayIdentityItem(db: PgQueryable, itemId: string): Promise<DisplayIdentityItem | null> {
-  const result = await db.query<DisplayIdentityItem>(`SELECT * FROM catalog_items WHERE catalog_item_id = $1`, [
-    itemId,
-  ]);
+type VersionedDisplayIdentityItem = DisplayIdentityItem &
+  Readonly<{
+    /** The newest event the row has taken, or 0 when the row predates the column. */
+    source_stream_version: string;
+    /** The newest event in the item's stream that changes what the resolver reads. */
+    resolver_input_version: string | null;
+    stream_version: string | null;
+  }>;
+
+// One statement, so the row and its stream are read at the same moment.
+async function loadDisplayIdentityItem(db: PgQueryable, itemId: string): Promise<VersionedDisplayIdentityItem | null> {
+  const result = await db.query<VersionedDisplayIdentityItem>(
+    `SELECT item.*, stream.stream_version, stream.resolver_input_version
+     FROM catalog_items AS item
+     CROSS JOIN LATERAL (
+       SELECT MAX(event.stream_version)::text AS stream_version,
+              (MAX(event.stream_version) FILTER (WHERE event.event_type = ANY($2::text[])))::text
+                AS resolver_input_version
+       FROM event_store_events AS event
+       WHERE event.stream_id = 'catalog.item-' || item.catalog_item_id
+     ) AS stream
+     WHERE item.catalog_item_id = $1`,
+    [itemId, DISPLAY_IDENTITY_ITEM_INPUT_EVENT_TYPES],
+  );
   return result.rows[0] ?? null;
 }
 
+function isBehindItsStream(item: VersionedDisplayIdentityItem): boolean {
+  const rowVersion = Number(item.source_stream_version);
+  return rowVersion > 0 && rowVersion < Number(item.resolver_input_version ?? 0);
+}
+
+/**
+ * Returns false when the item's stream moved past `expectedVersion`, the version
+ * its words were resolved from. Nothing is published then.
+ */
 async function publishDisplayIdentity(
   commandHandler: CommandHandler<CatalogItemCommand, CatalogItemState, CatalogItemEvent>,
   context: EventStoreContext,
   result: PersistedDisplayIdentityResult,
-): Promise<void> {
+  expectedVersion: number,
+): Promise<boolean> {
   const { identity } = result;
-  await commandHandler({
-    streamId: `catalog.item-${identity.catalogItemId}`,
-    command: {
-      type: "RecordCatalogItemDisplayIdentity",
-      catalogItemId: identity.catalogItemId as CatalogItemId,
-      languageCode: identity.languageCode,
-      title: identity.title,
-      subtitle: identity.subtitle,
-      displayTemplateKey: identity.templateKey,
-      displayTemplateTargetKind: identity.templateTargetKind,
-      displayTemplateTargetId: identity.templateTargetId,
-      displayIdentityHash: identity.hash,
-      resolverVersion: identity.resolverVersion,
-      resolvedAt: result.resolvedAt,
-      resolutionStatus: identity.resolutionStatus,
-      missingTokens: identity.missingTokens,
-    },
-    context,
-  });
+  try {
+    await commandHandler({
+      streamId: `catalog.item-${identity.catalogItemId}`,
+      command: {
+        type: "RecordCatalogItemDisplayIdentity",
+        catalogItemId: identity.catalogItemId as CatalogItemId,
+        languageCode: identity.languageCode,
+        title: identity.title,
+        subtitle: identity.subtitle,
+        displayTemplateKey: identity.templateKey,
+        displayTemplateTargetKind: identity.templateTargetKind,
+        displayTemplateTargetId: identity.templateTargetId,
+        displayIdentityHash: identity.hash,
+        resolverVersion: identity.resolverVersion,
+        resolvedAt: result.resolvedAt,
+        resolutionStatus: identity.resolutionStatus,
+        missingTokens: identity.missingTokens,
+      },
+      context,
+      expectedVersion,
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "concurrency_conflict") return false;
+    throw error;
+  }
 }
 
 // The hash also covers resolver inputs such as unrelated Field values, so a new
@@ -363,23 +435,40 @@ type DisplayIdentityWorkClaim = Readonly<{
   lastError: string | null;
 }>;
 
-/** Returns null when another worker has the row. */
-async function claimDisplayIdentityWork(db: PgQueryable, itemId: string): Promise<DisplayIdentityWorkClaim | null> {
+/** Returns null when another worker has the row, or when it was queued again after it was chosen. */
+async function claimDisplayIdentityWork(
+  db: PgQueryable,
+  row: DisplayIdentityRecomputeWorkRow,
+): Promise<DisplayIdentityWorkClaim | null> {
   const result = await db.query<{ claimed_at: string; last_error: string | null }>(
     `UPDATE catalog_item_display_identity_recompute_work
      SET status = 'running', attempts = attempts + 1, updated_at = now()
-     WHERE catalog_item_id = $1 AND ${DUE_WORK_SQL}
+     WHERE catalog_item_id = $1 AND ${DUE_WORK_SQL} AND updated_at = $3::timestamptz
      RETURNING updated_at::text AS claimed_at, last_error`,
-    [itemId, RUNNING_CLAIM_EXPIRY_MS],
+    [row.catalog_item_id, RUNNING_CLAIM_EXPIRY_MS, row.queued_at],
   );
-  const row = result.rows[0];
-  return row ? { claimedAt: row.claimed_at, lastError: row.last_error } : null;
+  const claimed = result.rows[0];
+  return claimed ? { claimedAt: claimed.claimed_at, lastError: claimed.last_error } : null;
 }
 
 async function markDisplayIdentityWorkCompleted(db: PgQueryable, itemId: string, claimedAt: string): Promise<void> {
   await db.query(
     `UPDATE catalog_item_display_identity_recompute_work
      SET status = 'completed', updated_at = now(), completed_at = now()
+     WHERE catalog_item_id = $1 AND status = 'running' AND updated_at = $2::timestamptz`,
+    [itemId, claimedAt],
+  );
+}
+
+// Waiting for a newer change is not a failure, so the attempt is not counted and
+// an earlier error stays as it was.
+async function postponeDisplayIdentityWork(db: PgQueryable, itemId: string, claimedAt: string): Promise<void> {
+  await db.query(
+    `UPDATE catalog_item_display_identity_recompute_work
+     SET status = 'pending',
+       attempts = GREATEST(attempts - 1, 0),
+       available_at = now() + interval '1 minute',
+       updated_at = now()
      WHERE catalog_item_id = $1 AND status = 'running' AND updated_at = $2::timestamptz`,
     [itemId, claimedAt],
   );
