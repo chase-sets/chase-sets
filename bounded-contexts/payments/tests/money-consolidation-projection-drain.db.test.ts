@@ -1,6 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BcApiModule } from "@chase-sets/bounded-context-module";
-import { bootstrapContextDatabase, drainSubscriptionRunners } from "@chase-sets/bounded-context-runtime";
+import {
+  bootstrapContextDatabase,
+  drainSubscriptionRunners,
+  runInProjectionDbContext,
+  withProjectionTransaction,
+} from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMountedContextTestRuntime,
@@ -108,7 +113,11 @@ describe("payments money subscription DB proof (synthetic isolated fixtures)", (
               async (event: Parameters<NonNullable<typeof handler>>[0]) => {
                 const subscriptionKey = `${subscription.projectionName}:${subscription.sourceContextName}:v${subscription.subscriptionVersion}`;
                 if (event.streamId === noApplyStream && subscriptionKey === noApplyKey) {
-                  restoreSkippedEffect = () => handler!(event);
+                  // Applied later the way a runner applies an event: inside one transaction.
+                  restoreSkippedEffect = () =>
+                    withProjectionTransaction(pools.payments, undefined, (client) =>
+                      runInProjectionDbContext(client, () => handler!(event)),
+                    );
                   return;
                 }
                 return handler!(event);
