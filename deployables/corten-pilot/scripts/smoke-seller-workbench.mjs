@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
+import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { unreadableWhenHovered } from "./hovered-buttons.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
@@ -692,9 +693,12 @@ async function panels(width, theme) {
     colorScheme: theme,
     serviceWorkers: "block",
   });
-  await context.route("**/*", (route) =>
-    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
-  );
+  await context.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === origin) return route.continue();
+    const picture = fixturePicture(url);
+    return picture ? route.fulfill(picture) : route.abort();
+  });
   const page = await context.newPage();
   for (const [name, session, path, heading] of [
     ["payment", "payer", "/account/payments/pay_1"],
@@ -762,6 +766,7 @@ async function panels(width, theme) {
     ["listing", "lister", "/account/listings/lst_active"],
     ["listing-draft", "lister", "/account/listings/lst_draft"],
     ["listing-photos", "lister", "/account/listings/lst_draft", "Photos"],
+    ["listing-no-photos", "lister", "/account/listings/lst_bare", "This is the catalog's picture, not a photo of your item."],
     ["listing-unpriced", "lister", "/account/listings/lst_unpriced"],
     ["listing-paused", "lister", "/account/listings/lst_paused"],
     ["listing-paused-stock", "lister", "/account/listings/lst_paused_stock"],

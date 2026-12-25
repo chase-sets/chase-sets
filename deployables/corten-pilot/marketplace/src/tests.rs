@@ -14659,7 +14659,7 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             .into_response()
         }
         ("GET", "/listings") => Json(json!({
-            // The first has its seller's photo; the second's has no renditions, so the catalog's is all there is.
+            // The first has its seller's photo; the second has only the catalog's picture.
             "items": [({
                 let mut active = row("lst_active", "active", true);
                 active["evidence"][0]["assetSet"] = json!({ "kind": "listing-photo", "source": null, "variants": [
@@ -14670,6 +14670,7 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             }), ({
                 let mut draft = row("lst_draft", "draft", false);
                 draft["follows_stock"] = json!(true);
+                draft["evidence"] = json!([]);
                 draft["catalog_picture"] = catalog_picture();
                 draft
             })],
