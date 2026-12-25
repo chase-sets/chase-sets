@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import type { ClientRequest } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import type {
   AgentWebhookOutbox,
@@ -9,9 +11,14 @@ import {
   createAgentWebhookDispatcher,
   createPinnedAgentWebhookSender,
   defaultAgentWebhookRetryDelayMs,
+  type AgentWebhookRequest,
   type AgentWebhookSendRequest,
 } from "./agent-webhook-dispatcher";
-import { AGENT_WEBHOOK_SIGNATURE_HEADER, verifyAgentWebhookSignature } from "./webhook-signing";
+import {
+  AGENT_WEBHOOK_ID_HEADER,
+  AGENT_WEBHOOK_SIGNATURE_HEADER,
+  verifyAgentWebhookSignature,
+} from "./webhook-signing";
 import type { AgentGrantRevocations } from "@chase-sets/identity/server";
 const allowedFence: AgentGrantRevocations["withActiveGrants"] = async (_account, _client, ids, work) =>
   ids.length ? work(ids) : null;
@@ -413,6 +420,75 @@ describe("agent webhook dispatcher", () => {
         retryAt: new Date(now().getTime() + defaultAgentWebhookRetryDelayMs(1)).toISOString(),
       }),
     ]);
+  });
+
+  it("counts a 421 answer as a failed attempt and sends a complete, newly signed request on the retry", async () => {
+    const posts: { headers: Record<string, string>; body: string; at: Date }[] = [];
+    const answers = [421, 202];
+    let clock = now();
+    // A transport that records each POST and answers in turn. No socket is opened.
+    const request: AgentWebhookRequest = (_url, options, callback) => {
+      const client = new EventEmitter() as ClientRequest;
+      client.end = ((body?: unknown) => {
+        posts.push({
+          headers: options.headers as Record<string, string>,
+          body: (body as Buffer).toString("utf8"),
+          at: clock,
+        });
+        const response = Object.assign(new EventEmitter(), {
+          statusCode: answers[posts.length - 1],
+          headers: {},
+          destroy: () => undefined,
+        });
+        queueMicrotask(() => callback(response as never));
+        return client;
+      }) as never;
+      return client;
+    };
+    const send = createPinnedAgentWebhookSender({ lookup: async () => [{ address: "8.8.8.8", family: 4 }], request });
+    const run = (outbox: AgentWebhookOutbox) =>
+      createAgentWebhookDispatcher({
+        outbox,
+        withActiveGrants: allowedFence,
+        resolveSigningSecret: async () => "whsec_secret",
+        send,
+        claimOwnerId: "worker-1",
+        now: () => clock,
+      }).runOnce();
+
+    const first = fakeOutbox([claimed()]);
+    await run(first.outbox);
+
+    expect(posts).toHaveLength(1);
+    expect(first.sent).toHaveLength(0);
+    expect(first.failed).toEqual([
+      expect.objectContaining({
+        error: "callback responded 421",
+        responseStatus: 421,
+        retryAt: new Date(now().getTime() + defaultAgentWebhookRetryDelayMs(1)).toISOString(),
+      }),
+    ]);
+
+    clock = new Date(first.failed[0].retryAt!);
+    const second = fakeOutbox([claimed({ attemptCount: 2 })]);
+    await run(second.outbox);
+
+    expect(posts).toHaveLength(2);
+    expect(second.sent).toEqual([expect.objectContaining({ responseStatus: 202 })]);
+    for (const post of posts) {
+      expect(post.body).toBe(claimed().payloadJson);
+      expect(post.headers["content-length"]).toBe(String(Buffer.byteLength(claimed().payloadJson, "utf8")));
+      expect(post.headers[AGENT_WEBHOOK_ID_HEADER]).toBe(claimed().deliveryId);
+      expect(
+        verifyAgentWebhookSignature({
+          signingSecret: "whsec_secret",
+          body: post.body,
+          header: post.headers[AGENT_WEBHOOK_SIGNATURE_HEADER],
+          nowSeconds: Math.floor(post.at.getTime() / 1000),
+        }),
+      ).toBe(true);
+    }
+    expect(posts[1].headers[AGENT_WEBHOOK_SIGNATURE_HEADER]).not.toBe(posts[0].headers[AGENT_WEBHOOK_SIGNATURE_HEADER]);
   });
 
   it("dead-letters immediately when the signing secret is gone", async () => {
