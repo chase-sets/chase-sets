@@ -6,6 +6,7 @@ use crate::{dispatchers, durable_jobs, retention, work_signals};
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
 use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
 use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
+use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
 use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
@@ -101,6 +102,7 @@ jobs! {
     "platform-operations.seller-compliance-cohort-sweep" => cohorts::run_cohort_sweep, CohortSweep;
     "fulfillment.return-shipment-deadline-sweep" => return_labels::run_deadline_sweep, DeadlineSweep;
     "fulfillment.return-label-purchase-reconciliation" => return_labels::run_purchase_reconciliation, PurchaseReconciliation;
+    "fulfillment.postage-label-void-reconciliation" => postage::run_label_voids, LabelVoids, FURTHER;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
     "channels.ebay-account-deletion-receipt-expiry" => ebay_receipts::run_receipt_expiry, ReceiptExpiry;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
@@ -135,6 +137,7 @@ pub const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
 pub const POSTAL: &[&str] = &[
     "fulfillment.return-shipment-deadline-sweep",
     "fulfillment.return-label-purchase-reconciliation",
+    "fulfillment.postage-label-void-reconciliation",
 ];
 pub const EASYPOST_KEY: &str = "NATIVE_EASYPOST_API_KEY";
 pub const EASYPOST_MODE: &str = "NATIVE_EASYPOST_MODE";

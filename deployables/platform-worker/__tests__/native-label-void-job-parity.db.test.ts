@@ -1,0 +1,890 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { expect, it } from "vitest";
+import { bootstrapContextDatabase, createProjectionAwarePool } from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestPools,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import { createEasyPostPostageLabelProvider } from "@chase-sets/easypost-postage";
+import type { ProjectionRunContext } from "@chase-sets/event-core/projector";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import {
+  createPostgresEventStore,
+  withPgTransaction,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
+import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { module as fulfillmentModule } from "@chase-sets/fulfillment";
+import {
+  createFulfillmentPostageLabelVoidReconciliationRunners,
+  type FulfillmentServices,
+} from "@chase-sets/fulfillment/server";
+import {
+  createPostgresPlatformControlPlane,
+  platformControlPlaneSchemaSql,
+} from "@chase-sets/platform-runtime/control-plane";
+import { createPostgresWorkerLeasePort, tryRunWithRenewedLease } from "@chase-sets/platform-runtime/worker-lease";
+import { module as settlementModule } from "@chase-sets/settlement";
+import { createSettlementChannelLabelFunding } from "@chase-sets/settlement/server";
+
+const name = "fulfillment_postage_operation_runner_parity";
+const job = "fulfillment.postage-label-void-reconciliation";
+const intervalMs = 5 * 60 * 1000;
+const key = "EZTK_label_void_fixture";
+/** Whose labels the account buys: real ones are paid from a wallet, test ones cost nothing. */
+type Mode = "test" | "production";
+const roles = [
+  "postage_operation_target_writer",
+  "postage_operation_lease_writer",
+  "postage_operation_wallet_writer",
+] as const;
+/** Each role's own schema, then the incumbent's three. */
+const schemas = [
+  "postage_operation_native",
+  "postage_operation_control",
+  "postage_operation_settlement",
+  "postage_operation_incumbent",
+  "incumbent_control",
+  "incumbent_settlement",
+] as const;
+/** Whoever moved the wallets before either job ran. */
+const context = {
+  tenantId: "tnt_test",
+  audit: { performedByUserId: "usr_test", forAccountId: "acc_test" },
+} as unknown as EventStoreContext;
+
+function configuration() {
+  const url = process.env.POSTAGE_OPERATION_RUNNER_URL,
+    marker = process.env.POSTAGE_OPERATION_RUNNER_MARKER,
+    binary = process.env.POSTAGE_OPERATION_RUNNER_BINARY,
+    // Staging runs PostgreSQL 18 and production 16; the fixture asserts the one it is given.
+    major = process.env.POSTAGE_OPERATION_RUNNER_PG_MAJOR ?? "18";
+  if ([url, marker, binary].every((v) => v === undefined)) return undefined;
+  const u =
+    url &&
+    /^postgresql:\/\/fulfillment_postage_operation_runner_parity:[0-9a-f]{64}@127\.0\.0\.1:[1-9]\d{0,4}\/fulfillment_postage_operation_runner_parity$/u.test(
+      url,
+    )
+      ? URL.parse(url)
+      : null;
+  if (
+    !u ||
+    u.port === "5432" ||
+    !marker ||
+    !/^[a-f0-9]{64}$/u.test(marker) ||
+    !binary ||
+    !["16", "18"].includes(major) ||
+    !isAbsolute(binary) ||
+    /^[/\\]{2}/u.test(binary)
+  )
+    throw new Error("invalid label void runner fixture");
+  return { url: u, marker, binary, major: Number(major) };
+}
+
+function schemaPool(raw: PgTransactionalPool, schema: (typeof schemas)[number]): PgTransactionalPool {
+  const connect = async () => {
+    const client = await raw.connect();
+    try {
+      await client.query("SELECT set_config('search_path', $1, false)", [schema + ", pg_catalog"]);
+      return client;
+    } catch (error) {
+      client.release(error);
+      throw error;
+    }
+  };
+  return {
+    connect,
+    async query<Row>(sql: string, values?: readonly unknown[]) {
+      const client = await connect();
+      try {
+        return await client.query<Row>(sql, values);
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
+
+async function setup(raw: PgTransactionalPool, marker: string, major: number) {
+  const passwords = roles.map(() => randomBytes(32).toString("hex"));
+  await withPgTransaction(raw, async (db) => {
+    expect(
+      (
+        await db.query(
+          `SELECT current_database()=$1 AND current_user=current_database() AND session_user=current_user AND d.datdba=r.oid AND r.rolsuper
+        AND shobj_description(d.oid,'pg_database')=$2 AND current_setting('server_version_num')::int / 10000=$4
+        AND NOT EXISTS (SELECT FROM pg_roles WHERE rolname=ANY($3::text[]))
+        AND NOT EXISTS (SELECT FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname NOT IN ('public','information_schema')) AS fresh
+        FROM pg_database d JOIN pg_roles r ON r.rolname=current_user WHERE d.datname=current_database()`,
+          [name, "postage-operation-runner-parity:" + marker, roles, major],
+        )
+      ).rows,
+    ).toEqual([{ fresh: true }]);
+    for (const schema of schemas) await db.query("CREATE SCHEMA " + schema);
+    for (const [i, role] of roles.entries()) {
+      await db.query(`CREATE ROLE ${role} LOGIN PASSWORD '${passwords[i]}'`);
+      await db.query(`ALTER ROLE ${role} IN DATABASE ${name} SET search_path TO ${schemas[i]},pg_catalog`);
+      await db.query(`GRANT USAGE ON SCHEMA ${schemas[i]} TO ${role}`);
+    }
+  });
+  const pool = (schema: (typeof schemas)[number]) => schemaPool(raw, schema);
+  const [native, control, wallets, inc, otherControl, otherWallets] = schemas.map(pool) as [
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+    PgTransactionalPool,
+  ];
+  // The contexts' whole deployed schemas, their migrations included.
+  for (const target of [native, inc]) await bootstrapContextDatabase(fulfillmentModule, target);
+  for (const target of [wallets, otherWallets]) await bootstrapContextDatabase(settlementModule, target);
+  for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
+  await native.query("GRANT SELECT,UPDATE ON fulfillment_postage_label_operations TO postage_operation_target_writer");
+  await wallets.query(`GRANT SELECT,INSERT ON event_store_events TO postage_operation_wallet_writer;
+        GRANT SELECT,INSERT,UPDATE ON event_store_streams TO postage_operation_wallet_writer;
+        GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO postage_operation_wallet_writer`);
+  await control.query(`GRANT SELECT,INSERT,UPDATE,DELETE ON platform_control_leases,platform_control_lease_fencing_tokens TO postage_operation_lease_writer;
+        GRANT SELECT,INSERT,UPDATE ON platform_scheduled_runners TO postage_operation_lease_writer`);
+  return { native, control, wallets, inc, otherControl, otherWallets, passwords };
+}
+
+/** What the stand-in answers to one request. `first` happens before it does. */
+type Reply = Readonly<{ status?: number; body?: unknown; hangsUp?: true; first?: () => Promise<void> }>;
+/** Replies by request, such as "POST shp_1/refund", each list in the order they are asked for. */
+type Script = Readonly<Record<string, readonly Reply[]>>;
+
+/** Stands in for EasyPost on this machine: it keeps what it was asked and answers from its script. */
+async function startEasyPost() {
+  const asked: string[] = [];
+  const headers = new Set<string>();
+  let script: Script = {};
+  let left = new Map<string, Reply[]>();
+  const server = createServer((request, response) => {
+    const about = (request.method ?? "") + " " + (request.url ?? "").replace("/v2/shipments/", "");
+    asked.push(about);
+    headers.add([request.headers.authorization, request.headers["content-type"]].join(" "));
+    const reply = left.get(about)?.shift();
+    void (async () => {
+      await reply?.first?.();
+      if (reply?.hangsUp) return response.destroy();
+      response.writeHead(reply ? (reply.status ?? 200) : 418, { "content-type": "application/json" });
+      response.end(typeof reply?.body === "string" ? reply.body : JSON.stringify(reply?.body ?? {}));
+    })();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const rewind = () => {
+    left = new Map(Object.entries(script).map(([about, replies]) => [about, [...replies]]));
+  };
+  return {
+    base: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v2`,
+    says: (next: Script) => {
+      script = next;
+      rewind();
+    },
+    /** What was asked since the last look. The script starts over. */
+    asked: () => {
+      rewind();
+      return asked.splice(0);
+    },
+    headers,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+type EasyPost = Awaited<ReturnType<typeof startEasyPost>>;
+
+const refund = (id: string, status: string | null): Reply => ({ body: { id: "shp_" + id, refund_status: status } });
+/** What the carrier says when it refuses, which may repeat an address. */
+const refusal = { error: { message: "2 Market St" } };
+/** The refund is not asked for yet, and is taken. */
+const refunds = (id: string): Script => ({
+  [`GET shp_${id}`]: [refund(id, null)],
+  [`POST shp_${id}/refund`]: [refund(id, "submitted")],
+});
+const refunded = (id: string): Script => ({ [`GET shp_${id}`]: [refund(id, "refunded")] });
+
+/** One runtime's own copy of everything. */
+type Side = Readonly<{
+  db: PgTransactionalPool;
+  control: PgTransactionalPool;
+  wallets: PgTransactionalPool;
+  services: (mode: Mode) => FulfillmentServices;
+}>;
+
+function side(
+  db: PgTransactionalPool,
+  control: PgTransactionalPool,
+  wallets: PgTransactionalPool,
+  easypost: EasyPost,
+): Side {
+  const services = (mode: Mode) =>
+    fulfillmentModule.createServices(createProjectionAwarePool(db), {
+      postageLabelProvider: createEasyPostPostageLabelProvider({ apiKey: key, apiBaseUrl: easypost.base, mode }),
+      channelLabelFunding: createSettlementChannelLabelFunding(wallets),
+    }) as FulfillmentServices;
+  return { db, control, wallets, services };
+}
+
+async function leased<T>(
+  control: PgQueryable,
+  leaseName: string,
+  owner: string,
+  work: (context: ProjectionRunContext) => Promise<T>,
+) {
+  const result = await tryRunWithRenewedLease(
+    createPostgresWorkerLeasePort(control),
+    { leaseName, ownerId: owner, ttlMs: 20000, renewIntervalMs: 1500 },
+    work,
+  );
+  if (!result.acquired) throw new Error("incumbent could not acquire its lease");
+  return result.result;
+}
+
+/** One pass of the worker's own scheduled runner: how many voids it read and could not settle, or that it failed. */
+async function incumbent(mode: Mode, { control, services }: Side) {
+  let said = "not due";
+  const runners = createFulfillmentPostageLabelVoidReconciliationRunners({
+    services: { fulfillment: services(mode) },
+    controlPlane: createPostgresPlatformControlPlane(control),
+    logger: {
+      info: (_: string, { result }: { result: object }) => void (said = Object.values(result).join(" ")),
+      warn: () => {},
+      error: () => {},
+    },
+  } as never);
+  expect(runners.map(({ name, kind, leaseName }) => ({ name, kind, leaseName }))).toEqual([
+    { name: job, kind: "job", leaseName: undefined },
+  ]);
+  try {
+    await leased(control, "job:" + job, "label-void-incumbent", () => runners[0]!.runOnce({} as never));
+    return said;
+  } catch (error) {
+    console.info("incumbent failed: " + (error instanceof Error ? error.name : "unknown"));
+    return "failed";
+  }
+}
+
+const all = async (db: PgQueryable, sql: string, values: readonly unknown[] = []) =>
+  (await db.query<Record<string, unknown>>(sql, values)).rows;
+// Every column of the wallet facts the job recorded but their ids, positions and times, which must be the store's own and recent.
+const facts = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT to_jsonb(e)-ARRAY['event_id','global_position','occurred_at','recorded_at','payload'] AS kept,
+        payload-ARRAY['postedAt','recoveredAt'] AS payload,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,
+        occurred_at=recorded_at AS one_time,recorded_at BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS recent,
+        at ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$'
+          AND at::timestamptz BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS timed
+        FROM event_store_events e,LATERAL (SELECT COALESCE(payload->>'postedAt',payload->>'recoveredAt') AS at) t
+        WHERE tenant_id<>'tnt_test' ORDER BY stream_id,stream_version`,
+  );
+const heads = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT s.stream_id,s.current_version,s.updated_at=e.recorded_at AS moved_with_fact FROM event_store_streams s
+        LEFT JOIN event_store_events e ON e.stream_id=s.stream_id AND e.stream_version=s.current_version ORDER BY 1`,
+  );
+// Every column of the operations but their times and claims, of which only whether they are there and new can agree.
+const operations = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT to_jsonb(o)-ARRAY['created_at','updated_at','completed_at','claim_token','claim_expires_at'] AS kept,
+        claim_token IS NULL AS free,claim_expires_at IS NULL AS unclaimed,completed_at IS NULL AS open,
+        completed_at>now()-interval '10 minutes' AS completed,updated_at>now()-interval '10 minutes' AS moved
+        FROM fulfillment_postage_label_operations o ORDER BY operation_id`,
+  );
+// The row count of every table: a job that wrote anywhere else would show.
+async function counts(db: PgQueryable) {
+  const tables = await all(
+    db,
+    "SELECT c.relname AS name FROM pg_class c WHERE c.relnamespace=current_schema()::regnamespace AND c.relkind='r' ORDER BY 1",
+  );
+  return all(
+    db,
+    tables
+      .map(({ name }) => `SELECT '${String(name)}' AS name,count(*)::int AS count FROM "${String(name)}"`)
+      .join(" UNION ALL "),
+  );
+}
+const schedules = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT runner_name,interval_ms,next_run_at-last_started_at=interval_ms*interval '1 millisecond' AS on_interval,
+        last_completed_at>=last_started_at AS completed,updated_at>=last_started_at AS moved
+        FROM platform_scheduled_runners ORDER BY 1`,
+  );
+
+/** The file the managed client trusts under RUNNER_TEMP in CI mode. */
+const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
+
+async function withProbe(
+  config: NonNullable<ReturnType<typeof configuration>>,
+  passwords: string[],
+  easypost: EasyPost,
+  work: (probe: (mode: Mode, interval?: number, wallets?: boolean) => Promise<string>) => Promise<void>,
+) {
+  const dir = await mkdtemp(join(tmpdir(), "postage-operation-runner-"));
+  try {
+    const cert = await createCertificates(dir);
+    const proxy = await startTlsProxy(cert.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
+    try {
+      const [target, control, settlement] = roles.map((role, i) => {
+        const u = new URL(config.url);
+        u.username = role;
+        u.password = passwords[i]!;
+        u.hostname = "localhost";
+        u.port = String(proxy.port);
+        u.search = new URLSearchParams({
+          sslmode: "verify-full",
+          uselibpqcompat: "true",
+          sslrootcert: fixtureCaPath(dir),
+        }).toString();
+        return u.href;
+      });
+      const probe = async (mode: Mode, interval = intervalMs, wallets = true) => {
+        const proc = spawn(config.binary, [], {
+          env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: dir, SystemRoot: process.env.SystemRoot },
+          stdio: ["pipe", "pipe", "ignore"],
+          timeout: 65_000,
+          windowsHide: true,
+        });
+        let result = "";
+        proc.stdout.setEncoding("utf8");
+        proc.stdout.on("data", (chunk: string) => {
+          result += chunk;
+          if (result.length > 1024) proc.kill();
+        });
+        const done = new Promise<boolean>((resolve) => {
+          proc.once("error", () => resolve(false));
+          proc.once("close", (code) => resolve(code === 0));
+        });
+        proc.stdin.on("error", () => proc.kill());
+        proc.stdin.end(
+          JSON.stringify({
+            target,
+            control,
+            ...(wallets ? { settlement } : {}),
+            marker: config.marker,
+            interval,
+            key,
+            mode,
+            base: easypost.base,
+          }),
+        );
+        if (!(await done)) throw new Error("label void runner exited without receipt");
+        const receipt: unknown = JSON.parse(result);
+        if (typeof receipt !== "string" || !/^[a-z0-9 :_-]+$/u.test(receipt)) throw new Error("invalid runner receipt");
+        return receipt.replaceAll("vop_", "");
+      };
+      // An endpoint signed by an untrusted authority is refused before any session.
+      await copyFile(cert.caB, fixtureCaPath(dir));
+      expect(await probe("test")).toBe("pass refused");
+      await copyFile(cert.caA, fixtureCaPath(dir));
+      await work(probe);
+    } finally {
+      await proxy.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const config = configuration();
+it.skipIf(!config)(
+  "follows channel label voids natively with the incumbent's operations, wallet facts, requests to EasyPost and handback",
+  async () => {
+    if (!config) throw new Error("missing label void fixture");
+    const pools = createMultiContextTestPools({ admin: config.url.href });
+    const easypost = await startEasyPost();
+    try {
+      const made = await setup(pools.admin, config.marker, config.major);
+      const { native, control, wallets, inc, otherControl, otherWallets, passwords } = made;
+      const ours = side(native, control, wallets, easypost);
+      const theirs = side(inc, otherControl, otherWallets, easypost);
+      const sides = [ours, theirs] as const;
+
+      const batch = "cpb_1";
+      /** A row as the seller's own request leaves it. */
+      const operation = async (row: Readonly<Record<string, unknown>>, minutes: number, claimed?: number) => {
+        const values = {
+          idempotency_key: row.operation_key,
+          key_digest: row.operation_key,
+          request_hash: row.operation_key,
+          subject_kind: "channel-fulfillment-record",
+          tenant_id: "tnt_test",
+          provider_name: "easypost",
+          provider_invoked: true,
+          ...row,
+        };
+        const names = Object.keys(values);
+        for (const { db } of sides)
+          await db.query(
+            `INSERT INTO fulfillment_postage_label_operations (${names.join(",")},created_at,updated_at,completed_at,claim_token,claim_expires_at)
+              VALUES (${names.map((_, i) => "$" + (i + 1)).join(",")},now()-interval '2 days',now()-$${names.length + 1}*interval '1 minute',
+                CASE WHEN $${names.length + 2}::boolean THEN now()-interval '1 day' END,
+                CASE WHEN $${names.length + 3}::int IS NOT NULL THEN 'another-claim' END,now()+$${names.length + 3}::int*interval '1 minute')`,
+            [...Object.values(values), minutes, row.status === "effect-applied", claimed ?? null],
+          );
+      };
+      type Label = Readonly<{
+        mode?: Mode;
+        /** How long ago the void was last touched, and how it stands. */
+        minutes?: number;
+        status?: "reserved" | "provider-succeeded";
+        /** For how many minutes from now somebody else has it. */
+        claimed?: number;
+        /** The orders it was combined with, by how their holds stand. */
+        combined?: readonly string[];
+        request?: Readonly<Record<string, unknown>>;
+      }>;
+      /** A bought label, and its void. */
+      const voids = async (id: string, label: Label = {}) => {
+        const { mode = "test", minutes = 60, status = "reserved", claimed, combined = [], request } = label;
+        const seller = { seller_account_id: "acc_" + id, provider_mode: mode };
+        const purchase = { ...seller, operation_kind: "purchase-usps-label" };
+        await operation(
+          {
+            ...purchase,
+            operation_key: "pop_" + id,
+            operation_id: "pop_" + id,
+            subject_id: "cfr_" + id,
+            target_key: "label",
+            request_json: { batch },
+            provider_shipment_id: "shp_" + id,
+            ...(status === "reserved"
+              ? { status: "effect-applied" }
+              : { status: "failed-safe", closed_reason: "label-voided" }),
+          },
+          1_500,
+        );
+        for (const [i, standing] of combined.entries())
+          await operation(
+            {
+              ...purchase,
+              operation_key: `pop_${id}_${i}`,
+              operation_id: `pop_${id}_${i}`,
+              subject_id: `cfr_${id}_${i}`,
+              target_key: "label",
+              request_json: { batch: standing === "elsewhere" ? "cpb_2" : batch, combinedInto: "cfr_" + id },
+              status: standing === "elsewhere" ? "reserved" : standing,
+            },
+            1_500,
+          );
+        await operation(
+          {
+            ...seller,
+            operation_kind: "void-label",
+            operation_key: "vop_" + id,
+            operation_id: "vop_" + id,
+            subject_id: "cfr_" + id,
+            target_key: "void:pop_" + id,
+            status,
+            provider_invoked: status !== "reserved",
+            request_json: {
+              batch,
+              purchaseOperationId: "pop_" + id,
+              providerShipmentId: "shp_" + id,
+              recordIds: ["cfr_" + id, ...combined.map((_, i) => `cfr_${id}_${i}`)],
+              orderReferences: ["#" + id, ...combined.map((_, i) => `#${id}-${i}`)],
+              requestedBy: { tenantId: "tnt_seller", userId: "usr_seller" },
+              ...request,
+            },
+          },
+          minutes,
+          claimed,
+        );
+      };
+      /** Voids nobody touched for a while. */
+      const age = async (minutes: number, ...ids: string[]) => {
+        for (const [i, id] of ids.entries())
+          for (const { db } of sides)
+            await db.query(
+              "UPDATE fulfillment_postage_label_operations SET updated_at=now()-$2*interval '1 minute' WHERE operation_id=$1",
+              ["vop_" + id, minutes - i],
+            );
+      };
+
+      const at = "2026-06-01T00:00:00.000Z";
+      type WalletFact = Readonly<{ eventType: string; payload: Readonly<Record<string, string | null>> }>;
+      const entry = (id: string, ledgerEntryId: string, direction: "credit" | "debit", amount: string): WalletFact => ({
+        eventType: "settlement.wallet.ledger-entry-posted",
+        payload: {
+          accountId: "acc_" + id,
+          ledgerEntryId,
+          kind: "platform-purchase",
+          direction,
+          amount,
+          currencyCode: "usd",
+          fundsStatus: "available",
+          orderId: null,
+          paymentId: null,
+          payoutId: null,
+          description: null,
+          postedAt: at,
+        },
+      });
+      const wallet = async (id: string, ...events: WalletFact[]) => {
+        const opened = {
+          eventType: "settlement.wallet.opened",
+          payload: { accountId: "acc_" + id, currencyCode: "usd", openedAt: at },
+        };
+        for (const { wallets } of sides)
+          await createPostgresEventStore({ pool: wallets }).appendToStream({
+            streamId: "settlement.wallet-acc_" + id,
+            expectedVersion: 0,
+            context,
+            events: [opened, ...events],
+          });
+      };
+      const funds = (id: string) => entry(id, "led_funds", "credit", "10.00");
+      const charge = (id: string) => entry(id, "led_channel_label_pop_" + id, "debit", "4.63");
+      /** A label paid as the seller's own request pays it: its price is held, then charged. */
+      const pays = async (id: string) => {
+        await wallet(id, funds(id));
+        for (const { wallets } of sides) {
+          const funding = createSettlementChannelLabelFunding(wallets);
+          const purchase = {
+            context,
+            sellerAccountId: "acc_" + id,
+            operationId: "pop_" + id,
+            orderReferences: ["#" + id],
+            amountCents: 463,
+            currency: "USD",
+          };
+          expect(await funding.reserve(purchase)).toBe("held");
+          await funding.settle(purchase, {
+            providerMode: "production",
+            postageAmountCents: 463,
+            postageCurrency: "USD",
+          });
+        }
+      };
+
+      async function parity() {
+        const kept = await facts(wallets);
+        expect(kept).toEqual(await facts(otherWallets));
+        for (const fact of kept)
+          expect(fact).toMatchObject({ minted: true, one_time: true, recent: true, timed: true });
+        expect(await heads(wallets)).toEqual(await heads(otherWallets));
+        expect(await operations(native)).toEqual(await operations(inc));
+        expect(await counts(native)).toEqual(await counts(inc));
+        expect(await counts(wallets)).toEqual(await counts(otherWallets));
+        expect(await schedules(control)).toEqual(await schedules(otherControl));
+      }
+      /** What the native job moved since the last look: each operation's status, then the wallet facts. */
+      const standing = new Map<string, string>();
+      const seen = new Set<string>();
+      const news = async () => {
+        const moved: string[] = [];
+        for (const { id, stands } of await all(
+          native,
+          "SELECT operation_id AS id,status||COALESCE('/'||closed_reason,'') AS stands FROM fulfillment_postage_label_operations ORDER BY 1",
+        )) {
+          const [name, now] = [String(id), String(stands)];
+          if (standing.has(name) && standing.get(name) !== now) moved.push(name + "+" + now);
+          standing.set(name, now);
+        }
+        for (const { id, stream_id, event_type } of await all(
+          wallets,
+          "SELECT event_id AS id,stream_id,event_type FROM event_store_events WHERE tenant_id<>'tnt_test' ORDER BY global_position",
+        )) {
+          if (seen.has(String(id))) continue;
+          seen.add(String(id));
+          const [account, what] = [String(stream_id).replace("settlement.wallet-", ""), String(event_type)];
+          moved.push(account + "+" + what.replace("settlement.wallet.", ""));
+        }
+        return moved.join(" ");
+      };
+      const receipts: string[] = [];
+      const note = (tag: string, ...receipt: (string | number)[]) => {
+        receipts.push(tag + "=" + receipt.join(" | "));
+        console.info(receipts.at(-1));
+      };
+      const comeDue = async () => {
+        for (const c of [control, otherControl])
+          await c.query("UPDATE platform_scheduled_runners SET next_run_at=now()");
+      };
+
+      await withProbe(config, passwords, easypost, async (probe) => {
+        // An endpoint it could not trust kept it from asking anything.
+        expect(easypost.asked()).toEqual([]);
+        // Whose copy the carrier's answer finds.
+        let running: Side = ours;
+        // The native job and the incumbent's over the same voids. The incumbent follows four at once, so only
+        // which requests they send can agree, not their order.
+        const both = async (tag: string, mode: Mode) => {
+          await news();
+          running = ours;
+          const ran = await probe(mode);
+          const asked = easypost.asked();
+          running = theirs;
+          const counted = await incumbent(mode, theirs);
+          expect(easypost.asked().sort(), tag).toEqual([...asked].sort());
+          note(tag, ran, counted, asked.join(", "), await news());
+          await parity();
+        };
+        const again = async (tag: string, mode: Mode) => {
+          await comeDue();
+          await both(tag, mode);
+        };
+
+        // One worker runs the job at a time, at most once in its interval.
+        note("a-contended", await leased(control, "job:" + job, "another-worker", () => probe("test")));
+        await both("a-empty", "test");
+        await both("a-again", "test");
+        note("a-shorter", await probe("test", 60_000));
+        await parity();
+        console.info("a: schedule");
+
+        // Test labels, by what the carrier says and how each void stands.
+        await voids("plain", { minutes: 90, combined: ["reserved", "effect-applied", "failed-safe", "elsewhere"] });
+        await voids("known", { minutes: 89 });
+        await voids("refused", { minutes: 88, combined: ["reserved"] });
+        await voids("cannot", { minutes: 87 });
+        await voids("twice", { minutes: 86 });
+        await voids("down", { minutes: 85 });
+        await voids("hung", { minutes: 84 });
+        await voids("silent", { minutes: 83 });
+        await voids("held", { minutes: 82, claimed: 5 });
+        await voids("lapsed", { minutes: 81, claimed: -5 });
+        await voids("answered", { minutes: 400, status: "provider-succeeded" });
+        await voids("undecided", { minutes: 300, status: "provider-succeeded" });
+        await voids("recent", { minutes: 4 });
+        await voids("real", { mode: "production", minutes: 3 });
+        // A shipment's own void is another job's.
+        const own = { subject_kind: "shipment", subject_id: "shp_own", seller_account_id: "acc_own" };
+        await operation(
+          {
+            ...own,
+            operation_key: "vop_own",
+            operation_id: "vop_own",
+            operation_kind: "void-label",
+            target_key: "void",
+            provider_mode: "test",
+            status: "reserved",
+            request_json: {},
+          },
+          60,
+        );
+        const none = (id: string) => refund(id, null);
+        easypost.says({
+          ...refunds("plain"),
+          ...refunded("known"),
+          "GET shp_refused": [refund("refused", "rejected")],
+          "GET shp_cannot": [none("cannot"), none("cannot")],
+          "POST shp_cannot/refund": [{ status: 422, body: refusal }],
+          "GET shp_twice": [none("twice"), refund("twice", "submitted")],
+          "POST shp_twice/refund": [{ status: 422, body: refusal }],
+          "GET shp_down": [{ status: 500, body: refusal }],
+          "GET shp_hung": [{ hangsUp: true }],
+          "GET shp_silent": [none("silent")],
+          "POST shp_silent/refund": [none("silent")],
+          "GET shp_lapsed": [refund("lapsed", "submitted")],
+          "GET shp_answered": [refund("answered", "submitted")],
+        });
+        await both("b-not-yet", "test");
+        await again("b-voids", "test");
+        // One that failed is looked at again after five minutes.
+        await again("b-none", "test");
+        await age(60, "down", "hung", "silent");
+        easypost.says({ ...refunds("down"), ...refunds("hung"), "GET shp_silent": [refund("silent", "submitted")] });
+        await again("b-retried", "test");
+        console.info("b: test labels");
+
+        // Real labels, whose postage goes back once the carrier has refunded it.
+        const real = { mode: "production" } as const;
+        await age(90, "real");
+        await pays("real");
+        await voids("asked", { ...real, minutes: 80, combined: ["effect-applied"] });
+        await pays("asked");
+        await voids("late", { ...real, minutes: 400, status: "provider-succeeded" });
+        await pays("late");
+        await voids("still", { ...real, minutes: 399, status: "provider-succeeded" });
+        await pays("still");
+        await voids("denied", { ...real, minutes: 398, status: "provider-succeeded" });
+        await pays("denied");
+        // One it refuses can still be used, unless the seller agreed to lose its postage.
+        await voids("kept", { ...real, minutes: 75, combined: ["effect-applied"] });
+        await pays("kept");
+        await voids("lost", {
+          ...real,
+          minutes: 74,
+          combined: ["reserved"],
+          request: { withoutRefund: true },
+        });
+        await pays("lost");
+        await voids("free", { ...real, minutes: 79 });
+        await wallet("free", funds("free"));
+        await voids("walletless", { ...real, minutes: 78 });
+        await voids("returned", { ...real, minutes: 77 });
+        await wallet(
+          "returned",
+          funds("returned"),
+          charge("returned"),
+          entry("returned", "led_channel_label_refund_pop_returned", "credit", "4.63"),
+        );
+        await voids("debt", { ...real, minutes: 76 });
+        await wallet("debt", charge("debt"), {
+          eventType: "settlement.wallet.negative-balance-entered",
+          payload: { accountId: "acc_debt", balanceAmount: "-4.63", enteredAt: at },
+        });
+        easypost.says({
+          ...refunded("real"),
+          ...refunds("asked"),
+          ...refunded("late"),
+          "GET shp_still": [refund("still", "submitted")],
+          "GET shp_denied": [refund("denied", "rejected")],
+          "GET shp_kept": [refund("kept", "rejected")],
+          "GET shp_lost": [refund("lost", "rejected")],
+          ...refunded("free"),
+          ...refunded("walletless"),
+          ...refunded("returned"),
+          ...refunded("debt"),
+        });
+        await again("c-real", "production");
+        await again("c-none", "production");
+        await age(400, "asked", "still");
+        easypost.says({ ...refunded("asked"), ...refunded("still") });
+        await again("c-refunded", "production");
+        console.info("c: real labels");
+
+        // The wallets cannot be read: the label is given up all the same, and its postage follows later.
+        await voids("unpaid", real);
+        await pays("unpaid");
+        easypost.says(refunded("unpaid"));
+        for (const { wallets } of sides) await wallets.query("ALTER TABLE event_store_events RENAME TO gone");
+        const unpaid = async (tag: string, named: boolean) => {
+          await comeDue();
+          const ran = await probe("production", intervalMs, named);
+          const asked = easypost.asked().join(", ");
+          note(tag, ran, await incumbent("production", theirs), asked);
+          expect(easypost.asked().join(", ")).toBe(asked);
+          expect(await operations(native)).toEqual(await operations(inc));
+        };
+        await unpaid("d-no-wallets", true);
+        // Nor by a host that did not name them.
+        await age(400, "unpaid");
+        await unpaid("d-unnamed", false);
+        for (const { wallets } of sides) await wallets.query("ALTER TABLE gone RENAME TO event_store_events");
+        await parity();
+        await age(400, "unpaid");
+        await again("d-paid", "production");
+        console.info("d: wallets");
+
+        // A claim that lapsed while the carrier answered records nothing, and the next pass reads the same answer.
+        await voids("slow");
+        const slow = {
+          ...refund("slow", "submitted"),
+          first: async () => {
+            await running.db.query(
+              "UPDATE fulfillment_postage_label_operations SET claim_expires_at=now()-interval '1 minute' WHERE operation_id='vop_slow'",
+            );
+          },
+        };
+        easypost.says({ "GET shp_slow": [slow] });
+        await again("e-lapsed", "test");
+        await age(60, "slow");
+        easypost.says({ "GET shp_slow": [refund("slow", "submitted")] });
+        await again("e-again", "test");
+        console.info("e: a lapsed claim");
+
+        // Where they differ, only the native job is asked: an answer it cannot make out asks for no refund, and
+        // a request it cannot make out asks nothing.
+        await voids("odd");
+        await voids("blank", { minutes: 59, request: { recordIds: [] } });
+        easypost.says({ "GET shp_odd": [{ body: "<html>" }], ...refunds("blank") });
+        await comeDue();
+        note("f-unreadable", await probe("test"), easypost.asked().join(", "));
+        for (const { db } of sides)
+          await db.query(
+            `UPDATE fulfillment_postage_label_operations SET request_json=jsonb_set(request_json,'{recordIds}','["cfr_blank"]'),lifecycle_generation=1
+              WHERE operation_id='vop_blank'`,
+          );
+        await inc.query(
+          "UPDATE fulfillment_postage_label_operations SET lifecycle_generation=1 WHERE operation_id='vop_odd'",
+        );
+        await otherControl.query("UPDATE platform_scheduled_runners SET last_completed_at=now()");
+        await age(60, "odd", "blank");
+        easypost.says({ ...refunds("odd"), ...refunds("blank") });
+        await again("f-readable", "test");
+        console.info("f: what the incumbent takes otherwise");
+
+        // Neither job gets far without the operations, and nothing is asked.
+        await voids("last");
+        easypost.says(refunds("last"));
+        const table = "fulfillment_postage_label_operations";
+        for (const { db } of sides) await db.query(`ALTER TABLE ${table} RENAME TO gone`);
+        await comeDue();
+        note("g-no-operations", await probe("test"), await incumbent("test", theirs), easypost.asked().length);
+        for (const { db } of sides) await db.query(`ALTER TABLE gone RENAME TO ${table}`);
+        await again("g-back", "test");
+        console.info("g: refused reads");
+
+        // Both workers know the job during a handover, and one runs each interval.
+        await voids("first");
+        easypost.says(refunds("first"));
+        await comeDue();
+        note("h-native", await probe("test"));
+        note("h-incumbent-waits", await incumbent("test", ours));
+        easypost.asked();
+        await incumbent("test", theirs);
+        await parity();
+        await voids("second");
+        easypost.says(refunds("second"));
+        await comeDue();
+        note("h-incumbent", await incumbent("test", ours));
+        note("h-native-waits", await probe("test"));
+        easypost.asked();
+        await incumbent("test", theirs);
+        await parity();
+        console.info("h: handover and handback");
+      });
+      // Every request named the account, and said nothing else.
+      expect([...easypost.headers]).toEqual([`Basic ${Buffer.from(key + ":").toString("base64")} application/json`]);
+      expect(receipts).toEqual(RECEIPTS);
+    } finally {
+      await easypost.close();
+      await closeMultiContextTestPools(pools);
+    }
+  },
+  600_000,
+);
+
+// What the native job read as due, was done with and closed, and why it could not settle each other void; what the
+// incumbent read and could not settle; what each asked EasyPost; and what the native one changed.
+const RECEIPTS = [
+  "a-contended=contended",
+  "a-empty=ran 0 0 0 | 0 0 |  | ",
+  "a-again=not due | not due |  | ",
+  "a-shorter=not due",
+  "b-not-yet=not due | not due |  | ",
+  "b-voids=ran 11 8 7 down:carrier-refused-500 hung:carrier-unreachable silent:carrier-unreadable | 11 3 | GET shp_answered, GET shp_plain, POST shp_plain/refund, GET shp_known, GET shp_refused, GET shp_cannot, POST shp_cannot/refund, GET shp_cannot, GET shp_twice, POST shp_twice/refund, GET shp_twice, GET shp_down, GET shp_hung, GET shp_silent, POST shp_silent/refund, GET shp_lapsed | pop_cannot+failed-safe/label-voided pop_known+failed-safe/label-voided pop_lapsed+failed-safe/label-voided pop_plain+failed-safe/label-voided pop_plain_0+failed-safe/label-voided pop_plain_1+failed-safe/label-voided pop_refused+failed-safe/label-voided pop_refused_0+failed-safe/label-voided pop_twice+failed-safe/label-voided vop_answered+effect-applied vop_cannot+failed-safe/provider-refund-rejected vop_known+effect-applied vop_lapsed+effect-applied vop_plain+effect-applied vop_refused+failed-safe/provider-refund-rejected vop_twice+effect-applied",
+  "b-none=ran 1 1 0 | 1 0 |  | ",
+  "b-retried=ran 4 4 3 | 4 0 | GET shp_down, POST shp_down/refund, GET shp_hung, POST shp_hung/refund, GET shp_silent | pop_down+failed-safe/label-voided pop_hung+failed-safe/label-voided pop_silent+failed-safe/label-voided vop_down+effect-applied vop_hung+effect-applied vop_silent+effect-applied",
+  "c-real=ran 11 11 9 | 11 0 | GET shp_late, GET shp_still, GET shp_denied, GET shp_real, GET shp_asked, POST shp_asked/refund, GET shp_free, GET shp_walletless, GET shp_returned, GET shp_debt, GET shp_kept, GET shp_lost | pop_asked+failed-safe/label-voided pop_asked_0+failed-safe/label-voided pop_debt+failed-safe/label-voided pop_free+failed-safe/label-voided pop_lost+failed-safe/label-voided pop_lost_0+failed-safe/label-voided pop_real+failed-safe/label-voided pop_returned+failed-safe/label-voided pop_walletless+failed-safe/label-voided vop_asked+provider-succeeded vop_debt+effect-applied vop_denied+failed-safe/provider-refund-rejected vop_free+effect-applied vop_kept+failed-safe/provider-refund-rejected vop_late+effect-applied vop_lost+failed-safe/provider-refund-rejected vop_real+effect-applied vop_returned+effect-applied vop_walletless+effect-applied acc_late+ledger-entry-posted acc_real+ledger-entry-posted acc_debt+ledger-entry-posted acc_debt+negative-balance-recovered",
+  "c-none=ran 0 0 0 | 0 0 |  | ",
+  "c-refunded=ran 2 2 2 | 2 0 | GET shp_asked, GET shp_still | vop_asked+effect-applied vop_still+effect-applied acc_asked+ledger-entry-posted acc_still+ledger-entry-posted",
+  "d-no-wallets=ran 1 0 0 unpaid:wallet-unavailable | 1 1 | GET shp_unpaid",
+  "d-unnamed=ran 1 0 0 unpaid:wallet-unavailable | 1 1 | GET shp_unpaid",
+  "d-paid=ran 1 1 1 | 1 0 | GET shp_unpaid | vop_unpaid+effect-applied acc_unpaid+ledger-entry-posted",
+  "e-lapsed=ran 2 2 0 | 2 0 | GET shp_slow | ",
+  "e-again=ran 2 2 1 | 2 0 | GET shp_slow | pop_slow+failed-safe/label-voided vop_slow+effect-applied",
+  "f-unreadable=ran 3 1 0 odd:carrier-unreadable blank:request-unreadable | GET shp_odd",
+  "f-readable=ran 3 3 2 | 3 0 | GET shp_odd, POST shp_odd/refund, GET shp_blank, POST shp_blank/refund | pop_blank+failed-safe/label-voided pop_odd+failed-safe/label-voided vop_blank+effect-applied vop_odd+effect-applied",
+  "g-no-operations=database refused | failed | 0",
+  "g-back=ran 2 2 1 | 2 0 | GET shp_last, POST shp_last/refund | pop_last+failed-safe/label-voided vop_last+effect-applied",
+  "h-native=ran 2 2 1",
+  "h-incumbent-waits=not due",
+  "h-incumbent=2 0",
+  "h-native-waits=not due",
+];

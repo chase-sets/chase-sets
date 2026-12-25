@@ -725,16 +725,15 @@ jobs:
       - name: Enforce deployment contract preflight
         if: steps.deployment_contract.outcome == 'failure'
         run: |
-          echo "The ${{ matrix.environment }} deployment contract is invalid; refusing image build and environment mutation." >&2
+          echo "The ${{ matrix.environment }} deployment contract is invalid; refusing environment mutation." >&2
           exit 1
 
   build-image:
     name: Build Release Image
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs:
-      - resolve-release
-      - deployment-contract-preflight
+    # Runs beside the deployment contract preflight, which Deploy Staging waits for.
+    needs: resolve-release
     if: needs.resolve-release.outputs.deployment_required == 'true'
     # Builds the SHA-keyed release image in parallel with any in-flight deploy
     # (no deploy concurrency group), so Deploy Staging reuses it instead of
@@ -967,9 +966,7 @@ jobs:
     name: Build Corten pilot image (${{ matrix.pilot }})
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    needs:
-      - resolve-release
-      - deployment-contract-preflight
+    needs: resolve-release
     if: needs.resolve-release.outputs.deployment_required == 'true'
     # Required for staging, built beside Build Release Image. A failed leg
     # blocks deployment without cancelling the other image builds.
@@ -1499,11 +1496,14 @@ jobs:
       contents: read
     needs:
       - resolve-release
+      - deployment-contract-preflight
       - build-image
       - build-corten-pilot-images
+    # `!cancelled()` turns off GitHub's implicit success check, so every job this needs is checked by name.
     if: >-
       !cancelled() &&
       needs.resolve-release.result == 'success' &&
+      needs.deployment-contract-preflight.result == 'success' &&
       needs.build-image.result == 'success' &&
       needs.build-corten-pilot-images.result == 'success' &&
       needs.resolve-release.outputs.deployment_required == 'true' &&
@@ -2775,7 +2775,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-chromium
           PLAYWRIGHT_INSTALL_SITE: platform-production-deploy-staging
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
           PLAYWRIGHT_INSTALL_ATTEMPT: "1"
         run: |
           set +e

@@ -1,0 +1,27 @@
+[package]
+name = "chase-sets-fulfillment-postage-operation-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-projection-runner/native-postgres",
+  "chase-sets-settlement-fulfillment-source-runner/native-postgres",
+  "dep:chase-sets-easypost",
+]
+
+[dependencies]
+chase-sets-easypost = { path = "../../../../../../infrastructure/easypost-postage/native", optional = true }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
+# A seller's wallet, which a refunded label's postage goes back to.
+chase-sets-settlement-fulfillment-source-runner = { path = "../../../../../settlement/features/wallets/integrations/fulfillment-source/fulfillment-source-runner" }
+serde_json = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+url = "2"
+
+[[example]]
+name = "fulfillment_postage_operation_runner_parity"
+required-features = ["native-postgres"]

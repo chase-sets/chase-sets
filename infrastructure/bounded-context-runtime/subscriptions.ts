@@ -72,6 +72,7 @@ import {
   recordSubscriptionApplicationFailure,
   refreshSubscriptionStatus,
   resolveProjectionBlockedStream,
+  restoreZeroSubscriptionRecoveryMarker,
   saveSubscriptionCheckpoint,
   subscriptionCheckpointsRequireRecoverySql,
 } from "./subscription-store";
@@ -1074,6 +1075,9 @@ export function createSubscriptionRunner(
           throw new Error(
             `Subscription '${checkpointKey}' recovery requires a committed projection group reset before replay.`,
           );
+        }
+        if (recoveryState.missingZeroMarker) {
+          await restoreZeroSubscriptionRecoveryMarker(targetPool, checkpointKey, context);
         }
         const storedCheckpoint = recoveryState.checkpoint;
         const checkpoint = storedCheckpoint ?? ZERO_GLOBAL_POSITION;

@@ -5,7 +5,7 @@ use super::{
     Endpoint, Error, Handler, Session, contexts,
     job::{JobPass, Schedule, Transactions, claim, complete},
     lease::held,
-    sweeps::Done,
+    sweeps::{Done, Failed},
 };
 use chase_sets_platform_runtime::WorkerLeaseWork;
 use std::time::{Duration, Instant};
@@ -86,6 +86,73 @@ impl Steps<'_> {
             return Err(Error::Database);
         }
         result
+    }
+}
+
+/// Why an item of a pass was not settled.
+pub enum Fault {
+    /// Itself, for a reason that is short and safe to log.
+    Failed(String),
+    /// The pass must end.
+    Ends(Error),
+}
+
+impl From<Error> for Fault {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Lease | Error::Drain => Self::Ends(error),
+            Error::Handler | Error::State => Self::Failed("record-refused".into()),
+            _ => Self::Failed("record-unavailable".into()),
+        }
+    }
+}
+
+/// What a pass over one list of items did so far.
+pub struct Tally {
+    due: u64,
+    ran: u64,
+    acted: u64,
+    failed: Vec<Failed>,
+}
+
+impl Tally {
+    pub fn of(due: usize) -> Self {
+        Self {
+            due: due as u64,
+            ran: 0,
+            acted: 0,
+            failed: Vec::new(),
+        }
+    }
+
+    /// Counts what came of one item: whether settling it did anything, or why it was
+    /// not settled. An error ends the pass.
+    pub fn count(&mut self, item: &str, settled: Result<bool, Fault>) -> Result<(), Error> {
+        match settled {
+            Ok(acted) => {
+                self.ran += 1;
+                self.acted += u64::from(acted);
+            }
+            Err(Fault::Ends(error)) => return Err(error),
+            Err(Fault::Failed(code)) => self.failed.push(Failed {
+                item: item.to_owned(),
+                code: Some(code),
+            }),
+        }
+        Ok(())
+    }
+}
+
+impl From<Tally> for Done {
+    fn from(tally: Tally) -> Self {
+        let Tally {
+            due, ran, acted, ..
+        } = tally;
+        Self {
+            pass: JobPass::Ran { due, ran, acted },
+            failed: tally.failed,
+            amounts: Vec::new(),
+        }
     }
 }
 

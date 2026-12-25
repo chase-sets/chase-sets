@@ -14,7 +14,11 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import type { PostageLabelProvider, PostageProviderWebhookGateway } from "@chase-sets/postage-labels";
+import {
+  PostageLabelProviderError,
+  type PostageLabelProvider,
+  type PostageProviderWebhookGateway,
+} from "@chase-sets/postage-labels";
 import { module as fulfillmentModule } from "../../../index";
 import { processReturnShipmentTrackingEvent } from "../../return-shipments/api/tracking-ingestion";
 import {
@@ -967,6 +971,7 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
         providerName: "fake-postage",
         providerMode,
         purchaseUspsLabel: vi.fn(async () => label),
+        recoverPurchasedUspsLabel: vi.fn(async (): Promise<typeof label | null> => null),
         voidLabel: vi.fn(async () => ({
           providerName: "fake-postage",
           providerMode,
@@ -1146,6 +1151,190 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
       expect(provider.purchaseUspsLabel).toHaveBeenCalledOnce();
       const { state } = await repository.load(`fulfillment.shipment-${shipmentId}`);
       expect(state.addressOverrideAudits).toMatchObject([{ ...audited, timestamp: "2026-09-10T00:04:00.000Z" }]);
+    });
+
+    const refusal = new PostageLabelProviderError({
+      kind: "capability",
+      capability: "usps-service-level",
+      message: "USPS service level Express is not available for this shipment.",
+      nothingBought: true,
+    });
+
+    /** A packed shipment whose seller asks for a label from its page. */
+    async function sellerPurchase() {
+      const harness = await packedShipment();
+      const { repository, runtime } = harness;
+      const { state: created } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+      await pool.query(
+        `UPDATE fulfillment_shipment_pages
+         SET shipping_origin_snapshot = $2, shipping_destination_snapshot = $3 WHERE shipment_id = $1`,
+        [
+          shipmentId,
+          JSON.stringify(created.shippingOriginSnapshot),
+          JSON.stringify(created.shippingDestinationSnapshot),
+        ],
+      );
+      const purchase = (mutationAttemptId: string, serviceLevel: string) =>
+        runtime.purchaseUspsLabel(
+          {
+            shipmentId,
+            sellerAccountId: "acc_seller",
+            mutationAttemptId,
+            serviceLevel,
+            package: { lengthInches: 7, widthInches: 5, heightInches: 1, weightOunces: 4 },
+          },
+          context,
+        );
+      return { ...harness, purchase };
+    }
+
+    it("lets the seller buy again after the carrier refused before anything was bought", async () => {
+      const { repository, provider, purchase } = await sellerPurchase();
+      const refused = "00000000-0000-4000-8000-000000000001";
+      provider.purchaseUspsLabel.mockRejectedValueOnce(refusal);
+      await expect(purchase(refused, "Express")).rejects.toThrow(refusal.message);
+      const { rows } = await pool.query(
+        `SELECT status, closed_reason, provider_invoked FROM fulfillment_postage_label_operations
+         WHERE subject_id = $1`,
+        [shipmentId],
+      );
+      expect(rows).toEqual([
+        { status: "failed-safe", closed_reason: "refused-before-buying", provider_invoked: false },
+      ]);
+      const { state } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+      expect(state).toMatchObject({ status: "awaiting-label", labelErrorMessage: refusal.message });
+
+      await expect(purchase(refused, "Express")).rejects.toThrow("Start a new one.");
+      expect(provider.purchaseUspsLabel).toHaveBeenCalledOnce();
+      expect(await purchase("00000000-0000-4000-8000-000000000002", "GroundAdvantage")).toMatchObject({
+        trackingIdentifier: label.trackingIdentifier,
+      });
+    });
+
+    it("holds back another purchase while the first may have bought a label", async () => {
+      const { provider, purchase } = await sellerPurchase();
+      provider.purchaseUspsLabel.mockRejectedValueOnce(
+        new PostageLabelProviderError({ kind: "provider", message: "No answer to the purchase." }),
+      );
+      await expect(purchase("00000000-0000-4000-8000-000000000001", "GroundAdvantage")).rejects.toThrow(
+        "outcome is ambiguous",
+      );
+      await expect(purchase("00000000-0000-4000-8000-000000000002", "GroundAdvantage")).rejects.toThrow(
+        "already owns this label target",
+      );
+      expect(provider.purchaseUspsLabel).toHaveBeenCalledOnce();
+      const { rows } = await pool.query(
+        `SELECT status, provider_invoked, closed_reason FROM fulfillment_postage_label_operations
+         WHERE subject_id = $1 ORDER BY provider_invoked DESC`,
+        [shipmentId],
+      );
+      expect(rows).toEqual([
+        { status: "ambiguous", provider_invoked: true, closed_reason: "invocation-outcome-unknown" },
+        { status: "failed-safe", provider_invoked: false, closed_reason: "active-target-conflict" },
+      ]);
+    });
+
+    it("closes a reservation the carrier refuses before anything is bought", async () => {
+      const { repository, provider, reconcile } = await packedShipment();
+      const { operation } = await reserve("refused");
+      provider.purchaseUspsLabel.mockRejectedValueOnce(refusal);
+      expect(await reconcile(operation.operation_id)).toEqual({
+        outcome: "closed",
+        status: "failed-safe",
+        closed_reason: "refused-before-buying",
+        provider_invoked: false,
+      });
+      const { state } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+      expect(state.labelErrorMessage).toBe(refusal.message);
+    });
+
+    /** A purchase whose answer never came, as it stands this many minutes later. */
+    async function unanswered(minutes: number) {
+      const harness = await packedShipment();
+      const { operation } = await reserve("unanswered");
+      await pool.query(
+        `UPDATE fulfillment_postage_label_operations
+         SET status = 'ambiguous', provider_invoked = true, closed_reason = 'invocation-outcome-unknown',
+             claim_token = 'lapsed', claim_expires_at = now() - interval '1 minute',
+             updated_at = now() - make_interval(mins => $2)
+         WHERE operation_id = $1`,
+        [operation.operation_id, minutes],
+      );
+      return { ...harness, operation };
+    }
+
+    it("attaches the label of a purchase whose answer never came", async () => {
+      const { repository, provider, reconcile, operation } = await unanswered(6);
+      const stale = await listStalePostageOperationLocators(pool, {
+        staleBefore: new Date(Date.now() - 5 * 60_000).toISOString(),
+      });
+      expect(stale.map((locator) => locator.operationId)).toEqual([operation.operation_id]);
+      provider.recoverPurchasedUspsLabel.mockResolvedValueOnce(label);
+      expect(await reconcile(operation.operation_id)).toMatchObject({
+        outcome: "effect-applied",
+        status: "effect-applied",
+        provider_invoked: true,
+      });
+      expect(provider.recoverPurchasedUspsLabel).toHaveBeenCalledExactlyOnceWith({
+        idempotencyKey: operation.provider_idempotency_key,
+        insuranceAmount: null,
+      });
+      expect(provider.purchaseUspsLabel).not.toHaveBeenCalled();
+      const { state } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+      expect(state.trackingIdentifier).toBe(label.trackingIdentifier);
+    });
+
+    it("keeps a purchase open while its label may still come, then closes it", async () => {
+      const early = await unanswered(29);
+      expect(await early.reconcile(early.operation.operation_id)).toMatchObject({
+        outcome: "ambiguous",
+        status: "ambiguous",
+      });
+      await pool.query(
+        `UPDATE fulfillment_postage_label_operations SET updated_at = now() - interval '31 minutes'
+         WHERE operation_id = $1`,
+        [early.operation.operation_id],
+      );
+      expect(await early.reconcile(early.operation.operation_id)).toEqual({
+        outcome: "closed",
+        status: "failed-safe",
+        closed_reason: "provider-not-purchased",
+        provider_invoked: false,
+      });
+      expect(early.provider.purchaseUspsLabel).not.toHaveBeenCalled();
+      const { state } = await early.repository.load(`fulfillment.shipment-${shipmentId}`);
+      expect(state.labelErrorCode).toBe("postage_not_purchased");
+      expect((await reserve("another")).targetConflict).toBe(false);
+    });
+
+    it("keeps a purchase open when the carrier cannot say or is another account", async () => {
+      const unreachable = await unanswered(31);
+      unreachable.provider.recoverPurchasedUspsLabel.mockRejectedValueOnce(new Error("connection lost"));
+      const { operation_id: operationId } = unreachable.operation;
+      await expect(unreachable.reconcile(operationId)).rejects.toThrow("connection lost");
+      const live = createFulfillmentShipmentRuntime({
+        eventStore: unreachable.eventStore,
+        checkpointStore: {} as never,
+        db: pool,
+        postageLabelProvider: {
+          ...unreachable.provider,
+          providerMode: "production",
+        } as unknown as PostageLabelProvider,
+      });
+      expect(
+        await live.reconcilePostageOperationLocator({
+          operationId,
+          tenantId: "tnt_1",
+          subjectKind: "shipment",
+          subjectId: shipmentId,
+        }),
+      ).toEqual({ outcome: "ambiguous" });
+      expect(unreachable.provider.recoverPurchasedUspsLabel).toHaveBeenCalledOnce();
+      const { rows } = await pool.query(
+        "SELECT status FROM fulfillment_postage_label_operations WHERE operation_id = $1",
+        [operationId],
+      );
+      expect(rows).toEqual([{ status: "ambiguous" }]);
     });
 
     it("buys nothing for a shipment that was cancelled since", async () => {

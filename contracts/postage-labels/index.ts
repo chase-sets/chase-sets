@@ -15,6 +15,8 @@ export class PostageLabelProviderError extends Error {
   readonly capability: PostageLabelCapability | null;
   readonly providerName: string | null;
   readonly providerMode: PostageProviderMode | null;
+  /** Whether it is certain that no label was bought. False when one may have been. */
+  readonly nothingBought: boolean;
 
   constructor(input: {
     kind: PostageLabelProviderErrorKind;
@@ -22,6 +24,7 @@ export class PostageLabelProviderError extends Error {
     capability?: PostageLabelCapability | null;
     providerName?: string | null;
     providerMode?: PostageProviderMode | null;
+    nothingBought?: boolean;
     cause?: unknown;
   }) {
     super(input.message, { cause: input.cause });
@@ -35,6 +38,7 @@ export class PostageLabelProviderError extends Error {
     this.capability = input.capability ?? null;
     this.providerName = input.providerName ?? null;
     this.providerMode = input.providerMode ?? null;
+    this.nothingBought = input.nothingBought ?? false;
   }
 }
 
@@ -53,7 +57,7 @@ export class PostageRateChangedError extends PostageLabelProviderError {
     providerName?: string | null;
     providerMode?: PostageProviderMode | null;
   }) {
-    super({ kind: "validation", ...input });
+    super({ kind: "validation", nothingBought: true, ...input });
     this.name = "postage_rate_changed";
     this.quotedAmountCents = input.quotedAmountCents;
     this.currentAmountCents = input.currentAmountCents;
@@ -66,7 +70,7 @@ export class PostageRateChangedError extends PostageLabelProviderError {
  */
 export class PostageLiveModeError extends PostageLabelProviderError {
   constructor(input: { message: string; providerName?: string | null; providerMode?: PostageProviderMode | null }) {
-    super({ kind: "validation", ...input });
+    super({ kind: "validation", nothingBought: true, ...input });
     this.name = "postage_live_mode_refused";
   }
 }
@@ -299,7 +303,12 @@ export interface PostageLabelProvider {
       maxBytes?: number;
     }>,
   ): Promise<LabelDocument>;
+  /** Its error says `nothingBought` when it failed before anything was bought. */
   purchaseUspsLabel(request: PurchaseUspsLabelRequest): Promise<PurchasedPostageLabel>;
+  /**
+   * The label a purchase with this key bought, or null when it bought none. Throws when that is not
+   * known, and when it bought one that cannot be used as asked.
+   */
   recoverPurchasedUspsLabel?(request: RecoverPurchasedPostageLabelRequest): Promise<PurchasedPostageLabel | null>;
   voidLabel(
     request: Readonly<{

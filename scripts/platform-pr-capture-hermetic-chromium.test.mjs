@@ -104,7 +104,6 @@ describe("Capture Hermetic Chromium hosted proof", () => {
     expect(install.env).toEqual({
       PLAYWRIGHT_BROWSERS_PATH: "${{ runner.temp }}/ac4-playwright",
       PLAYWRIGHT_INSTALL_SITE: "platform-pr-synthetic-capture",
-      PLAYWRIGHT_INSTALL_POLICY: "single-attempt",
     });
     for (const fragment of [
       "set -euo pipefail",

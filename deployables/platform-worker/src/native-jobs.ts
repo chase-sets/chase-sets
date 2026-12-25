@@ -165,6 +165,14 @@ export const NATIVE_JOBS = Object.freeze({
     intervalMs: 300_000,
     asksEasyPost: true,
   }),
+  // Fulfillment: follows channel label voids the carrier has not settled, and gives a refunded label's
+  // postage back to the seller's wallet.
+  "fulfillment.postage-label-void-reconciliation": Object.freeze({
+    targetContextName: "fulfillment",
+    furtherContextNames: Object.freeze(["settlement"] as const),
+    intervalMs: 300_000,
+    asksEasyPost: true,
+  }),
   // Channels: pauses a connection whose connector has stopped polling and lets it go on once it polls again.
   "channels.connector-liveness-sweep": Object.freeze({
     targetContextName: "channels",

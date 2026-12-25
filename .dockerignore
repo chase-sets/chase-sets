@@ -272,6 +272,9 @@ infrastructure/**/target
 !bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner/**/*.rs
 !bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner/**/Cargo.lock
+!bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner/**/*.rs
+!bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner/**/Cargo.toml
+!bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner/**/Cargo.lock
 !bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner/**/*.rs
 !bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner/**/Cargo.lock
@@ -786,6 +789,7 @@ bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-rec
 bounded-contexts/fulfillment/features/return-shipments/api/return-label-runner/**/target
 bounded-contexts/fulfillment/features/return-shipments/integrations/support/support-return-source-runner/**/target
 bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner/**/target
+bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/source/group-admission-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/source/order-source-runner/**/target
