@@ -1,13 +1,13 @@
 {
   "dir": "bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner",
-  "holds": "The Fulfillment postage operation runner holds the statements that read, claim, move and release a channel label's void and close the label's purchase, appends a refunded label's credit to the seller's wallet stream in Settlement, holds those that read, claim and move a shipment's postage operation, reserve the void of a label the shipment no longer takes and set its tenant binding aside, appends a bought or voided label's facts to the shipment's stream, and binds both jobs to the shared runner.",
+  "holds": "The Fulfillment postage operation runner holds the statements that read, claim, move and release a channel label's void and close the label's purchase, appends a refunded label's credit to the seller's wallet stream in Settlement, holds those that read, claim and move a shipment's postage operation, reserve the void of a label the shipment no longer takes or that came without the insurance asked for and set its tenant binding aside, appends a bought or voided label's facts to the shipment's stream, and binds both jobs to the shared runner.",
   "manifest": "146472845f2d07b51e03c1f777444ef4e438ccc4b682f47a5586eab0b53c3484",
   "consumers": {
     "examples/fulfillment_postage_operation_runner_parity.rs": "fe38fd9c0a9e08912d070ca646bc1072d8e5cd35c5d3e6f997f22799c8504e03",
     "src/lib.rs": "11b1d5f308ace54dc7a2030f6c0540aa96b0c0fc8cf69abf80db7e87ce57f06c",
-    "src/postgres.rs": "7134cd70e6dc2ea7af428adaf36c5ad45d2cb75354f19fc2cb96b508ac2e9932",
-    "src/postgres/shipments.rs": "95c646aeabb8011e7d842c449e5adc5145af90a8d42306ffe823471453942271",
-    "src/shipment.rs": "1e8a839835fc3d902c6e547dc3b0ee69ae1f5a7b6b38312db27eaa1bd5ef68bb",
-    "src/tests.rs": "17baed2a9e80bd8dd7b060449204f0b479bad1cc11c847c49e67373cdebc7e5a"
+    "src/postgres.rs": "cffbe48c1edc4904319e5aa571697488e3b553818e2a38c980f6c6a2a5e9e056",
+    "src/postgres/shipments.rs": "22c85437b8868889ffd485de09666fd2ff57715d55c7e01d4867812e86349adf",
+    "src/shipment.rs": "8c14684f0689d13617850a666ca32530f2589436d2ba417224dc40e092149e22",
+    "src/tests.rs": "a81efdec0be6fbbb0713a4791dd2f05e326eac4c37df4407c0335552dd680047"
   }
 }

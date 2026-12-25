@@ -102,6 +102,9 @@ import {
   listPaymentProviderEvents,
   listPaymentProviderIdempotencyKeys,
   listPaymentProviderOperationsNeedingReconciliation,
+  listParkedRefundEffectOperations,
+  listUnconfirmedRefundEffectOperations,
+  markRefundEffectOperationChecked,
   listPaymentsNeedingReconciliation,
   listSavedCheckoutInstruments,
   getPaymentAccountRiskSource,
@@ -118,6 +121,8 @@ import {
   recordPaymentProviderOperationFailed,
   recordPaymentProviderOperationPending,
   recordPaymentProviderOperationSucceeded,
+  completeRefundEffectOperation,
+  releaseProviderOperationClaims,
   enqueueWebhookProviderOperation,
   reservePaymentCreation,
   claimPaymentCreations,
@@ -157,7 +162,18 @@ import {
   type RecordPaymentCreationCommand,
   type SellerPayoutComponent,
 } from "../domain/domain";
-import { prepareRefund, refundAggregate } from "../../refunds/api/runtime";
+import {
+  prepareRefund,
+  refundAggregate,
+  refundEffectOperationKey,
+  submitRefundEffectOperation,
+} from "../../refunds/api/runtime";
+import {
+  recordRefundEffectAtProcessor,
+  refundFailedAtProcessor,
+  refundIdOfEffectOperation,
+} from "../../refunds/integrations/refund-effect-retry";
+import type { WaitingRefundEffectAttention } from "../../refunds/integrations/refund-effect-waits";
 import {
   fraudRefundOperationKey,
   revokedGrantDetachOperationKey,
@@ -203,7 +219,24 @@ type PaymentRuntimeDeps = Readonly<{
   webhookTelemetry?: ProviderWebhookTelemetry;
   /** Where Listing photos are served from now; absent leaves order photo galleries empty. */
   listingPhotoDelivery?: ListingPhotoDelivery;
+  /**
+   * Refund decisions that wait on a read model. Each reconciliation pass takes up the ones whose
+   * read model may have caught up, and lists the ones that have waited too long.
+   */
+  refundEffectWaits?: Readonly<{
+    takeUp: () => Promise<void>;
+    listOverdue: () => Promise<
+      Readonly<{ listed: readonly WaitingRefundEffectAttention[]; unlisted: WaitingRefundEffectAttention | null }>
+    >;
+  }>;
 }>;
+
+// A refund handed to the processor is normally reported back within moments. One still unreported
+// after this long is looked up at the processor, a few each pass.
+const UNCONFIRMED_REFUND_LOOKUP_AFTER_MS = 60 * 60 * 1000;
+const UNCONFIRMED_REFUND_LOOKUPS_PER_PASS = 10;
+// A refund the processor could not be asked about is listed once it has gone unreported this long.
+const UNCONFIRMED_REFUND_UNANSWERED_AFTER_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Resolves the checkout processing-fee policy in effect at quote time from
@@ -282,8 +315,9 @@ type SavedCheckoutInstrumentReadiness = "ready" | "setup-required" | "removed";
 type SavedCheckoutConfirmationExperience = "trusted-payment-step" | "off-session-token";
 
 type PaymentReconciliationAttentionItem = Readonly<{
-  kind: "payment" | "provider-operation" | "creation-reservation";
+  kind: "payment" | "provider-operation" | "creation-reservation" | "refund-effect";
   payment_id?: string | null;
+  order_id?: string | null;
   operation_key?: string | null;
   processor_payment_reference?: string | null;
   provider_status?: string | null;
@@ -1817,6 +1851,67 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
     }
   }
 
+  /**
+   * Refunds that were handed to the processor and whose completion was never recorded here. The
+   * processor's report normally records it; when the report does not arrive, the processor is asked
+   * and the refund is listed for an operator unless it is still under way there. Nothing is sent
+   * and nothing is recorded as issued from this answer.
+   */
+  async function unconfirmedRefundAttention(): Promise<PaymentReconciliationAttentionItem[]> {
+    const items: PaymentReconciliationAttentionItem[] = [];
+    const { operations, more } = await listUnconfirmedRefundEffectOperations(deps.db, {
+      olderThanMs: UNCONFIRMED_REFUND_LOOKUP_AFTER_MS,
+      limit: UNCONFIRMED_REFUND_LOOKUPS_PER_PASS,
+    });
+    for (const operation of operations) {
+      const refundId = refundIdOfEffectOperation(operation.operation_key);
+      let held: Awaited<ReturnType<NonNullable<PaymentProcessorGateway["retrievePaymentRefunds"]>>> | null = null;
+      if (operation.processor_payment_reference) {
+        try {
+          held =
+            (await deps.processorGateway.retrievePaymentRefunds?.({
+              refundId,
+              paymentId: operation.payment_id as PaymentId,
+              processorPaymentReference: operation.processor_payment_reference,
+            })) ?? null;
+        } catch {
+          held = null;
+        }
+      }
+      await markRefundEffectOperationChecked(deps.db, operation.operation_key);
+      const refund = held?.refunds.find((entry) => entry.refundId === refundId);
+      let reason: string | null = null;
+      if (!held) {
+        const unanswered =
+          Date.now() - new Date(operation.completed_at).getTime() >= UNCONFIRMED_REFUND_UNANSWERED_AFTER_MS;
+        reason = unanswered
+          ? `Refund ${refundId} was handed to the payment processor more than a day ago and is not recorded as issued. The processor could not be asked about it; look it up there.`
+          : null;
+      } else if (!refund) {
+        reason = `Refund ${refundId} was handed to the payment processor, which no longer holds it, so it did not reach the buyer. It needs manual review.`;
+      } else if (compareMoney(refund.amount, operation.amount) !== 0) {
+        reason = `The payment processor holds refund ${refundId} for an amount other than the one recorded here. It needs manual review.`;
+      } else if (refund.processorStatus === "succeeded") {
+        reason = `Refund ${refundId} is completed at the payment processor and is not recorded as issued here, because the processor's report of it has not been applied. Escalate to the Payments owner.`;
+      }
+      if (reason) {
+        items.push({
+          kind: "provider-operation",
+          payment_id: operation.payment_id,
+          operation_key: operation.operation_key,
+          reason,
+        });
+      }
+    }
+    if (more > 0) {
+      items.push({
+        kind: "provider-operation",
+        reason: `${more} more ${more === 1 ? "refund" : "refunds"} handed to the payment processor ${more === 1 ? "is" : "are"} not recorded as issued and ${more === 1 ? "was" : "were"} not checked in this pass.`,
+      });
+    }
+    return items;
+  }
+
   async function reconcileProviderOperation(
     operation: PaymentProviderOperationRow,
     context: EventStoreContext,
@@ -1827,10 +1922,17 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       attention: PaymentReconciliationAttentionItem | null;
     }>
   > {
-    if (operation.operation_kind === "early-fraud-refund" || operation.operation_kind === "revoked-grant-detach") {
+    if (
+      operation.operation_kind === "refund-effect" ||
+      operation.operation_kind === "early-fraud-refund" ||
+      operation.operation_kind === "revoked-grant-detach"
+    ) {
       let reason: string | null;
       try {
-        reason = await submitWebhookProviderOperation(deps, operation);
+        reason =
+          operation.operation_kind === "refund-effect"
+            ? await submitRefundEffectOperation(deps, operation, context)
+            : await submitWebhookProviderOperation(deps, operation);
       } catch {
         return {
           resolved: false,
@@ -3063,7 +3165,6 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         ...(await sweepPaymentCreationReservations(deps, { startedAt, limit: params?.limit }, reconciliationContext)),
       ];
       const payments = await listPaymentsNeedingReconciliation(deps.db, params);
-      const providerOperations = await listPaymentProviderOperationsNeedingReconciliation(deps.db, params);
       const creationOwnerId = createId("claim");
       const creationLimit = Math.max(1, Math.min(params?.limit ?? 100, 500));
       const checkedCreations: string[] = [];
@@ -3138,7 +3239,24 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         }
       }
 
+      // Refund decisions that waited on a read model are made first, so a refund one of them
+      // reserves is submitted by this same pass.
+      try {
+        await deps.refundEffectWaits?.takeUp();
+      } catch {
+        // They keep waiting and are taken up by the next pass.
+      }
+
+      // Provider operations are claimed only now, so the lookups above do not use up their claims.
+      const claimTtlMs = params?.claimTtlMs ?? 120_000;
+      const submitUntil = Date.now() + claimTtlMs - Math.min(30_000, claimTtlMs / 2);
+      const providerOperations = await listPaymentProviderOperationsNeedingReconciliation(deps.db, params);
+      const reportedOperationKeys = new Set<string>();
+      let providerOperationsReached = 0;
       for (const operation of providerOperations) {
+        // A claim that lapsed could be taken by another pass, so this one stops while its claims still hold.
+        if (params?.claimOwnerId && Date.now() >= submitUntil) break;
+        providerOperationsReached += 1;
         const outcome = await reconcileProviderOperation(operation, reconciliationContext);
         if (outcome.resolved) {
           providerOperationsResolved += 1;
@@ -3148,15 +3266,46 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         }
         if (outcome.attention) {
           attentionItems.push(outcome.attention);
+          reportedOperationKeys.add(operation.operation_key);
         }
       }
+      if (params?.claimOwnerId) {
+        await releaseProviderOperationClaims(deps.db, {
+          operationKeys: providerOperations
+            .slice(providerOperationsReached)
+            .map((operation) => operation.operation_key),
+          ownerId: params.claimOwnerId,
+        });
+      }
+
+      // A parked refund stays in every pass's attention until an operator resumes it or the processor reports it.
+      const parkedRefunds = await listParkedRefundEffectOperations(deps.db);
+      for (const parked of parkedRefunds.listed) {
+        if (parked.operation_key && reportedOperationKeys.has(parked.operation_key)) continue;
+        attentionItems.push({ kind: "provider-operation", ...parked });
+      }
+      // The list is capped, so a pass that leaves parked refunds out says how many.
+      if (parkedRefunds.unlisted) {
+        attentionItems.push({ kind: "provider-operation", ...parkedRefunds.unlisted });
+      }
+
+      // A refund decision that still waits on a read model stays in every pass's attention too.
+      const waitingRefunds = await deps.refundEffectWaits?.listOverdue();
+      for (const waiting of waitingRefunds?.listed ?? []) {
+        attentionItems.push({ kind: "refund-effect", ...waiting });
+      }
+      if (waitingRefunds?.unlisted) {
+        attentionItems.push({ kind: "refund-effect", ...waitingRefunds.unlisted });
+      }
+
+      attentionItems.push(...(await unconfirmedRefundAttention()));
 
       const result = {
         checked: payments.length,
         repaired,
         attention: attentionItems.length,
         payment_ids: payments.map((payment) => payment.payment_id),
-        provider_operations_checked: providerOperations.length + checkedCreations.length,
+        provider_operations_checked: providerOperationsReached + checkedCreations.length,
         provider_operations_resolved: providerOperationsResolved,
         attention_items: attentionItems,
       };
@@ -3323,7 +3472,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             return { received: true, ignored: false };
           }
           if (webhookEvent.kind === "payment-refunded" && webhookEvent.processorStatus !== "succeeded") {
-            return { received: true, ignored: true };
+            return refundFailedAtProcessor(transaction, refundAggregate(deps.eventStore), webhookEvent, context);
           }
 
           const paymentId =
@@ -3565,6 +3714,23 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                     issuedAt: webhookEvent.occurredAt,
                   },
                   context,
+                });
+                // Nothing is left waiting on a refund the processor holds, whether it was still being
+                // submitted or had been parked for an operator.
+                const closedAt = new Date().toISOString();
+                const effectOrderId = refund.orderIds[0];
+                if (effectOrderId) {
+                  await recordRefundEffectAtProcessor(transaction.db, {
+                    orderId: effectOrderId,
+                    refundId,
+                    amount,
+                    now: closedAt,
+                  });
+                }
+                await completeRefundEffectOperation(transaction.db, {
+                  operationKey: refundEffectOperationKey(refundId),
+                  providerObjectReference: processorRefundReference,
+                  completedAt: closedAt,
                 });
               }
               await commandHandler({

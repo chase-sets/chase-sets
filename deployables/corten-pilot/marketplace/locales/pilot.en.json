@@ -2308,6 +2308,8 @@
     "refund_submitted": "We asked the carrier to refund this label.",
     "refund_refunded": "The carrier refunded this label.",
     "refund_rejected": "The carrier refused to refund this label.",
+    "refund_checking": "We asked the carrier to refund this label and didn’t hear back. We’re checking, and this page will show the answer. Don’t use the label in the meantime.",
+    "refund_account_changed": "You asked to void this label, but we changed postage accounts after it was bought, so we can’t check or ask for its refund here. Contact support before you use the label.",
     "unused_label_title": "A label this shipment didn’t use",
     "unused_label_asking": "A label bought for this shipment was never used. We’ll ask the carrier to refund it.",
     "unused_label_submitted": "A label bought for this shipment was never used. We asked the carrier to refund it.",
