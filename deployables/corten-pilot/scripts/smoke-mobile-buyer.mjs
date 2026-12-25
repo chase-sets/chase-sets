@@ -620,9 +620,14 @@ async function listingEvidence(page, js, theme) {
   await page.keyboard.press("Enter");
   await expect(page.locator("#listing-buy-heading")).toBeFocused();
   await expect(page.locator("#listing-buy-heading")).toBeInViewport();
-  const heading = await page.locator("#listing-buy-heading").boundingBox();
-  const header = await page.locator('[data-shell-header-box="painted"]').boundingBox();
-  assert(heading && header && heading.y >= header.y + header.height, "Purchase heading obscured by the sticky header");
+  // The header changes height once the page has moved, so both are read at the same moment.
+  const clear = () =>
+    page.evaluate(() => {
+      const heading = document.querySelector("#listing-buy-heading").getBoundingClientRect();
+      const header = document.querySelector('[data-shell-header-box="painted"]').getBoundingClientRect();
+      return Math.round(heading.top - header.bottom);
+    });
+  await expect.poll(clear, "Purchase heading obscured by the sticky header").toBeGreaterThanOrEqual(0);
   if (js) {
     await page.setViewportSize({ width: 390, height: 844 });
     await capture(page, "listing-options", theme);
