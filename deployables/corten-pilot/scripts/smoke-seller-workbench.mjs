@@ -855,8 +855,7 @@ async function panels(width, theme) {
       await weights.click();
       await expect(page.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
     }
-    if (name === "purchase-due")
-      await expect(page.locator("main")).toContainText("Pay by Oct 25, 2026, 10:10 AM CDT");
+    if (name === "purchase-due") await expect(page.locator("main")).toContainText("Pay by Oct 25, 2026, 10:10 AM CDT");
     if (name === "support-case") await expect(page.locator("main")).toContainText("Dec 31, 2098, 6:00 PM CST");
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
