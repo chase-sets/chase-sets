@@ -8,22 +8,43 @@ const DESTINATION: &str =
 const DISPATCHER: &str = include_str!("../../agent-webhook-dispatcher.ts");
 const OUTBOX: &str = include_str!("../../agent-webhook-outbox.ts");
 
-/// What Node makes of the same secret, body and time.
+/// A made-up secret of so many characters.
+fn secret(length: usize) -> String {
+    (b'a'..=b'z')
+        .cycle()
+        .take(length)
+        .map(char::from)
+        .collect()
+}
+
+/// What Node makes of the same secret, body and time. A secret longer than a block of the
+/// digest is a secret too.
 #[test]
 fn a_webhook_is_signed_as_the_incumbent_signs_it() {
-    assert_eq!(
-        signature(
-            "whsec_fixture-secret",
-            "{\"order\":\"\u{e9}\u{1f600}\"}",
-            1_766_577_600
+    for (length, expected) in [
+        (
+            20,
+            "c1279a15cce486631a3902a1cf86406d8d73a356d3ede92340db43a270803dc0",
         ),
-        "t=1766577600,v1=154f147d88ad6d9d4e3655aa109221f751859053052f86c61d298fe51df88aa4"
-    );
-    // A secret longer than a block of the digest is a secret too.
-    assert_ne!(
-        signature(&"s".repeat(65), "{}", 1),
-        signature(&"s".repeat(64), "{}", 1)
-    );
+        (
+            64,
+            "1df5bb7597734b0729fcb2d99c4daba85923996a5b987277dc08c7fa7f654686",
+        ),
+        (
+            65,
+            "4f2812b49880e20496ec5768d03e67b08a08d391602b1652980ae67d22a5471b",
+        ),
+    ] {
+        assert_eq!(
+            signature(
+                &secret(length),
+                "{\"order\":\"\u{e9}\u{1f600}\"}",
+                1_766_577_600
+            ),
+            format!("t=1766577600,v1={expected}"),
+            "{length}"
+        );
+    }
 }
 
 #[test]
@@ -459,7 +480,6 @@ mod sending {
         sync::mpsc::{UnboundedReceiver, unbounded_channel},
     };
 
-    const SECRET: &str = "whsec_fixture-secret";
     const BODY: &str = "{\"order\":\"\u{e9}\"}";
 
     fn webhook(url: &str) -> Webhook<'_> {
@@ -552,7 +572,7 @@ mod sending {
         let (port, mut told) = receiver(answer(200, "")).await;
         let url = format!("http://127.0.0.1:{port}/hooks/orders?of=a%20b");
         let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        assert_eq!(here().post(webhook(&url), SECRET).await, Ok(200));
+        assert_eq!(here().post(webhook(&url), &secret(20)).await, Ok(200));
         let request = told.recv().await.unwrap();
         let (head, body) = request.split_once("\r\n\r\n").unwrap();
         assert_eq!(body, BODY);
@@ -565,7 +585,7 @@ mod sending {
         let seconds = signed.strip_prefix("t=").unwrap();
         let seconds: u64 = seconds.split_once(',').unwrap().0.parse().unwrap();
         assert!(seconds.abs_diff(before.as_secs()) <= 60);
-        assert_eq!(signed, signature(SECRET, BODY, seconds));
+        assert_eq!(signed, signature(&secret(20), BODY, seconds));
         let (host, length) = (format!("127.0.0.1:{port}"), BODY.len().to_string());
         assert_eq!(
             headers,
@@ -589,7 +609,7 @@ mod sending {
         ] {
             let (port, mut told) = receiver(answer(status, "")).await;
             let url = format!("http://127.0.0.1:{port}/");
-            assert_eq!(here().post(webhook(&url), SECRET).await, Ok(status));
+            assert_eq!(here().post(webhook(&url), &secret(20)).await, Ok(status));
             assert!(told.recv().await.is_some() && told.try_recv().is_err());
         }
         let (elsewhere, mut followed) = receiver(answer(200, "")).await;
@@ -598,7 +618,7 @@ mod sending {
             let (port, mut told) = receiver(answer(status, &to)).await;
             let url = format!("http://127.0.0.1:{port}/");
             assert_eq!(
-                here().post(webhook(&url), SECRET).await,
+                here().post(webhook(&url), &secret(20)).await,
                 Ok(status),
                 "{status}"
             );
@@ -614,7 +634,7 @@ mod sending {
             let (port, mut told) = receiver(Some(said.into())).await;
             let url = format!("http://127.0.0.1:{port}/");
             assert_eq!(
-                here().post(webhook(&url), SECRET).await,
+                here().post(webhook(&url), &secret(20)).await,
                 Err(Fault::NoReply),
                 "{said}"
             );
@@ -625,13 +645,13 @@ mod sending {
         let (look_up, _) = look_ups(vec![Vec::new()]);
         let hasty = sender(Reach::Loopback, Duration::from_millis(300), &look_up);
         let url = format!("http://127.0.0.1:{port}/");
-        assert_eq!(hasty.post(webhook(&url), SECRET).await, Err(Fault::NoReply));
+        assert_eq!(hasty.post(webhook(&url), &secret(20)).await, Err(Fault::NoReply));
         assert!(told.recv().await.is_some() && told.try_recv().is_err());
         let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let url = format!("http://{}/", closed.local_addr().unwrap());
         drop(closed);
         assert_eq!(
-            here().post(webhook(&url), SECRET).await,
+            here().post(webhook(&url), &secret(20)).await,
             Err(Fault::Unreachable)
         );
     }
@@ -644,7 +664,7 @@ mod sending {
         let answers = vec![ips(&["127.0.0.1"]), ips(&["127.0.0.1", "10.0.0.1"])];
         let (look_up, asked) = look_ups(answers);
         let sender = sender(Reach::Loopback, LIMIT, &look_up);
-        assert_eq!(sender.post(webhook(&url), SECRET).await, Ok(200));
+        assert_eq!(sender.post(webhook(&url), &secret(20)).await, Ok(200));
         assert!(
             told.recv()
                 .await
@@ -653,13 +673,13 @@ mod sending {
         );
         assert_eq!(asked.load(Ordering::SeqCst), 1);
         assert_eq!(
-            sender.post(webhook(&url), SECRET).await,
+            sender.post(webhook(&url), &secret(20)).await,
             Err(Fault::NoAddress)
         );
         assert_eq!(asked.load(Ordering::SeqCst), 2);
         // An address is not looked up.
         let url = format!("http://127.0.0.1:{port}/");
-        assert_eq!(sender.post(webhook(&url), SECRET).await, Ok(200));
+        assert_eq!(sender.post(webhook(&url), &secret(20)).await, Ok(200));
         assert_eq!(asked.load(Ordering::SeqCst), 2);
         assert!(told.recv().await.is_some() && told.try_recv().is_err());
     }
@@ -698,7 +718,7 @@ mod sending {
             let hasty = sender(Reach::Public, Duration::from_millis(100), &look_up);
             assert_eq!(
                 hasty
-                    .post(webhook("https://receiver.example.test/"), SECRET)
+                    .post(webhook("https://receiver.example.test/"), &secret(20))
                     .await,
                 Err(Fault::NoAddress)
             );
@@ -713,7 +733,7 @@ mod sending {
         let sender = sender(Reach::Loopback, Duration::from_secs(2), &look_up);
         let url = format!("http://receiver.localhost:{port}/");
         // Nobody is at the first.
-        assert_eq!(sender.post(webhook(&url), SECRET).await, Ok(200));
+        assert_eq!(sender.post(webhook(&url), &secret(20)).await, Ok(200));
         assert!(told.recv().await.is_some());
         // Somebody is, and what they make of it counts.
         for (said, expected) in [
@@ -721,7 +741,7 @@ mod sending {
             (Some(String::new()), Err(Fault::NoReply)),
         ] {
             let (_, mut first) = receiver_at((OTHER, port), said).await;
-            assert_eq!(sender.post(webhook(&url), SECRET).await, expected);
+            assert_eq!(sender.post(webhook(&url), &secret(20)).await, expected);
             assert!(first.recv().await.is_some() && first.try_recv().is_err());
             first.close();
             // The receiver ends with the next that calls, which frees the port.
@@ -735,7 +755,7 @@ mod sending {
         let hangs_up = tokio::spawn(async move { drop(listener.accept().await.unwrap()) });
         let url = format!("https://receiver.example.test:{port}/");
         assert_eq!(
-            sender.post(webhook(&url), SECRET).await,
+            sender.post(webhook(&url), &secret(20)).await,
             Err(Fault::Unreachable)
         );
         hangs_up.await.unwrap();
@@ -770,7 +790,7 @@ mod sending {
         let sender = sender(Reach::Loopback, Duration::from_secs(1), &look_up);
         let url = format!("http://receiver.localhost:{port}/");
         let began = std::time::Instant::now();
-        assert_eq!(sender.post(webhook(&url), SECRET).await, Ok(200));
+        assert_eq!(sender.post(webhook(&url), &secret(20)).await, Ok(200));
         assert!(began.elapsed() >= Duration::from_millis(450));
         assert!(told.recv().await.is_some() && told.try_recv().is_err());
     }
@@ -781,7 +801,7 @@ mod sending {
         let (look_up, asked) = look_ups(vec![ips(&["127.0.0.1"])]);
         let public = sender(Reach::Public, LIMIT, &look_up);
         let nothing = async |sender: &Sender, webhook: Webhook<'_>, why: Fault| {
-            let came = sender.post(webhook, SECRET).await;
+            let came = sender.post(webhook, &secret(20)).await;
             assert_eq!(came, Err(why), "{}", webhook.url);
         };
         // The name is public's to look at, and what it stands for is this machine.
@@ -831,7 +851,7 @@ mod sending {
             for scheme in ["http", "https"] {
                 let url = format!("{scheme}://{host}:{port}/");
                 assert_eq!(
-                    sender.post(webhook(&url), SECRET).await,
+                    sender.post(webhook(&url), &secret(20)).await,
                     Err(Fault::Refused),
                     "{url}"
                 );
