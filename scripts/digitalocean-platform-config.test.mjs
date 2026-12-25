@@ -2947,10 +2947,6 @@ const doksFoundationLocals = readFileSync(resolve("infrastructure/digitalocean/d
 const doksFoundationVariables = readFileSync(resolve("infrastructure/digitalocean/doks/variables.tf"), "utf8");
 const doksFoundationReadme = readFileSync(resolve("infrastructure/digitalocean/doks/README.md"), "utf8");
 const doksFoundationAuthority = readFileSync(resolve(".github/authority/platform-doks-foundation/apply.json"), "utf8");
-const platformObservabilityStateMigrationWorkflow = readFileSync(
-  resolve(".github/workflows/platform-observability-state-migration.yml"),
-  "utf8",
-);
 const platformKubernetesDeploymentScript = readFileSync(resolve("scripts/platform-kubernetes-deployment.mjs"), "utf8");
 const renderPlatformHelmValuesScript = readFileSync(resolve("scripts/render-platform-helm-values.mjs"), "utf8");
 const platformRuntimeValues = readFileSync(resolve("infrastructure/helm/platform/runtime-values.json"), "utf8");
@@ -4530,6 +4526,9 @@ describe("DigitalOcean platform configuration", () => {
     expect(decommissionJob).toContain("terraform_data.production_serving_dns_ttl_preparation[0]");
     expect(decommissionJob).toContain("sha256:6eefaf301867bc08a35bbca0e5b9a68874eaabd2c0970239f2b30e15212cdf29");
     expect(decommissionJob).not.toMatch(/terraform\s+apply/);
+    expect(decommissionJob.match(/show -json .*> "\$plan_json"/g)).toHaveLength(2);
+    expect(decommissionJob.match(/plan_json="\$\{RUNNER_TEMP\}\//g)).toHaveLength(2);
+    expect(decommissionJob).toContain("path: artifacts/decommission-live-plans/*.txt");
     expect(existsSync(resolve(".github/deployment/production-destructive-change-approved.md"))).toBe(true);
   });
 
@@ -5296,7 +5295,7 @@ describe("DigitalOcean platform configuration", () => {
     expect(platformProductionWorkflow).toContain('--registry="$registry_name"');
   });
 
-  it("captures sensitive Terraform errored state artifacts when platform apply fails", () => {
+  it("stores Terraform errored state privately when platform apply fails", () => {
     const stagingJob = workflowJob(platformProductionWorkflow, "deploy-staging");
     const productionJob = workflowJob(platformProductionWorkflow, "deploy-production");
     const stagingDnsApplyStep = workflowStep(stagingJob, "Terraform apply staging environment DNS");
@@ -5307,41 +5306,6 @@ describe("DigitalOcean platform configuration", () => {
     const stagingClassificationStep = workflowStep(stagingJob, "Classify staging deployment failure");
     const stagingWritabilityStep = workflowStep(stagingJob, "Reconcile staging KEDA managed Postgres CA");
     const productionClassificationStep = workflowStep(productionJob, "Classify production deployment failure");
-    const stagingCaptureStep = workflowStep(platformProductionWorkflow, "Capture staging Terraform errored state");
-    const stagingUploadStep = workflowStep(platformProductionWorkflow, "Upload staging Terraform errored state");
-    const productionCaptureStep = workflowStep(
-      platformProductionWorkflow,
-      "Capture production Terraform errored state",
-    );
-    const productionUploadStep = workflowStep(platformProductionWorkflow, "Upload production Terraform errored state");
-
-    const stagingCaptureIndex = platformProductionWorkflow.indexOf("- name: Capture staging Terraform errored state");
-    const stagingUploadIndex = platformProductionWorkflow.indexOf("- name: Upload staging Terraform errored state");
-    const stagingApplyIndex = platformProductionWorkflow.lastIndexOf("- name: Terraform apply", stagingCaptureIndex);
-
-    const productionCaptureIndex = platformProductionWorkflow.indexOf(
-      "- name: Capture production Terraform errored state",
-    );
-    const productionUploadIndex = platformProductionWorkflow.indexOf(
-      "- name: Upload production Terraform errored state",
-    );
-    const productionApplyIndex = platformProductionWorkflow.lastIndexOf(
-      "- name: Terraform apply",
-      productionCaptureIndex,
-    );
-    const productionDiagnosticsIndex = platformProductionWorkflow.indexOf(
-      "- name: Capture production Kubernetes deploy diagnostics",
-      productionUploadIndex,
-    );
-
-    expect(stagingApplyIndex).toBeGreaterThan(-1);
-    expect(stagingCaptureIndex).toBeGreaterThan(stagingApplyIndex);
-    expect(stagingUploadIndex).toBeGreaterThan(stagingCaptureIndex);
-    expect(productionApplyIndex).toBeGreaterThan(-1);
-    expect(productionCaptureIndex).toBeGreaterThan(productionApplyIndex);
-    expect(productionUploadIndex).toBeGreaterThan(productionCaptureIndex);
-    expect(productionDiagnosticsIndex).toBeGreaterThan(productionUploadIndex);
-
     expect(stagingDnsApplyStep).toContain(
       '2> >(tee "${GITHUB_WORKSPACE}/artifacts/release-health/staging-terraform-diagnostics.txt" >&2)',
     );
@@ -5377,35 +5341,29 @@ describe("DigitalOcean platform configuration", () => {
     );
     expect(productionClassificationStep).not.toContain("production-verification");
 
-    expect(stagingCaptureStep).toContain("if: failure() && env.SHOULD_DEPLOY != 'false'");
-    expect(stagingCaptureStep).toContain("id: capture_staging_terraform_errored_state");
-    expect(stagingCaptureStep).toContain('state_path="errored.tfstate"');
-    expect(stagingCaptureStep).toContain('artifact_path="artifacts/terraform-errored-state/staging-errored.tfstate"');
-    expect(stagingCaptureStep).toContain("Do not print or share its contents.");
-    expect(stagingUploadStep).toContain(
-      "if: failure() && env.SHOULD_DEPLOY != 'false' && steps.capture_staging_terraform_errored_state.outputs.captured == 'true'",
-    );
-    expect(stagingUploadStep).toContain("name: sensitive-staging-terraform-errored-state-recovery-only");
-    expect(stagingUploadStep).toContain(
-      "path: infrastructure/digitalocean/platform/artifacts/terraform-errored-state/staging-errored.tfstate",
-    );
-    expect(stagingUploadStep).toContain("retention-days: 1");
-
-    expect(productionCaptureStep).toContain("if: failure() && env.SHOULD_DEPLOY != 'false'");
-    expect(productionCaptureStep).toContain("id: capture_production_terraform_errored_state");
-    expect(productionCaptureStep).toContain('state_path="errored.tfstate"');
-    expect(productionCaptureStep).toContain(
-      'artifact_path="artifacts/terraform-errored-state/production-errored.tfstate"',
-    );
-    expect(productionCaptureStep).toContain("Do not print or share its contents.");
-    expect(productionUploadStep).toContain(
-      "if: failure() && env.SHOULD_DEPLOY != 'false' && steps.capture_production_terraform_errored_state.outputs.captured == 'true'",
-    );
-    expect(productionUploadStep).toContain("name: sensitive-production-terraform-errored-state-recovery-only");
-    expect(productionUploadStep).toContain(
-      "path: infrastructure/digitalocean/platform/artifacts/terraform-errored-state/production-errored.tfstate",
-    );
-    expect(productionUploadStep).toContain("retention-days: 1");
+    for (const [environment, job] of [
+      ["staging", stagingJob],
+      ["production", productionJob],
+    ]) {
+      const steps = parse(platformProductionWorkflow).jobs[`deploy-${environment}`].steps;
+      const names = steps.map((step) => step.name);
+      const storeIndex = names.indexOf(`Store ${environment} Terraform errored state`);
+      expect(names[storeIndex - 1]).toBe("Terraform apply");
+      expect(names[storeIndex + 1]).toBe(`Remove local ${environment} Terraform errored state`);
+      const [store, remove] = steps.slice(storeIndex, storeIndex + 2);
+      expect(store.if).toBe("(failure() || cancelled()) && env.SHOULD_DEPLOY != 'false'");
+      expect(store["continue-on-error"]).toBeUndefined();
+      expect(store.env).toEqual({
+        AWS_ACCESS_KEY_ID: "${{ secrets.SPACES_ACCESS_ID }}",
+        AWS_SECRET_ACCESS_KEY: "${{ secrets.SPACES_SECRET_KEY }}",
+      });
+      expect(store.run.replace(/\s*\\\n\s*/g, " ").trim()).toBe(
+        `node ./scripts/store-terraform-errored-state.mjs --environment=${environment} --state-path=infrastructure/digitalocean/platform/errored.tfstate`,
+      );
+      expect(remove.if).toBe("always()");
+      expect(remove.run).toBe("rm -f -- infrastructure/digitalocean/platform/errored.tfstate");
+      expect(workflowStep(job, "Terraform apply")).not.toContain("continue-on-error");
+    }
   });
 
   it("fails closed when Terraform state snapshot evidence artifact is missing", () => {
@@ -6997,20 +6955,6 @@ cat "$GITHUB_OUTPUT"`,
     // longer exports canary_prometheus_* outputs. The scoped query-auth token
     // (X-Chase-Sets-Observability-Query, asserted above) stays for dashboards.
     expect(observabilityOutputs).not.toContain("canary_prometheus");
-  });
-
-  it("reconfigures Terraform whenever the observability migration switches state keys", () => {
-    expect(occurrenceCount(platformObservabilityStateMigrationWorkflow, "-reconfigure")).toBe(2);
-    expect(platformObservabilityStateMigrationWorkflow).toContain('-state="$shared_work"');
-  });
-
-  it("preserves the live SSH posture during the observability state migration", () => {
-    expect(platformObservabilityStateMigrationWorkflow).toContain(
-      "TF_VAR_ssh_key_fingerprints: ${{ vars.OBSERVABILITY_SSH_KEY_FINGERPRINTS || '[]' }}",
-    );
-    expect(platformObservabilityStateMigrationWorkflow).toContain(
-      "TF_VAR_ssh_source_addresses: ${{ vars.OBSERVABILITY_SSH_SOURCE_ADDRESSES || '[]' }}",
-    );
   });
 
   it("keeps every checked-in observability stack file deployed or explicitly excluded", () => {
