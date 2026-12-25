@@ -607,8 +607,8 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "cookie-session",
     "chase_sets_session",
     [
-      "bounded-contexts/auth/support/auth-support/http.ts:63-66",
-      "bounded-contexts/auth/support/auth-support/http.ts:70-73",
+      "bounded-contexts/auth/support/auth-support/http.ts:42-45",
+      "bounded-contexts/auth/support/auth-support/http.ts:49-52",
       "bounded-contexts/auth/support/request-support/cookies.ts:1",
       "contracts/auth-context/index.ts:3",
     ],
@@ -618,8 +618,8 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "cookie-account-selection",
     "chase_sets_account_selection",
     [
-      "bounded-contexts/auth/support/auth-support/http.ts:82-85",
-      "bounded-contexts/auth/support/auth-support/http.ts:89-92",
+      "bounded-contexts/auth/support/auth-support/http.ts:61-64",
+      "bounded-contexts/auth/support/auth-support/http.ts:68-71",
       "bounded-contexts/auth/support/request-support/cookies.ts:2",
     ],
     "Auth sets and clears a first-party cookie named chase_sets_account_selection that carries the selected-account token.",
@@ -628,7 +628,7 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "cookie-guest-checkout",
     "chase_sets_guest_checkout",
     [
-      "bounded-contexts/auth/support/auth-support/http.ts:96-99",
+      "bounded-contexts/auth/support/auth-support/http.ts:75-78",
       "bounded-contexts/checkout/support/request-support/guest-checkout.ts:80-83",
       "contracts/auth-context/index.ts:4",
     ],
@@ -658,8 +658,8 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "cookie-anonymous-saved-lists",
     "chase_sets_anonymous_saved_lists",
     [
-      "bounded-contexts/collections/features/saved-lists/api/anonymous-cookie.ts:17-20",
-      "bounded-contexts/collections/features/saved-lists/api/anonymous-cookie.ts:3",
+      "bounded-contexts/collections/features/saved-lists/api/anonymous-cookie.ts:18-21",
+      "bounded-contexts/collections/features/saved-lists/api/anonymous-cookie.ts:4",
     ],
     "Collections sets a first-party cookie named chase_sets_anonymous_saved_lists that identifies a signed-out visitor's saved lists.",
   ),
