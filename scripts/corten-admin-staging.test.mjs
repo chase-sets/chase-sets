@@ -844,10 +844,13 @@ describe("admin-corten serves admin.staging", () => {
     expect(parseArgs(["deploy"], { GITHUB_STEP_SUMMARY: "s.md" }).githubSummaryPath).toBeUndefined();
   });
 
-  it("says in the runbook that rollback is an earlier release", () => {
+  it("says in the runbook that rollback is a revert, or staging-only recovery for staging alone", () => {
     const runbook = read("docs/runbooks/staging-admin-app.md");
     expect(runbook).toContain("admin-corten serves admin.staging on every staging deploy.");
-    expect(runbook).toContain("To roll back, deploy an earlier release_ref.");
+    expect(runbook).toContain("To roll back, revert the change on `main` and let the revert release.");
+    expect(runbook).toContain("staging-only recovery (`staging_recovery_only=true`");
+    // An earlier release_ref deploys nothing unforced and is refused when forced.
+    expect(runbook).not.toContain("deploy an earlier release_ref");
     expect(runbook).not.toContain("gh variable set STAGING_ADMIN_APP");
     expect(read("docs/README.md")).toContain("(./runbooks/staging-admin-app.md)");
   });

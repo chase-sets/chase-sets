@@ -2997,5 +2997,16 @@ describe("production workflow marker recovery wiring", () => {
     expect(unlock).toContain("Do not unlock in any other state.");
     // The old order asked for a marker that the lock itself kept from moving.
     expect(unlock).not.toContain("and the production marker accurately names the served commit.");
+    // A running release makes the recovery wait in the shared concurrency group; it does not make it refuse.
+    expect(unlock).not.toContain("marker-only recovery refuses while that run is still a production writer");
+    expect(unlock).toContain("check that its `Reconcile Production Marker Only` job started");
+    expect(workflow).toContain("name: Reconcile Production Marker Only");
+    const waiting = section("### Verified Release, Marker Not Published");
+    expect(waiting).toContain("the recovery waits and starts when that release ends");
+    expect(waiting).toContain("check that its `Reconcile Production Marker Only` job started");
+
+    const rollbackNotRecorded = section("### Rollback Not Recorded As Skipped");
+    expect(rollbackNotRecorded).toContain("`unverified authority step: Roll back production Kubernetes release`");
+    expect(rollbackNotRecorded).toContain("File it by hand");
   });
 });
