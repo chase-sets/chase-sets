@@ -133,8 +133,9 @@ async function cases(width, theme, { js = true, forced = false } = {}) {
   await account("case_seller");
   await visit(page, support);
   const sold = main.getByRole("region", { name: "Cases on your sales" });
-  await expect(sold.getByText("Waiting on you", { exact: true })).toBeVisible();
-  await expect(sold.getByText("Urgent", { exact: true })).toBeVisible();
+  // Both of the seller's cases are theirs to answer.
+  await expect(sold.getByText("Waiting on you", { exact: true })).toHaveCount(2);
+  await expect(sold.getByText("Urgent", { exact: true })).toHaveCount(2);
   await check(page, "seller", theme, js, forced);
 
   await account("case_stranger");
