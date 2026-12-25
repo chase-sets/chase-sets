@@ -27,34 +27,6 @@ describe("wallet funding optional staging smoke", () => {
       }),
     ).rejects.toThrow("test mode");
   });
-  it("reports a refusal while Prepaid Balance is off and creates nothing", async () => {
-    const env = {
-      STAGING_SMOKE_WALLET_FUNDING_AMOUNT: "10.00",
-      STRIPE_SECRET_KEY: "sk_test_synthetic",
-      STRIPE_PUBLISHABLE_KEY: "pk_test_synthetic",
-    };
-    const headers = new Headers({ Authorization: "Bearer synthetic" });
-    let calls = 0;
-    const refusing = (code) => async () => {
-      calls++;
-      return jsonResponse({ error: { code } }, 400);
-    };
-    expect(
-      await runWalletFundingProbe("https://synthetic.test", {
-        env,
-        headers,
-        fetchImpl: refusing("funding_prepaid_balance_off"),
-      }),
-    ).toEqual({ status: "refused", reason: "funding_prepaid_balance_off" });
-    expect(calls).toBe(1);
-    await expect(
-      runWalletFundingProbe("https://synthetic.test", {
-        env,
-        headers,
-        fetchImpl: refusing("funding_account_not_in_good_standing"),
-      }),
-    ).rejects.toThrow("Wallet funding quote failed.");
-  });
   it("quotes and creates through the application without reporting a client secret or unobserved proof", async () => {
     const calls = [];
     const result = await runWalletFundingProbe("https://synthetic.test", {

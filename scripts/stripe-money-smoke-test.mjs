@@ -988,9 +988,6 @@ export async function runWalletFundingProbe(baseUrl, options = {}) {
     },
     fetchImpl,
   );
-  // Where Settlement does not hold Prepaid Balance, refusing before any charge is the right answer.
-  if (quote.response.status === 400 && quote.body?.error?.code === "funding_prepaid_balance_off")
-    return { status: "refused", reason: "funding_prepaid_balance_off" };
   assert(quote.response.status === 200 && quote.body?.outcome === "quoted", "Wallet funding quote failed.");
   const created = await requestJson(
     `${baseUrl}/api/marketplace/account/wallet-fundings`,
