@@ -57,7 +57,10 @@ pub(crate) const MATURED: &str = "SELECT
        available_at,
        updated_at
      FROM settlement_ledger_entry_pages
-     WHERE direction = 'credit'
+     WHERE ledger_entry_id IN (
+       SELECT ledger_entry_id
+       FROM settlement_ledger_entry_pages
+       WHERE direction = 'credit'
        AND funds_status = 'pending'
        AND kind IN ('sale', 'rebate')
        AND posted_at <= ($1::text::timestamptz - ($2::text || ' days')::interval)
@@ -126,6 +129,25 @@ pub(crate) const MATURED: &str = "SELECT
            AND support_hold.seller_account_id = settlement_ledger_entry_pages.account_id
            AND support_hold.active = TRUE
        )
+       UNION
+       SELECT ledger_entry_id
+       FROM settlement_ledger_entry_pages
+       WHERE direction = 'credit'
+       AND funds_status = 'pending'
+       AND kind IN ('sale', 'rebate')
+       AND (account_id, order_id, payment_id, currency_code) IN (
+         SELECT entry.account_id, entry.order_id, entry.payment_id, entry.currency_code
+         FROM settlement_ledger_entry_pages entry
+         WHERE entry.order_id IN (
+           SELECT refund.order_id
+           FROM settlement_ledger_entry_pages refund
+           WHERE refund.direction = 'debit' AND refund.kind = 'refund'
+         )
+         GROUP BY entry.account_id, entry.order_id, entry.payment_id, entry.currency_code
+         HAVING SUM(entry.amount) FILTER (WHERE entry.direction = 'debit' AND entry.kind = 'refund')
+           >= SUM(entry.amount) FILTER (WHERE entry.direction = 'credit' AND entry.kind IN ('sale', 'rebate'))
+       )
+     )
      ORDER BY posted_at ASC, ledger_entry_id ASC
      LIMIT $5";
 

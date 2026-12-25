@@ -6,8 +6,8 @@
     "examples/settlement_wallet_sweeps_runner_parity.rs": "91affe344fe12bf013a0d9a27bbeb1350ff808a230a11918991641f22ee188af",
     "src/linkage.rs": "94f4e62cc8ea3b126f669418f8b0573cd465aca765984d079d75e095405eaa32",
     "src/lib.rs": "cb397905297b14df9b85181522d617ffdbfac54ebd73fba97fff7dbf23d1a3e7",
-    "src/postgres.rs": "f9d93aae6a3c13bbbbadaea19d713082886e13d8943eb79c413f204a632d30bc",
+    "src/postgres.rs": "8739a438d4b3b689377020ae20f3ff118f8bc41c4d9b7351ffa4a0be98bcf7c0",
     "src/postgres/linkage.rs": "b3da9eb8cd5292218368e69c6677bec373e5ba3d2cd97b88d91069851fbcc86d",
-    "src/tests.rs": "3b20bc7393e794d7911bf75b5c25079aa06495c11394ee43d43bf05b97126690"
+    "src/tests.rs": "65c42cb3221415eddfb770030e9cfb7248a72b5d8cb6d49b686b09dd0dc91c7b"
   }
 }
