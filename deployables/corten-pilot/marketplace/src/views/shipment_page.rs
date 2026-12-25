@@ -514,10 +514,12 @@ fn void_unanswered(p: Pilot, s: &ShipmentDetail) -> Option<&'static str> {
     if s.status != "label-attached" || s.label_status != "purchased" {
         return None;
     }
-    // Newest first: a void from before the last purchase was of an earlier label.
+    // Newest first: a void from before the last purchase was of an earlier label. One refused because
+    // another was under way did nothing, so it hides neither.
     let last = s
         .postage_label_operations
         .iter()
+        .filter(|o| o.closed_reason.as_deref() != Some("active-target-conflict"))
         .find(|o| matches!(o.operation_kind.as_str(), "void-label" | "purchase-usps-label"))
         .filter(|o| o.operation_kind == "void-label")?;
     if last.status == "ambiguous" {
@@ -1260,6 +1262,10 @@ mod tests {
             told_of("label-attached", "purchased", vec![unused, gone(), bought()]),
             Some(p.shipment_refund_account_changed())
         );
+        // Another press of Void while the first is unanswered is refused, and leaves the notice.
+        let refused =
+            PostageOperation { closed_reason: Some("active-target-conflict".into()), ..operation("void-label", "failed-safe") };
+        assert_eq!(told_of("label-attached", "purchased", vec![refused, lost(), bought()]), Some(p.shipment_refund_checking()));
         // Once the answer is known the shipment's own refund says it.
         assert_eq!(told("awaiting-label", "void-requested", lost()), None);
         assert_eq!(told("label-attached", "purchased", operation("void-label", "effect-applied")), None);
