@@ -4189,7 +4189,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ", the file is compared with all the stock you have of an item at that storage location. If you add a row yourself, give each item only one row per location: rows that set the same stock to a different total are not imported, and the review names them. If you have several stock entries for the same item at one location, such as two graded cards, an unedited export leaves them as they are, and a file that says 0 sets them all to 0. For any other change, open each entry's stock page.",
+              ", the file is compared with all the stock you have of an item at that storage location. If you add a row yourself, give each item only one row per location: rows that set the same stock to a different total are not imported, and the review names them. If you have several stock entries for the same item at one location, such as two graded cards, an unedited export leaves them as they are, and a file that says 0 sets them all to 0. When they are all at 0, one row with the new total restocks the item. For any other change, open each entry's stock page.",
           },
         ],
       },
@@ -5578,7 +5578,25 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. Two graded cards of the same item, each with its own certificate number, each get their own stock entry. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like ",
+              "Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. With ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              ", two new graded cards of the same item each get their own stock entry when both rows have a grader and a certificate number. With ",
+          },
+          {
+            type: "strong",
+            value: "Add stock",
+          },
+          {
+            type: "text",
+            value:
+              ", a graded card joins the stock entry you already have for that item, if there is one. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like ",
           },
           {
             type: "code",
@@ -5657,7 +5675,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " compares the file with all of them together. If the totals match, the stock stays as it is. If the file says 0, every entry is set to 0. If the totals differ, those rows are not imported, and you change each entry from its stock page.",
+              " compares the file with all of them together. If the totals match, the stock stays as it is. If the file says 0, every entry is set to 0. If every entry is already at 0, one row with the new total restocks the item. If the totals differ in any other way, those rows are not imported, and you change each entry from its stock page.",
           },
         ],
       },

@@ -1,5 +1,7 @@
 import {
+  gradedCardsMessage,
   missingCertificateMessage,
+  oneCardOfSeveralMessage,
   repeatedStockMessage,
   severalEntriesMessage,
   stockAlreadySetMessage,
@@ -11,6 +13,8 @@ export type StockEntry = Readonly<{
   item_id: string;
   total_quantity: number;
   held_quantity: number;
+  /** Whether it was stocked with a certificate number, so it is that card and can't become another one. */
+  names_card: boolean;
 }>;
 
 /** A Replace row that is accepted or already imported. */
@@ -26,7 +30,8 @@ export type ReplaceStockRow = Readonly<{
 }>;
 
 export type ReplaceStockPlan =
-  | Readonly<{ kind: "refuse"; message: string }>
+  /** `graded_message` takes over for graded cards of a file that has a place for their certificates. */
+  | Readonly<{ kind: "refuse"; message: string; graded_message?: string }>
   /** Nothing to compare with: the row's quantity becomes an entry of its own. */
   | Readonly<{ kind: "create" }>
   /** Stock already matches. A draft listing starts on this entry. */
@@ -79,31 +84,47 @@ export function planReplaceStock(
   const wanted = sum(rows.map((row) => row.quantity));
   const total = sum(entries.map((entry) => entry.total_quantity));
   const rowNumbers = rows.map((row) => row.row_number);
-  const set: ReplaceStockPlan = { kind: "set", entries, rows: rows.map((row) => row.row_id) };
   const planAll = (plan: ReplaceStockPlan) => {
     for (const row of rows) plans.set(row.row_id, plan);
     return plans;
   };
+  const setAll = () => planAll({ kind: "set", entries, rows: rows.map((row) => row.row_id) });
 
   if (wanted === total) {
     const kept = keptEntries(rows, entries);
     rows.forEach((row, index) => plans.set(row.row_id, { kind: "keep", entry: kept[index]! }));
     return plans;
   }
-  // A row that names one card can't clear entries that hold more cards than the file names.
-  const clearsUnnamedCards = cards === rows.length && total > rows.length;
-  if (wanted === 0 && !(entries.length > 1 && clearsUnnamedCards)) return planAll(set);
+  if (wanted === 0) {
+    // A row that names one card can't clear entries that hold more cards than the file names.
+    if (cards < rows.length || total <= rows.length) return setAll();
+    if (entries.length > 1) return planAll({ kind: "refuse", message: severalEntriesMessage });
+    return planAll({
+      kind: "refuse",
+      message: rows.length === 1 ? oneCardOfSeveralMessage : uncertainCardsMessage(rowNumbers),
+    });
+  }
+  if (total === 0 && (entries.length > 1 || fileRows.length > 1)) {
+    if (cards === rows.length) return planAll({ kind: "create" });
+    // Nothing is left to tell apart, so the newest entry takes the stock, unless it is one named card's.
+    if (entries.length > 1) entries = entries.filter((entry) => !entry.names_card).slice(-1);
+  }
   if (entries.length > 1) return planAll({ kind: "refuse", message: severalEntriesMessage });
-  if (rows.length === 1) return planAll(entries.length === 1 ? set : { kind: "create" });
+  if (rows.length === 1) return entries.length === 1 ? setAll() : planAll({ kind: "create" });
   if (cards > 0) {
-    if (entries.length === 1) return planAll({ kind: "refuse", message: uncertainCardsMessage(rowNumbers) });
-    return planAll(
-      cards === rows.length ? { kind: "create" } : { kind: "refuse", message: missingCertificateMessage(rowNumbers) },
-    );
+    return planAll({
+      kind: "refuse",
+      message: total > 0 ? uncertainCardsMessage(rowNumbers) : missingCertificateMessage(rowNumbers),
+    });
   }
   const imported = rows.filter((row) => row.imported).map((row) => row.row_number);
-  return planAll({
-    kind: "refuse",
-    message: imported.length > 0 ? stockAlreadySetMessage(imported) : repeatedStockMessage(rowNumbers),
-  });
+  return planAll(
+    imported.length > 0
+      ? { kind: "refuse", message: stockAlreadySetMessage(imported) }
+      : {
+          kind: "refuse",
+          message: repeatedStockMessage(rowNumbers),
+          graded_message: total > 0 ? uncertainCardsMessage(rowNumbers) : gradedCardsMessage(rowNumbers),
+        },
+  );
 }
