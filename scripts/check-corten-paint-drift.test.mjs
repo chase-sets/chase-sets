@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   checkLocalBadges,
   checkLocalPhoneSummaries,
+  checkQuietOpeners,
   checkSemanticPaintFiles,
   checkSharedHoverFill,
   checkSpotlightTheme,
@@ -172,6 +173,42 @@ describe("Corten paint drift guard", () => {
     expect(checkLocalPhoneSummaries({ [page]: ".mobile-summary-bar { display: flex; }" })).toEqual([
       `${page}: draw the folded summary with platform::ui::phone_summary::PhoneSummary instead of a page's own rule.`,
     ]);
+  });
+
+  it("keeps red for the confirmation, not for what opens it", () => {
+    const page = "deployables/corten-pilot/admin/src/access/views/account_page.rs";
+    const opener = (look) =>
+      `<button\n  type="button"\n  class={${look}}\n  command="show-modal"\n  commandfor={&dialog}\n>`;
+    expect(
+      checkQuietOpeners({
+        [page]: `${opener("outline()")}\n<summary class={small::outline()}>\n<button type="submit" class={destructive()}>`,
+      }),
+    ).toEqual([]);
+    expect(checkQuietOpeners({ [page]: `${opener("destructive()")}\n<summary class={small::destructive()}>` })).toEqual(
+      [
+        `${page}:1: draw the control that opens a question as outline; only its confirm is red.`,
+        `${page}:7: draw the control that opens a question as outline; only its confirm is red.`,
+      ],
+    );
+    const red = "class={Button { variant: if gone { ButtonVariant::Destructive } else { ButtonVariant::Outline } }}";
+    expect(
+      checkQuietOpeners({
+        [page]: [
+          `<button disabled={count > 1} ${red} command="show-modal">`,
+          `<button title="a > b" command="show-modal" class={destructive()}>`,
+          `<a href={&back} class={destructive()}>`,
+          `<a href={&back}>{label}</a><button type="submit" ${red}>`,
+          `<aside><button command="show-modal" class={outline()}></aside><button class={destructive()}>`,
+        ].join("\n"),
+      }),
+    ).toEqual(
+      [1, 2, 3].map(
+        (line) => `${page}:${line}: draw the control that opens a question as outline; only its confirm is red.`,
+      ),
+    );
+    const pieces = '("<a ", destructive(), ">")';
+    expect(checkQuietOpeners({ [page]: pieces })).toHaveLength(1);
+    expect(checkQuietOpeners({ "deployables/corten-pilot/admin/src/tests.rs": pieces })).toEqual([]);
   });
 
   it("lets the pages' own buttons only go down", () => {
