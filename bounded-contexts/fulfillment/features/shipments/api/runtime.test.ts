@@ -10,7 +10,11 @@ import type {
   ReadStreamInput,
   StoredEvent,
 } from "@chase-sets/event-core/storage";
-import type { PostageLabelProvider, PostageProviderWebhookGateway } from "@chase-sets/postage-labels";
+import type {
+  PostageLabelProvider,
+  PostageProviderWebhookGateway,
+  UspsShipmentRefund,
+} from "@chase-sets/postage-labels";
 import { PostageLabelProviderError } from "@chase-sets/postage-labels";
 import type { PackagePlan } from "@chase-sets/product-measures";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
@@ -630,7 +634,7 @@ function createPostageOperationDb(shipmentRow = createPackedShipmentRow()) {
 
 function createAuthoritativeVoidOperationDb(
   input: Readonly<{
-    status: "reserved" | "provider-succeeded" | "failed-safe";
+    status: "reserved" | "ambiguous" | "provider-succeeded" | "failed-safe";
     providerResult: Readonly<{ refundStatus: "refunded" | "rejected"; refundReference: string; voidedAt: string }>;
     reserveAsExisting?: boolean;
   }>,
@@ -659,8 +663,8 @@ function createAuthoritativeVoidOperationDb(
     lifecycle_generation: 0,
     claim_token: null as string | null,
     claim_expires_at: null as string | null,
-    closed_reason: null,
-    provider_invoked: input.status === "provider-succeeded",
+    closed_reason: (input.status === "ambiguous" ? "invocation-outcome-unknown" : null) as string | null,
+    provider_invoked: input.status === "provider-succeeded" || input.status === "ambiguous",
     provider_shipment_id: "synthetic_shipment_A",
     provider_label_id: "synthetic_label_A",
     tracking_identifier: "synthetic_tracking_A",
@@ -727,17 +731,33 @@ function createAuthoritativeVoidOperationDb(
         };
         return { rows: [operation] };
       }
+      if (sql.includes("SET claim_token = $4") && sql.includes("status = 'ambiguous'")) {
+        if (operation.status !== "ambiguous") return { rows: [] };
+        operation = {
+          ...operation,
+          lifecycle_generation: operation.lifecycle_generation + 1,
+          claim_token: String(values[3]),
+          claim_expires_at: String(values[4]),
+        };
+        return { rows: [operation] };
+      }
+      if (sql.includes("SET claim_token = NULL, claim_expires_at = NULL")) {
+        operation = { ...operation, claim_token: null, claim_expires_at: null };
+        return { rows: [] };
+      }
       if (sql.includes("SET status = $6")) {
         operation = {
           ...operation,
           status: String(values[5]) as typeof operation.status,
           provider_result_json: values[10] == null ? operation.provider_result_json : JSON.parse(String(values[10])),
+          closed_reason: values[11] == null ? operation.closed_reason : String(values[11]),
           updated_at: String(values[4]),
         };
         return { rows: [operation] };
       }
       return { rows: [], rowCount: 0 };
     }),
+    readOperation: () => operation,
   };
   return db;
 }
@@ -2706,6 +2726,230 @@ describe("fulfillment shipment runtime", () => {
       ).resolves.toEqual({ outcome: "effect-applied" });
 
       expectStoredOriginalLabelFact(readAllEvents);
+    });
+
+    describe("a void whose answer from the carrier was lost", () => {
+      const locator = {
+        operationId: "pop_synthetic_void_A",
+        tenantId: "tnt_test",
+        subjectKind: "shipment",
+        subjectId: "shp_1",
+      } as const;
+
+      async function lostAnswer(refund?: () => Promise<UspsShipmentRefund>) {
+        const { eventStore, readAllEvents } = createInMemoryEventStore();
+        const db = createAuthoritativeVoidOperationDb({ status: "ambiguous", providerResult: terminalResult });
+        const provider = {
+          providerName: "synthetic-postage",
+          providerMode: "test" as const,
+          purchaseUspsLabel: vi.fn(),
+          voidLabel: vi.fn(),
+          ...(refund ? { refundUspsShipment: vi.fn(refund) } : {}),
+        };
+        const services = createFulfillmentShipmentRuntime({
+          eventStore,
+          checkpointStore: createCheckpointStore(),
+          db: db as never,
+          postageLabelProvider: provider,
+        });
+        await seedAttachedShipmentAggregate(services, context);
+        const labelFacts = () =>
+          readAllEvents()
+            .map((event) => toTransportEvent(event))
+            .filter((event) => /label-(voided|refund-status-recorded)$/.test(event.type))
+            .map((event) => [event.type.split(".").at(-1), (event.data as { refundStatus: string }).refundStatus]);
+        return { db, provider, services, labelFacts };
+      }
+
+      it.each([
+        ["submitted", [["label-voided", "submitted"]]],
+        [
+          "refunded",
+          [
+            ["label-voided", "refunded"],
+            ["label-refund-status-recorded", "refunded"],
+          ],
+        ],
+        [
+          "rejected",
+          [
+            ["label-voided", "rejected"],
+            ["label-refund-status-recorded", "rejected"],
+          ],
+        ],
+      ] as const)(
+        "is settled from a refund the carrier says is %s, and never asked for again",
+        async (status, facts) => {
+          const { db, provider, services, labelFacts } = await lostAnswer(async () => ({
+            status,
+            refundReference: "synthetic_refund_A",
+          }));
+
+          await expect(services.reconcilePostageOperationLocator(locator)).resolves.toEqual({
+            outcome: "effect-applied",
+          });
+
+          // The provider reads how the refund stands before it asks, which the plain void never does.
+          expect(provider.refundUspsShipment).toHaveBeenCalledExactlyOnceWith({
+            providerShipmentId: "synthetic_shipment_A",
+          });
+          expect(provider.voidLabel).not.toHaveBeenCalled();
+          expect(labelFacts()).toEqual(facts);
+          expect(db.readOperation()).toMatchObject({
+            status: "effect-applied",
+            provider_result_json: { refundStatus: status, refundReference: "synthetic_refund_A" },
+          });
+        },
+      );
+
+      it("stays as it is for the next pass while the carrier cannot say", async () => {
+        const { db, services, labelFacts } = await lostAnswer(async () => {
+          throw new Error("connection lost");
+        });
+
+        await expect(services.reconcilePostageOperationLocator(locator)).rejects.toThrow("connection lost");
+
+        expect(labelFacts()).toEqual([]);
+        expect(db.readOperation()).toMatchObject({ status: "ambiguous", claim_token: null });
+      });
+
+      it("asks the carrier nothing about a label the shipment has left with since", async () => {
+        const { db, provider, services, labelFacts } = await lostAnswer(async () => ({
+          status: "submitted",
+          refundReference: "synthetic_refund_A",
+        }));
+        await services.commandHandler({
+          streamId: "fulfillment.shipment-shp_1",
+          command: { type: "DispatchShipment", dispatchedAt: "2026-09-10T00:03:00.000Z" },
+          context,
+        });
+
+        await expect(services.reconcilePostageOperationLocator(locator)).resolves.toEqual({ outcome: "closed" });
+
+        expect(provider.refundUspsShipment).not.toHaveBeenCalled();
+        expect(labelFacts()).toEqual([]);
+        expect(db.readOperation()).toMatchObject({
+          status: "failed-safe",
+          closed_reason: "shipment-refuses-postage-operation",
+        });
+      });
+
+      it("waits for a postage account that can read how the refund stands", async () => {
+        const { db, provider, services } = await lostAnswer();
+
+        await expect(services.reconcilePostageOperationLocator(locator)).resolves.toEqual({ outcome: "ambiguous" });
+
+        expect(provider.voidLabel).not.toHaveBeenCalled();
+        expect(db.readOperation()).toMatchObject({ status: "ambiguous", lifecycle_generation: 0 });
+      });
+
+      /** The carrier's refund message, for a void that is still unknown and was last touched at microsecond precision. */
+      async function refundMessage(status: "refunded" | "rejected", shipmentStatus: string) {
+        const { eventStore, readAllEvents } = createInMemoryEventStore();
+        const recordedOnVoid = vi.fn();
+        const db = {
+          query: vi.fn(async (sql: string, values: readonly unknown[] = []) => {
+            const receipt = webhookReceiptQueryResult(sql, values);
+            if (receipt) return receipt;
+            if (sql.includes("FROM fulfillment_shipment_pages")) {
+              return {
+                rows: [
+                  {
+                    subject_kind: "shipment",
+                    subject_id: "shp_1",
+                    shipment_id: "shp_1",
+                    tenant_id: "tnt_test",
+                    seller_account_id: "acc_seller",
+                    status: shipmentStatus,
+                    label_status: "purchased",
+                    label_refund_status: null,
+                    label_voided_at: null,
+                    tracking_identifier: "synthetic_tracking_A",
+                    postage_provider_shipment_id: "synthetic_shipment_A",
+                    postage_provider_label_id: "synthetic_label_A",
+                    refund_postage_provider_label_id: "synthetic_label_A",
+                    matched_void_operation_key: "postage-operation/v1:tnt_test:acc_seller:synthetic_digest_A",
+                    matched_void_operation_kind: "void-label",
+                    matched_void_operation_refund_status: null,
+                    matched_void_operation_id: "pop_synthetic_void_A",
+                    matched_void_operation_status: "ambiguous",
+                    matched_void_operation_lifecycle_generation: 1,
+                    matched_void_operation_updated_at: "2026-09-10T00:02:00.123456Z",
+                  },
+                ],
+              };
+            }
+            if (sql.includes("SET status = CASE WHEN $8 = 'refunded'")) {
+              recordedOnVoid(values.slice(4, 9));
+              return { rows: [{ operation_id: values[0] }] };
+            }
+            return { rows: [], rowCount: 0 };
+          }),
+        };
+        const services = createFulfillmentShipmentRuntime({
+          eventStore,
+          checkpointStore: createCheckpointStore(),
+          db: db as never,
+          postageWebhookGateway: {
+            processPostageProviderWebhook: async () => ({
+              providerEventId: "evt_refund_lost_answer",
+              providerName: "synthetic-postage",
+              providerMode: "test" as const,
+              eventKind: "refund-status" as const,
+              providerObjectReference: "synthetic_refund_A",
+              providerShipmentId: "synthetic_shipment_A",
+              trackingIdentifier: "synthetic_tracking_A",
+              status,
+              occurredAt: "2026-09-12T00:00:00.000Z",
+              receivedAt: "2026-09-12T00:00:01.000Z",
+              payload: {},
+            }),
+          },
+        });
+        await seedAttachedShipmentAggregate(services, context);
+        if (shipmentStatus === "dispatched") {
+          await services.commandHandler({
+            streamId: "fulfillment.shipment-shp_1",
+            command: { type: "DispatchShipment", dispatchedAt: "2026-09-10T00:03:00.000Z" },
+            context,
+          });
+        }
+        const { processingResult } = await services.processPostageProviderWebhook(
+          { rawBody: "{}", method: "POST", path: "/api/fulfillment/provider/postage/webhooks", headers: new Headers() },
+          context,
+        );
+        const labelFacts = readAllEvents()
+          .map((event) => toTransportEvent(event))
+          .filter((event) => /label-(voided|refund-status-recorded)$/.test(event.type))
+          .map((event) => [event.type.split(".").at(-1), (event.data as { refundStatus: string }).refundStatus]);
+        return { processingResult, labelFacts, recordedOnVoid };
+      }
+
+      it("is settled by the carrier's refund message when that comes first", async () => {
+        const { processingResult, labelFacts, recordedOnVoid } = await refundMessage("refunded", "label-attached");
+
+        expect(processingResult).toBe("refund-refunded");
+        expect(labelFacts).toEqual([
+          ["label-voided", "refunded"],
+          ["label-refund-status-recorded", "refunded"],
+        ]);
+        // The void is found as it was read, to the microsecond.
+        expect(recordedOnVoid).toHaveBeenCalledExactlyOnceWith([
+          "ambiguous",
+          1,
+          "2026-09-10T00:02:00.123456Z",
+          "refunded",
+          "synthetic_refund_A",
+        ]);
+      });
+
+      it("records the carrier's decision on the void alone when the shipment left with the label", async () => {
+        const { processingResult, labelFacts, recordedOnVoid } = await refundMessage("rejected", "dispatched");
+
+        expect(processingResult).toBe("refund-rejected");
+        expect(labelFacts).toEqual([]);
+        expect(recordedOnVoid).toHaveBeenCalledOnce();
+      });
     });
   });
 

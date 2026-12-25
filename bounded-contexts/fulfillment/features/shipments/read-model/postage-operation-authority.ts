@@ -192,7 +192,7 @@ export async function listStalePostageOperationLocators(
      FROM fulfillment_postage_label_operations AS operation
      WHERE (operation.status IN ('reserved', 'invoking', 'provider-succeeded')
          OR (operation.status = 'ambiguous'
-             AND operation.operation_kind IN ('purchase-usps-label', 'orphan-label-void')))
+             AND operation.operation_kind IN ('purchase-usps-label', 'void-label', 'orphan-label-void')))
        AND operation.subject_kind = 'shipment'
        AND ${resolvedSubjectAuthoritySql("operation")}
        AND operation.updated_at <= $1::timestamptz
