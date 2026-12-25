@@ -6,6 +6,7 @@
 //! in the operator's zone, named under each, and the form sends that zone back.
 use corten::{form::DrawZone, prelude::*};
 use jiff::Timestamp;
+use platform::callout::Callout;
 use platform::{
     buttons::{destructive, outline, primary},
     ui::{
@@ -223,12 +224,12 @@ pub fn PromoPage<'a>(t: Gro, screen: &'a PromoScreen, marketplace: Option<&'a st
                 <p class={Muted}>{t.promo_admin_description()}</p>
             </header>
             if let Some(error) = &screen.error {
-                <div class={Alert} role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.promo_action_failed()}</p>
                     <p>{error}</p>
                 </div>
             } else if let Some(done) = &screen.done {
-                <p class={Done} role="status">{done_words(t, done)}</p>
+                <p class={Callout::SUCCESS} role="status">{done_words(t, done)}</p>
             }
             <section class={Card} aria-labelledby="pb-preview">
                 <div>

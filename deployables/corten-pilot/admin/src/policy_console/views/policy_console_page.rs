@@ -3,6 +3,7 @@
 //! (each with Confirm current for an operator who may), and a section per owning context with its
 //! policies. Each table stacks on a phone, a row a block of labelled lines.
 use corten::prelude::*;
+use platform::callout::Callout;
 use platform::{
     buttons::outline,
     ui::table::{CellLabel, Table as KitTable, TableLayout},
@@ -33,7 +34,7 @@ pub fn PolicyConsolePage<'a>(o: Ops, req: &'a Req, here: &'a Here, screen: &'a C
                 <p class={Muted}>{o.policy_description()}</p>
             </header>
             if let Some(refusal) = &screen.refusal {
-                <p class={Alert} role="alert">{refusal}</p>
+                <p class={Callout::DANGER} role="alert">{refusal}</p>
             }
             <section class={Card} aria-labelledby="policy-terms">
                 <h2 class={Heading} id="policy-terms">{o.policy_commercial_terms_link_title()}</h2>

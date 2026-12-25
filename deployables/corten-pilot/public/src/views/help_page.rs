@@ -3,6 +3,7 @@
 //! is CSS.
 use corten::prelude::*;
 use platform::buttons::outline;
+use platform::callout::Callout;
 
 use crate::{
     app::url,
@@ -128,7 +129,7 @@ pub fn HelpArticlePage<'a>(
             </header>
             <p class={Note}>{t.last_reviewed(&help::long_date(t, &article.reviewed_at))}</p>
             for change in &values.changes {
-                <div class={Banner} role="status">
+                <div class={Callout::INFO} role="status">
                     <p class={BannerTitle}>{t.changing_on(&help::long_date(t, change))}</p>
                     <p>{p.help_change()}</p>
                 </div>

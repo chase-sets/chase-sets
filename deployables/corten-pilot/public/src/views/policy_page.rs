@@ -10,6 +10,7 @@
 //! because every policy page loads it for the shell anyway: a module of their own would be one
 //! more request for a page that is otherwise only text.
 use corten::prelude::*;
+use platform::callout::Callout;
 
 use crate::{
     policy::{Doc, Policy},
@@ -100,7 +101,7 @@ pub fn PolicyPage<'a>(t: PolicyMsg, doc: Doc, policy: &'a Policy) -> impl Render
                 </button>
             </header>
             if policy.effective_at.is_none() {
-                <div class={Pending} role="alert">
+                <div class={Callout::WARNING} role="alert">
                     <p class={PendingTitle}>{words.pending_title}</p>
                     <p>{words.pending_description}</p>
                 </div>

@@ -11,6 +11,7 @@
 //! Buy, the two forms' choices kept in step, the promo bar's turns, the sticky bars, the referrer
 //! in the forms, and the analytics events.
 use corten::prelude::*;
+use platform::callout::Callout;
 use platform::{
     brand_mark::BrandMark,
     buttons::{outline, primary},
@@ -410,9 +411,9 @@ fn SignupPanel<'a>(t: HomeMsg, screen: &'a Screen, panel: Panel) -> impl Render 
                 </p>
             }
             if let Some(sent) = sent {
-                <div class={Banner} role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={BannerTitle}>{t.waitlist_error_title()}</p>
-                    <p class={BannerText}>{&sent.message}</p>
+                    <p>{&sent.message}</p>
                 </div>
             }
             <form

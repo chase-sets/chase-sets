@@ -9,6 +9,7 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
     search::{SearchBox, SearchGlyph},
@@ -226,17 +227,17 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                 </div>
             </header>
             if let Some(error) = &screen.error {
-                <div class={Alert} role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.ri_not_saved()}</p>
                     <p>{error}</p>
                     <a class={outline()} href={&here}>{t.ri_reload_current_state()}</a>
                 </div>
             }
             if let Some(status) = status {
-                <p class={Success} role="status">{status}</p>
+                <p class={Callout::SUCCESS} role="status">{status}</p>
             }
             if screen.catching_up {
-                <p class={Note} role="status">{p.error_pending()}</p>
+                <p class={Callout::INFO} role="status">{p.error_pending()}</p>
             }
             if !open {
                 <section class={Card}>
@@ -335,13 +336,13 @@ pub fn IntakePage<'a>(t: Com, p: Pilot, zone: &'a DrawZone, screen: &'a StationS
                             <p class={Muted}>{t.ri_existing_result_description()}</p>
                             if review {
                                 <span class={toned(BadgeTone::Warning)}>{t.ri_exception_routed()}</span>
-                                <div class={Warn} role="status">
+                                <div class={Callout::WARNING} role="status">
                                     <p class={Strong}>{t.ri_routed_to(&intake.disposition)}</p>
                                     <p>{t.ri_duplicate_description()}</p>
                                 </div>
                             } else {
                                 <span class={toned(BadgeTone::Success)}>{t.ri_complete()}</span>
-                                <div class={Note} role="status">
+                                <div class={Callout::INFO} role="status">
                                     <p class={Strong}>{t.ri_double_scan_prevention()}</p>
                                     <p>{t.ri_duplicate_description()}</p>
                                 </div>

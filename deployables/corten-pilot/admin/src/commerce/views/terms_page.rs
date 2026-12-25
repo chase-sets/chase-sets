@@ -9,6 +9,7 @@ use corten::{
     prelude::*,
 };
 use platform::buttons::{outline, primary};
+use platform::callout::Callout;
 
 use crate::{
     commerce::{
@@ -460,24 +461,24 @@ pub fn TermsPage<'a>(t: Com, p: Pilot, screen: &'a TermsScreen) -> impl Render {
                     </a>
                 </div>
             </header>
-            <div class={Warn} role="note">
+            <div class={Callout::WARNING} role="note">
                 <p class={Strong}>{t.ct_fee_lock_title()}</p>
                 <p>{t.ct_fee_lock_description()}</p>
             </div>
             if let Some(error) = &screen.load_error {
-                <div class={Alert} role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.ct_unavailable()}</p>
                     <p>{error}</p>
                 </div>
             }
             if let Some(error) = &screen.error {
-                <div class={Alert} role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.ct_change_rejected()}</p>
                     <p>{error}</p>
                 </div>
             }
             if screen.catching_up {
-                <p class={Note} role="status">{p.error_pending()}</p>
+                <p class={Callout::INFO} role="status">{p.error_pending()}</p>
             }
             if let Some(published) = &screen.published {
                 <section class={(Panel, Featured)} aria-labelledby="ct-published">

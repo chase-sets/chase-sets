@@ -4,6 +4,7 @@
 //! stacks on a phone, a row a block of labelled lines). The revision form's times are drawn in
 //! `zone`, named under each field, and the form sends it back.
 use corten::{form::DrawZone, prelude::*};
+use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
     ui::{
@@ -95,7 +96,7 @@ pub fn PolicyDetailPage<'a>(o: Ops, here: &'a Here, zone: &'a DrawZone, screen: 
                     <h2 class={Heading} id="policy-revise">{o.policy_detail_revise_title()}</h2>
                     <form class={Form} method="post" action={action}>
                         if let Some(refusal) = &screen.refusal {
-                            <p class={Alert} role="alert">{refusal}</p>
+                            <p class={Callout::DANGER} role="alert">{refusal}</p>
                         }
                         <label class={Field}>
                             <span>{o.policy_detail_value_label()}</span>

@@ -53,42 +53,6 @@
 .station[data-offline] .offline-note {
   display: block;
 }
-.alert,
-.note,
-.warn,
-.success {
-  display: grid;
-  gap: var(--space-2);
-  justify-items: start;
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid transparent;
-  border-radius: var(--radius-lg);
-}
-.alert p,
-.note p,
-.warn p {
-  margin: 0;
-}
-.alert {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
-.note {
-  border-color: var(--color-info);
-  background: var(--color-info-soft);
-}
-.warn {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-.success {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-  color: var(--color-success);
-  font-weight: 600;
-}
 .card {
   display: grid;
   gap: var(--space-3);

@@ -78,6 +78,8 @@ pub const COMPONENTS: &[Component] = &[
     platform::brand_mark::BrandMark,
     Button,
     Badge,
+    platform::ui::alert::Alert,
+    platform::callout::Callout,
     RecoveryState,
     platform::search::SearchBox,
     corten_ui::MenuButton,

@@ -6,6 +6,7 @@ use corten::{
     prelude::*,
 };
 use platform::buttons::primary;
+use platform::callout::{Callout, CalloutApart};
 
 use crate::{
     support::ebay::{EbayScreen, MAX_USER_ID, url},
@@ -36,7 +37,7 @@ pub fn EbayPage<'a>(t: Sup, screen: &'a EbayScreen) -> impl Render {
             </form>
         </section>
         if screen.failed {
-            <p class={Alert} role="alert">{t.ebay_error()}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{t.ebay_error()}</p>
         }
         if let Some(matches) = &screen.matches {
             <section class={Part}>

@@ -8,6 +8,7 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::callout::Callout;
 use platform::{
     buttons::{destructive, outline, primary},
     ui::{
@@ -102,7 +103,7 @@ fn Refused<'a>(t: Com, refusal: &'a Refusal, sign_in: &'a str) -> impl Render {
     let (title, warning) = refusal_title(t, refusal.kind);
     let again = matches!(refusal.kind, Kind::StepUpRequired | Kind::AuthenticationRequired);
     html! {
-        <div class={(Banner, if warning { Warning } else { Danger })} role="alert">
+        <div class={if warning { Callout::WARNING } else { Callout::DANGER }} role="alert">
             <p class={Strong}>{title}</p>
             <p>{&refusal.message}</p>
             if !refusal.fields.is_empty() {
@@ -190,7 +191,7 @@ fn Approval<'a>(
         let reject = dialog_id("reject", &row.adjustment_id);
         let description = t.wa_approval_approve_description(crate::text::com::WaApprovalApproveDescription { amount: &amount, account: label }).to_string();
         if own {
-            <div class={(Banner, Warning)}>
+            <div class={Callout::WARNING}>
                 <p class={Strong}>{t.wa_approval_you_requested_this_adjustment()}</p>
                 <p>{t.wa_approval_another_platform_admin_must_approve()}</p>
             </div>
@@ -393,19 +394,19 @@ fn Request<'a>(t: Com, screen: &'a WalletScreen, sign_in: &'a str) -> impl Rende
                         <dd>{yes_no(preview.payoutable)}</dd>
                     </dl>
                     if preview.creates_or_increases_negative_balance {
-                        <div class={(Banner, Warning)}>
+                        <div class={Callout::WARNING}>
                             <p class={Strong}>{t.wa_flow_negative_balance_title()}</p>
                             <p>{t.wa_flow_negative_balance_description()}</p>
                         </div>
                     }
                     if preview.requires_second_approval {
-                        <div class={(Banner, Warning)}>
+                        <div class={Callout::WARNING}>
                             <p class={Strong}>{t.wa_flow_second_approval_title()}</p>
                             <p>{elevation.join("; ")}</p>
                         </div>
                     }
                     if preview.blocked_reason.is_some() {
-                        <div class={(Banner, Danger)} role="alert">
+                        <div class={Callout::DANGER} role="alert">
                             <p class={Strong}>{t.wa_flow_self_benefiting_title()}</p>
                             <p>{t.wa_flow_self_benefiting_description()}</p>
                         </div>
@@ -485,8 +486,8 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
             _ => (t.ww_standing_good(), BadgeTone::Success),
         };
         let restricted = match w.negative_balance_status.as_str() {
-            "collections" => Some((Danger, t.ww_payout_restricted_collections_description())),
-            "negative" => Some((Warning, t.ww_payout_restricted_negative_description())),
+            "collections" => Some((Callout::DANGER, t.ww_payout_restricted_collections_description())),
+            "negative" => Some((Callout::WARNING, t.ww_payout_restricted_negative_description())),
             _ => None,
         };
         let reference = t.ww_account_id_reference(id).to_string();
@@ -538,7 +539,7 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
                     <span class={Muted}>{&updated}</span>
                 </p>
                 if let Some((tone, description)) = restricted {
-                    <div class={(Banner, tone)}>
+                    <div class={tone}>
                         <p class={Strong}>{t.ww_payout_restricted_title()}</p>
                         <p>{description}</p>
                     </div>
@@ -550,7 +551,7 @@ pub fn WalletPage<'a>(t: Com, screen: &'a WalletScreen, title: &'a str) -> impl 
             <section class={Card} aria-labelledby="wallet-history">
                 <h2 class={Heading} id="wallet-history">{t.ww_adjustment_history()}</h2>
                 if screen.catching_up {
-                    <div class={(Banner, Info)} role="status">
+                    <div class={Callout::INFO} role="status">
                         <p class={Strong}>{t.ww_projection_catching_up_title()}</p>
                         <p>{t.ww_projection_catching_up_description()}</p>
                     </div>

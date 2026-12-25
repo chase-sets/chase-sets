@@ -8,6 +8,7 @@
 use std::time::SystemTime;
 
 use corten::prelude::*;
+use platform::callout::Callout;
 use platform::ui::{
     alert::{Alert, AlertEmphasis, AlertVariant},
     badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -157,7 +158,7 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a Setu
                 </div>
             }
             <div class={Part} data-payout-standing={&readiness.next_step}>
-                <Alert variant={standing.variant} emphasis={AlertEmphasis::Soft}>
+                <div class={Callout { variant: standing.variant }} role={Callout::role(standing.variant)}>
                     <strong>{standing.title}</strong>
                     <p>{standing.note}</p>
                     match standing.next {
@@ -183,7 +184,7 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a Setu
                         }
                         Next::Nothing => {}
                     }
-                </Alert>
+                </div>
                 <div class={Row}>
                     <p class={Muted}>
                         if screen.refreshed {
@@ -358,7 +359,7 @@ fn Trouble<'a, C: Render>(
     html! {
         match retry {
             Some(retry) => {
-                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                <div class={Callout::WARNING} role="alert">
                     <strong>{title}</strong>
                     {children}
                     <p class={Row}>
@@ -378,7 +379,7 @@ fn Trouble<'a, C: Render>(
                             </a>
                         }
                     </p>
-                </Alert>
+                </div>
             }
             None => {
                 <p class={Muted}>{p.payout_account_messages_failed()}</p>

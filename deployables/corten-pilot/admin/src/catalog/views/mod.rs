@@ -125,7 +125,6 @@ pub const COMPONENTS: &[Component] = &[
     ItemForm,
     ItemPage,
     platform::ui::accordion::Accordion,
-    platform::ui::alert::Alert,
     platform::ui::card::Card,
     platform::ui::checkbox::Checkbox,
     platform::ui::dialog::Dialog,

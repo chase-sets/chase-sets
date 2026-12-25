@@ -7,6 +7,7 @@ use corten::{
     prelude::*,
     view::{AttrValue, Id},
 };
+use platform::callout::{Callout, CalloutApart, CalloutBeside};
 use platform::ui::table::{CellLabel, TableLayout};
 
 use super::{
@@ -272,8 +273,8 @@ fn ItemChanges<'a>(t: Cat, query: &'a url::ItemQuery, pending: Pending) -> impl 
     html! {
         <div id={ids::CHANGES} class={Changes} role="status">
             if pending.count > 0 || pending.sync {
-                <div class={Pending}>
-                    <span>{&text}</span>
+                <div class={(Callout::INFO, CalloutApart {}, CalloutBeside {})}>
+                    <strong>{&text}</strong>
                     <form method="get" action={&list} data-patch>
                         for (name, value) in &kept {
                             <input type="hidden" name={*name} value={value.as_str()}>

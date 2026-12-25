@@ -69,7 +69,7 @@ pub(super) fn Banner<'a>(tone: &'static str, title: &'a str, description: &'a st
         _ => AlertVariant::Info,
     };
     html! {
-        <Alert variant={variant} emphasis={AlertEmphasis::Outline}>
+        <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
             <strong>{title}</strong>
             if !description.is_empty() {
                 <p>{description}</p>
@@ -706,7 +706,7 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
                     };
                     <Alert
                         variant={if blocked { AlertVariant::Destructive } else { AlertVariant::Warning }}
-                        emphasis={AlertEmphasis::Outline}
+                        emphasis={AlertEmphasis::Soft}
                     >
                         <strong>{&control.message}</strong>
                         <p class={Words}>{&meaning}" "{&control.next_action}</p>

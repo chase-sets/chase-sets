@@ -43,7 +43,8 @@ A message set apart from the content (something failed, needs doing, is done, or
 the soft kit alert everywhere. In Corten, write it as `Callout::INFO`, `SUCCESS`, `WARNING`, or
 `DANGER` on an element that keeps its own role, focus, and id. A page may place that box but not
 paint one of its own: `check:corten-paint-drift` counts the page rules that fill a box with a status
-color, allows none in the marketplace, and lets the remaining ones only go down.
+color and lets the count only go down. What it still counts in admin and public are badges, toasts,
+and previews, not notices.
 
 The `spotlight` role is a dark foil field in both color modes. Its background, card, foreground,
 and border use the canonical `spotlight-*` tokens exported to Corten; consumers must not substitute
