@@ -170,7 +170,9 @@
   padding: var(--space-2);
   text-align: start;
   vertical-align: middle;
-  overflow-wrap: anywhere;
+  /* A long word breaks only when it would not fit a cell by itself: a short name is never cut to
+     make room for the column beside it. */
+  overflow-wrap: break-word;
 }
 .table thead th {
   color: var(--color-text-secondary);

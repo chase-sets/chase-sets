@@ -757,7 +757,9 @@
     "sale_pending": "We are preparing your sale. Refresh in a moment and it should appear.",
     "purchase_unverified": "Purchase handoff is no longer valid.",
     "sale_unverified": "Sale handoff is no longer valid.",
-    "evidence_alt": "{title} evidence"
+    "evidence_alt": "{title} evidence",
+    "buyer_total": "Buyer’s total",
+    "not_paid": "Not paid yet"
   },
   "order": {
     "from": "From {seller}",
@@ -820,9 +822,17 @@
     "payout_shipping": "Shipping paid to you",
     "payout_allowance": "Your shipping allowance took {amount} off the buyer’s shipping.",
     "payout_title": "What you’re paid",
-    "payout_cancelled": "This order was cancelled, so it doesn’t pay out.",
+    "payout_title_unpaid": "What you’ll be paid",
+    "you_get": "You get",
+    "payout_cancelled": "This order was cancelled, so you aren’t paid for it.",
     "payout_postage": "Postage you buy isn’t included.",
-    "payout_before_refund": "Your payout above is from when the order was placed.",
+    "payout_unpaid": "Nothing is added to your balance until the buyer pays.",
+    "payout_pending": "This went to your balance as pending when the buyer paid. It becomes available to pay out after tracking shows the order delivered and a waiting period has passed. A refund or payment dispute can still take money back, even after that.",
+    "payout_money": "See your balance",
+    "payout_how": "How getting paid works",
+    "payout_before_refund": "The amounts above are from when the order was placed. Money shows what the refund changed in your balance.",
+    "hold_title": "Money from this sale is on hold",
+    "hold_text": "{amount} from this sale is on hold while a support case is open. If the case ends without a refund, the hold is released. If it ends in a refund, your part of the refund comes out of this money.",
     "buyer_total": "The buyer’s total is {amount}, with shipping and tax.",
     "buyer_refunded": "The buyer was refunded {amount}.",
     "protection": "Every order includes Order Protection. There’s no separate fee for it.",
@@ -1108,7 +1118,35 @@
     "unconfirmed": "Not confirmed",
     "not_sent": "Not sent",
     "view_listings": "View your listings",
-    "listing_next": "When a listing sells, the order shows up in your sales."
+    "listing_next": "When a listing sells, the order shows up in your sales.",
+    "you_get": "You get (estimated)",
+    "you_get_all": "You get, all offers (estimated)",
+    "line_gets": "You get {amount}",
+    "offer_prices": "Offer prices",
+    "listings_apart": "Not part of what you get now. A new listing pays you only when it sells.",
+    "detail_label": "What you get, in detail",
+    "detail_title": "What you get",
+    "detail_source": "This estimate uses {source}.",
+    "on_your_terms": "You get, on your terms",
+    "difference": "Difference in what you get",
+    "better": "You get more than the standard estimate showed. Check the difference before you continue.",
+    "worse": "You get less than the standard estimate showed. Check the difference before you continue.",
+    "changed": "Your terms differ from the standard estimate. Check what you get before you continue.",
+    "standard_preview": "Estimated with our standard fees. Create an account to see exactly what you get before you accept.",
+    "match_offer": "Quantity {quantity}. You get {amount} each (estimated)."
+  },
+  "sale_review": {
+    "you_get": "You get (estimated)",
+    "description": "Check your details and what you get. Nothing is sold until you confirm.",
+    "terms": "Accepting an offer commits you to the sale, so check the quantities and what you get first.",
+    "accept": "I checked the terms, what I get, the ship-from address and the sale details",
+    "accept_text": "When you confirm, we accept your selected offers and publish any new listings. Each buyer then has to pay before you ship. An order that isn’t paid in time is cancelled.",
+    "payout_ready": "Money from a sale goes to your balance first. Payouts you request go to your saved account.",
+    "sells_now": "{sold} of {total} sell in this sale",
+    "confirmed_offers": "The offers below are accepted. Each buyer now has to pay. Your sales show which orders are paid and ready to pack.",
+    "confirmed_both": "The offers below are accepted and your new listings are published. Each buyer now has to pay. Your sales show which orders are paid and ready to pack.",
+    "kept_items": "Your items",
+    "next": "Wait for each buyer to pay before you ship. An order that isn’t paid in time is cancelled. When a buyer pays, what you get for that order goes to your balance as pending."
   },
   "submitted_offers": {
     "route_title": "Your offers | Marketplace",
@@ -1510,8 +1548,7 @@
     "grade_error_text": "A lower error score is better.",
     "grade_curve": "Market demand",
     "grade_buyer": "Buyer choice",
-    "grade_condition": "Sales by condition",
-    "version": "Version {version}"
+    "grade_condition": "Sales by condition"
   },
   "channels": {
     "pages": "Channel pages",
@@ -2150,7 +2187,10 @@
   "money": {
     "description": "Your balance, your payouts and everything that moved your money.",
     "figures": "Your balance and payouts",
-    "available": "Available balance",
+    "balance": "Balance",
+    "pending": "Pending",
+    "pending_note": "Not available to pay out yet",
+    "how_paid": "When money from a sale becomes available",
     "attention": "Payouts to look at",
     "attention_title": "Payouts to look at",
     "too_many_title": "Your next payout isn’t shown here",
@@ -2178,7 +2218,7 @@
     "confirm": {
       "title": "Check your payout",
       "account": "It goes to your saved payout account.",
-      "after": "You’ll have {amount} left in your available balance.",
+      "after": "You’ll have {amount} left in your balance.",
       "blocked": "You can’t request this payout",
       "confirm": "Confirm payout",
       "edit": "Change it",
@@ -2204,8 +2244,8 @@
     },
     "look": {
       "failed": "This payout didn’t reach your payout account.",
-      "returned": "The money is back in your available balance.",
-      "returns": "When a payout fails, its money goes back to your available balance.",
+      "returned": "The money is back in your balance.",
+      "returns": "When a payout fails, its money goes back to your balance.",
       "wait": "You can’t request another payout for a week after one fails.",
       "unconfirmed": "It was sent, but we don’t have confirmation yet.",
       "delayed": "It hasn’t been sent yet. You can’t request another payout until it is.",
@@ -2260,7 +2300,7 @@
       "amount": "Amount",
       "reason": "Reason",
       "requested": "Requested",
-      "after": "Available balance after",
+      "after": "Balance after",
       "close": "Close"
     },
     "payout": {
@@ -2301,7 +2341,7 @@
     "check_failed": "We couldn’t check your payout setup",
     "ready": {
       "title": "Payouts are ready",
-      "note": "You can request a payout from your available balance.",
+      "note": "You can request a payout from your balance.",
       "action": "Request a payout"
     },
     "start": {

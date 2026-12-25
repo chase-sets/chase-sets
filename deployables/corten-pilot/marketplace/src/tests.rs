@@ -2197,7 +2197,7 @@ fn sell_payout(session: &str) -> Value {
 /// the account `session`'s (the offer line and the product line when `lines`), or a guest's (the
 /// offer line on the standard terms when `lines`). The offer line nets 16.86 a unit and pays 0.89;
 /// `lister`'s misses its back photo. The product line's Smart Match offer takes 2 of 3 and a listing
-/// the third at 20.00. The payout setup link comes back to `back`.
+/// the third at 21.00. The payout setup link comes back to `back`.
 fn sell_screen(session: Option<&str>, lines: bool, back: &str) -> Value {
     let options = "%5B%7B%22dimensionId%22%3A%22dim_form%22%2C%22optionId%22%3A%22raw%22%7D%5D";
     let inventory =
@@ -2217,7 +2217,7 @@ fn sell_screen(session: Option<&str>, lines: bool, back: &str) -> Value {
     offer["setupHref"] = json!(offer_setup);
     offer["inventoryHref"] = json!(inventory);
     offer["recoveryHref"] = json!(offer_setup);
-    let product_setup = "/account/listings/new?inventoryItemId=inv_pika&recommendedPrice=20.00";
+    let product_setup = "/account/listings/new?inventoryItemId=inv_pika&recommendedPrice=21.00";
     let product = json!({
         "ready": true, "canSubmit": true, "labelCode": "ready", "detailCode": "smart-match-ready", "parameters": { "count": 1 },
         "unmetEvidenceCodes": [], "message": null, "setupHref": product_setup, "inventoryHref": inventory, "recoveryHref": product_setup,
@@ -2241,8 +2241,9 @@ fn sell_screen(session: Option<&str>, lines: bool, back: &str) -> Value {
     };
     let (gross, future, fees, net) = match (lines, session) {
         (false, _) => ("0.00", "0.00", "0.00", "0.00"),
-        // 2 at 17.75; 0.89 and 16.86 a unit for the 2 offered and the 2 matched; the third listed at 20.00.
-        (true, Some(_)) => ("35.50", "20.00", "3.56", "67.44"),
+        // 2 at 17.75; 0.89 and 16.86 a unit for the 2 offered and the 2 matched; the third listed at 21.00,
+        // the price the sale's review lists it at (`sell_estimate`).
+        (true, Some(_)) => ("35.50", "21.00", "3.56", "67.44"),
         (true, None) => ("35.50", "0.00", "1.78", "33.72"),
     };
     json!({
@@ -2308,7 +2309,7 @@ fn sell_review(snapshot: &str, decisions: &Value, seller: Option<&str>) -> Value
 
 /// The Sell List page's reads and writes, as the stand-in answers them. `trader`'s, `lister`'s and
 /// `lookout`'s lists have the offer line and a product line (`sll_product`, 3 of Pikachu, a listing
-/// for the rest from 20.00) whose Smart Match offer is `off_short` for 2, with inventory `inv_pika`;
+/// for the rest from 21.00) whose Smart Match offer is `off_short` for 2, with inventory `inv_pika`;
 /// `lister`'s offer misses its back photo, and only `trader` and `lister` have payouts set up:
 /// `lookout`'s are not started (a bank account twice, onboarding and a code the page does not
 /// know), `lookout_pending`'s pending and `lookout_restricted`'s restricted.
@@ -2347,7 +2348,7 @@ fn sell_list_page(stand: &Stand, session: &str, method: &Method, uri: &Uri, head
                 "line_id": "sll_product", "line_type": "product", "catalog_catalog_item_id": "cat_pika",
                 "product_id": "cat_pika::form:raw", "item_title": "Pikachu", "item_subtitle": "Jungle 60/64",
                 "selected_options": [], "quantity": 3, "fallback_mode": "create-listing",
-                "minimum_listing_price_amount": "20.00", "updated_at": "2026-10-27T00:00:00.000Z",
+                "minimum_listing_price_amount": "21.00", "updated_at": "2026-10-27T00:00:00.000Z",
             });
             let items = match (guest_path, guest) {
                 (true, "anon_one") => vec![sell_offer_line()],
@@ -10088,7 +10089,7 @@ fn order(id: &str, status: &str, unavailable: Option<&str>) -> Value {
             "name": "Synthetic Buyer", "company": null, "line1": "100 Market Street", "line2": null, "city": "Chicago",
             "state": "IL", "postalCode": "60601", "country": "US",
         },
-        "status": status, "payment_deadline_at": "2026-10-24T04:55:48.540Z", "ready_for_fulfillment_at": null,
+        "status": status, "payment_deadline_at": "2026-10-25T15:10:48.540Z", "ready_for_fulfillment_at": null,
         "self_service_cancellation_available": status == "ready-for-fulfillment" && unavailable.is_none(),
         "cancellation_unavailable_reason": unavailable, "created_at": "2026-10-25T14:10:03.103Z",
         "cancelled_at": (status == "cancelled").then_some("2026-10-26T09:00:00.000Z"), "total_quantity": 2,
@@ -10402,7 +10403,7 @@ async fn the_purchases_are_cards_with_their_counts_and_pages_as_links() {
     );
     // The one that still needs paying leads with that; the other only opens.
     assert!(shown.contains("Quantity 2 Total $57.32 View and pay"), "{shown}");
-    assert!(!shown.contains("Your payout"), "a buyer sees no payout: {shown}");
+    assert!(!shown.contains("You get") && !shown.contains("Buyer’s total"), "a buyer sees no seller figure: {shown}");
     assert_eq!(hrefs(&html, "View and pay"), ["/account/purchases/ord_open"], "{html}");
     assert_eq!(hrefs(&html, "Open order"), ["/account/purchases/ord_packed"], "{html}");
     // Page 2 of 3, as links that work without a script.
@@ -10476,7 +10477,13 @@ async fn a_sale_card_shows_the_sellers_payout_and_a_data_client_gets_the_list() 
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/sales", Some("merchant"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(text(&html).contains("Quantity 2 Total $57.32 Your payout $53.70 Open order"), "{}", text(&html));
+    // The buyer's total is named as theirs, and what the sale adds to the seller's balance is not
+    // called a payout, which is the transfer to their bank.
+    let shown = text(&html);
+    assert!(shown.contains("Quantity 2 Buyer’s total $57.32 You get $53.70 Open order"), "{shown}");
+    assert!(!shown.contains("Your payout"), "{shown}");
+    // The tile counts orders not paid for yet, and says so.
+    assert!(shown.contains("Not paid yet"), "{shown}");
     assert!(!html.contains("View and pay"), "paying is the buyer's: {html}");
     assert!(!html.contains("Previous page") && !html.contains("Next page"), "one page has no pager: {html}");
     let mut req = get("/account/sales", Some("merchant"));
@@ -10500,7 +10507,7 @@ async fn a_purchase_pending_payment_can_be_paid_or_cancelled() {
     let shown = text(&html);
     assert!(
         shown.contains(
-            "All purchases Purchase ORD-OPEN Ordered Oct 25, 2026 from Chase Sets \u{b7} Accepted offer Payment due Pay by Oct 24, 2026, 4:55 AM UTC to keep this order."
+            "All purchases Purchase ORD-OPEN Ordered Oct 25, 2026 from Chase Sets \u{b7} Accepted offer Payment due Pay by Oct 25, 2026, 3:10 PM UTC to keep this order."
         ),
         "{shown}"
     );
@@ -10656,20 +10663,42 @@ async fn a_sale_shows_the_sellers_money_holds_and_a_cancel_that_asks_first() {
     // What the seller is paid, in lines that add up to it.
     assert!(
         shown.contains(
-            "What you’re paid Items $44.50 Sales fee -$3.17 Order Protection -$0.45 Shipping paid to you $12.82 Your payout $53.70 Your shipping allowance took $1.77 off the buyer’s shipping. Postage you buy isn’t included. The buyer was refunded $5.00. Your payout above is from when the order was placed. The buyer’s total is $57.32, with shipping and tax."
+            "What you’re paid Items $44.50 Sales fee -$3.17 Order Protection -$0.45 Shipping paid to you $12.82 You get $53.70 Your shipping allowance took $1.77 off the buyer’s shipping. Postage you buy isn’t included."
         ),
         "{shown}"
     );
+    assert_eq!(4_450 - 317 - 45 + 1_282, 5_370, "the lines drawn add up to what the seller gets");
+    // Where the money is and what can still change it: in the balance as pending since the buyer paid,
+    // the seller's to pay out after delivery and a waiting period, and a refund can still take it back.
+    assert!(
+        shown.contains(
+            "This went to your balance as pending when the buyer paid. It becomes available to pay out after tracking shows the order delivered and a waiting period has passed. A refund or payment dispute can still take money back, even after that."
+        ),
+        "{shown}"
+    );
+    assert_eq!(hrefs(&html, "See your balance"), ["/account/desk/money"], "{html}");
+    assert!(html.contains(r#"/help/selling/getting-paid">How getting paid works</a>"#), "{html}");
+    assert!(
+        shown.contains(
+            "The buyer was refunded $5.00. The amounts above are from when the order was placed. Money shows what the refund changed in your balance. The buyer’s total is $57.32, with shipping and tax."
+        ),
+        "{shown}"
+    );
+    assert!(!shown.contains("Your payout") && !shown.contains("pay out."), "a payout is a bank transfer: {shown}");
     assert!(!shown.contains("Sales tax"), "a seller sees no buyer tax line: {shown}");
     assert!(shown.contains("1 set aside for this order"), "{shown}");
     assert!(shown.contains("Shipping speed Standard"), "{shown}");
     assert!(!html.contains(">standard<") && !html.contains(">active<"), "{html}");
     assert!(shown.contains("Review The time to review this order has passed."), "{shown}");
     // The held case and the refund outcome.
+    // The hold does not promise the money back: a case that ends in a refund pays the refund from it.
     assert!(
-        shown.contains("Sale proceeds under support review $53.70 is held for this sale and released when the case closes."),
+        shown.contains(
+            "Money from this sale is on hold $53.70 from this sale is on hold while a support case is open. If the case ends without a refund, the hold is released. If it ends in a refund, your part of the refund comes out of this money."
+        ),
         "{shown}"
     );
+    assert!(!shown.contains("released when the case closes"), "{shown}");
     assert!(html.contains(r#"href="/account/support/sup_01M5SPB8DCX26R20QVHASPF77D">SUP-HASPF77D</a>"#), "{html}");
     // Its open case is where a problem is discussed, not a second report.
     assert_eq!(hrefs(&html, "View support case"), ["/account/support/sup_01M5SPB8DCX26R20QVHASPF77D"], "{html}");
@@ -10685,7 +10714,11 @@ async fn a_cancellable_sale_asks_in_a_dialog_before_it_posts() {
     assert!(html.contains(r#"command="show-modal" commandfor="cancel-dialog""#), "{html}");
     assert!(html.contains(r#"<dialog id="cancel-dialog""#), "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Waiting for the buyer to pay They have until Oct 24, 2026, 4:55 AM UTC."), "{shown}");
+    assert!(shown.contains("Waiting for the buyer to pay They have until Oct 25, 2026, 3:10 PM UTC."), "{shown}");
+    // Nothing is the seller's yet, and the page does not say it is.
+    assert!(shown.contains("What you’ll be paid") && !shown.contains("What you’re paid"), "{shown}");
+    assert!(shown.contains("Nothing is added to your balance until the buyer pays."), "{shown}");
+    assert!(!shown.contains("went to your balance"), "{shown}");
     assert!(
         shown.contains("Cancel this sale? The buyer won’t get this order. If they’ve paid, we refund them in full."),
         "{shown}"
@@ -14711,6 +14744,8 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
         }))
         .into_response(),
         ("GET", "/sales/order-capacity") if session == "lookout" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        // A shop with an empty queue has no order waiting to be sent.
+        ("GET", "/sales/order-capacity") if session == "empty_shop" => Json(json!({ "open_order_count": 0 })).into_response(),
         ("GET", "/sales/order-capacity") => Json(json!({ "open_order_count": 3 })).into_response(),
         ("GET", "/seller-attention-queue") if session == "lookout" => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         ("GET", "/seller-attention-queue") => Json(attention_queue(session)).into_response(),
@@ -18132,9 +18167,12 @@ async fn a_long_queue_shows_its_most_urgent_rows_and_folds_the_rest() {
     assert!(row.contains(&format!(r#"aria-describedby="{id}""#)), "{row}");
     assert_eq!(
         desk_figures(&html)[2..],
-        [("Wallet balance", "$26.83"), ("Next payout", "$9.73")].map(|(l, v)| (l.to_owned(), v.to_owned())),
+        [("Balance", "$26.83"), ("Next payout", "$9.73")].map(|(l, v)| (l.to_owned(), v.to_owned())),
         "{html}"
     );
+    // The figure and its page go by the Money page's own names.
+    assert!(hrefs(main_content_of(&html), "Money").contains(&"/account/desk/money"), "{html}");
+    assert!(!page.contains("Wallet balance"), "{page}");
     assert!(page.contains("Oct 29, 2026"), "when the payout should arrive: {page}");
 }
 
@@ -18276,7 +18314,7 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         ("POST", "/presets/compile") => Json(compiled_stand(&serde_json::from_str(body).unwrap())).into_response(),
         ("GET", "/categories") => Json(json!([{ "id": "cat-1", "name": "Pokemon" }, { "id": "cat-2", "name": "Magic" }])).into_response(),
         ("POST", "/scope-preview") => {
-            Json(json!({ "matching": 12, "governed": 12, "shadowedBy": [{ "name": "Track", "count": 3 }], "takenFrom": [] })).into_response()
+            Json(json!({ "matching": 12, "governed": 9, "shadowedBy": [{ "name": "Track", "count": 3 }], "takenFrom": [] })).into_response()
         }
         ("POST", "/dry-runs") => {
             let mut sent: Value = serde_json::from_str(body).unwrap();
@@ -22756,7 +22794,9 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
     let (status, _, html) = pilot.send(get(MONEY, Some("banker"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
-    assert!(shown.contains("Available balance $26.83 $106.96 pending"), "{shown}");
+    // The balance is what can be paid out; pending is its own figure, with what it waits for a link away.
+    assert!(shown.contains("Balance $26.83 Pending $106.96 Not available to pay out yet"), "{shown}");
+    assert!(html.contains(r#"/help/selling/getting-paid">When money from a sale becomes available</a>"#), "{html}");
     // Settlement's next payout and blocked ones, as it answers them.
     assert!(shown.contains("Next payout $9.73 Estimated by Oct 29, 2026"), "{shown}");
     assert!(shown.contains("Payouts to look at $9.73 Failed"), "the ones to act on come first: {shown}");
@@ -22769,7 +22809,7 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
     let failed = blocked("pyo_failed");
     let words = text(&failed);
     assert!(words.contains("$9.73 Failed") && words.contains("Reason: Bank account temporarily unavailable"), "{words}");
-    assert!(words.contains("The money is back in your available balance."), "{words}");
+    assert!(words.contains("The money is back in your balance."), "{words}");
     assert!(words.contains("You can’t request another payout for a week"), "{words}");
     assert!(failed.contains(r#"href="/account/desk/settings?mode=manage""#) && !failed.contains("<form"), "{failed}");
     let moving = blocked("pyo_moving");
@@ -22977,7 +23017,7 @@ async fn a_wallet_adjustment_the_address_names_opens_its_breakdown() {
     }
     let (_, _, html) = pilot.send(get(&format!("{MONEY}?drawer=wallet-adjustment&entity=WADJ-1"), Some("banker"))).await;
     let shown = text(&html);
-    assert!(shown.contains("Amount +$30.00") && shown.contains("Available balance after $30.00"), "{shown}");
+    assert!(shown.contains("Amount +$30.00") && shown.contains("Balance after $30.00"), "{shown}");
     let (status, _, html) = pilot.send(get(&format!("{MONEY}?drawer=wallet-adjustment&entity=WADJ-9"), Some("banker"))).await;
     assert_eq!(status, StatusCode::OK, "one the account has not is the page without it");
     assert!(!html.contains("Balance correction WADJ-9"), "{html}");
@@ -23065,7 +23105,7 @@ async fn a_payouts_page_shows_its_status_amounts_moments_and_timeline() {
     let words = text(&html);
     assert!(words.contains("This payout failed") && words.contains("Reason: Bank account temporarily unavailable"), "{words}");
     // This page does not read the wallet, so it says where the money goes, not that it is there.
-    assert!(words.contains("its money goes back to your available balance") && !words.contains("The money is back"), "{words}");
+    assert!(words.contains("its money goes back to your balance") && !words.contains("The money is back"), "{words}");
     assert!(words.contains("Would have been sent $9.73") && !words.contains("You get"), "{words}");
     assert!(html.contains(r#"href="/account/desk/settings?mode=manage""#), "Check payout account: {html}");
     assert!(html.contains(r#"href="/account/support""#), "Contact support is the pilot's: {html}");
@@ -24921,6 +24961,13 @@ fn sell_list_calls(pilot: &Pilot) -> Vec<String> {
         .collect()
 }
 
+/// An amount as a page draws it (`$1,234.56`, `-$3.56`), in cents.
+fn drawn_cents(amount: &str) -> i64 {
+    let digits: String = amount.chars().filter(char::is_ascii_digit).collect();
+    let cents: i64 = digits.parse().unwrap_or_else(|_| panic!("not an amount: {amount}"));
+    if amount.starts_with(['-', '\u{2212}']) { -cents } else { cents }
+}
+
 /// A receipt observed long ago, which a read no longer waits for.
 fn expired_receipt(position: &str) -> String {
     let receipt = format!(r#"{{"observedAtMs":1,"commitPosition":"{position}","sources":{RECEIPT}}}"#);
@@ -24935,11 +24982,27 @@ async fn an_accounts_sell_list_shows_each_lines_readiness_the_payout_in_cents_an
     assert!(html.contains(r#"<meta name="robots" content="noindex""#), "{html}");
     assert_eq!(hrefs(&html, "Sell List").first(), Some(&"/account/sell-list"), "the bar's Sell List is the pilot's");
     let page = text(&html);
-    // 2 offered at 17.75, and 2 of the product's 3 to off_short; a listing for the third at 20.00.
+    // 2 offered at 17.75, and 2 of the product's 3 to off_short; a listing for the third at 21.00.
     // Each sold unit nets 16.86 (4 of them, 67.44) and pays 0.89 (3.56).
-    for words in ["$17.75", "$20.00", "$3.56", "$67.44", "Pikachu", "Collector Zero"] {
+    for words in ["$17.75", "$21.00", "$3.56", "$67.44", "Pikachu", "Collector Zero"] {
         assert!(page.contains(words), "{words}: {page}");
     }
+    // The summary's money rows add up to its total, to the cent: the four offers at their prices less
+    // the sales fees. What the new listing would bring is not in that sum, so it stands under it.
+    let drawn = |label: &str| {
+        let at = page.find(label).unwrap_or_else(|| panic!("{label}: {page}")) + label.len();
+        drawn_cents(page[at..].split_whitespace().next().expect("an amount"))
+    };
+    let (prices, fees, gets) = (drawn("Offer prices"), drawn("Estimated sales fees"), drawn("You get (estimated)"));
+    assert_eq!((prices, fees, gets), (7_100, -356, 6_744), "{page}");
+    assert_eq!(prices + fees, gets, "the rows drawn sum to the total");
+    assert!(
+        page.find("You get (estimated)") < page.find("New listings, if they sell $21.00 Not part of what you get now."),
+        "{page}"
+    );
+    assert!(!page.contains("Estimated payout") && !page.contains("payout (all offers)"), "a payout is a bank transfer: {page}");
+    // Continue is offered, so the dock needs no other way forward.
+    assert!(!html.contains("data-sell-list-recovery"), "{html}");
     // The title stands beside a line's own photo, so that one adds no words if it fails to load. The
     // photos a buyer will see are named by what they show.
     assert!(html.contains(r#"src="https://cdn.example/ph_front_t.jpg" alt="" "#), "{html}");
@@ -24976,6 +25039,12 @@ async fn a_line_missing_evidence_or_payouts_not_set_up_holds_continue_back_and_s
     assert!(html.contains(r#"value="review-sell-list-checkout" disabled"#), "{html}");
     assert!(html.contains(r#"action="/account/sell-list/evidence" enctype="multipart/form-data""#), "{html}");
     assert!(page.contains("Fix 1 item to continue. No offers can be accepted until then."), "{page}");
+    // A phone has no summary column: the dock's held Continue has the way forward under it.
+    let recovery = html.split("data-sell-list-recovery").next().and_then(|before| before.rsplit("<a ").next()).expect("the link");
+    assert!(
+        html.contains("data-sell-list-recovery") && recovery.contains(r#"href="/account/listings/new?catalogItemId=cat_pika"#),
+        "{recovery}"
+    );
 
     let (status, _, html) = pilot.send(get(SELL_LIST_PAGE, Some("lookout"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
@@ -25460,8 +25529,25 @@ async fn seller_checkout_shows_the_reviewed_lines_the_payout_and_one_form_from_t
         "Best offers or a new listing",
         "New listing: 1 at $21.00 each",
         "After sales fees, before shipping and order protection, for the offers you accept in this sale. New listings pay when they sell.",
+        // The amount beside the product line is for the 2 of its 3 that sell now.
+        "2 of 3 sell in this sale",
+        // What a sale brings is not a payout, and confirming is followed by each buyer paying.
+        "Check your details and what you get. Nothing is sold until you confirm.",
+        "Money from a sale goes to your balance first. Payouts you request go to your saved account.",
+        "Each buyer then has to pay before you ship. An order that isn’t paid in time is cancelled.",
     ] {
         assert!(page.contains(words), "{words}: {page}");
+    }
+    // Each line's amount, then their sum: the lines drawn add up to what the seller gets.
+    let summary = &page[..page.find("You get (estimated) $67.44").expect("the total")];
+    let lines: Vec<i64> = summary
+        .match_indices("Pikachu $")
+        .map(|(at, _)| drawn_cents(summary[at + "Pikachu ".len()..].split_whitespace().next().expect("an amount")))
+        .collect();
+    assert_eq!(lines, [3_372, 3_372], "{summary}");
+    assert_eq!(lines.iter().sum::<i64>(), 6_744, "the lines drawn sum to the total");
+    for old in ["Estimated payout", "Payouts from this sale", "Labels, payout and notifications follow"] {
+        assert!(!page.contains(old), "{old}: {page}");
     }
     for gross in ["$95.50", "$35.50", "$60.00", "Not quoted yet"] {
         assert!(!page.contains(gross), "{gross}: {page}");
@@ -25684,6 +25770,16 @@ async fn confirming_sends_the_kept_review_to_checkout_which_hands_it_off_and_the
     let page = text(&html);
     assert!(page.contains("Sale confirmed") && page.contains("Pikachu"), "{page}");
     assert!(page.contains("The offers below are accepted and your new listings are published."), "{page}");
+    // An accepted offer is an order its buyer has yet to pay for: the page says what to wait for,
+    // and promises no payout.
+    assert!(page.contains("Each buyer now has to pay. Your sales show which orders are paid and ready to pack."), "{page}");
+    assert!(
+        page.contains(
+            "Wait for each buyer to pay before you ship. An order that isn’t paid in time is cancelled. When a buyer pays, what you get for that order goes to your balance as pending."
+        ),
+        "{page}"
+    );
+    assert!(!text(main_content_of(&html)).contains("payout"), "{page}");
     assert!(html.contains(r#"<meta name="robots" content="noindex""#), "{html}");
 
     // The same form again goes to the saved confirmation and hands nothing off twice.
@@ -25797,6 +25893,7 @@ async fn the_confirmation_waits_for_its_write_and_says_when_it_was_not_saved() {
     assert!(!page.contains("Sale confirmed") && !page.contains("Listings published"), "{page}");
     assert!(page.contains("Back to Sell List"), "{page}");
     assert!(!page.contains("View sales") && !page.contains("Next steps"), "nothing follows from it: {page}");
+    assert!(page.contains("Your items") && !page.contains("Confirmed items"), "nothing was confirmed: {page}");
 
     let (status, headers, _) = pilot.send(get("/checkout/sell/session/chk_none/confirmation", Some("trader"))).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
@@ -26965,19 +27062,28 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
     }
     let policy = uri.query().and_then(|q| q.strip_prefix("policyId=")).unwrap_or("rpp_1");
     let target = |id: &str| json!({ "policyId": id, "name": if id == "rpp_2" { "Weekend" } else { "Everyday" }, "version": 4, "bodyHash": "hash_4" });
-    let currency = json!({
-        "listedValueAmount": "1250.00", "modeledValueAmount": "1180.50", "modeledValueDeltaAmount": "-69.50",
-        "coverage": { "listingCount": 8, "listingTotal": 10, "unitCount": 12, "unitTotal": 15, "listingRatio": 0.8, "unitRatio": 0.8,
-            "missingReasons": { "no-curve": 1, "stale-curve": 1 }, "boundStatusCount": 1 },
-        "curveAge": { "newestAgeDays": 1, "oldestAgeDays": 6.5, "staleCount": 1 },
-        "expectedWait": { "medianDays": 4.25, "p90Days": 21 },
-        "expectedSales": { "listingCount": 2.4142, "valueAmount": "210.00" },
-        "valueAtRisk": { "hopeless": { "listingCount": 1, "unitCount": 1, "valueAmount": "40.00" },
-            "slow": { "listingCount": 2, "unitCount": 3, "valueAmount": "95.00" }, "unknownPolicyListingCount": 0 },
-        "profitPerDay": { "value": null, "cycleDays": null, "economicsListingCount": 0, "unavailableReason": "no-economics",
-            "economicsUnavailableReasons": {}, "costBasisSourceKinds": {} },
-        "capitalTurn": { "value": 0.0123, "cycleDays": 30, "dailyReturnHurdle": null, "dailyReturnHurdleSourceKinds": {}, "unavailableReason": null },
-    });
+    // Pricing recommends a switch only when it knows the current policy's profit, so only the policies
+    // with nothing to switch to are the ones whose costs and fees are unknown.
+    let currency = |id: &str| {
+        json!({
+            "listedValueAmount": "1250.00", "modeledValueAmount": "1180.50", "modeledValueDeltaAmount": "-69.50",
+            "coverage": { "listingCount": 8, "listingTotal": 10, "unitCount": 12, "unitTotal": 15, "listingRatio": 0.8, "unitRatio": 0.8,
+                "missingReasons": { "no-curve": 1, "stale-curve": 1 }, "boundStatusCount": 1 },
+            "curveAge": { "newestAgeDays": 1, "oldestAgeDays": 6.5, "staleCount": 1 },
+            "expectedWait": { "medianDays": 4.25, "p90Days": 21 },
+            "expectedSales": { "listingCount": 2.4142, "valueAmount": "210.00" },
+            "valueAtRisk": { "hopeless": { "listingCount": 1, "unitCount": 1, "valueAmount": "40.00" },
+                "slow": { "listingCount": 2, "unitCount": 3, "valueAmount": "95.00" }, "unknownPolicyListingCount": 0 },
+            "profitPerDay": if matches!(id, "rpp_used" | "rpp_market") {
+                json!({ "value": null, "cycleDays": null, "economicsListingCount": 0, "unavailableReason": "no-economics",
+                    "economicsUnavailableReasons": {}, "costBasisSourceKinds": {} })
+            } else {
+                json!({ "value": 11.25, "cycleDays": 30, "economicsListingCount": 8, "unavailableReason": null,
+                    "economicsUnavailableReasons": {}, "costBasisSourceKinds": {} })
+            },
+            "capitalTurn": { "value": 0.0123, "cycleDays": 30, "dailyReturnHurdle": null, "dailyReturnHurdleSourceKinds": {}, "unavailableReason": null },
+        })
+    };
     let candidate = |id: &str, goal: &str, run: &str| {
         json!({
             "goalId": goal, "goalVersion": 1, "dryRunId": run, "status": "completed", "requestedAt": "2026-10-29T08:00:00.000Z",
@@ -27024,7 +27130,8 @@ fn pricing_health(session: &str, method: &Method, uri: &Uri, body: &str) -> Opti
     };
     let data = |id: &str| {
         let checked = !matches!(id, "rpp_2" | "rpp_busy" | "rpp_stale");
-        let currencies = if id == "rpp_euro" { json!({ "EUR": currency, "USD": currency }) } else { json!({ "USD": currency }) };
+        let currencies =
+            if id == "rpp_euro" { json!({ "EUR": currency(id), "USD": currency(id) }) } else { json!({ "USD": currency(id) }) };
         json!({
             "policies": [target("rpp_1"), target("rpp_2")],
             "target": target(id),
@@ -27122,7 +27229,8 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
         "Unlikely to sell soon 1 listing 1 item, $40.00",
         "Market data is out of date for 1 listing",
         "Forecasts cover 8 of 10 listings. Left out: no market forecast yet (1), market data out of date (1).",
-        "Profit per day isn’t shown: costs and fees aren’t known for these listings.",
+        // The gain a switch is forecast to make is over a profit the page shows.
+        "Forecast profit per day $11.25 After costs and fees you’ve recorded or we estimate",
         // How they were worked out.
         "Items with a forecast 12 of 15 (80%)",
         "Newest: 1 day. Oldest: 6.5 days.",
@@ -27141,15 +27249,15 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
         "Prices may change when each listing is next repriced, usually within a day.",
         "Policy fingerprint hash_4",
         // The platform's forecasts.
-        "Market demand curve-v2 Period 30 days, ended Oct 1, 2026 Forecast to sell 40% Sold 42%",
+        "Forecast Market demand Period 30 days, ended Oct 1, 2026 Forecast to sell 40% Sold 42%",
         "0.1834 (guessing the average: 0.25)",
-        "Hold Value Version 1 Forecast Buyer choice choice-v1",
+        "Hold Value Forecast Buyer choice Period",
         "Not enough finished sales to measure yet.",
     ] {
         assert!(words.contains(expected), "{expected}: {words}");
     }
     // The figures' own names stay in Pricing: nothing here is a code or a signal's number.
-    for code in ["S1 ", "P90", "no-curve", "No Curve", "Floor Binding", "{", "hopeless"] {
+    for code in ["S1 ", "P90", "no-curve", "No Curve", "Floor Binding", "{", "hopeless", "curve-v2", "choice-v1", "Version 1"] {
         assert!(!words.contains(code), "{code}: {words}");
     }
     assert!(html.contains(r#"<option value="rpp_1" selected>Everyday</option>"#), "{html}");
@@ -27189,7 +27297,12 @@ async fn pricing_health_shows_a_policys_verdict_its_goals_compared_and_the_platf
     );
     assert!(!shown.contains("What to do next") && !shown.contains("Your policy now"), "{shown}");
     assert!(shown.contains("Price at the 65th market percentile Choose the market price at percentile 65."), "{shown}");
-    assert!(shown.contains("Uses these registered curve features: Store Win Share. Parameters: k: 2."), "{shown}");
+    // A goal Pricing has no words for is named and nothing more: its feature and parameter names stay in Pricing.
+    assert!(shown.contains("Market-evidence pricing goal"), "{shown}");
+    assert!(
+        !shown.contains("registered curve features") && !shown.contains("Store Win Share") && !shown.contains("k: 2"),
+        "{shown}"
+    );
     let (_, _, html) = pilot.send(get(&at("rpp_busy"), Some("pricer"))).await;
     let shown = text(&html);
     assert!(shown.contains("Checking prices This page updates by itself."), "{shown}");
@@ -27240,6 +27353,11 @@ async fn pricing_health_offers_only_a_goal_the_policy_can_switch_to() {
         // The goal in use is the policy: it is not listed twice.
         assert_eq!(shown.contains("Your policy now"), policy != "rpp_used", "{policy}: {shown}");
     }
+    // Without known costs and fees the page says why there is no profit figure, and promises no gain.
+    let (_, _, html) = pilot.send(get(&format!("{HEALTH_SCREEN}?policyId=rpp_used"), Some("pricer"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("Profit per day isn’t shown: costs and fees aren’t known for these listings."), "{shown}");
+    assert!(!shown.contains("more a day") && !shown.contains("Forecast profit per day $11.25"), "{shown}");
     // Goals compared but no current check: Pricing cannot say whether repricing is halted.
     let (_, _, html) = pilot.send(get(&format!("{HEALTH_SCREEN}?policyId=rpp_stale"), Some("pricer"))).await;
     let shown = text(&html);

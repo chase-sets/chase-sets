@@ -12974,7 +12974,7 @@ export const englishTranslations = {
   "settlement.routes.marketplace.accountSettlement.wallet.marketplace": "Wallet | Marketplace",
   "settlement.routes.marketplace.accountWalletAdjustment.adjustment.not.found": "Wallet adjustment not found.",
   "settlement.routes.marketplace.accountWalletAdjustment.wallet.adjustment": "Wallet Adjustment",
-  "settlement.shell.money.label": "Seller money",
+  "settlement.shell.money.label": "Money",
   "support.features.support_requests.api.route.attachment.not.found": "Attachment not found.",
   "support.features.support_requests.api.route.attachment.operation.referenced": "These photos are part of submitted case evidence and are kept.",
   "support.features.support_requests.api.route.attachment.reference.unknown": "These photos cannot be submitted. Start a new photo batch and re-upload them.",

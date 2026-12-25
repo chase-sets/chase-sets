@@ -750,6 +750,8 @@ async function panels(width, theme) {
     ["purchase-arrived", "shopper", "/account/purchases/ord_arrived"],
     ["sale-waiting", "merchant", "/account/sales/ord_open"],
     ["sale-sold", "merchant", "/account/sales/ord_sold"],
+    ["sale-waiting-money", "merchant", "/account/sales/ord_open", "What you’ll be paid"],
+    ["sale-sold-money", "merchant", "/account/sales/ord_sold", "What you’re paid"],
     ["channels", "channeler", "/account/channels"],
     ["channel-sync", "channeler", "/account/channels/publication/conn_active"],
     ["channel-sync-new", "channeler", "/account/channels/publication/conn_new"],
@@ -773,6 +775,8 @@ async function panels(width, theme) {
     ["payout-account-held", "restricted_setter", "/account/desk/settings"],
     ["payout-account-ready", "banker", "/account/desk/settings"],
     ["pricing-verdict", "pricer", "/account/desk/pricing-health"],
+    ["pricing-goals", "pricer", "/account/desk/pricing-health", "Compare pricing goals"],
+    ["pricing-grades", "pricer", "/account/desk/pricing-health", "How accurate the forecasts are"],
     ["inventory", "seller", "/account/inventory"],
     ["inventory-item", "seller", item],
     ["sell-list", "trader", "/account/sell-list"],
@@ -857,6 +861,88 @@ async function panels(width, theme) {
     }
   }
   await context.close();
+}
+
+// What a sale ended as, and the selling pages around it, on a phone and a desktop.
+async function afterSale(width, theme) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: width < 600 ? 844 : 920 },
+    colorScheme: theme,
+    serviceWorkers: "block",
+  });
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+  const page = await context.newPage();
+  const review = "/checkout/sell/session/chk_one?readinessSnapshotId=srs_1&readinessSourceRevision=rev_7";
+  for (const [name, session, path, checked] of [
+    ["sale-review", "trader", review, true],
+    ["sale-confirmed", "trader", "/checkout/sell/session/chk_done/confirmation", true],
+    ["sale-confirmed-listed", "trader", "/checkout/sell/session/chk_listed/confirmation", true],
+    ["sale-confirmed-kept", "trader", "/checkout/sell/session/chk_kept/confirmation", true],
+    ["desk-offers", "trader", "/account/desk/offers", true],
+    ["offer-matches", "trader", "/account/offers/matches"],
+    ["offer-match", "trader", "/account/offers/matches/off_ready"],
+    ["turnaround", "seller", "/account/desk/turnaround"],
+  ]) {
+    await context.addCookies([
+      { name: "chase_sets_session", value: session, url: origin },
+      { name: "chase_sets_color_mode", value: theme, url: origin },
+    ]);
+    await visit(page, path);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    if (checked) await audit(page, page.locator("main"), theme);
+    await capture(page, name, theme);
+  }
+  await context.close();
+}
+
+// The top bar keeps each name on one line for a buyer, a seller with several sections and a
+// visitor, at every width it is laid out for.
+async function topBar() {
+  for (const width of [320, 390, 768, 1024, 1280]) {
+    const context = await browser.newContext({
+      baseURL: origin,
+      viewport: { width, height: width < 600 ? 844 : 920 },
+      colorScheme: "light",
+      serviceWorkers: "block",
+    });
+    await context.route("**/*", (route) =>
+      new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+    );
+    const page = await context.newPage();
+    for (const [who, session, path] of [
+      ["buyer", "shopper", "/account/purchases"],
+      ["seller", "earner", "/account/sales"],
+      ["visitor", null, "/items/charizard"],
+    ]) {
+      await context.clearCookies();
+      await context.addCookies([
+        ...(session ? [{ name: "chase_sets_session", value: session, url: origin }] : []),
+        { name: "chase_sets_color_mode", value: "light", url: origin },
+      ]);
+      await visit(page, path);
+      const broken = await page.locator('[data-shell-header-box="painted"]').evaluate((bar) => {
+        const names = [];
+        for (const control of bar.querySelectorAll("a, summary, button")) {
+          if (!control.checkVisibility()) continue;
+          const walker = document.createTreeWalker(control, NodeFilter.SHOW_TEXT);
+          for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+            if (!text.data.trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(text);
+            const tops = Array.from(range.getClientRects(), (box) => box.top);
+            if (Math.max(...tops) - Math.min(...tops) > 4) names.push(text.data.trim());
+          }
+        }
+        return names;
+      });
+      assert.deepEqual(broken, [], `the top bar keeps each name on one line for a ${who} at ${width}`);
+      await capture(page, "top-bar-" + who, "light");
+    }
+    await context.close();
+  }
 }
 
 // Everything in stock goes on sale from one tap on a phone, and Enter in a price only saves it.
@@ -1265,6 +1351,10 @@ try {
   await steadyRows();
   for (const js of [true, false]) await sellStock(js);
   await catalogBar();
+  await topBar();
+  for (const width of [390, 1280]) {
+    for (const theme of ["dark", "light"]) await afterSale(width, theme);
+  }
   await cancelOrder(390, "light", "none");
   await cancelOrder(390, "dark", "active");
   await cancelOrder(1280, "light", "none");

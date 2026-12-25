@@ -298,16 +298,27 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Ren
         </header>
         <section aria-label={p.money_figures()}>
             <dl class={Stats { surface: StatsSurface::Cards }}>
+                // The balance is what can be paid out. Pending is a figure of its own, with what it is
+                // waiting for one link away: a sale's money is pending until delivery and a clearance window.
                 <Stat
-                    label={p.money_available()}
+                    label={p.money_balance()}
                     value={money(t, &wallet.available_balance_amount, currency)}
-                    note={t.page_pending_balance(&money(t, &wallet.pending_balance_amount, currency))}
+                    note=""
+                    tone={StatTone::Neutral}
+                />
+                <Stat
+                    label={p.money_pending()}
+                    value={money(t, &wallet.pending_balance_amount, currency)}
+                    note={p.money_pending_note()}
                     tone={StatTone::Neutral}
                 />
                 if complete {
                     <Stat label={t.page_next_payout()} value={next.0} note={next.1} tone={StatTone::Neutral} />
                 }
             </dl>
+            <p class={(Muted, Under)}>
+                <a href={&on_marketplace("/help/selling/getting-paid")}>{p.money_how_paid()}</a>
+            </p>
         </section>
         if let Some(adjustment) = &screen.adjustment {
             <AdjustmentDialog t={t} p={p} adjustment={adjustment} />

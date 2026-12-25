@@ -10682,7 +10682,6 @@ pub struct HealthGoal {
     pub goal_id: String,
     pub goal_version: u64,
     pub parameters: BTreeMap<String, f64>,
-    pub required_curve_features: Vec<String>,
 }
 
 /// A goal's candidate run (`CandidateMetrics`).
@@ -10743,7 +10742,6 @@ pub struct HealthGrade {
     pub goal_version: u64,
     pub closed_on: String,
     pub forecast_kind: String,
-    pub model: String,
     pub horizon_days: f64,
     /// `disclosed` or `undisclosed`.
     pub status: String,

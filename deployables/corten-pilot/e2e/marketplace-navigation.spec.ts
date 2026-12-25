@@ -88,11 +88,11 @@ async function expectNotificationsRoute(page: Page) {
 async function expectPopulatedBottomNav(page: Page, testInfo: TestInfo, viewportWidth: number) {
   const bottom = bottomNav(page);
   await expect(bottom).toBeVisible();
-  for (const label of ["Browse", "Alerts", "Seller money"]) {
+  for (const label of ["Browse", "Alerts", "Money"]) {
     await expect(bottom.getByRole("link", { name: label, exact: true }), label).toBeVisible();
   }
   await expect(bottom.getByRole("link", { name: /^Buy Cart/ })).toBeVisible();
-  await expect(bottom.getByRole("link", { name: "Seller money", exact: true })).toHaveAttribute(
+  await expect(bottom.getByRole("link", { name: "Money", exact: true })).toHaveAttribute(
     "href",
     "/account/desk/money",
   );
@@ -194,13 +194,13 @@ test.describe("marketplace owner navigation", () => {
       "Sell List",
       "Pricing",
       "Channels",
-      "Seller money",
+      "Money",
       "Support",
       "Notifications",
     ]) {
       await expect(top.getByRole("link", { name: label, exact: true }), label).toBeVisible();
     }
-    await expect(top.getByRole("link", { name: "Seller money", exact: true })).toHaveAttribute(
+    await expect(top.getByRole("link", { name: "Money", exact: true })).toHaveAttribute(
       "href",
       "/account/desk/money",
     );
