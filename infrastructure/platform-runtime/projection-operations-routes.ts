@@ -177,11 +177,11 @@ export function createProjectionOperationsRoutes(runtime: ApiHostRuntime, option
       return actorResponse;
     }
 
-    const [wakeStatus, relay, schedulers] = await Promise.all([
-      loadWakeStatus(options.workSignalStore),
-      readWakeRelayStatus(options.controlPlane),
-      readWakeSchedulerStatus(options.controlPlane),
-    ]);
+    // One read at a time: these all use the small control pool that worker
+    // leases and readiness checks share, so one request must not fill it.
+    const wakeStatus = await loadWakeStatus(options.workSignalStore);
+    const relay = await readWakeRelayStatus(options.controlPlane);
+    const schedulers = await readWakeSchedulerStatus(options.controlPlane);
 
     const body = {
       ...wakeStatus,
@@ -442,11 +442,9 @@ async function readWakeStoreStatus(workSignalStore: ProjectionWakeStatusWorkSign
   }
 
   const now = Date.now();
-  const [intentSummary, intentBreakdown, checkpointSignals] = await Promise.all([
-    workSignalStore.summarizeProjectionWakeIntents(),
-    workSignalStore.summarizeProjectionWakeIntentBreakdown(),
-    workSignalStore.summarizeCheckpointSignals(),
-  ]);
+  const intentSummary = await workSignalStore.summarizeProjectionWakeIntents();
+  const intentBreakdown = await workSignalStore.summarizeProjectionWakeIntentBreakdown();
+  const checkpointSignals = await workSignalStore.summarizeCheckpointSignals();
 
   return {
     available: true,
@@ -494,10 +492,8 @@ async function readWakeRelayStatus(controlPlane: PlatformControlPlane | undefine
   }
 
   const now = Date.now();
-  const [leases, cursors] = await Promise.all([
-    controlPlane.listLeases(),
-    controlPlane.listProjectionWakeRelayCursors(),
-  ]);
+  const leases = await controlPlane.listLeases();
+  const cursors = await controlPlane.listProjectionWakeRelayCursors();
   const leaseRow = leases.find((lease) => String(lease.lease_name ?? "") === PROJECTION_WAKE_RELAY_ACTIVE_LEASE_NAME);
   const leaseExpiresAt = leaseRow ? parseTimestamp(leaseRow.expires_at) : null;
 

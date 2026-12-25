@@ -69,6 +69,11 @@ function allocate(total: bigint, quantity: number) {
   ];
 }
 
+/** A rate of one copy's market value, to the nearest cent. */
+export function marketRateCents(marketUnitAmount: string, rateBps: number): bigint {
+  return (moneyToCents(marketUnitAmount) * BigInt(rateBps) + 5000n) / 10000n;
+}
+
 export function receiptFact(quantity: number, input: ReceiptCost = { kind: "unknown" }): InventoryReceiptFact {
   assert(Number.isSafeInteger(quantity) && quantity > 0, "Invalid receipt quantity.");
   const cost = parseReceiptCost(input);
@@ -77,7 +82,7 @@ export function receiptFact(quantity: number, input: ReceiptCost = { kind: "unkn
   }
   if (cost.kind === "market-rate-v2") {
     const { marketUnitAmount, rateBps, deductionCents } = cost;
-    const unit = (moneyToCents(marketUnitAmount) * BigInt(rateBps) + 5000n) / 10000n - BigInt(deductionCents);
+    const unit = marketRateCents(marketUnitAmount, rateBps) - BigInt(deductionCents);
     const total = unit * BigInt(quantity);
     return {
       quantity,
