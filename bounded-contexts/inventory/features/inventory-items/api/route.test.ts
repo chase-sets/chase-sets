@@ -645,6 +645,8 @@ describe("inventory item routes", () => {
     ["fractional quantity", { quantity: 1.5, channel: "in-store", idempotencyKey: "sale-1" }],
     ["unknown channel", { quantity: 1, channel: "other-marketplace", idempotencyKey: "sale-1" }],
     ["blank key", { quantity: 1, channel: "other", idempotencyKey: " " }],
+    ["key over 200 characters", { quantity: 1, channel: "other", idempotencyKey: "k".repeat(201) }],
+    ["key that cannot be stored", { quantity: 1, channel: "other", idempotencyKey: "sale\u0000-1" }],
     ["caller sold time", { quantity: 1, channel: "other", idempotencyKey: "sale-1", soldAt: "2026-01-01" }],
     ["caller recorded time", { quantity: 1, channel: "other", idempotencyKey: "sale-1", recordedAt: "2026-01-01" }],
     ["currency", { quantity: 1, channel: "other", idempotencyKey: "sale-1", currencyCode: "USD" }],
@@ -660,6 +662,31 @@ describe("inventory item routes", () => {
 
     expect(response.status).toBe(400);
     expect(reduceItem).not.toHaveBeenCalled();
+  });
+
+  it("records an offline sale whose key is exactly at the limit", async () => {
+    const reduceItem = vi.fn<InventoryHoldCollisionServices["reduceItem"]>(async (params) => ({
+      itemId: params.itemId,
+      version: 2,
+      requestedQuantity: params.requestedQuantity,
+      appliedQuantity: params.requestedQuantity,
+      refusedQuantity: 0,
+      collision: null,
+    }));
+    const app = buildApp(createItemServices(), { holdCollisions: { reduceItem, projectors: [] } });
+    const idempotencyKey = "k".repeat(200);
+
+    const response = await app.request("/items/inv_1/offline-sales", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quantity: 1, channel: "in-store", idempotencyKey }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(reduceItem).toHaveBeenCalledWith(
+      expect.objectContaining({ offlineSale: expect.objectContaining({ idempotencyKey }) }),
+      context,
+    );
   });
 
   it("retains role and explicit confirmation checks for honor-offline sales", async () => {

@@ -2178,6 +2178,39 @@ describe("MCP runtime routes", () => {
     );
   });
 
+  it.each([
+    ["too long", "k".repeat(201), "The idempotency key must be 200 characters or fewer."],
+    ["not storable", "idem\u0000payout", "The idempotency key contains characters that cannot be used."],
+  ])("refuses an idempotency key that is %s before it reserves or runs anything", async (_name, key, message) => {
+    const handler = vi.fn<McpToolHandler>();
+    const reserve = vi.fn();
+    const app = createActorApp(actor, {
+      toolHandlers: { "settlement.request-payout": handler },
+      idempotencyStore: { reserve, complete: vi.fn(), abandon: vi.fn() } as never,
+    });
+
+    const response = await app.request("/", {
+      method: "POST",
+      body: JSON.stringify(
+        createRequest("tools/call", {
+          name: "settlement.request-payout",
+          arguments: {
+            accountId: "account_1",
+            amount: "25.00",
+            reason: "Seller requested payout.",
+            idempotencyKey: key,
+            confirmationText: "Request Payout.",
+          },
+          confirmation: { confirmed: true, text: "Request Payout." },
+        }),
+      ),
+    });
+
+    await expect(response.json()).resolves.toEqual(toolErrorResponse("request_1", message));
+    expect(reserve).not.toHaveBeenCalled();
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it("replays duplicate idempotent tool calls without invoking the handler again", async () => {
     const handler = vi.fn(async () => ({ payoutId: "payout_1", status: "requested" }));
     const app = createActorApp(actor, {

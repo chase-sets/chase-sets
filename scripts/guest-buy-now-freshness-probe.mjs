@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
+import { appendFileSync } from "node:fs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { normalizeString, readEnv, readOption } from "./lib/cli-options.mjs";
@@ -194,6 +195,7 @@ export function parseGuestBuyNowProbeArgs(argv, env = process.env) {
     convergenceProjectionNames:
       readOption(argv, "--convergence-projection-names") ??
       readEnv("GUEST_BUY_NOW_PROBE_CONVERGENCE_PROJECTION_NAMES", env),
+    summaryTitle: readOption(argv, "--summary-title"),
     skipNegativeProbe:
       readFlag(argv, "--skip-negative-probe") || readBoolean(readEnv("GUEST_BUY_NOW_PROBE_SKIP_NEGATIVE_PROBE", env)),
     checkedAt: readOption(argv, "--checked-at") ?? new Date().toISOString(),
@@ -1079,6 +1081,26 @@ export async function runProjectionConvergenceGate(options) {
   }
 
   return evidence;
+}
+
+export function renderProjectionConvergenceSummary(evidence, title) {
+  const { converged, convergedAfterMs, final } = evidence.gate;
+  const cells = [
+    converged ?? "unknown",
+    convergedAfterMs ?? "did not converge",
+    evidence.convergenceBudgetMs,
+    final?.laggingGroups?.join(", ") || "none",
+  ];
+  return [
+    `## ${title}`,
+    "",
+    "| Converged | Converged after (ms) | Budget (ms) | Lagging groups |",
+    "| --- | --- | --- | --- |",
+    `| ${cells.join(" | ")} |`,
+    "",
+    "This wait never fails the run by itself. The checks after it still apply their own limits.",
+    "",
+  ].join("\n");
 }
 
 async function observeBuyNowCheckout(options) {
@@ -1972,6 +1994,9 @@ async function main(argv, env = process.env) {
         outPath: options.outPath,
       });
       console.log(JSON.stringify(gateEvidence, null, 2));
+      if (options.summaryTitle && env.GITHUB_STEP_SUMMARY) {
+        appendFileSync(env.GITHUB_STEP_SUMMARY, renderProjectionConvergenceSummary(gateEvidence, options.summaryTitle));
+      }
       if (gateEvidence.gate.attempted && gateEvidence.gate.converged === false) {
         console.error(
           `WARNING: staging projections did not fully converge within ${gateEvidence.convergenceBudgetMs}ms before the Buy Now probe (lagging: ${gateEvidence.gate.final?.laggingGroups?.join(", ") || "unknown"}). Proceeding to probes; steady-state SLO breaches still fail loudly.`,

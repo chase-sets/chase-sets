@@ -2722,6 +2722,8 @@
     "team_cancel_title": "Cancel the invitation to {email}?",
     "team_cancel_text": "The link in their email stops working.",
     "team_past": "Past invitations",
+    "team_past_count_one": "{count} invitation",
+    "team_past_count_other": "{count} invitations",
     "team_accepted": "Accepted",
     "team_declined": "Declined",
     "team_cancelled": "Cancelled",

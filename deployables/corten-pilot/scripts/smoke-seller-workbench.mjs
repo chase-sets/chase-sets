@@ -1534,6 +1534,19 @@ async function searchStock(width, theme, js) {
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
   await expect(rows).toHaveCount(5);
   await onFirstScreen("Everything in stock");
+  if (width < 600) {
+    // A name is a full touch target without adding room of its own above the words.
+    const { missed, above, side } = await first.evaluate((link) => {
+      const words = document.createRange();
+      words.selectNodeContents(link);
+      const [text, card] = [words.getBoundingClientRect(), link.closest("tr").getBoundingClientRect()];
+      const middle = (text.top + text.bottom) / 2;
+      const missed = [-21, 0, 21].filter((y) => document.elementFromPoint(text.left + 4, middle + y) !== link);
+      return { missed, above: text.top - card.top, side: text.left - card.left };
+    });
+    assert.deepEqual(missed, [], `An item's name is easy to press at ${width}`);
+    assert.ok(above <= side + 6, `An item's name starts at its card's padding at ${width}: ${above} / ${side}`);
+  }
   for (const control of [box, search]) {
     const { height } = await control.boundingBox();
     assert.ok(
