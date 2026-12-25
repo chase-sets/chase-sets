@@ -130,9 +130,10 @@
 /* An item's name opens it. It is a link that reads as the name: the text colour, underlined when
    pointed at or focused. */
 .name {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
+  display: inline-block;
+  /* A full touch target that takes no more room than the name: the card keeps its own padding. */
+  margin-block: -0.625rem;
+  padding-block: 0.625rem;
   color: var(--color-text);
   text-decoration: none;
 }
@@ -204,6 +205,7 @@
 .table td {
   display: flex;
   gap: var(--space-3);
+  align-items: baseline;
   justify-content: space-between;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -337,7 +339,8 @@
     width: fit-content;
   }
   .table td.item > .name {
-    min-height: 0;
+    margin-block-start: 0;
+    padding-block: 0;
   }
   .table th {
     color: var(--color-text-secondary);
