@@ -82,6 +82,7 @@ describe("policy console API composition", () => {
     expect(ports?.sellerMarketNames).toBeDefined();
     expect(ports?.sellerMarketNames).toBe(bundle?.sellerMarketNames);
     expect(ports?.catalogCategoryAncestry).toBeTypeOf("function");
+    expect(ports?.sellerListingNames).toEqual(expect.any(Function));
     expect(entries.map(({ contextName }) => contextName)).toEqual(
       sourceOrder.flatMap(([owner, count]) => Array.from({ length: count }, () => owner)),
     );

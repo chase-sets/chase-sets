@@ -575,6 +575,11 @@ export const contextManifest = {
       purpose: "Read the categories above the ones a repricing policy can use, so two with one name can be told apart.",
     },
     {
+      portName: "sellerListingNames",
+      providedBy: "marketplace",
+      purpose: "Name a seller's own listings, so repricing activity says which item each row is about.",
+    },
+    {
       portName: "pricingPredicateConsumerPool",
       providedBy: "composition root",
       purpose: "Route Pricing predicate invalidation to the original Marketplace request terminal.",
