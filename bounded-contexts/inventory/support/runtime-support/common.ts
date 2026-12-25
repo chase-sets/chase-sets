@@ -12,6 +12,17 @@ export class InventoryDomainError extends Error {
   }
 }
 
+/** A stock reduction the item can't take: below zero, or below what its active holds need. */
+export class InsufficientStockError extends InventoryDomainError {
+  public constructor(
+    message: string,
+    public readonly reason: "below-zero" | "held",
+    public readonly heldQuantity: number,
+  ) {
+    super(message);
+  }
+}
+
 export function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
     throw new InventoryDomainError(message);
