@@ -258,10 +258,10 @@ describeDb("promoted Source Observation scenario seed database lifecycle", () =>
          alias_hash, reference_record_id, type_key, alias_text, normalized_alias_text, alias_language_code, alias_type,
          confidence, review_status, provider_key, source_category, source_profile_key, source_profile_version,
          mapping_fingerprint, policy_version
-       ) SELECT 'alias-' || status || reference_record_id, reference_record_id, 'expansion', status || ' name',
-           status || ' name', 'en', 'set-equivalent', 'exact', status, 'tcgdex', 'provider-observation', 'test', 'test',
+       ) SELECT 'alias-' || review || reference_record_id, reference_record_id, 'expansion', review || ' name',
+           review || ' name', 'en', 'set-equivalent', 'exact', review, 'tcgdex', 'provider-observation', 'test', 'test',
            'test', 'test'
-         FROM catalog_reference_records CROSS JOIN unnest(ARRAY['pending','accepted','auto-accepted']) AS status
+         FROM catalog_reference_records CROSS JOIN unnest(ARRAY['pending','accepted','auto-accepted']) AS review
          WHERE name='Base Set'`,
     );
     expect(added.rowCount).toBeGreaterThan(0);
