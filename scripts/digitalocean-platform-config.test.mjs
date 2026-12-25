@@ -260,6 +260,13 @@ function operatorGuard(run, name) {
 
 const advisoryEvaluatorSource = readFileSync(resolve("scripts/staging-advisory-evaluator.mjs"), "utf8");
 
+// Answers only the one Helm read the evaluator may make: the applied values of the staging platform release.
+function advisoryHelmStub(values) {
+  const args = ["get", "values", "chase-sets-platform", "--namespace", "chase-sets-platform", "--output", "json"];
+  return `if (JSON.stringify(process.argv.slice(2)) !== ${JSON.stringify(JSON.stringify(args))}) process.exit(64);
+process.stdout.write(${JSON.stringify(JSON.stringify(values))});\n`;
+}
+
 // Points the evaluator's helm and kubectl calls at Node stubs; everything else runs as written.
 function stubbedAdvisoryEvaluator() {
   return [
@@ -458,6 +465,7 @@ process.exit(failures.length ? 1 : 0);
         RUNNER_TEMP: root.replaceAll("\\", "/"),
         RELEASE_COMMIT: "a".repeat(40),
         GITHUB_SHA: "b".repeat(40),
+        GITHUB_WORKSPACE: root,
         STUB_REPOSITORY: resolve(".").replaceAll("\\", "/"),
         GITHUB_RUN_ID: "synthetic-run",
         GITHUB_RUN_ATTEMPT: "1",
@@ -597,7 +605,7 @@ async function executeAdvisoryPostWindow({
   };
   if (unreadable) image.global.image = { registry: "registry.digitalocean.com", tag: "not-a-release" };
   writeFileSync(script, stubbedAdvisoryEvaluator());
-  writeFileSync(helm, `process.stdout.write(${JSON.stringify(JSON.stringify(image))});\n`);
+  writeFileSync(helm, advisoryHelmStub(image));
   const members = [
     "platform-preview-wildcard-tls.yml",
     "platform-production.yml",
@@ -1126,7 +1134,7 @@ async function executeAdvisoryWait({
   writeFileSync(script, stubbedAdvisoryEvaluator());
   const kubectl = join(root, "kubectl.mjs");
   const helm = join(root, "helm.mjs");
-  const image = JSON.stringify({
+  const image = {
     global: {
       image: {
         registry: "registry.digitalocean.com",
@@ -1136,7 +1144,7 @@ async function executeAdvisoryWait({
         digest: `sha256:${"b".repeat(64)}`,
       },
     },
-  });
+  };
   const hookItems = helmHook
     ? [
         {
@@ -1147,7 +1155,7 @@ async function executeAdvisoryWait({
       ]
     : [];
   writeFileSync(kubectl, `process.stdout.write(${JSON.stringify(JSON.stringify({ items: hookItems }))});`);
-  writeFileSync(helm, `process.stdout.write(${JSON.stringify(image)});`);
+  writeFileSync(helm, advisoryHelmStub(image));
   let jobReads = 0;
   let memberCensusPasses = 0;
   const activeRun = (
@@ -7955,7 +7963,8 @@ cat "$GITHUB_OUTPUT"`,
           'evaluator="$RUNNER_TEMP/staging-advisory-evaluator"',
           'mkdir -p "$evaluator"',
           'git archive "$GITHUB_SHA" scripts/staging-advisory-evaluator.mjs | tar -x -C "$evaluator"',
-          `node "$evaluator/scripts/staging-advisory-evaluator.mjs" ${mode}\n`,
+          'cd "$evaluator"',
+          `node scripts/staging-advisory-evaluator.mjs ${mode}\n`,
         ].join("\n"),
       );
     }

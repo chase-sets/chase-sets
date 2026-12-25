@@ -317,7 +317,9 @@ function judgeWindowJob({ workflow, run, job, from, to, census }) {
     return null;
   }
   census.push(entry);
-  if (jobIsActive(job, run)) return `${workflow} run ${run.id} remained active at publication`;
+  if (jobIsActive({ ...job, completed_at: completed }, run)) {
+    return `${workflow} run ${run.id} remained active at publication`;
+  }
   if (["cancelled", "failure", "timed_out"].includes(job.conclusion)) {
     return `${workflow} run ${run.id} job ${job.name} ended ${job.conclusion} in the evidence window`;
   }

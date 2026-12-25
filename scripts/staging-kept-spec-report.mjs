@@ -2,7 +2,8 @@
 // Prints what one staging kept-spec list did, from its Playwright JSON report or, when the run ended before
 // reporting, from its progress file. Staging pages show live values, so only repo-derived metadata, counts and
 // fixed categories are printed. The workflow takes this file from its own commit; it imports only Node built-ins.
-// Usage: staging-kept-spec-report.mjs <system> <report> <progress> <spec...>
+// Usage: staging-kept-spec-report.mjs <system> <report> <progress> <spec...>, with the checkout that ran the
+// specs in GITHUB_WORKSPACE.
 import { existsSync, readFileSync } from "node:fs";
 import { relative } from "node:path";
 
@@ -76,7 +77,10 @@ try {
     };
     // Only the list's own spec files are printed; any other path (support files, stack-derived names) is withheld.
     const where = (location) => {
-      const file = relative(process.cwd(), String(location?.file ?? "")).replaceAll("\\", "/");
+      const file = relative(process.env.GITHUB_WORKSPACE ?? process.cwd(), String(location?.file ?? "")).replaceAll(
+        "\\",
+        "/",
+      );
       return knownSpecs.has(file) && Number.isSafeInteger(location?.line)
         ? `${file}:${location.line}`
         : "location withheld";

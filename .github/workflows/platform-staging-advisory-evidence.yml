@@ -179,7 +179,8 @@ jobs:
           evaluator="$RUNNER_TEMP/staging-advisory-evaluator"
           mkdir -p "$evaluator"
           git archive "$GITHUB_SHA" scripts/staging-advisory-evaluator.mjs | tar -x -C "$evaluator"
-          node "$evaluator/scripts/staging-advisory-evaluator.mjs" wait-admit
+          cd "$evaluator"
+          node scripts/staging-advisory-evaluator.mjs wait-admit
 
       - name: Seed staging Kubernetes scenario data
         id: scenario_seed
@@ -425,7 +426,10 @@ jobs:
               --reporter=json,./scripts/lib/playwright-progress-reporter.ts >/dev/null 2>&1; then
               failed_lists+=("$system")
             fi
-            node "$reporter/scripts/staging-kept-spec-report.mjs" "$system" "$report" "$progress" "$@" 2>/dev/null ||
+            (
+              cd "$reporter"
+              node scripts/staging-kept-spec-report.mjs "$system" "$report" "$progress" "$@"
+            ) 2>/dev/null ||
               echo "${system}: the Playwright report was unreadable; details withheld."
             echo "::endgroup::"
           }
@@ -515,7 +519,8 @@ jobs:
           evaluator="$RUNNER_TEMP/staging-advisory-evaluator"
           mkdir -p "$evaluator"
           git archive "$GITHUB_SHA" scripts/staging-advisory-evaluator.mjs | tar -x -C "$evaluator"
-          node "$evaluator/scripts/staging-advisory-evaluator.mjs" post-window
+          cd "$evaluator"
+          node scripts/staging-advisory-evaluator.mjs post-window
 
       - name: Summarize staging advisory evidence
         id: summarize
