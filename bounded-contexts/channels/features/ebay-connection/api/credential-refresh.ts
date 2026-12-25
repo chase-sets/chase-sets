@@ -223,10 +223,12 @@ export function createEbayCredentialRefresh(deps: {
       if (!deps.provider) return 0;
       const failures: unknown[] = [];
       const failed = (connectionId: string, error: unknown) => {
-        // An error's message may hold provider text, so only its name is logged.
+        // An error's message may hold provider text, so only its name and code are logged.
+        const code = error instanceof Error && "code" in error ? error.code : undefined;
         console.warn("[channels] an eBay credential could not be renewed", {
           connectionId,
           error: error instanceof Error ? error.name : "unknown",
+          ...(typeof code === "string" ? { code } : {}),
         });
         failures.push(error);
       };

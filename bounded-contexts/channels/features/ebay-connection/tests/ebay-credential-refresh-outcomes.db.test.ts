@@ -65,19 +65,23 @@ describe("ebay-credential-refresh-outcomes", () => {
           connectionId,
         ]);
 
-    it("renews the others when a credential without a schedule cannot be read", async () => {
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-      const r = await twoSellers();
-      await spoil(r.troubled);
-      await f.db().query("DELETE FROM channels_ebay_credential_refresh WHERE connection_id=$1", [r.troubled]);
-      f.advance(5400);
-      await expect(r.maintenance.sweep()).rejects.toMatchObject({ code: "unavailable" });
-      expect(await r.row(r.healthy)).toMatchObject({ schedule_generation: "2", last_outcome: "succeeded" });
-      expect(warn.mock.calls).toEqual([
-        [expect.any(String), { connectionId: r.troubled, error: "ChannelCredentialError" }],
-      ]);
-      warn.mockRestore();
-    });
+    it.each(["without a schedule", "that is due"])(
+      "renews the others when a credential %s cannot be read",
+      async (kind) => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const r = await twoSellers();
+        await spoil(r.troubled);
+        if (kind === "without a schedule")
+          await f.db().query("DELETE FROM channels_ebay_credential_refresh WHERE connection_id=$1", [r.troubled]);
+        f.advance(5400);
+        await expect(r.maintenance.sweep()).rejects.toMatchObject({ code: "unavailable" });
+        expect(await r.row(r.healthy)).toMatchObject({ schedule_generation: "2", last_outcome: "succeeded" });
+        expect(warn.mock.calls).toEqual([
+          [expect.any(String), { connectionId: r.troubled, error: "ChannelCredentialError", code: "unavailable" }],
+        ]);
+        warn.mockRestore();
+      },
+    );
 
     it("renews the others when an answer cannot be saved, and saves that one on a later sweep", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
