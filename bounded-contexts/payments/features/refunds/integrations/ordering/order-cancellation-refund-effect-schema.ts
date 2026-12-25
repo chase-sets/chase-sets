@@ -12,12 +12,15 @@ CREATE TABLE IF NOT EXISTS payments_order_cancellation_refund_effects (
   waiting_events jsonb NULL
 );
 
-ALTER TABLE payments_order_cancellation_refund_effects
-  ADD COLUMN IF NOT EXISTS waiting_events jsonb NULL;
-
 CREATE INDEX IF NOT EXISTS payments_order_cancellation_refund_effects_payment_idx
   ON payments_order_cancellation_refund_effects (payment_id, updated_at DESC)
   WHERE payment_id IS NOT NULL;
+`;
+
+// Runs at boot after the table is created, so a retained table has the column before anything reads it.
+export const paymentsOrderCancellationRefundEffectExpansionSchemaSql = `
+ALTER TABLE payments_order_cancellation_refund_effects
+  ADD COLUMN IF NOT EXISTS waiting_events jsonb NULL;
 `;
 
 export const paymentsOrderCancellationRefundEffectSchemaMigrations = [

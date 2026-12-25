@@ -27,9 +27,6 @@ CREATE TABLE IF NOT EXISTS payments_support_refund_effects (
   waiting_events jsonb NULL
 );
 
-ALTER TABLE payments_support_refund_effects
-  ADD COLUMN IF NOT EXISTS waiting_events jsonb NULL;
-
 CREATE UNLOGGED TABLE IF NOT EXISTS payments_return_label_sources (
   return_shipment_id text PRIMARY KEY,
   support_request_id text NOT NULL,
@@ -51,6 +48,12 @@ CREATE INDEX IF NOT EXISTS payments_support_refund_effects_order_idx
 
 CREATE INDEX IF NOT EXISTS payments_support_refund_effects_status_idx
   ON payments_support_refund_effects (status, updated_at DESC);
+`;
+
+// Runs at boot after the table is created, so a retained table has the column before anything reads it.
+export const paymentsSupportRefundEffectExpansionSchemaSql = `
+ALTER TABLE payments_support_refund_effects
+  ADD COLUMN IF NOT EXISTS waiting_events jsonb NULL;
 `;
 
 export const paymentsSupportRefundEffectSchemaMigrations = [
