@@ -350,7 +350,9 @@ fn the_reasons_and_words_are_the_incumbent_s() {
 mod sql {
     use super::*;
     use crate::postgres::support::*;
-    use chase_sets_easypost::{Error as Carrier, LIMIT, Order, PURCHASE_LIMIT, REFUND_REQUESTS};
+    use chase_sets_easypost::{
+        Error as Carrier, LIMIT, Order, PURCHASE_LIMIT, REFUND_REQUESTS, Refusal, Unsold,
+    };
 
     #[test]
     fn the_carrier_is_asked_for_the_return_that_was_recorded() {
@@ -367,10 +369,18 @@ mod sql {
 
     #[test]
     fn only_a_purchase_that_surely_bought_nothing_is_final() {
-        assert_eq!(unsold(Carrier::NoRate).unwrap().0, UNSUPPORTED);
+        let before = |error| {
+            unsold(&Unsold::Nothing(Refusal {
+                error,
+                name: Refusal::PROVIDER,
+                message: String::new(),
+            }))
+        };
+        assert_eq!(before(Carrier::NoRate).unwrap().0, UNSUPPORTED);
         for status in [400, 401, 402, 404, 422, 429, 499] {
-            let reason = unsold(Carrier::Refused(status)).unwrap().0;
-            assert_eq!(reason, PROVIDER_ERROR, "{status}");
+            let refused = Carrier::Refused(status);
+            assert_eq!(before(refused).unwrap().0, PROVIDER_ERROR, "{status}");
+            assert!(unsold(&Unsold::Unknown(refused)).is_none(), "{status}");
         }
         for unknown in [
             Carrier::Refused(408),
@@ -380,7 +390,8 @@ mod sql {
             Carrier::Unreachable,
             Carrier::Unreadable,
         ] {
-            assert!(unsold(unknown).is_none(), "{unknown:?}");
+            assert!(before(unknown).is_none(), "{unknown:?}");
+            assert!(unsold(&Unsold::Unknown(unknown)).is_none(), "{unknown:?}");
         }
     }
 

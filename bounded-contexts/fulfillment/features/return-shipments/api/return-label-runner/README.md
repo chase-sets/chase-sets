@@ -54,10 +54,11 @@ The support label job differs in these too:
 
 - The return's request is recorded with the reservation of its label's purchase, and a
   label that was not sold with the failed purchase and the end of the work.
-- Only an answer that says no label was sold fails a purchase: no rate for the service,
-  or a refusal (4xx, but not 408). After anything else the purchase stays pending, and
-  the purchase reconciliation finds out what became of it. The incumbent looks for the
-  label at once, and fails the purchase when it finds none yet.
+- A purchase fails at once only when it ended before the label was asked for: no rate for
+  the service, or a refusal of the shipment (4xx, but not 408). After anything else, any
+  refusal of the label itself included, the purchase stays pending, and the purchase
+  reconciliation finds out what became of it. The incumbent looks for the label at once,
+  and fails the purchase when it finds none yet.
 - A return and its purchase keep a general sentence about the failure. The incumbent
   keeps what the carrier said, which can repeat an address.
 - A pass claims nothing after its first three seconds and asks nothing after five. What

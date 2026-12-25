@@ -764,7 +764,7 @@ it.skipIf(!config)(
         console.info("d: refusals");
 
         // Labels the carrier does not sell.
-        for (const id of ["unrated", "unserved", "refused", "unpaid"]) {
+        for (const id of ["unrated", "unserved", "refused"]) {
           await cases(id);
           await asks(id);
         }
@@ -775,9 +775,6 @@ it.skipIf(!config)(
           ...unbought("unserved"),
           "new refused": { status: 422, body: refusal },
           ...unbought("refused"),
-          "new unpaid": rated("unpaid"),
-          "POST eps_unpaid/buy": { status: 402, body: refusal },
-          ...unbought("unpaid"),
         });
         await both("e-unsold");
         const saying = await all(
@@ -789,7 +786,6 @@ it.skipIf(!config)(
         const unserved = "USPS does not offer this service for the return's package.";
         const unsold = (status: number) => `EasyPost refused the return label (status ${status}).`;
         expect(saying).toEqual([
-          { reason: "provider-error", detail: unsold(402), message: unsold(402) },
           { reason: "provider-error", detail: unsold(422), message: unsold(422) },
           { reason: "unsupported-parcel", detail: unserved, message: unserved },
         ]);
@@ -911,7 +907,7 @@ it.skipIf(!config)(
           "POST eps_lost/buy": { hangsUp: true },
           "GET lost": bought("lost"),
           "new gone": rated("gone"),
-          "POST eps_gone/buy": { status: 500, body: refusal },
+          "POST eps_gone/buy": { status: 402, body: refusal },
           ...unbought("gone"),
         });
         await alone("l-unknown");
@@ -990,7 +986,7 @@ const RECEIPTS: string[] = [
   "c-later=ran 5 1 1 flowless:issue:flow-unsupported placeless:issue:address-unreadable planless:issue:package-missing unsent:issue:source-missing | flowless:issue:error placeless:issue:error planless:issue:error unsent:issue:error | new sourceless, POST eps_sourceless/buy | sourceless+requested sourceless+label-ready",
   "c-open=flowless:issue:2:2 placeless:issue:2:2 planless:issue:2:2 unsent:issue:2:2",
   "d-refused=ran 6 0 0 unlinked:issue:invalid-return-linkage kept:issue:invalid-return-linkage lineless:issue:invalid-return-linkage weightless:issue:duplicate-authorization ended:issue:policy-cancelled other:issue:invalid-return-linkage | unlinked:issue:refused kept:issue:refused lineless:issue:refused weightless:issue:refused ended:issue:refused other:issue:refused |  | ",
-  "e-unsold=ran 4 0 0 unrated:issue:carrier-no-rate unserved:issue:carrier-no-rate refused:issue:carrier-refused-422 unpaid:issue:carrier-refused-402 | unrated:issue:refused unserved:issue:refused refused:issue:refused unpaid:issue:refused | new unrated, new unserved, new refused, new unpaid, POST eps_unpaid/buy | unrated+requested unrated+label-purchase-failed unserved+requested unserved+label-purchase-failed refused+requested refused+label-purchase-failed unpaid+requested unpaid+label-purchase-failed",
+  "e-unsold=ran 3 0 0 unrated:issue:carrier-no-rate unserved:issue:carrier-no-rate refused:issue:carrier-refused-422 | unrated:issue:refused unserved:issue:refused refused:issue:refused | new unrated, new unserved, new refused | unrated+requested unrated+label-purchase-failed unserved+requested unserved+label-purchase-failed refused+requested refused+label-purchase-failed",
   "f-standing=ran 5 3 0 failed:issue:not-purchased told:issue:not-purchased | failed:issue:refused told:issue:refused |  | failed+label-purchase-failed",
   "f-open=pending:issue:1:5",
   "g-cancelled=ran 8 5 2 rejected:void:refund-refused down:void:carrier-refused-500 custody:void:record-refused | rejected:void:refused down:void:error custody:void:error | GET eps_taken, POST eps_taken/refund, GET eps_before, GET eps_rejected, POST eps_rejected/refund, GET eps_down, GET eps_custody, POST eps_custody/refund | taken+label-voided before+label-voided",
@@ -1006,7 +1002,7 @@ const RECEIPTS: string[] = [
   "k-incumbent-waits=- | 0 | open",
   "k-incumbent=- | new back, POST eps_back/buy",
   "k-native-waits=not due",
-  "l-unknown=ran 3 0 0 lost:issue:carrier-unreachable gone:issue:carrier-refused-500 unread:issue:context-unreadable | new lost, POST eps_lost/buy, new gone, POST eps_gone/buy | over+requested over+label-ready back+requested back+label-ready lost+requested gone+requested | gone:issue:1:1 lost:issue:1:1 unread:issue:1:1",
+  "l-unknown=ran 3 0 0 lost:issue:carrier-unreachable gone:issue:carrier-refused-402 unread:issue:context-unreadable | new lost, POST eps_lost/buy, new gone, POST eps_gone/buy | over+requested over+label-ready back+requested back+label-ready lost+requested gone+requested | gone:issue:1:1 lost:issue:1:1 unread:issue:1:1",
   "l-incumbent=gone:issue:refused unread:issue:error | new lost, POST eps_lost/buy, GET lost, new gone, POST eps_gone/buy, GET gone, GET ?page_size=100",
   "l-claimed=ran 2 2 0 |  |  | gone:issue:2:5 lost:issue:2:5",
   "l-found=ran 2 1 1 gone:not-purchased | GET gone, GET ?page_size=100, GET lost | lost+label-ready | gone:issue:2:5 lost:issue:2:5",

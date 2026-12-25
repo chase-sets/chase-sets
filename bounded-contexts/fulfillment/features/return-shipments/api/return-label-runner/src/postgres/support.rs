@@ -11,7 +11,7 @@ use crate::{
         UNLINKED, UNSUPPORTED, marks, remedy_id, return_id,
     },
 };
-use chase_sets_easypost::{EasyPost, Error as Carrier, Order, RefundStatus};
+use chase_sets_easypost::{EasyPost, Error as Carrier, Order, RefundStatus, Unsold};
 use chase_sets_projection_runner::postgres::{
     Audit, Endpoint, Error, Handler,
     append::{Context, Decided, now},
@@ -265,11 +265,10 @@ async fn issue(
     let label = match bought {
         Ok(label) => label,
         Err(error) => {
-            let error = error.error();
-            // Any other error leaves it unknown whether a label was bought. The
-            // operation stays open, and the purchase reconciliation finds out.
-            let Some((reason, detail)) = unsold(error) else {
-                return Err(Fault::Failed(error.code()));
+            // Any other error leaves the operation open, and the purchase
+            // reconciliation finds out whether a label was bought.
+            let Some((reason, detail)) = unsold(&error) else {
+                return Err(Fault::Failed(error.error().code()));
             };
             let mode = easypost.mode().as_str();
             steps
@@ -284,7 +283,7 @@ async fn issue(
                     finish(handler, work).await
                 })
                 .await?;
-            return Ok(End::Refused(error.code()));
+            return Ok(End::Refused(error.error().code()));
         }
     };
     let bought = Bought {
@@ -490,10 +489,13 @@ fn purchase(return_id: &str) -> String {
     format!("return-shipment:{return_id}:purchase-label")
 }
 
-/// Why the carrier sold no label, for the return and for its operation. None when it may
-/// have sold one.
-pub(crate) fn unsold(error: Carrier) -> Option<(&'static str, String)> {
-    match error {
+/// Why the carrier will sell no label, for the return and for its operation. None once the
+/// label itself was asked for, whatever the answer, and when the carrier gave no answer.
+pub(crate) fn unsold(error: &Unsold) -> Option<(&'static str, String)> {
+    let Unsold::Nothing(refusal) = error else {
+        return None;
+    };
+    match refusal.error {
         Carrier::NoRate => Some((
             UNSUPPORTED,
             "USPS does not offer this service for the return's package.".into(),
