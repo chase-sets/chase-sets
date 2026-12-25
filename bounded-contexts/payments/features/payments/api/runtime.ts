@@ -88,6 +88,7 @@ import {
 } from "../integrations/fraud-alerts/fraud-alert-projection";
 import { buildPaymentProjectionHandlers } from "../read-model/projection";
 import {
+  assignSavedCheckoutInstrumentsToSetupGrant,
   getAccountPayment,
   getPaymentById,
   findPaymentIdByProcessorReference,
@@ -1647,7 +1648,10 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       publishedAt,
     );
 
-  /** Publishes the account's saved methods. The transaction holds the account's lock. */
+  /**
+   * Publishes the account's saved methods, for that account whoever caused the change. The transaction
+   * holds the account's lock.
+   */
   async function publishCheckoutAffordances(
     accountId: AccountId,
     context: EventStoreContext,
@@ -1663,7 +1667,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         payload: payload as never,
         occurredAt: publishedAt as never,
       })),
-      context,
+      context: { ...context, audit: { ...context.audit, forAccountId: accountId } },
     });
   }
 
@@ -1819,6 +1823,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                   auditAction: "payment-reconciliation-saved",
                 },
               );
+              await publishCheckoutAffordances(payment.buyer_account_id as AccountId, context, {
+                db,
+                eventStore,
+                lock,
+              });
             }
           }
           return { repaired, attention: null };
@@ -2271,7 +2280,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         if (history.state === "completed" || !instrument) return instrument;
         const accountId = instrument.account_id as AccountId;
         // Remove never re-sends: a locally removed instrument completes with zero detach and zero audit.
+        // It publishes, because the attempt that removed it may have stopped before it did.
         if (instrument.readiness === "removed") {
+          await withAccountLock(accountId, (transaction) =>
+            publishCheckoutAffordances(accountId, context, transaction),
+          );
           await attempt.complete({ instrumentId: instrument.instrument_id, auditId: null });
           return instrument;
         }
@@ -2339,7 +2352,10 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       // Every save holds the account's lock from its grant read to its commit. Recording under the
       // same lock orders the two: a save that committed first is swept below, and a save that starts
       // afterwards reads the grant as revoked and stores the method as removed.
-      await withAccountLock(accountId, ({ db }) => recordRevokedAgentGrant(db, { accountId, agentGrantId, revokedAt }));
+      await withAccountLock(accountId, async ({ db }) => {
+        await recordRevokedAgentGrant(db, { accountId, agentGrantId, revokedAt });
+        await assignSavedCheckoutInstrumentsToSetupGrant(db, { accountId, agentGrantId });
+      });
       const instrumentIds: string[] = [];
       let alreadyRemoved = 0;
       let detached = 0;
@@ -2428,8 +2444,12 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         });
         instrumentIds.push(instrument.instrument_id);
       }
-      if (instrumentIds.length > 0)
-        await withAccountLock(accountId, (transaction) => publishCheckoutAffordances(accountId, context, transaction));
+      // An earlier run may have removed methods and stopped before it published them.
+      await withAccountLock(accountId, async (transaction) => {
+        const saved = await listSavedCheckoutInstruments(transaction.db, accountId);
+        if (saved.some((instrument) => instrument.agent_grant_id === agentGrantId))
+          await publishCheckoutAffordances(accountId, context, transaction);
+      });
 
       return {
         detached,
@@ -3422,6 +3442,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 auditAction: "setup-webhook-saved",
               });
               operationKey = saved.operationKey;
+              await publishCheckoutAffordances(setupSession.account_id as AccountId, context, transaction);
             }
             return { received: true, ignored: false };
           }
@@ -3465,6 +3486,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 performedByAccountId: instrument.account_id,
                 createdAt: webhookEvent.occurredAt,
               });
+              await publishCheckoutAffordances(instrument.account_id as AccountId, context, transaction);
             }
             return { received: true, ignored: !instrument };
           }
@@ -3609,6 +3631,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                     isDefault: true,
                     auditAction: "payment-consent-saved",
                   });
+                  await publishCheckoutAffordances(payment.buyer_account_id as AccountId, context, transaction);
                 }
               }
               await commandHandler({
