@@ -626,11 +626,16 @@ export const VERIFY_STATIC_SURFACES = {
   },
   "check:corten-paint-drift": {
     classification: MAY_NARROW,
-    rule: "Corten pilot CSS paint literals or the reviewed paint budget and guard",
-    evidence: ["scripts/check-corten-paint-drift.mjs:1-18", "packages/design-system/CORTEN_PAINT_BUDGET.json:1"],
+    rule: "Corten pilot CSS paint literals, the surface roles, or the reviewed paint budget and guard",
+    evidence: ["scripts/check-corten-paint-drift.mjs:1-14", "packages/design-system/CORTEN_PAINT_BUDGET.json:1"],
     include: [
       ...prefix("deployables/corten-pilot"),
-      ...exact("packages/design-system/CORTEN_PAINT_BUDGET.json", "scripts/check-corten-paint-drift.mjs"),
+      ...exact(
+        "packages/design-system/CORTEN_PAINT_BUDGET.json",
+        "packages/design-system/INK_FOIL_LANGUAGE.md",
+        "packages/design-system/src/primitives/layout.tsx",
+        "scripts/check-corten-paint-drift.mjs",
+      ),
     ],
   },
   "check:corten-semantic-css": {

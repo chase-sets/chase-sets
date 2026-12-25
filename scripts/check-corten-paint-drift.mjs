@@ -8,15 +8,10 @@ import { normalizeRelative, repoRoot } from "./lib/repo.mjs";
 const baselineRelativePath = "packages/design-system/CORTEN_PAINT_BUDGET.json";
 const governedPrefix = "deployables/corten-pilot/";
 const surfaceRolePath = "deployables/corten-pilot/platform/src/surface.rs";
-const colorLiteralPattern = /#[0-9a-fA-F]{3,8}|\b(?:rgb|rgba|hsl|hsla)\(/g;
-const semanticPaintFiles = [
-  "deployables/corten-pilot/marketplace/src/views/batch_documents_page.css",
-  "deployables/corten-pilot/marketplace/src/views/channels_page.css",
-  "deployables/corten-pilot/marketplace/src/views/imports_page.css",
-  "deployables/corten-pilot/marketplace/src/views/packing_slips_page.css",
-  "deployables/corten-pilot/marketplace/src/views/pricing_health_page.css",
-  "deployables/corten-pilot/marketplace/src/views/search_page.css",
-];
+const reactSurfacePath = "packages/design-system/src/primitives/layout.tsx";
+const languagePath = "packages/design-system/INK_FOIL_LANGUAGE.md";
+const colorLiteralPattern =
+  /#[0-9a-fA-F]{3,8}\b|(?<![\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|(?<![\w-])(?:white|black)(?![\w-])/g;
 
 function isGoverned(relativePath) {
   return (
@@ -29,7 +24,7 @@ function isGoverned(relativePath) {
 }
 
 export function countPaintLiterals(source) {
-  return source.match(colorLiteralPattern)?.length ?? 0;
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").match(colorLiteralPattern)?.length ?? 0;
 }
 
 export async function collectCortenPaintCounts({ rootDir = repoRoot } = {}) {
@@ -71,10 +66,39 @@ export function compareCortenPaintCounts(current, baseline) {
   return violations.sort((left, right) => left.localeCompare(right, "en"));
 }
 
+/** Only the platform's copies of the kit still hold raw paint. An app's page may not, budget or no budget. */
 export function checkSemanticPaintFiles(current) {
-  return semanticPaintFiles
-    .filter((file) => (current[file] ?? 0) > 0)
-    .map((file) => `${file}: must use semantic design tokens; raw paint literals are not allowed.`);
+  return Object.entries(current)
+    .filter(([file, count]) => count > 0 && /^deployables\/corten-pilot\/(?:admin|marketplace|public)\//.test(file))
+    .map(([file]) => `${file}: must use semantic design tokens; raw paint literals are not allowed.`);
+}
+
+/**
+ * React's Surface, Corten's Surface and the language document name the same roles. A role that only
+ * one of them knows is a second visual language.
+ */
+export function checkSurfaceRoles({ react, corten, language }) {
+  const roles = {
+    [reactSurfacePath]: [
+      ...(/interface SurfaceOwnProps\b[^}]*?\belevation\?:([^;]*);/.exec(react)?.[1] ?? "").matchAll(/"([a-z-]+)"/g),
+    ].map(([, role]) => role),
+    [surfaceRolePath]: [
+      ...(/pub enum Elevation \{([\s\S]*?)\n\}/.exec(corten)?.[1] ?? "").matchAll(/^\s*([A-Z][A-Za-z]*),/gm),
+    ].map(([, role]) => role.replace(/(?<!^)[A-Z]/g, "-$&").toLowerCase()),
+    [languagePath]: [
+      ...(/^## Semantic Roles\r?\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(language)?.[1] ?? "").matchAll(
+        /^\| `([a-z-]+)` \|/gm,
+      ),
+    ].map(([, role]) => role),
+  };
+  const all = [...new Set(Object.values(roles).flat())].sort();
+  return Object.entries(roles).flatMap(([file, known]) =>
+    known.length === 0
+      ? [`${file}: no surface roles found; keep the shape this guard reads, or teach it the new one.`]
+      : all
+          .filter((role) => !known.includes(role))
+          .map((role) => `${file}: surface role "${role}" is missing; the three lists of roles must match.`),
+  );
 }
 
 /**
@@ -303,6 +327,11 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...compareLocalNoticeCounts(notices, baseline.notices),
     ...checkSemanticPaintFiles(current),
     ...checkSpotlightTheme(views),
+    ...checkSurfaceRoles({
+      react: readFileSync(path.join(rootDir, reactSurfacePath), "utf8"),
+      corten: readFileSync(path.join(rootDir, surfaceRolePath), "utf8"),
+      language: readFileSync(path.join(rootDir, languagePath), "utf8"),
+    }),
     ...checkQuietOpeners(views),
     ...checkSharedHoverFill(readAppStyles(rootDir)),
     ...checkTouchHover({ ...styles, ...readAppStyles(rootDir) }),
