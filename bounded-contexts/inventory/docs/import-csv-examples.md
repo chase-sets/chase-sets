@@ -33,6 +33,10 @@ cat_seed_charizard_base_set,Main shelf,2,Raw,Near Mint,75.00,USD,box-a-001,125.0
 
 Use `storageLocation` for the visible active storage location name. `storageLocationId` is still accepted and is what the current-inventory export uses so reuploads target the exact same storage location.
 
+A location name must match exactly; only case and spaces around the name make no difference. A name with the same words and numbers but other spacing, punctuation or character forms, such as `back-room` for `Back Room`, is refused, and the message suggests the location it could mean. A name that more than one active location has is refused too.
+
+An import counts what earlier imports wrote even when the stock list has not caught up yet, so importing the same Replace file twice in a row sets the same totals. The check before Import still reads the list. It can refuse a row that the import would have accepted, but it never changes stock. An item just added by hand counts once the stock list shows it.
+
 Option columns may use Catalog dimension ids or visible dimension labels. Option values may use option ids, codes, or visible labels.
 
 `acquisitionCostAmount` and `acquisitionCostCurrencyCode` are optional, but must be supplied together. The currency is the seller-authored uppercase three-letter acquisition denomination; imports do not infer or convert it.
@@ -105,6 +109,8 @@ A seller can have several inventory items for one product at one storage locatio
 | Several items, and the totals differ | Rejected. Nothing in the file says which item to change, so change each one from its stock page. |
 
 The import does not keep the grader or certificate number of a row, only that it had both, so it never matches a row to an item by certificate number. When one of several graded cards is sold, change that card from its stock page.
+
+An `add` row for an eBay graded card with a grader and a certificate number always creates an item of its own. Any other `add` row changes the oldest item, or creates one when there is none.
 
 A row that would take stock below what active holds need, or below zero, is rejected when it is imported, and none of it is applied. The other rows still import.
 

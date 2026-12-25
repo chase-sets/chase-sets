@@ -47,6 +47,9 @@ export const severalEntriesMessage =
 export const severalEntriesToReduceMessage =
   "You have more than one stock entry for this item at this location, and no single one has enough for this row to take away. This row was not imported. Change each entry from its stock page.";
 
+export const unreadableStockMessage =
+  "We can't read this item's stock history, so its stock can't change. This row was not imported. Contact support.";
+
 /** What a row says when its item cannot give up the stock the row takes away. */
 export function insufficientStockMessage(
   quantityMode: InventoryImportQuantityMode,

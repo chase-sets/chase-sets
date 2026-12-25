@@ -4,6 +4,8 @@
 // return-condition-disputed (seller disputed within the window; needs a
 // support release) or straight through to the existing processing,
 // refund-requested, and failed terminal states once the gate opens.
+// A row with status awaiting-source only keeps events whose decision is waiting on a read model;
+// the decision replaces it. Events still waiting on any row are kept in waiting_events.
 export const paymentsSupportRefundEffectSchemaSql = `
 CREATE TABLE IF NOT EXISTS payments_support_refund_effects (
   support_request_id text PRIMARY KEY,
@@ -21,7 +23,8 @@ CREATE TABLE IF NOT EXISTS payments_support_refund_effects (
   return_delivered_at timestamptz NULL,
   refund_release_due_at timestamptz NULL,
   return_condition_disputed_at timestamptz NULL,
-  return_shipping_deduction_amount numeric(12, 2) NOT NULL DEFAULT 0
+  return_shipping_deduction_amount numeric(12, 2) NOT NULL DEFAULT 0,
+  waiting_events jsonb NULL
 );
 
 CREATE UNLOGGED TABLE IF NOT EXISTS payments_return_label_sources (
@@ -47,6 +50,12 @@ CREATE INDEX IF NOT EXISTS payments_support_refund_effects_status_idx
   ON payments_support_refund_effects (status, updated_at DESC);
 `;
 
+// Runs at boot after the table is created, so a retained table has the column before anything reads it.
+export const paymentsSupportRefundEffectExpansionSchemaSql = `
+ALTER TABLE payments_support_refund_effects
+  ADD COLUMN IF NOT EXISTS waiting_events jsonb NULL;
+`;
+
 export const paymentsSupportRefundEffectSchemaMigrations = [
   {
     migrationId: "20260718_payments_support_refund_effect_return_columns",
@@ -65,5 +74,10 @@ export const paymentsSupportRefundEffectSchemaMigrations = [
     statements: [
       "ALTER TABLE payments_support_refund_effects ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;",
     ],
+  },
+  {
+    migrationId: "20261225_payments_support_refund_effect_waiting_events",
+    description: "Keep the events a support refund effect has not been able to decide yet",
+    statements: ["ALTER TABLE payments_support_refund_effects ADD COLUMN IF NOT EXISTS waiting_events jsonb NULL;"],
   },
 ] as const;

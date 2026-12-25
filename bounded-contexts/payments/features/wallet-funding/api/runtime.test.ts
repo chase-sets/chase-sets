@@ -987,10 +987,12 @@ describe("wallet-funding-route-isolation", () => {
       { method: "POST", path: "/account/wallet-fundings" },
       { method: "POST", path: "/account/wallet-fundings/:fundingId/refunds" },
     ]);
+    // The one operator action on refunds mounts between the two, under its own prefix.
+    const operator = [{ method: "POST", path: "/admin/refunds/:refundId/resume" }];
     const finalRoutes = routes(buildPaymentsApi(services));
-    expect(finalRoutes).toEqual([...delta, ...routes(inherited)]);
-    expect(finalRoutes.slice(1)).not.toEqual([...delta, ...routes(inherited)]);
-    expect([...delta, ...routes(inherited).reverse()]).not.toEqual(finalRoutes);
+    expect(finalRoutes).toEqual([...delta, ...operator, ...routes(inherited)]);
+    expect(finalRoutes.slice(1)).not.toEqual([...delta, ...operator, ...routes(inherited)]);
+    expect([...delta, ...operator, ...routes(inherited).reverse()]).not.toEqual(finalRoutes);
   });
   it("does not expose a funding through order Payment detail and leaves checkout routes mounted", async () => {
     const h = harness();
