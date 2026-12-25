@@ -169,6 +169,9 @@ open. Resume the recorded refund instead (step 4).
      little later each time (5 minutes at first, an hour at most).
      `payments_work_claims.last_error` for the operation holds the last
      failure. Nothing needs doing, and the buyer has been told nothing.
+   - `awaiting-source` means the refund has not been decided yet, because
+     Payments had not read the order or its payment when it was asked for.
+     Nothing is reserved and nothing has been sent. See step 11.
    - `refund-requested` means the processor has the refund.
    - `manual-review` means the refund is parked: Payments stopped submitting
      it and it waits for an operator. `failure_message` says why and
@@ -186,7 +189,8 @@ open. Resume the recorded refund instead (step 4).
      yet recorded as issued is recorded as failed and the buyer is emailed. A
      refund already recorded as issued stays as recorded; see step 7. Either
      way a `payments_reconciliation_runs` row of kind
-     `refund-processor-failure` holds the processor's reason.
+     `refund-processor-failure` holds the processor's reason code when it
+     gave one.
    - Key held for another request: the processor answered that it holds the
      refund's request key for different contents, so it will never take this
      request under that key. No outcome is recorded and the buyer is not
@@ -195,10 +199,20 @@ open. Resume the recorded refund instead (step 4).
      request can no longer be repeated safely. Processor outages, timeouts,
      rate limits and access faults only ever end here. No outcome is recorded
      and the buyer is not emailed. The processor stores its first answer to a
-     request key and repeats it, including a server error (5xx). A refund
-     whose first answer was a stored server error therefore gets that answer
-     on every submission, waits out the 23 hours, and then needs a resume,
-     which gives it a new key.
+     request key and repeats it, including a server error (5xx) and a
+     rejection that is not final, such as a processor balance too low for the
+     refund. A refund whose first answer was stored this way therefore gets
+     that answer on every submission, also after the cause has gone, waits
+     out the 23 hours, and then needs a resume, which gives it a new key.
+
+   The reasons Payments records for a submission that did not complete
+   (`failure_message`, `payments_work_claims.last_error`, attention items and
+   the `payments.refund-failed` event) are its own fixed sentences, each
+   ending in one of `processor-refused`, `processor-key-conflict`,
+   `processor-no-answer`, `processor-unavailable`, `processor-access`,
+   `processor-balance`, `processor-rejected` or `request-failed`, followed by
+   the processor's own error code when it gave one. The processor's message
+   text is not recorded.
 3. Payments keeps the recorded amount reserved on the payment while the refund
    is parked, so later refunds for the same order cannot exceed what the buyer
    paid.
@@ -216,8 +230,9 @@ open. Resume the recorded refund instead (step 4).
      the key for another request, or the key is older than 23 hours.
    - `at-processor`: the processor already holds this refund for the recorded
      amount. The waiting records are closed and nothing is sent. The refund
-     completes when the processor's report arrives; if it does not, ask the
-     Payments owner to have the processor event redelivered.
+     completes when the processor's report arrives. If it has not arrived
+     after an hour, Payment reconciliation asks the processor and lists the
+     refund; see step 12.
    - `completed`: the refund was already recorded as issued and the processor
      still holds it; the waiting records are closed.
    - `not-parked`: there was nothing to resume.
@@ -244,7 +259,7 @@ open. Resume the recorded refund instead (step 4).
    use. Record the run id on the support request.
 6. A refund whose resumed request is refused again is parked again without a
    second buyer email. Do not resume it repeatedly; escalate to the Payments
-   owner with the processor's reason from `failure_message`.
+   owner with the reason from `failure_message`.
 7. A refund that was recorded as issued and that the processor then failed has
    had its seller reversal and its order refund recorded although the buyer
    was not paid. It is parked for attention and cannot be put back in line: a
@@ -254,22 +269,56 @@ open. Resume the recorded refund instead (step 4).
 8. An order event whose refund cannot be reserved at all, for example because
    the payment has no processor reference, blocks that order's stream in the
    refund effect projection. Correct the cause, then use the blocked-stream
-   retry. A refund that only arrived before its payment was captured is
-   delivered again by itself.
+   retry. A refund that only arrived before its payment was captured waits
+   as in step 11 and is decided without anyone's help.
 9. After a rollback to a release from before this procedure, refunds that are
-   still waiting are not submitted and are not marked finished. They continue
-   after the roll-forward. Parked refunds stay parked.
+   still waiting on the processor are not submitted and are not marked
+   finished. They continue after the roll-forward. Parked refunds stay
+   parked. Refund decisions that are `awaiting-source` are not taken up by
+   such a release either, and an event of the same refund that it delivers
+   meanwhile can be applied without effect. Before rolling back, let the
+   reconciliation passes take up what is waiting (step 11 lists what is
+   left). If the rollback cannot wait, note the orders that are still
+   `awaiting-source`. They are taken up after the roll-forward, and the
+   Payments owner then checks each of them for support events delivered in
+   between.
 10. The processor reports a refund it failed through its `refund.failed` and
     `refund.updated` events. Both must be enabled on the Payments webhook
     endpoint; the endpoint check lists an event that is not.
 11. A cancellation or support refund is decided from what Payments has read
     of the order and of its payment. While the order, its cancellation or a
-    recorded capture has not been read yet, the refund effect projection asks
-    for its event again and decides nothing, and the events behind it in that
-    projection wait with it. This clears by itself once
-    `payments-order-input-projection` and `payments-payment-projection` have
-    caught up. If either has the order's or the payment's stream blocked, use
-    the blocked-stream retry there first. An effect that is `skipped` with
-    "Captured payment was not found" had no capture recorded when it was
-    decided; a payment of a cancelled order that is captured later is refunded
-    when its capture is delivered.
+    recorded capture has not been read yet, the refund effect projection
+    tries the decision a few more times within about two seconds. If it
+    still cannot be made, the event is kept on the refund effect row
+    (`waiting_events`, with the row `awaiting-source` when nothing was
+    decided for it before) and the projection goes on, so the refunds of
+    other orders are not held and a release's projection sync ends normally.
+    - Every Payment reconciliation run tries the waiting decisions again, in
+      the order their events were recorded, and the refund is then reserved
+      and submitted as usual. No one has to do anything once
+      `payments-order-input-projection` and `payments-payment-projection`
+      have caught up. A wait is never recorded as `skipped`.
+    - A decision that has waited more than ten minutes is reported by every
+      run as an attention item of kind `refund-effect`, with the order and
+      the reason it waits. The reason names the read model that is behind.
+      If that read model has the order's or the payment's stream blocked,
+      use the blocked-stream retry there; the next run then decides the
+      refund. A run lists at most 50 per effect table and adds one item that
+      says how many more are waiting.
+    - A reason that starts with "The refund could not be reserved" means the
+      read models have caught up and the refund itself is refused as things
+      stand, as in step 8. It stays listed. Escalate to the Payments owner.
+    - An effect that is `skipped` with "Captured payment was not found" had
+      no capture recorded when it was decided; a payment of a cancelled order
+      that is captured later is refunded when its capture is delivered.
+12. A refund the processor was handed and whose completion Payments has not
+    recorded after an hour is looked up at the processor by Payment
+    reconciliation, ten per run, longest unchecked first. Nothing is sent and
+    nothing is recorded from the answer. A refund still under way at the
+    processor is left alone. The run reports an attention item for the
+    refund's provider operation when the processor no longer holds it, holds
+    it for another amount, or has completed it while its report was never
+    applied here; and, once a day has passed, when the processor could not be
+    asked. Escalate each to the Payments owner, who has the processor event
+    redelivered or reviews the refund. A further item says how many were not
+    checked in that run.
