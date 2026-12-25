@@ -4150,13 +4150,14 @@ jobs:
             scripts/lib/cli-options.mjs \
             scripts/lib/output-file.mjs \
             | tar -x -C "$restore_point_tool"
-          node "$restore_point_tool/scripts/production-db-restore-point.mjs" \
+          cd "$restore_point_tool"
+          node ./scripts/production-db-restore-point.mjs \
             --source-cluster-id "$source_cluster_id" \
             --pre-migrate-state-key "$pre_migrate_state_key" \
             --production-marker-commit "$production_marker_commit" \
             --helm-release "$CHASE_SETS_HELM_RELEASE" \
             --helm-namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
-            --out artifacts/release-health/production-db-restore-point.json \
+            --out "$GITHUB_WORKSPACE/artifacts/release-health/production-db-restore-point.json" \
             --github-output "$GITHUB_OUTPUT"
 
       - name: Install Argo Rollouts kubectl plugin for production

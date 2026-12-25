@@ -4593,6 +4593,7 @@ describe("DigitalOcean platform configuration", () => {
           GITHUB_RUN_ID: "100",
           GITHUB_RUN_ATTEMPT: "1",
           GITHUB_OUTPUT: join(root, "github-output"),
+          GITHUB_WORKSPACE: root.replaceAll("\\", "/"),
           RUNNER_TEMP: join(root, "runner-temp").replaceAll("\\", "/"),
           RELEASE_COMMIT: "a".repeat(40),
           RELEASE_MODE: "normal",
