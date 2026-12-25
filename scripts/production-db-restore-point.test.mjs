@@ -155,6 +155,128 @@ describe("production database restore point", () => {
     });
   });
 
+  describe("keyed to the production marker and the Helm revision", () => {
+    const markerCommit = "f".repeat(40);
+    const markerOptions = {
+      ...baseOptions,
+      preMigrateStateKey: "",
+      productionMarkerCommit: markerCommit,
+      helmRelease: "chase-sets-platform",
+      helmNamespace: "chase-sets-platform",
+    };
+    const history = (...entries) => entries.map(([revision, status]) => ({ revision, status }));
+    const keyAt = (revision) => `production-marker:${markerCommit}/helm-revision:${revision}`;
+
+    // One provider and one Helm release shared by consecutive runs, as in production.
+    function production(helmHistory) {
+      const state = { history: helmHistory, forks: [], calls: [] };
+      const run = (runId, checkedAt, overrides = {}) =>
+        createProductionDbRestorePoint(
+          { ...markerOptions, workflowRunId: runId, checkedAt, ...overrides },
+          {
+            now: () => Date.parse(checkedAt),
+            execFile: async (command, args) => {
+              state.calls.push([command, ...args]);
+              if (command === "helm") {
+                if (state.history instanceof Error) throw state.history;
+                return {
+                  stdout: typeof state.history === "string" ? state.history : JSON.stringify(state.history),
+                };
+              }
+              if (args[1] === "fork") {
+                state.forks.push({ id: `db-${runId}`, name: args[2], status: "online", createdAt: checkedAt });
+                return { stdout: "" };
+              }
+              if (args[1] === "list" && args.includes("--output")) {
+                return { stdout: JSON.stringify(state.forks) };
+              }
+              if (args[1] === "list") {
+                return {
+                  stdout: state.forks.map((f) => [f.id, f.name, f.status, f.createdAt].join("\t")).join("\n"),
+                };
+              }
+              throw new Error(`Unexpected call: ${command} ${args.join(" ")}`);
+            },
+          },
+        );
+      return { state, run };
+    }
+
+    it("takes a new fork after a release that reached Helm failed and was rolled back", async () => {
+      const { state, run } = production(history([1575, "superseded"], [1576, "deployed"]));
+      const first = await run("100", "2026-06-28T09:30:00.000Z");
+      expect(first.record.preMigrateState.key).toBe(keyAt(1576));
+
+      // Revision 1577 ran the migration hook and failed; 1578 restored the workloads. The marker did not move.
+      state.history = history([1576, "superseded"], [1577, "failed"], [1578, "deployed"]);
+      const second = await run("101", "2026-06-28T10:30:00.000Z");
+
+      expect(second.passesRestorePointGate).toBe(true);
+      expect(second.record.preMigrateState.key).toBe(keyAt(1578));
+      expect(second.record.restorePointReuse).toMatchObject({ status: "none", reused: false });
+      expect(second.record.restorePoint.clusterId).toBe("db-101");
+      expect(state.forks.map((fork) => fork.id)).toEqual(["db-100", "db-101"]);
+    });
+
+    it("takes a new fork while an interrupted upgrade is still pending", async () => {
+      const { state, run } = production(history([1576, "deployed"]));
+      await run("100", "2026-06-28T09:30:00.000Z");
+      state.history = history([1576, "deployed"], [1577, "pending-upgrade"]);
+      const second = await run("101", "2026-06-28T10:30:00.000Z");
+      expect(second.record.restorePoint.clusterId).toBe("db-101");
+    });
+
+    it("still reuses the fork after a release that failed before Helm", async () => {
+      const { state, run } = production(history([1576, "deployed"]));
+      await run("100", "2026-06-28T09:30:00.000Z");
+      const second = await run("101", "2026-06-28T10:30:00.000Z");
+      expect(second.record.restorePointReuse).toMatchObject({ reused: true, reusedClusterId: "db-100" });
+      expect(state.forks).toHaveLength(1);
+      expect(state.calls.find(([command]) => command === "helm")).toEqual([
+        "helm",
+        "history",
+        "chase-sets-platform",
+        "--namespace",
+        "chase-sets-platform",
+        "--output",
+        "json",
+      ]);
+    });
+
+    it.each([
+      ["the command fails", Object.assign(new Error("token=do-not-print"), { code: 1, stderr: "do-not-print" })],
+      ["the output is not JSON", "do-not-print"],
+      ["the history is empty", "[]"],
+      ["a revision is not a positive integer", '[{"revision":1576},{"revision":"1577"}]'],
+    ])("refuses a required fork when %s", async (_case, helmHistory) => {
+      const { state, run } = production(helmHistory);
+      const result = await run("100", "2026-06-28T09:30:00.000Z");
+      expect(result.passesRestorePointGate).toBe(false);
+      expect(result.record.errors).toContain(
+        "Production Helm history could not be read, so the pre-migrate state is unknown.",
+      );
+      expect(JSON.stringify(result.record)).not.toContain("do-not-print");
+      expect(state.calls.filter(([command]) => command === "doctl")).toEqual([]);
+    });
+
+    it.each([
+      ["a PITR release", { skip: true, skipReason: "pitr" }, "skipped"],
+      ["an emergency bypass", { bypass: true, releaseMode: "emergency", emergencyReference: "incident" }, "bypassed"],
+    ])("does not block %s on an unreadable Helm history", async (_case, overrides, expected) => {
+      const { run } = production(new Error("unreachable"));
+      const result = await run("100", "2026-06-28T09:30:00.000Z", overrides);
+      expect(result.passesRestorePointGate).toBe(true);
+      expect(result.record).toMatchObject({ result: expected, preMigrateState: { key: null, fingerprint: null } });
+    });
+
+    it("keeps an explicit state key as given, without reading Helm", async () => {
+      const { state, run } = production(new Error("Helm should not be read"));
+      const result = await run("100", "2026-06-28T09:30:00.000Z", { preMigrateStateKey: "operator-key" });
+      expect(result.record.preMigrateState.key).toBe("operator-key");
+      expect(state.calls.filter(([command]) => command === "helm")).toEqual([]);
+    });
+  });
+
   it("fails closed when required deployment context is missing", async () => {
     const result = await createProductionDbRestorePoint(
       { ...baseOptions, sourceClusterId: "", releaseCommit: "main" },
@@ -714,6 +836,9 @@ describe("production database restore point", () => {
         GITHUB_OUTPUT: "github-output.txt",
         RELEASE_COMMIT: "b".repeat(40),
         PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY: basePreMigrateStateKey,
+        PRODUCTION_MARKER_COMMIT: "c".repeat(40),
+        CHASE_SETS_HELM_RELEASE: "release-env",
+        CHASE_SETS_KUBERNETES_NAMESPACE: "namespace-env",
         GITHUB_RUN_ID: "456",
         GITHUB_RUN_ATTEMPT: "1",
         PRODUCTION_DB_RESTORE_POINT_SKIP: "true",
@@ -729,6 +854,9 @@ describe("production database restore point", () => {
       sourceClusterId: "db_cli",
       releaseCommit: "b".repeat(40),
       preMigrateStateKey: basePreMigrateStateKey,
+      productionMarkerCommit: "c".repeat(40),
+      helmRelease: "release-env",
+      helmNamespace: "namespace-env",
       workflowRunId: "456",
       workflowRunAttempt: "1",
       skip: true,
@@ -739,6 +867,22 @@ describe("production database restore point", () => {
       preflightMinAgeHours: 6,
       reuseFreshnessHours: 6,
       preflightHoldNames: [],
+    });
+  });
+
+  it("reads the state key inputs the way the deploy step passes them", () => {
+    const options = parseProductionDbRestorePointArgs(
+      [
+        ...["--source-cluster-id", "", "--pre-migrate-state-key", ""],
+        ...["--production-marker-commit", "c".repeat(40), "--helm-release", "release", "--helm-namespace", "namespace"],
+      ],
+      { PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY: "" },
+    );
+    expect(options.preMigrateStateKey || null).toBeNull();
+    expect(options).toMatchObject({
+      productionMarkerCommit: "c".repeat(40),
+      helmRelease: "release",
+      helmNamespace: "namespace",
     });
   });
 

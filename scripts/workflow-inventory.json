@@ -15356,6 +15356,15 @@
               "artifact": null
             },
             {
+              "id": null,
+              "name": "Configure production marker recovery context",
+              "uses": "./.github/actions/production-marker-recovery-context",
+              "run": false,
+              "if": "env.SHOULD_DEPLOY != 'false'",
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
               "id": "production_restore_point",
               "name": "Create production database restore point",
               "uses": null,
@@ -15369,15 +15378,6 @@
                 "steps.release_lock.outputs.emergency_reference",
                 "steps.release_lock.outputs.release_mode"
               ],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Configure production marker recovery context",
-              "uses": "./.github/actions/production-marker-recovery-context",
-              "run": false,
-              "if": "env.SHOULD_DEPLOY != 'false'",
-              "outputReferences": [],
               "artifact": null
             },
             {

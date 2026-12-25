@@ -21,6 +21,7 @@ export const DEFAULT_PRODUCTION_DB_RESTORE_POINT_FORK_TIMEOUT_MS = 75 * 60 * 100
 export const DEFAULT_PRODUCTION_DB_RESTORE_POINT_FORK_POLL_INTERVAL_MS = 30 * 1000;
 export const DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS = 6;
 
+const HELM_HISTORY_TIMEOUT_MS = 60 * 1000;
 const DATABASE_AVAILABLE_STATUSES = new Set(["online"]);
 const DATABASE_FAILURE_STATUSES = new Set(["error", "errored", "failed"]);
 const SAFE_DATABASE_SUMMARY_FORMAT = "ID,Name,Status,Created";
@@ -39,6 +40,9 @@ export function parseProductionDbRestorePointArgs(argv, env = process.env) {
       readOption(argv, "--pre-migrate-state-key") ??
       readEnv("PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY", env) ??
       readEnv("PRODUCTION_DB_RESTORE_POINT_STATE_KEY", env),
+    productionMarkerCommit: readOption(argv, "--production-marker-commit") ?? readEnv("PRODUCTION_MARKER_COMMIT", env),
+    helmRelease: readOption(argv, "--helm-release") ?? readEnv("CHASE_SETS_HELM_RELEASE", env),
+    helmNamespace: readOption(argv, "--helm-namespace") ?? readEnv("CHASE_SETS_KUBERNETES_NAMESPACE", env),
     workflowRunId: readOption(argv, "--workflow-run-id") ?? readEnv("GITHUB_RUN_ID", env),
     workflowRunAttempt: readOption(argv, "--workflow-run-attempt") ?? readEnv("GITHUB_RUN_ATTEMPT", env),
     releaseMode: readOption(argv, "--release-mode") ?? readEnv("RELEASE_MODE", env) ?? "normal",
@@ -100,6 +104,34 @@ export function buildPreMigrateStateFingerprint(preMigrateStateKey) {
     .update(String(preMigrateStateKey ?? "").trim())
     .digest("hex")
     .slice(0, 16);
+}
+
+// The marker moves only after a release succeeds, but migrations run in a Helm hook before that. Helm records a
+// revision before it runs hooks, so the revision separates a database that a failed release may have migrated from
+// the one its restore point was taken from.
+async function resolvePreMigrateStateKey(options, exec) {
+  const explicitKey = emptyToNull(options.preMigrateStateKey);
+  const markerCommit = emptyToNull(options.productionMarkerCommit);
+  if (explicitKey || !markerCommit) {
+    return { key: explicitKey, errors: [] };
+  }
+  try {
+    const { stdout } = await exec(
+      "helm",
+      ["history", options.helmRelease, "--namespace", options.helmNamespace, "--output", "json"],
+      { maxBuffer: 1024 * 1024 * 4, timeout: HELM_HISTORY_TIMEOUT_MS },
+    );
+    const revisions = JSON.parse(stdout).map((entry) => entry.revision);
+    if (revisions.length > 0 && revisions.every((revision) => Number.isSafeInteger(revision) && revision > 0)) {
+      return { key: `production-marker:${markerCommit}/helm-revision:${Math.max(...revisions)}`, errors: [] };
+    }
+  } catch {
+    // Helm errors can quote release values, so the record gets only the fixed message below.
+  }
+  return {
+    key: null,
+    errors: ["Production Helm history could not be read, so the pre-migrate state is unknown."],
+  };
 }
 
 export async function createDigitalOceanDatabaseFork(options, exec) {
@@ -265,8 +297,12 @@ export async function runProductionDbRestorePoint(options, dependencies = {}) {
 export async function createProductionDbRestorePoint(options, dependencies = {}) {
   const normalizedDependencies = normalizeDependencies(dependencies);
   const exec = normalizedDependencies.execFile;
-  const errors = validateOptions(options);
-  const preMigrateStateKey = emptyToNull(options.preMigrateStateKey);
+  const preMigrateState = await resolvePreMigrateStateKey(options, exec);
+  const preMigrateStateKey = preMigrateState.key;
+  const errors = validateOptions({ ...options, preMigrateStateKey });
+  if (!options.bypass && !options.skip) {
+    errors.push(...preMigrateState.errors);
+  }
   const preMigrateStateFingerprint = preMigrateStateKey ? buildPreMigrateStateFingerprint(preMigrateStateKey) : null;
   const baseRecord = {
     schemaVersion: PRODUCTION_DB_RESTORE_POINT_VERSION,

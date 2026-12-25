@@ -4435,8 +4435,29 @@ describe("DigitalOcean platform configuration", () => {
     );
     expect(restorePointStep).toContain("Using production database cluster id from Terraform plan.");
     expect(restorePointStep).toContain("git fetch origin production");
-    expect(restorePointStep).toContain('pre_migrate_state_key="production-marker:${production_marker_commit}"');
     expect(restorePointStep).toContain('--pre-migrate-state-key "$pre_migrate_state_key"');
+  });
+
+  it("keys the restore point to the live Helm revision, not the production marker alone", () => {
+    const steps = parse(platformProductionWorkflow).jobs["deploy-production"].steps;
+    const position = (name) => {
+      const index = steps.findIndex((step) => step.name === name);
+      expect(index, name).toBeGreaterThan(-1);
+      return index;
+    };
+    const restorePoint = position("Create production database restore point");
+    // Reading Helm needs the production Kubernetes context; the fork must still precede every production mutation.
+    expect(position("Configure production marker recovery context")).toBeLessThan(restorePoint);
+    expect(restorePoint).toBeLessThan(position("Install production DOKS ingress and certificate add-ons"));
+    expect(restorePoint).toBeLessThan(position("Capture production rollback target"));
+    expect(restorePoint).toBeLessThan(position("Terraform apply"));
+    expect(restorePoint).toBeLessThan(position("Deploy production Kubernetes release"));
+
+    const { run } = steps[restorePoint];
+    expect(run).toContain('--production-marker-commit "$production_marker_commit"');
+    expect(run).toContain('--helm-release "$CHASE_SETS_HELM_RELEASE"');
+    expect(run).toContain('--helm-namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"');
+    expect(run).not.toContain('"production-marker:');
   });
 
   it("gives an audited emergency restore-point bypass precedence over the routine PITR skip (#6270)", () => {
