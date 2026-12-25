@@ -87,6 +87,7 @@ describe("payments atomic webhook inbox (real Postgres)", () => {
       createPaymentSession: unused,
       cancelPayment: unused,
       retrievePaymentResult: unused,
+      closePayment: unused,
       createRefund: vi.fn(async () => ({
         processorName: "stripe" as const,
         processorRefundReference: "re_webhook",

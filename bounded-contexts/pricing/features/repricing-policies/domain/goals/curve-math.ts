@@ -52,9 +52,11 @@ export const toSignedMoneyAmount = (value: number): SignedMoneyAmount =>
 const BASIS_POINTS = 10_000n;
 
 /**
- * Net Proceeds per unit at a cent-valued price: the price less each overhead
- * term's relative part, capped, plus its fixed part. It is signed, so a loss
- * stays visible, and continuous, like the app's objective; with no caps it equals
+ * Net Proceeds per unit at a cent-valued price: the price less the platform fee,
+ * whose cap covers its relative and fixed parts together as Commercial Terms
+ * charges it, and less seller handling, whose cap covers only its relative part.
+ * It is signed, so a loss stays visible, and continuous, like the app's
+ * objective; with no caps it equals
  * the app's `price x (1 - relative) - static`. Terms add exactly in sub-cent
  * basis-point units (a cent x 10,000, a million to the currency unit) and only
  * the total becomes a number, so break-even is exactly zero and a sub-cent profit
@@ -68,31 +70,24 @@ export function netProceedsAtPrice(price: number, terms: SellerOverheadTerms): n
 export function netProceedsInMillionths(priceCents: bigint, terms: SellerOverheadTerms): bigint {
   return (
     priceCents * BASIS_POINTS -
-    unitOverhead(
-      priceCents,
-      terms.platformFeeRelativeBps,
-      terms.platformFeeFixedPerUnitAmount,
+    capped(
+      priceCents * BigInt(terms.platformFeeRelativeBps) + basisPointUnits(terms.platformFeeFixedPerUnitAmount),
       terms.platformFeeCapPerUnitAmount,
     ) -
-    unitOverhead(
-      priceCents,
-      terms.sellerHandlingRelativeBps,
-      terms.sellerHandlingFixedPerUnitAmount,
-      terms.sellerHandlingCapPerUnitAmount,
-    )
+    capped(priceCents * BigInt(terms.sellerHandlingRelativeBps), terms.sellerHandlingCapPerUnitAmount) -
+    basisPointUnits(terms.sellerHandlingFixedPerUnitAmount)
   );
 }
 
-/** One overhead term in sub-cent basis-point units; Economics admits only integer basis points. */
-function unitOverhead(
-  priceCents: bigint,
-  relativeBps: number,
-  fixed: SellerOverheadTerms["platformFeeFixedPerUnitAmount"],
-  relativeCap: SellerOverheadTerms["platformFeeCapPerUnitAmount"],
-): bigint {
-  const relative = priceCents * BigInt(relativeBps);
-  const cap = relativeCap === null ? null : moneyToCents(relativeCap.amount) * BASIS_POINTS;
-  return (cap === null || relative < cap ? relative : cap) + moneyToCents(fixed.amount) * BASIS_POINTS;
+/** Money in sub-cent basis-point units; Economics admits only integer basis points. */
+function basisPointUnits(money: SellerOverheadTerms["platformFeeFixedPerUnitAmount"]): bigint {
+  return moneyToCents(money.amount) * BASIS_POINTS;
+}
+
+function capped(units: bigint, cap: SellerOverheadTerms["platformFeeCapPerUnitAmount"]): bigint {
+  if (cap === null) return units;
+  const capUnits = basisPointUnits(cap);
+  return units < capUnits ? units : capUnits;
 }
 
 function isPositive(value: number | null): value is number {

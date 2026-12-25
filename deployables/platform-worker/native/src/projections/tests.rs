@@ -2877,6 +2877,12 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
         if s == jobs::EASYPOST_MODE {
             return Some("test".into());
         }
+        if let Some(i) = jobs::VOYAGE.iter().position(|name| *name == s) {
+            return Some(EMBEDS[i].into());
+        }
+        if let Some(i) = jobs::GOOGLE_SHOPPING.iter().position(|name| *name == s) {
+            return Some(QUEUES[i].into());
+        }
         if s == jobs::EMAIL_PROVIDER {
             return Some("amazon-ses".into());
         }
@@ -2913,6 +2919,20 @@ const ACCOUNT: [&str; 6] = [
     "arn:aws:ses:us-east-1:000000000000:identity/example.test",
 ];
 
+/// The settings `jobs::VOYAGE` names, in its order: the incumbent's defaults.
+const EMBEDS: [&str; 7] = [
+    "fixture-key",
+    "voyage-4-lite",
+    "128",
+    "15000",
+    "4",
+    "500",
+    "10000",
+];
+
+/// The settings `jobs::GOOGLE_SHOPPING` names, in its order.
+const QUEUES: [&str; 4] = ["dry-run", "100", "25", "200"];
+
 /// A private endpoint beside the category's.
 fn job_socket(index: usize) -> String {
     CATEGORY_SOCKET.replace("test", &format!("job-{index}"))
@@ -2924,9 +2944,12 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
     use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
     use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
+    use chase_sets_discovery_embedding_enrichment_runner::postgres as search_embeddings;
+    use chase_sets_discovery_google_shopping_sync_runner::postgres as google_shopping;
     use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
     use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
     use chase_sets_inventory_channel_sku_rematch_runner::postgres as sku_rematch;
+    use chase_sets_marketplace_managed_offer_work_runner::postgres as managed_offers;
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
@@ -2971,6 +2994,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <opportunities::Backfill as Job>::SCHEDULE.name,
                 "marketplace.review-opportunity-backfill.run"
+            ),
+            (
+                <managed_offers::ManagedOfferWork as Job>::SCHEDULE.name,
+                "marketplace.managed-offer-work.run"
+            ),
+            (
+                <managed_offers::ManagedOfferRecovery as Job>::SCHEDULE.name,
+                "marketplace.managed-offer-recovery.run"
             ),
             (
                 <wallets::SpendHolds as Job>::SCHEDULE.name,
@@ -3059,6 +3090,18 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 ebay_receipts::ReceiptExpiry::SCHEDULE.name,
                 "channels.ebay-account-deletion-receipt-expiry.run"
+            ),
+            (
+                search_embeddings::Enrichment::SCHEDULE.name,
+                "discovery.search-embedding-enrichment.run"
+            ),
+            (
+                <google_shopping::Maintenance as Job>::SCHEDULE.name,
+                "discovery.google-shopping-maintenance.run"
+            ),
+            (
+                <google_shopping::Diagnostics as Job>::SCHEDULE.name,
+                "discovery.google-shopping-diagnostics.run"
             ),
             (
                 <order_observations::OrderObservations as Job>::SCHEDULE.name,
@@ -3308,6 +3351,111 @@ fn only_the_jobs_that_ask_easypost_come_with_its_account() {
         Some("https://easypost.example.test/v2"),
     ));
     assert!(config(&edits).is_none());
+}
+
+#[test]
+fn only_the_job_that_asks_voyage_comes_with_its_account() {
+    let voyage = job_config(&[]).unwrap().voyage.unwrap();
+    assert_eq!(
+        *voyage.settings(),
+        chase_sets_discovery_voyage::Settings::default()
+    );
+    assert!(jobs::JOBS.iter().any(|j| j.name() == jobs::EMBEDDING));
+    let [key, model, numbers @ ..] = jobs::VOYAGE;
+    for bad in [None, Some(""), Some("a key")] {
+        assert!(job_config(&[(key, bad)]).is_none(), "{bad:?}");
+    }
+    for bad in [None, Some(""), Some("a model")] {
+        assert!(job_config(&[(model, bad)]).is_none(), "{bad:?}");
+    }
+    for name in numbers {
+        assert!(job_config(&[(name, Some("1"))]).is_some(), "{name}");
+        for bad in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("-1"),
+            Some("+5"),
+            Some("1.5"),
+        ] {
+            assert!(job_config(&[(name, bad)]).is_none(), "{name} {bad:?}");
+        }
+    }
+    // A batch Voyage takes, and a request that ends within a pass.
+    let [batch, timeout, ..] = numbers;
+    for (name, most, more) in [(batch, "1000", "1001"), (timeout, "45000", "45001")] {
+        assert!(job_config(&[(name, Some(most))]).is_some(), "{name}");
+        assert!(job_config(&[(name, Some(more))]).is_none(), "{name}");
+    }
+    // None of it comes without the job.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::EMBEDDING, s));
+    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.extend(jobs::VOYAGE.map(|name| (name, None)));
+    assert!(job_config(&edits).unwrap().voyage.is_none());
+    for kept in jobs::VOYAGE {
+        let mut edits = edits.clone();
+        edits.retain(|(name, _)| *name != kept);
+        assert!(job_config(&edits).is_none(), "{kept}");
+    }
+}
+
+#[test]
+fn only_the_jobs_that_queue_work_for_google_come_with_what_they_queue() {
+    use chase_sets_discovery_google_shopping_sync_runner::{Mode, Settings};
+    assert!(
+        jobs::QUEUING
+            .iter()
+            .all(|name| jobs::JOBS.iter().any(|j| j.name() == *name))
+    );
+    let given = |edits: &[(&str, Option<&str>)]| job_config(edits).unwrap().google_shopping;
+    let settings = |mode| Some(Settings::new(mode, 100.0, 25.0, 200.0));
+    assert_eq!(given(&[]), settings(Mode::DryRun));
+    let [mode, numbers @ ..] = jobs::GOOGLE_SHOPPING;
+    assert_eq!(given(&[(mode, Some("live"))]), settings(Mode::Live));
+    // Work is never sent because the worker did not say.
+    for bad in [None, Some(""), Some("Live"), Some("test")] {
+        assert!(job_config(&[(mode, bad)]).is_none(), "{bad:?}");
+    }
+    for name in numbers {
+        // The worker's own setting is any positive number.
+        for good in ["0.5", "1e+21"] {
+            assert!(job_config(&[(name, Some(good))]).is_some(), "{name} {good}");
+        }
+        for bad in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("-1"),
+            Some("NaN"),
+            Some("inf"),
+        ] {
+            assert!(job_config(&[(name, bad)]).is_none(), "{name} {bad:?}");
+        }
+    }
+    // They come with either job, and not without both.
+    let off: Vec<Vec<String>> = jobs::QUEUING
+        .iter()
+        .map(|job| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s)))
+        .map(Vec::from)
+        .collect();
+    let both = off.concat();
+    let without = |names: &[String]| {
+        let edits: Vec<_> = names.iter().map(|name| (name.as_str(), None)).collect();
+        job_config(&edits)
+    };
+    for one in &off {
+        assert!(without(one).unwrap().google_shopping.is_some());
+    }
+    assert!(without(&both).is_none());
+    let mut edits: Vec<_> = both.iter().map(|name| (name.as_str(), None)).collect();
+    edits.extend(jobs::GOOGLE_SHOPPING.map(|name| (name, None)));
+    assert!(job_config(&edits).unwrap().google_shopping.is_none());
+    for kept in jobs::GOOGLE_SHOPPING {
+        let mut edits = edits.clone();
+        edits.retain(|(name, _)| *name != kept);
+        assert!(job_config(&edits).is_none(), "{kept}");
+    }
 }
 
 #[test]

@@ -1,65 +1,92 @@
 name: Platform Production Marker Recovery Receipt
 
+# Automatic deploys are dispatched with GITHUB_TOKEN, so GitHub sends no completion event when they fail. A
+# finished merge group is the next event it does send: each pass reads the failed deploys of the last day and
+# publishes the receipts that are missing. The schedule covers a queue that has gone quiet.
 on:
   workflow_run:
-    workflows: ["Platform Deploy"]
+    workflows: [Platform Deploy, Platform PR]
     types: [completed]
+  schedule:
+    - cron: "23 * * * *"
   workflow_dispatch:
     inputs:
       source_run_id:
-        description: Exact failed Platform Deploy run to inspect.
+        description: Exact failed or cancelled Platform Deploy run to inspect.
         required: true
         type: string
 
-permissions:
-  actions: read
-  contents: read
+permissions: {}
 
+# Automatic passes share one group. Ordinary pull request runs do nothing here, so each gets a group of its
+# own and cannot take the place of a pass that is waiting.
 concurrency:
-  group: platform-production-marker-recovery-receipt-${{ github.event.workflow_run.id || inputs.source_run_id }}
+  group: >-
+    platform-production-marker-recovery-receipt-${{
+    github.event_name == 'workflow_dispatch' && inputs.source_run_id ||
+    github.event_name == 'workflow_run' && github.event.workflow_run.name != 'Platform Deploy' &&
+    github.event.workflow_run.event != 'merge_group' && format('ignored-{0}', github.run_id) ||
+    'automatic' }}
   cancel-in-progress: false
 
 jobs:
-  receipt:
-    name: Publish Production Marker Recovery Receipt
+  find:
+    name: Find Deploys Without A Receipt
+    if: >-
+      github.event_name != 'workflow_run' ||
+      github.event.workflow_run.name == 'Platform Deploy' ||
+      github.event.workflow_run.event == 'merge_group'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure'
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      sources: ${{ steps.find.outputs.sources }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
-          fetch-depth: 1
+          persist-credentials: false
 
-      - name: Write workflow event for manual inspection
-        if: github.event_name == 'workflow_dispatch'
+      - name: Find deploy attempts
+        id: find
         env:
-          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${SOURCE_RUN_ID}" > "$RUNNER_TEMP/platform-marker-recovery-event.json"
-          node -e 'const fs=require("fs"); const p=process.argv[1]; const run=JSON.parse(fs.readFileSync(p)); fs.writeFileSync(p, JSON.stringify({workflow_run:run}));' "$RUNNER_TEMP/platform-marker-recovery-event.json"
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: node scripts/production-marker-recovery-receipt.mjs find --source-run-id "$SOURCE_RUN_ID"
 
-      - name: Write workflow event
-        if: github.event_name == 'workflow_run'
-        env:
-          EVENT_PATH: ${{ github.event_path }}
-        run: cp "$EVENT_PATH" "$RUNNER_TEMP/platform-marker-recovery-event.json"
+  receipt:
+    name: Publish Production Marker Recovery Receipt
+    needs: find
+    if: needs.find.outputs.sources != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        source: ${{ fromJSON(needs.find.outputs.sources) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
 
       - name: Build receipt
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_EVENT_PATH: ${{ runner.temp }}/platform-marker-recovery-event.json
+          SOURCE_RUN_ID: ${{ matrix.source.runId }}
+          SOURCE_ATTEMPT: ${{ matrix.source.attempt }}
         run: |
           set -euo pipefail
-          mkdir -p artifacts/production-marker-recovery
-          node scripts/production-marker-recovery-receipt.mjs --out artifacts/production-marker-recovery/receipt.json
+          node scripts/production-marker-recovery-receipt.mjs publish --source-run-id "$SOURCE_RUN_ID" --source-attempt "$SOURCE_ATTEMPT" --out artifacts/production-marker-recovery/receipt.json
 
+      # The next pass looks for this name, so it must match receiptArtifactName in the script.
       - name: Upload receipt
-        if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: production-marker-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+          name: production-marker-recovery-${{ matrix.source.runId }}-${{ matrix.source.attempt }}
           path: artifacts/production-marker-recovery/receipt.json
           if-no-files-found: error
           retention-days: 90

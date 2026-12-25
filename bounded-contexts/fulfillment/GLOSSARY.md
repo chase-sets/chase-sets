@@ -16,6 +16,14 @@ A **Channel Pick List** groups the exact products needed for a selection of read
 
 A **Channel Package** is the seller's physical package for one or more Channel Fulfillment Records sharing a destination. Packing, the packing slip, the bought label and dispatch belong to the package, while each member record retains its own external reference and shipment write-back history.
 
+## Channel Shipping Preferences
+
+**Channel Shipping Preferences** are one seller account's choice of how its channel orders are packed and sent: the most cards in a letter, what an envelope and a parcel's packing weigh, and the service for expedited orders. Until a seller saves their own, the active postage policy decides. They never change a carrier or value rule: a package too thick, heavy or valuable for a letter ships as a parcel. A postage review pins the preferences it used, and a confirmed batch keeps them whatever is saved later.
+
+## Service Choice
+
+A **Service Choice** is the USPS service a seller picks for one Channel Package in its postage review, from those its size, value and the buyer's shipping choice allow. It belongs to that review and its purchase, not to later packages.
+
 ## Shipment
 
 A **Shipment** is the physical delivery workflow that fulfills an order.
@@ -59,7 +67,8 @@ A **Postage Operation** is Fulfillment's durable provider-command receipt for a 
 
 Notes:
 
-- `ambiguous` means provider invocation may have occurred and no reissue is authorized. The reconciliation job asks the provider for a Shipment purchase's label by the operation's key: it attaches one it finds, and closes the operation when there is still none 30 minutes later.
+- `ambiguous` means provider invocation may have occurred and no reissue is authorized. The reconciliation job asks the provider for a Shipment purchase's label by the operation's key: it attaches one it finds, and closes the operation when there is still none 30 minutes later. It asks how an `orphan-label-void` refund stands before it requests one.
+- `orphan-label-void` gives back a label bought for a Shipment that takes no label any more, because it was cancelled or already has another one. The label never becomes a Shipment fact, so the seller is not charged for it and its refund changes only the operation. It closes as `failed-safe` when the provider refuses the refund, when the postage account that bought the label has not been the configured one for 48 hours, and when the Shipment uses the label after all.
 - `failed-safe` means the operation no longer holds its label target, so a new one may start. A purchase closed this way bought nothing, or its label was voided since.
 - `confirming` is a client read-only state while a keyed owner receipt is absent or unavailable.
 - `effect-applied` means the matching subject fact is authoritative; it is the only provider-operation success state exposed by recovery.

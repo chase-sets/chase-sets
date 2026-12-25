@@ -947,6 +947,8 @@ it.skipIf(!config)(
         await buys("surplus", answered(label("surplus")), [attach("chosen")]);
         await buys("surplus-again", answered(label("surplus")), cancel("surplus-again"));
         await unused("unsettled", unknown());
+        // The native job comes to an unknown one last, and the incumbent to the one it touched last.
+        await ageUnused("unsettled");
         easypost.says({
           ...stands("gone", "refunded"),
           ...stands("returned", "refunded"),

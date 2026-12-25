@@ -49,9 +49,7 @@ export function supportParticipantDetailFixture() {
     pending_offer: null,
     resolution: null,
     closed_at: null,
-    cancellation_reason: null,
     escalated_at: null,
-    escalated_by_account_id: null,
     escalated_by_role: null,
     escalation_reason: null,
     return_refund_gate_status: null,
@@ -59,12 +57,7 @@ export function supportParticipantDetailFixture() {
     return_refund_release_due_at: null,
     return_condition_disputed_at: null,
     remedy: null,
-    remedy_approval: null,
-    contested: false,
+    customerRemedyStatus: null,
     case_presentation: "decision-pending",
-    closure_eligible: false,
-    closure_blocking_reasons: [],
-    next_remedy_action: null,
-    remedy_repair_guidance: [],
   };
 }

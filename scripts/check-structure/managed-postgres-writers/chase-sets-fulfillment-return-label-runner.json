@@ -5,10 +5,10 @@
   "consumers": {
     "examples/fulfillment_return_label_runner_parity.rs": "67149ce9d53b564317d5016710e01ef7b117faf07965b8af0af43e23fddfab6e",
     "src/lib.rs": "86373eb8181a5e14b1bab05493889849f55e079b08ae456f26729af95f6c22d6",
-    "src/postgres.rs": "1e1b0346b1d3ff4ba9fdf816f1bfa23fe4f177b60cf4c5128ac638002d8f7c9d",
-    "src/tests.rs": "76579f919aad86504b057b5d5e3940d82862fe3df0bd727902754651e7eea497",
+    "src/postgres.rs": "e1816bb2e937843b471f3c8af171072f8fff578acccbcb683a60f7e163052920",
+    "src/tests.rs": "855e605f8e98393cf50dfb4d6f5694b8353380fc61385480be24b49659c0aaaf",
     "src/support.rs": "622de0c064560e1720ce9c12d1da8dfc27fe4a1e8570c294e26c9c86ad65668e",
-    "src/postgres/support.rs": "0b542bc355c674ce809a308cb096ffe1064f9c52cc620f0ca109f6f1e4f87342",
+    "src/postgres/support.rs": "609e87bede27f18da969b1bde74e6945e632ea6161c7d51bb369641487f99676",
     "src/tests/support.rs": "b7c9421a0d759107311e4274943fbeb981505efad5ed3b710ccb7e97777fc1fd"
   }
 }
