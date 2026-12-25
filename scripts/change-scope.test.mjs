@@ -242,9 +242,11 @@ const cortenPilotCheckPaths = [
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^\.github\/actions\/corten-pilot-check\//,
+  /^packages\/design-system\/ROUTE_VISUAL_CONTRACT\.json$/,
   /^bounded-contexts\/[^/]+\/context\.json$/,
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
   /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
+  /^infrastructure\/platform-runtime\/mcp-activity-reasons\.ts$/,
 ];
 
 function expectedCortenPilotCheck(changedFiles) {
@@ -5169,6 +5171,14 @@ describe("change-scope", () => {
     expect(shouldRunDiscoverySuggestionImage(changedFilesJson)).toBe(true);
   });
 
+  it("requires the Corten pilot check when the route visual contract changes, whose states it tests", () => {
+    const designSystem = "packages/design-system/";
+    const select = (file) => classifyChanges({ changedFiles: [file], workspaces: [] }).cortenPilotCheckRequired;
+
+    expect(select(designSystem + "ROUTE_VISUAL_CONTRACT.json")).toBe(true);
+    expect(select(designSystem + "README.md")).toBe(false);
+  });
+
   it("requires the Corten pilot check for Discovery export and serving inputs on their own", () => {
     const itemDetail = "bounded-contexts/discovery/features/item-detail/domain/";
     const search = "bounded-contexts/discovery/features/search/";
@@ -5190,6 +5200,14 @@ describe("change-scope", () => {
 
     expect(select(dimensions + "seed.ts")).toBe(true);
     expect(select(dimensions + "route.ts")).toBe(false);
+  });
+
+  it("requires the Corten pilot check when the agent activity reasons change, whose sentences it tests", () => {
+    const runtime = "infrastructure/platform-runtime/";
+    const select = (file) => classifyChanges({ changedFiles: [file], workspaces: [] }).cortenPilotCheckRequired;
+
+    expect(select(runtime + "mcp-activity-reasons.ts")).toBe(true);
+    expect(select(runtime + "mcp-activity-reasons.test.ts")).toBe(false);
   });
 
   it("routes Helm chart changes through ordinary staged deployment without a docker image", () => {
