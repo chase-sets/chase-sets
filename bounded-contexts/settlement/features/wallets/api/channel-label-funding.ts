@@ -102,9 +102,10 @@ export function createChannelLabelFunding(
       return held === "closed" ? "unavailable" : held;
     },
     /**
-     * Charges a bought label, once. It answers `unheld` when this call made the charge and no hold
-     * was left to end with it: the hold expired and its money went back first, so the charge came
-     * out of whatever the wallet had then, below zero if need be.
+     * Charges a bought label, once. It answers `unheld` when the charge had no hold to end with it:
+     * the hold expired and its money went back first, so the charge came out of whatever the wallet
+     * had then, below zero if need be. Asking again answers the same, so a request that failed
+     * between the charge and its answer does not lose it.
      */
     async settle(
       purchase: LabelPurchase,
@@ -118,7 +119,8 @@ export function createChannelLabelFunding(
       if (label.providerMode === "test") return this.release(purchase);
       const state = await wallets.loadWalletState(purchase.sellerAccountId as AccountId);
       const active = activeHoldOf(state, purchase);
-      const charged = state.entries.some((entry) => entry.ledgerEntryId === entryId(purchase));
+      // A hold the charge ended carries the charge's reason; one that expired first does not.
+      const endedByCharge = holdsOf(state, purchase).some((hold) => hold.releaseReason === "channel-label-purchased");
       await wallets.chargeSpendHold(
         {
           accountId: purchase.sellerAccountId as AccountId,
@@ -132,7 +134,7 @@ export function createChannelLabelFunding(
         },
         purchase.context,
       );
-      if (!active && !charged) return "unheld";
+      if (!active && !endedByCharge) return "unheld";
     },
     async release(purchase: LabelPurchase) {
       // Most purchases that close never held anything, and the seller may not have a wallet yet.

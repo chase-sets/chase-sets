@@ -190,7 +190,7 @@ describe("channel label funding", () => {
     expect(await availableCents()).toBe(537);
   });
 
-  it("says when it charged a label whose hold had ended, once, even below zero", async () => {
+  it("says a label was charged after its hold had ended, each time it is asked, and charges once even below zero", async () => {
     const { funding, wallets, readAll } = await setup("5.00");
     await funding.reserve(purchase("pop_1"));
     await wallets.releaseSpendHold(
@@ -202,7 +202,8 @@ describe("channel label funding", () => {
     await funding.settle(purchase("pop_2", 400), label(400));
 
     expect(await funding.settle(purchase("pop_1"), label(463))).toBe("unheld");
-    expect(await funding.settle(purchase("pop_1"), label(463))).toBeUndefined();
+    // A request that lost the first answer still learns it.
+    expect(await funding.settle(purchase("pop_1"), label(463))).toBe("unheld");
     expect(await wallets.loadWalletState(seller)).toMatchObject({
       availableBalanceAmount: "-3.63",
       negativeBalanceStatus: "negative",
