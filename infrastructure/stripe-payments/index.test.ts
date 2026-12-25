@@ -268,16 +268,18 @@ describe("Stripe payment processor gateway", () => {
   });
 
   it("identifies a page-limit rejection without submitting or retrying different evidence", async () => {
-    const fetch = vi.fn(async () =>
-      stripeResponse(
-        {
-          error: {
-            code: "dispute_evidence_page_limit_exceeded",
-            message: "Evidence exceeds page limit.",
-          },
-        },
-        400,
-      ),
+    const fetch = vi.fn(async (_url: string, init: RequestInit) =>
+      init.method === "GET"
+        ? stripeResponse({ id: "dp_endive", evidence_details: { submission_count: 0 } })
+        : stripeResponse(
+            {
+              error: {
+                code: "dispute_evidence_page_limit_exceeded",
+                message: "Evidence exceeds page limit.",
+              },
+            },
+            400,
+          ),
     );
     vi.stubGlobal("fetch", fetch);
     await expect(
@@ -287,9 +289,70 @@ describe("Stripe payment processor gateway", () => {
         processorPaymentReference: "pi_endive",
         evidence: { uncategorizedText: "Test evidence" },
       }),
-    ).rejects.toThrow("dispute_evidence_page_limit_exceeded");
-    expect(fetch).toHaveBeenCalledTimes(1);
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("dispute_evidence_page_limit_exceeded"),
+      providerStatus: 400,
+      providerCode: "dispute_evidence_page_limit_exceeded",
+    });
+    expect(fetch.mock.calls.map(([, init]) => init.method)).toEqual(["POST", "GET"]);
   });
+
+  describe("when Stripe's answer to dispute evidence does not say whether it has any", () => {
+    const refused = { error: { type: "idempotency_error", message: "Synthetic." } };
+    const send = () =>
+      stripeGateway().submitDisputeEvidence!({
+        paymentId: "pay_1" as never,
+        providerDisputeId: "dp_1",
+        processorPaymentReference: "pi_1",
+        evidence: { uncategorizedText: "Test evidence" },
+      });
+    const stripeAnswers = (sent: () => Response, dispute: () => Response) => {
+      const fetch = vi.fn(async (_url: string, init: RequestInit) => (init.method === "GET" ? dispute() : sent()));
+      vi.stubGlobal("fetch", fetch);
+      return () => fetch.mock.calls.map(([url, init]) => `${init.method} ${new URL(url).pathname}`);
+    };
+
+    it.each([
+      [400, refused],
+      [500, { error: { type: "api_error", message: "Synthetic." } }],
+    ])("takes evidence the dispute already has as sent after a %i", async (status, body) => {
+      const calls = stripeAnswers(
+        () => stripeResponse(body, status),
+        () => stripeResponse({ id: "dp_1", status: "under_review", evidence_details: { submission_count: 1 } }),
+      );
+      await expect(send()).resolves.toMatchObject({ providerDisputeId: "dp_1", processorStatus: "under_review" });
+      expect(calls()).toEqual(["POST /v1/disputes/dp_1", "GET /v1/disputes/dp_1"]);
+    });
+
+    it.each([{ submission_count: 0 }, null, undefined])(
+      "keeps Stripe's first answer when the dispute shows no evidence: %j",
+      async (evidence_details) => {
+        stripeAnswers(
+          () => stripeResponse(refused, 400),
+          () => stripeResponse({ id: "dp_1", status: "needs_response", evidence_details }),
+        );
+        await expect(send()).rejects.toMatchObject({ providerStatus: 400, providerCode: "idempotency_error" });
+      },
+    );
+
+    it("reports the lookup's own failure, which a later attempt can clear", async () => {
+      stripeAnswers(
+        () => stripeResponse(refused, 400),
+        () => stripeResponse({ error: { message: "Synthetic." } }, 503),
+      );
+      await expect(send()).rejects.toMatchObject({ providerStatus: 503 });
+    });
+
+    it.each([401, 429, 503])("does not look after a %i", async (status) => {
+      const calls = stripeAnswers(
+        () => stripeResponse({ error: { message: "Synthetic." } }, status),
+        () => stripeResponse({ id: "dp_1", evidence_details: { submission_count: 1 } }),
+      );
+      await expect(send()).rejects.toMatchObject({ providerStatus: status });
+      expect(calls()).toEqual(["POST /v1/disputes/dp_1"]);
+    });
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();

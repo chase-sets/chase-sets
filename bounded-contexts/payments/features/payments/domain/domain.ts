@@ -1366,7 +1366,7 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
         command.providerDisputeId,
         "Dispute evidence submission must include a dispute id.",
       );
-      if (state.disputeEvidenceRecords.some((record) => record.providerDisputeId === providerDisputeId)) {
+      if (state.disputeEvidenceRecords.some((old) => old.submittedAt && old.providerDisputeId === providerDisputeId)) {
         return [];
       }
       return [
