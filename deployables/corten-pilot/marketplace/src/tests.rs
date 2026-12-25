@@ -17939,13 +17939,15 @@ async fn an_inventory_page_past_the_last_one_leads_back_and_a_started_addition_c
     }
 }
 
+/// The address the stock list was last read from.
+fn last_stock_read(pilot: &Pilot) -> String {
+    let read = pilot.inventory_calls().into_iter().rfind(|c| c.path.starts_with("/api/inventory/items?"));
+    read.expect("the items were read").path
+}
+
 #[tokio::test]
 async fn the_inventory_list_finds_items_and_keeps_the_search_through_pages_and_sales() {
     let pilot = Pilot::new().await;
-    let last_read = |pilot: &Pilot| {
-        let read = pilot.inventory_calls().into_iter().rfind(|c| c.path.starts_with("/api/inventory/items?"));
-        read.expect("the items were read").path
-    };
     // The box is a GET form of the page, so it works without a script.
     let (_, _, html) = pilot.send(get("/account/inventory?limit=25", Some("stock_many"))).await;
     let form = html.split(r#"role="search" aria-label="Search your stock""#).nth(1).expect("the search");
@@ -17954,11 +17956,11 @@ async fn the_inventory_list_finds_items_and_keeps_the_search_through_pages_and_s
     assert!(form.contains(r#"name="limit" value="25""#), "it keeps how many items a page shows: {form}");
     assert!(form.contains(">Search by name, set, number or SKU</label>"), "{form}");
     assert!(hrefs(&html, "Clear search").is_empty(), "nothing to clear yet: {html}");
-    assert_eq!(last_read(&pilot), "/api/inventory/items?limit=25&offset=0", "no search is asked for");
+    assert_eq!(last_stock_read(&pilot), "/api/inventory/items?limit=25&offset=0", "no search is asked for");
 
     let (status, _, html) = pilot.send(get("/account/inventory?search=%20charizard%20&limit=1", Some("stock_many"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    assert_eq!(last_read(&pilot), "/api/inventory/items?limit=1&offset=0&search=charizard");
+    assert_eq!(last_stock_read(&pilot), "/api/inventory/items?limit=1&offset=0&search=charizard");
     let page = text(&html);
     assert!(page.contains("2 items match “charizard”") && page.contains("Page 1 of 2"), "{page}");
     assert!(page.contains("Charizard") && !page.contains("Blastoise"), "{page}");
@@ -17997,8 +17999,8 @@ async fn a_stock_search_that_finds_nothing_says_so_and_a_page_past_its_last_lead
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/inventory?search=m%26m%25", Some("stock_many"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    let read = pilot.inventory_calls().into_iter().rfind(|c| c.path.starts_with("/api/inventory/items?")).unwrap();
-    assert_eq!(read.path, "/api/inventory/items?limit=100&offset=0&search=m%26m%25", "one value, whatever was typed");
+    let read = "/api/inventory/items?limit=100&offset=0&search=m%26m%25";
+    assert_eq!(last_stock_read(&pilot), read, "one value, whatever was typed");
     let page = text(&html);
     assert!(
         page.contains("Nothing in your stock matches “m&amp;m%”") || page.contains("Nothing in your stock matches “m&m%”"),
@@ -18022,7 +18024,7 @@ async fn a_stock_search_that_finds_nothing_says_so_and_a_page_past_its_last_lead
     let long = "é".repeat(100);
     let (_, _, html) = pilot.send(get(&format!("/account/inventory?search={}", "%C3%A9".repeat(130)), Some("stock_many"))).await;
     assert!(html.contains(&format!(r#"name="search" value="{long}""#)), "{html}");
-    assert_eq!(last_read(&pilot), format!("/api/inventory/items?limit=100&offset=0&search={}", "%C3%A9".repeat(100)));
+    assert_eq!(last_stock_read(&pilot), format!("/api/inventory/items?limit=100&offset=0&search={}", "%C3%A9".repeat(100)));
 
     // Nothing in stock at all: no box to look through it with.
     let (_, _, html) = pilot.send(get(INVENTORY_SCREEN, Some("stock_empty"))).await;
