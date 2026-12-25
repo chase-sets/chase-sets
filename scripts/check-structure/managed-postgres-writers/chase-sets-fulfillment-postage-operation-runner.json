@@ -1,6 +1,6 @@
 {
   "dir": "bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner",
-  "holds": "The Fulfillment postage operation runner holds the statements that read, claim, move and release a channel label's void and close the label's purchase, appends a refunded label's credit to the seller's wallet stream in Settlement, holds those that read, claim and move a shipment's postage operation and set its tenant binding aside, appends a bought or voided label's facts to the shipment's stream, and binds both jobs to the shared runner.",
+  "holds": "The Fulfillment postage operation runner holds the statements that read, claim, move and release a channel label's void and close the label's purchase, appends a refunded label's credit to the seller's wallet stream in Settlement, holds those that read, claim and move a shipment's postage operation, reserve the void of a label the shipment no longer takes and set its tenant binding aside, appends a bought or voided label's facts to the shipment's stream, and binds both jobs to the shared runner.",
   "manifest": "146472845f2d07b51e03c1f777444ef4e438ccc4b682f47a5586eab0b53c3484",
   "consumers": {
     "examples/fulfillment_postage_operation_runner_parity.rs": "fe38fd9c0a9e08912d070ca646bc1072d8e5cd35c5d3e6f997f22799c8504e03",
