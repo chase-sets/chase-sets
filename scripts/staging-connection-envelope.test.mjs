@@ -76,9 +76,11 @@ const incumbent = () => ({
   ...fourGiB(),
   nativeCategoryHost: false,
   productionNativeCategoryHost: false,
-  // Without the host no worker hands it a shared group.
+  // Without the host no worker hands it a shared group or a scheduled job.
   nativeProjectionGroups: "",
   productionNativeProjectionGroups: "",
+  nativeJobs: "",
+  productionNativeJobs: "",
   workerTerminationGraceSeconds: 30,
   productionWorkerTerminationGraceSeconds: 30,
 });
@@ -444,15 +446,20 @@ describe("staging aggregate direct backend envelope", () => {
     ).toBe(6);
   });
 
-  it("counts a notification dispatcher's pass beside the host's own", () => {
+  it("counts the pass of a job that waits on another service beside the host's own", () => {
     const input = inputs();
     // No environment hands the host one, and no other job runs beside the host's passes.
-    expect(input.nativeJobs + input.productionNativeJobs).not.toContain("notification-dispatcher");
+    expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(/notification-dispatcher|return-|label-void/u);
     expect(nativeDispatchPassSessions("", true)).toBe(0);
     expect(nativeDispatchPassSessions("retention-sweeps", true)).toBe(0);
     // Its own context, control, the feed and the feedback cases; Notifications' own is the feed.
     expect(nativeDispatchPassSessions("auth.notification-dispatcher,retention-sweeps", true)).toBe(4);
     expect(nativeDispatchPassSessions("notifications.notification-dispatcher", true)).toBe(3);
+    // Its own context and control.
+    expect(nativeDispatchPassSessions("fulfillment.return-shipment-deadline-sweep", true)).toBe(2);
+    expect(nativeDispatchPassSessions("fulfillment.return-label-purchase-reconciliation", true)).toBe(2);
+    // And the wallets.
+    expect(nativeDispatchPassSessions("fulfillment.postage-label-void-reconciliation", true)).toBe(3);
     expect(() => nativeDispatchPassSessions("sms.notification-dispatcher", true)).toThrow("registered native jobs");
     const base = enforceStagingConnectionEnvelope({ ...input, nativeJobs: "", productionNativeJobs: "" });
     const jobs = "auth.notification-dispatcher,settlement.notification-dispatcher";

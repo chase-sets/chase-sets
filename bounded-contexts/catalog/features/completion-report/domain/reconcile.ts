@@ -67,6 +67,8 @@ export type ProductionCatalogCompletionReport = Readonly<{
     disposed: number;
     /** Set and pack references: evidence about a set, never a product to promote. */
     referenceOnly: number;
+    /** Replaced by a repeat import: their successors hold the observations and are counted themselves. */
+    superseded: number;
     unresolved: number;
     unresolvedConflicts: number;
     duplicatePreventionBlocks: number;
@@ -283,6 +285,7 @@ function summarizeMergeCandidates(manifest: ProductionCatalogCompletionManifest)
   const blockers: CompletionBlocker[] = [];
   let disposed = 0;
   let referenceOnly = 0;
+  let superseded = 0;
   let unresolved = 0;
   let unresolvedConflicts = 0;
   let duplicatePreventionBlocks = 0;
@@ -291,6 +294,10 @@ function summarizeMergeCandidates(manifest: ProductionCatalogCompletionManifest)
     byStatus.set(candidate.status, (byStatus.get(candidate.status) ?? 0) + 1);
     if (candidate.referenceOnly) {
       referenceOnly += 1;
+      continue;
+    }
+    if (candidate.superseded) {
+      superseded += 1;
       continue;
     }
     const isDisposed =
@@ -334,6 +341,7 @@ function summarizeMergeCandidates(manifest: ProductionCatalogCompletionManifest)
       total: manifest.mergeCandidates.length,
       disposed,
       referenceOnly,
+      superseded,
       unresolved,
       unresolvedConflicts,
       duplicatePreventionBlocks,

@@ -1,6 +1,7 @@
 import type { WorkerRunner } from "@chase-sets/bounded-context-module";
 
 import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platform-runtime/worker-jobs";
+import { problemOf } from "../../features/return-shipments/api/problem";
 import type { FulfillmentServices } from "./services";
 
 const SYSTEM_CONTEXT = {
@@ -36,6 +37,8 @@ export function createFulfillmentPostageOperationReconciliationRunners({
           let afterUpdatedAt: string | null = null;
           let afterOperationId: string | null = null;
           let checked = 0;
+          let failed = 0;
+          let failure: unknown;
           let quarantined = 0;
           let closed = 0;
           while (true) {
@@ -46,10 +49,22 @@ export function createFulfillmentPostageOperationReconciliationRunners({
               limit: 100,
             });
             for (const locator of locators) {
-              const result = await fulfillment.shipments!.reconcilePostageOperationLocator!(locator);
               checked += 1;
-              if (result.outcome === "quarantined") quarantined += 1;
-              if (result.outcome === "closed") closed += 1;
+              try {
+                const result = await fulfillment.shipments!.reconcilePostageOperationLocator!(locator);
+                if (result.outcome === "quarantined") quarantined += 1;
+                if (result.outcome === "closed") closed += 1;
+              } catch (error) {
+                // It stays as it was for the next pass. The operations after it must not wait for it.
+                failed += 1;
+                failure = error;
+                logger.warn("A stale postage operation was not reconciled.", {
+                  type: "fulfillment.postage-operation-reconciliation",
+                  operationId: locator.operationId,
+                  shipmentId: locator.subjectId,
+                  detail: problemOf(error),
+                });
+              }
             }
             if (locators.length < 100) break;
             const last = locators.at(-1)!;
@@ -59,9 +74,12 @@ export function createFulfillmentPostageOperationReconciliationRunners({
           logger.info("Fulfillment postage operation reconciliation completed.", {
             type: "fulfillment.postage-operation-reconciliation",
             checked,
+            failed,
             quarantined,
             closed,
           });
+          // Nothing went through, so more than one operation may be at fault.
+          if (failed > 0 && failed === checked) throw failure;
           return checked;
         },
       ),

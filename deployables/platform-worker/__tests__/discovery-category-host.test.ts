@@ -737,6 +737,55 @@ describe("Discovery category host configuration", () => {
     expect(() => dispatch(group(["reaction", "reaction"], "projection"))).toThrow("handback");
   });
 
+  it("binds a multi-source reaction with the context its handlers read, as the host's test pins", () => {
+    const names = (Object.keys(NATIVE_SHARED_GROUPS) as NativeSharedGroupName[]).filter(isMultiSourceGroup);
+    expect(names.filter((name) => sharedGroupFurtherContexts(name).length)).toEqual(["listing-stock"]);
+    type Group = Record<string, unknown> & { subscriptionRunners: unknown[] };
+    const members = multiSourceMembers("listing-stock");
+    const group = {
+      ...(projectionGroup(members[0]!) as Group),
+      handlerKind: "reaction",
+      sourceContextNames: members.map((b) => b.sourceContextName),
+      subscriptionRunners: members.map(
+        (b) => (projectionGroup({ ...b, handlerKind: "reaction" }) as Group).subscriptionRunners[0],
+      ),
+    } as never;
+    const binding = sharedGroupMultiBinding([categoryGroup(), group], "listing-stock");
+    expect(binding).toEqual({
+      targetContextName: "marketplace",
+      projectionName: "marketplace-listing-stock-reaction",
+      projectionRevision: 1,
+      handlerKind: "reaction",
+      furtherContextNames: ["commercial-terms"],
+      members,
+    });
+    // Byte for byte the line the native host attests for these bindings.
+    const rust = readFileSync(new URL("../native/src/projections/tests.rs", import.meta.url), "utf8");
+    const pinned = /"(fingerprint v1 build=build-1 target=marketplace [^"]*)\\n"/u.exec(rust);
+    const database = (context: string) => {
+      const name = context.replaceAll("-", "_");
+      return { database: `${name}_db`, schema: name, role: `${name}_role`, server: "localhost:5433" };
+    };
+    const databases = Object.fromEntries(
+      ["discovery", "control", "inventory", "marketplace", "commercial-terms"].map((name) => [name, database(name)]),
+    ) as Parameters<typeof groupHostFingerprint>[0]["databases"];
+    expect(groupHostFingerprint({ build: "build-1", binding, databases })).toBe(
+      pinned![1]!.replace(/\\\n\s*/gu, "") + "\n",
+    );
+
+    // Its host is given that context's binding, and is refused without it.
+    const contexts = Object.fromEntries(
+      ["inventory", "marketplace", "commercial-terms"].map((c) => [
+        c,
+        url(`cs_production_${c.replaceAll("-", "_")}`, `chase_sets_production_${c.replaceAll("-", "_")}`),
+      ]),
+    );
+    const targets = categoryHostTargets({ ...urls, ...contexts }, false, ["listing-stock"]);
+    expect(targets["commercial-terms"]?.database.role).toBe("cs_production_commercial_terms");
+    const { "commercial-terms": _, ...without } = contexts;
+    expect(() => categoryHostTargets({ ...urls, ...without }, false, ["listing-stock"])).toThrow("refused");
+  });
+
   it("dispatches every registered multi-source group within the socket's line and member limits", () => {
     // The longest names a deployment gives today: production's databases and roles, and a 76-byte private host and port.
     const database = (context: string) => {
@@ -767,6 +816,7 @@ describe("Discovery category host configuration", () => {
         "control",
         NATIVE_SHARED_GROUPS[name].targetContextName,
         ...sharedGroupSources(name),
+        ...sharedGroupFurtherContexts(name),
       ];
       const dispatch = createSharedGroupDispatch(name, {
         projectionGroups: [group as never],
@@ -1262,6 +1312,7 @@ describe("Discovery category host configuration", () => {
       "listing-supply",
       "repricing-signal",
       "observe-retry",
+      "listing-stock",
       "desired-state",
     ]);
     const identifier = (name: string) => name.replaceAll("-", "_");
@@ -4096,7 +4147,7 @@ describe("platform-worker category host wiring", () => {
       "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.email ? { email: input.email } : {}), ...(input.local ? { local: input.local } : {}), };",
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.email ? { email: input.email } : {}), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission: { ...admission,",
@@ -4104,7 +4155,7 @@ describe("platform-worker category host wiring", () => {
     // Every dispatcher takes the startup admission, so category, search, picker and shared group passes share it.
     expect(host.split("control: input.control, admission, logger: input.logger, }")).toHaveLength(5);
     // So does each job, but for the notification dispatchers, which share one of their own.
-    expect(host).toContain("admission: nativeJobSends(name) ? dispatchAdmission : admission,");
+    expect(host).toContain("admission: nativeJobWaits(name) ? dispatchAdmission : admission,");
   });
 
   it("never accepts an unversioned host in deployed wiring", () => {

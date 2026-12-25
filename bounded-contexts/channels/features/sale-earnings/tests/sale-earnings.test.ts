@@ -1,9 +1,12 @@
+import { ROLE_PERMISSIONS } from "@chase-sets/auth-context";
+import { findMcpTool } from "@chase-sets/platform-runtime/mcp-contracts";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { ChannelsApiEnv } from "../../../api";
 import type { HistoricalOrder } from "../../tcgplayer-orders/domain/history";
+import { createSaleEarningsMcpHandlers } from "../api/mcp";
 import { saleEarningsRoutes } from "../api/route";
-import { createSaleEarnings, type SaleEarningsServices } from "../api/runtime";
+import { createSaleEarnings, saleEarningsPermissions, type SaleEarningsServices } from "../api/runtime";
 import { saleCost, saleEarnings, summarizeEarnings, type SaleCost } from "../domain/earnings";
 
 const order = (over: Partial<HistoricalOrder> = {}): HistoricalOrder => ({
@@ -73,19 +76,19 @@ describe("what a sale earned", () => {
   });
 });
 
-describe("the earnings read", () => {
-  const identity = JSON.stringify(["tcgplayer-order-line/v1", "SHOP-1", "33", "55"]);
-  const taken = { identity, item_id: "item-1", event_id: "evt-1", complete: true };
-  const database = (orders: readonly HistoricalOrder[], lines = [taken]) => ({
-    query: vi.fn(async (sql: string) => ({
-      rows: sql.includes("channel_order_history")
-        ? orders.map((facts) => ({ facts }))
-        : sql.includes("channel_connections")
-          ? [{ connection_id: "conn-old" }, { connection_id: "conn-now" }]
-          : lines,
-    })),
-  });
+const identity = JSON.stringify(["tcgplayer-order-line/v1", "SHOP-1", "33", "55"]);
+const taken = { identity, item_id: "item-1", event_id: "evt-1", complete: true };
+const database = (orders: readonly HistoricalOrder[], lines = [taken]) => ({
+  query: vi.fn(async (sql: string) => ({
+    rows: sql.includes("channel_order_history")
+      ? orders.map((facts) => ({ facts }))
+      : sql.includes("channel_connections")
+        ? [{ connection_id: "conn-old" }, { connection_id: "conn-now" }]
+        : lines,
+  })),
+});
 
+describe("the earnings read", () => {
   it("matches the label to the connection that has it and shows money in dollars", async () => {
     const readOrderPostage = vi.fn(async () => [null, 501]);
     const readSoldStockCosts = vi.fn(async () => new Map([["evt-1", { cents: "700", estimated: false }]]));
@@ -188,6 +191,62 @@ describe("the earnings route", () => {
     async (query) => {
       const { read, response } = ask(query);
       expect((await response).status).toBe(400);
+      expect(read).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("the earnings tool", () => {
+  const all = ["orders.view", "inventory.view", "payouts.view"];
+  function call(args: Record<string, unknown>, permissions: readonly string[] = all) {
+    const read = vi.fn<SaleEarningsServices["read"]>((input) =>
+      createSaleEarnings(database([order()]) as never, {}).read(input),
+    );
+    const tool = createSaleEarningsMcpHandlers({ read })["channels.get-sale-earnings"]!;
+    const actor = { tenantId: "tnt_1", accountId: "acc_1", permissions };
+    return { read, answer: (async () => tool({ actor, arguments: args } as never))() };
+  }
+
+  it("reads the caller's own account and answers in the shape the catalog publishes", async () => {
+    const { read, answer } = call({ accountId: "acc_1", days: 7, offset: 0 });
+    const found = (await answer) as Record<string, unknown>;
+    expect(read).toHaveBeenCalledWith({ tenantId: "tnt_1", accountId: "acc_1", days: 7, offset: 0 });
+    const published = findMcpTool("channels.get-sale-earnings")!;
+    expect(published.permissionBoundary.requiredPermissions).toEqual(saleEarningsPermissions);
+    expect(Object.keys(found).sort()).toEqual([...published.outputSchema!.required!].sort());
+    const [sale] = found.items as Record<string, unknown>[];
+    expect(Object.keys(sale!).sort()).toEqual([...published.outputSchema!.properties.items!.items!.required!].sort());
+  });
+
+  it("reads the last 30 days when no period is asked for", async () => {
+    const { read, answer } = call({ accountId: "acc_1" });
+    await answer;
+    expect(read).toHaveBeenCalledWith({ tenantId: "tnt_1", accountId: "acc_1", days: 30, offset: 0 });
+  });
+
+  // The page also needs channels.view. No agent scope grants it, so the tool cannot ask for it; this keeps the two
+  // open to the same people.
+  it("is open only to roles that can open the page", () => {
+    const roles = Object.values(ROLE_PERMISSIONS).map((permissions) => new Set<string>(permissions));
+    const allowed = roles.filter((role) => saleEarningsPermissions.every((permission) => role.has(permission)));
+    expect(allowed).not.toHaveLength(0);
+    expect(allowed.every((role) => role.has("channels.view"))).toBe(true);
+  });
+
+  it.each(all)("refuses someone without %s", async (missing) => {
+    const { read, answer } = call(
+      { accountId: "acc_1" },
+      all.filter((permission) => permission !== missing),
+    );
+    await expect(answer).rejects.toThrow(missing);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it.each([{}, { accountId: "acc_2" }, { accountId: "acc_1", days: 31 }, { accountId: "acc_1", offset: -1 }])(
+    "refuses %j",
+    async (args) => {
+      const { read, answer } = call(args);
+      await expect(answer).rejects.toThrow();
       expect(read).not.toHaveBeenCalled();
     },
   );

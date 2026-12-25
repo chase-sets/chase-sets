@@ -261,8 +261,10 @@ export type PackageSlip = Readonly<{
   shipped?: boolean;
   /** It has a real label and is not marked shipped yet. */
   canShip?: true;
-  /** Its label can be given back: it is not marked shipped, and nobody asked for that yet. */
+  /** Its label can be given up: it is not marked shipped, and no void of it is under way. */
   canVoid?: true;
+  /** Giving it up does not return its postage, so the void has to say `withoutRefund`. */
+  voidWithoutRefund?: true;
   void?: LabelVoid;
   /** What the seller should know about its voided label, and what to do. */
   voidNote?: string;

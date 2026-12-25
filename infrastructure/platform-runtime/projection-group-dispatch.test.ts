@@ -233,6 +233,29 @@ describe("multi-source group dispatch", () => {
     } as HostDatabases,
   };
 
+  it("attests the contexts a group's handlers read after its target, and refuses one it cannot name once", () => {
+    const f = fixture();
+    const databases = { ...host.databases, marketplace: database("marketplace") } as HostDatabases;
+    const read = (furtherContextNames: readonly string[], given = databases) =>
+      groupHostFingerprint({ ...host, databases: given, binding: { ...binding, furtherContextNames } });
+    expect(read([])).toBe(f.fingerprint);
+    expect(read(["marketplace"])).toBe(
+      f.fingerprint.replace(" control=", " marketplace=marketplace.public.r@db:5432 control="),
+    );
+    // Not one it already binds, one named twice, or one the worker did not configure.
+    for (const names of [
+      ["ordering"],
+      ["platform-operations"],
+      ["discovery"],
+      ["control"],
+      ["marketplace", "marketplace"],
+      ["catalog"],
+      ["Marketplace"],
+    ])
+      expect(() => read(names), names.join()).toThrow("unavailable");
+    expect(() => read(["marketplace"], host.databases)).toThrow("unavailable");
+  });
+
   it("attests a group that is a reaction as one, and dispatches it only when the worker's group is one too", () => {
     const f = fixture();
     const reaction: GroupBinding = { ...binding, handlerKind: "reaction" };

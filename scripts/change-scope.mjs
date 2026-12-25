@@ -200,8 +200,10 @@ const cortenAdminBrowserPatterns = [
 ];
 // The Corten public browser tests run the kept public browser specs in deployables/corten-pilot/e2e/public
 // against the Corten pilot's public app, which serves production. A change to the pilot's public or platform code, its build inputs, those
-// specs or the dev-system target that boots it can turn them red. The specs import no support modules.
+// specs or the dev-system target that boots it can turn them red. The specs import no support modules. This is
+// the shortest of the three Corten browser jobs, so it also proves a change to the Chromium installer they share.
 const cortenPublicBrowserPatterns = [
+  /^scripts\/playwright-chromium-install\.mjs$/,
   /^deployables\/corten-pilot\/(?:public|platform)\/(?!.*\.md$)/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
@@ -333,8 +335,10 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/fulfillment/features/channel-fulfillment/integrations/order-observation-runner",
   "bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner",
   "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner",
+  "bounded-contexts/fulfillment/features/return-shipments/api/return-label-runner",
   "bounded-contexts/fulfillment/features/return-shipments/integrations/support/support-return-source-runner",
   "bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner",
+  "bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner",
   "bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner",
   "bounded-contexts/fulfillment/features/shipments/integrations/source/group-admission-runner",
   "bounded-contexts/fulfillment/features/shipments/integrations/source/order-source-runner",
@@ -376,6 +380,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/marketplace/features/listings/integrations/supply/account-page-runner",
   "bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner",
   "bounded-contexts/marketplace/features/listings/integrations/supply/inventory-supply-runner",
+  "bounded-contexts/marketplace/features/listings/integrations/supply/listing-stock-runner",
   "bounded-contexts/marketplace/features/listings/read-model/listing-runner",
   "bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner",
   "bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner",
@@ -466,6 +471,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/settlement/features/wallets/read-model/clearance-window-backend",
   "infrastructure/bounded-context-runtime/native",
   "infrastructure/bounded-context-runtime/native-projection-runner",
+  "infrastructure/easypost-postage/native",
   "infrastructure/event-core-postgres/native",
   "infrastructure/event-core-postgres/native-catalog-mirror",
   "infrastructure/event-core-postgres/native-read-model",
@@ -509,7 +515,6 @@ const schedulerOwnedArtifacts = new Set([
   "scripts/run-workspaces.mjs",
   "scripts/run-workspaces.test.mjs",
   "scripts/workspace-test-duration-hints-v1.json",
-  "scripts/fixtures/workspace-unit-duration-replay-v1.json",
 ]);
 const deploymentScriptPatterns = [
   /^Dockerfile\.corten-(?:app|admin|marketplace|public)(?:\.dockerignore)?$/,

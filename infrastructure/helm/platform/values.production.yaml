@@ -197,6 +197,8 @@ components:
       - maxSkew: 1
         topologyKey: "kubernetes.io/hostname"
         whenUnsatisfiable: "ScheduleAnyway"
+    envOverrides:
+      CHASE_SETS_OFFER_LIFECYCLE_OPEN: "true"
   platform-worker:
     resources:
       requests:
