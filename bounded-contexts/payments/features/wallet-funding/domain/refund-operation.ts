@@ -107,6 +107,16 @@ export type WalletFundingRefundOperation = PrepaidRefundIdentity &
     absenceEvidenceId?: string | null;
     /** What the processor said of a refund that failed or was cancelled after it had been paid. */
     failure?: Readonly<{ reason: string | null; balanceTransactionReference: string | null }> | null;
+    /**
+     * A success reported after the failure on record, not yet checked with the processor. It stays
+     * until the processor has been read; settling the recorded failure does not wait for it.
+     */
+    unverifiedSuccess?: Readonly<{ evidenceId: string; at: string }> | null;
+    /**
+     * What an operator stated so that a refused creation could be settled beside refunds of the
+     * payment that are not this funding's: the refunds they looked at and why they are unrelated.
+     */
+    acknowledgement?: Readonly<{ reason: string; refundReferences: readonly string[]; at: string }> | null;
   }>;
 
 export type WalletFundingRefundObservation = Readonly<{
@@ -226,7 +236,8 @@ export function refundObservationConflict(
   // A refund the processor refused to create was never given a reference. One that then reports as
   // paid or on its way contradicts the release and needs a person. For a refund with a reference, the processor's
   // own order is pending, then succeeded, then failed or cancelled, so a success that arrives after
-  // a failure of the same reference is only late and changes nothing.
+  // a failure of the same reference is most likely only late. It is not a conflict by itself:
+  // `observeRefund` keeps it until the processor has been read for that refund.
   const releasedWithoutRefund =
     (operation.status === "released" || operation.status === "failure-awaiting-release") &&
     operation.processorRefundReference === null;
@@ -259,6 +270,19 @@ export function observeRefund(
       exception: null,
     };
   }
+  // A success reported after the failure on record may only be late. It may also mean the money went
+  // out after all, so it is kept until the processor has been read; it never changes the outcome.
+  if (
+    observation.status === "succeeded" &&
+    operation.processorRefundReference !== null &&
+    (operation.status === "released" ||
+      operation.status === "failure-awaiting-release" ||
+      operation.status === "failure-awaiting-credit" ||
+      operation.status === "credited")
+  )
+    return operation.unverifiedSuccess
+      ? operation
+      : { ...operation, unverifiedSuccess: { evidenceId: observation.evidenceId, at: observation.at } };
   // Late observations cannot change durable terminal evidence.
   if (
     success ||
@@ -283,6 +307,70 @@ export function observeRefund(
     updatedAt: observation.at,
     exception: status === "pending" ? "refund-pending" : status === "unknown" ? "provider-outcome-unknown" : null,
   };
+}
+
+/** Ends the question a success after a recorded failure left open, once the processor has been read. */
+export function closeRefundSuccessCheck(operation: WalletFundingRefundOperation): WalletFundingRefundOperation {
+  return operation.unverifiedSuccess ? { ...operation, unverifiedSuccess: null } : operation;
+}
+
+function listedStatus(status: string): WalletFundingRefundOperation["processorStatus"] {
+  return status === "succeeded" || status === "failed" || status === "pending"
+    ? status
+    : status === "canceled" || status === "cancelled"
+      ? "cancelled"
+      : "unknown";
+}
+
+/**
+ * The refunds a complete list shows as paid or on their way although this funding has them on
+ * record as not made or failed. Each is a contradiction a person has to look at: the money may have
+ * gone to the card and back to the balance.
+ */
+export function listedRefundContradictions(
+  fundingId: string,
+  operations: Readonly<Record<string, WalletFundingRefundOperation>>,
+  listed: readonly WalletFundingListedRefund[],
+  evidenceId: string,
+  at: string,
+): readonly WalletFundingRefundAttention[] {
+  return listed.flatMap((refund) => {
+    const operation =
+      refund.refundId !== null && refund.paymentId === fundingId && refund.purpose === "wallet-funding"
+        ? operations[refund.refundId]
+        : undefined;
+    if (
+      !operation ||
+      !(
+        operation.status === "released" ||
+        operation.status === "failure-awaiting-release" ||
+        operation.status === "failure-awaiting-credit" ||
+        operation.status === "credited"
+      )
+    )
+      return [];
+    const status = listedStatus(refund.status);
+    const contradicts =
+      operation.processorRefundReference === null
+        ? status !== "failed" && status !== "cancelled"
+        : operation.processorRefundReference === refund.processorRefundReference && status === "succeeded";
+    return contradicts
+      ? [
+          {
+            reason: "refund_terminal_outcome_conflict" as const,
+            observation: {
+              refundId: operation.refundId,
+              processorRefundReference: refund.processorRefundReference,
+              amount: operation.amount,
+              currencyCode: operation.currencyCode,
+              status,
+              evidenceId,
+              at,
+            },
+          },
+        ]
+      : [];
+  });
 }
 
 /**

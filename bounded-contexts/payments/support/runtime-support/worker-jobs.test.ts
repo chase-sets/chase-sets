@@ -34,4 +34,57 @@ describe("Payment reconciliation registration", () => {
     );
     expect(recordScheduledRunnerCompleted).toHaveBeenCalledWith({ runnerName: "payments.reconciliation" });
   });
+
+  it("warns when a wallet funding refund waits for a person or creations were refused", async () => {
+    const entry = { contextName: "payments", manifest: contextManifest, module: payments };
+    type Input = Parameters<typeof payments.workerJobFactories.createPaymentsWalletFundingReconciliationRunners>[0];
+    const clear = {
+      checked: 1,
+      attention: [],
+      attentionCount: 0,
+      recordedAttentionCount: 0,
+      refusedCreations: { sinceHours: 24, total: 0, byCode: {} },
+    };
+    const reconcile = vi.fn(async () => clear);
+    const warn = vi.fn();
+    const input: Input = {
+      services: { payments: { walletFunding: { reconcile } } },
+      config: { paymentReconciliationIntervalMs: 1000, workerId: "synthetic-worker", leaseTtlMs: 20_000 },
+      controlPlane: {
+        claimScheduledRunner: vi.fn(async () => true),
+        recordScheduledRunnerCompleted: vi.fn(async () => undefined),
+      } as unknown as Input["controlPlane"],
+      logger: { info: vi.fn(), warn, error: vi.fn() },
+    };
+    const runner = composeWorkerJobs([entry], input, "proof").scheduled.find(
+      ({ name }) => name === "payments.wallet-funding-reconciliation",
+    );
+    await runner!.runOnce();
+    expect(warn).not.toHaveBeenCalled();
+
+    reconcile.mockResolvedValueOnce({
+      ...clear,
+      attentionCount: 1,
+      recordedAttentionCount: 1,
+      attention: [{ fundingId: "wfd_1", refundId: "wfr_1", classification: "refund_terminal_outcome_conflict" }],
+    } as never);
+    await runner!.runOnce();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]![1]).toMatchObject({
+      type: "payments.wallet-funding-refund-attention",
+      attentionCount: 1,
+      recordedAttentionCount: 1,
+    });
+
+    reconcile.mockResolvedValueOnce({
+      ...clear,
+      refusedCreations: { sinceHours: 24, total: 2, byCode: { balance_insufficient: 2 } },
+    } as never);
+    await runner!.runOnce();
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls[1]![1]).toMatchObject({
+      type: "payments.wallet-funding-refund-attention",
+      refusedCreations: { total: 2, byCode: { balance_insufficient: 2 } },
+    });
+  });
 });

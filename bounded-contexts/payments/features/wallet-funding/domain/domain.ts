@@ -10,6 +10,8 @@ import {
 import {
   claimRefundSubmission,
   observeRefund,
+  closeRefundSuccessCheck,
+  listedRefundContradictions,
   recordRefundNonExecution,
   refundIntent,
   rejectRefundCreation,
@@ -161,6 +163,16 @@ export type WalletFundingCommand =
       refundId: string;
       absenceEvidenceId: string;
       listedRefunds: readonly WalletFundingListedRefund[];
+      /** An operator's statement that these listed refunds are not this refund, with the reason. */
+      acknowledgement?: Readonly<{ reason: string; refundReferences: readonly string[] }>;
+      at: string;
+    }>
+  | Readonly<{
+      /** What reading the processor said of a success that was reported after a recorded failure. */
+      type: "RecordRefundSuccessCheck";
+      refundId: string;
+      /** The processor's own succeeded refund when it confirms the success; null when it does not. */
+      confirmed: WalletFundingRefundObservation | null;
       at: string;
     }>
   | Readonly<{
@@ -245,6 +257,24 @@ export function evolveWalletFunding(state: WalletFundingState, event: WalletFund
     case "payments.wallet-funding-fraud-warning-recorded":
       return { ...state, fraudWarningIds: [...state.fraudWarningIds, event.data.warningId] };
   }
+}
+
+/** A refused creation the list shows was not made, with what an operator acknowledged to get there. */
+function acknowledgedNonExecution(
+  prior: WalletFundingRefundOperation,
+  command: Extract<WalletFundingCommand, { type: "RecordRefundNonExecution" }>,
+): WalletFundingRefundOperation {
+  const next = recordRefundNonExecution(prior, command.absenceEvidenceId, command.at);
+  return next === prior || !command.acknowledgement
+    ? next
+    : {
+        ...next,
+        acknowledgement: {
+          reason: command.acknowledgement.reason.trim(),
+          refundReferences: [...command.acknowledgement.refundReferences],
+          at: command.at,
+        },
+      };
 }
 
 export function decideWalletFunding(
@@ -415,21 +445,67 @@ export function decideWalletFunding(
     reserveRefund(prior, command.reservation, command.at);
     return attentionEvents({ reason: "reservation-after-refusal", reservation: command.reservation, at: command.at });
   }
+  if (command.type === "RecordRefundSuccessCheck") {
+    const confirmed = command.confirmed;
+    fundingRule(
+      !confirmed ||
+        (confirmed.refundId === refundId &&
+          confirmed.status === "succeeded" &&
+          confirmed.processorRefundReference === prior.processorRefundReference),
+      "refund_success_check_invalid",
+    );
+    const closed = closeRefundSuccessCheck(prior);
+    return [
+      ...(confirmed && prior.unverifiedSuccess
+        ? attentionEvents({ reason: "refund_terminal_outcome_conflict", observation: confirmed })
+        : []),
+      ...(closed === prior
+        ? []
+        : [{ type: "payments.wallet-funding-refund-operation-recorded" as const, data: closed }]),
+    ];
+  }
+  // A complete list can also show that a refund on record as not made or failed was paid after all.
+  const contradictions: readonly WalletFundingEvent[] =
+    command.type === "RecordRefundNonExecution"
+      ? listedRefundContradictions(
+          state.quote.fundingId,
+          state.refunds,
+          command.listedRefunds,
+          command.absenceEvidenceId,
+          command.at,
+        ).flatMap(attentionEvents)
+      : [];
   if (
     command.type === "RecordRefundNonExecution" &&
     prior.status === "unknown" &&
-    unknownLiveRefunds(state.quote.fundingId, new Set(Object.keys(state.refunds)), command.listedRefunds).length > 0
+    prior.rejection &&
+    prior.processorRefundReference === null
   ) {
-    // The payment holds a refund this funding did not make, so the list cannot show that the refused
-    // creation left it untouched. The reservation stays until a person has looked.
-    return prior.exception === "create-rejected-unknown-live-refund"
-      ? []
-      : [
-          {
-            type: "payments.wallet-funding-refund-operation-recorded",
-            data: { ...prior, exception: "create-rejected-unknown-live-refund", updatedAt: command.at },
-          },
-        ];
+    const acknowledged = new Set(command.acknowledgement?.refundReferences ?? []);
+    fundingRule(
+      !command.acknowledgement || command.acknowledgement.reason.trim(),
+      "refund_acknowledgement_reason_required",
+    );
+    const unknown = unknownLiveRefunds(
+      state.quote.fundingId,
+      new Set(Object.keys(state.refunds)),
+      command.listedRefunds,
+    ).filter((refund) => !acknowledged.has(refund.processorRefundReference));
+    if (unknown.length > 0) {
+      // The payment holds a refund this funding did not make, so the list cannot show that the refused
+      // creation left it untouched. The reservation stays until a person has looked at each of them.
+      return [
+        ...contradictions,
+        ...(prior.exception === "create-rejected-unknown-live-refund"
+          ? []
+          : [
+              {
+                type: "payments.wallet-funding-refund-operation-recorded" as const,
+                data: { ...prior, exception: "create-rejected-unknown-live-refund" as const, updatedAt: command.at },
+              },
+            ]),
+      ];
+    }
   }
   if (
     command.type === "RecordRefundException" &&
@@ -453,7 +529,7 @@ export function decideWalletFunding(
             : command.type === "RecordRefundRejection"
               ? rejectRefundCreation(prior, command.rejection, command.at)
               : command.type === "RecordRefundNonExecution"
-                ? recordRefundNonExecution(prior, command.absenceEvidenceId, command.at)
+                ? acknowledgedNonExecution(prior, command)
                 : prior.exception === command.exception &&
                     !(prior.status === "submitting" && command.exception === "provider-outcome-unknown")
                   ? // The same exception again is not news: a pass that finds nothing new records nothing.
@@ -470,8 +546,11 @@ export function decideWalletFunding(
                       exception: command.exception,
                       updatedAt: command.at,
                     };
-  if (next === prior || JSON.stringify(next) === JSON.stringify(prior)) return [];
-  const events: WalletFundingEvent[] = [{ type: "payments.wallet-funding-refund-operation-recorded", data: next }];
+  if (next === prior || JSON.stringify(next) === JSON.stringify(prior)) return [...contradictions];
+  const events: WalletFundingEvent[] = [
+    ...contradictions,
+    { type: "payments.wallet-funding-refund-operation-recorded", data: next },
+  ];
   if (next.status === "success-awaiting-commit" && prior.status !== "success-awaiting-commit") {
     fundingRule(next.reservationId && next.processorRefundReference, "refund_success_identity_required");
     events.push({

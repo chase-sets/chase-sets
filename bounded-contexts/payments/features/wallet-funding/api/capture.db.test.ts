@@ -420,6 +420,109 @@ describe("wallet-funding-capture-once", () => {
     ).toHaveLength(1);
     expect(authority.commit).toHaveBeenCalledTimes(commitCalls);
     expect(authority.release).not.toHaveBeenCalled();
+    // What was recorded reaches an operator: the read across accounts holds it and every pass counts it.
+    expect(await runtime.walletFunding.listRefundAttention()).toEqual({
+      total: 1,
+      recordedTotal: 1,
+      items: [
+        {
+          kind: "recorded",
+          fundingId,
+          accountId: "acc_synthetic",
+          refundId: null,
+          reason,
+          processorRefundReference: "re_synthetic_db",
+          status: "succeeded",
+          at: expect.any(String),
+        },
+      ],
+    });
+    for (let pass = 0; pass < 2; pass++) {
+      expect(await runtime.walletFunding.reconcile(context)).toMatchObject({
+        attentionCount: 1,
+        recordedAttentionCount: 1,
+        attention: [{ fundingId, classification: reason }],
+        refusedCreations: { sinceHours: 24, total: 0, byCode: {} },
+      });
+    }
+  });
+  it("lists the refunds that wait for a person across accounts and counts the creations refused in the last day", async () => {
+    const runtime = services();
+    const fundingId: WalletFundingId = "wfp_synthetic_waiting";
+    await captured(runtime, fundingId);
+    await project(fundingId);
+    const now = new Date().toISOString();
+    const rejection = (code: string | null) => ({
+      httpStatus: 400,
+      providerRequestId: "req_synthetic",
+      type: "invalid_request_error",
+      code,
+      messageCode: null,
+      declineCode: null,
+      param: null,
+    });
+    const refunds = {
+      wfr_held: {
+        refundId: "wfr_held",
+        status: "unknown",
+        exception: "create-rejected-unknown-live-refund",
+        processorRefundReference: null,
+        updatedAt: now,
+        rejection: rejection("balance_insufficient"),
+      },
+      wfr_late: {
+        refundId: "wfr_late",
+        status: "credited",
+        exception: null,
+        processorRefundReference: "re_synthetic_late",
+        updatedAt: now,
+        unverifiedSuccess: { evidenceId: "evt_synthetic_late", at: now },
+      },
+      wfr_released: {
+        refundId: "wfr_released",
+        status: "released",
+        exception: null,
+        processorRefundReference: null,
+        updatedAt: now,
+        rejection: rejection("account_invalid"),
+      },
+      wfr_old: {
+        refundId: "wfr_old",
+        status: "released",
+        exception: null,
+        processorRefundReference: null,
+        updatedAt: "2020-01-01T00:00:00.000Z",
+        rejection: rejection("balance_insufficient"),
+      },
+    };
+    await pools.payments.query(
+      `UPDATE payments_wallet_funding_pages SET state = jsonb_set(state, '{refunds}', $2::jsonb) WHERE funding_id = $1`,
+      [fundingId, JSON.stringify(refunds)],
+    );
+    const attention = await runtime.walletFunding.listRefundAttention();
+    expect(attention).toMatchObject({ total: 2, recordedTotal: 0 });
+    expect(attention.items.map((item) => [item.kind, item.accountId, item.refundId, item.reason]).sort()).toEqual([
+      ["waiting", "acc_synthetic", "wfr_held", "create-rejected-unknown-live-refund"],
+      ["waiting", "acc_synthetic", "wfr_late", "refund-success-after-failure-unverified"],
+    ]);
+    const second = await runtime.walletFunding.listRefundAttention({ limit: 1, offset: 1 });
+    expect([second.total, second.items.length]).toEqual([2, 1]);
+    const pass = await runtime.walletFunding.reconcile(context);
+    expect(pass.refusedCreations).toEqual({
+      sinceHours: 24,
+      total: 2,
+      byCode: { account_invalid: 1, balance_insufficient: 1 },
+    });
+    // A late success that is still unread is by itself a reason for the pass to take the funding up.
+    const setRefunds = (value: object) =>
+      pools.payments.query(
+        `UPDATE payments_wallet_funding_pages SET state = jsonb_set(state, '{refunds}', $2::jsonb) WHERE funding_id = $1`,
+        [fundingId, JSON.stringify(value)],
+      );
+    await setRefunds({ wfr_late: refunds.wfr_late });
+    expect((await runtime.walletFunding.reconcile(context)).checked).toBe(1);
+    await setRefunds({ wfr_late: { ...refunds.wfr_late, unverifiedSuccess: null } });
+    expect((await runtime.walletFunding.reconcile(context)).checked).toBe(0);
   });
   it("commits a signed cancellation, quota release and inbox receipt once on one connection", async () => {
     const single = createPgPool(paymentsUrl, { max: 1, connectionTimeoutMillis: 3_000 });
