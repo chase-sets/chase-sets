@@ -313,9 +313,8 @@ pub fn item_page<'a>(
     };
     let changed = matches!(back, ItemBack::ContentsChanged(_));
     // A row's refusal is read beside its button, so the fold that holds the row is open.
-    let refused_in = |kind: &str| {
-        row_errors.as_ref().is_some_and(|(form, _)| form.strip_prefix(kind).is_some_and(|key| key.starts_with('-')))
-    };
+    let refused_in =
+        |kind: &str| row_errors.as_ref().is_some_and(|(form, _)| form.strip_prefix(kind).is_some_and(|key| key.starts_with('-')));
     let lifecycle = at::Lifecycle { id }.href();
     let steps = item_transitions(t, &item.status);
     let items = [

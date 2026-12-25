@@ -4564,7 +4564,12 @@ async fn a_refused_rows_reason_is_not_left_in_a_closed_fold_without_a_script() {
             "2 references",
             "An import still uses this reference.",
         ),
-        ("product-references/unlink", "provider_key=tcgplayer&external_key=p%2F1", "1 reference", "An import still uses this reference."),
+        (
+            "product-references/unlink",
+            "provider_key=tcgplayer&external_key=p%2F1",
+            "1 reference",
+            "An import still uses this reference.",
+        ),
     ] {
         let (status, _, html) = pilot.send(post(&format!("{base}/{at}"), body, false)).await;
         assert!(status.is_client_error() && html.contains("<html"), "{at}: {status} {html}");

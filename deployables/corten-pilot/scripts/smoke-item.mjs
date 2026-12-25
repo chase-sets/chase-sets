@@ -245,9 +245,7 @@ let id = "";
   await labelled(fb, "Usage").selectOption("loading-only");
   await fb.getByRole("button", { name: "Save", exact: true }).click();
   await done(page, "fallback_updated");
-  if (
-    await landed(page, "the fallback's usage", () => page.locator("dd", { hasText: "loading-only" }).isVisible())
-  ) {
+  if (await landed(page, "the fallback's usage", () => page.locator("dd", { hasText: "loading-only" }).isVisible())) {
     await page.getByRole("button", { name: "Clear image fallback" }).click();
     await done(page, "fallback_cleared");
     await landed(page, "the fallback is cleared", () => page.getByText("No image fallback.").first().isVisible());
