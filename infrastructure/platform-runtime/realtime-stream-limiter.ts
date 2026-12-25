@@ -1,5 +1,3 @@
-import { assertPgCommitted } from "@chase-sets/event-core-postgres";
-
 export type RealtimeStreamLease = Readonly<{
   activeConnectionCount: number;
   renew?: () => Promise<boolean>;
@@ -22,7 +20,7 @@ export type PostgresRealtimeStreamLimiterPool = Readonly<{
     query: <Row = Record<string, unknown>>(
       sql: string,
       params?: readonly unknown[],
-    ) => Promise<{ rows: readonly Row[]; rowCount?: number | null; command?: string | null }>;
+    ) => Promise<{ rows: readonly Row[]; rowCount?: number | null }>;
     release: () => void;
   }>;
   query: <Row = Record<string, unknown>>(
@@ -154,7 +152,7 @@ export function createPostgresRealtimeStreamLimiter(
            WHERE counter_key = ANY($1::text[])`,
           [[globalCounterKey, connectionCounterKey]],
         );
-        assertPgCommitted(await client.query("COMMIT"));
+        await client.query("COMMIT");
 
         let released = false;
         const renew = async () => {
