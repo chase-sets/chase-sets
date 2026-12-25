@@ -560,6 +560,7 @@ describe("MCP runtime routes", () => {
       "inventory.list-import-sources",
       "inventory.list-intake-cards",
       "inventory.list-items",
+      "inventory.preview-stock-cost",
       "marketplace.accept-offer",
       "marketplace.confirm-unlisted-stock-listings",
       "marketplace.counter-offer",
