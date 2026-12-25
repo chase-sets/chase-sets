@@ -10,6 +10,7 @@ import {
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { AgentGrantRevocations } from "@chase-sets/identity/server";
 import { module as authModule } from "../../../index";
+import { createAgentWebhookDispatcher } from "./agent-webhook-dispatcher";
 import { createPostgresAgentWebhookOutbox, type AgentWebhookOutbox } from "./agent-webhook-outbox";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -182,5 +183,46 @@ describeDb("agent webhook outbox claims over Postgres", () => {
       claim_owner_id: null,
       last_error: "delivery_outcome_unknown",
     });
+  });
+
+  it.each([
+    { attempts: "its last attempt", maxAttempts: 1, later: { status: "failed", attempt_count: 1 } },
+    { attempts: "an attempt with others left", maxAttempts: 2, later: { status: "sent", attempt_count: 2 } },
+  ])("does not leave a delivery waiting when the answer to starting $attempts is lost", async (scenario) => {
+    await enqueue("answer_lost", scenario.maxAttempts);
+    let seconds = 0;
+    let lost = false;
+    let sent = 0;
+    const dispatcher = createAgentWebhookDispatcher({
+      outbox: {
+        ...outbox,
+        async beginAttempt(input) {
+          const attemptCount = await outbox.beginAttempt(input);
+          if (lost) return attemptCount;
+          lost = true;
+          throw new Error("synthetic connection loss after commit");
+        },
+      },
+      withActiveGrants: allowedFence,
+      resolveSigningSecret: async () => "synthetic-secret",
+      send: async () => {
+        sent += 1;
+        return { status: 200 };
+      },
+      claimOwnerId: "worker-a",
+      claimTtlMs: CLAIM_TTL_MS,
+      now: () => new Date(start + seconds * 1000),
+    });
+
+    await expect(dispatcher.runOnce()).rejects.toThrow("agent_webhook_delivery_recovery_pending");
+    expect(sent).toBe(0);
+    expect(await row("answer_lost")).toMatchObject({ status: "sending", attempt_count: 1, last_error: null });
+
+    seconds = 61;
+    await dispatcher.runOnce();
+    expect(await row("answer_lost")).toMatchObject({ ...scenario.later, claim_owner_id: null });
+    expect((await outbox.listDeadLettered()).map((delivery) => delivery.deliveryId)).toEqual(
+      scenario.later.status === "failed" ? ["answer_lost"] : [],
+    );
   });
 });

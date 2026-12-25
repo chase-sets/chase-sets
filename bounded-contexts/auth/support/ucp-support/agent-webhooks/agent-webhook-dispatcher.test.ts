@@ -454,6 +454,8 @@ describe("agent webhook dispatcher", () => {
         queueMicrotask(() => callback(response as never));
         return client;
       }) as never;
+      // The request is written once its connection is made.
+      queueMicrotask(() => client.emit("socket", { connecting: false }));
       return client;
     };
     const send = createPinnedAgentWebhookSender({ lookup: async () => [{ address: "8.8.8.8", family: 4 }], request });

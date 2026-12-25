@@ -93,20 +93,26 @@ export function createAgentWebhookDispatcher(options: AgentWebhookDispatcherOpti
 
       let persistenceFailed = false;
       for (const claimedDelivery of deliveries) {
-        let delivery = claimedDelivery;
-        let settlement: Promise<void> | undefined;
+        // The attempt is counted here, as the send starts. A delivery another worker has taken
+        // since the claim is skipped, and nothing is counted or stored for it.
+        let attemptCount: number | null;
         try {
-          // The attempt is counted here, as the send starts. A delivery another worker has taken
-          // since the claim is skipped, and nothing is counted or stored for it.
-          const attemptCount = await options.outbox.beginAttempt({
-            deliveryId: delivery.deliveryId,
+          attemptCount = await options.outbox.beginAttempt({
+            deliveryId: claimedDelivery.deliveryId,
             claimOwnerId: options.claimOwnerId,
             claimTtlMs,
             now: now().toISOString(),
           });
-          if (attemptCount === null) continue;
-          delivery = { ...claimedDelivery, attemptCount };
-          const attempt = delivery;
+        } catch {
+          // It is not known whether this attempt was counted, so no result is stored for it. The
+          // delivery stays claimed, and claim recovery tries it again or ends it from the stored count.
+          persistenceFailed = true;
+          continue;
+        }
+        if (attemptCount === null) continue;
+        const delivery: ClaimedAgentWebhookDelivery = { ...claimedDelivery, attemptCount };
+        let settlement: Promise<void> | undefined;
+        try {
           const signingSecret = await options.resolveSigningSecret(delivery.clientId);
           const allowed =
             options.withActiveGrants &&
@@ -115,7 +121,7 @@ export function createAgentWebhookDispatcher(options: AgentWebhookDispatcherOpti
               delivery.clientId,
               delivery.grantIds ?? [],
               async () => {
-                settlement = attemptDelivery(options, attempt, retryDelayMs, now, signingSecret);
+                settlement = attemptDelivery(options, delivery, retryDelayMs, now, signingSecret);
                 return true;
               },
             ));
