@@ -4096,10 +4096,18 @@ describe("payment runtime", () => {
       );
       const removals = db.query.mock.calls.filter(([sql]) => sql.includes("WITH removed AS"));
       expect(removals).toHaveLength(scenario === "foreign" ? 0 : rows.length);
-      expect(readAllEvents().map((event) => event.eventType)).toEqual([
-        "payments.checkout-affordances-published",
-        "payments.agent-grant-cleanup.completed",
-      ]);
+      // 501 methods do not fit in one event, so they are published in several, each method once.
+      const publications = readAllEvents().slice(0, -1);
+      expect(publications).toHaveLength(scenario === "501" ? 3 : 1);
+      expect(publications.every((event) => event.eventType === "payments.checkout-affordances-published")).toBe(true);
+      expect(
+        publications.flatMap((event) =>
+          (
+            event.payload as unknown as { savedCheckoutInstruments: { instrumentId: string }[] }
+          ).savedCheckoutInstruments.map((instrument) => instrument.instrumentId),
+        ),
+      ).toEqual(rows.map((row) => row.instrument_id));
+      expect(readAllEvents().at(-1)?.eventType).toBe("payments.agent-grant-cleanup.completed");
       if (scenario === "501") expect(db.query.mock.calls.filter(([sql]) => sql.includes("LIMIT 500"))).toHaveLength(2);
     },
   );
