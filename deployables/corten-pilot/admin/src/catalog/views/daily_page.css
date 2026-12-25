@@ -262,6 +262,10 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
+/* In a sheet's header the title wraps, and the button that closes it keeps to one line. */
+h2.words + button {
+  flex: none;
+}
 .badges {
   display: flex;
   flex-wrap: wrap;
