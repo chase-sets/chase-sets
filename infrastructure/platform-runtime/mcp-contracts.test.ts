@@ -751,6 +751,24 @@ describe("MCP service catalog", () => {
           unavailable_reason_details: [
             { code: "payout-request-permission-required", message: "Request permission is required." },
           ],
+          paused_until: null,
+        },
+      }),
+    ).toEqual([]);
+    expect(
+      validateOutputSchema(findMcpTool("settlement.list-payouts")?.outputSchema, {
+        accountId: "acct_1",
+        items: [settlementPayout],
+        total: 1,
+        count: 1,
+        completeness: { kind: "complete", total: 1 },
+        next_payout: null,
+        blocked_payouts: [],
+        availability: {
+          can_request: false,
+          unavailable_reasons: ["recent-payout-failure"],
+          unavailable_reason_details: [{ code: "recent-payout-failure", message: "A payout failed recently." }],
+          paused_until: "2026-07-15T00:00:00.000Z",
         },
       }),
     ).toEqual([]);

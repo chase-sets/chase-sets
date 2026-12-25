@@ -376,7 +376,12 @@ describe("Seller Desk full-journey acceptance gate @seller-desk-journey", () => 
           completeness: { kind: "complete", total: 1 },
           next_payout: null,
           blocked_payouts: [],
-          availability: { can_request: false, unavailable_reasons: [], unavailable_reason_details: [] },
+          availability: {
+            can_request: false,
+            unavailable_reasons: [],
+            unavailable_reason_details: [],
+            paused_until: null,
+          },
         })),
         getPayout: vi.fn(async () => payout),
         requestPayout: vi.fn(async () => {
