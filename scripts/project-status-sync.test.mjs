@@ -10,6 +10,7 @@ import {
   DERIVED_STATUSES,
   deriveStatus,
   deriveTargetDate,
+  graphql,
   ITEMS_QUERY,
   LABELS_QUERY,
   main,
@@ -1169,6 +1170,61 @@ describe("fail-closed configuration", () => {
         message: expect.stringContaining("JSON object"),
       }),
     );
+  });
+});
+
+describe("Project GraphQL transport", () => {
+  const variables = { after: "fixture-cursor" };
+  const html = (status) => new Response("<!DOCTYPE html><p>unsafe diagnostic body</p>", { status });
+
+  it.each([
+    [ITEMS_QUERY, 502],
+    [LABELS_QUERY, 200],
+  ])("retries an HTML response once on a known read", async (query, status) => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(html(status))
+      .mockResolvedValueOnce(Response.json({ data: { node: {} } }));
+    await expect(graphql(query, variables, "synthetic-token", fetch)).resolves.toEqual({ node: {} });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[1]).toEqual(fetch.mock.calls[0]);
+  });
+
+  it("stops a failed read after one retry and reports only the operation and status", async () => {
+    const fetch = vi.fn().mockImplementation(async () => html(200));
+    await expect(graphql(ITEMS_QUERY, variables, "synthetic-token", fetch)).rejects.toThrow(
+      /^Project GraphQL project items: invalid JSON \(HTTP 200\)$/,
+    );
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["mutation { updateProjectV2ItemFieldValue }", 502],
+    ["mutation { updateProjectV2ItemFieldValue }", 200],
+    [ITEMS_QUERY, 403],
+  ])("does not retry a mutation or an authority refusal", async (query, status) => {
+    const fetch = vi.fn().mockResolvedValue(html(status));
+    await expect(graphql(query, variables, "synthetic-token", fetch)).rejects.toThrow(/Project GraphQL .*HTTP/);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry a valid GraphQL response with errors and partial data", async () => {
+    const response = Response.json({ data: { node: {} }, errors: [{ message: "unsafe diagnostic body" }] });
+    const fetch = vi.fn().mockResolvedValue(response);
+    await expect(graphql(LABELS_QUERY, variables, "synthetic-token", fetch)).rejects.toThrow(
+      /^Project GraphQL issue labels: missing data or GraphQL errors \(HTTP 200\)$/,
+    );
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("names GitHub's error type once without its message, so a token missing a scope is recognizable", async () => {
+    const denied = { type: "INSUFFICIENT_SCOPES", message: "unsafe diagnostic body" };
+    const errors = [denied, denied, { type: "unsafe diagnostic body" }];
+    const fetch = vi.fn().mockResolvedValue(Response.json({ errors }));
+    await expect(graphql(ITEMS_QUERY, variables, "synthetic-token", fetch)).rejects.toThrow(
+      /^Project GraphQL project items: missing data or GraphQL errors INSUFFICIENT_SCOPES \(HTTP 200\)$/,
+    );
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
 
