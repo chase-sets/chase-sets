@@ -1104,6 +1104,101 @@ describe("platform runtime Postgres concurrency guards", () => {
     expect(next?.operationId).toBe(younger.operationId);
   });
 
+  it("hands a stopped worker's projection operation back at once, fenced and without using an attempt", async () => {
+    const controlPlane = createPostgresPlatformControlPlane(pools.platform);
+    const { operationId } = await controlPlane.enqueueProjectionOperation({
+      operationKind: "rebuild-context",
+      contextName: "discovery",
+    });
+    const claim = (ownerId: string) =>
+      controlPlane.claimProjectionOperation({ ownerId, claimTtlMs: 30_000, maxAttempts: 2 });
+
+    // More stops than the attempt limit: none of them may use the limit up.
+    let previousToken = 0n;
+    for (const ownerId of ["worker_a", "worker_b", "worker_c"]) {
+      const claimed = await claim(ownerId);
+      expect(claimed).toMatchObject({ operationId, attemptCount: 1 });
+      const fencingToken = claimed?.claimFencingToken ?? "0";
+      expect(BigInt(fencingToken)).toBeGreaterThan(previousToken);
+      previousToken = BigInt(fencingToken);
+      const handBack = {
+        operationId,
+        ownerId,
+        fencingToken,
+        error: { message: "The worker is stopping." },
+        retryable: true,
+        refundAttempt: true,
+      };
+      await expect(controlPlane.failProjectionOperation(handBack)).resolves.toBe(true);
+      await expect(controlPlane.getProjectionOperation(operationId)).resolves.toMatchObject({
+        state: "queued",
+        attemptCount: 0,
+        claimOwnerId: null,
+        completedAt: null,
+      });
+      // The old claim can neither refund twice nor finish the operation.
+      await expect(controlPlane.failProjectionOperation(handBack)).resolves.toBe(false);
+      await expect(
+        controlPlane.completeProjectionOperation({ operationId, ownerId, fencingToken, result: {} }),
+      ).resolves.toBe(false);
+    }
+
+    // Failures that are charged still reach the limit.
+    for (const attemptCount of [1, 2]) {
+      const claimed = await claim("worker_d");
+      expect(claimed).toMatchObject({ operationId, attemptCount });
+      await expect(
+        controlPlane.failProjectionOperation({
+          operationId,
+          ownerId: "worker_d",
+          fencingToken: claimed?.claimFencingToken ?? "0",
+          error: { message: "Connection terminated unexpectedly" },
+          retryable: true,
+        }),
+      ).resolves.toBe(true);
+      await pools.platform.query(
+        `UPDATE platform_projection_operations
+         SET next_eligible_at = now() - interval '1 second'
+         WHERE operation_id = $1`,
+        [operationId],
+      );
+    }
+    await expect(claim("worker_e")).resolves.toBeNull();
+    await expect(controlPlane.getProjectionOperation(operationId)).resolves.toMatchObject({
+      state: "failed",
+      attemptCount: 2,
+      error: { code: "attempts_exhausted" },
+    });
+  });
+
+  it("cancels an operation handed back after its cancel was requested instead of queueing it again", async () => {
+    const controlPlane = createPostgresPlatformControlPlane(pools.platform);
+    const { operationId } = await controlPlane.enqueueProjectionOperation({
+      operationKind: "rebuild-context",
+      contextName: "discovery",
+    });
+    const claimed = await controlPlane.claimProjectionOperation({ ownerId: "worker_a", claimTtlMs: 30_000 });
+    await expect(controlPlane.cancelProjectionOperation({ operationId })).resolves.toBe(true);
+
+    await expect(
+      controlPlane.failProjectionOperation({
+        operationId,
+        ownerId: "worker_a",
+        fencingToken: claimed?.claimFencingToken ?? "0",
+        error: { message: "The worker is stopping." },
+        retryable: true,
+        refundAttempt: true,
+      }),
+    ).resolves.toBe(true);
+
+    const cancelled = await controlPlane.getProjectionOperation(operationId);
+    expect(cancelled?.state).toBe("cancelled");
+    expect(cancelled?.completedAt).not.toBeNull();
+    await expect(
+      controlPlane.claimProjectionOperation({ ownerId: "worker_b", claimTtlMs: 30_000 }),
+    ).resolves.toBeNull();
+  });
+
   it("reclaims a ghost running operation whose claim expiry was cleared", async () => {
     // Issue #4496 ghost shape observed on staging: state='running',
     // attempt_count=0, an old started_at, and no claim expiry. Both the
@@ -1584,7 +1679,143 @@ describe("platform runtime Postgres concurrency guards", () => {
       "SELECT state, attempt_count, claim_fencing_token::text FROM platform_projection_wake_intents WHERE wake_intent_id = $1",
       [intent.wakeIntentId],
     );
-    expect(persisted.rows[0]).toMatchObject({ state: "completed", attempt_count: 1, claim_fencing_token: "1" });
+    expect(persisted.rows[0]).toMatchObject({ state: "completed", attempt_count: 0, claim_fencing_token: "1" });
+  });
+
+  describe("wake attempts count failures in a row", () => {
+    const maxAttempts = 10;
+    const setup = async () => {
+      await pools.platform.query(platformWorkSignalStoreSchemaSql);
+      const store = createPostgresWorkSignalStore(pools.platform);
+      const row = async () =>
+        (
+          await pools.platform.query<{ state: string; attempt_count: number }>(
+            "SELECT state, attempt_count FROM platform_projection_wake_intents",
+          )
+        ).rows[0];
+      return {
+        store,
+        row,
+        event: (requiredPosition: number) =>
+          store.enqueueProjectionWakeIntent({
+            sourceContextName: "checkout",
+            targetContextName: "checkout",
+            projectionName: "checkout-session-projection",
+            checkpointKey: "checkout.session-projection:checkout:v1",
+            requiredPosition,
+            priorityLane: "hot",
+            origin: "relay",
+          }),
+        claim: async () => {
+          const claim = await store.claimNextProjectionWakeIntent({
+            claimOwnerId: "worker-a:projection-wake-scheduler.hot.lane-1",
+            claimTtlMs: 60_000,
+            maxAttempts,
+          });
+          return (
+            claim && {
+              attemptCount: claim.attemptCount,
+              requiredPosition: claim.claimedRequiredPosition,
+              fence: {
+                wakeIntentId: claim.wakeIntentId,
+                claimOwnerId: claim.claimOwnerId!,
+                claimFencingToken: claim.claimFencingToken!,
+              },
+            }
+          );
+        },
+        // A killed worker writes nothing: its claim simply runs out.
+        killWorker: () =>
+          pools.platform.query(
+            "UPDATE platform_projection_wake_intents SET claimed_until = now() - interval '1 second' WHERE state = 'claimed'",
+          ),
+        skipBackoff: () =>
+          pools.platform.query(
+            "UPDATE platform_projection_wake_intents SET next_eligible_at = now() - interval '1 second'",
+          ),
+      };
+    };
+
+    it("reclaims the wake of a killed worker after many successful wakes", async () => {
+      const { store, row, event, claim, killWorker } = await setup();
+      for (let position = 1; position <= maxAttempts + 2; position += 1) {
+        await event(position);
+        const claimed = await claim();
+        expect(claimed?.attemptCount).toBe(1);
+        await expect(store.completeProjectionWakeIntent(claimed!.fence)).resolves.toBe("completed");
+      }
+
+      await event(50);
+      const killed = await claim();
+      await killWorker();
+      // More events merge into the claimed row and leave its claim and count alone.
+      await event(51);
+      expect(await row()).toEqual({ state: "claimed", attempt_count: 1 });
+
+      const reclaimed = await claim();
+      expect(reclaimed).toMatchObject({ attemptCount: 2, requiredPosition: 51n });
+      await expect(store.completeProjectionWakeIntent(killed!.fence)).resolves.toBe("lost");
+
+      // An event that arrives during a successful run requeues the wake with a new count.
+      await event(52);
+      await expect(store.completeProjectionWakeIntent(reclaimed!.fence)).resolves.toBe("requeued");
+      expect(await row()).toEqual({ state: "queued", attempt_count: 0 });
+      expect(await claim()).toMatchObject({ attemptCount: 1, requiredPosition: 52n });
+    });
+
+    it("stops a wake that fails ten times in a row", async () => {
+      const { store, row, event, claim, skipBackoff } = await setup();
+      await event(1);
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        const claimed = await claim();
+        expect(claimed?.attemptCount).toBe(attempt);
+        await expect(store.failProjectionWakeIntent({ ...claimed!.fence, retryAfterMs: 0 })).resolves.toBe(true);
+        await skipBackoff();
+      }
+
+      await expect(claim()).resolves.toBeNull();
+      expect(await row()).toEqual({ state: "failed", attempt_count: maxAttempts });
+    });
+
+    it("keeps retrying a wake that made progress but is not finished", async () => {
+      const { store, row, event, claim, killWorker, skipBackoff } = await setup();
+      await event(1_000);
+      for (let round = 0; round < maxAttempts + 2; round += 1) {
+        const claimed = await claim();
+        expect(claimed?.attemptCount).toBe(1);
+        await store.failProjectionWakeIntent({ ...claimed!.fence, retryAfterMs: 0, madeProgress: true });
+        expect(await row()).toEqual({ state: "failed", attempt_count: 0 });
+        await skipBackoff();
+      }
+
+      await claim();
+      await killWorker();
+      expect(await claim()).toMatchObject({ attemptCount: 2 });
+    });
+
+    it("stops a wake that kills its worker every time, however many events arrive", async () => {
+      const { row, event, claim, killWorker } = await setup();
+      await event(1);
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        expect((await claim())?.attemptCount).toBe(attempt);
+        await killWorker();
+        await event(attempt + 1);
+      }
+
+      await event(100);
+      await expect(claim()).resolves.toBeNull();
+      expect(await row()).toEqual({ state: "claimed", attempt_count: maxAttempts });
+
+      // Only a row that has expired starts again, and then with the same limit.
+      await pools.platform.query("UPDATE platform_projection_wake_intents SET state = 'expired'");
+      await event(101);
+      expect(await row()).toEqual({ state: "queued", attempt_count: 0 });
+      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        expect((await claim())?.attemptCount).toBe(attempt);
+        await killWorker();
+      }
+      await expect(claim()).resolves.toBeNull();
+    });
   });
 
   it("reclaims an expired wake-intent row pinned by an orphaned transaction", async () => {

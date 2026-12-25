@@ -19,7 +19,7 @@ import {
 import type { BcApiModule, BcHostPort } from "@chase-sets/bounded-context-module";
 import type { ProjectionRunContext, ProjectorRunResult } from "@chase-sets/event-core/projector";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
-import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { isPgRetryableTransientError, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import {
   DEFAULT_PROJECTION_OPERATION_MAX_ATTEMPTS,
   DEFAULT_PROJECTION_OPERATION_RETRY_BACKOFF_BASE_MS,
@@ -88,13 +88,14 @@ import { attachRuntimeLifecycleRegistry, type RuntimeLifecycleRegistry } from ".
 import type { NativeRecoveryOutcome } from "./native-recovery-health";
 import type { PostgresWorkSignalStore } from "./work-signal-store";
 import { runtimeProfileMatches, sourceRuntimeHostMatches } from "./host-runtime-selection";
-import { WorkerStoppedError } from "./worker-stop";
+import { stoppedByWorker, WorkerStoppedError } from "./worker-stop";
 import {
   createProjectionGroupRunnerLeaseName,
   createProjectionGroupRunnerName,
   createWorkerRunnerLeaseName,
   DEFAULT_PROJECTION_TRANSACTION_IDLE_TIMEOUT_MS,
   tryRunWithRenewedLease,
+  WorkerLeaseLostError,
   type RunWithRenewedLeaseInput,
   type WorkerLeasePort,
 } from "./worker-lease";
@@ -286,6 +287,33 @@ export class ProjectionOperationTimedOutError extends Error {
     super(`Projection operation '${operationId}' timed out after ${timeoutMs}ms and was aborted.`);
     this.name = "ProjectionOperationTimedOutError";
   }
+}
+
+/** A projection operation lost its claim or its run part way; the work itself did not fail. */
+class ProjectionOperationInterruptedError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "ProjectionOperationInterruptedError";
+  }
+}
+
+/**
+ * Failures that say nothing about the operation itself: contention, its
+ * deadline, a lost lease or claim, and a database that was briefly unavailable.
+ * They are retried within the attempt limit; anything else fails at once.
+ */
+function isRetryableProjectionOperationError(error: unknown): boolean {
+  return (
+    error instanceof ProjectionRunnerLeaseUnavailableError ||
+    error instanceof ProjectionOperationTimedOutError ||
+    error instanceof ProjectionOperationInterruptedError ||
+    error instanceof WorkerLeaseLostError ||
+    isPgRetryableTransientError(error) ||
+    // A projection transaction rejects with its signal's abort reason, and a
+    // fenced write with this message, when the group lease was lost.
+    (error instanceof Error &&
+      (error.name === "AbortError" || error.message.includes("rejected stale lease fencing token")))
+  );
 }
 
 export { createDurableJobLaneRunners, type DurableJobLaneRunContext } from "./worker-jobs";
@@ -1805,7 +1833,7 @@ async function runLeasedRunner(
   const heldLeaseLost = () => !heldLease.leaseActive || heldLease.abortController.signal.aborted;
   const throwIfLeaseLost = () => {
     if (heldLeaseLost() || abortController.signal.aborted) {
-      throw new Error(`Lost lease '${lease.leaseName}'.`);
+      throw new WorkerLeaseLostError(lease.leaseName);
     }
   };
   const publishState = statusPublishState ?? {
@@ -2311,11 +2339,13 @@ function createProjectionOperationWorkerRunner(
         // executor in flight — a hung operation aborts at its deadline, frees
         // its claim + the shared projection-group lease, and lets younger
         // operations and the scheduled group runner proceed while it backs off.
-        // Every other failure is terminal.
+        // A lost lease or claim and a transient database error are bounded the
+        // same way. Every other failure is terminal.
+        // A stopping worker (deploy, scale-down) hands the operation back and
+        // refunds the attempt: the stop is not the operation's failure.
+        const stopping = stoppedByWorker(context?.signal);
         const retryable =
-          (error instanceof ProjectionRunnerLeaseUnavailableError ||
-            error instanceof ProjectionOperationTimedOutError) &&
-          operation.attemptCount < options.maxAttempts;
+          stopping || (isRetryableProjectionOperationError(error) && operation.attemptCount < options.maxAttempts);
         // The failure write is best-effort: if the claim was already lost
         // (expired TTL, fencing race, worker restart) the write returns false
         // and the operation stays reclaimable — its attempt was charged at
@@ -2332,6 +2362,7 @@ function createProjectionOperationWorkerRunner(
               message: error instanceof Error ? error.message : String(error),
             },
             retryable,
+            refundAttempt: stopping,
             retryBackoffBaseMs: options.retryBackoffBaseMs,
             retryBackoffMaxMs: options.retryBackoffMaxMs,
           })
@@ -2375,7 +2406,7 @@ async function runProjectionOperationWithRenewedClaim(
   const throwIfOperationClaimLost = () => {
     runnerContext?.throwIfLeaseLost?.();
     if (!claimActive || abortController.signal.aborted) {
-      throw new Error(`Projection operation '${operation.operationId}' claim was lost.`);
+      throw new ProjectionOperationInterruptedError(`Projection operation '${operation.operationId}' claim was lost.`);
     }
   };
   const renewOperationClaim = async () => {
@@ -2390,7 +2421,7 @@ async function runProjectionOperationWithRenewedClaim(
     if (!renewed) {
       claimActive = false;
       abortController.abort();
-      throw new Error(`Projection operation '${operation.operationId}' claim was lost.`);
+      throw new ProjectionOperationInterruptedError(`Projection operation '${operation.operationId}' claim was lost.`);
     }
   };
 
@@ -2694,6 +2725,7 @@ async function untilHostDone(
     try {
       done = await attempt(signal);
     } catch (error) {
+      if (signal.aborted) throw new ProjectionOperationInterruptedError(stopped, { cause: error });
       if (!(error instanceof ProjectionDispatchBusyError)) throw error;
     }
     if (done) return;
@@ -2713,7 +2745,7 @@ async function untilHostDone(
       const timer = setTimeout(wake, options.leaseAcquireRetryIntervalMs);
       signal.addEventListener("abort", wake, { once: true });
     });
-    if (signal.aborted) throw new Error(stopped);
+    if (signal.aborted) throw new ProjectionOperationInterruptedError(stopped);
   }
 }
 
@@ -2816,7 +2848,9 @@ async function shouldAbortProjectionOperation(
 
 async function requireProjectionOperationClaim(succeeded: Promise<boolean> | boolean, operationId: string) {
   if (!(await succeeded)) {
-    throw new Error(`Projection operation '${operationId}' claim was lost before the status update completed.`);
+    throw new ProjectionOperationInterruptedError(
+      `Projection operation '${operationId}' claim was lost before the status update completed.`,
+    );
   }
 }
 

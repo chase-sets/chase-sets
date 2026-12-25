@@ -9919,8 +9919,8 @@
         {
           "id": "change-scope",
           "name": "Change Scope",
-          "needs": ["known-failure-guard"],
-          "if": "!cancelled() && ((github.event_name == 'pull_request' && needs['known-failure-guard'].result == 'skipped') ||\n (github.event_name == 'merge_group' && needs['known-failure-guard'].result == 'success'))\n",
+          "needs": [],
+          "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 5,
@@ -10691,8 +10691,8 @@
         {
           "id": "docker-image",
           "name": "Docker Image Build",
-          "needs": ["change-scope"],
-          "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.docker_image_required == 'true'",
+          "needs": ["change-scope", "known-failure-guard"],
+          "if": "!cancelled() && (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.docker_image_required == 'true'\n",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 25,
@@ -11200,6 +11200,7 @@
             "db-tests",
             "docker-image",
             "e2e-tests",
+            "known-failure-guard",
             "static",
             "static-source",
             "terraform-preview-plan",
@@ -11209,7 +11210,7 @@
             "unit-tests",
             "workflow-lint"
           ],
-          "if": "always() && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' && (needs['change-scope'].outputs.static_required != 'true' ||\n (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&\n(needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') && (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success') && (needs['change-scope'].outputs.db_tests_required != 'true' ||\n needs['db-tests'].result == 'success') &&\n(needs['change-scope'].outputs.e2e_tests_required != 'true' ||\n needs['e2e-tests'].result == 'success') &&\n(needs['change-scope'].outputs.build_required != 'true' ||\n needs.build.result == 'success') &&\n(needs['change-scope'].outputs.docker_image_required != 'true' ||\n needs['docker-image'].result == 'success') &&\n(needs['change-scope'].outputs.workflow_lint_required != 'true' || needs['workflow-lint'].result == 'success') && (needs['change-scope'].outputs.terraform_preview_plan_required != 'true' ||\n (needs['terraform-preview-plan'].result == 'success' &&\n  needs['terraform-staging-plan'].result == 'success' &&\n  needs['terraform-production-plan'].result == 'success'))\n",
+          "if": "always() && (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' && (needs['change-scope'].outputs.static_required != 'true' ||\n (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&\n(needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') && (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success') && (needs['change-scope'].outputs.db_tests_required != 'true' ||\n needs['db-tests'].result == 'success') &&\n(needs['change-scope'].outputs.e2e_tests_required != 'true' ||\n needs['e2e-tests'].result == 'success') &&\n(needs['change-scope'].outputs.build_required != 'true' ||\n needs.build.result == 'success') &&\n(needs['change-scope'].outputs.docker_image_required != 'true' ||\n needs['docker-image'].result == 'success') &&\n(needs['change-scope'].outputs.workflow_lint_required != 'true' || needs['workflow-lint'].result == 'success') && (needs['change-scope'].outputs.terraform_preview_plan_required != 'true' ||\n (needs['terraform-preview-plan'].result == 'success' &&\n  needs['terraform-staging-plan'].result == 'success' &&\n  needs['terraform-production-plan'].result == 'success'))\n",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 75,
