@@ -451,7 +451,8 @@ it.skipIf(!config)(
         // acc_2's order is buyer-cancelled. Readiness and a dispatch for rows
         // that do not exist update nothing. Support resolves two requests on
         // ord_1 (seller, then carrier), one on ord_2 with an unknown
-        // responsibility, and one for acc_2 with none.
+        // responsibility, and one for acc_2 with none. shp_old was dispatched
+        // before the period, so no recompute after its own counts it.
         for (const id of ["ord_1", "ord_2", "ord_3"]) await order("created", id, { sellerAccountId: "acc_1" });
         await order("created", "ord_4", { sellerAccountId: "acc_2" });
         await order("ready-for-fulfillment-recorded", "ord_1", { readyForFulfillmentAt: at(-2) });
@@ -462,6 +463,8 @@ it.skipIf(!config)(
         await appendTo("ordering.order-ord_1", "ordering.order.paid", { orderId: "ord_1" });
         await shipment("created", "shp_1", { orderId: "ord_1", sellerAccountId: "acc_1", createdAt: at(-2) });
         await shipment("created", "shp_3", { orderId: "ord_3", sellerAccountId: "acc_1", createdAt: at(-5) });
+        await shipment("created", "shp_old", { orderId: "ord_1", sellerAccountId: "acc_1", createdAt: at(-120) });
+        await shipment("dispatched", "shp_old", { dispatchedAt: at(-100) });
         await shipment("dispatched", "shp_1", { dispatchedAt: at(-2, 3) });
         await shipment("dispatched", "shp_3", { dispatchedAt: at(-1) });
         await shipment("dispatched", "shp_missing", { dispatchedAt: at(-1) });
@@ -624,14 +627,14 @@ it.skipIf(!config)(
       expect(receipts).toEqual([
         "empty=applied 0 0",
         // The type filters pass over the paid order.
-        "a-orders=applied 19 9",
-        "a-shipments=applied 19 5",
-        "a-support=applied 19 4",
-        "c-orders=applied 24 3",
-        "c-shipments=applied 24 1",
-        "c-support=applied 24 1",
+        "a-orders=applied 21 9",
+        "a-shipments=applied 21 7",
+        "a-support=applied 21 4",
+        "c-orders=applied 26 3",
+        "c-shipments=applied 26 1",
+        "c-support=applied 26 1",
         "b-incumbent=1",
-        "b-native=applied 26 1",
+        "b-native=applied 28 1",
         "f-orders=reset,completed",
         "f-orders-incumbent=completed",
         "f-orders-current=current",
@@ -639,11 +642,11 @@ it.skipIf(!config)(
         "f-support-incumbent=completed",
         "f-support-current=current",
         "g-steps=reset,completed",
-        "g-after=applied 26 0",
+        "g-after=applied 28 0",
         // Two order quarantines, the creation q2 defers and the valid ord_7.
-        "d-orders=applied 33 4",
-        "d-shipments=applied 33 1",
-        "d-support=applied 33 2",
+        "d-orders=applied 35 4",
+        "d-shipments=applied 35 1",
+        "d-support=applied 35 2",
         'd-blocked=[["ordering.order-ord_5",0],["ordering.order-q2",1],["fulfillment.shipment-shp_3",0],["support.support-request-q1",0],["support.support-request-q3",0]]',
         "d-retry=still blocked",
         "d-retry-none=already resolved",

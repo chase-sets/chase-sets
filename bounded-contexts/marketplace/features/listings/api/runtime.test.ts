@@ -14,6 +14,7 @@ import type {
 } from "@chase-sets/event-core/storage";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { createMarketplaceListingRuntime, MarketplaceSalesFeeQuoteStaleError } from "./runtime";
+import { LISTINGS_CREATED_FOR_ITEMS_SQL } from "../read-model/created-listings";
 import { parseShipFromAddressSnapshot } from "./listing-snapshot-parsers";
 import {
   evaluateListingEvidencePolicy,
@@ -29,6 +30,20 @@ import {
   openMarketplaceListingTermsSession,
   requoteMarketplaceListingFeeLock,
 } from "../../../support/runtime-support/fee-quotes";
+
+/** Answers the search for an item's earlier Listings from the events a test has recorded. */
+function listingsCreatedForItems(events: readonly StoredEvent[], values: readonly unknown[] | undefined) {
+  const items = (values![0] as string[]).map((item) => JSON.parse(item) as string);
+  return {
+    rows: events
+      .filter((event) => event.eventType === "marketplace.listing.created")
+      .map((event) => ({
+        inventory_item_id: (event.payload as { inventoryItemId: string }).inventoryItemId,
+        stream_id: event.streamId,
+      }))
+      .filter((row) => items.includes(row.inventory_item_id)),
+  };
+}
 
 function createCheckpointStore(): ProjectionCheckpointStore {
   const checkpoints = new Map<string, GlobalPosition>();
@@ -456,6 +471,7 @@ describe("marketplace listing runtime", () => {
           };
         }
 
+        if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return { rows: [] };
         throw new Error(`Unexpected query in test: ${sql}`);
       }),
     };
@@ -527,9 +543,9 @@ describe("marketplace listing runtime", () => {
   });
 
   it("allows only one concurrent publish when two listing caps compete for the final inventory unit", async () => {
-    const { eventStore, streams } = createInMemoryEventStore();
+    const { eventStore, streams, allEvents } = createInMemoryEventStore();
     const db = {
-      query: vi.fn(async (sql: string) => {
+      query: vi.fn(async (sql: string, values?: readonly unknown[]) => {
         if (sql.includes("FROM marketplace_supply_items AS item")) {
           return {
             rows: [
@@ -554,6 +570,7 @@ describe("marketplace listing runtime", () => {
         if (sql.includes("COALESCE(SUM(quantity_cap), 0)::text AS quantity_cap")) {
           return { rows: [{ quantity_cap: "0" }] };
         }
+        if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return listingsCreatedForItems(allEvents, values);
         throw new Error(`Unexpected query in test: ${sql}`);
       }),
     };
@@ -671,6 +688,7 @@ describe("marketplace listing runtime", () => {
           };
         }
 
+        if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return { rows: [] };
         throw new Error(`Unexpected query in test: ${sql}`);
       }),
     };
@@ -781,6 +799,7 @@ describe("marketplace listing runtime", () => {
           return { rows: [{ quantity_cap: "0" }] };
         }
 
+        if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return { rows: [] };
         throw new Error(`Unexpected query in test: ${sql}`);
       }),
     };
@@ -879,6 +898,7 @@ describe("marketplace listing runtime", () => {
           return { rows: [{ account_id: "acc_seller", badges: [], review_count: 0, average_rating: null }] };
         }
 
+        if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return { rows: [] };
         throw new Error(`Unexpected query in test: ${sql}`);
       }),
     };
@@ -958,6 +978,7 @@ describe("marketplace listing runtime", () => {
           return { rows: [{ account_id: "acc_seller", badges: [], review_count: 0, average_rating: null }] };
         }
 
+        if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return { rows: [] };
         throw new Error(`Unexpected query in test: ${sql}`);
       }),
     };
@@ -1043,6 +1064,7 @@ describe("marketplace listing runtime", () => {
           return { rows: [{ quantity_cap: "0" }] };
         }
 
+        if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return { rows: [] };
         throw new Error(`Unexpected query in test: ${sql}`);
       }),
     };
@@ -1233,6 +1255,7 @@ describe("marketplace listing runtime", () => {
           return { rows: [{ quantity_cap: "0" }] };
         }
 
+        if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return { rows: [] };
         throw new Error(`Unexpected query in test: ${sql}`);
       }),
     };
@@ -1397,6 +1420,7 @@ describe("marketplace listing runtime", () => {
           return { rows: [{ quantity_cap: "0" }] };
         }
 
+        if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return { rows: [] };
         throw new Error(`Unexpected query in test: ${sql}`);
       }),
     };
@@ -1606,6 +1630,7 @@ describe("marketplace listing runtime", () => {
           if (sql.includes("COALESCE(SUM(quantity_cap), 0)::text AS quantity_cap")) {
             return { rows: [{ quantity_cap: "0" }] };
           }
+          if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return { rows: [] };
           throw new Error(`Unexpected query in test: ${sql}`);
         }),
       };
@@ -2699,7 +2724,7 @@ describe("inventory capacity recovery", () => {
       eventStore,
       checkpointStore: createCheckpointStore(),
       db: {
-        query: vi.fn(async (sql: string) => {
+        query: vi.fn(async (sql: string, values?: readonly unknown[]) => {
           if (sql.includes("FROM marketplace_supply_items AS item"))
             return {
               rows: [
@@ -2718,6 +2743,7 @@ describe("inventory capacity recovery", () => {
                 },
               ],
             };
+          if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return listingsCreatedForItems(memory.allEvents, values);
           return { rows: [] };
         }),
       } as never,
@@ -3539,6 +3565,7 @@ describe("issue-5258-marketplace-ac2 Listing Evidence description pre-check", ()
         if (sql.includes("COALESCE(SUM(quantity_cap), 0)::text AS quantity_cap")) {
           return { rows: [{ quantity_cap: "0" }] };
         }
+        if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return { rows: [] };
         throw new Error(`Unexpected query in test: ${sql}`);
       }),
     };
@@ -3839,6 +3866,7 @@ describe("native Listing creation requires a resolved shipping measure", () => {
         if (sql.includes("COALESCE(SUM(quantity_cap), 0)::text AS quantity_cap")) {
           return { rows: [{ quantity_cap: "0" }] };
         }
+        if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return { rows: [] };
         throw new Error(`Unexpected query in test: ${sql}`);
       }),
     };
@@ -4046,6 +4074,7 @@ describe("an inventory snapshot changes only supply mirror rows its account owns
         if (sql.includes("COALESCE(SUM(quantity_cap), 0)::text AS quantity_cap")) {
           return { rows: [{ quantity_cap: "0" }] };
         }
+        if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return { rows: [] };
         throw new Error(`Unexpected query in test: ${sql}`);
       }),
     };
@@ -4246,6 +4275,7 @@ describe("a snapshot create takes Graded Item Details and the selection from Inv
       if (sql.includes("FROM marketplace_catalog_items") || sql.includes("FROM marketplace_account_pages")) {
         return { rows: [] };
       }
+      if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return { rows: [] };
       throw new Error(`Unexpected query in test: ${sql}`);
     });
     const resolve = vi.fn(async (_input: Readonly<{ accountId: string; inventoryItemId: string }>) => {
@@ -4806,6 +4836,7 @@ describe("a created Listing takes its Certificate Number Format from the resolve
       if (sql.includes("FROM marketplace_catalog_items") || sql.includes("FROM marketplace_account_pages")) {
         return { rows: [] };
       }
+      if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return { rows: [] };
       throw new Error(`Unexpected query in test: ${sql}`);
     });
     const services = createMarketplaceListingRuntime({

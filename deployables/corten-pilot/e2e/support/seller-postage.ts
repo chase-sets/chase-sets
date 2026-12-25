@@ -95,7 +95,9 @@ function postageApi({ loseFirstAnswer = false } = {}) {
       service: letter ? "First" : "GroundAdvantage",
       amountCents: letter ? 73 : 499,
       currency: "USD",
-      notes: letter ? [] : ["Order " + lead.externalOrderReference + " is $50.00 or more, so it ships tracked."],
+      notes: letter
+        ? []
+        : ["Order " + lead.externalOrderReference + " is worth too much for a letter, so it ships tracked."],
     };
   };
   const stateOf = (recordId: string) => {
@@ -342,7 +344,7 @@ async function exerciseBatchPostage(page: Page) {
     await expect(status(page)).toHaveText("2 packages. $5.72 total.");
     await expect(page.getByText("Test labels. No money is charged.")).toBeVisible();
     await expect(page.getByText("1 package holds 2 orders going to the same address.")).toBeVisible();
-    await expect(page.getByText("Order 1251 is $50.00 or more, so it ships tracked.")).toBeVisible();
+    await expect(page.getByText("Order 1251 is worth too much for a letter, so it ships tracked.")).toBeVisible();
     await page.getByText("Show which orders ship together").click();
     await expect(page.getByText("Orders 1234, 1240 ship together.")).toBeVisible();
     await page.getByRole("button", { name: "Ship separately" }).click();

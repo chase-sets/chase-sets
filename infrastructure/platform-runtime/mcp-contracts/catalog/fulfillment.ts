@@ -4,9 +4,11 @@ import {
   accountScopedListOutputSchema,
   arrayProperty,
   booleanProperty,
+  guardrails,
   idempotencyKeyProperty,
   integerProperty,
   mutationInput,
+  nullableProperty,
   objectSchema,
   readTool,
   resource,
@@ -86,6 +88,72 @@ const fulfillmentShipmentActionOutputSchema = objectSchema(
     trackingIdentifier: stringProperty("Tracking identifier when label purchase was the next action."),
   },
   ["accountId", "id", "shipmentId", "version", "status", "action", "resourceUri"],
+);
+
+const numberProperty = (description: string) => ({ type: "number" as const, description });
+
+const channelShippingPreferencesProperty = (description: string): McpJsonSchemaProperty => ({
+  type: "object",
+  description,
+  additionalProperties: false,
+  properties: {
+    maxLetterCards: integerProperty("The most cards sent in one letter."),
+    envelopeWeightOunces: numberProperty("What a letter weighs without its cards, in ounces, to a tenth."),
+    parcelPackingWeightOunces: numberProperty("What a parcel weighs without its contents, in ounces, to a tenth."),
+    expeditedService: stringProperty("USPS service for orders whose buyer chose expedited shipping.", [
+      "Priority",
+      "GroundAdvantage",
+    ]),
+  },
+  required: ["maxLetterCards", "envelopeWeightOunces", "parcelPackingWeightOunces", "expeditedService"],
+});
+
+const weightRangeProperty = (description: string): McpJsonSchemaProperty => ({
+  type: "object",
+  description,
+  additionalProperties: false,
+  properties: { min: numberProperty("Lowest allowed."), max: numberProperty("Highest allowed.") },
+  required: ["min", "max"],
+});
+
+const channelShippingPreferencesOutputSchema = objectSchema(
+  {
+    accountId: stringProperty("Authenticated seller account."),
+    saved: booleanProperty("Whether the seller saved their own preferences. Until then the standard ones apply."),
+    version: integerProperty("Version to send back with an update."),
+    preferences: channelShippingPreferencesProperty("The preferences in use now."),
+    standard: channelShippingPreferencesProperty("The preferences used by a seller who saved none."),
+    limits: {
+      type: "object",
+      description: "What can be chosen, and the carrier and value rules that no preference changes.",
+      additionalProperties: false,
+      properties: {
+        maxLetterCards: integerProperty("The highest letter card count that can be chosen."),
+        envelopeWeightOunces: weightRangeProperty("Allowed envelope weight in ounces."),
+        parcelPackingWeightOunces: weightRangeProperty("Allowed parcel packing weight in ounces."),
+        letterWeightOunces: numberProperty("A heavier package ships as a parcel."),
+        letterThicknessInches: numberProperty("A thicker package ships as a parcel."),
+        trackedFromAmount: numberProperty("Orders of this many US dollars or more ship tracked."),
+        signatureFromAmount: nullableProperty(
+          numberProperty("Orders of this many US dollars or more need a signature, or null when none do."),
+        ),
+        insuranceFromAmount: nullableProperty(
+          numberProperty("Orders of this many US dollars or more are insured, or null when none are."),
+        ),
+      },
+      required: [
+        "maxLetterCards",
+        "envelopeWeightOunces",
+        "parcelPackingWeightOunces",
+        "letterWeightOunces",
+        "letterThicknessInches",
+        "trackedFromAmount",
+        "signatureFromAmount",
+        "insuranceFromAmount",
+      ],
+    },
+  },
+  ["accountId", "saved", "version", "preferences", "standard", "limits"],
 );
 
 const returnIntakeEvidenceProperty: McpJsonSchemaProperty = {
@@ -173,6 +241,44 @@ export const fulfillmentService = {
   ),
   tools: (
     [
+      {
+        ...readTool(
+          "fulfillment",
+          "get-channel-shipping-preferences",
+          "Get Channel Shipping Preferences",
+          "Read how a seller packs and sends channel orders: cards per letter, packing weights and the service for expedited orders, with the limits that always apply.",
+          "fulfillment.view",
+          objectSchema({ accountId: stringProperty("Authenticated account scope.") }, ["accountId"]),
+          "channel-shipping-preferences",
+          ["Use before changing the preferences, or to explain why a channel order ships as a letter or a parcel."],
+        ),
+        availability: "available",
+        outputSchema: channelShippingPreferencesOutputSchema,
+      },
+      {
+        ...writeTool(
+          "fulfillment",
+          "update-channel-shipping-preferences",
+          "Update Channel Shipping Preferences",
+          "Save how a seller packs and sends channel orders. It applies to postage reviewed from now on, never to labels already bought.",
+          "fulfillment.manage",
+          objectSchema(
+            {
+              accountId: stringProperty("Authenticated account scope."),
+              version: integerProperty("Version from fulfillment.get-channel-shipping-preferences."),
+              preferences: channelShippingPreferencesProperty("The whole set of preferences to save."),
+              idempotencyKey: idempotencyKeyProperty(),
+              confirmationText: stringProperty("Exact user or policy confirmation text."),
+            },
+            ["accountId", "version", "preferences", "idempotencyKey", "confirmationText"],
+          ),
+          "channel-shipping-preferences",
+          ["Use after reading the current preferences and confirming the change with the seller."],
+        ),
+        availability: "available",
+        guardrails: guardrails("sensitive", { dryRunSupported: false }),
+        outputSchema: channelShippingPreferencesOutputSchema,
+      },
       {
         ...readTool(
           "fulfillment",
