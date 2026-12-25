@@ -1,7 +1,8 @@
 //! The notification center: the updates (each one's title, words, where it came from and when, with
 //! Open and Mark read) or the settings (how we reach the account, then the items it watches, each with
-//! Pause or Resume, Delete and View item). Every action is a form; a channel's switch is its form's
-//! button (`role="switch"`), so it works without a script.
+//! Pause or Resume, View item and Delete, which asks first in a dialog that opens with
+//! `command="show-modal"`). Every action is a form; a channel's switch is its form's button
+//! (`role="switch"`), so it works without a script.
 use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
@@ -17,7 +18,7 @@ use platform::{
 };
 
 use super::{
-    account_frame::{AccountHeader, RecordActions, to_account},
+    account_frame::{AccountHeader, AskFirst, ConfirmDialog, RecordActions, to_account},
     product_options::options_text,
     record_card::{RecordCard, RecordCards},
 };
@@ -335,14 +336,21 @@ fn detail(p: Pilot, alert: &ProductAlert) -> String {
     }
 }
 
-/// An alert: the item, what it waits for, whether it is on, Pause or Resume, Delete and View item.
+/// An alert: the item, what it waits for, whether it is on, Pause or Resume, View item, and last
+/// Delete, which asks first.
 #[component(css = NotificationPage)]
 fn AlertCard<'a>(p: Pilot, alert: &'a ProductAlert) -> impl Render {
     let active = alert.status == "active";
     let action = url::ProductAlertChange { id: &alert.alert_id }.href();
     let product = url::Item { slug: &alert.catalog_catalog_item_id, state: Address::default(), after: Default::default() }.href();
-    let name = options_text(alert.product_summary.as_deref()).unwrap_or_else(|| p.notifications_unnamed_item().to_owned());
+    let named = options_text(alert.product_summary.as_deref());
+    let title = match &named {
+        Some(name) => p.notifications_delete_title(name).to_string(),
+        None => p.notifications_delete_title_unnamed().to_owned(),
+    };
+    let name = named.unwrap_or_else(|| p.notifications_unnamed_item().to_owned());
     let f = AlertInput::FIELDS;
+    let dialog = format!("delete-alert-dialog-{}", alert.alert_id);
     let badges = html! {
         <span class={Badge { tone: if active { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}>
             {if active { p.notifications_on() } else { p.notifications_paused() }}
@@ -358,12 +366,20 @@ fn AlertCard<'a>(p: Pilot, alert: &'a ProductAlert) -> impl Render {
                         {if active { p.notifications_pause() } else { p.notifications_resume() }}
                     </button>
                 </form>
-                <form method="post" action={&action} data-patch>
-                    <input type="hidden" name={f.action} value="delete">
-                    <button type="submit" class={ghost()}>{p.notifications_delete()}</button>
-                </form>
                 <a class={ghost()} href={&product}>{p.notifications_view_item()}</a>
+                <AskFirst id={&dialog} label={p.notifications_delete()} removes={true} />
             </RecordActions>
+            <ConfirmDialog
+                p={p}
+                id={&dialog}
+                title={&title}
+                text={p.notifications_delete_text()}
+                action={&action}
+                confirm={p.notifications_delete()}
+                held={false}
+            >
+                <input type="hidden" name={f.action} value="delete">
+            </ConfirmDialog>
         </RecordCard>
     }
 }

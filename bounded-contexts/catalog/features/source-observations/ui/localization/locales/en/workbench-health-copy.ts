@@ -194,7 +194,7 @@ export const catalogSourceObservationsWorkbenchHealthCopyEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.metric.audit.entries": "Audit facts",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.metric.audit.entries.trend": "recent preview",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.metric.blocked.units": "Blocked units",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.health.metric.blocked.units.trend": "fail closed",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.health.metric.blocked.units.trend": "need a fix",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.metric.degraded.providers": "Provider adapters",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.metric.degraded.providers.trend": "not ready",
   "catalog.features.sourceObservations.ui.primaryWorkbench.health.metric.ready.units": "Ready units",

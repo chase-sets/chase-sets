@@ -133,7 +133,6 @@ pub struct ItemFields {
     pub storage_location_id: String,
     pub total_quantity: String,
     pub acquisition_cost_amount: String,
-    pub acquisition_cost_currency_code: String,
     pub certification_number: String,
     pub return_to: String,
 }
@@ -145,8 +144,8 @@ pub struct CreateItem {
     pub catalog: Catalog,
     pub storage_location_id: String,
     pub total_quantity: String,
+    /// What each one cost, in US dollars: the one currency Chase Sets takes, so the form does not ask.
     pub cost_amount: String,
-    pub cost_currency: String,
     /// A graded card's certification number, optional.
     pub certification_number: String,
     /// Where an applied create goes instead of the item's page (`safeAccountReturnTo`).
@@ -164,7 +163,6 @@ impl CreateItem {
             storage_location_id: get(f.storage_location_id),
             total_quantity: get(f.total_quantity),
             cost_amount: get(f.acquisition_cost_amount),
-            cost_currency: get(f.acquisition_cost_currency_code),
             certification_number: get(f.certification_number),
             return_to: safe_return_to(&get(f.return_to)),
             errors: Errors::new(),
@@ -537,7 +535,7 @@ pub(crate) async fn create(
             storage_location_id: create.storage_location_id.clone(),
             total_quantity: quantity,
             acquisition_cost_amount: optional(&create.cost_amount),
-            acquisition_cost_currency_code: optional(&create.cost_currency),
+            acquisition_cost_currency_code: optional(&create.cost_amount).map(|_| listing_new::USD.to_owned()),
             certification_number: graded.then(|| optional(&create.certification_number)),
         };
         match caller.create_item(&attempt, &command).await {

@@ -30,6 +30,9 @@ const item = "/account/inventory/items/inv_1";
 const sales = "/account/sales/shipments";
 const create = "/account/listings/new?inventoryItemId=";
 
+// The fields that share one drawn box with their unit.
+const unitBoxes = (page) => page.locator('main [class*="unit-box"] > input');
+
 async function capture(page, name, theme, js = true) {
   await page.evaluate(() => document.fonts.ready);
   const width = page.viewportSize().width;
@@ -479,16 +482,9 @@ async function seller(width, theme, js, forcedColors = "none") {
       { message: "one visible first checkbox above the bottom bar" },
     )
     .toBe(true);
+  // The tiles choose the status, so the search has no second control for it and keeps the tile's choice.
+  await expect(page.locator("[data-listings-search] select")).toHaveCount(0);
   if (width < 600) {
-    const clippedOptions = await page.locator("[data-listings-search] select").evaluate((select) => {
-      const style = getComputedStyle(select);
-      const ctx = new OffscreenCanvas(1, 1).getContext("2d");
-      ctx.font = style.font;
-      // Leave a native dropdown arrow's width after padding.
-      const room = select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 16;
-      return [...select.options].filter((o) => ctx.measureText(o.text).width > room).map((o) => o.text);
-    });
-    assert.deepEqual(clippedOptions, [], "status options should fit without clipping");
     // Query and measure in one browser task: a live patch detaches the previous list.
     const targets = await page.evaluate(() => {
       const controls = [...document.querySelectorAll("main :is(input, select, button, summary, a)")].filter((el) =>
@@ -506,13 +502,31 @@ async function seller(width, theme, js, forcedColors = "none") {
     });
     assert.deepEqual(targets, { picks: 2, health: 4, short: [] }, "phone controls on the current listings page");
   }
-  const settings = page.locator("details:has(> summary #time-away-title)");
+  const settings = page.locator("[data-time-away] details");
   await settings.locator("summary").click();
   await expect(page.getByLabel("Maximum open orders")).toBeVisible();
   await settings.locator("summary").click();
   const bulk = page.locator("form").filter({ has: page.locator('[value="bulk-pause-listings"]') });
+  const picks = bulk.locator('[name="listingIds"]');
   await expect(bulk.locator("button")).toHaveCount(3);
   await expect(bulk.getByRole("button")).toHaveCount(0);
+  await expect(bulk.getByText("Check listings to pause or withdraw them together.")).toBeVisible();
+  // Select all is the script's. Without one it is not drawn, so there is no box that does nothing.
+  const all = bulk.getByRole("checkbox", { name: "Select all on this page" });
+  await expect(all).toHaveCount(js ? 1 : 0);
+  if (js) {
+    await all.check();
+    await expect(picks.nth(0)).toBeChecked();
+    await expect(picks.nth(1)).toBeChecked();
+    await expect(bulk.locator("output")).toHaveText("2 selected");
+    await picks.nth(1).uncheck();
+    assert.equal(await all.evaluate((box) => box.indeterminate), true, "Select all is part checked");
+    await picks.nth(1).check();
+    await expect(all).toBeChecked();
+    await all.uncheck();
+    await expect(picks.nth(0)).not.toBeChecked();
+    await expect(bulk.getByRole("button")).toHaveCount(0);
+  }
   await page.locator('input[value="lst_active"]').check();
   await expect(bulk.getByRole("button")).toHaveCount(3);
   const reset = page.getByRole("button", { name: "Clear selection" });
@@ -539,17 +553,19 @@ async function seller(width, theme, js, forcedColors = "none") {
   assert.ok(box.y + box.height <= dockTop, "empty-list guidance above the navigation");
   await capture(page, "listings-empty-match", theme, js);
   await page.getByRole("link", { name: "Clear filters", exact: true }).click();
-  await expect(bulk.getByRole("checkbox")).toHaveCount(2);
+  await expect(picks).toHaveCount(2);
   await visit(page, "/account/listings?status=paused&search=Base%20Set&offset=300");
   await bulk.getByRole("link", { name: "Back to first page" }).click();
   await expect(page).toHaveURL(/\/account\/listings\?status=paused&search=Base%20Set$/);
   await visit(page, "/account/listings?search=Base%20Set&offset=100");
-  await page.getByRole("link", { name: "Paused listings", exact: true }).click();
+  await health.getByRole("link", { name: "Paused", exact: true }).click();
   await expect(page).toHaveURL(/\/account\/listings\?status=paused&search=Base%20Set$/);
-  await expect(page.getByRole("link", { name: "Paused listings", exact: true })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
+  await expect(health.getByRole("link", { name: "Paused", exact: true })).toHaveAttribute("aria-current", "page");
+  // A search from here keeps the tile's status.
+  await page.getByRole("searchbox", { name: "Search by title" }).fill("Charizard");
+  await page.locator("[data-listings-search]").getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page).toHaveURL(/\/account\/listings\?status=paused&search=Charizard$/);
+  await page.goBack();
   await page.goBack();
   await expect(page).toHaveURL(/offset=100/);
   // The link covers its whole tile, so a held press on the count has to open it too. A live redraw can
@@ -609,6 +625,9 @@ async function seller(width, theme, js, forcedColors = "none") {
         () => window.__hydratedAt && !document.querySelector("main")?.hasAttribute("aria-busy"),
       );
       await page.evaluate(() => navigation.transition?.finished);
+      // A Back before `load` can leave this page under the last one's address. That is the
+      // runtime's to fix; this step is about the dock.
+      await page.waitForLoadState("load");
     }
     await page.goBack();
     await expect(page).toHaveURL(origin + "/account/listings");
@@ -630,7 +649,17 @@ async function seller(width, theme, js, forcedColors = "none") {
     await account(who);
     await visit(page, "/account/sales/shipments");
     const work = page.getByRole("region", { name: "TCGplayer and eBay orders" });
-    await expect(work.getByRole("link").first()).toBeInViewport();
+    // The most urgent come first: a shipment with a problem is above the channel orders.
+    const problems = page.getByRole("region", { name: /^Problems \(/ });
+    if (await problems.count()) {
+      await expect(problems.getByRole("heading").first()).toBeInViewport();
+      const [first, then] = [await problems.boundingBox(), await work.boundingBox()];
+      assert.ok(first.y < then.y, `problems come before the channel orders at ${width}`);
+      const more = problems.locator("details > summary").first();
+      await expect(more.locator("svg")).toBeVisible();
+    } else {
+      await expect(work.getByRole("link").first()).toBeInViewport();
+    }
     if (js) await audit(page, work, theme);
     await capture(page, name, theme, js);
   }
@@ -684,6 +713,23 @@ async function largeCatalog(page, width, theme, js) {
   );
 }
 
+// Buying labels, printing them with their packing slips and the pick list, at a phone's width and
+// a desk's.
+function labelScreens(width) {
+  if (width !== 390 && width !== 1280) return [];
+  const batch = (end) => `batch=123e4567-e89b-42d3-a456-426614174${end}`;
+  return [
+    ["labels", "shipper", sales + "/postage"],
+    ["labels-review", "shipper", sales + "/postage"],
+    ["labels-settings", "shipper", sales + "/postage/settings"],
+    ["labels-bought", "shipper", `${sales}/postage?${batch("000")}`],
+    ["labels-print", "shipper", `${sales}/postage/documents?${batch("555")}`],
+    ["labels-void", "shipper", `${sales}/postage/documents?${batch("666")}`],
+    ["labels-shipped", "shipper", `${sales}/postage/documents?${batch("333")}`],
+    ["pick-list", "shipper", sales + "/pick-list"],
+  ];
+}
+
 // The screens whose status or next step sits in a raised panel: text reads in both themes, and
 // nothing in a bordered panel touches its border.
 async function panels(width, theme) {
@@ -732,11 +778,14 @@ async function panels(width, theme) {
     ["sales-empty", "first_sale_channels", "/account/sales"],
     ["purchases", "shopper", "/account/purchases"],
     ["purchase-due", "shopper", "/account/purchases/ord_open"],
+    ["purchase-due-total", "shopper", "/account/purchases/ord_open", "Order summary"],
     ["purchase-paid", "shopper", "/account/purchases/ord_paid"],
     ["purchase-part", "shopper", "/account/purchases/ord_part"],
     ["purchase-arrived", "shopper", "/account/purchases/ord_arrived"],
     ["sale-waiting", "merchant", "/account/sales/ord_open"],
     ["sale-sold", "merchant", "/account/sales/ord_sold"],
+    ["sale-waiting-money", "merchant", "/account/sales/ord_open", "What you’ll be paid"],
+    ["sale-sold-money", "merchant", "/account/sales/ord_sold", "What you’re paid"],
     ["channels", "channeler", "/account/channels"],
     ["channel-sync", "channeler", "/account/channels/publication/conn_active"],
     ["channel-sync-new", "channeler", "/account/channels/publication/conn_new"],
@@ -760,6 +809,8 @@ async function panels(width, theme) {
     ["payout-account-held", "restricted_setter", "/account/desk/settings"],
     ["payout-account-ready", "banker", "/account/desk/settings"],
     ["pricing-verdict", "pricer", "/account/desk/pricing-health"],
+    ["pricing-goals", "pricer", "/account/desk/pricing-health", "Compare pricing goals"],
+    ["pricing-grades", "pricer", "/account/desk/pricing-health", "How accurate the forecasts are"],
     ["inventory", "seller", "/account/inventory"],
     ["inventory-item", "seller", item],
     ["sell-list", "trader", "/account/sell-list"],
@@ -771,6 +822,7 @@ async function panels(width, theme) {
     ["shipment-ready", "shipper", sales + "/shp_rtd"],
     ["shipment-problem", "shipper", sales + "/shp_ex"],
     ["shipment-sold", "shipper", sales + "/shp_done"],
+    ...labelScreens(width),
     ["sell-list-photos", "lister", "/account/sell-list", "A photo of the front"],
     ["create", "lister", "/account/listings/new"],
     ["create-photos", "lister", create + "inv_bare", "Photos needed"],
@@ -820,6 +872,41 @@ async function panels(width, theme) {
       });
       assert.ok(Math.abs(apart) < 8, `the search and account share a row on ${name} at ${width}: ${apart}`);
     }
+    if (name === "labels-review") {
+      await page.getByRole("button", { name: "Review labels", exact: true }).click();
+      for (const title of ["Package weights", "Show each package and choose how it ships"]) {
+        const summary = page.locator("summary").filter({ hasText: title });
+        const fold = page.locator("details").filter({ has: summary });
+        if (!(await fold.evaluate((details) => details.open))) await summary.click();
+        await expect(fold.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
+      }
+      assert.equal(await unitBoxes(page).count(), 2, "a weight for each package");
+      await page.locator("summary").filter({ hasText: "Show each package" }).scrollIntoViewIfNeeded();
+      await capture(page, "labels-packages", theme);
+    }
+    if (name === "labels-settings") {
+      assert.ok((await unitBoxes(page).count()) > 0, "the settings' weights");
+      const fills = await page.locator("main form").evaluate((form) => {
+        const fill = (node) => getComputedStyle(node).backgroundColor;
+        return {
+          plain: fill(form.querySelector("select")),
+          boxes: Array.from(form.querySelectorAll('[class*="unit-box"]'), fill),
+        };
+      });
+      assert.ok(
+        fills.boxes.every((box) => box === fills.plain),
+        `a field with a unit is filled like the fields beside it: ${JSON.stringify(fills)}`,
+      );
+    }
+    const spill = await unitBoxes(page).evaluateAll(
+      (fields) =>
+        fields.filter((field) => {
+          const inner = field.getBoundingClientRect();
+          const box = field.parentElement.getBoundingClientRect();
+          return field.checkVisibility() && (inner.top < box.top + 0.5 || inner.bottom > box.bottom - 0.5);
+        }).length,
+    );
+    assert.equal(spill, 0, `${name} fields stay inside the box they share with their unit at ${width}`);
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
     if (name === "listing") await foldedChange(page);
@@ -843,6 +930,88 @@ async function panels(width, theme) {
     }
   }
   await context.close();
+}
+
+// What a sale ended as, and the selling pages around it, on a phone and a desktop.
+async function afterSale(width, theme) {
+  const context = await browser.newContext({
+    baseURL: origin,
+    viewport: { width, height: width < 600 ? 844 : 920 },
+    colorScheme: theme,
+    serviceWorkers: "block",
+  });
+  await context.route("**/*", (route) =>
+    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+  );
+  const page = await context.newPage();
+  const review = "/checkout/sell/session/chk_one?readinessSnapshotId=srs_1&readinessSourceRevision=rev_7";
+  for (const [name, session, path, checked] of [
+    ["sale-review", "trader", review, true],
+    ["sale-confirmed", "trader", "/checkout/sell/session/chk_done/confirmation", true],
+    ["sale-confirmed-listed", "trader", "/checkout/sell/session/chk_listed/confirmation", true],
+    ["sale-confirmed-kept", "trader", "/checkout/sell/session/chk_kept/confirmation", true],
+    ["desk-offers", "trader", "/account/desk/offers", true],
+    ["offer-matches", "trader", "/account/offers/matches"],
+    ["offer-match", "trader", "/account/offers/matches/off_ready"],
+    ["turnaround", "seller", "/account/desk/turnaround"],
+  ]) {
+    await context.addCookies([
+      { name: "chase_sets_session", value: session, url: origin },
+      { name: "chase_sets_color_mode", value: theme, url: origin },
+    ]);
+    await visit(page, path);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    if (checked) await audit(page, page.locator("main"), theme);
+    await capture(page, name, theme);
+  }
+  await context.close();
+}
+
+// The top bar keeps each name on one line for a buyer, a seller with several sections and a
+// visitor, at every width it is laid out for.
+async function topBar() {
+  for (const width of [320, 390, 768, 1024, 1280]) {
+    const context = await browser.newContext({
+      baseURL: origin,
+      viewport: { width, height: width < 600 ? 844 : 920 },
+      colorScheme: "light",
+      serviceWorkers: "block",
+    });
+    await context.route("**/*", (route) =>
+      new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+    );
+    const page = await context.newPage();
+    for (const [who, session, path] of [
+      ["buyer", "shopper", "/account/purchases"],
+      ["seller", "earner", "/account/sales"],
+      ["visitor", null, "/items/charizard"],
+    ]) {
+      await context.clearCookies();
+      await context.addCookies([
+        ...(session ? [{ name: "chase_sets_session", value: session, url: origin }] : []),
+        { name: "chase_sets_color_mode", value: "light", url: origin },
+      ]);
+      await visit(page, path);
+      const broken = await page.locator('[data-shell-header-box="painted"]').evaluate((bar) => {
+        const names = [];
+        for (const control of bar.querySelectorAll("a, summary, button")) {
+          if (!control.checkVisibility()) continue;
+          const walker = document.createTreeWalker(control, NodeFilter.SHOW_TEXT);
+          for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+            if (!text.data.trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(text);
+            const tops = Array.from(range.getClientRects(), (box) => box.top);
+            if (Math.max(...tops) - Math.min(...tops) > 4) names.push(text.data.trim());
+          }
+        }
+        return names;
+      });
+      assert.deepEqual(broken, [], `the top bar keeps each name on one line for a ${who} at ${width}`);
+      await capture(page, "top-bar-" + who, "light");
+    }
+    await context.close();
+  }
 }
 
 // Everything in stock goes on sale from one tap on a phone, and Enter in a price only saves it.
@@ -986,8 +1155,10 @@ async function cancelOrder(width, theme, forcedColors) {
     const dialog = page.getByRole("dialog", { name: title });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: action, exact: true })).toBeVisible();
-    // It fades in, and its colors are its own only once it has.
-    await dialog.evaluate((el) => Promise.allSettled(el.getAnimations().map((change) => change.finished)));
+    // The dialog fades in. Its text is judged once it has, not part way through.
+    await dialog.evaluate((box) =>
+      Promise.allSettled(box.getAnimations({ subtree: true }).map((fade) => fade.finished)),
+    );
     await audit(page, dialog, theme);
     await capture(page, name + "-cancel", theme);
     await dialog.getByRole("button", { name: keep, exact: true }).click();
@@ -1298,6 +1469,10 @@ try {
   await steadyRows();
   for (const js of [true, false]) await sellStock(js);
   await catalogBar();
+  await topBar();
+  for (const width of [390, 1280]) {
+    for (const theme of ["dark", "light"]) await afterSale(width, theme);
+  }
   await cancelOrder(390, "light", "none");
   await cancelOrder(390, "dark", "active");
   await cancelOrder(1280, "light", "none");

@@ -1,8 +1,9 @@
 //! The connected agents pages (Auth's `AgentGrantListPage`, `AgentGrantDetailPage` and
-//! `AgentConsentPage`). The list: the title, how to connect an assistant (the connector URL with
-//! Copy, Learn more and each assistant's steps), then one card per grant (its name and status, scope
-//! count, spend and when it was connected) linking to its page. A grant's page: the breadcrumb,
-//! the name with its status, what the last write did, Revoke access (a dialog that asks first) and
+//! `AgentConsentPage`). The list: the title with the way back to the account, how to connect an
+//! assistant (the connector URL with Copy, Learn more and each assistant's steps; folded once one is
+//! connected, so the ones connected are not a screen down), then one card per grant (its name and
+//! status, scope count, spend and when it was connected) linking to its page. A grant's page: the
+//! breadcrumb, the name with its status, what the last write did, Revoke access (a dialog that asks first) and
 //! the revoke's state, then its agent, scopes by family, spend, the spending mandate's form, the
 //! webhook's form (a new secret shown once, with Copy) and its activity. The consent: who asks,
 //! where the answer goes and as which account, the access by family, Approve and Deny, and Use
@@ -18,7 +19,7 @@ use platform::{
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
-use super::account_home_page::humanized;
+use super::{account_home_page::humanized, fold::Fold};
 use crate::{
     agents::{
         ConsentAsk, ConsentScreen, DecideInput, GrantScreen, ListScreen, MandateInput, Place, Posted, RAILS, Revocation,
@@ -163,7 +164,7 @@ fn rail_words(t: AgentsMsg, rail: &str) -> &'static str {
 
 /// The list.
 #[component(css)]
-pub fn AgentsPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
+pub fn AgentsPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a ListScreen, back: Option<(String, &'a str)>) -> impl Render {
     let url = screen.mcp_url.as_str();
     let assistants = [
         (
@@ -194,36 +195,47 @@ pub fn AgentsPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a ListScreen) -> impl Re
     html! {
         <header class={Header}>
             <h1 class={Title}>{t.list_connected_agents()}</h1>
+            if let Some((href, label)) = &back {
+                <a class={outline()} href={href}>{*label}</a>
+            }
         </header>
-        <section class={Part} aria-labelledby="connect-title">
-            <h2 id="connect-title" class={PartTitle}>{t.list_connect_title()}</h2>
-            <p class={Muted}>{t.list_connect_description()}</p>
-            <p class={Label} id="connector-label">{t.list_connect_url_label()}</p>
-            <pre class={Code} aria-labelledby="connector-label"><code id={McpUrlId}>{url}</code></pre>
-            <div class={Links}>
-                <CopyButton text={McpUrlId} label={t.list_connect_copy()} copied={t.list_connect_copied()} class={outline()} />
-                <a
-                    class={ghost()}
-                    href="https://ucp.dev/latest/specification/overview"
-                    target="_blank"
-                    rel="noreferrer"
-                >
-                    {t.list_connect_learn_more()}
-                </a>
-            </div>
-            <div class={Assistants}>
-                for (name, steps) in &assistants {
-                    <div>
-                        <h3 class={Name}>{*name}</h3>
-                        <ol class={Steps}>
-                            for step in steps {
-                                <li>{step}</li>
-                            }
-                        </ol>
+        <div class={How}>
+            <Fold title={t.list_connect_title()} note={None} open={screen.grants.is_empty()}>
+                <div class={Connect}>
+                    <p class={Muted}>{t.list_connect_description()}</p>
+                    <p class={Label} id="connector-label">{t.list_connect_url_label()}</p>
+                    <pre class={Code} aria-labelledby="connector-label"><code id={McpUrlId}>{url}</code></pre>
+                    <div class={Links}>
+                        <CopyButton
+                            text={McpUrlId}
+                            label={t.list_connect_copy()}
+                            copied={t.list_connect_copied()}
+                            class={outline()}
+                        />
+                        <a
+                            class={ghost()}
+                            href="https://ucp.dev/latest/specification/overview"
+                            target="_blank"
+                            rel="noreferrer"
+                        >
+                            {t.list_connect_learn_more()}
+                        </a>
                     </div>
-                }
-            </div>
-        </section>
+                    <div class={Assistants}>
+                        for (name, steps) in &assistants {
+                            <div>
+                                <h3 class={Name}>{*name}</h3>
+                                <ol class={Steps}>
+                                    for step in steps {
+                                        <li>{step}</li>
+                                    }
+                                </ol>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </Fold>
+        </div>
         if screen.grants.is_empty() {
             <p class={Muted}>{t.list_no_agents_yet()}</p>
         } else {
