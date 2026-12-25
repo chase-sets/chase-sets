@@ -610,6 +610,38 @@ describe("realtime SSE routes", () => {
     expect(initialText).toContain("retry: 1000");
   });
 
+  it("ends the stream and releases its lease when the request is a HEAD", async () => {
+    const limiter = createInMemoryRealtimeStreamLimiter();
+    let openedCount = 0;
+    const app = createRealtimeRoutes({
+      stores: [{ contextName: "discovery", db: { query: async () => ({ rows: [] }) } }],
+      resolveActor: async () => null,
+      pollIntervalMs: 60_000,
+      streamLimiter: limiter,
+      observer: {
+        connectionOpened: () => {
+          openedCount += 1;
+        },
+        wakeWaitEnded: () => undefined,
+      },
+    });
+    const abort = new AbortController();
+
+    try {
+      const response = await app.request("/public/events?topic=public%3Amarket", {
+        method: "HEAD",
+        signal: abort.signal,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body).toBeNull();
+      expect(openedCount).toBe(1);
+      await expect.poll(() => limiter.activeConnectionCount?.()).toBe(0);
+    } finally {
+      abort.abort();
+    }
+  });
+
   it("requires sync instead of replaying an unbounded backlog", async () => {
     const db = {
       query: async (sql: string) => {

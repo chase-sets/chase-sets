@@ -30,7 +30,7 @@ import {
   nativeJobSchedules,
   nativeJobSends,
   nativeJobVariable,
-  nativeJobWaits,
+  nativeJobRunsApart,
   validNativeEasyPostAccount,
   validNativeEmail,
   validNativeStripeAccount,
@@ -461,10 +461,21 @@ describe("native scheduled jobs", () => {
     for (const apiKey of ["", "a key", "a:key", "key\n", "k\u00e9y"]) expect(valid({ apiKey }), apiKey).toBe(false);
   });
 
-  it("runs exactly the jobs that wait on another service beside the host's other passes", () => {
-    const waiting = (Object.keys(NATIVE_JOBS) as NativeJobName[]).filter(nativeJobWaits);
-    expect(waiting.filter((name) => !nativeJobSends(name))).toEqual([SWEEP, PURCHASES, VOIDS]);
-    expect(waiting.filter(nativeJobSends)).toHaveLength(10);
+  it("runs exactly the jobs that are long or wait on another service beside the host's other passes", () => {
+    const apart = (Object.keys(NATIVE_JOBS) as NativeJobName[]).filter(nativeJobRunsApart);
+    expect(apart.filter((name) => !nativeJobSends(name))).toEqual([
+      // Pricing's, each of which can go through every product.
+      "pricing.market-rollups-closer",
+      "pricing.repricing-drift-sweep",
+      "pricing.repricing-activity-digest",
+      "pricing.forecast-grading",
+      "pricing.market-estimates-closer",
+      "pricing.demand-curve-closer",
+      SWEEP,
+      PURCHASES,
+      VOIDS,
+    ]);
+    expect(apart.filter(nativeJobSends)).toHaveLength(10);
   });
 
   it("takes each job's interval from where its context's own schedule does", () => {
@@ -1017,9 +1028,15 @@ describe("platform-worker native job wiring", () => {
     expect(flat).toContain(
       "constscheduledJobRunners=jobComposition.scheduled.filter((runner)=>!nativeJobRunners.some((native)=>native.name===runner.name),);",
     );
-    expect(flat).toContain("createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP,nativeJobRunners,1),");
+    // One slot for each of the host's admissions, so a long pass holds back no short job.
     expect(flat).toContain(
-      "runnerGroupCapacityInputs(runnerGroups.filter((group)=>group.name!==NATIVE_JOBS_RUNNER_GROUP)),",
+      "createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP,nativeJobRunners.filter((runner)=>!nativeJobRunsApart(runner.nameasNativeJobName)),1,),",
+    );
+    expect(flat).toContain(
+      "createRunnerGroup(APART_NATIVE_JOBS_RUNNER_GROUP,nativeJobRunners.filter((runner)=>nativeJobRunsApart(runner.nameasNativeJobName)),1,),",
+    );
+    expect(flat).toContain(
+      "runnerGroupCapacityInputs(runnerGroups.filter((group)=>group.name!==NATIVE_JOBS_RUNNER_GROUP&&group.name!==APART_NATIVE_JOBS_RUNNER_GROUP,),),",
     );
   });
 });
