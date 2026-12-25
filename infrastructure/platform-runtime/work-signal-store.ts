@@ -315,13 +315,17 @@ export type RenewProjectionWakeIntentInput = CompleteProjectionWakeIntentInput &
     claimTtlMs: number;
   }>;
 
-export type FailProjectionWakeIntentInput = CompleteProjectionWakeIntentInput &
+export type DeferProjectionWakeIntentInput = CompleteProjectionWakeIntentInput &
   Readonly<{
     retryAfterMs: number;
     error?: JsonRecord | null;
   }>;
 
-export type DeferProjectionWakeIntentInput = FailProjectionWakeIntentInput;
+export type FailProjectionWakeIntentInput = DeferProjectionWakeIntentInput &
+  Readonly<{
+    /** The checkpoint advanced but is not there yet: the next failure starts a new count. */
+    madeProgress?: boolean;
+  }>;
 
 export type RecordCheckpointReadyInput = Readonly<{
   checkpointKey: string;
@@ -738,7 +742,11 @@ export function createPostgresWorkSignalStore(
               AND EXCLUDED.required_position > platform_projection_wake_intents.required_position THEN NULL
             ELSE platform_projection_wake_intents.claimed_required_cursor
           END,
+          -- attempt_count counts failures in a row. A claimed row keeps its count
+          -- when an event merges into it: a wake that kills its worker never
+          -- leaves 'claimed', so it stays stopped at the limit.
           attempt_count = CASE
+            WHEN platform_projection_wake_intents.state IN ('completed', 'expired') THEN 0
             WHEN platform_projection_wake_intents.state = 'failed'
               AND EXCLUDED.required_position > platform_projection_wake_intents.required_position THEN 0
             ELSE platform_projection_wake_intents.attempt_count
@@ -959,6 +967,7 @@ export function createPostgresWorkSignalStore(
             WHEN required_position > COALESCE(claimed_required_position, required_position) THEN 'queued'
             ELSE 'completed'
           END,
+          attempt_count = 0,
           claim_owner_id = NULL,
           claimed_until = NULL,
           claimed_required_position = NULL,
@@ -1036,6 +1045,7 @@ export function createPostgresWorkSignalStore(
         UPDATE platform_projection_wake_intents
         SET
           state = 'failed',
+          attempt_count = CASE WHEN $7::boolean THEN 0 ELSE attempt_count END,
           claim_owner_id = NULL,
           claimed_until = NULL,
           claimed_required_position = NULL,
@@ -1057,6 +1067,7 @@ export function createPostgresWorkSignalStore(
           formatTimestamp(retryAt),
           JSON.stringify(redactSensitiveWorkSignalErrorFields(input.error)),
           formatTimestamp(retryExpiresAt),
+          input.madeProgress ?? false,
         ],
       );
 
