@@ -938,6 +938,7 @@ describe("seller capture credit real event store", () => {
     const funds = sellerFunds();
     await funds.sell(saleA);
     await funds.warnOfFraud(saleA);
+    await funds.dispute(saleA);
     await funds.dispute(saleA, "needs_response", "dp_second");
     await funds.dispute(saleA, "won");
     await funds.deliverOrder("ord_a");
