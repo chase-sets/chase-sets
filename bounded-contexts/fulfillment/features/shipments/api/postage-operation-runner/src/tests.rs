@@ -329,7 +329,12 @@ mod shipment {
         let sold = |shipment, label, tracking| Sold {
             shipment,
             label,
-            tracking,
+            tracking: Some(tracking),
+        };
+        let unnumbered = |shipment, label| Sold {
+            shipment,
+            label,
+            tracking: None,
         };
         let has = with(packed(), ATTACHED, label("shp_1", "pl_1", " 94 00 ab"));
         let first = fold(&has);
@@ -350,17 +355,23 @@ mod shipment {
         // No number is not the same number.
         let blank = fold(&with(packed(), ATTACHED, label("shp_1", "pl_1", " ")));
         assert!(!blank.knows(&sold("shp_9", "pl_9", " ")));
+        assert!(!blank.knows(&unnumbered("shp_9", "pl_9")));
+        assert!(!fold(&packed()).knows(&unnumbered("shp_9", "pl_9")));
+        assert!(blank.knows(&unnumbered("shp_9", "pl_1")));
         assert!(!fold(&packed()).knows(&sold("shp_1", "pl_1", "9400AB")));
 
         let bought = bought();
         assert_eq!(Sold::read(&bought), Some(sold("shp_e", "pl_1", "9400")));
-        for field in [
-            "providerShipmentId",
-            "providerLabelId",
-            "trackingIdentifier",
+        for (field, read) in [
+            ("providerShipmentId", None),
+            ("providerLabelId", None),
+            // One that is given back may have got no number.
+            ("trackingIdentifier", Some(unnumbered("shp_e", "pl_1"))),
         ] {
             let mut lacks = bought.clone();
             lacks[field] = Value::Null;
+            assert_eq!(Sold::read(&lacks), read, "{field}");
+            lacks[field] = json!(9400);
             assert_eq!(Sold::read(&lacks), None, "{field}");
         }
     }
@@ -454,13 +465,20 @@ mod shipment {
             assert_eq!(void(&label, status), Ok(events), "{status}");
         }
         // Asked for before: only how it ended is news.
-        let asked = with(labelled("pl_1"), VOIDED, given_up("submitted"));
-        assert_eq!(void(&asked, "submitted"), Ok(vec![]));
+        let asked = || with(labelled("pl_1"), VOIDED, given_up("submitted"));
+        assert_eq!(void(&asked(), "submitted"), Ok(vec![]));
         let ended = vec![(REFUND, resolved("pl_1", "refunded"))];
-        assert_eq!(void(&asked, "refunded"), Ok(ended));
-        let decided = with(asked, REFUND, resolved("pl_1", "refunded"));
-        for status in ["submitted", "refunded", "rejected"] {
-            assert_eq!(void(&decided, status), Ok(vec![]), "{status}");
+        assert_eq!(void(&asked(), "refunded"), Ok(ended));
+        for undecided in [&packed(), &label, &asked()] {
+            assert!(!fold(undecided).refund_decided());
+        }
+        // The carrier's own message can have said that first.
+        for end in ["refunded", "rejected"] {
+            let decided = with(asked(), REFUND, resolved("pl_1", end));
+            assert!(fold(&decided).refund_decided(), "{end}");
+            for status in ["submitted", "refunded", "rejected"] {
+                assert_eq!(void(&decided, status), Ok(vec![]), "{end}, {status}");
+            }
         }
         // An answer the incumbent does not know is no answer.
         assert_eq!(void(&label, "not_applicable"), Err(Halt::Poisoned));
@@ -586,7 +604,7 @@ mod sql {
                 &[
                     "WHERE (operation.status IN ('reserved', 'invoking', 'provider-succeeded')",
                     "OR (operation.status = 'ambiguous'
-             AND operation.operation_kind IN ('purchase-usps-label', 'orphan-label-void')",
+             AND operation.operation_kind IN ('purchase-usps-label', 'void-label', 'orphan-label-void')",
                     "AND operation.subject_kind = 'shipment'",
                     "operation.updated_at ASC, operation.operation_id ASC",
                 ][..],
@@ -610,7 +628,10 @@ mod sql {
         }
         // The names in between are worked out in the statement, and compared by the
         // parity test.
-        let void = VOID_UNUSED.replace("$5::text::timestamptz", "$5");
+        let void = VOID_UNUSED
+            .replace("$5::text::timestamptz", "$5")
+            .replace("status = $10", "status = $15")
+            .replace("closed_reason = $11", "closed_reason = $16");
         let (closed, rest) = void.split_once(", digested AS (").unwrap();
         assert!(authority.contains(closed), "{closed}");
         let columns = from(rest, "INSERT INTO").split("SELECT").next().unwrap();
@@ -628,6 +649,8 @@ mod sql {
             "`cs_ful_${createHash(\"sha256\").update(`postage-provider/v1\\n${keyDigest}`).digest(\"base64url\")}`",
             "`postage-operation/v1:${claim.tenant_id}:${claim.seller_account_id}:${keyDigest}`",
             "`void:${request.providerShipmentId}`",
+            "input.from ?? \"provider-succeeded\",",
+            &format!("input.closedReason ?? \"{NOT_NEEDED}\","),
         ] {
             assert!(authority.contains(text), "{text}");
         }
@@ -657,9 +680,21 @@ mod sql {
             format!("message: \"{NOT_PURCHASED_WORDS}\","),
             "const unknownPurchaseWaitMs = 30 * 60 * 1000;".into(),
             "errorCode: unbought.name, message: unbought.message },".into(),
+            format!("const labelUninsured = \"{UNINSURED}\";"),
+            "closedReason: labelUninsured,".into(),
+            format!("errorCode: \"{UNINSURED_CODE}\","),
+            format!("const labelUninsuredMessage =\n  \"{UNINSURED_WORDS}\";"),
+            "errorMessage: labelUninsuredMessage,".into(),
+            "? settleUnknownVoid : settleUnknownPurchase;".into(),
+            "const recorded = state.labelStatus === \"voided\" || state.labelStatus === \"void-rejected\";".into(),
+            "recorded && !accountChanged ? null : staleReservationRefusal(claim, state);".into(),
+            "closedReason: refusal ?? postageAccountChanged,".into(),
         ] {
             assert!(runtime.contains(&text), "{text}");
         }
+        // Either void of another account waits as long.
+        let waits = "accountChanged && Date.now() - new Date(operation.updated_at).getTime() < replacedAccountWaitMs";
+        assert_eq!(runtime.matches(waits).count(), 2);
         let worker = include_str!("../../../../../support/runtime-support/worker-jobs.ts")
             .replace("\r\n", "\n");
         let schedule = PostageOperations::SCHEDULE;

@@ -389,20 +389,79 @@ async fn a_purchase_passes_on_its_options_and_checks_its_insurance() {
         requests[1].1,
         json!({ "rate": { "id": "rate_1" }, "insurance": "100" })
     );
-    let (label, _) = buys(&request, vec![ok(&rated()), ok(&bought())]).await;
-    assert_eq!(label, Err(Unsold::Unknown(Error::Unreadable)));
-    // The same label is no answer to a later look for it either.
-    for (shipment, asked, found) in [
-        (&insured, Some("100"), Ok(true)),
-        (&bought(), Some("100"), Err(Error::Unreadable)),
-        (&bought(), Some(""), Ok(true)),
-        (&bought(), None, Ok(true)),
+    // A later look for the label takes the same insurance for an answer.
+    for (shipment, asked) in [
+        (&insured, Some("100")),
+        (&bought(), Some("")),
+        (&bought(), None),
     ] {
-        let (easypost, listener) = stand_in().await;
-        let look = easypost.recovered(KEY, asked);
-        let (label, _) = tokio::join!(look, answer(listener, vec![ok(shipment)]));
-        assert_eq!(label.map(|label| label.is_some()), found, "{asked:?}");
+        let found = recovers(asked, vec![ok(shipment)]).await;
+        assert!(matches!(found, Ok(Found::Label(_))), "{asked:?}");
     }
+}
+
+/// What a look for an earlier purchase came to.
+async fn recovers(insurance: Option<&str>, replies: Vec<String>) -> Result<Found, Error> {
+    let (easypost, listener) = stand_in().await;
+    let look = easypost.recovered(KEY, insurance);
+    tokio::join!(look, answer(listener, replies)).0
+}
+
+#[tokio::test]
+async fn a_label_without_its_insurance_is_named_so_that_it_can_be_given_back() {
+    let mut request = order();
+    request["insuranceAmount"] = "100".into();
+    let with = |changes: Value| {
+        let mut shipment = bought();
+        for (field, value) in changes.as_object().unwrap() {
+            shipment[field] = value.clone();
+        }
+        shipment
+    };
+    let named = |label: &str, tracking: Option<&str>| Bought {
+        shipment_id: "shp_1".to_owned(),
+        label_id: label.to_owned(),
+        tracking: tracking.map(str::to_owned),
+    };
+    for (shipment, label) in [
+        (bought(), named("pl_1", Some("9400"))),
+        (
+            with(json!({ "insurance": "99.00" })),
+            named("pl_1", Some("9400")),
+        ),
+        // Nobody uses it, so what a label lacks for use is no reason to keep it.
+        (
+            with(json!({ "postage_label": { "id": "pl_1" }, "tracking_code": null })),
+            named("pl_1", None),
+        ),
+        (
+            with(json!({ "postage_label": {}, "tracking_code": "" })),
+            named("shp_1", None),
+        ),
+    ] {
+        let (sold, requests) = buys(&request, vec![ok(&rated()), ok(&shipment)]).await;
+        assert_eq!(
+            (sold, requests.len()),
+            (Err(Unsold::Uninsured(label.clone())), 2)
+        );
+        let found = recovers(Some("100"), vec![ok(&shipment)]).await;
+        assert_eq!(found, Ok(Found::Uninsured(label.clone())));
+        let mut listed = shipment.clone();
+        listed["reference"] = KEY.into();
+        let page = ok(&json!({ "shipments": [listed] }));
+        let found = recovers(Some("100"), vec![reply("404 Not Found", "{}"), page]).await;
+        assert_eq!(found, Ok(Found::Uninsured(label)));
+    }
+    // One that EasyPost does not name cannot be given back, and is still to be found.
+    let nameless = with(json!({ "id": null }));
+    let (sold, _) = buys(&request, vec![ok(&rated()), ok(&nameless)]).await;
+    assert_eq!(sold, Err(Unsold::Unknown(Error::Unreadable)));
+    let found = recovers(Some("100"), vec![ok(&nameless)]).await;
+    assert_eq!(found, Err(Error::Unreadable));
+    // A shipment that no label was bought for has no insurance either.
+    let unlabelled = with(json!({ "postage_label": null }));
+    let found = recovers(Some("100"), vec![ok(&unlabelled)]).await;
+    assert_eq!(found, Ok(Found::Nothing));
 }
 
 #[tokio::test]
@@ -682,7 +741,11 @@ fn the_incumbent_still_asks_this_way() {
         "return \"EasyPost request failed.\";",
         "? \"No USPS rates were returned for this shipment.\"",
         ": `USPS service level ${request.serviceLevel} is not available for this shipment.`,",
-        "validateProviderInsurance(request.insuranceAmount, shipment.insurance, providerMode);",
+        "validateProviderInsurance(request.insuranceAmount, purchased, providerMode);",
+        "validateProviderInsurance(request.insuranceAmount, shipment, providerMode);",
+        "providerShipmentId: shipment.id,",
+        "providerLabelId: shipment.postage_label?.id ?? shipment.id,",
+        "trackingIdentifier: shipment.tracking_code || null,",
         "/shipments/${encodeURIComponent(request.providerShipmentId)}",
         "${apiBaseUrl}${path}/refund",
         "if (response.status === 422) return { status: \"rejected\", refundReference: null };",
