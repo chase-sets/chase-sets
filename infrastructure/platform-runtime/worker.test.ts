@@ -4584,7 +4584,7 @@ describe("worker runner loop", () => {
     const subscriptionRunner = {
       targetContextName: "inventory",
       checkpointKey: "inventory-catalog-item-projection:catalog:v1",
-      refreshStatus: async () => undefined,
+      refreshStatus: async () => ({ recoveryRequired }),
       reset: async () => {
         resets.push("subscription");
         recoveryRequired = false;
@@ -4611,6 +4611,72 @@ describe("worker runner loop", () => {
     await expect(runner.runOnce()).resolves.toMatchObject({ processed: 1, lastGlobalPosition: "1" });
 
     expect(resets).toEqual(["group", "subscription"]);
+  });
+
+  it.each([
+    { members: [false, false], resets: 0 },
+    { members: [true, false], resets: 1 },
+    { members: [false, true], resets: 1 },
+  ])("decides a recovery on the members reread for the run: $members", async ({ members, resets }) => {
+    const reset = vi.fn(async () => undefined);
+    const refreshes = members.map((recoveryRequired) => vi.fn(async () => ({ recoveryRequired })));
+    const group = createProjectionGroup({
+      subscriptionRunners: refreshes.map((refreshStatus, index) => ({
+        checkpointKey: `inventory-catalog-item-projection:source-${index}:v1`,
+        refreshStatus,
+        reset: async () => undefined,
+        runOnce: async () => ({ processed: 0, lastGlobalPosition: "1" as never }),
+      })),
+      // The cached flag stays set, as when a refresh without the lease ends after the reread.
+      recoveryRequired: () => true,
+      refreshStatus: async () => ({ revisionStale: false }),
+      reset,
+    });
+    const [worker] = collectWorkerRunners({
+      mountedContexts: [],
+      services: {},
+      projectors: [],
+      projectionGroups: [group],
+      subscriptionRunners: [],
+    } as never);
+
+    await worker.runOnce();
+    expect(refreshes.map((refresh) => refresh.mock.calls.length)).toEqual([1, 1]);
+    expect(reset).toHaveBeenCalledTimes(resets);
+  });
+
+  it("does not reset a group when its lease is lost while the members are reread", async () => {
+    let leaseLost = false;
+    const reset = vi.fn(async () => undefined);
+    const group = createProjectionGroup({
+      subscriptionRunners: [
+        {
+          refreshStatus: async () => {
+            leaseLost = true;
+            return { recoveryRequired: true };
+          },
+        },
+      ],
+      recoveryRequired: () => true,
+      refreshStatus: async () => ({ revisionStale: false }),
+      reset,
+    });
+    const [worker] = collectWorkerRunners({
+      mountedContexts: [],
+      services: {},
+      projectors: [],
+      projectionGroups: [group],
+      subscriptionRunners: [],
+    } as never);
+
+    await expect(
+      worker.runOnce({
+        throwIfLeaseLost: () => {
+          if (leaseLost) throw new Error("lease lost");
+        },
+      }),
+    ).rejects.toThrow("lease lost");
+    expect(reset).not.toHaveBeenCalled();
   });
 
   it("runs same-order projection group subscriptions concurrently while preserving order barriers", async () => {

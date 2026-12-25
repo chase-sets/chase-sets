@@ -2079,13 +2079,20 @@ export function createProjectionGroupWorkerRunner(
           revisionSyncToken = refreshedStatus.revisionSyncToken;
           hasRevisionSyncToken = true;
         }
-        const status = {
-          ...refreshedStatus,
-          recoveryRequired: refreshedStatus.recoveryRequired || group.getStatus().recoveryRequired,
-        };
-        if (status.revisionStale && revisionStaleBehavior === "reject") {
+        if (refreshedStatus.revisionStale && revisionStaleBehavior === "reject") {
           throw new ProjectionGroupRevisionStaleError(group);
         }
+        let recoveryRequired = refreshedStatus.recoveryRequired === true;
+        if (!recoveryRequired && group.getStatus().recoveryRequired) {
+          // The members' cached flags can come from a refresh made without the lease, before another
+          // worker recovered the group. Decide on what each reread returns, not on the cache: such a
+          // refresh can still end after this one. A needless reset would repeat a reaction's effects.
+          for (const subscriptionRunner of group.subscriptionRunners) {
+            const member = await subscriptionRunner.refreshStatus();
+            recoveryRequired = member.recoveryRequired === true || recoveryRequired;
+          }
+        }
+        const status = { ...refreshedStatus, recoveryRequired };
         const resumableRebuild =
           refreshedStatus.rebuildingProjectionRevision === group.projectionRevision &&
           refreshedStatus.revisionSyncToken != null &&
