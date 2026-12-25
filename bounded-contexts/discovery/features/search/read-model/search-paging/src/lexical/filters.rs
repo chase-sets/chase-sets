@@ -79,19 +79,24 @@ impl BaseFilter {
         column: &'static str,
         name: &'static str,
         value: &'static str,
+        indexed: bool,
     ) {
         let column = self.scope.column(column);
-        // One condition per filter group, the same in every statement, so each
-        // can use the token index on its column and the planner has the tokens'
-        // statistics.
+        // One condition per field or reference group, the same in every
+        // statement, so each can use the token index on its column and the
+        // planner has the tokens' statistics.
         for (id, selections) in groups {
-            let tokens: Option<Vec<String>> = selections
-                .iter()
-                .map(|selection| facet_token(id, selection))
-                .collect();
+            let tokens: Option<Vec<String>> = if indexed {
+                selections
+                    .iter()
+                    .map(|selection| facet_token(id, selection))
+                    .collect()
+            } else {
+                None
+            };
             let Some(tokens) = tokens else {
-                // The index holds no text this long, so compare the stored
-                // elements themselves.
+                // Dimension values have no token index, and the index holds no
+                // text this long, so compare the stored elements themselves.
                 let key_index = self.text(id);
                 let value_index = self.array(selections.clone());
                 self.conditions.push(format!(
@@ -286,7 +291,7 @@ fn build_filter(
 
     let mut fields = grouped(request, FacetKind::Field);
     fields.retain(|(id, _)| keep(FacetKind::Field, id));
-    filter.group_conditions(&fields, "field_filter_values", "fieldId", "value");
+    filter.group_conditions(&fields, "field_filter_values", "fieldId", "value", true);
     let mut references = grouped(request, FacetKind::Reference);
     references.retain(|(id, _)| keep(FacetKind::Reference, id));
     filter.group_conditions(
@@ -294,12 +299,14 @@ fn build_filter(
         "reference_filter_values",
         "typeKey",
         "referenceId",
+        true,
     );
     filter.group_conditions(
         &dimension_groups,
         "dimension_filter_values",
         "dimensionId",
         "optionId",
+        false,
     );
 
     if let Some(activity) = request

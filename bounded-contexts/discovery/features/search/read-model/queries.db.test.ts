@@ -989,22 +989,40 @@ describe("searchDiscoveryItems exact identity tier", () => {
   });
 });
 
-// Every statement of a search asks each filter group one question: does one of
-// the item's stored (id, value) texts equal one of the selected ones? The texts
-// come from discovery_search_facet_tokens, and three GIN indexes hold them
-// (#13779). The answer must equal comparing each stored element's text, the form
-// this replaced, for whatever the columns hold, with or without the indexes.
+// Every statement of a search asks each field or reference filter group one
+// question: does one of the item's stored (id, value) texts equal one of the
+// selected ones? The texts come from discovery_search_facet_tokens, and two GIN
+// indexes hold them (#13779). A dimension group compares its stored elements.
+// The answers must equal comparing each stored element's text, the form this
+// replaced for fields and references, for whatever the columns hold, with or
+// without the indexes.
 const FACET_KINDS = [
-  { name: "field", column: "field_filter_values", idKey: "fieldId", valueKey: "value", lowerCase: true },
-  { name: "reference", column: "reference_filter_values", idKey: "typeKey", valueKey: "referenceId", lowerCase: true },
+  {
+    name: "field",
+    column: "field_filter_values",
+    idKey: "fieldId",
+    valueKey: "value",
+    lowerCase: true,
+    indexed: true,
+  },
+  {
+    name: "reference",
+    column: "reference_filter_values",
+    idKey: "typeKey",
+    valueKey: "referenceId",
+    lowerCase: true,
+    indexed: true,
+  },
   {
     name: "dimension",
     column: "dimension_filter_values",
     idKey: "dimensionId",
     valueKey: "optionId",
     lowerCase: false,
+    indexed: false,
   },
 ] as const;
+type FacetKind = (typeof FACET_KINDS)[number];
 const FACET_IDS = [
   "rarity",
   "card type",
@@ -1072,8 +1090,10 @@ const FACET_LONG_TEXTS = [
     return Array.from({ length: 6_000 }, () => facetPick(random, [..."abcdefghijklmnopqrstuvwxyz0123456789"])).join("");
   })(),
 ] as const;
-const FACET_TOKEN_INDEXES = FACET_KINDS.map(({ name }) => `discovery_search_items_${name}_tokens_idx`);
+const INDEXED_FACET_KINDS = FACET_KINDS.filter(({ indexed }) => indexed);
+const FACET_TOKEN_INDEXES = INDEXED_FACET_KINDS.map(({ name }) => `discovery_search_items_${name}_tokens_idx`);
 const FACET_TOKEN_INDEX_MIGRATION = "20261226_discovery_search_facet_token_indexes";
+const FACET_TOKEN_STATISTICS_MIGRATION = "20261226_discovery_search_facet_token_statistics";
 
 type FacetPair = readonly [id: string, value: string];
 type FacetSelection = Readonly<{ fields: FacetPair[]; references: FacetPair[]; dimensions: FacetPair[] }>;
@@ -1153,29 +1173,113 @@ function facetSelections(): FacetSelection[] {
 describe("searchDiscoveryItems field, reference and dimension filters", () => {
   let filterPool: PgTransactionalPool;
 
-  // The comparison this change replaced, kept here as the reference answer.
-  async function itemsMatchingElementText(selection: FacetSelection): Promise<string[]> {
-    const conditions = ["status = 'active'"];
+  const selectedPairs = (selection: FacetSelection, kind: FacetKind) =>
+    kind.name === "field" ? selection.fields : kind.name === "reference" ? selection.references : selection.dimensions;
+  const facetGroupKey = (kind: string, id: string) => JSON.stringify([kind, id]);
+
+  // The comparison this change replaced for fields and references, kept here as
+  // the reference answer: the active items whose stored elements hold a selected
+  // value of every selected group, with one group or whole kinds left out.
+  function elementTextScope(
+    selection: FacetSelection,
+    leaveOut: { kinds?: readonly FacetKind["name"][]; group?: { kind: FacetKind["name"]; id: string } } = {},
+  ) {
+    const conditions = ["item.status = 'active'"];
     const values: unknown[] = [];
-    const selected = [selection.fields, selection.references, selection.dimensions];
-    FACET_KINDS.forEach((kind, index) => {
-      for (const [id, texts] of facetGroups(selected[index]!, kind.lowerCase)) {
+    for (const kind of FACET_KINDS) {
+      if (leaveOut.kinds?.includes(kind.name)) continue;
+      for (const [id, texts] of facetGroups(selectedPairs(selection, kind), kind.lowerCase)) {
+        if (leaveOut.group?.kind === kind.name && leaveOut.group.id === id) continue;
         values.push(id, texts);
         conditions.push(
           `EXISTS (
              SELECT 1
-             FROM jsonb_array_elements(${kind.column}) AS facet(value)
+             FROM jsonb_array_elements(item.${kind.column}) AS facet(value)
              WHERE facet.value->>'${kind.idKey}' = $${values.length - 1}
                AND facet.value->>'${kind.valueKey}' = ANY($${values.length}::text[])
            )`,
         );
       }
-    });
+    }
+    return { where: conditions.join(" AND "), values };
+  }
+
+  async function itemsMatchingElementText(selection: FacetSelection): Promise<string[]> {
+    const scope = elementTextScope(selection);
     const result = await filterPool.query<{ catalog_item_id: string }>(
-      `SELECT catalog_item_id FROM discovery_search_items WHERE ${conditions.join(" AND ")} ORDER BY catalog_item_id`,
-      values,
+      `SELECT item.catalog_item_id FROM discovery_search_items AS item
+       WHERE ${scope.where} ORDER BY item.catalog_item_id`,
+      scope.values,
     );
     return result.rows.map((row) => row.catalog_item_id);
+  }
+
+  // The filter groups a search offers, and how many items hold each value of a
+  // group, counted from the stored elements.
+  async function facetsFromElementText(selection: FacetSelection) {
+    const summaries: string[] = [];
+    const valueCounts = new Map<string, string[]>();
+    for (const kind of FACET_KINDS) {
+      const selected = facetGroups(selectedPairs(selection, kind), kind.lowerCase);
+      const countValues = async (scope: ReturnType<typeof elementTextScope>) =>
+        (
+          await filterPool.query<{ id: string | null; value: string | null; count: number }>(
+            `SELECT facet.value->>'${kind.idKey}' AS id, facet.value->>'${kind.valueKey}' AS value,
+                    COUNT(DISTINCT item.catalog_item_id)::integer AS count
+             FROM discovery_search_items AS item
+             CROSS JOIN LATERAL jsonb_array_elements(item.${kind.column}) AS facet(value)
+             WHERE ${scope.where}
+             GROUP BY 1, 2`,
+            scope.values,
+          )
+        ).rows;
+      const record = (id: string, rows: Awaited<ReturnType<typeof countValues>>) =>
+        valueCounts.set(
+          facetGroupKey(kind.name, id),
+          rows
+            .filter((row) => row.id === id)
+            .map(({ value, count }) =>
+              JSON.stringify([value, Number(count), value !== null && (selected.get(id) ?? []).includes(value)]),
+            )
+            .sort(),
+        );
+      // A group's values are counted with the group's own selection left out.
+      const withEverySelection = await countValues(elementTextScope(selection));
+      for (const id of new Set(withEverySelection.map((row) => row.id))) {
+        if (id !== null && !selected.has(id)) record(id, withEverySelection);
+      }
+      for (const id of selected.keys()) {
+        record(id, await countValues(elementTextScope(selection, { group: { kind: kind.name, id } })));
+      }
+
+      // Dimension groups are offered for the items the other kinds select.
+      const scope = elementTextScope(selection, kind.name === "dimension" ? { kinds: ["dimension"] } : {});
+      const summarized = await filterPool.query<{
+        id: string;
+        label: string;
+        coverage: number;
+        distinct_count: number;
+      }>(
+        `SELECT id, label, coverage, distinct_count
+         FROM (
+           SELECT facet.value->>'${kind.idKey}' AS id, MAX(facet.value->>'label') AS label,
+                  COUNT(DISTINCT item.catalog_item_id)::integer AS coverage,
+                  COUNT(DISTINCT facet.value->>'${kind.valueKey}')::integer AS distinct_count
+           FROM discovery_search_items AS item
+           CROSS JOIN LATERAL jsonb_array_elements(item.${kind.column}) AS facet(value)
+           WHERE ${scope.where}${kind.name === "field" ? " AND COALESCE(facet.value->>'valueType', '') <> 'reference'" : ""}
+           GROUP BY 1
+         ) AS summaries
+         WHERE id IS NOT NULL AND label IS NOT NULL AND distinct_count > 0`,
+        scope.values,
+      );
+      for (const row of summarized.rows) {
+        summaries.push(
+          JSON.stringify([kind.name, row.id, row.label, Number(row.coverage), Number(row.distinct_count)]),
+        );
+      }
+    }
+    return { summaries: summaries.sort(), valueCounts };
   }
 
   function searchParams(selection: FacetSelection): DiscoverySearchParams {
@@ -1186,11 +1290,25 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
     };
   }
 
-  // The list read, the total and the category counts each answer for themselves.
-  // Every seeded item is its own category, so the counts name each match.
+  // The list read, the total, the category counts and the facets each answer for
+  // themselves. Every seeded item is its own category, so the counts name each match.
   async function itemsFound(selection: FacetSelection) {
+    const summaries: string[] = [];
+    const recording = {
+      query: async (sql: string, values?: readonly unknown[]) => {
+        const result = await filterPool.query<Record<string, unknown>>(sql, values as unknown[]);
+        if (sql.includes("'field'::text AS kind")) {
+          for (const row of result.rows) {
+            summaries.push(
+              JSON.stringify([row.kind, row.id, row.label, Number(row.coverage), Number(row.distinct_count)]),
+            );
+          }
+        }
+        return result;
+      },
+    } as PgQueryable;
     const page = await searchDiscoveryItems(
-      filterPool,
+      recording,
       { ...searchParams(selection), limit: 200, includeTotal: true },
       { queryVocabulary, loadMarketSummaries: false },
     );
@@ -1199,23 +1317,39 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
       listed: page.items.map((item) => item.catalog_item_id).sort(),
       total: page.total,
       categorized: page.category_counts.map(({ slug, count }) => (count === 1 ? slug : `${slug} x${count}`)).sort(),
+      summaries: summaries.sort(),
+      groups: page.facets.map((group) => ({
+        key: facetGroupKey(group.kind, group.id),
+        values: group.values.map(({ id, count, selected }) => JSON.stringify([id, count, selected])).sort(),
+      })),
     };
   }
 
-  // Returns how many selections matched an item, and how many items were matched at all.
+  // Returns how many selections matched an item, how many items were matched at
+  // all, and how many facet groups and values were compared.
   async function expectTheElementTextAnswer(selections: readonly FacetSelection[]) {
     const matched = new Set<string>();
     let selectionsWithItems = 0;
+    let groupsCompared = 0;
+    let valuesCompared = 0;
     for (const selection of selections) {
+      const label = JSON.stringify(selection);
       const expected = await itemsMatchingElementText(selection);
+      const facets = await facetsFromElementText(selection);
       const found = await itemsFound(selection);
-      expect(found.listed, JSON.stringify(selection)).toEqual(expected);
-      expect(found.total, JSON.stringify(selection)).toBe(expected.length);
-      expect(found.categorized, JSON.stringify(selection)).toEqual(expected);
+      expect(found.listed, label).toEqual(expected);
+      expect(found.total, label).toBe(expected.length);
+      expect(found.categorized, label).toEqual(expected);
+      expect(found.summaries, label).toEqual(facets.summaries);
+      for (const group of found.groups) {
+        expect(group.values, `${group.key} of ${label}`).toEqual(facets.valueCounts.get(group.key));
+        groupsCompared += 1;
+        valuesCompared += group.values.length;
+      }
       if (expected.length > 0) selectionsWithItems += 1;
       for (const id of expected) matched.add(id);
     }
-    return { selectionsWithItems, itemsMatched: matched.size };
+    return { selectionsWithItems, itemsMatched: matched.size, groupsCompared, valuesCompared };
   }
 
   const tokenIndexes = async () =>
@@ -1331,10 +1465,13 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
   });
 
   it("selects the same items as comparing each stored element's text", async () => {
-    const { selectionsWithItems, itemsMatched } = await expectTheElementTextAnswer(facetSelections());
+    const { selectionsWithItems, itemsMatched, groupsCompared, valuesCompared } =
+      await expectTheElementTextAnswer(facetSelections());
     // Guard against a comparison that passes because nothing ever matches.
     expect(selectionsWithItems).toBeGreaterThan(150);
     expect(itemsMatched).toBeGreaterThan(150);
+    expect(groupsCompared).toBeGreaterThan(1_000);
+    expect(valuesCompared).toBeGreaterThan(5_000);
 
     const found = async (selection: Partial<FacetSelection>) =>
       (await itemsFound({ fields: [], references: [], dimensions: [], ...selection })).listed;
@@ -1457,7 +1594,6 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
   it.each([
     { name: "field", params: { fieldFilters: [{ fieldId: "rarity", value: "rare" }] } },
     { name: "reference", params: { referenceFilters: [{ typeKey: "rarity", referenceId: "rare" }] } },
-    { name: "dimension", params: { dimensionFilters: [{ dimensionId: "Finish", optionId: "Rare" }] } },
   ] as const)(
     "finds the items of a selected $name value from its index in every statement",
     async ({ name, params }) => {
@@ -1474,7 +1610,23 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
     },
   );
 
-  it("asks one index condition per filter group", async () => {
+  it("compares the stored elements of a selected dimension value in every statement", async () => {
+    const planned = await plannedStatements(
+      { dimensionFilters: [{ dimensionId: "Finish", optionId: "Rare" }], includeTotal: true },
+      SMALL_FILLER,
+      "EXPLAIN (FORMAT JSON)",
+    );
+
+    expect(planned.length).toBeGreaterThan(2);
+    expect(planned.some(({ sql }) => isTotal(sql))).toBe(true);
+    expect(planned.some(({ sql }) => isList(sql))).toBe(true);
+    for (const { sql, plan } of planned) {
+      expect(sql).not.toMatch(/discovery_search_facet_tokens\([\w.]*dimension_filter_values/);
+      expect(plan, sql).not.toContain("_tokens_idx");
+    }
+  });
+
+  it("asks one index condition per field or reference group", async () => {
     const selection: FacetSelection = {
       fields: [...FACET_TEXTS, ...FACET_SELECTION_EXTRAS].map((text): FacetPair => ["language", text]),
       references: FACET_TEXTS.map((text): FacetPair => ["rarity", text]),
@@ -1610,8 +1762,8 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
         )
       ).rows;
     const expectOneValidIndexPerKind = (indexes: Awaited<ReturnType<typeof servingIndexes>>) => {
-      expect(indexes.map(({ valid }) => valid)).toEqual([true, true, true]);
-      for (const { column } of FACET_KINDS) {
+      expect(indexes.map(({ valid }) => valid)).toEqual(INDEXED_FACET_KINDS.map(() => true));
+      for (const { column } of INDEXED_FACET_KINDS) {
         expect(indexes.filter(({ definition }) => definition.includes(`facet_tokens(${column},`))).toHaveLength(1);
       }
     };
@@ -1619,15 +1771,25 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
     const carried = await servingIndexes();
     expectOneValidIndexPerKind(carried);
 
-    // A rebuild that began before the migration swaps in a table without them. Removing the
-    // ledger row lets the next bootstrap build them on the serving table.
+    // A rebuild that began before the migration swaps in a table without them. Removing both
+    // ledger rows lets the next bootstrap build them on the serving table and analyze it, which
+    // is when the planner learns how common the stored texts are.
+    const analyzedIndexes = async () =>
+      (
+        await filterPool.query<{ name: string }>(
+          `SELECT DISTINCT tablename AS name FROM pg_stats WHERE tablename = ANY($1::text[]) ORDER BY 1`,
+          [FACET_TOKEN_INDEXES],
+        )
+      ).rows.map(({ name }) => name);
     for (const { name } of carried) await filterPool.query(`DROP INDEX ${name}`);
-    await filterPool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [
-      FACET_TOKEN_INDEX_MIGRATION,
+    expect(await analyzedIndexes()).toEqual([]);
+    await filterPool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = ANY($1::text[])", [
+      [FACET_TOKEN_INDEX_MIGRATION, FACET_TOKEN_STATISTICS_MIGRATION],
     ]);
     await bootstrapContextDatabase(discoveryModule, filterPool);
     const restored = await servingIndexes();
     expectOneValidIndexPerKind(restored);
     expect(restored.map(({ name }) => name).sort()).toEqual([...FACET_TOKEN_INDEXES].sort());
+    expect(await analyzedIndexes()).toEqual([...FACET_TOKEN_INDEXES].sort());
   }, 300_000);
 });

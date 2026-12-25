@@ -1,5 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   discoverySearchCursorState,
@@ -536,7 +537,8 @@ describe("searchDiscoveryItems cursor paging", () => {
       "EUR",
       "10.00",
       "20.00",
-      ["9:conditionmint"],
+      "condition",
+      ["mint"],
       JSON.stringify([{ dimensionId: "condition", optionId: "mint" }]),
       51,
     ]);
@@ -1052,7 +1054,7 @@ describe("searchDiscoveryItems cursor paging", () => {
     ]);
   });
 
-  it("gives every statement of a search one index condition per field, reference and dimension group", async () => {
+  it("gives every statement of a search one index condition per field and reference group", async () => {
     const { db, calls } = createCapturingDb();
 
     await searchDiscoveryItems(
@@ -1071,13 +1073,8 @@ describe("searchDiscoveryItems cursor paging", () => {
       { queryVocabulary },
     );
 
-    // The id's length counts characters, not UTF-16 units, and dimension options keep their case.
-    const tokens = [
-      ["6:rarityrare", "6:raritycommon"],
-      ["8:n\u00famero \ud83d\ude001:a"],
-      ["3:setbase"],
-      ["13:dim_conditionopt_Near_Mint"],
-    ];
+    // The id's length counts characters, not UTF-16 units.
+    const tokens = [["6:rarityrare", "6:raritycommon"], ["8:n\u00famero \ud83d\ude001:a"], ["3:setbase"]];
     const filtered = calls.filter(({ sql }) => sql.includes("discovery_search_items") && sql.includes("status = $1"));
     expect(filtered.length).toBeGreaterThanOrEqual(4);
     for (const call of filtered) {
@@ -1085,10 +1082,14 @@ describe("searchDiscoveryItems cursor paging", () => {
       expect(call.sql).toContain(
         `discovery_search_facet_tokens(${column}field_filter_values, 'fieldId', 'value') && $2::text[] AND ` +
           `discovery_search_facet_tokens(${column}field_filter_values, 'fieldId', 'value') && $3::text[] AND ` +
-          `discovery_search_facet_tokens(${column}reference_filter_values, 'typeKey', 'referenceId') && $4::text[] AND ` +
-          `discovery_search_facet_tokens(${column}dimension_filter_values, 'dimensionId', 'optionId') && $5::text[]`,
+          `discovery_search_facet_tokens(${column}reference_filter_values, 'typeKey', 'referenceId') && $4::text[]`,
       );
-      expect(call.values.slice(0, 5)).toEqual(["active", ...tokens]);
+      // A dimension group compares its stored elements, and its options keep their case.
+      expect(call.sql).not.toContain(`discovery_search_facet_tokens(${column}dimension_filter_values`);
+      expect(call.sql).toContain(`jsonb_array_elements(${column}dimension_filter_values) AS facet(value)`);
+      expect(call.sql).toContain("facet.value->>'dimensionId' = $5");
+      expect(call.sql).toContain("facet.value->>'optionId' = ANY($6::text[])");
+      expect(call.values.slice(0, 6)).toEqual(["active", ...tokens, "dim_condition", ["opt_Near_Mint"]]);
     }
     expect(filtered.some(({ sql }) => sql.startsWith("SELECT COUNT(*)"))).toBe(true);
     expect(filtered.some(({ sql }) => sql.includes("SELECT catalog_item_id"))).toBe(true);
@@ -1140,6 +1141,32 @@ describe("searchDiscoveryItems cursor paging", () => {
     }
   });
 
+  it("keeps the texts the field and reference indexes were built from", () => {
+    const definition = discoverySearchSchemaSql
+      .replaceAll("\r\n", "\n")
+      .match(/CREATE OR REPLACE FUNCTION discovery_search_facet_tokens\(.*?\n\);/s)?.[0];
+    const builtBy = discoverySearchSchemaMigrations
+      .filter(({ statements }) =>
+        statements.some((statement) => /CREATE INDEX .*discovery_search_facet_tokens\(/s.test(statement)),
+      )
+      .map(({ migrationId }) => migrationId);
+
+    // The indexes hold the texts the function returned when they were built, and
+    // replacing its body rebuilds nothing: Search would then compare selected
+    // values with texts the indexes do not hold. A different body needs a new
+    // function name and a migration that builds new indexes on it; pin the two
+    // here together. The planner cost is not part of what the indexes hold.
+    expect({
+      texts: createHash("sha256")
+        .update((definition ?? "").replace(/ COST \d+\n/, "\n"))
+        .digest("hex"),
+      builtBy,
+    }).toEqual({
+      texts: "11113662886fbe9e60f225360010698537c023a2140de66e28592362b5a5b9ae",
+      builtBy: ["20261226_discovery_search_facet_token_indexes"],
+    });
+  });
+
   it("filters listed items by selected product options when dimension filters are active", async () => {
     const { db, calls } = createCapturingDb();
 
@@ -1156,10 +1183,11 @@ describe("searchDiscoveryItems cursor paging", () => {
     const listCall = calls.find((call) => call.sql.includes("SELECT catalog_item_id"));
     expect(listCall?.sql).toContain("FROM discovery_market_listings AS listing");
     expectBuyerVisibleListingPredicate(listCall?.sql);
-    expect(listCall?.sql).toContain("listing.selected_options @> $3::jsonb");
+    expect(listCall?.sql).toContain("listing.selected_options @> $4::jsonb");
     expect(listCall?.values).toEqual([
       "active",
-      ["13:dim_conditionopt_near_mint"],
+      "dim_condition",
+      ["opt_near_mint"],
       JSON.stringify([{ dimensionId: "dim_condition", optionId: "opt_near_mint" }]),
       25,
     ]);

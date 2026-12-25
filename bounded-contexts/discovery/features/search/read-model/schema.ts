@@ -237,8 +237,9 @@ CREATE INDEX IF NOT EXISTS discovery_search_items_field_filter_values_idx ON dis
 CREATE INDEX IF NOT EXISTS discovery_search_items_reference_filter_values_idx ON discovery_search_items USING gin (reference_filter_values);
 CREATE INDEX IF NOT EXISTS discovery_search_items_dimension_filter_values_idx ON discovery_search_items USING gin (dimension_filter_values);
 
--- One text per element of a filter-value array that has both keys: the id's
--- length in characters, a colon, the id, then the value, each as ->> reads it.
+-- One text per element of a field or reference filter-value array that has
+-- both keys: the id's length in characters, a colon, the id, then the value,
+-- each as ->> reads it.
 -- The length keeps two different pairs from sharing a text. Search compares
 -- these texts with the ones it builds for the selected values, and the token
 -- indexes store them, so the texts must never change: a different encoding
@@ -298,7 +299,7 @@ CREATE INDEX IF NOT EXISTS discovery_search_product_contents_search_text_simple_
 export const discoverySearchSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20261226_discovery_search_facet_token_indexes",
-    description: "Find the Search Index items holding a selected field, reference or dimension value from an index.",
+    description: "Find the Search Index items holding a selected field or reference value from an index.",
     statements: [
       `SET lock_timeout = '5s'`,
       // A concurrent build may leave an invalid index without a ledger receipt.
@@ -309,14 +310,11 @@ export const discoverySearchSchemaMigrations: readonly BcSchemaMigration[] = [
       `DROP INDEX CONCURRENTLY IF EXISTS discovery_search_items_reference_tokens_idx`,
       `CREATE INDEX CONCURRENTLY discovery_search_items_reference_tokens_idx
   ON discovery_search_items USING gin (discovery_search_facet_tokens(reference_filter_values, 'typeKey', 'referenceId'))`,
-      `DROP INDEX CONCURRENTLY IF EXISTS discovery_search_items_dimension_tokens_idx`,
-      `CREATE INDEX CONCURRENTLY discovery_search_items_dimension_tokens_idx
-  ON discovery_search_items USING gin (discovery_search_facet_tokens(dimension_filter_values, 'dimensionId', 'optionId'))`,
     ],
   },
   {
     migrationId: "20261226_discovery_search_facet_token_statistics",
-    description: "Tell the planner how common each stored field, reference and dimension value is.",
+    description: "Tell the planner how common each stored field and reference value is.",
     // Statistics for an index expression exist only once the table is analyzed with
     // the index in place. Its own migration, so a retry never rebuilds the indexes.
     statements: [`SET lock_timeout = '5s'`, `ANALYZE discovery_search_items`],

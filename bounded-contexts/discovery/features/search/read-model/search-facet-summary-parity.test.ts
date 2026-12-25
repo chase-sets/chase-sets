@@ -163,9 +163,7 @@ it("keeps field/reference market scope and a broader, separately bound dimension
       (dimensionStart + 8) +
       "::text[]",
   );
-  expect(dimension).not.toMatch(
-    /selected_market|offer\.|lowest_price|visible_quantity|'optionId' = ANY|item\.dimension_filter_values, 'dimensionId'/,
-  );
+  expect(dimension).not.toMatch(/selected_market|offer\.|lowest_price|visible_quantity|'optionId' = ANY/);
   expect(complex.bindings).not.toContain("sv4 & 123");
 });
 

@@ -712,7 +712,7 @@ mod tests {
     }
 
     #[test]
-    fn every_statement_gets_one_index_condition_per_filter_group() {
+    fn every_statement_gets_one_index_condition_per_field_and_reference_group() {
         let request = request(
             r#"{
            "includeTotal":true,
@@ -729,13 +729,15 @@ mod tests {
         let summary = compile_facet_summary(&request, None, &plan.page)
             .unwrap()
             .unwrap();
-        // The id's length counts characters, and dimension options keep their case.
+        // The id's length counts characters. A dimension group compares its
+        // stored elements, and its options keep their case.
         let bindings = [
             Binding::Text("active".into()),
             Binding::TextArray(vec!["6:rarityrare".into(), "6:raritycommon".into()]),
             Binding::TextArray(vec!["8:n\u{fa}mero \u{1f600}1:a".into()]),
             Binding::TextArray(vec!["3:setbase".into()]),
-            Binding::TextArray(vec!["6:finishFoil".into()]),
+            Binding::Text("finish".into()),
+            Binding::TextArray(vec!["Foil".into()]),
         ];
         let count = plan.count.unwrap();
         let categories = plan.category_counts.unwrap();
@@ -748,10 +750,19 @@ mod tests {
             assert!(statement.sql.contains(&format!(
                 "discovery_search_facet_tokens({column}field_filter_values, 'fieldId', 'value') && $2::text[] AND \
                  discovery_search_facet_tokens({column}field_filter_values, 'fieldId', 'value') && $3::text[] AND \
-                 discovery_search_facet_tokens({column}reference_filter_values, 'typeKey', 'referenceId') && $4::text[] AND \
-                 discovery_search_facet_tokens({column}dimension_filter_values, 'dimensionId', 'optionId') && $5::text[]"
+                 discovery_search_facet_tokens({column}reference_filter_values, 'typeKey', 'referenceId') && $4::text[]"
             )));
-            assert_eq!(statement.bindings[..5], bindings);
+            assert!(!statement.sql.contains(&format!(
+                "discovery_search_facet_tokens({column}dimension_filter_values"
+            )));
+            for expected in [
+                format!("jsonb_array_elements({column}dimension_filter_values) AS facet(value)"),
+                "facet.value->>'dimensionId' = $5".to_owned(),
+                "facet.value->>'optionId' = ANY($6::text[])".to_owned(),
+            ] {
+                assert!(statement.sql.contains(&expected), "{expected}");
+            }
+            assert_eq!(statement.bindings[..6], bindings);
         }
     }
 
@@ -822,11 +833,12 @@ mod tests {
             count.bindings,
             [
                 Binding::Text("active".into()),
-                Binding::TextArray(vec!["6:finishFoil".into()]),
+                Binding::Text("finish".into()),
+                Binding::TextArray(vec!["Foil".into()]),
                 Binding::Jsonb(r#"[{"dimensionId":"finish","optionId":"Foil"}]"#.into()),
             ]
         );
-        assert!(count.sql.contains("listing.selected_options @> $3::jsonb"));
+        assert!(count.sql.contains("listing.selected_options @> $4::jsonb"));
         assert!(
             count
                 .sql

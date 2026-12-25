@@ -276,8 +276,28 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
   const marketColumn = (name: string) =>
     marketAlias ? `${marketAlias}${name === "visible_quantity" ? "total_visible_quantity" : name}` : itemColumn(name);
   const normalizedCategories = normalizeCategorySet(params.categories);
-  // One condition per filter group, the same in every statement, so each can use
-  // the token index on its column and the planner has the tokens' statistics.
+  // Compares the stored elements of one filter group with the selected values.
+  const pushFacetGroupElements = (
+    column: string,
+    idKey: string,
+    valueKey: string,
+    id: string,
+    selected: readonly string[],
+  ) => {
+    conditions.push(
+      `EXISTS (
+         SELECT 1
+         FROM jsonb_array_elements(${itemColumn(column)}) AS facet(value)
+         WHERE facet.value->>'${idKey}' = $${paramIndex}
+           AND facet.value->>'${valueKey}' = ANY($${paramIndex + 1}::text[])
+       )`,
+    );
+    values.push(id, selected);
+    paramIndex += 2;
+  };
+  // One condition per field or reference group, the same in every statement, so
+  // each can use the token index on its column and the planner has the tokens'
+  // statistics.
   const pushFacetGroupMatch = (
     column: string,
     idKey: string,
@@ -288,16 +308,7 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
     const tokens = selected.map((value) => facetToken(id, value));
     if (tokens.includes(null)) {
       // The index holds no text this long, so compare the stored elements themselves.
-      conditions.push(
-        `EXISTS (
-         SELECT 1
-         FROM jsonb_array_elements(${itemColumn(column)}) AS facet(value)
-         WHERE facet.value->>'${idKey}' = $${paramIndex}
-           AND facet.value->>'${valueKey}' = ANY($${paramIndex + 1}::text[])
-       )`,
-      );
-      values.push(id, selected);
-      paramIndex += 2;
+      pushFacetGroupElements(column, idKey, valueKey, id, selected);
       return;
     }
     conditions.push(
@@ -416,7 +427,8 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
       continue;
     }
 
-    pushFacetGroupMatch("dimension_filter_values", "dimensionId", "optionId", dimensionId, selectedOptionIds);
+    // Dimension values have no token index.
+    pushFacetGroupElements("dimension_filter_values", "dimensionId", "optionId", dimensionId, selectedOptionIds);
   }
 
   if (params.marketActivity) {
