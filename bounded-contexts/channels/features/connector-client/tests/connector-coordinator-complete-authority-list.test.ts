@@ -1,5 +1,6 @@
 import { IDBObjectStore } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { OperationProtocolError } from "../domain/operation-protocol";
 import { coordinatorFixture } from "./coordinator-test-support";
 import { openConnectorDatabase } from "../integrations/connector-indexeddb";
 
@@ -9,7 +10,7 @@ describe("connector-coordinator-complete-authority-list", () => {
     "%s retained authority prevents claims and provider calls",
     async (fault) => {
       const f = await coordinatorFixture();
-      f.prepare.mockRejectedValue(new Error("synthetic-stop"));
+      f.prepare.mockRejectedValue(new OperationProtocolError("stale-fence"));
       await f.coordinator().coordinate(f.input);
       const retained = await f.journal.read(f.input.connectionId);
       const db = await openConnectorDatabase(f.indexedDB);
@@ -70,7 +71,7 @@ describe("connector-coordinator-complete-authority-list", () => {
   });
   it("a complete cap-plus-one retained corpus fails closed before claims", async () => {
     const f = await coordinatorFixture();
-    f.prepare.mockRejectedValueOnce(new Error("synthetic-stop"));
+    f.prepare.mockRejectedValueOnce(new OperationProtocolError("stale-fence"));
     await f.coordinator().coordinate(f.input);
     const retained = await f.journal.read(f.input.connectionId);
     const db = await openConnectorDatabase(f.indexedDB);
@@ -101,7 +102,7 @@ describe("connector-coordinator-complete-authority-list", () => {
       ...f.claim,
       operations: [f.claim.operations[0], { ...f.claim.operations[0], operationId: "operation-2" }],
     };
-    f.prepare.mockRejectedValueOnce(new Error("synthetic-stop"));
+    f.prepare.mockRejectedValueOnce(new OperationProtocolError("stale-fence"));
     await f.coordinator().coordinate(f.input);
     vi.spyOn(f.indexedDB, "cmp").mockReturnValue(0);
     f.request.mockClear();
