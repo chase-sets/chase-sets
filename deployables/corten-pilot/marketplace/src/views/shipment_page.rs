@@ -494,10 +494,10 @@ fn LabelNews<'a>(p: Pilot, s: &'a ShipmentDetail) -> impl Render {
                     <p>{p.shipment_reference(reference)}</p>
                 }
             </Alert>
-        } else if void_unanswered(s) {
+        } else if let Some(unanswered) = void_unanswered(p, s) {
             <Alert variant={AlertVariant::Neutral} emphasis={AlertEmphasis::Outline}>
                 <strong>{p.shipment_refund_title()}</strong>
-                <p>{p.shipment_refund_checking()}</p>
+                <p>{unanswered}</p>
             </Alert>
         }
         for status in s.postage_label_operations.iter().filter_map(|o| unused_label(p, o)) {
@@ -510,11 +510,21 @@ fn LabelNews<'a>(p: Pilot, s: &'a ShipmentDetail) -> impl Render {
     }
 }
 
-/// Whether the seller asked to void the label and the carrier's answer has not been heard yet. The
-/// label still reads as bought until the refund is looked up, which then shows as any other refund.
-fn void_unanswered(s: &ShipmentDetail) -> bool {
-    s.label_status == "purchased"
-        && s.postage_label_operations.iter().any(|o| o.operation_kind == "void-label" && o.status == "ambiguous")
+/// What became of a void whose answer the carrier was not heard to give. The label still reads as
+/// bought until the refund is looked up, which then shows as any other refund, or until nobody here
+/// can look it up any more. None once the package left with the label.
+fn void_unanswered(p: Pilot, s: &ShipmentDetail) -> Option<&'static str> {
+    if s.status != "label-attached" || s.label_status != "purchased" {
+        return None;
+    }
+    let voids = || s.postage_label_operations.iter().filter(|o| o.operation_kind == "void-label");
+    if voids().any(|o| o.status == "ambiguous") {
+        Some(p.shipment_refund_checking())
+    } else if voids().any(|o| o.closed_reason.as_deref() == Some("postage-account-changed")) {
+        Some(p.shipment_refund_account_changed())
+    } else {
+        None
+    }
 }
 
 /// What becomes of a label that was bought for the shipment but never used, because it had been
@@ -1217,20 +1227,31 @@ mod tests {
 
     #[test]
     fn a_void_the_carrier_has_not_answered_is_told_until_the_refund_shows() {
+        let p = Pilot::for_locale("en");
         let operation = |kind: &str, status: &str| PostageOperation {
             operation_kind: kind.into(),
             status: status.into(),
             ..Default::default()
         };
-        let with = |label: &str, operations: Vec<PostageOperation>| ShipmentDetail {
-            label_status: label.into(),
-            postage_label_operations: operations,
-            ..Default::default()
+        let told = |status: &str, label: &str, operation: PostageOperation| {
+            let shipment = ShipmentDetail {
+                status: status.into(),
+                label_status: label.into(),
+                postage_label_operations: vec![operation],
+                ..Default::default()
+            };
+            void_unanswered(p, &shipment)
         };
-        assert!(void_unanswered(&with("purchased", vec![operation("void-label", "ambiguous")])));
+        let lost = || operation("void-label", "ambiguous");
+        assert_eq!(told("label-attached", "purchased", lost()), Some(p.shipment_refund_checking()));
+        let gone =
+            PostageOperation { closed_reason: Some("postage-account-changed".into()), ..operation("void-label", "failed-safe") };
+        assert_eq!(told("label-attached", "purchased", gone), Some(p.shipment_refund_account_changed()));
         // Once the answer is known the shipment's own refund says it.
-        assert!(!void_unanswered(&with("void-requested", vec![operation("void-label", "ambiguous")])));
-        assert!(!void_unanswered(&with("purchased", vec![operation("void-label", "effect-applied")])));
-        assert!(!void_unanswered(&with("purchased", vec![operation("purchase-usps-label", "ambiguous")])));
+        assert_eq!(told("awaiting-label", "void-requested", lost()), None);
+        assert_eq!(told("label-attached", "purchased", operation("void-label", "effect-applied")), None);
+        assert_eq!(told("label-attached", "purchased", operation("purchase-usps-label", "ambiguous")), None);
+        // The package is on its way with the label.
+        assert_eq!(told("dispatched", "purchased", lost()), None);
     }
 }

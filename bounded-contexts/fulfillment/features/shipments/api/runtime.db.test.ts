@@ -1990,6 +1990,116 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
         });
         expect((await repository.load(`fulfillment.shipment-${shipmentId}`)).version).toBe(version);
       });
+
+      it("is settled when a stop came between the carrier's message on the shipment and the void", async () => {
+        const { provider, run, reconcile, voidId, seen } = await lostVoid();
+        await run({
+          type: "VoidShipmentLabel",
+          postageProviderLabelId: label.providerLabelId,
+          refundStatus: "refunded",
+          refundReference: "synthetic_refund",
+          voidedAt: "2026-09-10T00:07:00.000Z",
+        });
+        provider.refundUspsShipment.mockResolvedValueOnce({ status: "refunded", refundReference: "synthetic_refund" });
+        expect(await reconcile(voidId)).toMatchObject({ outcome: "effect-applied" });
+        expect(await seen()).toMatchObject({
+          shipment: ["awaiting-label", "voided", "refunded"],
+          void: { status: "effect-applied", refund: "refunded" },
+        });
+      });
+
+      it("puts the carrier's later decision on the shipment once the void is answered", async () => {
+        const { eventStore, reconcile, voidId, seen } = await lostVoid();
+        await reconcile(voidId);
+        await pool.query(
+          `UPDATE fulfillment_shipment_pages
+           SET status = 'awaiting-label', label_status = 'void-requested', label_refund_status = 'submitted'
+           WHERE shipment_id = $1`,
+          [shipmentId],
+        );
+        expect(await refundWebhooks(eventStore, "refunded")()).toBe("refund-refunded");
+        expect(await seen()).toMatchObject({
+          shipment: ["awaiting-label", "voided", "refunded"],
+          void: { status: "effect-applied", refund: "refunded" },
+        });
+      });
+
+      it("puts the carrier's later decision on a shipment that left with another label", async () => {
+        const { eventStore, repository, run, reconcile, voidId, seen } = await lostVoid();
+        await reconcile(voidId);
+        await run(
+          {
+            ...attach,
+            labelReference: "another_label",
+            trackingIdentifier: "another_tracking",
+            postageProviderLabelId: "another_label",
+            postageProviderShipmentId: "another_shipment",
+          },
+          { type: "DispatchShipment", dispatchedAt: "2026-09-10T00:07:30.000Z" },
+        );
+        await pool.query(
+          `UPDATE fulfillment_shipment_pages
+           SET status = 'dispatched', label_status = 'purchased', tracking_identifier = 'another_tracking',
+               postage_provider_shipment_id = 'another_shipment', postage_provider_label_id = 'another_label'
+           WHERE shipment_id = $1`,
+          [shipmentId],
+        );
+        const { version } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+        expect(await refundWebhooks(eventStore, "refunded")()).toBe("refund-resolved-after-rebuy");
+        expect((await repository.load(`fulfillment.shipment-${shipmentId}`)).version).toBe(version + 1);
+        expect(await seen()).toMatchObject({ void: { status: "effect-applied", refund: "refunded" } });
+      });
+
+      it("closes when its postage account has been gone for two days, and the seller is sent to support", async () => {
+        const { eventStore, provider, voidId, seen } = await lostVoid();
+        const live = createFulfillmentShipmentRuntime({
+          eventStore,
+          checkpointStore: {} as never,
+          db: pool,
+          postageLabelProvider: { ...provider, providerMode: "production" } as unknown as PostageLabelProvider,
+        });
+        const reconcileAfter = async (hours: number) => {
+          await pool.query(
+            `UPDATE fulfillment_postage_label_operations SET updated_at = now() - make_interval(hours => $2)
+             WHERE operation_id = $1`,
+            [voidId, hours],
+          );
+          return live.reconcilePostageOperationLocator({
+            operationId: voidId,
+            tenantId: "tnt_1",
+            subjectKind: "shipment",
+            subjectId: shipmentId,
+          });
+        };
+        const purchased = ["label-attached", "purchased", null];
+        expect(await reconcileAfter(47)).toEqual({ outcome: "ambiguous" });
+        expect(await seen()).toMatchObject({ shipment: purchased, void: { status: "ambiguous" } });
+
+        expect(await reconcileAfter(49)).toEqual({ outcome: "closed" });
+        expect(await seen()).toEqual({
+          shipment: purchased,
+          void: { status: "failed-safe", closed_reason: "postage-account-changed", refund: null },
+        });
+        expect(await stale()).toEqual([]);
+
+        // Another void would ask an account that knows nothing of the label.
+        await expect(
+          live.voidLabel(
+            { shipmentId, sellerAccountId: "acc_seller", mutationAttemptId: "00000000-0000-4000-8000-000000000003" },
+            context,
+          ),
+        ).rejects.toThrow("Contact support before you use the label.");
+        expect(provider.refundUspsShipment).not.toHaveBeenCalled();
+        expect(provider.voidLabel).not.toHaveBeenCalled();
+        expect(await stale()).toEqual([]);
+
+        // The old account's own message still counts.
+        expect(await refundWebhooks(eventStore, "refunded")()).toBe("refund-refunded");
+        expect(await seen()).toEqual({
+          shipment: ["awaiting-label", "voided", "refunded"],
+          void: { status: "effect-applied", closed_reason: null, refund: "refunded" },
+        });
+      });
     });
 
     describe("a label the carrier sold without the insurance asked for", () => {
@@ -2033,9 +2143,18 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
         const { repository, provider, purchase } = await sellerPurchase();
         const first = "00000000-0000-4000-8000-000000000001";
         provider.purchaseUspsLabel.mockRejectedValueOnce(uninsured());
+        const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
         await expect(purchase(first, "GroundAdvantage")).rejects.toThrow(told);
 
+        const purchaseId = (await operations())[0]!.operation_id;
+        expect(warned.mock.calls).toEqual([
+          [
+            "A label was sold without the insurance asked for.",
+            { shipmentId, operationId: purchaseId, providerShipmentId: sold.providerShipmentId },
+          ],
+        ]);
+        warned.mockRestore();
         expect(await operations()).toMatchObject(givenBack);
         expect(provider.refundUspsShipment).toHaveBeenCalledExactlyOnceWith({
           providerShipmentId: sold.providerShipmentId,
