@@ -808,7 +808,11 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
       await commitRows(inventory, batchId);
       await inventory.importBatches.processNextImportBatchJob(claim);
       const [here, there] = (await inventory.importBatches.getBatch(batchId, accountId))!.rows;
-      const target = { catalog_item_id: card, product_id: here!.product_id!, storage_location_id: "loc_c51b_synthetic" };
+      const target = {
+        catalog_item_id: card,
+        product_id: here!.product_id!,
+        storage_location_id: "loc_c51b_synthetic",
+      };
       const ahead = (change: Partial<typeof target> = {}, account: string = accountId) =>
         listItemIdsAheadOfStockList(pools.inventory, account, { ...target, ...change });
       expect(await ahead()).toEqual([here!.committed_inventory_item_id]);
