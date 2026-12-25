@@ -286,6 +286,12 @@ type PaymentCapturedData = Readonly<{
   orderRefundCaps?: CapturedPaymentForCancellationRefund["order_refund_caps"];
 }>;
 
+type OrderCancelledData = Readonly<{ orderId: string; cancelledAt: string }>;
+
+// Each event's payload is read in one place, for its delivery and for its decision.
+const orderCancelledData = (event: Readonly<{ data: unknown }>) => event.data as OrderCancelledData;
+const paymentCapturedData = (event: Readonly<{ data: unknown }>) => event.data as PaymentCapturedData;
+
 /**
  * Decides the refund of a cancelled order from what Payments has read of the order and of its
  * payment. Both are written by projections that run on their own, so each is waited for instead of
@@ -293,7 +299,7 @@ type PaymentCapturedData = Readonly<{
  * and not on the payment page yet, puts the decision off.
  */
 async function decideCancelledOrderRefund(db: PgQueryable, refunds: RefundServices, event: RefundEffectDecisionEvent) {
-  const data = event.data as { orderId: string; cancelledAt: string };
+  const data = orderCancelledData(event);
   const orderInput = (await listOrderPaymentInputs(db, [data.orderId])).get(data.orderId);
   if (!orderInput || !orderCancellationIsRead(orderInput)) {
     return awaitOrderInputForRefundEffect(data.orderId, "the cancellation");
@@ -334,7 +340,7 @@ async function decideCapturedPaymentRefund(
   event: RefundEffectDecisionEvent,
   orderId: string,
 ) {
-  const data = event.data as PaymentCapturedData;
+  const data = paymentCapturedData(event);
   const orderInput = (await listOrderPaymentInputs(db, [orderId])).get(orderId);
   if (!orderInput) {
     return awaitOrderInputForRefundEffect(orderId, "the creation");
@@ -382,7 +388,7 @@ export function buildPaymentsOrderCancellationRefundEffectHandlers(
   const decider = createPaymentsOrderCancellationRefundEffectDecider(db, refunds, options);
   return {
     [CANCELLED]: async (event) => {
-      const data = event.data as { orderId: string };
+      const data = orderCancelledData(event);
       const askAgain = await deliverRefundEffectEvent(
         db,
         decider,
@@ -392,7 +398,7 @@ export function buildPaymentsOrderCancellationRefundEffectHandlers(
       if (askAgain) throw askAgain;
     },
     [CAPTURED]: async (event) => {
-      const data = event.data as PaymentCapturedData;
+      const data = paymentCapturedData(event);
       const orderIds = data.orderIds ?? [];
       await decideOrderRefundEffectsInTurn(db, orderIds);
       const [orderInputs, decidedOrders] = await Promise.all([

@@ -483,6 +483,37 @@ function supportReturnLabelHandlers(db: PgQueryable): ProjectorHandlerMap {
 
 type SupportRefundDecision = (event: RefundEffectDecisionEvent) => Promise<void>;
 
+type SupportRequestResolvedData = Readonly<{
+  supportRequestId: string;
+  orderId: string;
+  resolution: Readonly<{
+    resolutionType: string;
+    refundAmount: string | null;
+    summary: string;
+    resolvedAt: string;
+  }>;
+}>;
+
+// Each of these payloads is read in one place, for the event's delivery and for its decision.
+const supportRequestResolvedData = (event: Readonly<{ data: unknown }>) => event.data as SupportRequestResolvedData;
+
+// A release that is not valid is refused here, before any refund is decided for it.
+const supportRefundReleasedFact = (event: Readonly<{ data: unknown }>) =>
+  normalizeSupportRequestRefundReleasedV1(event.data as Parameters<typeof normalizeSupportRequestRefundReleasedV1>[0]);
+
+function supportRequestIdOf(event: Readonly<{ data: unknown }>): string {
+  const { data } = event;
+  if (
+    typeof data === "object" &&
+    data !== null &&
+    "supportRequestId" in data &&
+    typeof data.supportRequestId === "string"
+  ) {
+    return data.supportRequestId;
+  }
+  throw new Error("The support event names no support request.");
+}
+
 /** The decisions a support request's events make about its refund, by event type. They are made in the order the events were recorded. */
 function supportRefundDecisions(
   db: PgQueryable,
@@ -490,16 +521,7 @@ function supportRefundDecisions(
 ): Readonly<Record<string, SupportRefundDecision>> {
   return {
     "support.support-request.resolved": async (event) => {
-      const data = event.data as {
-        supportRequestId: string;
-        orderId: string;
-        resolution: {
-          resolutionType: string;
-          refundAmount: string | null;
-          summary: string;
-          resolvedAt: string;
-        };
-      };
+      const data = supportRequestResolvedData(event);
       if (!refundResolutionTypes.has(data.resolution.resolutionType)) {
         return;
       }
@@ -590,9 +612,7 @@ function supportRefundDecisions(
       // carries the authorized allocation and (for platform-funded remedies) the
       // approved coverage reference; the normalizer rejects a platform-funded
       // release that lacks coverage before any provider work is attempted.
-      const fact = normalizeSupportRequestRefundReleasedV1(
-        event.data as Parameters<typeof normalizeSupportRequestRefundReleasedV1>[0],
-      );
+      const fact = supportRefundReleasedFact(event);
 
       const existing = await db.query<{ order_id: string; payment_id: string | null; status: string }>(
         `SELECT order_id, payment_id, status
@@ -854,16 +874,12 @@ export function buildPaymentsSupportRefundEffectHandlers(
     if (askAgain) throw askAgain;
   };
   const ofRequest = (type: string) => async (event: Omit<RefundEffectDecisionEvent, "type">) =>
-    deliver(event, type, (event.data as { supportRequestId: string }).supportRequestId);
+    deliver(event, type, supportRequestIdOf(event));
 
   return {
     ...supportReturnLabelHandlers(db),
     "support.support-request.resolved": async (event) => {
-      const data = event.data as {
-        supportRequestId: string;
-        orderId: string;
-        resolution: { resolutionType: string };
-      };
+      const data = supportRequestResolvedData(event);
       // A resolution that refunds nothing records no effect, so it never waits and is never kept.
       if (!refundResolutionTypes.has(data.resolution.resolutionType)) return;
       await deliver(event, "support.support-request.resolved", data.supportRequestId, {
@@ -873,9 +889,7 @@ export function buildPaymentsSupportRefundEffectHandlers(
     },
     "support.support-request.refund-released.v1": async (event) => {
       // A release that is not valid fails here, before it is decided or kept.
-      const fact = normalizeSupportRequestRefundReleasedV1(
-        event.data as Parameters<typeof normalizeSupportRequestRefundReleasedV1>[0],
-      );
+      const fact = supportRefundReleasedFact(event);
       await deliver(event, "support.support-request.refund-released.v1", fact.supportRequestId);
     },
     "support.support-request.return-delivered": ofRequest("support.support-request.return-delivered"),

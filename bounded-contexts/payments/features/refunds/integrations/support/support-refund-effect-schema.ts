@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS payments_support_refund_effects (
   waiting_events jsonb NULL
 );
 
+ALTER TABLE payments_support_refund_effects
+  ADD COLUMN IF NOT EXISTS waiting_events jsonb NULL;
+
 CREATE UNLOGGED TABLE IF NOT EXISTS payments_return_label_sources (
   return_shipment_id text PRIMARY KEY,
   support_request_id text NOT NULL,
