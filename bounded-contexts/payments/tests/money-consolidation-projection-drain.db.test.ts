@@ -71,6 +71,8 @@ describe("payments money subscription DB proof (synthetic isolated fixtures)", (
     amount: input.amount,
   }));
   let noApplyStream: string | undefined;
+  /** The subscription whose handler is left out for the no-apply stream; the others read it as usual. */
+  let noApplyKey: string | undefined;
   let restoreSkippedEffect: (() => Promise<unknown>) | undefined;
 
   beforeAll(async () => {
@@ -82,6 +84,7 @@ describe("payments money subscription DB proof (synthetic isolated fixtures)", (
   beforeEach(async () => {
     issueRefund.mockClear();
     noApplyStream = undefined;
+    noApplyKey = undefined;
     restoreSkippedEffect = undefined;
     await resetMultiContextTestSchemas(pools);
     await bootstrapContextDatabase(paymentsModule, pools.payments);
@@ -103,7 +106,8 @@ describe("payments money subscription DB proof (synthetic isolated fixtures)", (
             Object.entries(subscription.handlers).map(([type, handler]) => [
               type,
               async (event: Parameters<NonNullable<typeof handler>>[0]) => {
-                if (event.streamId === noApplyStream) {
+                const subscriptionKey = `${subscription.projectionName}:${subscription.sourceContextName}:v${subscription.subscriptionVersion}`;
+                if (event.streamId === noApplyStream && subscriptionKey === noApplyKey) {
                   restoreSkippedEffect = () => handler!(event);
                   return;
                 }
@@ -206,6 +210,7 @@ describe("payments money subscription DB proof (synthetic isolated fixtures)", (
     "payments projections drain, checkpoint, poison, recover and replay across all five subscriptions: %s",
     async (key) => {
       const index = keys.indexOf(key);
+      noApplyKey = key;
       const source = ["ordering", "platform-operations", "fulfillment", "ordering", "payments"][
         index
       ] as (typeof contextNames)[number];
