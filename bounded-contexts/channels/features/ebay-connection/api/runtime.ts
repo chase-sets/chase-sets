@@ -9,6 +9,7 @@ import {
   type PgTransactionalPool,
   type PostgresEventStore,
 } from "@chase-sets/event-core-postgres";
+import { tryWithRowLease } from "@chase-sets/event-core-postgres/row-lease";
 import { createEbaySubjectCipher } from "../../ebay-account-deletion/domain/subject";
 import { createChannelCredentialRuntime } from "../../credentials/api/runtime";
 import { decodeTokenSet } from "../../credentials/domain/codecs";
@@ -49,6 +50,7 @@ import type { ConnectionHealthServices } from "../../connection-health/domain/co
 import { EbaySetupError } from "../domain/setup-material";
 import { forgetEbayOrders } from "../../ebay-orders/read-model/store";
 import { forgetNewListings } from "../../ebay-publication/read-model/new-listings";
+import { ebayDeletionConsumerLeaseTable } from "../../ebay-account-deletion/read-model/consumer-schema";
 
 type Target = Readonly<{ accountId: string; connectionId: string }>;
 type Attempt = {
@@ -62,6 +64,16 @@ type Attempt = {
   scopes: string[];
   created_at: Date;
 };
+// Longer than the whole bounded revocation, so a lease can only lapse once its calls are over.
+const revocationLeaseTtlMs = 15_000;
+const revocationPollMs = 250;
+const revocationLeaseKey = (bindingId: string) => `ebay-revocation:${bindingId}`;
+/** The seller's previous grant is still being revoked, so no new one may become current yet. */
+class RevocationInProgress extends EbayConnectionError {
+  constructor() {
+    super("stale-authorization");
+  }
+}
 export function createEbayConnectionRuntime(deps: {
   db: PgTransactionalPool;
   eventStore: PostgresEventStore;
@@ -167,6 +179,48 @@ export function createEbayConnectionRuntime(deps: {
         now: () => now().toISOString(),
       }),
   });
+  /**
+   * Revokes a grant whose disconnect is already committed. Never throws: the seller's connection is gone and
+   * recorded as unconfirmed whatever happens here. The binding is read after the lease is held, so either this
+   * sees a newer authorization and sends nothing, or that authorization sees the lease and waits.
+   */
+  async function revokeDisconnectedGrant(bindingId: string, refreshToken: string) {
+    try {
+      await tryWithRowLease(
+        deps.db,
+        { table: ebayDeletionConsumerLeaseTable, key: revocationLeaseKey(bindingId), ttlMs: revocationLeaseTtlMs },
+        async (lease) => {
+          const binding = await deps.db.query<{ current_connection_id: string | null }>(
+            "SELECT current_connection_id FROM channels_ebay_seller_bindings WHERE binding_id=$1 FOR SHARE",
+            [bindingId],
+          );
+          if (binding.rows[0]?.current_connection_id !== null) return;
+          await lease.confirm();
+          await revokeCurrentGrant(provider, refreshToken);
+        },
+      );
+    } catch {
+      /* The recorded seller instruction covers a revocation that could not be sent. */
+    }
+  }
+  async function assertNoRevocationInProgress(db: PgQueryable, bindingId: string) {
+    const revoking = await db.query(
+      `SELECT 1 FROM ${ebayDeletionConsumerLeaseTable} WHERE lease_key=$1 AND expires_at>clock_timestamp()`,
+      [revocationLeaseKey(bindingId)],
+    );
+    if (revoking.rows.length) throw new RevocationInProgress();
+  }
+  async function afterRevocation<T>(install: () => Promise<T>): Promise<T> {
+    const deadline = performance.now() + revocationLeaseTtlMs + revocationPollMs;
+    while (true) {
+      try {
+        return await install();
+      } catch (error) {
+        if (!(error instanceof RevocationInProgress) || performance.now() >= deadline) throw error;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, revocationPollMs));
+    }
+  }
   async function withSellerSetupCredential<T>(
     target: Target,
     work: (
@@ -279,7 +333,7 @@ export function createEbayConnectionRuntime(deps: {
       const subject = await provider.identity(candidate.accessToken, signal);
       const fingerprint = cipher.fingerprint(subject);
       const creationKey = `connection/${attempt.candidate_connection_id}`;
-      return connectionEpochs.transaction([creationKey], async (db: PgQueryable) => {
+      const install = async (db: PgQueryable) => {
         // Local admission order: attempts table, exact attempt, seller binding.
         // Completion takes the exclusive table lock and removes even consumed attempts.
         await db.query("LOCK TABLE channels_ebay_oauth_attempts IN ROW EXCLUSIVE MODE");
@@ -323,6 +377,7 @@ export function createEbayConnectionRuntime(deps: {
           [binding.binding_id, attempt.created_at],
         );
         if (disconnected.rows.length) throw new EbayConnectionError("stale-authorization");
+        await assertNoRevocationInProgress(db, binding.binding_id);
         let connectionId = binding.current_connection_id;
         let envelope: ChannelCredentialEnvelope;
         if (connectionId) {
@@ -371,7 +426,8 @@ export function createEbayConnectionRuntime(deps: {
         );
         await credentialRefresh.initialize(db, envelope, candidate, context);
         return { connectionId };
-      });
+      };
+      return afterRevocation(() => connectionEpochs.transaction([creationKey], install));
     },
     async beforeConnectionLock(db: PgQueryable, input: Target) {
       await lockEbayConnectionBinding(db, input.connectionId);
@@ -392,8 +448,17 @@ export function createEbayConnectionRuntime(deps: {
       });
       return revokeCurrentGrant(provider, refreshToken);
     },
-    async disconnectEffect(db: PgQueryable, state: ChannelConnectionState, remoteRevocation?: "unconfirmed") {
-      if (state.providerKey !== "ebay") return;
+    /**
+     * Removes local custody and records the disconnect in the caller's transaction. It never calls eBay: it returns
+     * the revocation for the caller to run once that transaction has committed. The record is always "unconfirmed",
+     * because no eBay answer proves revocation, so a crash before or during the call leaves the right record.
+     */
+    async disconnectEffect(
+      db: PgQueryable,
+      state: ChannelConnectionState,
+      remoteRevocation?: "unconfirmed",
+    ): Promise<(() => Promise<void>) | undefined> {
+      if (state.providerKey !== "ebay") return undefined;
       const target = { accountId: state.accountId!, connectionId: state.connectionId! };
       const { binding, envelope } = await current(db, target);
       let refreshToken: string | null = null;
@@ -410,7 +475,6 @@ export function createEbayConnectionRuntime(deps: {
           /* Unusable custody still requires local removal. */
         }
       }
-      const remote = remoteRevocation ?? (await revokeCurrentGrant(provider, refreshToken));
       await credentials.delete(db, envelope);
       await retireCredentialRefresh(db, target.connectionId);
       await forgetEbayOrders(db, target.connectionId);
@@ -423,13 +487,15 @@ export function createEbayConnectionRuntime(deps: {
       await deps.retireWork?.(db, target.connectionId);
       await db.query(
         `INSERT INTO channels_ebay_disconnect_records (connection_id,binding_id,account_id,remote_revocation,seller_instruction,disconnected_at)
-        VALUES ($1,$2,$3,$4,'remove-chase-sets-access',$5)`,
-        [target.connectionId, binding.binding_id, target.accountId, remote, now()],
+        VALUES ($1,$2,$3,'unconfirmed','remove-chase-sets-access',$4)`,
+        [target.connectionId, binding.binding_id, target.accountId, now()],
       );
       await db.query(
         "UPDATE channels_ebay_seller_bindings SET current_connection_id=NULL,credential_reference=NULL,capabilities='[]' WHERE binding_id=$1",
         [binding.binding_id],
       );
+      const grant = refreshToken;
+      return provider && grant ? () => revokeDisconnectedGrant(binding.binding_id, grant) : undefined;
     },
     async detail(target: Target) {
       return withPgTransaction(deps.db, async (db) => {

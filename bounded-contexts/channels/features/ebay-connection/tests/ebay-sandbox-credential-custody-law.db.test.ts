@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
 import { createChannelCredentialRuntime } from "../../credentials/api/runtime";
 import { payload } from "../../credentials/tests/fixtures";
+import { createConnectorFeedRuntime } from "../../connector-feed/api/runtime";
 import { config, fixture, owner, context, keys, signal } from "./db-support";
 
 describe("ebay-sandbox-credential-custody-law", () => {
@@ -98,39 +99,164 @@ describe("ebay-sandbox-credential-custody-law", () => {
       });
     },
   );
-  it("callback vs disconnect cannot install a delayed generation or revoke a successor", async () => {
-    const r = f.runtime(),
-      target = { accountId: owner, ...(await f.connect(r)) };
-    const state = await f.authorize(r, owner, target.connectionId),
-      entered = signal(),
+  function slowRevoke(r: ReturnType<typeof f.runtime>, outcome: () => Promise<number> = async () => 200) {
+    const entered = signal(),
       release = signal();
     vi.mocked(r.provider.revoke).mockImplementation(async () => {
       entered.resolve();
       await release.promise;
-      return 200;
+      return outcome();
     });
+    return { entered, release };
+  }
+  const disconnected = {
+    capabilities: [],
+    environment: "sandbox",
+    remoteRevocation: "unconfirmed",
+    status: "disconnected",
+  };
+  it("commits the disconnect before a slow revoke and holds no transaction or row lock during it", async () => {
+    const r = f.runtime(),
+      target = { accountId: owner, ...(await f.connect(r)) },
+      { entered, release } = slowRevoke(r);
     const disconnect = r.feed.disconnectChannelConnection(target, context());
     await entered.promise;
-    const callback = r.service.callback(owner, state, "code", context());
-    const rejection = expect(callback).rejects.toMatchObject({ code: "stale-authorization" });
     try {
-      await vi.waitFor(async () =>
-        expect(
-          (
-            await f
-              .db()
-              .query(
-                "SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%channels_ebay_seller_bindings%' AND pid<>pg_backend_pid()",
-              )
-          ).rows.length,
-        ).toBeGreaterThan(0),
-      );
+      expect(await r.service.detail(target)).toEqual(disconnected);
+      expect(await f.envelopes()).toHaveLength(0);
+      await withPgTransaction(f.db(), async (db) => {
+        await db.query("SELECT 1 FROM channels_ebay_seller_bindings FOR UPDATE NOWAIT");
+        await db.query("SELECT 1 FROM event_store_streams WHERE stream_id=$1 FOR UPDATE NOWAIT", [
+          `channels.connection-${target.connectionId}`,
+        ]);
+      });
+      expect(
+        (
+          await f
+            .db()
+            .query(
+              "SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND state LIKE 'idle in transaction%'",
+            )
+        ).rows,
+      ).toHaveLength(0);
+    } finally {
+      release.resolve();
+    }
+    expect((await disconnect).state.status).toBe("disconnected");
+    expect(await r.service.detail(target)).toEqual(disconnected);
+  });
+  it("keeps the same record when the revoke fails", async () => {
+    const r = f.runtime(),
+      target = { accountId: owner, ...(await f.connect(r)) };
+    vi.mocked(r.provider.revoke).mockRejectedValue(new Error("synthetic-provider-failure"));
+    expect((await r.feed.disconnectChannelConnection(target, context())).state.status).toBe("disconnected");
+    expect(await r.service.detail(target)).toEqual(disconnected);
+    expect(r.provider.revoke).toHaveBeenCalledTimes(1);
+  });
+  it("leaves the final record when the process stops after the commit, and never revokes later", async () => {
+    const r = f.runtime(),
+      target = { accountId: owner, ...(await f.connect(r)) };
+    // The process that committed never runs the step it was handed.
+    const crashed = createConnectorFeedRuntime({
+      db: f.db(),
+      eventStore: r.eventStore,
+      beforeConnectionLock: r.service.beforeConnectionLock,
+      disconnectEffect: async (...input) => {
+        await r.service.disconnectEffect(...input);
+        return undefined;
+      },
+    });
+    await crashed.disconnectChannelConnection(target, context());
+    expect(await r.service.detail(target)).toEqual(disconnected);
+    expect((await r.feed.disconnectChannelConnection(target, context())).newEvents).toHaveLength(0);
+    expect(r.provider.revoke).not.toHaveBeenCalled();
+    expect((await f.connect(r)).connectionId).not.toBe(target.connectionId);
+  });
+  it("revokes once when two disconnects race", async () => {
+    const r = f.runtime(),
+      target = { accountId: owner, ...(await f.connect(r)) };
+    const results = await Promise.all([
+      r.feed.disconnectChannelConnection(target, context()),
+      r.feed.disconnectChannelConnection(target, context()),
+    ]);
+    expect(results.map((result) => result.newEvents.length).sort()).toEqual([0, 1]);
+    expect(r.provider.revoke).toHaveBeenCalledTimes(1);
+  });
+  it("sends no revoke for a disconnect inside a caller's transaction", async () => {
+    const r = f.runtime(),
+      target = { accountId: owner, ...(await f.connect(r)) };
+    await withPgTransaction(f.db(), (db) =>
+      r.feed.disconnectChannelConnectionInTransaction(db, target, context(), "unconfirmed"),
+    );
+    expect(await r.service.detail(target)).toEqual(disconnected);
+    expect(r.provider.revoke).not.toHaveBeenCalled();
+  });
+  it("refuses consent that began before the disconnect, even while the revoke is running", async () => {
+    const r = f.runtime(),
+      target = { accountId: owner, ...(await f.connect(r)) };
+    const state = await f.authorize(r, owner, target.connectionId),
+      { entered, release } = slowRevoke(r);
+    const disconnect = r.feed.disconnectChannelConnection(target, context());
+    await entered.promise;
+    try {
+      await expect(r.service.callback(owner, state, "code", context())).rejects.toMatchObject({
+        code: "stale-authorization",
+      });
     } finally {
       release.resolve();
     }
     await disconnect;
-    await rejection;
     expect(await f.envelopes()).toHaveLength(0);
+  });
+  it("makes a new authorization wait for the old revoke to finish", async () => {
+    const r = f.runtime(),
+      target = { accountId: owner, ...(await f.connect(r)) },
+      { entered, release } = slowRevoke(r);
+    const disconnect = r.feed.disconnectChannelConnection(target, context());
+    await entered.promise;
+    let settled = false;
+    const reconnect = f.connect(r).finally(() => {
+      settled = true;
+    });
+    try {
+      await vi.waitFor(() => expect(r.provider.identity).toHaveBeenCalledTimes(2));
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(settled).toBe(false);
+      expect(await f.envelopes()).toHaveLength(0);
+    } finally {
+      release.resolve();
+    }
+    await disconnect;
+    const fresh = await reconnect;
+    expect(fresh.connectionId).not.toBe(target.connectionId);
+    expect(await f.envelopes()).toMatchObject([{ connection_id: fresh.connectionId, token_generation: "1" }]);
+    expect(r.provider.revoke).toHaveBeenCalledTimes(1);
+  });
+  it("abandons the old revoke when a new authorization is already current", async () => {
+    const r = f.runtime(),
+      target = { accountId: owner, ...(await f.connect(r)) },
+      reconnected = signal(),
+      committed = signal();
+    const delayed = createConnectorFeedRuntime({
+      db: f.db(),
+      eventStore: r.eventStore,
+      beforeConnectionLock: r.service.beforeConnectionLock,
+      disconnectEffect: async (...input) => {
+        const revoke = await r.service.disconnectEffect(...input);
+        return async () => {
+          committed.resolve();
+          await reconnected.promise;
+          await revoke?.();
+        };
+      },
+    });
+    const disconnect = delayed.disconnectChannelConnection(target, context());
+    await committed.promise;
+    const fresh = await f.connect(r);
+    reconnected.resolve();
+    await disconnect;
+    expect(r.provider.revoke).not.toHaveBeenCalled();
+    expect(await f.envelopes()).toMatchObject([{ connection_id: fresh.connectionId }]);
   });
   it("refresh work drains before supersession; stale refresh cannot write after supersession or disconnect", async () => {
     const r = f.runtime(),
@@ -186,6 +312,7 @@ describe("ebay-sandbox-credential-custody-law", () => {
     await expect(failing.feed.disconnectChannelConnection(target, context())).rejects.toThrow(
       "synthetic-local-failure",
     );
+    expect(failing.provider.revoke).not.toHaveBeenCalled();
     expect(await f.envelopes()).toEqual(before);
     expect(await r.service.detail(target)).toEqual({
       capabilities: ["connection", "sellerSetup"],
