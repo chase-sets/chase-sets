@@ -201,8 +201,8 @@ const pilotAdmin = "deployables/corten-pilot/admin/src";
 const channelAddressUse: PrivacyPilotEvidence = {
   ref: `${channelFulfillment}/api/postage.ts#address-use`,
   token: "async function addressed(",
-  before: 6,
-  after: 23,
+  before: 23,
+  after: 125,
 };
 // The TypeScript inventory still derives Identity's writer. The Rust writers for
 // the same subject supplement those mandatory refs; they do not replace them.
@@ -582,7 +582,7 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
         ref: `${fulfillmentObservations}/read-model/ship-to.ts#address-read`,
         token: "export async function readKeptShipTo(",
         before: 5,
-        after: 30,
+        after: 35,
       },
       {
         ref: `${accountClosure}/api/tcgplayer.ts#closed-account-data`,

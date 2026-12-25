@@ -3,6 +3,8 @@ export { createOrderingRequestApiClient, OrderingApiError } from "./support/requ
 export type { CheckoutFulfillmentPreview, PurchaseDetail, SaleDetail } from "./support/request-support/api-client";
 export { createMountedOrderingApiBindings } from "./support/runtime-support/mounted-api-bindings";
 export { resolveOrderRecipient, resolveShipmentOrderId } from "./features/orders/read-model/queries";
+/** Orders kept past their payment deadline, for Platform Operations' `listOrdersPastPaymentDeadline` host port. */
+export { listOrdersPastPaymentDeadline } from "./features/orders/read-model/queries";
 /**
  * Support-safe order-by-reference lookups for the unified support-reference
  * router, assembled in the `platform-api` composition root behind

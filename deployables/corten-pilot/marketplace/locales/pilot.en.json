@@ -1334,7 +1334,9 @@
     "category_games_unread": "We couldn't load which game each category is in. Reload this page before you choose between categories with the same name."
   },
   "recommendations": {
-    "pages": "Recommendation pages"
+    "pages": "Recommendation pages",
+    "prices_needed": "Check the prices below, then choose again.",
+    "unconfirmed": "We couldn't confirm this one. Check your listing, then try again."
   },
   "health": {
     "intro": "See what a repricing policy does for your listings, then compare it with other pricing goals.",
@@ -2193,6 +2195,13 @@
     "refund_submitted": "We asked the carrier to refund this label.",
     "refund_refunded": "The carrier refunded this label.",
     "refund_rejected": "The carrier refused to refund this label.",
+    "unused_label_title": "A label this shipment didn’t use",
+    "unused_label_asking": "A label bought for this shipment was never used. We’ll ask the carrier to refund it.",
+    "unused_label_submitted": "A label bought for this shipment was never used. We asked the carrier to refund it.",
+    "unused_label_refunded": "A label bought for this shipment was never used. The carrier refunded it.",
+    "unused_label_rejected": "A label bought for this shipment was never used. The carrier refused to refund it.",
+    "unused_label_account_changed": "A label bought for this shipment was never used. We’ve changed postage accounts since, so we can’t follow up on a refund.",
+    "unused_label_cost": "You weren’t charged for it, and there’s nothing you need to do.",
     "buy": {
       "title": "Buy a label",
       "package": "Package size and weight",

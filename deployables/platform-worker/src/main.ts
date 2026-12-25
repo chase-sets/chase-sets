@@ -176,6 +176,7 @@ import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
+import { nativeGoogleShopping, nativeVoyageAccount } from "./native-discovery-jobs";
 import {
   nativeEmail,
   nativeJobIncumbent,
@@ -466,6 +467,8 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
 // The listed jobs this worker schedules at all, checked before anything waits on the host.
 const nativeJobs = nativeJobSchedules(config.nativeJobs, config);
 const nativeJobEmail = nativeEmail(config.notificationEmail, config.mobileMessaging);
+const nativeJobVoyage = nativeVoyageAccount(config.discoverySearchEmbeddings);
+const nativeJobGoogleShopping = nativeGoogleShopping(config);
 
 // This worker's direct startup sessions (its Settlement bootstrap pool, then a
 // native category host's first verification) wait for the fleet-wide host
@@ -562,6 +565,12 @@ const discoveryCategory = await startDiscoveryCategoryNative({
         },
       }
     : {}),
+  // The account this worker embeds search texts with, likewise only with the job that
+  // asks Voyage. While this worker embeds none itself, no host does.
+  ...(nativeJobVoyage ? { voyage: nativeJobVoyage } : {}),
+  // What this worker's Google Shopping schedules queue, only with a job that queues it.
+  // While this worker schedules neither, no host does.
+  ...(nativeJobGoogleShopping ? { googleShopping: nativeJobGoogleShopping } : {}),
   // How this worker sends email; the host is told only with a job that sends
   // notifications. Without it such a job stays here.
   ...(nativeJobEmail ? { email: nativeJobEmail } : {}),

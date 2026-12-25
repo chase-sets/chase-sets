@@ -228,7 +228,7 @@ export function serviceChoices(
 }
 
 /** Ship-to as a label prints it: case, spacing and Unicode form never make two addresses differ. */
-function normalized(value: string | null | undefined) {
+export function normalized(value: string | null | undefined) {
   return (value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toUpperCase();
 }
 
@@ -465,6 +465,8 @@ export function packageState(
         "order-changed": "changed",
         "test-only": "test-only",
         "label-voided": "voided",
+        // The carrier took the label back before it was charged: there is no label, and none was paid for.
+        "label-refunded-at-provider": "not-purchased",
       };
       return { state: "not-bought", reason: reasons[operation.closed_reason ?? ""] ?? "not-purchased" };
     }
