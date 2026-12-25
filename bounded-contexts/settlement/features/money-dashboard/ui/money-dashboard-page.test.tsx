@@ -98,6 +98,7 @@ function dashboardSummary(
     can_request: true,
     unavailable_reasons: [],
     unavailable_reason_details: [],
+    paused_until: null,
   },
 ): SettlementPayoutSummary {
   return {
@@ -166,6 +167,7 @@ describe("SettlementMoneyDashboardPage", () => {
           unavailable_reason_details: [
             { code: "payout-setup-incomplete", message: "Finish payout setup in Chase Sets before requesting funds." },
           ],
+          paused_until: null,
         })}
         quickAmounts={quickAmounts}
         canSetupPayouts
