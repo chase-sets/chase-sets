@@ -80,7 +80,7 @@ import {
   type WorkerRunner,
   type WorkerRunnerLoop,
 } from "@chase-sets/platform-runtime/worker";
-import { createWorkerObserver } from "@chase-sets/platform-runtime/worker-observer";
+import { createWorkerObserver, observeProjectionPasses } from "@chase-sets/platform-runtime/worker-observer";
 import {
   createNativeProjectionRecoveryHealth,
   type NativeRecoveryOutcome,
@@ -150,6 +150,7 @@ import {
   recordProjectionWakeIntentOutcome,
   recordProjectionWakeRelayCatchUp,
   recordProjectionWakeRelayFanOut,
+  trackProjectionPasses,
   type ProjectionWakeIntentOutcomeSignal,
 } from "@chase-sets/observability";
 import { loadConfig } from "./config";
@@ -175,6 +176,7 @@ import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
+import { nativeGoogleShopping, nativeVoyageAccount } from "./native-discovery-jobs";
 import {
   nativeEmail,
   nativeJobIncumbent,
@@ -463,6 +465,8 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
 // The listed jobs this worker schedules at all, checked before anything waits on the host.
 const nativeJobs = nativeJobSchedules(config.nativeJobs, config);
 const nativeJobEmail = nativeEmail(config.notificationEmail, config.mobileMessaging);
+const nativeJobVoyage = nativeVoyageAccount(config.discoverySearchEmbeddings);
+const nativeJobGoogleShopping = nativeGoogleShopping(config);
 
 // This worker's direct startup sessions (its Settlement bootstrap pool, then a
 // native category host's first verification) wait for the fleet-wide host
@@ -559,6 +563,12 @@ const discoveryCategory = await startDiscoveryCategoryNative({
         },
       }
     : {}),
+  // The account this worker embeds search texts with, likewise only with the job that
+  // asks Voyage. While this worker embeds none itself, no host does.
+  ...(nativeJobVoyage ? { voyage: nativeJobVoyage } : {}),
+  // What this worker's Google Shopping schedules queue, only with a job that queues it.
+  // While this worker schedules neither, no host does.
+  ...(nativeJobGoogleShopping ? { googleShopping: nativeJobGoogleShopping } : {}),
   // How this worker sends email; the host is told only with a job that sends
   // notifications. Without it such a job stays here.
   ...(nativeJobEmail ? { email: nativeJobEmail } : {}),
@@ -787,9 +797,13 @@ function nativeDispatchRetry(dispatch: ProjectionDispatch) {
   });
 }
 const nativeRecoveryHealth = createNativeProjectionRecoveryHealth();
+const recordProjectionPass = trackProjectionPasses(runtime.projectionGroups);
 const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch>, host: string) => {
   const reason = recoveryFailureReason;
+  const runnerName = createProjectionGroupRunnerName(dispatch.group);
   return {
+    onPass: (step: "completed" | "failed") => recordProjectionPass(runnerName, step),
+    onStatus: recordProjectionStatus,
     recover: nativeDispatchRecovery(dispatch),
     onRecovery: (outcome: NativeRecoveryOutcome, cause?: unknown) => {
       nativeRecoveryHealth.recordRecovery(host, outcome);
@@ -915,7 +929,10 @@ const runnerLoops = runnerGroups.map((group) => ({
     pollIntervalMs: group.pollIntervalMs ?? config.pollIntervalMs,
     // These lanes finish one unit of a long job per pass.
     skipIdleWaitAfterWork: group.name === "jobs" || group.name === "inventory-jobs",
-    observer: createWorkerObserver(logger, workerKind, group.name, recordProjectionStatus),
+    observer: observeProjectionPasses(
+      createWorkerObserver(logger, workerKind, group.name, recordProjectionStatus),
+      recordProjectionPass,
+    ),
     onError: (error, runner) => {
       logger.error("Platform worker runner failed.", {
         type: "platform-worker.runner.failed",

@@ -305,8 +305,6 @@ Optional authenticated preview checks:
 
 - `STRIPE_MONEY_SMOKE_ALLOW_LIVE=true`: permits a live-key production proof run only when `PLATFORM_API_BASE_URL` is `https://chasesets.com` or `https://admin.chasesets.com` and `PRODUCTION_STRIPE_MONEY_OPERATIONS_REFERENCE` or `PRODUCTION_MARKETPLACE_PROOF_REFERENCE` is set.
 - `SMOKE_REGISTER_SELLER=true`: legacy smoke variable name; registers a new owner account before checking payout flows.
-- `SMOKE_AUTH_READY_ATTEMPTS`: number of sign-in retries after disposable account registration. Defaults to `24`.
-- `SMOKE_AUTH_READY_RETRY_DELAY_MS`: delay between post-registration sign-in retries. Defaults to `5000`.
 - `SMOKE_SELLER_EMAIL`: legacy smoke variable name for the preview account email used for sign-in or registration.
 - `SMOKE_SELLER_PASSWORD`: legacy smoke variable name for the preview account password used for sign-in or registration.
 - `SMOKE_SELLER_ACCOUNT_ID`: legacy smoke variable name for the account to select when the user has multiple memberships.
@@ -734,7 +732,7 @@ reconciliation path after the underlying issue is fixed.
 3. Run payout reconciliation if the provider payout reference exists and the local status is stale. A bank can return a payout after Stripe reported it paid; `payout.failed` for that same Stripe payout then turns a completed payout into a failed one and refunds the wallet.
 4. If Stripe reports an external account or requirement issue, ask the account operator to continue payout setup through the embedded payout setup page.
 5. Retry only after readiness shows transfer capability, payout capability, and payout destination are ready.
-6. If operations report `payout-review-required`, compare the payout with its Stripe transfer and payout before changing any balance. Reconciliation reports these payouts again on each run. When Stripe refused to return a transfer, each run asks again and credits the wallet once it succeeds; every other case waits for a person.
+6. If operations report `payout-review-required`, compare the payout with its Stripe transfer and payout before changing any balance. Each reason is reported once for a payout and kept with its provider operations as a `payout-review-required` row, which holds the reason. A payout that still has not been sent an hour after its request is reported the same way while reconciliation keeps trying. When Stripe refused to return a transfer, each run asks again and credits the wallet once it succeeds; every other case waits for a person.
 
 ## Duplicate Webhook
 

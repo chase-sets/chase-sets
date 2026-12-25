@@ -79,10 +79,14 @@ export type DiscoveryPublicAccountRow = Readonly<{
   rating_3_count_as_buyer: number;
   rating_4_count_as_buyer: number;
   rating_5_count_as_buyer: number;
-  active_listing_count: number;
+  /** Null when only a bounded count was asked for and the account has more than the bound. */
+  active_listing_count: number | null;
   updated_at: string;
   reviews: Readonly<{ items: readonly DiscoveryPublicAccountReviewRow[]; total: number }>;
+  /** One page of the account's visible Listings. */
   listings: DiscoveryPublicListingRow[];
+  /** Where the next page of Listings starts; null on the last one. */
+  next_listing_cursor: string | null;
 }>;
 
 export type DiscoveryPublicAccountReviewRow = Readonly<{
@@ -160,7 +164,24 @@ export async function getDiscoveryPublicListingBySlug(
          account.founder_number AS seller_founder_number,
          google_feed.payload AS google_shopping_structured_data_payload,
        ${buyerVisibleListingQuantitySql("listing")} AS visible_quantity
-       FROM discovery_market_listings AS listing
+       FROM (
+         -- One indexed lookup per kind of reference. An OR across them, two of
+         -- which come from the redirect row, reads every listing. A retired slug
+         -- has at most one redirect row, so each subquery is a single value.
+         SELECT * FROM discovery_market_listings WHERE listing_id = $1
+         UNION ALL
+         SELECT * FROM discovery_market_listings WHERE listing_slug = $1 AND listing_slug <> ''
+         UNION ALL
+         SELECT * FROM discovery_market_listings
+         WHERE listing_id = (
+           SELECT entity_id FROM discovery_slug_redirects WHERE entity_kind = 'listing' AND slug = $1
+         )
+         UNION ALL
+         SELECT * FROM discovery_market_listings
+         WHERE listing_slug <> '' AND listing_slug = (
+           SELECT target_slug FROM discovery_slug_redirects WHERE entity_kind = 'listing' AND slug = $1
+         )
+       ) AS listing
        LEFT JOIN discovery_market_accounts AS account
          ON account.account_id = listing.account_id
        LEFT JOIN discovery_item_detail_pages AS item
@@ -171,13 +192,6 @@ export async function getDiscoveryPublicListingBySlug(
         AND google_feed.tombstone_status = 'live'
         AND google_feed.payload IS NOT NULL
         AND google_feed.payload <> '{}'::jsonb
-       LEFT JOIN discovery_slug_redirects AS redirect
-         ON redirect.entity_kind = 'listing'
-        AND redirect.slug = $1
-       WHERE listing.listing_slug = $1
-          OR listing.listing_id = $1
-          OR listing.listing_id = redirect.entity_id
-          OR listing.listing_slug = redirect.target_slug
      )
      -- Structurally real gates this direct-URL lookup (status/measure-
      -- snapshot/quantity), deliberately NOT seller_listing_availability_status
@@ -232,6 +246,18 @@ export async function getDiscoveryPublicListingById(
   return result.rows[0] ? mapListing(result.rows[0]) : null;
 }
 
+/** The Listings one page of an account shows. */
+export const DISCOVERY_ACCOUNT_LISTING_PAGE_SIZE = 24;
+/** The most Listings a bounded count reads. */
+export const DISCOVERY_ACCOUNT_LISTING_COUNT_BOUND = 1000;
+
+// The last Listing of a page in the page order: update time in microseconds, currency, price, id.
+const ACCOUNT_LISTING_CURSOR_PATTERN =
+  /^([0-9]{1,16})~([A-Z]{3})~([0-9]{1,12}(?:\.[0-9]{1,8})?)~([A-Za-z0-9_:.-]{1,200})$/;
+
+const accountListingOrderSql = `listing.updated_at DESC, listing.price_currency_code ASC NULLS LAST,
+         listing.price_amount::numeric ASC, listing.listing_id ASC`;
+
 export async function getDiscoveryPublicAccountBySlug(
   db: PgQueryable,
   slug: string,
@@ -239,10 +265,14 @@ export async function getDiscoveryPublicAccountBySlug(
     reviewRole?: DiscoveryPublicAccountReviewRoleFilter;
     reviewLimit?: number;
     reviewOffset?: number;
+    /** A `next_listing_cursor`; anything else reads the first page. */
+    listingsAfter?: string;
+    /** Stop counting Listings at the bound, for reads repeated on every live change. */
+    boundedListingCount?: boolean;
   }> = {},
 ): Promise<DiscoveryPublicAccountRow | null> {
   const accountResult = await db.query<
-    Omit<DiscoveryPublicAccountRow, "listings" | "active_listing_count" | "reviews">
+    Omit<DiscoveryPublicAccountRow, "listings" | "next_listing_cursor" | "active_listing_count" | "reviews">
   >(
     `SELECT
        account.account_id,
@@ -300,6 +330,7 @@ export async function getDiscoveryPublicAccountBySlug(
       active_listing_count: 0,
       reviews: { items: [], total: 0 },
       listings: [],
+      next_listing_cursor: null,
     };
   }
 
@@ -311,38 +342,59 @@ export async function getDiscoveryPublicAccountBySlug(
     reviewRoleClause = `\n         AND review.author_role = $${reviewValues.length}`;
   }
 
-  const [listingResult, reviewCountResult, reviewItemsResult] = await Promise.all([
-    db.query<DiscoveryPublicListingDbRow>(
-      `WITH startable_listing AS (
+  const listingCursor = ACCOUNT_LISTING_CURSOR_PATTERN.exec(options.listingsAfter ?? "")?.slice(1) ?? [];
+  const listingCursorClause = listingCursor.length
+    ? `
+           AND listing.updated_at <= 'epoch'::timestamptz + $2::bigint * interval '1 microsecond'
+           AND (
+             listing.updated_at < 'epoch'::timestamptz + $2::bigint * interval '1 microsecond'
+             OR (listing.price_currency_code, listing.price_amount::numeric, listing.listing_id)
+               > ($3::text, $4::numeric, $5::text)
+           )`
+    : "";
+  const pastBound = DISCOVERY_ACCOUNT_LISTING_COUNT_BOUND + 1;
+  const listingCountSql = options.boundedListingCount ? `NULLIF(COUNT(*), ${pastBound})` : "COUNT(*)";
+  const listingCountLimitClause = options.boundedListingCount ? `\n         LIMIT ${pastBound}` : "";
+
+  const [listingResult, reviewCountResult, reviewItemsResult, listingCountResult] = await Promise.all([
+    db.query<DiscoveryPublicListingDbRow & Readonly<{ listing_cursor: string }>>(
+      // The account decides once whether any Listing shows, and the page is chosen before the item
+      // join, so an unavailable seller's Listings are not read and only a page's rows are joined.
+      // The Listings name the account by parameter, so the plan uses this seller's own row estimate
+      // rather than an average seller's.
+      `SELECT
+         listing.*,
+         item.slug AS catalog_item_slug,
+         account.seller_slug,
+         account.seller_display_name,
+         account.seller_listing_availability_status,
+         account.seller_listing_availability_reason_category,
+         account.seller_listing_available_again_on::text AS seller_listing_available_again_on,
+         account.seller_available_again_at::text AS seller_available_again_at,
+         COALESCE(account.seller_at_capacity, false) AS seller_at_capacity,
+         account.average_rating_as_seller::text AS seller_average_rating,
+         COALESCE(account.rating_count_as_seller, 0)::integer AS seller_review_count,
+         COALESCE(account.badges, '[]'::jsonb) AS seller_badges,
+         account.founder_number AS seller_founder_number,
+         NULL::jsonb AS google_shopping_structured_data_payload,
+         concat_ws('~', (extract(epoch FROM listing.updated_at) * 1000000)::bigint,
+           listing.price_currency_code, listing.price_amount, listing.listing_id) AS listing_cursor
+       FROM discovery_market_accounts AS account
+       CROSS JOIN LATERAL (
          SELECT
            listing.*,
-           item.slug AS catalog_item_slug,
-           account.seller_slug,
-           account.seller_display_name,
-           account.seller_listing_availability_status,
-           account.seller_listing_availability_reason_category,
-           account.seller_listing_available_again_on::text AS seller_listing_available_again_on,
-           account.seller_available_again_at::text AS seller_available_again_at,
-           COALESCE(account.seller_at_capacity, false) AS seller_at_capacity,
-           account.average_rating_as_seller::text AS seller_average_rating,
-           COALESCE(account.rating_count_as_seller, 0)::integer AS seller_review_count,
-           COALESCE(account.badges, '[]'::jsonb) AS seller_badges,
-           account.founder_number AS seller_founder_number,
-           NULL::jsonb AS google_shopping_structured_data_payload,
            ${buyerVisibleListingQuantitySql("listing")} AS visible_quantity
          FROM discovery_market_listings AS listing
-         LEFT JOIN discovery_market_accounts AS account
-           ON account.account_id = listing.account_id
-         LEFT JOIN discovery_item_detail_pages AS item
-           ON item.catalog_item_id = listing.catalog_catalog_item_id
          WHERE listing.account_id = $1
-           AND ${buyerVisibleListingPredicateSql("listing", "account")}
-       )
-       SELECT *
-       FROM startable_listing
-       WHERE visible_quantity > 0
-       ORDER BY updated_at DESC, price_currency_code ASC NULLS LAST, price_amount::numeric ASC, listing_id ASC`,
-      [account.account_id],
+           AND ${buyerVisibleListingPredicateSql("listing", "account")}${listingCursorClause}
+         ORDER BY ${accountListingOrderSql}
+         LIMIT ${DISCOVERY_ACCOUNT_LISTING_PAGE_SIZE + 1}
+       ) AS listing
+       LEFT JOIN discovery_item_detail_pages AS item
+         ON item.catalog_item_id = listing.catalog_catalog_item_id
+       WHERE account.account_id = $1
+       ORDER BY ${accountListingOrderSql}`,
+      [account.account_id, ...listingCursor],
     ),
     db.query<{ count: string }>(
       `SELECT COUNT(*) AS count
@@ -378,13 +430,29 @@ export async function getDiscoveryPublicAccountBySlug(
        LIMIT $${reviewValues.length + 1} OFFSET $${reviewValues.length + 2}`,
       [...reviewValues, limit, offset],
     ),
+    db.query<{ count: string | null }>(
+      `SELECT ${listingCountSql} AS count
+       FROM discovery_market_accounts AS account
+       CROSS JOIN LATERAL (
+         SELECT 1
+         FROM discovery_market_listings AS listing
+         WHERE listing.account_id = $1
+           AND ${buyerVisibleListingPredicateSql("listing", "account")}${listingCountLimitClause}
+       ) AS visible
+       WHERE account.account_id = $1`,
+      [account.account_id],
+    ),
   ]);
+  const listingRows = listingResult.rows.slice(0, DISCOVERY_ACCOUNT_LISTING_PAGE_SIZE);
+  const listingCount = listingCountResult.rows[0]?.count ?? null;
 
   return {
     ...account,
-    active_listing_count: listingResult.rows.length,
+    active_listing_count: listingCount === null ? null : Number(listingCount),
     reviews: { items: reviewItemsResult.rows, total: Number(reviewCountResult.rows[0]?.count ?? 0) },
-    listings: listingResult.rows.map(mapListing),
+    listings: listingRows.map(mapListing),
+    next_listing_cursor:
+      listingResult.rows.length > listingRows.length ? (listingRows.at(-1)?.listing_cursor ?? null) : null,
   };
 }
 

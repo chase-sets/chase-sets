@@ -499,17 +499,20 @@ describe("delegated projection wakes", () => {
       const f = selectedProjection();
       f.port.run.mockResolvedValue({ kind: "contended" });
       const onFailure = vi.fn();
+      const onPass = vi.fn();
       const pump = startProjectionDispatchPump({
         dispatch: f.dispatch,
         workSignalStore: f.store.store,
         pollIntervalMs: 1000,
         onFailure,
+        onPass,
       });
       await vi.advanceTimersByTimeAsync(10_500);
       await pump.stop();
       // Counted as failures, only the polls at 0, 1, 3 and 7 s would have run.
       expect(f.port.run).toHaveBeenCalledTimes(11);
       expect(onFailure).not.toHaveBeenCalled();
+      expect(onPass).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -826,6 +829,34 @@ describe("delegated projection wakes", () => {
       await expect(stopped).rejects.toThrow("recovery stopped");
       expect(f.port.recover).not.toHaveBeenCalled();
     });
+    it.each(["before the first step", "after a refused step", "after the last step"])(
+      "fails when a status read hangs %s",
+      async (when) => {
+        vi.useFakeTimers();
+        try {
+          const f = blockedRebuild();
+          const hang = () =>
+            Object.assign(f.group.subscriptionRunners[0]!, { refreshStatus: () => new Promise(() => {}) });
+          if (when === "before the first step") hang();
+          else
+            f.port.recover.mockImplementation(async () => {
+              hang();
+              return when === "after a refused step"
+                ? { kind: "failed" }
+                : { kind: "recovery", ownerId: "native", fencingToken: ++f.state.token, step: "completed" };
+            });
+          const failed = expect(createNativeProjectionDispatchRecovery(f.dispatch)(signal())).rejects.toThrow(
+            "could not read the group's status in time",
+          );
+          await vi.advanceTimersByTimeAsync(30_000);
+          await failed;
+          // The abandoned read can still end, so the drain is uncertain.
+          expect(await f.dispatch.stop()).toBe(false);
+        } finally {
+          vi.useRealTimers();
+        }
+      },
+    );
     it("fails the next step when the host no longer applies the other streams' facts", async () => {
       const f = blockedRebuild();
       const recover = createNativeProjectionDispatchRecovery(f.dispatch, { workSignalStore: f.workSignalStore });
@@ -861,12 +892,20 @@ describe("delegated projection wakes", () => {
         f.port.run.mockImplementation(async () => f.applied(f.state.position));
         const onFailure = vi.fn();
         const outcomes: string[] = [];
+        const onPass = vi.fn();
+        const blockedStreams: number[] = [];
         const pump = startProjectionDispatchPump({
           dispatch: f.dispatch,
           workSignalStore: f.workSignalStore,
           pollIntervalMs: 1000,
           onFailure,
           recover: createNativeProjectionDispatchRecovery(f.dispatch, { workSignalStore: f.workSignalStore }),
+          onPass,
+          // Telemetry that throws must not stop the pump.
+          onStatus: (status) => {
+            blockedStreams.push(status.blockedStreamCount);
+            throw new Error("telemetry");
+          },
           onRecovery: (outcome) => outcomes.push(outcome),
           random: () => 0,
           now: () => Date.now(),
@@ -885,11 +924,15 @@ describe("delegated projection wakes", () => {
         f.port.recover.mockResolvedValueOnce({ kind: "contended" });
         await vi.advanceTimersByTimeAsync(5_000);
         expect(outcomes).toEqual(["blocked"]);
+        // A rebuild held open has neither completed nor failed.
+        expect(onPass).not.toHaveBeenCalled();
+        expect(new Set(blockedStreams)).toEqual(new Set([1]));
         // That worker then completes the rebuild, and this one's next pass finds the group serving.
         f.state.rebuilding = undefined;
         f.state.blocked = 0;
         await vi.advanceTimersByTimeAsync(6_000);
         expect(outcomes).toEqual(["blocked", "recovered"]);
+        expect(blockedStreams.at(-1)).toBe(0);
         await pump.stop();
         expect(onFailure).not.toHaveBeenCalled();
       } finally {
@@ -1102,6 +1145,7 @@ describe("delegated projection wakes", () => {
       const failures: unknown[] = [];
       f.port.attest.mockResolvedValueOnce("other");
       f.port.run.mockResolvedValueOnce({ kind: "failed" });
+      const steps: string[] = [];
       const recorded = vi
         .spyOn(f.store.store, "recordCheckpointReady")
         .mockRejectedValueOnce(Object.assign(new Error("Failing row contains (a@b.example)"), { code: "23514" }));
@@ -1110,6 +1154,11 @@ describe("delegated projection wakes", () => {
         workSignalStore: f.store.store,
         pollIntervalMs: 1000,
         onFailure: (failure) => failures.push(failure),
+        // Telemetry that throws must not stop the pump.
+        onPass: (step) => {
+          steps.push(step);
+          throw new Error("telemetry");
+        },
       });
       await vi.advanceTimersByTimeAsync(3_100);
       await pump.stop();
@@ -1119,6 +1168,36 @@ describe("delegated projection wakes", () => {
         { stage: "run", cause: "refused" },
         { stage: "readiness", cause: "database", code: "23514" },
       ]);
+      // The last pass did complete; only its readiness was not recorded.
+      expect(steps).toEqual(["failed", "failed", "completed"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it("repeats the last status read every 30 s while a pass takes long, for at most five minutes", async () => {
+    vi.useFakeTimers({ now: 0 });
+    try {
+      const f = selectedProjection({ dispatch: { now: () => 0 } });
+      const seen: number[] = [];
+      const pump = startProjectionDispatchPump({
+        dispatch: f.dispatch,
+        workSignalStore: f.store.store,
+        pollIntervalMs: 1000,
+        onFailure: vi.fn(),
+        onStatus: () => seen.push(Date.now() / 1_000),
+        now: () => Date.now(),
+      });
+      // The first pass finds the host busy; no later one gets an answer.
+      f.port.run
+        .mockResolvedValueOnce({ kind: "contended" })
+        .mockImplementation(
+          (_, signal) =>
+            new Promise((_resolve, reject) => signal!.addEventListener("abort", () => reject(signal!.reason))),
+        );
+      await vi.advanceTimersByTimeAsync(600_000);
+      expect(seen).toEqual([0, 30, 60, 90, 120, 150, 180, 210, 240, 270]);
+      await pump.stop();
+      expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
     }
@@ -1130,6 +1209,7 @@ describe("delegated projection wakes", () => {
       f.state.recovery = true;
       const onFailure = vi.fn();
       const outcomes: string[] = [];
+      const steps: string[] = [];
       const recover = vi
         .fn<(signal: AbortSignal) => Promise<boolean>>()
         .mockResolvedValueOnce(false)
@@ -1145,11 +1225,13 @@ describe("delegated projection wakes", () => {
         onFailure,
         recover,
         onRecovery: (outcome) => outcomes.push(outcome),
+        onPass: (step) => steps.push(step),
       });
       // Contended and failed attempts back off (1 s, then 2 s); a recovery polls at once.
       await vi.advanceTimersByTimeAsync(3_100);
       await pump.stop();
       expect(outcomes).toEqual(["contended", "failed", "recovered"]);
+      expect(steps.slice(0, 2)).toEqual(["failed", "completed"]);
       expect(f.port.run).toHaveBeenCalledTimes(1);
       expect(onFailure).not.toHaveBeenCalled();
     } finally {
@@ -1565,6 +1647,7 @@ describe("delegated projection wakes", () => {
     await f.runner.runOnce();
     expect(f.port.run).toHaveBeenCalledTimes(progress ? 2 : 1);
     expect(f.store.failures[0].error?.reason).toBe(progress ? "checkpoint-progressing" : "checkpoint-not-ready");
+    expect(f.store.failures[0].madeProgress).toBe(progress);
     expect(f.store.completions).toEqual([]);
   });
   it.each(["attestation", "pass", "publication"])(
@@ -2189,7 +2272,7 @@ describe("projection wake scheduler", () => {
     expect(result).toMatchObject({ processed: 0 });
     expect(projection.runCount()).toBe(1);
     expect(projection.subscriptionRefreshCount()).toBe(2);
-    expect(store.failures[0]).toMatchObject({ retryAfterMs: 750 });
+    expect(store.failures[0]).toMatchObject({ retryAfterMs: 750, madeProgress: true });
     expect(store.failures[0].error).toMatchObject({
       reason: "checkpoint-progressing",
       checkpointPosition: "95",

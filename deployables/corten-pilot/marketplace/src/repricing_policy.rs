@@ -43,7 +43,8 @@ use serde_json::{Value, json};
 use crate::{
     api::{
         ApiError, ConfigurationReceipt, Configured, PricingRefusal, RepricingActivityPage, RepricingCalls as _,
-        RepricingCategory, RepricingHalt, RepricingPolicy, RepricingPrerequisites, RepricingScopePreview, ShippingTerms,
+        RepricingCategory, RepricingCondition, RepricingHalt, RepricingPolicy, RepricingPrerequisites, RepricingScopePreview,
+        ShippingTerms,
     },
     app::{PRICING_MANAGE, Shared, read_failed, sign_in, url},
     auth::{PricingManager, Viewer},
@@ -446,6 +447,8 @@ pub struct PolicyScreen {
     pub changes_used_today: u64,
     /// The activity, or none when it could not be read.
     pub activity: Option<RepricingActivityPage>,
+    /// The categories that name a rule's condition, or none when no rule has one or they could not be read.
+    pub categories: Option<Vec<RepricingCategory>>,
     pub filter: Option<&'static str>,
     /// What a write was refused for.
     pub refusal: Option<Vec<String>>,
@@ -510,13 +513,20 @@ async fn render(
     };
     let caller = config.platform.caller(headers, config.proto, None);
     let filter = place.filter();
-    let (halt, budget, activity) = tokio::join!(
+    let by_category =
+        policy.rules.iter().flat_map(|rule| &rule.conditions).any(|c| matches!(c, RepricingCondition::Category { .. }));
+    let (halt, budget, activity, categories) = tokio::join!(
         caller.repricing_halt(),
         caller.repricing_budget(),
         caller.repricing_activity(id, filter, place.after.as_deref().filter(|after| !after.is_empty())),
+        async { if by_category { Some(caller.repricing_categories().await).transpose() } else { Ok(None) } },
     );
     let ended = |error: &ApiError| error.status() == Some(StatusCode::UNAUTHORIZED);
-    if [halt.as_ref().err(), budget.as_ref().err(), activity.as_ref().err()].into_iter().flatten().any(ended) {
+    if [halt.as_ref().err(), budget.as_ref().err(), activity.as_ref().err(), categories.as_ref().err()]
+        .into_iter()
+        .flatten()
+        .any(ended)
+    {
         return sign_in(req);
     }
     if let Err(error) = &halt {
@@ -526,6 +536,10 @@ async fn render(
         tracing::warn!("the repricing budget could not be read: {error}");
     }
     let activity = activity.map_err(|error| tracing::warn!("a repricing policy's activity could not be read: {error}")).ok();
+    let categories = categories.unwrap_or_else(|error| {
+        tracing::warn!("the categories a repricing policy names could not be read: {error}");
+        None
+    });
     // This post's request is said once, by the post (marketplace's filter on its `requestKey`).
     let posted = requested
         .as_ref()
@@ -574,6 +588,7 @@ async fn render(
         halt: halt.unwrap_or_default(),
         changes_used_today: budget.map(|budget| budget.changes_used).unwrap_or_default(),
         activity,
+        categories,
         filter,
         refusal,
         shipping_refusal,

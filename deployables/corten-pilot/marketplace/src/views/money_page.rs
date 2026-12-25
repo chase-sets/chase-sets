@@ -381,7 +381,11 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
     }
 }
 
-/// Request a payout: the form, or why there is none to fill in and where to fix it.
+/// Settlement's reason a payout cannot be requested for a week after one fails.
+const PAUSED: &str = "recent-payout-failure";
+
+/// Request a payout: the form, or why there is none to fill in and where to fix it. After a failed
+/// payout there is none until the time Settlement gives.
 #[component(css = MoneyPage)]
 fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
     let f = MoneyInput::FIELDS;
@@ -393,9 +397,13 @@ fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
     let draft = screen.said.draft.as_ref();
     let amount = draft.map_or("", |d| d.amount.as_str());
     let note = draft.and_then(|d| d.note.as_deref()).unwrap_or_default();
+    // The pause after a failed payout is said in the page's own sentence, with when it ends.
+    let paused = availability.unavailable_reasons.iter().any(|code| code == PAUSED);
+    let until = availability.paused_until.as_deref().map(str::trim).filter(|at| !at.is_empty());
     let reasons: Vec<String> = availability
         .unavailable_reasons
         .iter()
+        .filter(|code| *code != PAUSED)
         .map(|code| status_words(t, code).unwrap_or_else(|| code.replace('-', " ")))
         .collect();
     html! {
@@ -462,6 +470,14 @@ fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
                     <strong>{p.money_request_unavailable()}</strong>
                     for reason in reasons.iter() {
                         <p>{reason}</p>
+                    }
+                    if paused {
+                        <p data-payout-pause>
+                            {p.money_look_wait()}
+                            if let Some(until) = until {
+                                " "{p.money_request_paused_until(&date_time(t, until))}
+                            }
+                        </p>
                     }
                     if screen.setup_incomplete() && screen.may.setup {
                         <p class={Row}>
@@ -567,8 +583,8 @@ fn FeeTerms(p: Pilot) -> impl Render {
 }
 
 /// A payout to look at: what happened to its money and the seller's next step. A failed one never
-/// offers another payout, which Settlement refuses for a week, and says its money is back only once
-/// the balance's activity shows it.
+/// offers another payout (Request a payout says how long Settlement refuses one), and says its money
+/// is back only once the balance's activity shows it.
 #[component(css = MoneyPage)]
 fn BlockedRow<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen, row: &'a BlockedPayout) -> impl Render {
     let f = MoneyInput::FIELDS;
@@ -600,9 +616,6 @@ fn BlockedRow<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen, row: &'a Block
                 </p>
                 if let Some(why) = &why {
                     <p class={Muted}>{p.money_look_reason(why)}</p>
-                }
-                if failed {
-                    <p class={Muted}>{p.money_look_wait()}</p>
                 }
                 <p class={Muted}>{&row.reference}</p>
             </div>

@@ -1,6 +1,6 @@
 //! An account's public page (discovery's `routes/public-account.tsx`), to anyone:
 //! `/accounts/{slug}`, the account's standing, its feedback as a seller and as a buyer, a page of
-//! its reviews (by role), and its active listings. Report review is the one form, and only an
+//! its reviews (by role), and a page of its active listings. Report review is the one form, and only an
 //! account may send it.
 //!
 //! | Form | Posts to | Then |
@@ -48,14 +48,26 @@ pub const REASONS: [&str; 5] =
 /// The most a report's explanation may say (the form's `maxLength`).
 pub const MOST_DETAILS: usize = 1000;
 
-/// The address's parameters: the reviews' role and page, and the review a report was just
-/// received for.
+/// The address's parameters: the reviews' role and page, the review a report was just received
+/// for, and where the page of listings starts (`PublicAccount::next_listing_cursor`).
 #[derive(Clone, Debug, Default, Fields, Route)]
 #[route(query)]
 pub struct AccountQuery {
     pub role: Option<String>,
     pub page: Option<String>,
     pub reported: Option<String>,
+    pub listings: Option<String>,
+}
+
+/// What the page's live parts are drawn with: its own parameters, so a change keeps the listings'
+/// page and its links, and the number of listings it was drawn with.
+#[derive(Clone, Debug, Default, Fields, Route)]
+#[route(query)]
+pub struct AccountLiveQuery {
+    pub role: Option<String>,
+    pub page: Option<String>,
+    pub listings: Option<String>,
+    pub count: Option<String>,
 }
 
 /// Whose reviews the page shows: the account's as a seller, as a buyer, or both.
@@ -121,6 +133,8 @@ pub struct AccountScreen {
     pub role: Option<Role>,
     /// The reviews' page, from 1.
     pub page: u64,
+    /// Where the page of listings starts; `None` for the first.
+    pub listings: Option<String>,
     /// The review a form was sent from, and what happened to it.
     pub notice: Option<(String, ReviewNotice)>,
 }
@@ -136,8 +150,22 @@ impl AccountScreen {
             role: role.map(|r| r.as_str().to_owned()),
             page: (page > 1).then(|| page.to_string()),
             reported: None,
+            listings: self.listings.clone(),
         };
         url::Account { slug: &self.account.account_slug, query }.at(views::FeedbackId).href()
+    }
+
+    /// The page's address with the listings from `cursor` (`None` for the first), at the listings.
+    pub fn listings_href(&self, cursor: Option<&str>) -> String {
+        let query = AccountQuery { listings: cursor.map(str::to_owned), ..self.query(None) };
+        url::Account { slug: &self.account.account_slug, query }.at(views::AccountListingsId).href()
+    }
+
+    /// Where the page's live parts stream from, drawn as this page is.
+    pub fn live_href(&self) -> String {
+        let AccountQuery { role, page, listings, .. } = self.query(None);
+        let count = self.account.active_listing_count.map(|count| count.to_string());
+        url::AccountLive { id: &self.account.account_id, query: AccountLiveQuery { role, page, listings, count } }.href()
     }
 
     /// Where Report review for `review` posts, with the role and page the page shows.
@@ -150,6 +178,7 @@ impl AccountScreen {
             role: self.role.map(|r| r.as_str().to_owned()),
             page: (self.page > 1).then(|| self.page.to_string()),
             reported: reported.map(str::to_owned),
+            listings: self.listings.clone(),
         }
     }
 }
@@ -157,6 +186,11 @@ impl AccountScreen {
 /// An account's page at its feedback, for the item and listing pages' seller links.
 pub fn feedback(slug: &str) -> String {
     url::Account { slug, query: AccountQuery::default() }.at(views::FeedbackId).href()
+}
+
+/// The listings' cursor the address has, when it has one.
+fn listings_from(text: Option<String>) -> Option<String> {
+    text.filter(|cursor| !cursor.is_empty())
 }
 
 /// The reviews' page the address asks for (`reviewPageFromRequest`): a whole number from 1.
@@ -177,7 +211,8 @@ pub(crate) async fn page(
     let caller = config.platform.caller(&headers, config.proto, None);
     let role = Role::read(query.role.as_deref());
     let page = page_number(query.page.as_deref());
-    let account = read(&caller, &slug, role, page).await?;
+    let listings = listings_from(query.listings);
+    let account = read(&caller, &slug, role, page, listings.as_deref()).await?;
     if !account.account_slug.is_empty() && account.account_slug != slug {
         let to = url::Account { slug: &account.account_slug, query: AccountQuery::default() }.href();
         let to = match uri.query() {
@@ -189,7 +224,7 @@ pub(crate) async fn page(
     }
     let notice = query.reported.filter(|id| !id.is_empty()).map(|id| (id, ReviewNotice::Submitted));
     let chips = chips(&caller, &account).await;
-    let screen = AccountScreen { account, chips, role, page, notice };
+    let screen = AccountScreen { account, chips, role, page, listings, notice };
     render(&req, session, &screen, StatusCode::OK)
 }
 
@@ -197,6 +232,9 @@ pub(crate) async fn page(
 /// topics): on each change to the account (`public-account:{id}`, which its listings' patches and
 /// its own name), the account is read again and its standing and listings are drawn again. The
 /// feedback is not: its Report review dialogs hold what the user typed, and no patch changes it.
+/// The listings are the page the address names, and past the API's bound the count stays the one
+/// the page was drawn with, so a change to a large account does not read all of it. An address
+/// without that count, as pages drawn before it was added have, gets every listing counted.
 /// An account no longer active, or no longer found, replaces the page with that, and the stream
 /// ends, as marketplace's page keeps the account it removed until it is loaded again. Each fragment
 /// carries the realtime stream's cursor, so a reconnect goes on from there. Marketplace also
@@ -210,7 +248,7 @@ pub(crate) async fn live(
 ) -> LiveResponse {
     let clock = Clock::of(&req);
     let (t, p): (AccountMsg, Pilot) = (req.t(), req.t());
-    let id = route.id.to_owned();
+    let (id, place) = (route.id.to_owned(), route.query);
     let topic = format!("public-account:{id}");
     let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
     let fragments = changes
@@ -223,18 +261,32 @@ pub(crate) async fn live(
             })
         })
         .then(move |cursor| {
-            let (config, headers, id) = (config.clone(), headers.clone(), id.clone());
+            let (config, headers, id, place) = (config.clone(), headers.clone(), id.clone(), place.clone());
             async move {
                 let caller = config.platform.caller(&headers, config.proto, None);
-                let account = match caller.public_account(&id, &format!("limit={REVIEWS_PER_PAGE}&offset=0")).await {
-                    Ok(account) => account,
+                let listings = listings_from(place.listings);
+                let drawn = place.count.and_then(|count| count.parse::<u64>().ok());
+                let bounded = if drawn.is_some() { "&listingCount=bounded" } else { "" };
+                let query = with_listings(format!("limit={REVIEWS_PER_PAGE}&offset=0{bounded}"), listings.as_deref());
+                let screen = match caller.public_account(&id, &query).await {
+                    Ok(account) => account.map(|mut account| {
+                        account.active_listing_count = account.active_listing_count.or(drawn);
+                        AccountScreen {
+                            account,
+                            chips: None,
+                            role: Role::read(place.role.as_deref()),
+                            page: page_number(place.page.as_deref()),
+                            listings,
+                            notice: None,
+                        }
+                    }),
                     Err(error) => {
                         tracing::warn!("the account's read for a change failed: {error}");
                         return None;
                     }
                 };
-                let ends = account.as_ref().is_none_or(|a| a.status != "active");
-                let html = views::account_live_parts(clock, t, p, account.as_ref()).to_html();
+                let ends = screen.as_ref().is_none_or(|s| s.account.status != "active");
+                let html = views::account_live_parts(clock, t, p, screen.as_ref()).to_html();
                 let part = match cursor {
                     Some(cursor) => corten::Fragment::new(html).cursor(cursor),
                     None => corten::Fragment::new(html),
@@ -250,13 +302,28 @@ pub(crate) async fn live(
     corten::live(fragments)
 }
 
-/// The account with the page of reviews asked for; a 404 when there is none, a 502 when the read
-/// failed.
-async fn read(caller: &Caller<'_>, slug: &str, role: Option<Role>, page: u64) -> Result<PublicAccount, corten::Error> {
+/// The API's query with the page of listings from `cursor`.
+fn with_listings(mut query: String, cursor: Option<&str>) -> String {
+    if let Some(cursor) = cursor {
+        query.push_str(&format!("&listingsAfter={}", crate::api::segment(cursor)));
+    }
+    query
+}
+
+/// The account with the pages of reviews and listings asked for; a 404 when there is none, a 502
+/// when the read failed.
+async fn read(
+    caller: &Caller<'_>,
+    slug: &str,
+    role: Option<Role>,
+    page: u64,
+    listings: Option<&str>,
+) -> Result<PublicAccount, corten::Error> {
     let mut query = format!("limit={REVIEWS_PER_PAGE}&offset={}", (page - 1) * REVIEWS_PER_PAGE);
     if let Some(role) = role {
         query.push_str(&format!("&role={}", role.as_str()));
     }
+    let query = with_listings(query, listings);
     match caller.public_account(slug, &query).await {
         Ok(Some(account)) => Ok(account),
         Ok(None) => Err(corten::Error::status(StatusCode::NOT_FOUND)),
@@ -287,7 +354,9 @@ fn render(req: &Req, session: Option<&Session>, screen: &AccountScreen, status: 
     let account = &screen.account;
     let name = account.account_display_name.as_deref().unwrap_or(t.page_account());
     let title = t.page_account_meta_title(name).to_string();
-    let description = t.page_browse_active_listings(account.active_listing_count).to_string();
+    let description = t.page_browse_active_listings(account.active_listing_count.unwrap_or_default()).to_string();
+    // A later page of listings (or reviews) names the first as canonical: where it starts moves with
+    // every change to the listings, so its address does not last. The sitemap has each listing.
     let canonical = format!(
         "{}{}",
         marketplace_origin(),
@@ -338,7 +407,8 @@ pub(crate) async fn report_review(
     let caller = config.platform.caller(&headers, config.proto, None);
     let role = Role::read(query.role.as_deref());
     let page = page_number(query.page.as_deref());
-    let account = read(&caller, &slug, role, page).await?;
+    let listings = listings_from(query.listings);
+    let account = read(&caller, &slug, role, page, listings.as_deref()).await?;
     let f = ReportInput::FIELDS;
     let (reason, details) = (field(&raw, f.reason.as_str()), field(&raw, f.details.as_str()));
     let attempt = field(&raw, f.attempt.as_str());
@@ -347,7 +417,7 @@ pub(crate) async fn report_review(
         reason: reason.to_owned(),
         details: details.to_owned(),
     };
-    let mut screen = AccountScreen { account, chips: None, role, page, notice: None };
+    let mut screen = AccountScreen { account, chips: None, role, page, listings, notice: None };
     let again = |mut screen: AccountScreen, notice: ReviewNotice, status: StatusCode| {
         screen.notice = Some((review.clone(), notice));
         render(&req, session, &screen, status)

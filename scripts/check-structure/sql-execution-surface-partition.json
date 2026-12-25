@@ -308,6 +308,7 @@
     "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/pick-orders.ts",
     "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/pick-queue.ts",
     "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/projection.ts",
+    "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/ship-to-corrections.ts",
     "bounded-contexts/fulfillment/features/return-shipments/api/support-return-label-workflow.ts",
     "bounded-contexts/fulfillment/features/return-shipments/api/tracking-ingestion.ts",
     "bounded-contexts/fulfillment/features/return-shipments/integrations/support/support-source-projection.ts",
@@ -414,6 +415,7 @@
     "bounded-contexts/marketplace/features/listings/integrations/supply/listing-stock-reaction.ts",
     "bounded-contexts/marketplace/features/listings/integrations/supply/supply-projection.ts",
     "bounded-contexts/marketplace/features/listings/read-model/channel-photos.ts",
+    "bounded-contexts/marketplace/features/listings/read-model/created-listings.ts",
     "bounded-contexts/marketplace/features/listings/read-model/inventory-draft-receipt-schema.ts",
     "bounded-contexts/marketplace/features/listings/read-model/listing-names.ts",
     "bounded-contexts/marketplace/features/listings/read-model/projection.ts",
@@ -664,7 +666,7 @@
   ],
   "unprovableForm": ["infrastructure/platform-runtime/realtime-stream-limiter.ts"],
   "unresolvedMemberRoots": {
-    "count": 299,
+    "count": 301,
     "fileCounts": {
       "bounded-contexts/auth/features/sessions/api/route.ts": 1,
       "bounded-contexts/auth/support/ucp-support/connector-oauth.ts": 1,
@@ -711,7 +713,7 @@
       "bounded-contexts/discovery/features/categories/api/route.ts": 2,
       "bounded-contexts/discovery/features/google-shopping-operations/api/route.ts": 8,
       "bounded-contexts/discovery/features/item-detail/api/route.ts": 2,
-      "bounded-contexts/discovery/support/market-support/route.ts": 3,
+      "bounded-contexts/discovery/support/market-support/route.ts": 5,
       "bounded-contexts/fulfillment/features/channel-fulfillment/api/pick-route.ts": 1,
       "bounded-contexts/fulfillment/features/return-shipments/api/route.ts": 4,
       "bounded-contexts/fulfillment/features/shipments/api/route.ts": 5,

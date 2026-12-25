@@ -1,0 +1,32 @@
+[package]
+name = "chase-sets-discovery-embedding-enrichment-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+native-postgres = [
+  "chase-sets-projection-runner/native-postgres",
+  "dep:chase-sets-discovery-search-projection",
+  "dep:chase-sets-discovery-voyage",
+  "dep:chase-sets-projection-runner",
+  "dep:serde_json",
+  "dep:tokio",
+]
+
+[dependencies]
+chase-sets-discovery-search-projection = { path = "../search-projection-backend", optional = true }
+chase-sets-discovery-voyage = { path = "../../integrations/voyage-embeddings", optional = true }
+chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner", optional = true }
+ryu-js = "1"
+serde_json = { version = "1", optional = true }
+tokio = { version = "1", features = ["time"], optional = true }
+
+[dev-dependencies]
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+url = "2"
+
+[[example]]
+name = "discovery_embedding_enrichment_runner_parity"
+required-features = ["native-postgres"]
