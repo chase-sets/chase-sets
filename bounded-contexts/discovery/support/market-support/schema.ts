@@ -463,4 +463,26 @@ export const discoveryMarketSchemaMigrations: readonly BcSchemaMigration[] = [
   WHERE status = 'active' AND revealed_at IS NOT NULL;`,
     ],
   },
+  {
+    migrationId: "20261225_discovery_market_listings_account_visible_idx",
+    description: "Page and count an account's buyer-visible Discovery market listings without reading all of them.",
+    statements: [
+      `SET lock_timeout = '5s'`,
+      // A concurrent build may leave an invalid index without a ledger receipt.
+      // Earlier code ignores the index, so rolling back can leave it in place.
+      `DROP INDEX CONCURRENTLY IF EXISTS discovery_market_listings_account_visible_idx`,
+      // The listing half of buyerVisibleListingPredicateSql: a listing with nothing left to sell is
+      // not in the index, so a page never reads past sold-out ones.
+      `CREATE INDEX CONCURRENTLY discovery_market_listings_account_visible_idx
+  ON discovery_market_listings (account_id, updated_at DESC)
+  WHERE status = 'active'
+    AND price_currency_code IS NOT NULL
+    AND listing_stream_version > 0
+    AND product_measure_snapshot IS NOT NULL
+    AND LEAST(
+      quantity_cap,
+      GREATEST(COALESCE(supply_total_quantity, quantity_cap) - COALESCE(active_held_quantity, 0), 0)
+    ) > 0`,
+    ],
+  },
 ];

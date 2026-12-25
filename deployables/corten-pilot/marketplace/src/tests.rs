@@ -919,7 +919,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = reviews_api(&method, &uri, &headers, &body) {
         return answer;
     }
-    if let Some(answer) = public_accounts(&method, uri.path(), session, &body) {
+    if let Some(answer) = public_accounts(&method, &uri, session, &body) {
         return answer;
     }
     if let Some(action) = uri.path().strip_prefix("/api/marketplace/account/sales/channel-postage/")
@@ -3064,13 +3064,18 @@ fn public_listings(method: &Method, path: &str, headers: &HeaderMap, body: &str)
     })
 }
 
+/// Where the second page of `stocked`'s listings starts.
+const STOCKED_NEXT: &str = "1777593600000000~USD~749.00~lst_psa_8";
+
 /// An account's public page, its chips and its reviews' reports, as the stand-in answers them:
 /// `chase-sets` (old slug `old-chase`, id `acc_chase`) is an active seller with 23 reviews and
-/// two listings; `quiet` has nothing yet and its chips fail; `closed` is closed; `down` fails;
+/// two listings; `stocked` has 1500 listings, of which two pages of one and an empty one are read;
+/// `quiet` has nothing yet and its chips fail; `closed` is closed; `down` fails;
 /// any other is unknown. A review's report needs an account (a visitor is a 401): `other` reported
 /// it already, `stale` sent too many, and `rev_refused` cannot be reported. It needs its
 /// `attemptId`, as `report_attempt` answers it.
-fn public_accounts(method: &Method, path: &str, session: &str, body: &str) -> Option<Response> {
+fn public_accounts(method: &Method, uri: &Uri, session: &str, body: &str) -> Option<Response> {
+    let path = uri.path();
     if let Some(review) = path.strip_prefix("/api/marketplace/reviews/").and_then(|r| r.strip_suffix("/report")) {
         if *method != Method::POST {
             return None;
@@ -3146,6 +3151,18 @@ fn public_accounts(method: &Method, path: &str, session: &str, body: &str) -> Op
             a["rating_5_count_as_buyer"] = json!(3);
             a["reviews"] = json!({ "items": [review("rev_1", "buyer", 5, "included"), review("rev_refused", "seller", 3, "context-only")], "total": 23 });
             a["listings"] = json!([listing("lst_psa_8", "psa-8", "CHI-ANNEX-2"), listing("lst_stl", "stl-copy", "STL-1")]);
+            Json(a).into_response()
+        }
+        "stocked" | "acc_stocked" => {
+            let mut a = account("stocked", "acc_stocked", "active");
+            let query = uri.query().unwrap_or_default();
+            a["active_listing_count"] = if query.contains("listingCount=bounded") { Value::Null } else { json!(1500) };
+            if !query.contains("listingsAfter=") {
+                a["listings"] = json!([listing("lst_psa_8", "psa-8", "STL-1")]);
+                a["next_listing_cursor"] = json!(STOCKED_NEXT);
+            } else if query.contains("lst_psa_8") {
+                a["listings"] = json!([listing("lst_stl", "stl-copy", "STL-1")]);
+            }
             Json(a).into_response()
         }
         "quiet" | "acc_quiet" => Json(account("quiet", "acc_quiet", "active")).into_response(),
@@ -9617,7 +9634,10 @@ async fn an_old_slug_or_id_moves_an_unknown_account_is_not_found_and_a_closed_on
 async fn a_change_to_an_account_draws_its_standing_and_listings_again_and_not_its_feedback() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/accounts/chase-sets?role=seller&page=2", None)).await;
-    assert!(html.contains(r#"<corten-live src="/accounts/acc_chase/live"></corten-live>"#), "{html}");
+    assert!(
+        html.contains(r#"<corten-live src="/accounts/acc_chase/live?role=seller&amp;page=2&amp;count=2"></corten-live>"#),
+        "{html}"
+    );
     let events = pilot.events(get("/accounts/acc_chase/live", None), 1).await;
     let (event, cursor, data) = &events[0];
     assert_eq!((event.as_str(), cursor.as_str()), ("patch", "c2"));
@@ -9626,7 +9646,53 @@ async fn a_change_to_an_account_draws_its_standing_and_listings_again_and_not_it
     assert!(!data.contains(r#"id="feedback""#) && !data.contains("/report"), "the feedback keeps its dialogs: {data}");
     let calls = pilot.stand.calls.lock().unwrap().clone();
     assert!(calls.iter().any(|c| c.path == "/api/realtime/public/events?topic=public-account%3Aacc_chase"), "{calls:?}");
-    assert!(calls.iter().any(|c| c.path == "/api/marketplace/accounts/acc_chase?limit=10&offset=0"), "{calls:?}");
+    assert!(
+        calls.iter().any(|c| c.path == "/api/marketplace/accounts/acc_chase?limit=10&offset=0&listingCount=bounded"),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_accounts_listings_are_read_a_page_at_a_time_with_links_to_the_next_and_the_first() {
+    let pilot = Pilot::new().await;
+    let next = format!("/accounts/stocked?listings={STOCKED_NEXT}#account-listings");
+    let (status, _, html) = pilot.send(get("/accounts/stocked", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("/listings/psa-8") && !html.contains("/listings/stl-copy"), "{html}");
+    assert!(html.contains(&format!(r#"href="{next}">Next page</a>"#)) && !html.contains(">First page</a>"), "{html}");
+    assert!(text(&html).contains("Active listings 1500"), "{html}");
+
+    let (_, _, html) = pilot.send(get(next.split('#').next().unwrap(), None)).await;
+    assert_eq!(
+        account_reads(&pilot).last().unwrap(),
+        &format!("/api/marketplace/accounts/stocked?limit=10&offset=0&listingsAfter={STOCKED_NEXT}")
+    );
+    assert!(html.contains("/listings/stl-copy") && !html.contains("/listings/psa-8"), "{html}");
+    assert!(html.contains(r#"href="/accounts/stocked#account-listings">First page</a>"#), "{html}");
+    assert!(!html.contains(">Next page</a>"), "{html}");
+
+    // Past the last listing the page says so, which is not an account selling nothing.
+    let (_, _, html) = pilot.send(get("/accounts/stocked?listings=1~USD~1.00~lst_gone", None)).await;
+    let page = text(&html);
+    assert!(page.contains("There are no more listings after this point.") && page.contains("First page"), "{page}");
+    assert!(!page.contains("Nothing here yet") && !page.contains("selling anything"), "{page}");
+}
+
+#[tokio::test]
+async fn a_change_to_an_account_keeps_the_page_of_listings_and_the_count_it_was_drawn_with() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(&format!("/accounts/stocked?listings={STOCKED_NEXT}"), None)).await;
+    let live = format!("/accounts/acc_stocked/live?listings={STOCKED_NEXT}&count=1500");
+    assert!(html.contains(&format!(r#"<corten-live src="{}"></corten-live>"#, live.replace('&', "&amp;"))), "{html}");
+    let events = pilot.events(get(&live, None), 1).await;
+    let data = &events[0].2;
+    assert!(data.contains("/listings/stl-copy") && !data.contains("/listings/psa-8"), "{data}");
+    assert!(text(data).contains("Active listings 1500"), "{data}");
+    assert!(data.contains(r#"href="/accounts/stocked#account-listings">First page</a>"#), "{data}");
+    assert_eq!(
+        account_reads(&pilot).last().unwrap(),
+        &format!("/api/marketplace/accounts/acc_stocked?limit=10&offset=0&listingCount=bounded&listingsAfter={STOCKED_NEXT}")
+    );
 }
 
 #[tokio::test]
