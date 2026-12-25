@@ -92,6 +92,10 @@
     overflow: visible;
     clip-path: none;
   }
+  .table > thead:has(input:not([hidden])) th {
+    border-bottom: 0;
+    background: none;
+  }
   .table > thead:has(input:not([hidden])) th:not(:has(input)) {
     position: absolute;
     width: 1px;

@@ -161,9 +161,12 @@ function measure({ phone, scope }) {
     }
   }
   const reached = 'main :is(a[href], button, input:not([type="hidden"]), select, textarea, summary):not([disabled])';
+  // A box with `display: contents` has no size of its own and hides nothing.
+  const clips = (box) =>
+    getComputedStyle(box).display !== "contents" && Math.min(box.offsetWidth ?? 2, box.offsetHeight ?? 2) <= 1;
   for (const el of [...root.querySelectorAll(reached)].filter((it) => it.tabIndex >= 0 && it.checkVisibility())) {
     let box = el;
-    while (!box.matches("main") && Math.min(box.offsetWidth ?? 2, box.offsetHeight ?? 2) > 1) box = box.parentElement;
+    while (!box.matches("main") && !clips(box)) box = box.parentElement;
     if (!box.matches("main")) found.push(`reached but not seen: ${name(el)}`);
   }
   for (const el of phone ? [...root.querySelectorAll("[data-admin-bottom-nav] > ul > li")].filter(visible) : []) {
@@ -206,7 +209,7 @@ function measure({ phone, scope }) {
   return found;
 }
 
-async function review(browser, width, theme, pages = PAGES) {
+async function review(browser, width, theme) {
   const phone = width < 600;
   const context = await browser.newContext({
     baseURL: origin,
@@ -248,7 +251,7 @@ async function review(browser, width, theme, pages = PAGES) {
     if (fullPage) await bar("");
   }
 
-  for (const [name, path, session, expected = 200] of pages) {
+  for (const [name, path, session, expected = 200] of PAGES) {
     await context.clearCookies();
     await context.addCookies([
       { name: "chase_sets_color_mode", value: theme, url: origin },
@@ -291,20 +294,14 @@ async function review(browser, width, theme, pages = PAGES) {
     }
   }
   await context.close();
-  console.log("Operator pages:", width, theme, pages.length);
+  console.log("Operator pages:", width, theme, PAGES.length);
 }
 
 const browser = await chromium.launch();
 try {
   for (const width of [390, 1280]) for (const theme of ["light", "dark"]) await review(browser, width, theme);
-  // The narrowest phone: one page of each section, for the bar at the bottom and what stacks.
-  const narrow = ["access-accounts", "postage", "campaign", "policy-console", "requests", "dimensions"];
-  await review(
-    browser,
-    320,
-    "dark",
-    PAGES.filter(([name]) => narrow.includes(name)),
-  );
+  // The narrowest phone, once: what stacks, and the bar at the bottom.
+  await review(browser, 320, "dark");
   await recorder.write();
   for (const problem of problems) console.log("Problem:", problem);
   console.log("Operator pages drawn:", recorder.entries.length, "problems:", problems.length);
