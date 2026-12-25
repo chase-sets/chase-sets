@@ -180,6 +180,21 @@ export function checkLocalPhoneSummaries(sources) {
   });
 }
 
+/** Red is for the confirmation of something that cannot be undone, so the control that opens it is quiet. */
+export function checkQuietOpeners(sources) {
+  const violations = [];
+  for (const [file, source] of Object.entries(sources)) {
+    for (const tag of source.matchAll(/<(button|summary)\b[^>]*>/g)) {
+      const opens = tag[1] === "summary" || /command="show-modal"/.test(tag[0]);
+      if (opens && /destructive\(\)|ButtonVariant::Destructive/.test(tag[0])) {
+        const line = source.slice(0, tag.index).split("\n").length;
+        violations.push(`${file}:${line}: draw the button that opens a question as outline; only its confirm is red.`);
+      }
+    }
+  }
+  return violations;
+}
+
 /** Counts the rules in which a page draws its own button. `.danger` alone also names warnings, so it does not count. */
 export function countLocalButtons(source) {
   const rules = source.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -270,6 +285,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
   const current = await collectCortenPaintCounts({ rootDir });
   const baseline = loadBaseline(rootDir);
   const styles = await readCortenStyles(rootDir);
+  const views = await collectCortenViews(rootDir);
   const buttons = collectLocalButtonCounts(styles);
   const notices = collectLocalNoticeCounts({ ...styles, ...readAppStyles(rootDir) });
   const violations = [
@@ -277,7 +293,8 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     ...compareLocalButtonCounts(buttons, baseline.buttons),
     ...compareLocalNoticeCounts(notices, baseline.notices),
     ...checkSemanticPaintFiles(current),
-    ...checkSpotlightTheme(await collectCortenViews(rootDir)),
+    ...checkSpotlightTheme(views),
+    ...checkQuietOpeners(views),
     ...checkSharedHoverFill(readAppStyles(rootDir)),
     ...checkTouchHover({ ...styles, ...readAppStyles(rootDir) }),
     ...checkLocalBadges(styles),

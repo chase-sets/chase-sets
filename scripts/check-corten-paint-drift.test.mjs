@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   checkLocalBadges,
   checkLocalPhoneSummaries,
+  checkQuietOpeners,
   checkSemanticPaintFiles,
   checkSharedHoverFill,
   checkSpotlightTheme,
@@ -172,6 +173,23 @@ describe("Corten paint drift guard", () => {
     expect(checkLocalPhoneSummaries({ [page]: ".mobile-summary-bar { display: flex; }" })).toEqual([
       `${page}: draw the folded summary with platform::ui::phone_summary::PhoneSummary instead of a page's own rule.`,
     ]);
+  });
+
+  it("keeps red for the confirmation, not for what opens it", () => {
+    const page = "deployables/corten-pilot/admin/src/access/views/account_page.rs";
+    const opener = (look) =>
+      `<button\n  type="button"\n  class={${look}}\n  command="show-modal"\n  commandfor={&dialog}\n>`;
+    expect(
+      checkQuietOpeners({
+        [page]: `${opener("outline()")}\n<summary class={small::outline()}>\n<button type="submit" class={destructive()}>`,
+      }),
+    ).toEqual([]);
+    expect(checkQuietOpeners({ [page]: `${opener("destructive()")}\n<summary class={small::destructive()}>` })).toEqual(
+      [
+        `${page}:1: draw the button that opens a question as outline; only its confirm is red.`,
+        `${page}:7: draw the button that opens a question as outline; only its confirm is red.`,
+      ],
+    );
   });
 
   it("lets the pages' own buttons only go down", () => {

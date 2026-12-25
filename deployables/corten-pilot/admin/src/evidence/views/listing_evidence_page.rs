@@ -179,7 +179,7 @@ fn RuleFields<'a>(o: Ops, p: Pilot, index: usize, row: &'a Row, selectors: &'a S
                 </label>
             </fieldset>
             if removable {
-                <button class={small::destructive()} type="submit" name={f.rerow} value={index} formnovalidate>
+                <button class={small::outline()} type="submit" name={f.rerow} value={index} formnovalidate>
                     {o.lep_remove_rule()}
                 </button>
             }

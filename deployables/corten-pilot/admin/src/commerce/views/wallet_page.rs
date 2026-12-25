@@ -150,9 +150,10 @@ fn Ask<'a, C: Render>(
     children: C,
 ) -> impl Render {
     let f = CommandForm::FIELDS;
-    let tone = if danger { destructive() } else { primary() };
+    // Red is for the confirmation, not for the button that opens it.
+    let (opener, tone) = if danger { (outline(), destructive()) } else { (primary(), primary()) };
     html! {
-        <button type="button" class={tone} command="show-modal" commandfor={id} disabled={disabled}>{label}</button>
+        <button type="button" class={opener} command="show-modal" commandfor={id} disabled={disabled}>{label}</button>
         <dialog class={Confirm} id={id} role="alertdialog" aria-label={title}>
             <form method="post" action={action}>
                 <input type="hidden" name={f.intent} value={intent}>

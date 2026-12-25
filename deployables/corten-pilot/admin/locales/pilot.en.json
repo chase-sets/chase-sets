@@ -57,6 +57,8 @@
     "action": "This action is not available here.",
     "edit_option": "Edit {code}",
     "options_label": "Options of {name}",
+    "options_one": "{count} option",
+    "options_other": "{count} options",
     "field_rules_one": "{count} field rule",
     "field_rules_other": "{count} field rules",
     "dimension_rules_one": "{count} dimension rule",

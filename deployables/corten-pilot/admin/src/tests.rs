@@ -3497,7 +3497,7 @@ async fn a_dimension_shows_its_options_and_the_changes_its_status_allows() {
         "the confirmation is an alertdialog: {html}"
     );
     assert!(!html.contains(r#"value="activate""#), "an active dimension is not activated: {html}");
-    assert!(html.contains("2 option(s)") && html.contains(">NM<") && html.contains(">2.5<"), "{html}");
+    assert!(html.contains("2 options") && html.contains(">NM<") && html.contains(">2.5<"), "{html}");
     assert!(html.contains(r#"name="action" value="deprecate">Deprecate</button>"#), "the active option: {html}");
     assert!(html.contains(r#"name="action" value="reactivate">Reactivate</button>"#), "the deprecated one: {html}");
     assert!(html.contains(r#"value="chc_a, chc_b""#), "the reorder form starts from the order: {html}");

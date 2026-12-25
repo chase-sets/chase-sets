@@ -106,7 +106,7 @@ pub fn RetireForm<'a>(t: Msg, id: &'a str, enabled: bool, form: &'a Draft<Retire
                 required
                 errors={&e}
             />
-            <button type="button" class={destructive()} command="show-modal" commandfor={RetireDialogId} disabled={!enabled}>
+            <button type="button" class={outline()} command="show-modal" commandfor={RetireDialogId} disabled={!enabled}>
                 {t.detail_retire()}
             </button>
             <dialog class={Confirm} id={RetireDialogId} role="alertdialog" aria-label={&title}>

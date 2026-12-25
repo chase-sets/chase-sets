@@ -22,6 +22,10 @@
   align-items: start;
   justify-content: space-between;
 }
+.head > h1 {
+  margin: 0;
+  line-height: 1.2;
+}
 .pills {
   display: flex;
   flex-wrap: wrap;

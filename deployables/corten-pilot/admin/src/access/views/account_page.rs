@@ -202,9 +202,9 @@ fn Confirmed<'a>(
     let dialog = dialog_id(intent, target);
     html! {
         if small {
-            <button type="button" class={small::destructive()} command="show-modal" commandfor={&dialog}>{label}</button>
+            <button type="button" class={small::outline()} command="show-modal" commandfor={&dialog}>{label}</button>
         } else {
-            <button type="button" class={destructive()} command="show-modal" commandfor={&dialog}>{label}</button>
+            <button type="button" class={outline()} command="show-modal" commandfor={&dialog}>{label}</button>
         }
         <dialog class={Confirm} id={&dialog} aria-label={title}>
             <form method="post" action={action(id)}>
@@ -406,7 +406,7 @@ fn Overview<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, unshipped: O
                             intent={if assigned { "remove-account-badge" } else { "assign-account-badge" }}
                             hidden={&[(f.badge_key.as_str(), key)]}
                             label={&label}
-                            primary={!assigned}
+                            primary={false}
                             small={false}
                         />
                     }
@@ -798,7 +798,7 @@ fn UserCard<'a>(t: Acc, p: Pilot, id: &'a str, user: &'a User) -> impl Render {
                             <input type="hidden" name={f.intent} value="disable-user-auth-method">
                             <input type="hidden" name={f.user_id} value={&user.user_id}>
                             <input type="hidden" name={f.auth_method} value={method}>
-                            <button type="submit" class={small::destructive()}>{&label}</button>
+                            <button type="submit" class={small::outline()}>{&label}</button>
                         </form>
                     }
                 </div>
@@ -1033,7 +1033,7 @@ pub fn SessionPage<'a>(t: Acc, p: Pilot, screen: &'a SessionScreen) -> impl Rend
                     </form>
                 }
                 <div class={Actions}>
-                    <button type="button" class={destructive()} command="show-modal" commandfor={&revoke}>
+                    <button type="button" class={outline()} command="show-modal" commandfor={&revoke}>
                         {t.session_detail_revoke()}
                     </button>
                 </div>
