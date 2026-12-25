@@ -149,12 +149,14 @@ export function createFulfillmentObservationRuntime(deps: Dependencies) {
       );
       // A process-local round-robin needs no durable timestamp churn for unchanged orders.
       // Restarting begins the scan again; interpretation and page recovery remain durable.
-      afterConnection = due.rows.length === 20 ? due.rows.at(-1)!.connection_id : "";
       let changed = 0;
       for (const row of due.rows) {
+        // One that fails ends this pass, and the next goes on after it.
+        afterConnection = row.connection_id;
         changed += await interpretConnection(row.connection_id);
         changed += await acceptUnmatched(deps, row.connection_id);
       }
+      afterConnection = due.rows.length === 20 ? due.rows.at(-1)!.connection_id : "";
       return changed;
     },
   };

@@ -686,7 +686,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "review_reader" => actor(&["reputation.view"]),
             // The Seller Desk's repricing: `pricer` may change policies, `price_reader` may only
             // read them (and its halt is engaged).
-            "pricer" | "pricer_empty" => actor(&["pricing.view", "pricing.manage"]),
+            // `pricer_unplaced` is one whose categories Pricing could not read the games of.
+            "pricer" | "pricer_empty" | "pricer_unplaced" => actor(&["pricing.view", "pricing.manage"]),
             "price_reader" => actor(&["pricing.view"]),
             // The channel screens: `channeler` may connect and change connections, `channel_reader`
             // may only see them.
@@ -4126,7 +4127,8 @@ const INTAKE_API: &str = "/api/inventory/stock-intake";
 /// Inventory's stock intake (#13606) and the search it is used with, for the `intake_` sellers: 120
 /// cards in two sets, of which the first is in stock, the third needs more choices than a condition
 /// and the fourth has none to make. `intake_none` has no location, `intake_two` two, and
-/// `intake_lost`'s cards are added without an answer. 13 copies of anything are refused.
+/// `intake_lost`'s cards are added without an answer. 13 copies of anything are refused. The market value
+/// of card N is N dollars, but `cat_4` has none; `intake_dark`'s costs cannot be worked out.
 fn stock_intake_api(
     stand: &Stand,
     session: &str,
@@ -4173,6 +4175,14 @@ fn stock_intake_api(
         return Some(Json(json!({ "items": items, "total": total, "count": items.len(), "facets": facets })).into_response());
     }
     let path = uri.path().strip_prefix(INTAKE_API)?;
+    let unlucky = |lines: &[Value]| {
+        let index = lines.iter().position(|line| line["quantity"] == 13)?;
+        let error = json!({
+            "code": "stock_intake_line_refused", "message": "Thirteen is unlucky.",
+            "line": { "index": index, "catalogItemId": lines[index]["catalogItemId"] },
+        });
+        Some((StatusCode::BAD_REQUEST, Json(json!({ "error": error }))).into_response())
+    };
     if path == "/cards" {
         let choice = |code: &str, label: &str, on_hand: u64| {
             json!({
@@ -4196,6 +4206,31 @@ fn stock_intake_api(
             .collect();
         return Some(Json(json!({ "cards": cards })).into_response());
     }
+    if path == "/cost-preview" {
+        if session == "intake_dark" {
+            return Some(StatusCode::SERVICE_UNAVAILABLE.into_response());
+        }
+        let sent: Value = serde_json::from_str(body).unwrap();
+        let lines = sent["lines"].as_array().unwrap();
+        if let Some(refused) = unlucky(lines) {
+            return Some(refused);
+        }
+        // The share of a total is Inventory's to work out; this one gives its first copy the odd cent.
+        let costs: Vec<Value> = lines
+            .iter()
+            .map(|line| {
+                let (id, copies) = (line["catalogItemId"].as_str().unwrap(), line["quantity"].as_u64().unwrap());
+                let market = (id != "cat_4").then(|| format!("{}.00", id.trim_start_matches("cat_")));
+                let units = match (sent["cost"]["kind"].as_str().unwrap(), &market) {
+                    ("actual", _) => json!([{ "quantity": 1, "amount": "1.34" }, { "quantity": copies - 1, "amount": "1.33" }]),
+                    (_, Some(_)) => json!([{ "quantity": copies, "amount": "0.70" }]),
+                    (_, None) => json!([]),
+                };
+                json!({ "catalogItemId": id, "quantity": copies, "marketUnitAmount": market, "units": units })
+            })
+            .collect();
+        return Some(Json(json!({ "splitBy": null, "currencyCode": "USD", "lines": costs })).into_response());
+    }
     assert_eq!((method, path), (&Method::POST, ""));
     let attempt = headers["inventory-mutation-attempt"].to_str().unwrap().to_owned();
     let command: Value = serde_json::from_str(body).unwrap();
@@ -4207,12 +4242,8 @@ fn stock_intake_api(
             "This change was already submitted with other values.",
         ));
     }
-    if let Some(index) = lines.iter().position(|line| line["quantity"] == 13) {
-        let error = json!({
-            "code": "stock_intake_line_refused", "message": "Thirteen is unlucky.",
-            "line": { "index": index, "catalogItemId": lines[index]["catalogItemId"] },
-        });
-        return Some((StatusCode::BAD_REQUEST, Json(json!({ "error": error }))).into_response());
+    if let Some(refused) = unlucky(lines) {
+        return Some(refused);
     }
     stand.applied.lock().unwrap().insert(attempt, ("stock-intake".into(), "draft".into()));
     if session == "intake_lost" {
@@ -18286,7 +18317,21 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         }))
         .into_response(),
         ("POST", "/presets/compile") => Json(compiled_stand(&serde_json::from_str(body).unwrap())).into_response(),
-        ("GET", "/categories") => Json(json!([{ "id": "cat-1", "name": "Pokemon" }, { "id": "cat-2", "name": "Magic" }])).into_response(),
+        ("GET", "/categories") if session == "price_reader" => refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "Try later."),
+        ("GET", "/categories") if session == "pricer_unplaced" => Json(json!([
+            { "id": "cat-3", "name": "Binders", "label": "Binders", "path": null },
+            { "id": "cat-1", "name": "Singles", "label": "Singles", "path": null },
+            { "id": "cat-2", "name": "Singles", "label": "Singles", "path": null },
+        ]))
+        .into_response(),
+        ("GET", "/categories") => Json(json!([
+            { "id": "cat-2", "name": "Singles", "label": "Magic: The Gathering Singles", "path": ["Magic: The Gathering"] },
+            { "id": "cat-1", "name": "Singles", "label": "Pokemon TCG Singles", "path": ["Pokemon TCG"] },
+            { "id": "cat-4", "name": "Booster Boxes", "label": "Pokemon TCG / English / Booster Boxes", "path": ["Pokemon TCG", "English"] },
+            // As a Pricing before labels answers.
+            { "id": "cat-3", "name": "Binders" },
+        ]))
+        .into_response(),
         ("POST", "/scope-preview") => {
             Json(json!({ "matching": 12, "governed": 12, "shadowedBy": [{ "name": "Track", "count": 3 }], "takenFrom": [] })).into_response()
         }
@@ -18347,6 +18392,7 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         ("GET", "/pol_1") => Json(repricing_policy_stand()).into_response(),
         ("GET", "/pol_4") => Json(repricing_preset_stand()).into_response(),
         ("GET", "/pol_5") => Json(repricing_suggested_stand()).into_response(),
+        ("GET", "/pol_6") => Json(repricing_category_stand()).into_response(),
         ("GET", "/pol_2") if waits_for(headers).as_deref() == Some("43") => refusal(StatusCode::NOT_FOUND, "not_found", "Not yet."),
         ("GET", "/pol_1/activity") => {
             let query = uri.query().unwrap_or_default();
@@ -18559,6 +18605,15 @@ fn repricing_suggested_stand() -> Value {
     policy["policyId"] = json!("pol_5");
     policy["shippingTerms"] = json!([{"revision":1,"ruleIndex":0,"enabled":true,"multiple":false,"currencyCode":"USD",
         "threshold":"","costBelow":"","costAbove":"","suggestedThreshold":"5.00","suggestedBelow":"0.12","suggestedAbove":"0.99"}]);
+    policy
+}
+
+/// `pol_6`: `pol_1` with its first rule for two categories, one the list no longer offers.
+fn repricing_category_stand() -> Value {
+    let mut policy = repricing_policy_stand();
+    policy["policyId"] = json!("pol_6");
+    policy["rules"][0]["conditions"] =
+        json!([{ "type": "category", "categoryId": "cat-1" }, { "type": "category", "categoryId": "cat-9" }]);
     policy
 }
 
@@ -19570,7 +19625,30 @@ async fn a_policys_editor_posts_draw_it_again_and_save_revises_the_policy() {
 }
 
 #[tokio::test]
+async fn a_policys_page_names_the_categories_its_rules_are_for_and_reads_them_only_then() {
+    let pilot = Pilot::new().await;
+    let page = "/account/desk/repricing/pol_6";
+    let reads = || pricing_calls(&pilot).iter().filter(|(_, path, _)| path.ends_with("/categories")).count();
+    let (status, _, _) = pilot.send(get("/account/desk/repricing/pol_1", Some("pricer"))).await;
+    assert_eq!((status, reads()), (StatusCode::OK, 0), "no rule of this one is for a category");
+
+    let (status, _, html) = pilot.send(get(page, Some("pricer"))).await;
+    assert_eq!((status, reads()), (StatusCode::OK, 1), "{html}");
+    let words = text(&html).replace("&#39;", "'");
+    assert!(words.contains("Category Pokemon TCG Singles \u{b7} A category that's no longer listed"), "{words}");
+    assert!(!words.contains("cat-"), "no id is shown: {words}");
+
+    // Without the list the page still opens, and does not say a category is gone.
+    let (status, _, html) = pilot.send(get(page, Some("price_reader"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let words = text(&html).replace("&#39;", "'");
+    assert!(words.contains("A category we can't name right now"), "{words}");
+    assert!(!words.contains("no longer listed") && !words.contains("cat-"), "{words}");
+}
+
+#[tokio::test]
 async fn a_policys_editor_opens_up_only_a_complete_preset_and_keeps_choices_its_lists_do_not_offer() {
+    const GAMES_UNREAD: &str = "We couldn't load which game each category is in. Reload this page before you choose between categories with the same name.";
     let pilot = Pilot::new().await;
     let page = "/account/desk/repricing/pol_4";
     let (_, _, html) = pilot.send(get(&format!("{page}?edit=open"), Some("pricer"))).await;
@@ -19604,6 +19682,37 @@ async fn a_policys_editor_opens_up_only_a_complete_preset_and_keeps_choices_its_
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"<option value="EUR" selected>EUR</option>"#), "{html}");
     assert!(html.contains(r#"value="cat-9" checked>"#) && html.contains(r#"value="cat-1" checked>"#), "{html}");
+    assert!(text(&html).replace("&#39;", "'").contains("A category that's no longer listed"), "{html}");
+
+    // Categories that share a name are told apart, and so are several the list does not offer.
+    let mut fields = preset("apply", "USD", "5.00");
+    fields.extend([("scope", "catalog-filter"), ("categories", "cat-9"), ("categories", "cat-8"), ("body", body.as_str())]);
+    let (_, _, html) = pilot.send(post(page, "pricer", &encoded(&fields), false)).await;
+    let words = text(&html).replace("&#39;", "'");
+    for label in [
+        "Magic: The Gathering Singles",
+        "Pokemon TCG Singles",
+        "Binders",
+        "A category that's no longer listed (1 of 2)",
+        "A category that's no longer listed (2 of 2)",
+    ] {
+        assert_eq!(words.matches(label).count(), 1, "{label}: {words}");
+    }
+    assert!(!words.contains("cat-"), "no id is shown: {words}");
+    assert!(!words.contains(GAMES_UNREAD), "{words}");
+
+    // Without their games they share a name again: the page says so once, and the saved one stays checked.
+    let mut fields = preset("apply", "USD", "5.00");
+    fields.extend([("scope", "catalog-filter"), ("categories", "cat-1"), ("body", body.as_str())]);
+    let (status, _, html) = pilot.send(post(page, "pricer_unplaced", &encoded(&fields), false)).await;
+    let words = text(&html).replace("&#39;", "'");
+    assert_eq!((status, words.matches(GAMES_UNREAD).count()), (StatusCode::OK, 1), "{words}");
+    assert!(!words.contains("Singles #"), "{words}");
+    assert!(html.contains(r#"value="cat-1" checked>"#) && !html.contains(r#"value="cat-2" checked>"#), "{html}");
+    let mut fields = preset("apply", "USD", "5.00");
+    fields.extend([("scope", "all-listings"), ("body", body.as_str())]);
+    let (_, _, html) = pilot.send(post(page, "pricer_unplaced", &encoded(&fields), false)).await;
+    assert!(!text(&html).replace("&#39;", "'").contains(GAMES_UNREAD), "no category is offered: {html}");
 
     // In the advanced editor too: a condition's category and the scope's, drawn and posted back.
     let mut fields = preset("open-up", "USD", "5.00");
@@ -19617,9 +19726,17 @@ async fn a_policys_editor_opens_up_only_a_complete_preset_and_keeps_choices_its_
     let opened = opened.to_string();
     let fields = [("intent", "apply"), ("tier", "advanced"), ("body", opened.as_str())];
     let (_, _, html) = pilot.send(post(page, "pricer", &encoded(&fields), false)).await;
-    assert!(html.contains(r#"<option value="cat-9" selected>cat-9</option>"#), "{html}");
+    assert!(
+        html.replace("&#39;", "'").contains(r#"<option value="cat-9" selected>A category that's no longer listed</option>"#),
+        "{html}"
+    );
+    assert!(html.contains(r#"<option value="cat-1">Pokemon TCG Singles</option>"#), "{html}");
+    assert!(!text(&html).contains("cat-"), "no id is shown: {html}");
     assert!(html.contains(r#"value="cat-9" checked>"#), "{html}");
     let drawn = drawn_body(&html).to_string();
+    let (_, _, unread) = pilot.send(post(page, "pricer_unplaced", &encoded(&fields), false)).await;
+    assert_eq!(text(&unread).replace("&#39;", "'").matches(GAMES_UNREAD).count(), 1, "{unread}");
+    assert_eq!(drawn_body(&unread), drawn_body(&html), "what is posted does not change");
     let fields = [
         ("intent", "apply"),
         ("tier", "advanced"),
@@ -33763,10 +33880,24 @@ fn intake_form(offset: u64, rows: &[(&str, &str)], more: &str) -> String {
     format!("key={KEY}&asked=time&q=time&offset={offset}&location=loc_main&condition=near-mint&{more}{rows}")
 }
 
-/// The stock-intake writes: each attempt, and its body.
+/// The stock-intake writes: each attempt, and its body. Working a cost out is not one.
 fn intakes(pilot: &Pilot) -> Vec<(String, Value)> {
     let attempt = |call: &Call| call.headers["inventory-mutation-attempt"].to_str().unwrap().to_owned();
-    pilot.writes().iter().map(|call| (attempt(call), serde_json::from_str(&call.body).unwrap())).collect()
+    let writes = pilot.writes().into_iter().filter(|call| !call.path.ends_with("/cost-preview"));
+    writes.map(|call| (attempt(&call), serde_json::from_str(&call.body).unwrap())).collect()
+}
+
+/// The form a page holds, as pressing its Add button sends it: every hidden field, in order.
+fn hidden_form(html: &str) -> String {
+    let fields = html.split("<input type=\"hidden\" ").skip(1).map(|input| {
+        let input = input.split('>').next().unwrap();
+        let value = |name: &str| {
+            let after = input.split(&format!("{name}=\"")).nth(1).map(|rest| rest.split('"').next().unwrap());
+            after.unwrap_or_default().replace("&amp;", "&")
+        };
+        format!("{}={}&", value("name"), crate::api::segment(&value("value")))
+    });
+    fields.collect::<String>() + "intent=add"
 }
 
 #[tokio::test]
@@ -33864,8 +33995,14 @@ async fn an_intake_that_cannot_be_sent_adds_nothing_and_keeps_what_was_typed() {
             (&[("1", "10001")], "", "Some counts need fixing."),
             (&[("1", "-1")], "", "Some counts need fixing."),
             (&[("1", "")], "", "Type how many copies you have"),
-            (&many, "", "You can add up to 100 different cards at a time."),
+            (&many, "", "You can add up to 100 different cards at a time. Clear some counts, add these, then do the rest."),
+            (&many, "&cost_by=total&cost=200", "Clear some counts and change the total to what these cards cost."),
             (&[("1", "4")], "&cost=cheap", "Type the cost as a dollar amount"),
+            (&[("1", "4")], "&cost_by=total&cost=70%25", "Type the total as a dollar amount"),
+            (&[("1", "4")], "&cost_by=total&cost=", "Type the total as a dollar amount"),
+            (&[("1", "4")], "&cost_by=market&cost=101", "Type a percent from 1 to 100"),
+            (&[("1", "4")], "&cost_by=market&cost=%2470", "Type a percent from 1 to 100"),
+            (&[("1", "4")], "&cost_by=market&cost=0.5", "Type a percent from 1 to 100"),
             (&[("3", "4")], "", "Nothing was added. Card 3: It doesn’t come in this condition."),
         ] {
             let form = intake_form(0, rows, &format!("intent=add{more}"));
@@ -33893,6 +34030,119 @@ async fn an_intake_that_cannot_be_sent_adds_nothing_and_keeps_what_was_typed() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("Nothing was added. Card 2: Thirteen is unlucky."), "{}", text(&html));
     assert!(html.contains(r#"name="count" value="13""#) && !html.contains(KEY), "{html}");
+}
+
+/// One cost for all the cards is shown for each card before it is added, and what is added is what was shown.
+#[tokio::test]
+async fn one_cost_for_many_cards_is_shown_before_it_is_added() {
+    let near_mint = json!([{ "dimensionId": "dim_condition", "optionId": "opt_near-mint" }]);
+    let line = |id: &str, copies: u64, market: Value| {
+        let options = if id == "cat_4" { json!([]) } else { near_mint.clone() };
+        json!({ "catalogItemId": id, "selectedOptions": options, "quantity": copies, "marketUnitAmount": market })
+    };
+    for script in [true, false] {
+        let pilot = Pilot::new().await;
+        let (_, _, html) = pilot.send(get("/account/inventory/add?q=time", Some("intake_all"))).await;
+        let words = text(&html);
+        for expected in ["Cost per card", "One total", "Percent of market value"] {
+            assert!(words.contains(expected), "{expected}: {words}");
+        }
+        assert!(html.contains(r#"<option value="each" selected>"#), "a cost per card, as before: {html}");
+
+        // A percentage, with a card on another page and one that has no market value.
+        let rows = [("1", "4"), ("2", ""), ("4", "2"), ("60", "1")];
+        let form = intake_form(50, &rows, "intent=add&cost_by=market&cost=70%25");
+        let (status, _, html) = pilot.send(post(ADD, "intake_all", &form, script)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let words = text(&html);
+        for expected in [
+            "Check what each card costs",
+            "70% of each card’s market value, saved as an estimate.",
+            "1 card has no market value. It’s added without a cost.",
+            "Card 1 4 copies $0.70 each",
+            "Card 4 2 copies No market value, so no cost",
+            "Card 60 1 copy $0.70 each",
+            "Nothing is added until you press Add to inventory.",
+        ] {
+            assert!(words.contains(expected), "{expected}: {words}");
+        }
+        assert!(intakes(&pilot).is_empty(), "nothing is added yet");
+        let asked = pilot.writes().pop().unwrap();
+        assert!(!asked.headers.contains_key("inventory-mutation-attempt"), "{asked:?}");
+        assert!(!asked.body.contains("marketUnitAmount"), "today's market values: {}", asked.body);
+
+        // Going back keeps all of it, at the same cards.
+        let back = hidden_form(&html).replace("intent=add", "intent=find");
+        let (status, _, kept) = pilot.send(post(ADD, "intake_all", &back, script)).await;
+        assert_eq!(status, StatusCode::OK, "{kept}");
+        assert!(text(&kept).contains("51 to 100 of 120") && kept.contains(r#"name="cost" value="70%""#), "{kept}");
+        assert!(kept.contains(r#"<option value="market" selected>"#) && !kept.contains(r#"name="market""#), "{kept}");
+        assert!(kept.contains(r#"value="cat_1""#) && kept.contains(r#"value="cat_4""#), "{kept}");
+
+        let (status, headers, _) = pilot.send(post(ADD, "intake_all", &hidden_form(&html), script)).await;
+        assert!(status.is_redirection() || headers.contains_key("corten-location"), "{status}: {headers:?}");
+        let sent = json!({
+            "storageLocationId": "loc_main", "acquisitionCostAmount": null, "acquisitionCostCurrencyCode": null,
+            "cost": { "kind": "market-rate-v2", "rateBps": 7000, "deductionCents": 0 },
+            "lines": [line("cat_1", 4, json!("1.00")), line("cat_4", 2, Value::Null), line("cat_60", 1, json!("60.00"))],
+        });
+        assert_eq!(intakes(&pilot).pop().unwrap().1, sent);
+
+        // One total, evenly because of the card without a market value, and by value without that card.
+        for (rows, how) in [
+            (
+                &[("1", "3"), ("4", "2")][..],
+                "$10.00 shared evenly between all copies, because we couldn’t get a market value for every card.",
+            ),
+            (&[("1", "3"), ("2", "2")], "$10.00 shared between your cards by market value."),
+        ] {
+            let form = intake_form(0, rows, "intent=add&cost_by=total&cost=10");
+            let (status, _, html) = pilot.send(post(ADD, "intake_all", &form, script)).await;
+            assert_eq!(status, StatusCode::OK, "{html}");
+            let words = text(&html);
+            assert!(words.contains(how) && words.contains("Card 1 3 copies 1 at $1.34, 2 at $1.33"), "{how}: {words}");
+            assert!(!words.contains("estimate"), "{words}");
+            pilot.send(post(ADD, "intake_all", &hidden_form(&html), script)).await;
+            let (_, sent) = intakes(&pilot).pop().unwrap();
+            assert_eq!(sent["cost"], json!({ "kind": "actual", "totalAmount": "10.00", "currencyCode": "USD" }));
+            assert_eq!(sent["lines"][0], line("cat_1", 3, json!("1.00")));
+        }
+
+        // A cost Inventory refuses names its card.
+        let form = intake_form(0, &[("1", "4"), ("2", "13")], "intent=add&cost_by=market&cost=70");
+        let (status, _, html) = pilot.send(post(ADD, "intake_all", &form, script)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(text(&html).contains("Nothing was added. Card 2: Thirteen is unlucky."), "{}", text(&html));
+
+        // One that cannot be worked out adds nothing and keeps what was typed.
+        let form = intake_form(0, &[("1", "4")], "intent=add&cost_by=total&cost=10");
+        let (status, _, html) = pilot.send(post(ADD, "intake_dark", &form, script)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+        assert!(text(&html).contains("We couldn’t work out what each card costs."), "{}", text(&html));
+        assert!(html.contains(r#"name="count" value="4""#) && html.contains(r#"<option value="total" selected>"#), "{html}");
+        assert_eq!(intakes(&pilot).len(), 3);
+    }
+}
+
+/// A cost shown stays the one shown when its add got no answer, so sending it again is the same add.
+#[tokio::test]
+async fn a_shown_cost_with_no_answer_is_sent_again_as_it_was() {
+    for script in [true, false] {
+        let pilot = Pilot::new().await;
+        let form = intake_form(0, &[("1", "4")], "intent=add&cost_by=market&cost=70");
+        let (_, _, html) = pilot.send(post(ADD, "intake_lost", &form, script)).await;
+        let (status, _, html) = pilot.send(post(ADD, "intake_lost", &hidden_form(&html), script)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
+        let words = text(&html);
+        assert!(words.contains("Nothing is added twice.") && words.contains("Card 1 4 copies $0.70 each"), "{words}");
+        assert!(!words.contains("Nothing is added until"), "it is not known: {words}");
+        pilot.send(post(ADD, "intake_lost", &hidden_form(&html), script)).await;
+        let sent = intakes(&pilot);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0], sent[1], "the same add, at the cost shown");
+        let previews = pilot.writes().len() - sent.len();
+        assert_eq!(previews, 1, "the cost is not worked out again");
+    }
 }
 
 /// An add with no answer may have been kept, so it is only ever sent again as itself.
