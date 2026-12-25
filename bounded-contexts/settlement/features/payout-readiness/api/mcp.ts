@@ -1,5 +1,6 @@
 import { createActorEventStoreContext } from "@chase-sets/platform-runtime/auth";
 import { ensureMcpActorAccount, readMcpStringArgument, type McpToolHandler } from "@chase-sets/platform-runtime/mcp";
+import { readCommandKey } from "@chase-sets/primitives/command-key";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import type { PayoutReadinessServices } from "./runtime";
 
@@ -20,6 +21,16 @@ function readRequiredString(args: Readonly<Record<string, unknown>>, key: string
   }
 
   return value;
+}
+
+/** The key goes to the payout provider in a request header, which carries only printable ASCII. */
+function readProviderCommandKey(value: unknown) {
+  const { key, error } = readCommandKey(value);
+  if (error !== null) throw new Error(error);
+  if (!/^[\x20-\x7e]+$/.test(key)) {
+    throw new Error("The idempotency key can use only letters without accents, digits, spaces and common punctuation.");
+  }
+  return key;
 }
 
 function requirePermission(actor: Readonly<{ permissions: readonly string[] }>, permission: string) {
@@ -78,7 +89,7 @@ export function createSettlementPayoutReadinessMcpHandlers(
         contactEmail: readMcpStringArgument(args, "contactEmail"),
         returnUrl: readHostedUrl(args, "returnUrl"),
         refreshUrl: readHostedUrl(args, "refreshUrl"),
-        idempotencyKey: readRequiredString(args, "idempotencyKey"),
+        idempotencyKey: readProviderCommandKey(args.idempotencyKey),
       },
       createActorEventStoreContext(scopedActor),
     );

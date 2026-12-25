@@ -1,5 +1,6 @@
 export const notificationPreferencesEnglishTranslations = {
   "notifications.api.preference.invalid": "Notification preference is not supported.",
+  "notifications.api.preference.unreadable": "The request body does not say whether the preference is on.",
   "notifications.features.notificationCenter.ui.shell.preference.email.description":
     "Allow email delivery for eligible marketplace updates.",
   "notifications.features.notificationCenter.ui.shell.preference.email.label": "Email notifications",
