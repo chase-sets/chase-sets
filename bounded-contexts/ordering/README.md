@@ -52,9 +52,8 @@ Buyer and seller self-service cancellation are documented in [Self-Service Purch
 ## Incoming Dependencies
 
 - Identity for transaction-party account references
-- Marketplace for active product supply and accepted offer decisions
+- Marketplace for active product supply and accepted offer decisions, and Checkout for Sell List sales that ended with part of an acceptance batch
 - Inventory reservation outcome events for post-commitment hold execution and release
-- Checkout for Sell List sales that ended before a whole acceptance batch was accepted
 - Payments for refund progress and actual per-order refunded amounts
 - Platform Operations for support case resolution context
 - Settlement for reconciled proceeds-hold release facts
