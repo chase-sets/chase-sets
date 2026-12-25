@@ -5,19 +5,24 @@ import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runStagingBuyNowProbes } from "./staging-buy-now-probes.mjs";
 
-const passed = { finalState: "pass", promotionDecision: "promote", failureReason: null, readyLatencyMs: 3954 };
-const late = {
+const passed = JSON.stringify({
+  finalState: "pass",
+  promotionDecision: "promote",
+  failureReason: null,
+  readyLatencyMs: 3954,
+});
+const late = JSON.stringify({
   finalState: "temporary",
   promotionDecision: "warn",
   failureReason: "ready-slo-exceeded",
   readyLatencyMs: 12_000,
-};
-const broken = {
+});
+const broken = JSON.stringify({
   finalState: "fail",
   promotionDecision: "abort",
   failureReason: "permanent-not-found",
   readyLatencyMs: null,
-};
+});
 const evidencePath = (flow) => `artifacts/release-health/${flow}-buy-now-freshness-probe.json`;
 
 describe("staging Buy Now probes", () => {
@@ -51,7 +56,7 @@ describe("staging Buy Now probes", () => {
         calls.push({ args, options });
         const flow = args[args.indexOf("--flow") + 1];
         const [exit, evidence] = { guest, account }[flow];
-        if (evidence) writeFileSync(join(root, evidencePath(flow)), JSON.stringify(evidence));
+        if (evidence !== null) writeFileSync(join(root, evidencePath(flow)), evidence);
         return exit;
       },
     });
@@ -127,6 +132,9 @@ describe("staging Buy Now probes", () => {
     ["a probe cannot start", { guest: [2, null] }, "guest exit 2, account exit 0"],
     ["a probe is killed after it wrote a passing result", { guest: ["SIGKILL", passed] }, "guest exit SIGKILL"],
     ["a probe leaves no evidence", { account: [0, null] }, "guest exit 0, account exit 0"],
+    ["a probe leaves an empty file", { account: [0, ""] }, "guest exit 0, account exit 0"],
+    ["a probe leaves a damaged file", { account: [0, passed.slice(0, -1)] }, "guest exit 0, account exit 0"],
+    ["a probe leaves a file without a result", { account: [0, "null"] }, "guest exit 0, account exit 0"],
   ])("stops the release when %s, after probing both flows", (_case, flows, message) => {
     const result = run(flows);
 
@@ -178,7 +186,7 @@ describe("staging Buy Now probes", () => {
     const result = runCommand({
       pnpm: `echo "$1 $2 $3" >> calls
 for out; do :; done
-echo '${JSON.stringify(status ? broken : passed)}' > "$out"
+echo '${status ? broken : passed}' > "$out"
 ${end}`,
     });
 

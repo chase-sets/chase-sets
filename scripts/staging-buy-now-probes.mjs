@@ -3,7 +3,7 @@
 // whether that release may go on. It imports only Node built-ins because Platform Deploy extracts this
 // one file from the workflow's commit; the probe itself comes from the release in the workspace.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
+import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -13,6 +13,15 @@ function runProbe(args, { cwd }) {
   const result = spawnSync("pnpm", ["run", "guest-buy-now:freshness-probe", "--", ...args], { cwd, stdio: "inherit" });
   if (result.error) throw result.error;
   return result.status ?? result.signal;
+}
+
+// A probe that leaves no readable evidence has shown nothing, so its flow counts as a stop below.
+function readEvidence(path) {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) ?? {};
+  } catch {
+    return {};
+  }
 }
 
 function timestamp(now) {
@@ -53,7 +62,7 @@ export function runStagingBuyNowProbes(env, { root, probe = runProbe, now = () =
   const completedAt = timestamp(now);
 
   const results = runs.map(({ path, ...run }) => {
-    const evidence = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+    const evidence = readEvidence(path);
     return {
       ...run,
       finalState: evidence.finalState ?? "unknown",
