@@ -308,6 +308,7 @@
     "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/pick-orders.ts",
     "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/pick-queue.ts",
     "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/projection.ts",
+    "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/ship-to-corrections.ts",
     "bounded-contexts/fulfillment/features/return-shipments/api/support-return-label-workflow.ts",
     "bounded-contexts/fulfillment/features/return-shipments/api/tracking-ingestion.ts",
     "bounded-contexts/fulfillment/features/return-shipments/integrations/support/support-source-projection.ts",
