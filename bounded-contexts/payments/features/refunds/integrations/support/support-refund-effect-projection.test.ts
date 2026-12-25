@@ -219,6 +219,59 @@ describe("payments support refund effect projection", () => {
     expect(insertCall?.[0]).not.toContain("awaiting-return");
   });
 
+  it.each([
+    [
+      "support.support-request.resolved",
+      {
+        resolution: {
+          resolutionType: "partial-refund",
+          refundAmount: "5.00",
+          summary: "Partial refund.",
+          resolvedAt: "2026-05-31T14:00:00.000Z",
+        },
+      },
+    ],
+    ["support.support-request.return-refund-released", { releasedAt: "2026-06-06T00:00:00.000Z" }],
+  ])("derives the refund id from the support request on %s", async (type, data) => {
+    const issueRefund = vi.fn(async (params: { refundId: string }) => ({
+      outcome: "requested",
+      refundId: params.refundId,
+      version: 1,
+      amount: "5.00",
+    }));
+    const db = {
+      // The effect row never holds an earlier refund id.
+      query: vi.fn(async (sql: string, params: readonly unknown[] = []) => {
+        if (sql.includes("SELECT requested_amount")) {
+          return { rows: [{ requested_amount: "5.00", return_shipping_deduction_amount: "0.00" }] };
+        }
+        if (sql.includes("FROM payments_payment_pages")) {
+          return { rows: [{ payment_id: "pay_1", order_refund_caps: [], order_refunded_amounts: [] }] };
+        }
+        if (sql.includes("FROM payments_order_inputs")) {
+          return { rows: [{ order_id: "ord_1", total_amount: "12.00" }] };
+        }
+        if (sql.includes("INSERT INTO payments_support_refund_effects")) {
+          return { rowCount: 1, rows: [{ support_request_id: "sup_01ABC", refund_id: params[4] }] };
+        }
+        if (sql.includes("SET refund_id = COALESCE(refund_id, $2)")) {
+          return { rowCount: 1, rows: [{ refund_id: params[1] }] };
+        }
+        return { rows: [], rowCount: 0 };
+      }),
+    };
+    const handlers = buildPaymentsSupportRefundEffectHandlers(db as never, { issueRefund } as never);
+    const event = { ...baseEvent(), type, data: { supportRequestId: "sup_01ABC", orderId: "ord_1", ...data } } as never;
+
+    await handlers[type]?.(event);
+    await handlers[type]?.(event);
+
+    expect(issueRefund.mock.calls.map(([params]) => params.refundId)).toEqual([
+      "rfd_support_01ABC",
+      "rfd_support_01ABC",
+    ]);
+  });
+
   it("does not issue a support refund for a cancel-order resolution (handled by order cancellation)", async () => {
     const issueRefund = vi.fn(async () => ({ outcome: "requested", refundId: "rfd_1", version: 1, amount: "12.00" }));
     const db = {

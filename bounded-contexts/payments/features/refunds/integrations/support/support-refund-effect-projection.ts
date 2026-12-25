@@ -1,12 +1,12 @@
 import type { ProjectorHandlerMap } from "@chase-sets/event-core/projector";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { createId, type PaymentId } from "@chase-sets/primitives/typed-ids";
+import type { PaymentId } from "@chase-sets/primitives/typed-ids";
 import { normalizeSupportRequestRefundReleasedV1 } from "@chase-sets/event-core/platform-coverage-facts";
 import type { RefundId } from "../../../../support/runtime-support/common";
 import type { RefundServices } from "../../api/runtime";
 import type { RefundCausationInput } from "../../domain/causation";
-import { refundIdForRemedy } from "../../domain/causation";
+import { refundIdForRemedy, refundIdForSupportRequest } from "../../domain/causation";
 import { getCapturedPaymentByOrderId, getOrderPaymentInput } from "../../../payments/read-model/queries";
 import { recordRefundEffectFailure } from "../refund-effect-retry";
 import {
@@ -496,7 +496,7 @@ export function buildPaymentsSupportRefundEffectHandlers(
         supportRequestId: data.supportRequestId,
         orderId: data.orderId,
         paymentId: payment.payment_id,
-        refundId: createId("rfd") as RefundId,
+        refundId: refundIdForSupportRequest(data.supportRequestId) as RefundId,
         resolutionType: data.resolution.resolutionType,
         amount,
         now: data.resolution.resolvedAt,
@@ -721,7 +721,7 @@ export function buildPaymentsSupportRefundEffectHandlers(
 
       const claimed = await claimReturnRefundRelease(db, {
         supportRequestId: data.supportRequestId,
-        refundId: createId("rfd") as RefundId,
+        refundId: refundIdForSupportRequest(data.supportRequestId) as RefundId,
         now: data.releasedAt,
       });
       if (!claimed) {

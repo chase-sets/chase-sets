@@ -18,6 +18,25 @@ export class ProviderAdapterError extends Error {
   }
 }
 
+/**
+ * The provider did not answer in time, so the caller does not know whether a write took effect. It
+ * carries no `providerStatus`, because only an answer from the provider can be a refusal. Repeat a
+ * write only with its original idempotency key.
+ */
+export class ProviderTimeoutError extends ProviderAdapterError {
+  public readonly code = "provider_timeout";
+
+  public constructor(timeoutMs: number) {
+    super("provider_unavailable", `The provider did not answer within ${timeoutMs / 1000} seconds.`);
+  }
+}
+
+/** Whether the provider answered that it will not do this. Any other failure leaves the outcome unknown. */
+export function isProviderRefusal(error: unknown): boolean {
+  const status = error instanceof ProviderAdapterError ? error.providerStatus : undefined;
+  return status !== undefined && status >= 400 && status < 500 && status !== 409 && status !== 429;
+}
+
 export type ProviderWebhookEndpoint = "payments" | "settlement" | "channels-ebay-account-deletion";
 
 export type ProviderWebhookFailureClass =
@@ -144,4 +163,31 @@ export function providerFailureCategoryFromText(
     return "configuration";
   }
   return fallback;
+}
+
+export function providerFailureCategory(message: string, status: number): ProviderFailureCategory {
+  return providerFailureCategoryFromText(message, providerFailureCategoryFromHttpStatus(status));
+}
+
+/**
+ * Sends one request and reads its JSON answer. `timeoutMs` covers both, so an answer that starts and
+ * then stalls also ends in a `ProviderTimeoutError`. A body that is not JSON is returned as null.
+ */
+export async function requestProviderJson(timeoutMs: number, url: string, init: RequestInit) {
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(new ProviderTimeoutError(timeoutMs)), timeoutMs);
+  const signal = init.signal ? AbortSignal.any([init.signal, timeout.signal]) : timeout.signal;
+  try {
+    // Nothing may be awaited before this call: a caller can check a send deadline just before it.
+    const response = await fetch(url, { ...init, signal });
+    const body = await response.json().catch(() => {
+      signal.throwIfAborted();
+      return null;
+    });
+    return { response, body };
+  } catch (error) {
+    throw signal.aborted ? signal.reason : error;
+  } finally {
+    clearTimeout(timer);
+  }
 }

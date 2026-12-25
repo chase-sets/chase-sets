@@ -709,6 +709,8 @@ export const pricingEnglishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.filter.all": "All activity",
   "pricing.features.repricingPolicies.ui.activity.filterLabel": "{label} · {count}",
   "pricing.features.repricingPolicies.ui.activity.column.listing": "Listing",
+  "pricing.features.repricingPolicies.ui.activity.listing.missing": "We can't find this listing",
+  "pricing.features.repricingPolicies.ui.activity.listing.unnamed": "Listing name unavailable",
   "pricing.features.repricingPolicies.ui.activity.column.result": "Result",
   "pricing.features.repricingPolicies.ui.activity.column.anchor": "Started from",
   "pricing.features.repricingPolicies.ui.activity.column.price": "Price",

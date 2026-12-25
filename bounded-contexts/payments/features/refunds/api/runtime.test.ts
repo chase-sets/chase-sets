@@ -9,6 +9,7 @@ import type {
 } from "@chase-sets/event-core/storage";
 import { ZERO_GLOBAL_POSITION, type StoredEvent } from "@chase-sets/event-core/storage";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import { ProviderAdapterError, ProviderTimeoutError } from "@chase-sets/http/provider-errors";
 import { createRefundRuntime as createRuntime } from "./runtime";
 
 function createRefundRuntime(deps: Omit<Parameters<typeof createRuntime>[0], "runPaymentTransaction" | "handlers">) {
@@ -306,6 +307,37 @@ describe("refund runtime money safety", () => {
 
     expect(result.outcome).toBe("gateway-failed");
     expect(createRefund).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["no answer", new ProviderTimeoutError(10_000), []],
+    ["a request already in progress", new ProviderAdapterError("unknown", "In progress.", 409), []],
+    ["a server error", new ProviderAdapterError("provider_unavailable", "Try again.", 500), []],
+    ["a refusal", new ProviderAdapterError("provider_declined", "Refused.", 400), ["payments.refund-failed"]],
+  ])("records a refund as failed only when the processor refused it: %s", async (_case, failure, recorded) => {
+    const eventStore = createInMemoryEventStore(capturedPaymentEvents());
+    const services = createRefundRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: { query: vi.fn(async () => ({ rows: [capturedPaymentRowFresh()] })) } as never,
+      processorGateway: { createRefund: vi.fn().mockRejectedValue(failure) } as never,
+    });
+
+    const result = await services.issueRefund(
+      {
+        refundId: "rfd_outcome" as never,
+        paymentId: "pay_1" as never,
+        orderIds: ["ord_1"],
+        amount: "10.00",
+        reason: "Support sup_1: refund approved",
+        capToRemainingRefundable: true,
+      },
+      refundContext,
+    );
+
+    expect(result).toMatchObject({ outcome: "gateway-failed", failureMessage: failure.message });
+    const events = await eventStore.readStream({ streamId: "payments.refund-rfd_outcome" as never });
+    expect(events.map((event) => event.eventType)).toEqual(["payments.refund-requested", ...recorded]);
   });
 
   it("retries a transient gateway failure with the same refund id and refunds exactly once", async () => {

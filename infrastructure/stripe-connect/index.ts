@@ -4,7 +4,7 @@ import type {
   MoneyMovementWebhookEvent,
   ProviderPayoutReadiness,
 } from "@chase-sets/money-movement";
-import { STRIPE_API_VERSION } from "@chase-sets/stripe-config";
+import { STRIPE_API_VERSION, STRIPE_REQUEST_TIMEOUT_MS } from "@chase-sets/stripe-config";
 import { moneyToCents } from "@chase-sets/primitives/money";
 import {
   executeGovernedProviderWrite,
@@ -17,9 +17,9 @@ import {
 } from "@chase-sets/evidence-window-provider-write";
 import {
   ProviderAdapterError,
-  providerFailureCategoryFromHttpStatus,
-  providerFailureCategoryFromText,
+  providerFailureCategory,
   ProviderWebhookError,
+  requestProviderJson,
 } from "@chase-sets/http/provider-errors";
 
 export type StripeConnectMoneyMovementOptions = GovernedProviderWriteOptions &
@@ -662,7 +662,7 @@ function providerFailureCategoryFromStripeError(message: string, status: number,
     return "provider_declined";
   }
 
-  return providerFailureCategoryFromText(classifiedText, providerFailureCategoryFromHttpStatus(status));
+  return providerFailureCategory(classifiedText, status);
 }
 
 function normalizeContactEmail(value: string | null | undefined) {
@@ -718,11 +718,11 @@ export function createStripeConnectMoneyMovementGateway(
       headers.set("Stripe-Account", init.stripeAccount);
     }
 
-    const response = await fetch(`${apiBaseUrl}${path}`, {
+    // Every Stripe Connect request goes through here, so none can wait without a limit.
+    const { response, body } = await requestProviderJson(STRIPE_REQUEST_TIMEOUT_MS, `${apiBaseUrl}${path}`, {
       ...init,
       headers,
     });
-    const body = await response.json().catch(() => null);
 
     if (!response.ok) {
       const stripeError =

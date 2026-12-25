@@ -83,6 +83,7 @@ function selectedProjection(
     /** Blocked streams of the group's one subscription. */
     blocked: 0,
   };
+  const markerRestores: unknown[] = [];
   const eventTypes = ["checkout.started"];
   const sub = {
     ...original.subscriptionRunners[0],
@@ -113,9 +114,17 @@ function selectedProjection(
               ]
             : [],
         }) as never,
-      connect: async () => {
-        throw new Error("unused");
-      },
+      // Only restoring a lost zero marker opens a transaction here.
+      connect: async () => ({
+        query: async (sql: string, params?: readonly unknown[]) => {
+          if (sql.startsWith("INSERT INTO event_projection_recovery_markers")) {
+            markerRestores.push(params?.[0]);
+            if (state.position === 0n) state.marker ??= 0n;
+          }
+          return { rows: [] } as never;
+        },
+        release: () => {},
+      }),
     },
     refreshStatus: async () => ({
       ...original.getStatus(),
@@ -196,6 +205,7 @@ function selectedProjection(
   });
   return {
     state,
+    markerRestores,
     applied,
     projection,
     group,
@@ -542,6 +552,31 @@ describe("delegated projection wakes", () => {
     f.state.marker = null;
     await expect(f.dispatch.pass()).rejects.toThrow("handback required");
     expect(f.port.run).toHaveBeenCalledTimes(1);
+  });
+  it("restores a lost zero marker once, before the host runs and without needing it to", async () => {
+    let now = 0;
+    const f = selectedProjection({ dispatch: { now: () => now } });
+    f.state.position = f.state.head = 0n;
+    f.state.marker = 0n;
+    f.projection.setPosition(0n);
+    f.port.run.mockImplementation(async () => f.applied(0n));
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "applied" });
+    expect(f.markerRestores).toEqual([]);
+    // A crash truncates the marker while the source stays empty, so no pass calls the host.
+    f.state.marker = null;
+    now = IDLE_HOST_PASS_INTERVAL_MS - 1;
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "satisfied" });
+    expect(f.state.marker).toBe(0n);
+    expect(f.markerRestores).toEqual([f.binding.checkpointKey]);
+    expect(await f.dispatch.pass()).toMatchObject({ kind: "satisfied" });
+    expect(f.markerRestores).toHaveLength(1);
+    expect(f.port.run).toHaveBeenCalledTimes(1);
+    // A lost marker past 0 is the group recovery's to handle, never restored here.
+    f.state.position = f.state.head = 5n;
+    f.projection.setPosition(5n);
+    f.state.marker = null;
+    await expect(f.dispatch.pass()).rejects.toThrow("handback required");
+    expect(f.markerRestores).toHaveLength(1);
   });
   it("asks for recovery on a seeded checkpoint with no generation or revision, which the leased reset replaces", async () => {
     const f = selectedProjection();
