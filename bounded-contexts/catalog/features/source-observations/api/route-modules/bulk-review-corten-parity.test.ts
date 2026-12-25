@@ -2,6 +2,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
+import { OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE } from "../source-observation-runtime-contracts";
 import type { SourceObservationBulkJobReader } from "./bulk-review-job-routes";
 import { bulkStatusProbePath, executeBulkProbe, mountBulkStatus } from "./bulk-review-status-parity.test-support";
 import { context, viewOnlyActor } from "./route-test-harness";
@@ -50,6 +51,12 @@ const failedLegacyCandidate = {
   job_id: "job_old",
   job_kind: "merge-candidate-promote",
   payload: { scopeRecordId: "scope_fixture", reason: null },
+};
+const cancelledCandidate = {
+  ...failedCandidate,
+  job_id: "job_cancelled",
+  progress: { phase: "cancelled", completed: 1, total: 3, currentName: null, status: null },
+  error_message: OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE,
 };
 const foreign = {
   ...observation,
@@ -100,6 +107,12 @@ const cases: Scenario[] = [
   { name: "owned opaque ID", suffix: "job%2F%25+", replies: [[observation]], status: 200 },
   { name: "owned HEAD", suffix: "job%2F%25+", method: "HEAD", replies: [[observation]], status: 200 },
   { name: "two-stage versioned status", suffix: "job_candidate", replies: [[candidate], [candidate]], status: 200 },
+  {
+    name: "status of a candidate job an operator cancelled",
+    suffix: "job_cancelled",
+    replies: [[cancelledCandidate], [cancelledCandidate]],
+    status: 200,
+  },
   { name: "foreign status equals absent", suffix: "job%2F%25+", replies: [[foreign], [foreign]], status: 404 },
   { name: "absent status", suffix: "job_missing", replies: [[], []], status: 404 },
   { name: "failed first storage read never falls back", suffix: "job_candidate", replies: [null], status: 500 },
@@ -236,6 +249,13 @@ const cases: Scenario[] = [
     failedCandidates: true,
     suffix: "?scopeRecordId=+scope_fixture+&scopeRecordId=foreign&kind=invalid&status=completed&tenantId=foreign",
     replies: [[failedCandidate, failedLegacyCandidate]],
+    status: 200,
+  },
+  {
+    name: "failed list tells an operator's cancel from a failure",
+    failedCandidates: true,
+    suffix: "?scopeRecordId=scope_fixture",
+    replies: [[cancelledCandidate, failedCandidate]],
     status: 200,
   },
   {

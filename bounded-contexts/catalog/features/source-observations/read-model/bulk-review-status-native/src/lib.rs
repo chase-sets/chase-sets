@@ -2,6 +2,8 @@
 //! Host permissions and the tenant/account/user context are resolved upstream.
 
 mod application_result;
+#[cfg(test)]
+mod cancellation_tests;
 pub mod list;
 pub mod outcome;
 pub mod read;
@@ -18,6 +20,10 @@ pub const STATUS_SQL: &str = concat!(
     "         WHERE job_id = $1",
 );
 
+/// Durable jobs have no cancelled state. An operator's cancel of a candidate
+/// job is stored as a failed job with this message.
+const OPERATOR_CANCELLED: &str = "Operator cancelled candidate review job.";
+
 fn public_job(mut shape: Map<String, Value>, row: &Value, progress: Value, result: Value) -> Value {
     shape.extend([
         ("jobId".to_owned(), row["job_id"].clone()),
@@ -31,6 +37,48 @@ fn public_job(mut shape: Map<String, Value>, row: &Value, progress: Value, resul
         ("updatedAt".to_owned(), row["updated_at"].clone()),
     ]);
     Value::Object(shape)
+}
+
+/// A Merge Candidate job as both the status and the list readers show it.
+fn candidate_job(
+    kind: &str,
+    row: &Value,
+    payload: &Value,
+    progress: Value,
+    result: Value,
+) -> Result<Value, InvalidJob> {
+    let shape = candidate(kind, payload, &result)?;
+    let cancellation = operator_cancellation(row, &progress)?;
+    let mut job = public_job(shape, row, progress, result);
+    if let Some(cancellation) = cancellation {
+        job["status"] = json!("cancelled");
+        job["errorMessage"] = Value::Null;
+        job["cancellation"] = cancellation;
+    }
+    Ok(job)
+}
+
+fn operator_cancellation(row: &Value, progress: &Value) -> Result<Option<Value>, InvalidJob> {
+    if row["status"] != "failed" || row["error_message"] != OPERATOR_CANCELLED {
+        return Ok(None);
+    }
+    let progress = progress.as_object().ok_or(InvalidJob::StoredRecord)?;
+    let count = |key: &str| {
+        progress
+            .get(key)
+            .map(|count| count.as_i64().ok_or(InvalidJob::StoredRecord))
+            .transpose()
+    };
+    let (done, total) = (count("completed")?, count("total")?);
+    // Without a stored count the incumbent omits `done` or answers null for `left`.
+    let left = total
+        .zip(done)
+        .map(|(total, done)| total.saturating_sub(done).max(0));
+    let mut cancellation = Map::from_iter([("left".to_owned(), json!(left))]);
+    if let Some(done) = done {
+        cancellation.insert("done".to_owned(), json!(done));
+    }
+    Ok(Some(Value::Object(cancellation)))
 }
 
 #[derive(Clone, Copy)]
@@ -89,24 +137,20 @@ pub fn status_from_row(
     if !context_matches {
         return Ok(None);
     }
-    let shape = match (stage, kind) {
+    let (progress, result) = (progress.into_owned(), result.into_owned());
+    let job = match (stage, kind) {
         (ReadStage::Observation, "promote" | "reject" | "defer" | "reapply") => {
-            observation(payload.as_ref())?
+            public_job(observation(payload.as_ref())?, row, progress, result)
         }
         (
             ReadStage::MergeCandidate,
             "merge-candidate-promote"
             | "merge-candidate-defer"
             | "merge-candidate-promote-application-v1",
-        ) => candidate(kind, payload.as_ref(), result.as_ref())?,
+        ) => candidate_job(kind, row, payload.as_ref(), progress, result)?,
         _ => return Ok(None),
     };
-    Ok(Some(public_job(
-        shape,
-        row,
-        progress.into_owned(),
-        result.into_owned(),
-    )))
+    Ok(Some(job))
 }
 
 fn trim_js(text: &str) -> &str {

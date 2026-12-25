@@ -6,9 +6,10 @@ import {
   createMultiContextTestPools,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { durableJobSchemaSql } from "@chase-sets/platform-runtime/durable-job-store";
+import { createPostgresDurableJobStore, durableJobSchemaSql } from "@chase-sets/platform-runtime/durable-job-store";
 import { errorHandler } from "@chase-sets/platform-runtime/error-handler";
 import { expect, it, vi } from "vitest";
+import { OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE } from "../source-observation-runtime-contracts";
 import {
   bulkStatusProbePath,
   bulkStatusTables,
@@ -59,7 +60,7 @@ function configuration(url?: string, marker?: string, binary?: string) {
 async function assertDatabase(db: PgQueryable, marker: string) {
   const result = await db.query(
     `SELECT current_user::text AS role,
-            pg_catalog.current_setting('server_version_num')::integer / 10000 AS major,
+            pg_catalog.current_setting('server_version_num')::integer / 10000 IN (16, 18) AS supported,
             pg_catalog.shobj_description(oid, 'pg_database') = $2 AS marked,
             pg_catalog.pg_get_userbyid(datdba) = current_user AS owned,
             pg_catalog.to_regclass('catalog_source_observation_bulk_review_jobs') IS NULL
@@ -69,7 +70,7 @@ async function assertDatabase(db: PgQueryable, marker: string) {
       WHERE datname = $1 AND datname = pg_catalog.current_database()`,
     [database, markerPrefix + marker],
   );
-  if (!isDeepStrictEqual(result.rows, [{ role: database, major: 18, marked: true, owned: true, empty: true }])) {
+  if (!isDeepStrictEqual(result.rows, [{ role: database, supported: true, marked: true, owned: true, empty: true }])) {
     throw new Error("Bulk status PostgreSQL parity refused an unbound or nonempty database.");
   }
 }
@@ -147,16 +148,22 @@ it("admits only explicit local configuration and refuses partial or foreign targ
   expect(() => configuration(local, marker, "./relative")).toThrow("local absolute");
 });
 
-it("requires the external marker, owner, PG18 and no pre-existing fixture table", async () => {
+it("requires the external marker, owner, a supported PostgreSQL and no pre-existing fixture table", async () => {
   const marker = "b".repeat(64);
-  const identity = { role: database, major: 18, marked: true, owned: true, empty: true };
+  const identity = { role: database, supported: true, marked: true, owned: true, empty: true };
   const query = vi.fn().mockResolvedValue({ rows: [identity] });
   await expect(assertDatabase({ query }, marker)).resolves.toBeUndefined();
   expect(query).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("pg_catalog.pg_database"), [
     database,
     markerPrefix + marker,
   ]);
-  for (const invalid of [{ role: "foreign" }, { major: 17 }, { marked: false }, { owned: false }, { empty: false }]) {
+  for (const invalid of [
+    { role: "foreign" },
+    { supported: false },
+    { marked: false },
+    { owned: false },
+    { empty: false },
+  ]) {
     query.mockResolvedValueOnce({ rows: [{ ...identity, ...invalid }] });
     await expect(assertDatabase({ query }, marker)).rejects.toThrow("unbound or nonempty");
   }
@@ -371,6 +378,30 @@ async function seed(db: PgQueryable) {
   }
 }
 
+// The incumbent store ends the job, so both readers get the row an operator's
+// cancel really leaves.
+async function seedCancelledCandidate(db: PgQueryable, jobId: string, scopeRecordId: string) {
+  await db.query(
+    `INSERT INTO catalog_source_observation_bulk_review_jobs
+       (job_id, job_kind, status, payload, event_context, created_at, updated_at)
+     VALUES ($1, $2, 'running', $3::jsonb, $4::jsonb, $5::timestamptz, $5::timestamptz)`,
+    [
+      jobId,
+      applicationKind,
+      JSON.stringify({ ...application, scopeRecordId }),
+      JSON.stringify(context),
+      boundaryTimestamp,
+    ],
+  );
+  const store = createPostgresDurableJobStore({ query: (sql, values) => db.query(sql, values) }, bulkStatusTables);
+  const stored = await store.cancel({
+    jobId,
+    progress: { phase: "cancelled", completed: 1, total: 3, currentName: null, status: null },
+    errorMessage: OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE,
+  });
+  expect(stored?.status).toBe("failed");
+}
+
 async function seedFailedCandidates(db: PgQueryable) {
   const payload = { scopeRecordId: failedScope, reason: null };
   const newer = "2026-12-01T04:05:02.987654Z";
@@ -409,6 +440,7 @@ async function seedFailedCandidates(db: PgQueryable) {
       [id, kind, status, JSON.stringify(data), JSON.stringify(actor), created],
     );
   }
+  await seedCancelledCandidate(db, "failed_cancelled", failedScope);
 }
 
 async function compareStored(
@@ -456,7 +488,11 @@ async function compareStored(
   return body;
 }
 
-type Page = { items: { jobId: string; promotionApplicationVersion?: number | null }[]; count: number; cursor?: string };
+type Page = {
+  items: { jobId: string; promotionApplicationVersion?: number | null; status: string }[];
+  count: number;
+  cursor?: string;
+};
 
 async function compareLists(db: PgQueryable, executable: string) {
   const compare = async (index: number, count: number, target?: string) => {
@@ -490,10 +526,11 @@ async function compareFailedLists(db: PgQueryable, executable: string) {
   expect(page.count).toBe(50);
   expect(page).not.toHaveProperty("total");
   expect(page).not.toHaveProperty("cursor");
-  expect(page.items.map((job) => [job.jobId, job.promotionApplicationVersion])).toStrictEqual([
-    ["failed_v1", 1],
-    ["failed_defer", null],
-    ...Array.from({ length: 48 }, (_, i) => ["failed_" + String(52 - i).padStart(3, "0"), null]),
+  expect(page.items.map((job) => [job.jobId, job.promotionApplicationVersion, job.status])).toStrictEqual([
+    ["failed_v1", 1, "failed"],
+    ["failed_defer", null, "failed"],
+    ["failed_cancelled", 1, "cancelled"],
+    ...Array.from({ length: 47 }, (_, i) => ["failed_" + String(52 - i).padStart(3, "0"), null, "failed"]),
   ]);
   const absent = failedList(missingFailedScope);
   expect(await compareStored(db, executable, absent.target, absent.expected, 200, [0])).toStrictEqual({
@@ -501,6 +538,18 @@ async function compareFailedLists(db: PgQueryable, executable: string) {
     count: 0,
   });
   await compareStored(db, executable, target, expected, 200, [50], "HEAD");
+}
+
+async function compareCancelledStatus(db: PgQueryable, executable: string) {
+  const id = "cancelled";
+  await seedCancelledCandidate(db, id, "scope_fixture_cancelled");
+  const expected: Expected = { statement: "status", parameters: [id], count: 2 };
+  expect(await compareStored(db, executable, path + id, expected, 200, [1, 1])).toMatchObject({
+    jobId: id,
+    status: "cancelled",
+    errorMessage: null,
+    cancellation: { done: 1, left: 2 },
+  });
 }
 
 it.skipIf(!config)(
@@ -554,6 +603,7 @@ it.skipIf(!config)(
           // history witnesses, while retaining one transaction and one DB run.
           await seedFailedCandidates(db);
           await compareFailedLists(db, config.binary);
+          await compareCancelledStatus(db, config.binary);
         } finally {
           await db.query("ROLLBACK");
         }

@@ -1,5 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { expect, it, vi } from "vitest";
+import { OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE } from "../source-observation-runtime-contracts";
 import { bulkStatusProbePath, mountBulkStatus, observeBulkStatus } from "./bulk-review-status-parity.test-support";
 import { context, viewOnlyActor } from "./route-test-harness";
 
@@ -82,6 +83,12 @@ const legacy = {
     outcomes: [{ status: "promoted" }],
   },
 };
+const cancelled = {
+  ...application,
+  status: "failed",
+  progress: { phase: "cancelled", completed: 1, total: 3, currentName: null, status: null },
+  error_message: OPERATOR_CANCELLED_MERGE_CANDIDATE_BULK_JOB_MESSAGE,
+};
 const foreignAccount = { ...context, audit: { ...context.audit, forAccountId: "acc_other" } };
 const foreignUser = { ...context, audit: { ...context.audit, performedByUserId: "usr_other" } };
 const foreignTenant = { ...context, tenantId: "tnt_other" };
@@ -148,6 +155,47 @@ it.skipIf(!binary).each([
     status: 200,
   },
   {
+    name: "a promotion an operator cancelled, with what was done and left",
+    rows: [null, cancelled],
+    status: 200,
+    job: { status: "cancelled", errorMessage: null, cancellation: { done: 1, left: 2 } },
+  },
+  {
+    name: "a cancelled deferral with nothing left",
+    rows: [
+      null,
+      {
+        ...legacy,
+        job_kind: "merge-candidate-defer",
+        status: "failed",
+        progress: JSON.stringify({ ...cancelled.progress, completed: 4 }),
+        result: null,
+        error_message: cancelled.error_message,
+      },
+    ],
+    status: 200,
+    job: { status: "cancelled", errorMessage: null, cancellation: { done: 4, left: 0 } },
+  },
+  {
+    name: "a cancelled promotion whose counts were never stored",
+    rows: [null, { ...cancelled, progress: {} }],
+    status: 200,
+    job: { status: "cancelled", errorMessage: null, cancellation: { left: null } },
+  },
+  {
+    name: "a candidate job that failed for another reason",
+    rows: [null, { ...cancelled, error_message: "Synthetic failure." }],
+    status: 200,
+    job: { status: "failed", errorMessage: "Synthetic failure." },
+  },
+  {
+    name: "an Observation job that failed with the candidate jobs' cancel message",
+    rows: [{ ...row, status: "failed", error_message: cancelled.error_message }],
+    status: 200,
+    job: { status: "failed", errorMessage: cancelled.error_message },
+  },
+  { name: "a cancelled promotion with no stored progress", rows: [null, { ...cancelled, progress: null }], status: 500 },
+  {
     name: "foreign tenant",
     rows: [
       { ...row, event_context: foreignTenant },
@@ -210,12 +258,13 @@ it.skipIf(!binary).each([
     status: 500,
   },
   { name: "observation decode failure does not fall through", rows: [{ ...row, payload: "{" }], status: 500 },
-])("matches mounted status, read sequence and successful body for $name", async ({ rows, status }) => {
+])("matches mounted status, read sequence and successful body for $name", async ({ rows, status, job }) => {
   if (!binary) throw new Error("Expected the status parity probe.");
   const mounted = mount(rows);
   const response = await mounted.app.request(url);
   expect(response.status).toBe(status);
   const body: unknown = status === 200 ? await response.json() : null;
+  if (job) expect(body).toMatchObject(job);
   if (status === 404)
     expect(await response.json()).toEqual({ error: { code: "not_found", message: "Bulk job was not found." } });
   expect(mounted.reads.map((query) => query.parameters)).toEqual(rows.map(() => [id]));

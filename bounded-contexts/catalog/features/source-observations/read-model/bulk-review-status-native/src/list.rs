@@ -4,7 +4,7 @@
 mod cursor;
 
 use crate::{
-    InvalidJob, Owner, ReadStage, candidate, public_job,
+    InvalidJob, Owner, ReadStage, candidate_job,
     read::{Read, ReadKind, ReadParam},
     read_json, status_from_row, trim_js,
 };
@@ -220,11 +220,11 @@ fn candidate_item(row: &Value) -> Result<Value, InvalidJob> {
     let payload = read_json(&row["payload"])?;
     let progress = read_json(&row["progress"])?;
     let result = read_json(&row["result"])?;
-    let shape = candidate(kind, &payload, &result)?;
-    Ok(public_job(
-        shape,
+    candidate_job(
+        kind,
         row,
+        &payload,
         progress.into_owned(),
         result.into_owned(),
-    ))
+    )
 }
