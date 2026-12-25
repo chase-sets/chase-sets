@@ -1,4 +1,4 @@
-import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { escapeLikePattern, type PgQueryable } from "@chase-sets/event-core-postgres";
 import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type {
   InventoryAdjustmentReason,
@@ -190,6 +190,40 @@ function enrichInventoryItemRows(
   });
 }
 
+const MAX_SEARCH_LENGTH = 100;
+
+/** One escaped LIKE pattern for each word of a search, or none when there is nothing to search for. */
+function searchPatterns(search: string | null | undefined): string[] {
+  const text = Array.from((search ?? "").replaceAll("\0", " ").trim())
+    .slice(0, MAX_SEARCH_LENGTH)
+    .join("");
+  return text
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => `%${escapeLikePattern(word)}%`);
+}
+
+/**
+ * Every word has to be somewhere in what the seller knows the item by: its title, its subtitle (which
+ * names the set), its number, or their own SKU for that item and its options.
+ *
+ * A word's SKUs are an uncorrelated IN, which Postgres reads once and hashes. Joining the account's
+ * SKUs to its items instead let the planner compare every item with every SKU.
+ */
+const SEARCH_JOIN = `
+         LEFT JOIN inventory_catalog_items AS catalog_item
+           ON catalog_item.catalog_item_id = item.catalog_catalog_item_id`;
+const searchCondition = (pattern: string) => `
+           AND (
+             concat_ws(' ', catalog_item.title, catalog_item.subtitle, catalog_item.card_number) ILIKE ${pattern}
+             OR (item.catalog_catalog_item_id, item.selected_options) IN (
+               SELECT sku.catalog_item_id, sku.selected_options
+               FROM inventory_import_account_sku_mappings AS sku
+               WHERE sku.account_id = $1
+                 AND sku.normalized_seller_sku ILIKE ${pattern}
+             )
+           )`;
+
 export async function listInventoryItems(
   db: PgQueryable,
   params: Readonly<{
@@ -200,6 +234,7 @@ export async function listInventoryItems(
     productId?: string | null;
     storageLocationId?: string | null;
     availability?: "available" | "held" | "out-of-stock" | null;
+    search?: string | null;
   }>,
 ) {
   const limit = Math.max(1, Math.min(params.limit ?? 50, 250));
@@ -208,9 +243,10 @@ export async function listInventoryItems(
   const productId = params.productId?.trim() || null;
   const storageLocationId = params.storageLocationId?.trim() || null;
   const availability = params.availability ?? null;
+  const patterns = searchPatterns(params.search);
+  const searching = patterns.length > 0;
 
-  const itemsResult = await db.query<BaseInventoryItemRow>(
-    `WITH matching_items AS (
+  const sql = `WITH matching_items AS (
          SELECT
            item.item_id,
            item.account_id,
@@ -234,7 +270,7 @@ export async function listInventoryItems(
            WHERE inventory_holds.item_id = item.item_id
              AND status = 'active'
          ) AS active_holds
-           ON true
+           ON true${searching ? SEARCH_JOIN : ""}
          WHERE item.account_id = $1
            AND ($4::text IS NULL OR item.catalog_catalog_item_id = $4)
            AND ($5::text IS NULL OR item.product_id = $5)
@@ -244,7 +280,7 @@ export async function listInventoryItems(
              OR ($7 = 'available' AND item.total_quantity - COALESCE(active_holds.held_quantity, 0) > 0)
              OR ($7 = 'held' AND COALESCE(active_holds.held_quantity, 0) > 0)
              OR ($7 = 'out-of-stock' AND item.total_quantity - COALESCE(active_holds.held_quantity, 0) = 0)
-           )
+           )${patterns.map((_, index) => searchCondition(`$${8 + index}`)).join("")}
        ),
        paged_items AS (
          SELECT *
@@ -276,9 +312,22 @@ export async function listInventoryItems(
        INNER JOIN inventory_storage_locations AS location
          ON location.storage_location_id = item.storage_location_id
        ORDER BY item.updated_at DESC, item.item_id ASC
-       `,
-    [params.accountId, limit, offset, catalogItemId, productId, storageLocationId, availability],
-  );
+       `;
+  const read = (rows: number, start: number) =>
+    db.query<BaseInventoryItemRow>(sql, [
+      params.accountId,
+      rows,
+      start,
+      catalogItemId,
+      productId,
+      storageLocationId,
+      availability,
+      ...patterns,
+    ]);
+
+  const itemsResult = await read(limit, offset);
+  // The count comes with the rows, so a page past the last match has none: ask the first match for it.
+  const counted = searching && offset > 0 && itemsResult.rows.length === 0 ? await read(1, 0) : itemsResult;
 
   const catalogItems = await loadCatalogItemSummaries(db, [
     ...new Set(itemsResult.rows.map((row) => row.catalog_catalog_item_id)),
@@ -287,7 +336,7 @@ export async function listInventoryItems(
 
   return {
     items,
-    total: Number(itemsResult.rows[0]?.total_count ?? 0),
+    total: Number(counted.rows[0]?.total_count ?? 0),
   };
 }
 

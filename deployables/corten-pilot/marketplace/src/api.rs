@@ -479,7 +479,8 @@ impl InventoryItemCalls for Caller<'_> {
 
 /// The inventory list's calls.
 pub trait InventoryList {
-    async fn inventory_items(&self, limit: u64, offset: u64) -> Result<InventoryItems, ApiError>;
+    /// A page of the account's items, or of those that match `search`.
+    async fn inventory_items(&self, search: Option<&str>, limit: u64, offset: u64) -> Result<InventoryItems, ApiError>;
     async fn inventory_item(&self, id: &str) -> Result<InventoryItem, ApiError>;
     /// The new item's id and the write's receipt.
     async fn create_item(&self, attempt: &str, body: &ItemCommand) -> Result<(String, Option<Receipt>), ApiError>;
@@ -487,8 +488,9 @@ pub trait InventoryList {
 }
 
 impl InventoryList for Caller<'_> {
-    async fn inventory_items(&self, limit: u64, offset: u64) -> Result<InventoryItems, ApiError> {
-        self.read(&format!("/api/inventory/items?limit={limit}&offset={offset}"), INVENTORY).await
+    async fn inventory_items(&self, search: Option<&str>, limit: u64, offset: u64) -> Result<InventoryItems, ApiError> {
+        let search = search.map(|text| format!("&search={}", segment(text))).unwrap_or_default();
+        self.read(&format!("/api/inventory/items?limit={limit}&offset={offset}{search}"), INVENTORY).await
     }
 
     async fn inventory_item(&self, id: &str) -> Result<InventoryItem, ApiError> {
