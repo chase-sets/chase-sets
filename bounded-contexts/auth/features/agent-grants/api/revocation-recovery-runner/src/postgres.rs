@@ -765,9 +765,7 @@ async fn clean(steps: &mut Steps<'_>, of: &Revocation) -> Result<(), Fault> {
                     .execute(&mark, &[&of.account, &of.grant, &of.revoked_at])
                     .await?;
                 let assign = handler.prepare(ASSIGN).await?;
-                handler
-                    .execute(&assign, &[&of.account, &of.grant])
-                    .await?;
+                handler.execute(&assign, &[&of.account, &of.grant]).await?;
             }
             Ok(done)
         })
