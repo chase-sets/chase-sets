@@ -32,6 +32,7 @@ import { createRepricingEngineRuntime } from "../../features/repricing-engine/ap
 import type { OpeningPriceServices } from "../../features/repricing-engine/api/opening-prices";
 import { repricingEnginePolicy } from "../../features/repricing-engine/domain/policy";
 import type { OwnMarketNamesReader } from "../../features/repricing-engine/read-model/seller-market-names";
+import type { SellerListingNamesReader } from "../../features/repricing-engine/api/activity-listings";
 import { createRepricingActivityDigestRunner } from "../../features/repricing-engine/api/activity-digest";
 import { createForecastLedgerRuntime } from "../../features/forecast-ledger/api/runtime";
 import { pricingGoalDefinitions } from "../../features/repricing-policies/domain/domain";
@@ -57,6 +58,8 @@ export type PricingHostPorts = Readonly<{
   sellerMarketEvidenceSubjects?: SellerMarketEvidenceSubjectResolver;
   /** Inventory's names for a seller's own TCGplayer SKUs, so their evidence prices cards no shared sale names. */
   sellerMarketNames?: OwnMarketNamesReader;
+  /** Marketplace's names for a seller's listings, so repricing activity says which item each row is about. */
+  sellerListingNames?: SellerListingNamesReader;
 }>;
 
 export type PricingServices = Readonly<{
@@ -85,6 +88,7 @@ export type PricingServices = Readonly<{
   economics: EconomicsServices;
   projectors: readonly ProjectionHandlerSet[];
   sellerMarketEvidenceSubjects?: SellerMarketEvidenceSubjectResolver;
+  sellerListingNames?: SellerListingNamesReader;
   pool: PgTransactionalPool;
   db: PgQueryable;
 }>;
@@ -311,6 +315,7 @@ export function createPricingServices(pool: PgTransactionalPool, ports: PricingH
       ...forecastLedger.projectors,
     ],
     ...(ports.sellerMarketEvidenceSubjects ? { sellerMarketEvidenceSubjects: ports.sellerMarketEvidenceSubjects } : {}),
+    ...(ports.sellerListingNames ? { sellerListingNames: ports.sellerListingNames } : {}),
     pool,
     db,
   };

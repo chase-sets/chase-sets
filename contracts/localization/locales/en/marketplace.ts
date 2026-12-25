@@ -164,7 +164,7 @@ export const marketplaceEnglishTranslations = {
   "marketplace.shell.offerMatches.label": "Offer Matches",
   "marketplace.shell.reviews.label": "Reviews",
   "marketplace.shell.sellingWorkspace.label": "Sell",
-  "marketplace.shell.submittedOffers.label": "Submitted Offers",
+  "marketplace.shell.submittedOffers.label": "Your offers",
   "marketplace.app.root.browse.marketplace": "Browse marketplace",
   "marketplace.app.root.error.trust.cue": "No payment or account changes were made. You can continue browsing safely.",
   "marketplace.app.root.go.home": "Go home",

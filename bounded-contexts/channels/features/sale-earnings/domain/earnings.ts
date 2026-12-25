@@ -1,7 +1,18 @@
-import type { HistoricalOrder } from "../../tcgplayer-orders/domain/history";
+export type SaleChannel = "tcgplayer" | "ebay";
+
+/** One order as its channel reported it. Money is in US cents, and null when the channel did not say. */
+export type ChannelSale = Readonly<{
+  channel: SaleChannel;
+  orderNumber: string;
+  soldAt: string;
+  quantity: number;
+  gross: number | null;
+  fees: number | null;
+  refund: number | null;
+}>;
 
 /** What is not known about a sale, in the order a seller can act on it. */
-export const earningsParts = ["total", "fees", "postage", "cost"] as const;
+export const earningsParts = ["total", "refund", "fees", "postage", "cost"] as const;
 export type EarningsPart = (typeof earningsParts)[number];
 
 /** What the cards of a sale cost. Null cents: at least one card's cost is not known. */
@@ -15,22 +26,17 @@ export type SaleCost = Readonly<{
 /** One stock reduction a sale's line made, and whether it covers every unit the line sold. */
 export type SoldLine = Readonly<{ itemId: string; eventId: string; complete: boolean }>;
 
-export type SaleEarnings = Readonly<{
-  orderNumber: string;
-  soldAt: string;
-  quantity: number;
-  gross: number | null;
-  refund: number;
-  fees: number | null;
-  postage: number | null;
-  cost: number | null;
-  /** What is left after every part that is known. Null when TCGplayer did not say what the order came to. */
-  earned: number | null;
-  missing: readonly EarningsPart[];
-  /** A cost the seller estimated, or a refund, whose fees TCGplayer may have returned since. */
-  estimated: boolean;
-  uncostedItemId: string | null;
-}>;
+export type SaleEarnings = ChannelSale &
+  Readonly<{
+    postage: number | null;
+    cost: number | null;
+    /** What is left after every part that is known. Null when the channel did not say what the order came to. */
+    earned: number | null;
+    missing: readonly EarningsPart[];
+    /** A cost the seller estimated, or a refund, whose fees the channel may have returned since. */
+    estimated: boolean;
+    uncostedItemId: string | null;
+  }>;
 
 /** What the cards of an order cost, from the stock its lines took. */
 export function saleCost(
@@ -50,22 +56,16 @@ export function saleCost(
   return { cents, estimated: cents !== null && estimated, uncostedItemId };
 }
 
-export function saleEarnings(order: HistoricalOrder, postage: number | null, cost: SaleCost): SaleEarnings {
-  const { gross, fees } = order;
-  const refund = order.refund ?? 0;
-  const known = { total: gross, fees, postage, cost: cost.cents };
+export function saleEarnings(sale: ChannelSale, postage: number | null, cost: SaleCost): SaleEarnings {
+  const { gross, fees, refund } = sale;
+  const known = { total: gross, refund, fees, postage, cost: cost.cents };
   return {
-    orderNumber: order.orderNumber,
-    soldAt: order.soldAt,
-    quantity: order.lines.reduce((count, line) => count + line.quantity, 0),
-    gross,
-    refund,
-    fees,
+    ...sale,
     postage,
     cost: cost.cents,
-    earned: gross === null ? null : gross - refund - (fees ?? 0) - (postage ?? 0) - (cost.cents ?? 0),
+    earned: gross === null ? null : gross - (refund ?? 0) - (fees ?? 0) - (postage ?? 0) - (cost.cents ?? 0),
     missing: earningsParts.filter((part) => known[part] === null),
-    estimated: cost.estimated || refund > 0,
+    estimated: cost.estimated || (refund ?? 0) > 0,
     uncostedItemId: cost.uncostedItemId,
   };
 }
