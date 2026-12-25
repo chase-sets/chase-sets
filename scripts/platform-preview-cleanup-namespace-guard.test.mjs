@@ -68,6 +68,8 @@ describe("platform preview cleanup namespace teardown guard", () => {
 
     expect(sweepContextStep).toContain("if: github.event_name == 'schedule'");
     expect(sweepContextStep).toContain("run: ./scripts/use-staging-cluster.sh");
+    // The sweep still covers leftover state, databases and DNS when the cluster does not answer.
+    expect(sweepContextStep).toContain("continue-on-error: true");
 
     // The sweep must run on a schedule, not only on demand.
     expect(workflow).toMatch(/schedule:\s*\n\s*-\s*cron:/);

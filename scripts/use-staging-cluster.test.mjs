@@ -78,9 +78,9 @@ describe("staging cluster lookup in preview cleanup", () => {
         /\bkubectl\b|platform:kubernetes-deployment|digitalocean-preview-cleanup-sweep\.mjs/.test(step.run),
       );
       if (use === -1 && lookup === -1) continue;
-      expect(lookup, id).toBeGreaterThan(
-        steps.findIndex((step) => step.uses?.startsWith("digitalocean/action-doctl@")),
-      );
+      const doctl = steps.findIndex((step) => step.uses?.startsWith("digitalocean/action-doctl@"));
+      expect(doctl, id).toBeGreaterThan(-1);
+      expect(lookup, id).toBeGreaterThan(doctl);
       expect(use, id).toBeGreaterThan(lookup);
       configured.push(id);
     }
