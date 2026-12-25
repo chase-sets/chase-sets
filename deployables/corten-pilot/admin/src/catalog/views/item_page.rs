@@ -313,8 +313,8 @@ pub fn item_page<'a>(
     };
     let changed = matches!(back, ItemBack::ContentsChanged(_));
     // A row's refusal is read beside its button, so the fold that holds the row is open.
-    let refused_in =
-        |kind: &str| row_errors.as_ref().is_some_and(|(form, _)| form.strip_prefix(kind).is_some_and(|key| key.starts_with('-')));
+    let [line_refused, catalog_ref_refused, product_ref_refused] = ["line-", "catalog-ref-", "product-ref-"]
+        .map(|kind| row_errors.as_ref().is_some_and(|(form, _)| form.starts_with(kind)));
     let lifecycle = at::Lifecycle { id }.href();
     let steps = item_transitions(t, &item.status);
     let items = [
@@ -362,7 +362,7 @@ pub fn item_page<'a>(
                     t={t}
                     p={p}
                     screen={screen}
-                    open={changed || open == Some(ItemFold::Contents) || refused_in("line")}
+                    open={changed || open == Some(ItemFold::Contents) || line_refused}
                     changed={changed}
                     refused={row_errors.as_ref()}
                 />
@@ -380,7 +380,7 @@ pub fn item_page<'a>(
                     item={item}
                     product={false}
                     editable={editable}
-                    open={open == Some(ItemFold::CatalogRefs) || refused_in("catalog-ref")}
+                    open={open == Some(ItemFold::CatalogRefs) || catalog_ref_refused}
                     refused={row_errors.as_ref()}
                 />
                 <References
@@ -389,7 +389,7 @@ pub fn item_page<'a>(
                     item={item}
                     product
                     editable={editable}
-                    open={open == Some(ItemFold::ProductRefs) || refused_in("product-ref")}
+                    open={open == Some(ItemFold::ProductRefs) || product_ref_refused}
                     refused={row_errors.as_ref()}
                 />
             </PartList>
