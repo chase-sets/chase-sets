@@ -974,6 +974,8 @@ async function cancelOrder(width, theme, forcedColors) {
     const dialog = page.getByRole("dialog", { name: title });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: action, exact: true })).toBeVisible();
+    // It fades in, and its colors are its own only once it has.
+    await dialog.evaluate((el) => Promise.allSettled(el.getAnimations().map((change) => change.finished)));
     await audit(page, dialog, theme);
     await capture(page, name + "-cancel", theme);
     await dialog.getByRole("button", { name: keep, exact: true }).click();
