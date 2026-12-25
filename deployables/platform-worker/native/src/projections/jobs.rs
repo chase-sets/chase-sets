@@ -3,6 +3,8 @@
 //! interval, whether its appends notify the wake relay, and the binding of every
 //! context it reads and writes.
 use crate::{dispatchers, durable_jobs, retention, work_signals};
+use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
+use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
 use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
 use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
@@ -125,6 +127,8 @@ jobs! {
     "job:discovery.google-shopping-diagnostics-jobs.lane-1" => google_lanes::run_diagnostics_refresh, DiagnosticsRefresh;
     "channels-order-fulfillment-observations" => order_observations::run_order_observations, OrderObservations;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
+    "catalog.provider-scope-refresh" => provider_scopes::run_scope_refresh, ScopeRefresh;
+    "job:catalog.authoring-bulk-jobs.lane-1" => catalog_authoring::run_authoring, Authoring, FURTHER;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
     "work-signals.cleanup" => work_signals::run_work_signals, WorkSignals;
@@ -221,6 +225,15 @@ pub const MERCHANT_APPROVAL: &str = "NATIVE_GOOGLE_MERCHANT_APPROVAL_REFERENCE";
 pub const MERCHANT_CREDENTIAL: &str = "NATIVE_GOOGLE_MERCHANT_CREDENTIAL";
 /// A stand-in for Google on this machine, for a live sync. No worker names one.
 pub const MERCHANT_BASE: &str = "NATIVE_GOOGLE_MERCHANT_API_BASE_URL";
+
+/// The job that asks the providers of Catalog's cards. The worker gives it, before its
+/// first pass, what an operator set about asking them, each setting by its own name.
+pub const LISTING: &str = "catalog.provider-scope-refresh";
+/// Those settings: each that stops a question, and whether a send window may be armed.
+pub fn catalog_providers() -> impl Iterator<Item = &'static str> {
+    let stops = provider_scopes::STOPS.into_iter();
+    stops.chain([provider_scopes::WINDOWS])
+}
 
 /// Whether a job sends notifications. The worker says with one how it sends email
 /// (`EMAIL_PROVIDER`: `noop` for not at all, or `amazon-ses` with every one of

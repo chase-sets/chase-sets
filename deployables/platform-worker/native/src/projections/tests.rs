@@ -2889,6 +2889,10 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
         if let Some(i) = jobs::MERCHANT.iter().position(|name| *name == s) {
             return Some(MERCHANT[i].into());
         }
+        if jobs::catalog_providers().any(|name| name == s) {
+            let windows = s.ends_with("_WINDOW_ENABLED");
+            return Some(if windows { "false" } else { "" }.into());
+        }
         if s == jobs::EMAIL_PROVIDER {
             return Some("amazon-ses".into());
         }
@@ -2972,6 +2976,8 @@ fn job_socket(index: usize) -> String {
 
 #[test]
 fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
+    use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
+    use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
     use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
@@ -3156,6 +3162,14 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,
                 "inventory.channel-sku-rematch.run"
+            ),
+            (
+                provider_scopes::ScopeRefresh::SCHEDULE.name,
+                "catalog.provider-scope-refresh.run"
+            ),
+            (
+                <catalog_authoring::Authoring as Lane>::SCHEDULE.name,
+                "job:catalog.authoring-bulk-jobs.lane-1.run"
             ),
             (
                 retention::RetentionSweeps::SCHEDULE.name,
@@ -3651,6 +3665,39 @@ fn only_the_lanes_that_ask_google_come_with_a_merchant_account_the_incumbent_tak
     for (value, name) in given.into_iter().chain([("dry-run", reach)]) {
         let left = read(false, &[(name, Some(value))], &none);
         assert!(left.is_none(), "{name}");
+    }
+}
+
+#[test]
+fn only_the_job_that_asks_catalogs_providers_comes_with_what_stops_it() {
+    use chase_sets_catalog_provider_scope_refresh_runner::postgres::{STOPS, WINDOWS};
+    assert!(jobs::JOBS.iter().any(|j| j.name() == jobs::LISTING));
+    assert!(job_config(&[]).unwrap().catalog_providers.is_some());
+    assert_eq!(jobs::catalog_providers().count(), 10);
+    // One that is missing may have stopped a provider.
+    for name in jobs::catalog_providers() {
+        assert!(job_config(&[(name, None)]).is_none(), "{name}");
+    }
+    let accepts = |name, value| job_config(&[(name, Some(value))]).is_some();
+    let (adapters, queries) = (STOPS[0], STOPS[4]);
+    assert!(accepts(adapters, "mtgjson") && accepts(queries, "disabled"));
+    assert!(!accepts(adapters, "nobody") && !accepts(queries, "perhaps"));
+    // A send window may be armed on staging alone.
+    for bad in ["", "TRUE", "true"] {
+        assert!(!accepts(WINDOWS, bad), "{bad:?}");
+    }
+    let staging = ("DEPLOYMENT_ENVIRONMENT", Some("staging"));
+    assert!(job_config(&[(WINDOWS, Some("true")), staging]).is_some());
+    // None of it comes without the job.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::LISTING, s));
+    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.extend(jobs::catalog_providers().map(|name| (name, None)));
+    assert!(job_config(&edits).unwrap().catalog_providers.is_none());
+    for kept in jobs::catalog_providers() {
+        let mut edits = edits.clone();
+        edits.retain(|(name, _)| *name != kept);
+        assert!(job_config(&edits).is_none(), "{kept}");
     }
 }
 

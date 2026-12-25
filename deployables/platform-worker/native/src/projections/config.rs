@@ -1,5 +1,6 @@
 use crate::jobs::{self, HostedJob, JOBS};
 use crate::shared::{self, GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
+use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
 use chase_sets_discovery_google_shopping_sync_runner as google;
 use chase_sets_discovery_saved_list_picker_runner::postgres::Endpoints as PickerEndpoints;
@@ -105,6 +106,8 @@ pub struct Config {
     /// The account the lanes that ask Google use, and how far they may go: present exactly
     /// with one of them.
     pub merchant: Option<Merchant>,
+    /// How the job that asks Catalog's providers may ask them: present exactly with it.
+    pub catalog_providers: Option<provider_scopes::Settings>,
     /// The account the jobs that send notifications email with. None with one of
     /// them is a worker that sends no email.
     pub ses: Option<Ses>,
@@ -467,6 +470,16 @@ impl Config {
             settings if !queues && settings.iter().all(Option::is_none) => None,
             _ => return None,
         };
+        let lists = jobs.iter().any(|j| j.job.name() == jobs::LISTING);
+        // Each is given, set or not: one that is missing may have stopped a provider.
+        if jobs::catalog_providers().any(|name| get(name).is_some() != lists) {
+            return None;
+        }
+        let catalog_providers = if lists {
+            Some(provider_scopes::Settings::read(&get, None).ok()?)
+        } else {
+            None
+        };
         let sends = jobs.iter().any(|j| jobs::sends(j.job.name()));
         let asks = |job: &Scheduled| jobs::MERCHANDISING.contains(&job.job.name());
         let merchant = merchant_account(jobs.iter().any(asks), &get)?;
@@ -574,6 +587,7 @@ impl Config {
             voyage,
             google_shopping,
             merchant,
+            catalog_providers,
             ses,
             targets,
             contexts,
