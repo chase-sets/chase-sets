@@ -94,6 +94,7 @@ function isListingOwnersEvent(event: StoredEvent, owner: Readonly<{ tenantId: st
     event.tenantId === owner.tenantId ||
     (event.streamVersion > 1 &&
       event.tenantId === "tnt_marketplace_system" &&
+      event.performedByUserId === "usr_marketplace_system" &&
       event.forAccountId === owner.accountId &&
       event.eventType === "marketplace.listing.paused")
   );

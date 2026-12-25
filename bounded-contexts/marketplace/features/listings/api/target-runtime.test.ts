@@ -253,7 +253,7 @@ describe("channel-only target runtime", () => {
     ).toEqual(accepted.acceptedTargetPrice);
   });
   /** An activated Listing whose next event was stored by someone other than the seller's own request. */
-  async function pausedBy(tenantId: string, change: { accountId?: string; eventType?: string } = {}) {
+  async function pausedBy(tenantId: string, change: { accountId?: string; eventType?: string; userId?: string } = {}) {
     const f = await fixture();
     const accepted = await f.runtime.acceptListingTargetPrice(f.input, f.context, f.principal);
     const activated = await f.runtime.activateListingForChannel(
@@ -276,7 +276,7 @@ describe("channel-only target runtime", () => {
       context: {
         tenantId: tenantId as never,
         audit: {
-          performedByUserId: "usr_marketplace_system" as never,
+          performedByUserId: (change.userId ?? "usr_marketplace_system") as never,
           forAccountId: (change.accountId ?? f.input.accountId) as never,
         },
       },
@@ -312,6 +312,7 @@ describe("channel-only target runtime", () => {
   });
   it.each([
     ["a pause for another account", "tnt_marketplace_system", { accountId: "acc_other" }],
+    ["a pause by another user", "tnt_marketplace_system", { userId: "usr_other" }],
     ["a pause under an unknown label", "tnt_other", {}],
     ["a pause under the visitor report label", "tnt_marketplace_reports", {}],
     ["any other change under the label", "tnt_marketplace_system", { eventType: "marketplace.listing.withdrawn" }],
