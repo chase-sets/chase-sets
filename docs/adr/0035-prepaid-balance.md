@@ -68,8 +68,10 @@ Payments asks Settlement before it refunds added funds, through the `prepaidRefu
 1. `reserve` sets the exact amount aside in the named lot as a **Refund Reservation**, or refuses.
    It never takes from another lot or from available balance. A repeat with the same facts answers
    with the same reservation, also after that reservation was committed: the port has no other
-   answer for a granted refund, and the provider's idempotency key keeps the repeat from paying
-   twice. A repeat with another amount is refused.
+   answer for a granted refund. The repeat does not pay twice, because Payments sends a refund to
+   the card processor only in the step that claims its submission, and a refund is claimed once;
+   later passes look the refund up and never send it again. A repeat with another amount is
+   refused.
 2. `commit` turns the reservation of a refund the processor paid into one debit of that lot. The
    `payments.wallet-funding-refunded` fact drives the same command, so either may arrive first and
    both may repeat.
@@ -125,9 +127,11 @@ as its own line, only for an account that has some.
 An operator with `payouts.reconcile` reads two things. `GET /wallet/prepaid/attention` lists,
 across accounts, Refund Reservations that have not ended, Refund Exceptions and lost disputes not
 yet taken back, from the `settlement_wallet_prepaid_items` read model, with the number of kept
-Wallet Funding facts and the ones held for an operator (below). `GET /wallet/prepaid/accounts/{accountId}` reads one account's
-lots, reservations, disputes and exceptions from its Wallet stream. The read model is rebuilt
-from the stream and decides nothing.
+Wallet Funding facts, the ones held for an operator and the ones that keep failing (below). Each
+list is read a page at a time: `limit` sizes all three, and `offset`, `held_offset` and
+`failing_offset` page them. `GET /wallet/prepaid/accounts/{accountId}` reads one account's lots,
+reservations, disputes and exceptions from its Wallet stream. The read model is rebuilt from the
+stream and decides nothing.
 
 ## Turning it on
 
@@ -160,7 +164,8 @@ The setting changes with a deployment, which restarts the workers. Kept facts ar
 three places. Each is bounded, and each is safe to repeat and to run on two workers at once,
 because every command a kept fact drives is the same idempotent command a live fact drives.
 
-- A worker that starts with the setting on applies the kept facts of up to 500 accounts.
+- A worker that starts with the setting on applies the kept facts of up to 500 accounts. It does
+  not wait for that before it starts its other work.
 - Settlement's payout reconciliation job applies the kept facts of up to 100 accounts at the start
   of each run (every five minutes unless configured otherwise). A kept funding is therefore
   credited within one run of the setting being on, without waiting for a later fact or a restart.
@@ -175,11 +180,24 @@ facts, so one account's order is never broken, and other accounts go on.
 
 An account whose oldest kept fact could not be applied is tried again after a wait: one minute
 after the first failure, twice as long after each further one, and never longer than an hour. It
-is tried for as long as the fact is kept. Each pass takes accounts that have not failed first,
-oldest first, and then accounts whose wait is over, so accounts that keep failing cannot fill a
-pass and hold others back. A fact that arrives for an account in this state is kept behind the
+is tried for as long as the fact is kept and not set aside. Each pass takes accounts that have not
+failed first, oldest first, and then accounts whose wait is over, so accounts that keep failing
+cannot fill a pass and hold others back. A fact that arrives for an account in this state is kept behind the
 failing one and its own stream goes on; it is applied, in order, when the account's facts apply
 again. A fact that fails with nothing kept before it fails in the projection as any event does.
+
+Facts are ordered per account, not per funding, so a fact that cannot be applied also delays the
+account's other fundings: they are charged to the card and not yet shown. When such a fact can
+never be applied, an operator with `payouts.reconcile` sets it aside with
+`POST /wallet/prepaid/kept-facts/{eventId}/set-aside`. Only a waiting fact that has failed can be
+set aside, which is always its account's oldest. It is then held with the reason
+`set-aside-by-operator`, the operator and the time are recorded on it, later facts of the same
+funding are held with it, and the account's other fundings apply on the next pass. Setting aside
+moves no money. The operator either settles what the account is owed for that funding by hand, as
+for any held fact, or, once the cause is gone, puts the funding's facts back with
+`POST /wallet/prepaid/kept-facts/{eventId}/return`: they wait again in the order they arrived,
+with no wait left from earlier failures. A fact held for `refund-without-reservation` (below)
+cannot be returned.
 
 One case cannot be made exact by order and is refused instead. Payments reports a paid refund only
 for a reservation Settlement granted, and Settlement grants one only against a credited lot. A paid
@@ -192,7 +210,10 @@ owed from Payments' record of the funding and settles it with a balance correcti
 
 The operator read shows how many facts are still kept, how many of those are held, and which keep
 failing, with how often each has failed and when it is tried next. The catch-up is done when the
-kept and held numbers are equal.
+kept and held numbers are equal. Why an account failed is in the worker's
+`settlement.prepaid_balance.kept_facts_account_failed` log, written by the scheduled pass and by a
+worker's start each time they try the account. A failure first met by an arriving fact is logged
+when the scheduled pass next tries that account, at the end of its wait.
 
 A refund made at the card processor outside Payments produces no refunded fact, whether the setting
 is on or off. Payments records it for its own operators and the lot is corrected by hand.
@@ -232,6 +253,23 @@ prepaid event can exist.
   change that, because events already written stay in the stream.
 - The same holds for native runners: once a prepaid event exists, a group that reads the Wallet
   stream natively cannot go back to a runner older than its mirror.
+
+### Wallet snapshots
+
+A Wallet is loaded from its latest snapshot and the events after it
+([#13841 Load a wallet from its latest snapshot instead of its whole history](https://github.com/chase-sets/chase-sets/pull/13841)).
+The Wallet's state now has members for Prepaid Balance, so its snapshot version is 2. A snapshot
+of another version is never read: the Wallet is replayed in full instead, and the next snapshot
+replaces it. This holds whether or not the setting is on, because the state has the new members
+either way.
+
+- An image from before this release reads version 1 only. It ignores a version 2 snapshot and
+  replays the Wallet in full, which gives the same state as before for a Wallet with no prepaid
+  event.
+- While images of both versions run, each replaces the other's snapshot when it crosses the next
+  hundred events, and each ignores what the other wrote. A snapshot is replaced only by one taken
+  at a later event. The cost is full replays until the older image is gone; no state is read
+  across versions.
 
 ## Compatibility
 
