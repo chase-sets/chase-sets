@@ -350,7 +350,7 @@ pub fn item_page<'a>(
                 }
                 if item.status == "draft" && item.blueprint.is_none() {
                     <ItemPage title={t.item_blueprint()}>
-                        <div><Trigger dialog={ids::BLUEPRINT_DIALOG} label={t.item_assign_blueprint()} secondary={false} /></div>
+                        <div><Trigger dialog={ids::BLUEPRINT_DIALOG} label={t.item_assign_blueprint()} secondary /></div>
                     </ItemPage>
                 }
                 <FieldValues t={t} id={id} rows={&rows} editable={editable} refused={row_errors.as_ref()} />
@@ -640,7 +640,7 @@ fn FieldValues<'a>(
         <ItemPage title={t.item_field_values()}>
             if editable {
                 <form class={Opener} method="get" action={&open} data-patch>
-                    <button type="submit" class={small::primary()}>{t.item_set_field_value()}</button>
+                    <button type="submit" class={small::outline()}>{t.item_set_field_value()}</button>
                 </form>
             }
             if rows.is_empty() {
@@ -759,7 +759,7 @@ fn Categories<'a>(
     html! {
         <ItemPage title={t.item_categories()}>
             if editable {
-                <div><Trigger dialog={ids::CATEGORY_DIALOG} label={t.item_assign_category()} secondary={false} /></div>
+                <div><Trigger dialog={ids::CATEGORY_DIALOG} label={t.item_assign_category()} secondary /></div>
             }
             if item.categories.is_empty() {
                 <p class={Muted}>{t.item_no_categories_assigned()}</p>
@@ -821,7 +821,7 @@ pub fn ContentsPart<'a>(
                 if editable && screen.contents.is_some() {
                     <form class={Opener} method="get" action={&add} data-patch>
                         <input type="hidden" name={VersionInput::FIELDS.expected_version} value={&version}>
-                        <button type="submit" class={small::primary()}>{t.item_add_content_line()}</button>
+                        <button type="submit" class={small::outline()}>{t.item_add_content_line()}</button>
                     </form>
                 }
                 if !resolved.is_empty() {
@@ -937,7 +937,7 @@ fn Tags<'a>(t: Cat, item: &'a ItemDetail, editable: bool) -> impl Render {
     html! {
         <ItemPage title={t.item_tags()}>
             if editable {
-                <div><Trigger dialog={ids::TAGS_DIALOG} label={t.item_set_tags()} secondary={false} /></div>
+                <div><Trigger dialog={ids::TAGS_DIALOG} label={t.item_set_tags()} secondary /></div>
             }
             if item.tags.is_empty() {
                 <p class={Muted}>{t.item_no_tags()}</p>
@@ -953,7 +953,7 @@ fn ImageUrls<'a>(t: Cat, p: Pilot, item: &'a ItemDetail, editable: bool, open: b
     html! {
         <ItemPage title={t.item_image_urls()}>
             if editable {
-                <div><Trigger dialog={ids::URLS_DIALOG} label={t.item_set_image_urls()} secondary={false} /></div>
+                <div><Trigger dialog={ids::URLS_DIALOG} label={t.item_set_image_urls()} secondary /></div>
             }
             if item.image_urls.is_empty() {
                 <p class={Muted}>{t.item_no_image_urls()}</p>
@@ -978,7 +978,7 @@ fn ImageFallback<'a>(t: Cat, item: &'a ItemDetail, editable: bool, refused: Opti
         <ItemPage title={t.item_image_fallback()}>
             if editable {
                 <div class={Buttons}>
-                    <Trigger dialog={ids::FALLBACK_DIALOG} label={t.item_set_image_fallback()} secondary={false} />
+                    <Trigger dialog={ids::FALLBACK_DIALOG} label={t.item_set_image_fallback()} secondary />
                     if item.image_fallback.is_some() {
                         <RowForm
                             id={ids::FALLBACK_CLEAR}
@@ -1044,7 +1044,7 @@ fn References<'a>(
     html! {
         <ItemPage title={title}>
             if editable {
-                <div><Trigger dialog={dialog} label={link} secondary={false} /></div>
+                <div><Trigger dialog={dialog} label={link} secondary /></div>
             }
             if refs.is_empty() {
                 <p class={Muted}>{none}</p>

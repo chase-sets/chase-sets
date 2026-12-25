@@ -799,7 +799,7 @@ pub fn dimension_page<'a>(
             <Part title={t.dimension_options()} description={&count}>
                 if editable {
                     <ActionBar>
-                        <Trigger dialog={ids::ADD_OPTION_DIALOG} label={t.dimension_add_option()} secondary={false} />
+                        <Trigger dialog={ids::ADD_OPTION_DIALOG} label={t.dimension_add_option()} secondary />
                         if d.options.len() > 1 {
                             <Trigger dialog={ids::REORDER_DIALOG} label={t.dimension_reorder()} secondary />
                         }

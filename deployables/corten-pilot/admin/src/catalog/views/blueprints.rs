@@ -249,7 +249,7 @@ pub fn blueprint_page<'a>(
             <Part title={t.blueprint_components()} description="">
                 if draft {
                     <ActionBar>
-                        <Trigger dialog={ids::ATTACH_DIALOG} label={t.blueprint_attach_component()} secondary={false} />
+                        <Trigger dialog={ids::ATTACH_DIALOG} label={t.blueprint_attach_component()} secondary />
                     </ActionBar>
                 }
                 {components(t, blueprint, draft, removal)}
