@@ -1112,6 +1112,8 @@
     "row_held": "Needs you",
     "row_problem": "Problem",
     "item": "Item",
+    "own_words": "In your import: {text}",
+    "shadow_own_words": "On TCGplayer: {text}",
     "updated": "Updated",
     "reference": "Reference",
     "open_named": "Open {name}",

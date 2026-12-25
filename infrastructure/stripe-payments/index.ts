@@ -30,12 +30,12 @@ import type {
 } from "@chase-sets/payment-processing";
 import {
   ProviderAdapterError,
-  providerFailureCategoryFromHttpStatus,
-  providerFailureCategoryFromText,
+  providerFailureCategory,
   ProviderWebhookError,
+  requestProviderJson,
 } from "@chase-sets/http/provider-errors";
 import { centsToMoneyAmount, moneyToCents, tryMoneyToCents } from "@chase-sets/primitives/money";
-import { STRIPE_API_VERSION } from "@chase-sets/stripe-config";
+import { STRIPE_API_VERSION, STRIPE_REQUEST_TIMEOUT_MS } from "@chase-sets/stripe-config";
 import {
   executeGovernedProviderWrite,
   PaymentCreateRejected,
@@ -794,11 +794,11 @@ export function classifyPaymentCreateRejection(status: number, body: unknown): P
   };
 }
 
-async function parseStripeResponse<T>(response: Response, paymentCreate: boolean, pinned: boolean): Promise<T> {
-  const body = await response.json().catch(() => null);
-
+// Only an answer from Stripe gets here. A request without one has already thrown an error without a status.
+function parseStripeResponse<T>(response: Response, body: unknown, paymentCreate: boolean, pinned: boolean): T {
   if (!response.ok) {
-    if (!paymentCreate && response.status === 400 && body?.error?.code === "dispute_evidence_page_limit_exceeded") {
+    const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
+    if (!paymentCreate && response.status === 400 && code === "dispute_evidence_page_limit_exceeded") {
       throw new ProviderAdapterError(
         "provider_declined",
         "dispute_evidence_page_limit_exceeded: Stripe rejected oversized dispute evidence.",
@@ -813,7 +813,7 @@ async function parseStripeResponse<T>(response: Response, paymentCreate: boolean
         ? (body as { error: { message: string } }).error.message
         : `Stripe request failed with status ${response.status}.`;
 
-    const category = providerFailureCategoryFromText(message, providerFailureCategoryFromHttpStatus(response.status));
+    const category = providerFailureCategory(message, response.status);
     const rejection = paymentCreate ? classifyPaymentCreateRejection(response.status, body) : null;
     if (rejection) throw new PaymentCreateRejected(rejection, message, category);
     if (paymentCreate && pinned && response.status === 400)
@@ -1382,8 +1382,8 @@ export function createStripePaymentProcessorGateway(
       await assertCreationWindow(options.expectedWindow ?? null);
       if (!(Date.now() < deadline)) throw new ProviderWriteRefused("replay-expired");
     }
-    const response = await fetch(url, request);
-    const body = await parseStripeResponse<T>(response, options.paymentCreate ?? false, !!options.creationDispatch);
+    const { response, body: answer } = await requestProviderJson(STRIPE_REQUEST_TIMEOUT_MS, url, request);
+    const body = parseStripeResponse<T>(response, answer, options.paymentCreate ?? false, !!options.creationDispatch);
     if (options.paymentCreate && path === "/v1/checkout/sessions" && !checkoutSessionReference(body)) {
       throw new Error("Stripe did not return a Checkout Session.");
     }
