@@ -32,7 +32,6 @@
     "deployables/corten-pilot/public/src/views/home_page.css": 7
   },
   "notices": {
-    "deployables/corten-pilot/admin/src/access/views/account_page.css": 1,
     "deployables/corten-pilot/admin/src/catalog/views/catalog_dialog.css": 2,
     "deployables/corten-pilot/admin/src/commerce/views/wallet_page.css": 1,
     "deployables/corten-pilot/admin/src/growth/views/promo_page.css": 3,

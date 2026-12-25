@@ -49,10 +49,6 @@
 :not([role="tabpanel"]) > .card + .card {
   margin-block-start: var(--space-4);
 }
-.secret {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
 .card-title {
   margin: 0;
   font: 600 1.125rem/1.4 var(--font-display);
