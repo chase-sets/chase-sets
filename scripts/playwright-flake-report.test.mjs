@@ -53,9 +53,9 @@ describe("Playwright flake report", () => {
 
   it("names the artifact after the lane and outcome and leaves a real report unchanged", async () => {
     const contents = JSON.stringify(report([failed, { status: "passed", retry: 1 }]));
-    const { result, written, output } = await prepare("corten-admin-2", contents);
+    const { result, written, output } = await prepare("corten-admin", contents);
     expect(result.outcome).toBe("findings");
-    expect(output).toBe("artifact-name=playwright-flake-corten-admin-2-findings\n");
+    expect(output).toBe("artifact-name=playwright-flake-corten-admin-findings\n");
     expect(written).toBe(contents);
   });
 

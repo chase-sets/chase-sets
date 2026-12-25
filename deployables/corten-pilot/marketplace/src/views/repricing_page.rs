@@ -16,18 +16,21 @@ use corten::{
     i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::ui::{
-    badge::{Badge, BadgeEmphasis, BadgeTone},
-    stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
-    visually_hidden::VisuallyHidden,
+use platform::{
+    buttons::{destructive, outline, primary},
+    ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
+        visually_hidden::VisuallyHidden,
+    },
 };
 
 use crate::{
     api::{
-        ConfigurationReceipt, RepricingActivityRow, RepricingAnchor, RepricingCategory, RepricingCeiling, RepricingCondition,
-        RepricingDryRun, RepricingFloor, RepricingHalt, RepricingOffset, RepricingPolicyRow, RepricingPrerequisites,
-        RepricingRounding, RepricingRule, RepricingScope, RepricingScopePreview, RepricingTerminal, RepricingTolerance,
-        RepricingTrace,
+        ConfigurationReceipt, RepricingActivityListing, RepricingActivityRow, RepricingAnchor, RepricingCategory,
+        RepricingCeiling, RepricingCondition, RepricingDryRun, RepricingFloor, RepricingHalt, RepricingOffset,
+        RepricingPolicyRow, RepricingPrerequisites, RepricingRounding, RepricingRule, RepricingScope, RepricingScopePreview,
+        RepricingTerminal, RepricingTolerance, RepricingTrace,
     },
     app::url,
     repricing::{
@@ -37,6 +40,8 @@ use crate::{
     repricing_policy::{ALWAYS_COUNTED, FILTERS, Place as PolicyPlace, PolicyForm, PolicyScreen},
     text::{Pilot, RepricingMsg},
 };
+
+use super::product_options::options_text;
 
 corten::script::script!(pub mod handlers = "repricing_page.js");
 
@@ -276,11 +281,11 @@ pub fn RepricingPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a RepricingScreen)
             <h1 class={Title}>{t.list_caption()}</h1>
             <p class={Muted}>{t.list_description()}</p>
             <nav class={Row} aria-label={p.repricing_pages()}>
-                <a class={(Button, Secondary)} href={url::Desk}>{p.repricing_desk()}</a>
-                <a class={(Button, Secondary)} href={&health}>{t.pricing_health()}</a>
-                <a class={(Button, Secondary)} href={&recommendations}>{t.recs_recommendations()}</a>
+                <a class={outline()} href={url::Desk}>{p.repricing_desk()}</a>
+                <a class={outline()} href={&health}>{t.pricing_health()}</a>
+                <a class={outline()} href={&recommendations}>{t.recs_recommendations()}</a>
                 if screen.manage && !editing {
-                    <a class={Button} href={&create}>{t.editor_create()}</a>
+                    <a class={primary()} href={&create}>{t.editor_create()}</a>
                 }
             </nav>
         </header>
@@ -370,7 +375,7 @@ fn HaltPart<'a>(
             if manage {
                 <button
                     type="button"
-                    class={(Button, Secondary)}
+                    class={outline()}
                     role="switch"
                     aria-checked={if engaged { "true" } else { "false" }}
                     disabled={failed}
@@ -389,10 +394,10 @@ fn HaltPart<'a>(
                     <p id="repricing-halt-asked" class={Muted}>{asked}</p>
                     <form class={Actions} method="post" action={&action}>
                         {SubmitKey::field(attempt)}
-                        <button type="button" class={(Button, Secondary)} command="close" commandfor={HaltDialogId}>
+                        <button type="button" class={outline()} command="close" commandfor={HaltDialogId}>
                             {t.shared_cancel()}
                         </button>
-                        <button type="submit" class={(Button, Caution)} name={intent} value={value}>{confirm}</button>
+                        <button type="submit" class={destructive()} name={intent} value={value}>{confirm}</button>
                     </form>
                 </dialog>
             }
@@ -495,7 +500,7 @@ fn PolicyRow<'a>(
                             <input type="hidden" name={id_field} value={id}>
                             <button
                                 type="submit"
-                                class={(Button, Secondary)}
+                                class={outline()}
                                 name={intent}
                                 value={value}
                                 aria-label={format!("{words} {name}")}
@@ -565,7 +570,7 @@ pub fn RepricingEditorSection<'a>(t: RepricingMsg, p: Pilot, part: &'a EditorPar
         >
             <div class={EditorHead}>
                 <h2 id="repricing-editor-title" class={PartTitle}>{t.editor_create()}</h2>
-                <a class={(Button, Secondary)} href={url::Repricing::default()}>{p.repricing_close()}</a>
+                <a class={outline()} href={url::Repricing::default()}>{p.repricing_close()}</a>
             </div>
             if let EditorPart::Ready(screen) = part {
                 <EditorBody t={t} p={p} screen={screen} />
@@ -625,17 +630,17 @@ fn EditorBody<'a>(t: RepricingMsg, p: Pilot, screen: &'a EditorScreen) -> impl R
                     names={PresetNames::create()}
                 />
                 <p class={Row}>
-                    <button type="submit" class={(Button, Secondary)} formmethod="post" name={w.intent} value="open-up">
+                    <button type="submit" class={outline()} formmethod="post" name={w.intent} value="open-up">
                         {t.editor_open_up()}
                     </button>
                 </p>
                 <div class={Actions}>
-                    <button type="submit" class={(Button, Secondary)} data-repricing-apply="true">
+                    <button type="submit" class={outline()} data-repricing-apply="true">
                         {p.repricing_apply()}
                     </button>
                     <button
                         type="submit"
-                        class={Button}
+                        class={primary()}
                         formmethod="post"
                         name={w.intent}
                         value="preview"
@@ -1101,7 +1106,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, view: &'a DryRunView) -> impl Rende
                             if posted {
                                 <button
                                     type="submit"
-                                    class={(Button, Secondary)}
+                                    class={outline()}
                                     form={ReviseFormId}
                                     name={pf.intent}
                                     value="apply"
@@ -1148,7 +1153,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, view: &'a DryRunView) -> impl Rende
                             if posted {
                                 <button
                                     type="submit"
-                                    class={(Button, Secondary)}
+                                    class={outline()}
                                     form={ReviseFormId}
                                     name={pf.after}
                                     value={last}
@@ -1156,7 +1161,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, view: &'a DryRunView) -> impl Rende
                                     {t.editor_preview_more()}
                                 </button>
                             } else if let Some(next) = &next {
-                                <a class={(Button, Secondary)} href={next}>{t.editor_preview_more()}</a>
+                                <a class={outline()} href={next}>{t.editor_preview_more()}</a>
                             }
                         </p>
                     }
@@ -1166,7 +1171,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, view: &'a DryRunView) -> impl Rende
                     <div class={Actions}>
                         <button
                             type="submit"
-                            class={Button}
+                            class={primary()}
                             form={ReviseFormId}
                             name={pf.intent}
                             value="create-policy"
@@ -1180,7 +1185,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, view: &'a DryRunView) -> impl Rende
                     <div class={Actions}>
                         <button
                             type="submit"
-                            class={Button}
+                            class={primary()}
                             form={EditorFormId}
                             formmethod="post"
                             name={w.intent}
@@ -1201,7 +1206,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, view: &'a DryRunView) -> impl Rende
                             if posted {
                                 <button
                                     type="submit"
-                                    class={(Button, Secondary)}
+                                    class={outline()}
                                     form={ReviseFormId}
                                     name={pf.intent}
                                     value="apply"
@@ -1404,7 +1409,7 @@ pub fn RepricingPolicyCatchingUp(t: RepricingMsg, refresh: String) -> impl Rende
             <p class={Eyebrow}>{t.detail_eyebrow()}</p>
             <h1 class={Title}>{t.shared_catching_up_title()}</h1>
             <nav class={Row}>
-                <a class={(Button, Secondary)} href={url::Repricing::default()}>{t.detail_back()}</a>
+                <a class={outline()} href={url::Repricing::default()}>{t.detail_back()}</a>
             </nav>
         </header>
         <div class={Banner} data-tone="info" role="status" data-repricing-catching-up="true">
@@ -1471,22 +1476,22 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
         <header class={Header}>
             <p class={Eyebrow}>{t.detail_eyebrow()}</p>
             <h1 class={Title}>{name}</h1>
-            <p>
+            <p class={Row}>
                 <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }} data-repricing-policy-status={&policy.status}>
                     {label}
                 </span>
             </p>
             <nav class={Row} aria-label={p.repricing_policy_actions()}>
-                <a class={(Button, Secondary)} href={url::Repricing::default()}>{t.detail_back()}</a>
+                <a class={outline()} href={url::Repricing::default()}>{t.detail_back()}</a>
                 if screen.manage && deletable {
-                    <a class={(Button, Secondary)} href={&edit}>{t.editor_revise()}</a>
+                    <a class={outline()} href={&edit}>{t.editor_revise()}</a>
                     if let Some((value, words)) = change {
                         <form class={Inline} method="post" action={&here}>
                             {SubmitKey::field(f.attempt)}
-                            <button type="submit" class={(Button, Secondary)} name={f.intent} value={value}>{words}</button>
+                            <button type="submit" class={outline()} name={f.intent} value={value}>{words}</button>
                         </form>
                     }
-                    <button type="button" class={(Button, Caution)} command="show-modal" commandfor={DeleteDialogId}>
+                    <button type="button" class={outline()} command="show-modal" commandfor={DeleteDialogId}>
                         {t.detail_delete()}
                     </button>
                 }
@@ -1502,10 +1507,10 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                     <p id="repricing-delete-asked" class={Muted}>{t.detail_delete_description()}</p>
                     <form class={Actions} method="post" action={&here}>
                         {SubmitKey::field(f.attempt)}
-                        <button type="button" class={(Button, Secondary)} command="close" commandfor={DeleteDialogId}>
+                        <button type="button" class={outline()} command="close" commandfor={DeleteDialogId}>
                             {t.shared_cancel()}
                         </button>
-                        <button type="submit" class={(Button, Caution)} name={f.intent} value="delete-policy">
+                        <button type="submit" class={destructive()} name={f.intent} value="delete-policy">
                             {t.detail_delete_confirm()}
                         </button>
                     </form>
@@ -1674,7 +1679,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
                                             <p class={Hint}>{t.detail_shipping_costs()}</p>
                                         }
                                         <div class={Row}>
-                                            <button class={Button} type="submit">{t.detail_shipping_save()}</button>
+                                            <button class={primary()} type="submit">{t.detail_shipping_save()}</button>
                                         </div>
                                     </form>
                                 }
@@ -1689,8 +1694,8 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
 }
 
 /// The policy's activity (`PricingRepricingActivityPanel`): the three counts always shown, a link
-/// per filter with its count, the rows, and Show more activity. Each is an address, so it works
-/// without a script.
+/// per filter with its count, the rows by the name of what they sell, and Show more activity. Each
+/// is an address, so it works without a script.
 #[component(css = RepricingPage)]
 fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
     let at = |filter: Option<&str>, after: Option<&str>| {
@@ -1739,14 +1744,14 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
                 </dl>
                 <nav class={Chips} aria-label={t.activity_filters_label()}>
                     <a
-                        class={(Button, Secondary, Chip)}
+                        class={(outline(), Chip)}
                         href={&at(None, None)}
                         aria-current={screen.filter.is_none().then_some("true")}
                     >
                         {t.activity_filter_all()}
                     </a>
                     for (href, label, current) in &chips {
-                        <a class={(Button, Secondary, Chip)} href={href} aria-current={current.then_some("true")}>
+                        <a class={(outline(), Chip)} href={href} aria-current={current.then_some("true")}>
                             {label}
                         </a>
                     }
@@ -1778,7 +1783,9 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
                     <tbody>
                         for row in rows {
                             <tr data-repricing-activity-row={&row.listing_id}>
-                                <th scope="row" class={Code} data-label={t.activity_column_listing()}>{&row.listing_id}</th>
+                                <th scope="row" data-label={t.activity_column_listing()}>
+                                    <ActivityListing t={t} row={row} />
+                                </th>
                                 <td data-label={t.activity_column_result()}>
                                     <span class={Badge { tone: outcome_tone(&row.trace.outcome), emphasis: BadgeEmphasis::Soft }}>
                                         {result(t, &row.trace)}
@@ -1812,9 +1819,33 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
             }
             if let Some(next) = next.filter(|_| screen.activity.is_some()) {
                 <p class={Row}>
-                    <a class={(Button, Secondary)} href={&at(screen.filter, Some(next))}>{t.activity_more()}</a>
+                    <a class={outline()} href={&at(screen.filter, Some(next))}>{t.activity_more()}</a>
                 </p>
             }
         </section>
+    }
+}
+
+/// What a row's listing sells: its title opens the listing, with the item's subtitle and options
+/// beneath. A listing Marketplace does not have says so and has nothing to open.
+#[component(css = RepricingPage)]
+fn ActivityListing<'a>(t: RepricingMsg, row: &'a RepricingActivityRow) -> impl Render {
+    let open = url::SellerListing { id: &row.listing_id, place: Default::default() };
+    html! {
+        match &row.listing {
+            RepricingActivityListing::Found { title, subtitle, product_summary } => {
+                <a class={ListingLink} href={open}>{title.as_deref().unwrap_or(t.activity_listing_unnamed())}</a>
+                if let Some(subtitle) = subtitle {
+                    <span class={Hint}>{subtitle}</span>
+                }
+                if let Some(options) = options_text(product_summary.as_deref()) {
+                    <span class={Hint}>{options}</span>
+                }
+            }
+            RepricingActivityListing::Missing => <span class={Muted}>{t.activity_listing_missing()}</span>,
+            RepricingActivityListing::Unavailable => {
+                <a class={ListingLink} href={open}>{t.activity_listing_unnamed()}</a>
+            }
+        }
     }
 }

@@ -26,6 +26,8 @@ import {
   recordPackageWriteBack,
   retryRejectedTrackingWriteBack,
 } from "../domain/package-shipping";
+import { channelFulfillmentRecordId } from "../domain/record";
+import { readOrderPostage } from "../read-model/order-postage";
 import { buildChannelPackageProjectionHandlers, readChannelPackageStates } from "../read-model/package-projection";
 import {
   claimReservedPostageOperation,
@@ -380,6 +382,103 @@ describeDb("channel package lifecycle (hosted DB)", () => {
     expect(await store.readAll()).toEqual([]);
   });
 
+  it("tells each order of a package what it paid for postage, with a label given up unless it was refunded", async () => {
+    const orders = ["order-1", "order-2", "order-3"].map((externalOrderReference) => ({
+      connectionId: "conn_1",
+      providerKey: "tcgplayer",
+      externalOrderReference,
+    }));
+    const [lead, member, tested] = orders.map((order) =>
+      channelFulfillmentRecordId({ ...order, accountId: "acc_seller" }),
+    ) as [string, string, string];
+    const seller = { tenantId: "tnt_identity", sellerAccountId: "acc_seller" };
+    const buy = async (subjectId: string, providerMode: string, request: object, bought: boolean, key = subjectId) => {
+      await pool.query(
+        `INSERT INTO fulfillment_channel_fulfillment_record_tenant_resolutions
+           (channel_fulfillment_record_id, tenant_id, seller_account_id, status, reason_code, resolved_at)
+         VALUES ($1,$2,$3,'resolved','accepted',now()) ON CONFLICT DO NOTHING`,
+        [subjectId, seller.tenantId, seller.sellerAccountId],
+      );
+      const { operation } = await reservePostageOperation(pool, {
+        ...seller,
+        providerName: "easypost",
+        providerMode,
+        subjectKind: "channel-fulfillment-record",
+        subjectId,
+        keyDigest: `digest_${key}`,
+        requestHash: key,
+        targetKey: "purchase",
+        operationKind: "purchase-usps-label",
+        request,
+      });
+      if (!bought) return;
+      const claim = (await claimReservedPostageOperation(pool, operation))!;
+      await transitionPostageOperation(pool, {
+        claim,
+        from: "reserved",
+        to: "effect-applied",
+        providerResult: { postageAmountCents: 501 },
+        completedAt: "2026-12-17T00:00:00.000Z",
+      });
+    };
+    await buy(lead, "production", { batch: "batch_db_1", orders: [lead, member], amountCents: 520 }, true);
+    await buy(member, "production", { batch: "batch_db_1", combinedInto: lead }, false);
+    await buy(tested, "test", { batch: "batch_db_1", orders: [tested], amountCents: 520 }, true);
+    const paid = (accountId: string) => readOrderPostage(pool, { tenantId: seller.tenantId, accountId, orders });
+
+    expect(await paid(seller.sellerAccountId)).toEqual([251, 250, null]);
+    expect(await paid("acc_other")).toEqual([null, null, null]);
+
+    const purchases = () =>
+      findPostageOperationsByDigests(pool, {
+        ...seller,
+        subjectKind: "channel-fulfillment-record",
+        keyDigests: [`digest_${lead}`, `digest_${member}`],
+      });
+    const purchaseOperationId = (await purchases()).find((row) => row.subject_id === lead)!.operation_id;
+    const askVoid = (withoutRefund: boolean) =>
+      withPgTransaction(pool, (db) =>
+        startChannelLabelVoid(db, {
+          tenantId: seller.tenantId,
+          request: {
+            batch: "batch_db_1",
+            purchaseOperationId,
+            providerShipmentId: "shp_1",
+            recordIds: [lead, member],
+            orderReferences: ["order-1", "order-2"],
+            requestedBy: { tenantId: seller.tenantId, userId: "usr_seller" },
+            withoutRefund,
+          },
+          now: new Date().toISOString(),
+        }),
+      );
+    const asked = (await askVoid(false))!;
+    await transitionPostageOperation(pool, {
+      claim: (await claimReservedPostageOperation(pool, asked))!,
+      from: "reserved",
+      to: "failed-safe",
+      closedReason: "provider-refund-rejected",
+      completedAt: new Date().toISOString(),
+    });
+    // The carrier refused: the label is still the seller's until they agree to lose its postage.
+    await askVoid(false);
+    expect(new Set((await purchases()).map((row) => row.closed_reason))).toEqual(new Set([null]));
+    expect((await askVoid(true))!.operation_id).toBe(asked.operation_id);
+    expect((await purchases()).map((row) => [row.status, row.closed_reason])).toEqual([
+      ["failed-safe", "label-voided"],
+      ["failed-safe", "label-voided"],
+    ]);
+    expect(await askVoid(true)).toBeNull();
+    expect(await paid(seller.sellerAccountId)).toEqual([251, 250, null]);
+    await buy(lead, "production", { batch: "batch_db_2", orders: [lead], amountCents: 520 }, true, "again");
+    expect(await paid(seller.sellerAccountId)).toEqual([752, 250, null]);
+    // Postage that came back costs nothing.
+    await pool.query("UPDATE fulfillment_postage_label_operations SET status='effect-applied' WHERE operation_id=$1", [
+      asked.operation_id,
+    ]);
+    expect(await paid(seller.sellerAccountId)).toEqual([501, null, null]);
+  });
+
   describe("voiding the label", () => {
     const packageId = "pkg_db_1";
     const memberId = "cfr_db_2";
@@ -477,6 +576,30 @@ describeDb("channel package lifecycle (hosted DB)", () => {
       });
       // The void waited for the shipment, then saw it.
       expect(await voiding).toBeNull();
+      expect(await listOpenChannelLabelVoids(pool, { ...provider, limit: 10 })).toEqual([]);
+    });
+
+    it("gives up a label the carrier refuses to refund, with every order it held", async () => {
+      const operation = (await startVoid(await buy()))!;
+      const claim = (await claimReservedPostageOperation(pool, operation))!;
+      const refused = await withPgTransaction(pool, (db) =>
+        recordChannelLabelVoided(db, {
+          claim,
+          refused: true,
+          providerResult: { status: "rejected" },
+          now: new Date().toISOString(),
+        }),
+      );
+      expect(refused).toMatchObject({ status: "failed-safe", closed_reason: "provider-refund-rejected" });
+      expect(refused!.completed_at).not.toBeNull();
+      const closed = await findPostageOperationsByDigests(pool, {
+        ...seller,
+        subjectKind: "channel-fulfillment-record",
+        keyDigests: [purchaseKey.keyDigest, "digest_member"],
+      });
+      expect(closed.map((row) => row.closed_reason)).toEqual(["label-voided", "label-voided"]);
+      expect(await withPgTransaction(pool, (db) => lockShippableChannelLabel(db, purchaseKey))).toBe(false);
+      await pool.query("UPDATE fulfillment_postage_label_operations SET updated_at=now()-interval '7 hours'");
       expect(await listOpenChannelLabelVoids(pool, { ...provider, limit: 10 })).toEqual([]);
     });
 

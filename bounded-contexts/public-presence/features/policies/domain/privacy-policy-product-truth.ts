@@ -464,6 +464,11 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
         token: 'createHash("sha256").update(line.sku).digest("hex")',
       },
       {
+        ref: `${ebayOrders}/domain/totals.ts#order-totals`,
+        token: "export type EbayOrderTotals = Readonly<{",
+        after: 9,
+      },
+      {
         ref: `${ebayOrders}/read-model/store.ts#managed-lines`,
         token: "observed.filter((line) => managed.has(line.listingId))",
       },
@@ -735,9 +740,9 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     classification: { noticeBoundary: "consumer-notice", factFamily: "web-storage" },
     inventorySubject: "inventory-mutation/v1:*",
     evidenceRefs: [
-      "bounded-contexts/inventory/support/request-support/mutation-recovery.ts:84",
-      "bounded-contexts/inventory/support/request-support/mutation-recovery.ts:88",
-      "bounded-contexts/inventory/support/request-support/mutation-recovery.ts:93",
+      "bounded-contexts/inventory/support/request-support/mutation-recovery.ts:85",
+      "bounded-contexts/inventory/support/request-support/mutation-recovery.ts:89",
+      "bounded-contexts/inventory/support/request-support/mutation-recovery.ts:94",
     ],
     factualSummary:
       "Inventory recovery reads, writes, and removes sessionStorage entries in the inventory-mutation/v1: key family through an injected Storage seam. A record holds the opaque attempt, account, acting User, operation family, target and creation time, not the mutation payload or result.",
@@ -893,7 +898,7 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     inventorySubject: "ebay-order-lines",
     evidenceRefs: pilotEvidenceRefs("ebay-order-lines"),
     factualSummary:
-      "When a seller connects an eBay account with the order scope, Channels reads the orders on it through eBay's Fulfillment API from when the seller first manages a listing in Chase Sets. eBay's answer also holds buyer details, which Channels neither takes from the answer nor stores. For a line that sold a listing the seller manages in Chase Sets it keeps the order ID, line item ID, listing ID, a SHA-256 hash of the custom label (SKU), quantity, unit price, sale time and whether the order was canceled. A settled line is deleted 180 days after the sale, one the seller still has to check stays until they do, and disconnecting deletes them all. A sale recorded in Inventory stays there.",
+      "When a seller connects an eBay account with the order scope, Channels reads the orders on it that were created or changed since the seller first managed a listing in Chase Sets, through eBay's Fulfillment API. An older order that comes back because it changed is not kept. eBay's answer also holds buyer details, which Channels neither takes from the answer nor stores. For a line that sold a listing the seller manages in Chase Sets it keeps the order ID, line item ID, listing ID, a SHA-256 hash of the custom label (SKU), quantity, unit price, sale time and whether the order was canceled, and for the whole order the amount paid without tax, eBay's fees, refunds and the number of items. A settled line is deleted 180 days after the sale, one the seller still has to check stays until they do, and disconnecting deletes them all. A sale recorded in Inventory stays there.",
     disclosures: [{ sectionId: sourcesSection, requiredTokens: ["ebay", "order", "quantity", "buyer", "sku", "hash"] }],
   },
   {

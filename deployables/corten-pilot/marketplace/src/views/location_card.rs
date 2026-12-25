@@ -1,10 +1,15 @@
-use corten::{form::Within, prelude::*, view::Id};
+use corten::{prelude::*, view::Id};
 use platform::ui::{
     badge::{Badge, BadgeEmphasis, BadgeTone},
     button::{Button, ButtonSize, ButtonVariant},
 };
 
-use super::{Draft, Fold, WriteForm};
+use super::{
+    Draft, Fold, WriteForm,
+    form_fields::{FormField, FormFields, FormGroup, Kind},
+    place_lines::{PlaceLines, country_name, written},
+    record_card::RecordCard,
+};
 use crate::{
     api::Location,
     app::url,
@@ -25,51 +30,6 @@ pub struct LocationFormId<'a>(pub &'a str);
 /// A location's archive form.
 #[derive(Id)]
 pub struct ArchiveFormId<'a>(pub &'a str);
-
-/// How an input takes its text.
-#[derive(Clone, Copy)]
-pub enum Kind {
-    Text,
-    Email,
-    Tel,
-    Area,
-}
-
-/// A labelled input, its error next to it. The error is outside the label, so it is not part of
-/// the input's name (it describes it).
-#[component(css = LocationCard)]
-pub fn Field<'a, I: Id>(
-    label: &'a str,
-    name: FieldName<String>,
-    value: &'a str,
-    kind: Kind,
-    auto: &'a str,
-    required: bool,
-    hint: Option<&'a str>,
-    errors: &'a Within<'a, I>,
-) -> impl Render {
-    let input = match kind {
-        Kind::Email => "email",
-        Kind::Tel => "tel",
-        Kind::Text | Kind::Area => "text",
-    };
-    html! {
-        <div class={Field}>
-            <label class={Field}>
-                <span class={Label}>{label}</span>
-                if matches!(kind, Kind::Area) {
-                    <textarea name={name} rows="2" required={required} {..errors.aria(name)}>{value}</textarea>
-                } else {
-                    <input type={input} name={name} value={value} autocomplete={auto} required={required} {..errors.aria(name)}>
-                }
-                if let Some(hint) = hint {
-                    <span class={Hint}>{hint}</span>
-                }
-            </label>
-            {errors.message(name)}
-        </div>
-    }
-}
 
 /// A location's fields: the create form and each location's save form. marketplace labels the
 /// two from separate keys (`name` and `name.2`, ...), which hold the same text.
@@ -96,9 +56,18 @@ pub fn LocationFields<'a, I: Id + Copy>(t: Msg, p: Pilot, form_id: I, draft: &'a
         (t.page_ship_from_email(), f.ship_from_email, &i.ship_from_email, Kind::Email, "email", false),
     ];
     html! {
-        <div class={Fields}>
-            <Field label={name} name={f.name} value={&i.name} kind={Kind::Text} auto="off" required hint={None} errors={&e} />
-            <Field
+        <FormFields>
+            <FormField
+                label={name}
+                name={f.name}
+                value={&i.name}
+                kind={Kind::Text}
+                auto="off"
+                required
+                hint={None}
+                errors={&e}
+            />
+            <FormField
                 label={code}
                 name={f.ship_from_code}
                 value={&i.ship_from_code}
@@ -108,7 +77,7 @@ pub fn LocationFields<'a, I: Id + Copy>(t: Msg, p: Pilot, form_id: I, draft: &'a
                 hint={Some(p.locations_code_hint())}
                 errors={&e}
             />
-            <Field
+            <FormField
                 label={description}
                 name={f.description}
                 value={&i.description}
@@ -118,24 +87,21 @@ pub fn LocationFields<'a, I: Id + Copy>(t: Msg, p: Pilot, form_id: I, draft: &'a
                 hint={None}
                 errors={&e}
             />
-        </div>
-        <fieldset class={Group}>
-            <legend class={Legend}>{p.locations_ships_from()}</legend>
-            <div class={Fields}>
-                for (label, name, value, kind, auto, required) in address {
-                    <Field
-                        label={label}
-                        name={name}
-                        value={value}
-                        kind={kind}
-                        auto={auto}
-                        required={required}
-                        hint={None}
-                        errors={&e}
-                    />
-                }
-            </div>
-        </fieldset>
+        </FormFields>
+        <FormGroup title={p.locations_ships_from()}>
+            for (label, name, value, kind, auto, required) in address {
+                <FormField
+                    label={label}
+                    name={name}
+                    value={value}
+                    kind={kind}
+                    auto={auto}
+                    required={required}
+                    hint={None}
+                    errors={&e}
+                />
+            }
+        </FormGroup>
     }
 }
 
@@ -234,32 +200,11 @@ pub fn ArchiveForm<'a>(t: Msg, p: Pilot, viewer: &'a Viewer, id: &'a str, draft:
     }
 }
 
-/// The locations under their title, one card each.
-#[component(css = LocationCard)]
-pub fn CardList<'a, C: Render>(title: &'a str, children: C) -> impl Render {
-    html! {
-        <section class={Locations} aria-labelledby="your-locations">
-            <h2 id="your-locations" class={ListTitle}>{title}</h2>
-            <ul class={List}>{children}</ul>
-        </section>
-    }
-}
-
 /// The address a location ships from, as it is written on a label.
-fn lines(location: &Location) -> Vec<String> {
+fn lines(p: Pilot, location: &Location) -> Vec<String> {
     let a = &location.ship_from_address;
-    [
-        Some(a.name.clone()),
-        a.company.clone(),
-        Some(a.line1.clone()),
-        a.line2.clone(),
-        (!a.city.trim().is_empty()).then(|| format!("{}, {} {}", a.city, a.state, a.postal_code)),
-        Some(a.country.clone()),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|line| !line.trim().is_empty())
-    .collect()
+    let place = (a.city.as_str(), a.state.as_str(), a.postal_code.as_str());
+    written(&a.name, a.company.as_deref(), &a.line1, a.line2.as_deref(), place, country_name(p, &a.country))
 }
 
 /// One location: its name, code and description, the address it ships from and, while it is in use,
@@ -276,29 +221,24 @@ pub fn LocationCard<'a>(
 ) -> impl Render {
     let id = location.storage_location_id.as_str();
     let refused = !update.errors.is_empty() || !archive.errors.is_empty();
+    let badges = html! {
+        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{&location.ship_from_code}</span>
+        if location.is_archived {
+            <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>{t.page_archived()}</span>
+        }
+    };
     html! {
-        <li class={Card} data-archived={location.is_archived.then_some("")}>
-            <div class={Head}>
-                <p class={Name}>{&location.name}</p>
-                <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{&location.ship_from_code}</span>
-                if location.is_archived {
-                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>{t.page_archived()}</span>
-                }
-            </div>
+        <RecordCard name={&location.name} retired={location.is_archived} badges={badges}>
             if let Some(description) = location.description.as_deref().filter(|d| !d.trim().is_empty()) {
                 <p class={Muted}>{description}</p>
             }
             <div class={Address}>
                 <p class={Label}>{p.locations_ships_from()}</p>
-                let written = lines(location);
-                if written.is_empty() {
+                let lines = lines(p, location);
+                if lines.is_empty() {
                     <p class={Muted}>{p.locations_no_address()}</p>
                 } else {
-                    <address class={Lines}>
-                        for line in written {
-                            <span>{line}</span>
-                        }
-                    </address>
+                    <PlaceLines lines={lines} />
                 }
             </div>
             if !location.is_archived {
@@ -307,6 +247,6 @@ pub fn LocationCard<'a>(
                     <ArchiveForm t={t} p={p} viewer={viewer} id={id} draft={archive} enabled={enabled} />
                 </Fold>
             }
-        </li>
+        </RecordCard>
     }
 }

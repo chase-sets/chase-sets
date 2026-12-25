@@ -714,6 +714,16 @@ it.skipIf(!config)(
         await pays("still");
         await voids("denied", { ...real, minutes: 398, status: "provider-succeeded" });
         await pays("denied");
+        // One it refuses can still be used, unless the seller agreed to lose its postage.
+        await voids("kept", { ...real, minutes: 75, combined: ["effect-applied"] });
+        await pays("kept");
+        await voids("lost", {
+          ...real,
+          minutes: 74,
+          combined: ["reserved"],
+          request: { withoutRefund: true },
+        });
+        await pays("lost");
         await voids("free", { ...real, minutes: 79 });
         await wallet("free", funds("free"));
         await voids("walletless", { ...real, minutes: 78 });
@@ -735,6 +745,8 @@ it.skipIf(!config)(
           ...refunded("late"),
           "GET shp_still": [refund("still", "submitted")],
           "GET shp_denied": [refund("denied", "rejected")],
+          "GET shp_kept": [refund("kept", "rejected")],
+          "GET shp_lost": [refund("lost", "rejected")],
           ...refunded("free"),
           ...refunded("walletless"),
           ...refunded("returned"),
@@ -857,10 +869,10 @@ const RECEIPTS = [
   "a-again=not due | not due |  | ",
   "a-shorter=not due",
   "b-not-yet=not due | not due |  | ",
-  "b-voids=ran 11 8 7 down:carrier-refused-500 hung:carrier-unreachable silent:carrier-unreadable | 11 3 | GET shp_answered, GET shp_plain, POST shp_plain/refund, GET shp_known, GET shp_refused, GET shp_cannot, POST shp_cannot/refund, GET shp_cannot, GET shp_twice, POST shp_twice/refund, GET shp_twice, GET shp_down, GET shp_hung, GET shp_silent, POST shp_silent/refund, GET shp_lapsed | pop_known+failed-safe/label-voided pop_lapsed+failed-safe/label-voided pop_plain+failed-safe/label-voided pop_plain_0+failed-safe/label-voided pop_plain_1+failed-safe/label-voided pop_twice+failed-safe/label-voided vop_answered+effect-applied vop_cannot+failed-safe/provider-refund-rejected vop_known+effect-applied vop_lapsed+effect-applied vop_plain+effect-applied vop_refused+failed-safe/provider-refund-rejected vop_twice+effect-applied",
+  "b-voids=ran 11 8 7 down:carrier-refused-500 hung:carrier-unreachable silent:carrier-unreadable | 11 3 | GET shp_answered, GET shp_plain, POST shp_plain/refund, GET shp_known, GET shp_refused, GET shp_cannot, POST shp_cannot/refund, GET shp_cannot, GET shp_twice, POST shp_twice/refund, GET shp_twice, GET shp_down, GET shp_hung, GET shp_silent, POST shp_silent/refund, GET shp_lapsed | pop_cannot+failed-safe/label-voided pop_known+failed-safe/label-voided pop_lapsed+failed-safe/label-voided pop_plain+failed-safe/label-voided pop_plain_0+failed-safe/label-voided pop_plain_1+failed-safe/label-voided pop_refused+failed-safe/label-voided pop_refused_0+failed-safe/label-voided pop_twice+failed-safe/label-voided vop_answered+effect-applied vop_cannot+failed-safe/provider-refund-rejected vop_known+effect-applied vop_lapsed+effect-applied vop_plain+effect-applied vop_refused+failed-safe/provider-refund-rejected vop_twice+effect-applied",
   "b-none=ran 1 1 0 | 1 0 |  | ",
   "b-retried=ran 4 4 3 | 4 0 | GET shp_down, POST shp_down/refund, GET shp_hung, POST shp_hung/refund, GET shp_silent | pop_down+failed-safe/label-voided pop_hung+failed-safe/label-voided pop_silent+failed-safe/label-voided vop_down+effect-applied vop_hung+effect-applied vop_silent+effect-applied",
-  "c-real=ran 9 9 7 | 9 0 | GET shp_late, GET shp_still, GET shp_denied, GET shp_real, GET shp_asked, POST shp_asked/refund, GET shp_free, GET shp_walletless, GET shp_returned, GET shp_debt | pop_asked+failed-safe/label-voided pop_asked_0+failed-safe/label-voided pop_debt+failed-safe/label-voided pop_free+failed-safe/label-voided pop_real+failed-safe/label-voided pop_returned+failed-safe/label-voided pop_walletless+failed-safe/label-voided vop_asked+provider-succeeded vop_debt+effect-applied vop_denied+failed-safe/provider-refund-rejected vop_free+effect-applied vop_late+effect-applied vop_real+effect-applied vop_returned+effect-applied vop_walletless+effect-applied acc_late+ledger-entry-posted acc_real+ledger-entry-posted acc_debt+ledger-entry-posted acc_debt+negative-balance-recovered",
+  "c-real=ran 11 11 9 | 11 0 | GET shp_late, GET shp_still, GET shp_denied, GET shp_real, GET shp_asked, POST shp_asked/refund, GET shp_free, GET shp_walletless, GET shp_returned, GET shp_debt, GET shp_kept, GET shp_lost | pop_asked+failed-safe/label-voided pop_asked_0+failed-safe/label-voided pop_debt+failed-safe/label-voided pop_free+failed-safe/label-voided pop_lost+failed-safe/label-voided pop_lost_0+failed-safe/label-voided pop_real+failed-safe/label-voided pop_returned+failed-safe/label-voided pop_walletless+failed-safe/label-voided vop_asked+provider-succeeded vop_debt+effect-applied vop_denied+failed-safe/provider-refund-rejected vop_free+effect-applied vop_kept+failed-safe/provider-refund-rejected vop_late+effect-applied vop_lost+failed-safe/provider-refund-rejected vop_real+effect-applied vop_returned+effect-applied vop_walletless+effect-applied acc_late+ledger-entry-posted acc_real+ledger-entry-posted acc_debt+ledger-entry-posted acc_debt+negative-balance-recovered",
   "c-none=ran 0 0 0 | 0 0 |  | ",
   "c-refunded=ran 2 2 2 | 2 0 | GET shp_asked, GET shp_still | vop_asked+effect-applied vop_still+effect-applied acc_asked+ledger-entry-posted acc_still+ledger-entry-posted",
   "d-no-wallets=ran 1 0 0 unpaid:wallet-unavailable | 1 1 | GET shp_unpaid",

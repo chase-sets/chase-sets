@@ -266,9 +266,11 @@
   border: 1px solid var(--border);
   color: var(--muted-foreground);
 }
-.market-col > .intent-links > a:not([aria-current="page"]):hover {
-  background: var(--accent);
-  color: var(--foreground);
+@media (hover: hover) {
+  .market-col > .intent-links > a:not([aria-current="page"]):hover {
+    background: var(--accent);
+    color: var(--foreground);
+  }
 }
 @media (forced-colors: active) {
   .market-col > .intent-links > a[aria-current="page"] {
@@ -772,8 +774,10 @@
   background: var(--color-primary);
   color: var(--color-primary-foreground);
 }
-.primary:hover:not(:disabled) {
-  background: var(--color-primary-hover);
+@media (hover: hover) {
+  .primary:hover:not(:disabled) {
+    background: var(--color-primary-hover);
+  }
 }
 .error {
   margin: 0;

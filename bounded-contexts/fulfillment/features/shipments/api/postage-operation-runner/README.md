@@ -16,8 +16,10 @@ for the label voids.
 It follows the voids that the carrier had not answered after five minutes, or had not
 decided after six hours.
 
-- A refund the carrier refuses closes the void. The label can still be used, unless the
-  carrier had taken the refund first: its purchase is closed by then and stays closed.
+- A refund the carrier refuses closes the void. A real label can still be used, unless
+  the seller agreed to give it up without its postage. Then its purchase is closed too,
+  as a test label's is, and no money goes back. If the carrier had taken the refund
+  first, the purchase is closed by then and stays closed.
 - One the carrier takes closes the label's purchase and the holds of the orders it was
   combined with, so each order can have a new label.
 - Once the carrier has refunded a real label, its postage goes back to the seller's
@@ -32,7 +34,7 @@ It differs from the incumbent:
 - Voids are followed one at a time. The incumbent follows four at once.
 - A pass starts no void after its first ten seconds. What it did not reach is first at
   the next interval. Until it ends, a pass holds back the other native jobs that wait on
-  another service, and no projection.
+  another service and Pricing's long jobs, and no projection.
 - A stored request that lacks something the incumbent always writes is refused before
   the carrier is asked, and goes behind the others. The incumbent asks first and may
   fail later.

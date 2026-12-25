@@ -161,6 +161,7 @@ export function createPayoutProviderEvents(
             payoutId: payout.payout_id,
             accountId: payout.account_id,
             failureReason: event.failureMessage,
+            providerPayoutReference: event.providerPayoutReference,
             providerStatus: event.providerStatus,
             providerFailureCode: event.failureCode,
             providerFailureMessage: event.failureMessage,

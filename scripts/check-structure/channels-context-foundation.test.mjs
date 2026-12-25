@@ -210,15 +210,16 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
   ) {
     violations.push("manual-sync-buckets");
   }
-  const absentManifestFields = [
-    "sourceRuntimeDeployables",
-    "sourceRuntimeProfiles",
-    "mcpCapabilities",
-    "accountCapabilities",
-  ];
+  const absentManifestFields = ["sourceRuntimeDeployables", "sourceRuntimeProfiles", "accountCapabilities"];
 
   for (const field of absentManifestFields) {
     if (field in candidate) violations.push(field);
+  }
+  if (
+    JSON.stringify(candidate.mcpCapabilities) !==
+    JSON.stringify({ tools: [{ name: "channels.get-sale-earnings", ownerSlice: "sale-earnings" }], resources: [] })
+  ) {
+    violations.push("mcpCapabilities");
   }
   if (
     JSON.stringify((candidate.readAfterWriteRouteInventory ?? []).map((entry) => entry.id)) !==
@@ -323,6 +324,18 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
         providedBy: "platform-api",
         purpose: "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed.",
       },
+      {
+        portName: "readSoldStockCosts",
+        providedBy: "inventory",
+        purpose:
+          "Read what the units of each sale cost from Inventory's stock ledger for sale earnings; absent, every cost reads as missing.",
+      },
+      {
+        portName: "readOrderPostage",
+        providedBy: "fulfillment",
+        purpose:
+          "Read what each channel order paid for postage from Fulfillment's labels for sale earnings; absent, every postage reads as missing.",
+      },
     ])
   ) {
     violations.push("hostPorts");
@@ -349,6 +362,7 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
       "connection-attention",
       "manual-sync",
       "reconciliation",
+      "sale-earnings",
     ])
   ) {
     violations.push("slices");
@@ -389,7 +403,7 @@ describe("channels-context-foundation", () => {
   it("partitions every channels DB file exactly once and excludes the same union from unit runs", () => {
     const scripts = readJson(packagePath).scripts;
     const partitions = workspaceScriptNames({ packageJson: { scripts } }, "test:db*");
-    expect(partitions).toEqual(["test:db:1", "test:db:2", "test:db:3", "test:db:4"]);
+    expect(partitions).toEqual(["test:db:1", "test:db:2"]);
     expect(scripts["test:db"]).toBe(partitions.map((name) => `pnpm run ${name}`).join(" && "));
     const dbFiles = databaseTestArguments(scripts).filter((argument) => argument.endsWith(".db.test.ts"));
     expect(dbFiles).toHaveLength(new Set(dbFiles).size);
@@ -499,6 +513,7 @@ describe("channels-context-foundation", () => {
         "connection-attention",
         "manual-sync",
         "reconciliation",
+        "sale-earnings",
       ],
       allowedSupportDirectories: ["request-support", "runtime-support", "seed-support"],
       publicExports: [".", "./client", "./context", "./server", "./test-support", "./seed-support/*"],
@@ -585,6 +600,18 @@ describe("channels-context-foundation", () => {
           portName: "readyToShipCanaryOwnerUserId",
           providedBy: "platform-api",
           purpose: "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed.",
+        },
+        {
+          portName: "readSoldStockCosts",
+          providedBy: "inventory",
+          purpose:
+            "Read what the units of each sale cost from Inventory's stock ledger for sale earnings; absent, every cost reads as missing.",
+        },
+        {
+          portName: "readOrderPostage",
+          providedBy: "fulfillment",
+          purpose:
+            "Read what each channel order paid for postage from Fulfillment's labels for sale earnings; absent, every postage reads as missing.",
         },
       ],
     });

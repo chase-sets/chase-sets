@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { resolveRepricingFloorAmount, worstCaseRepricingFloorAmount } from "./floor-resolution";
 import type { RepricingFloor } from "./domain";
+import { REPRICING_POLICY_PERCENT_MAGNITUDE_CAP } from "./policy-bounds";
 
 describe("resolveRepricingFloorAmount", () => {
   it("returns the absolute floor amount unchanged", () => {
@@ -13,6 +14,17 @@ describe("resolveRepricingFloorAmount", () => {
     const floor: RepricingFloor = { mode: "cost-basis-plus-margin", marginPercent: 20, absoluteFallbackAmount: "5.00" };
     // cost basis 10.00 + 20% margin = 12.00
     expect(resolveRepricingFloorAmount(floor, "10.00")).toBe("12.00");
+  });
+
+  it("allows a margin above 100 percent, up to the highest a policy accepts", () => {
+    const floor = (marginPercent: number): RepricingFloor => ({
+      mode: "cost-basis-plus-margin",
+      marginPercent,
+      absoluteFallbackAmount: "5.00",
+    });
+    expect(resolveRepricingFloorAmount(floor(100), "10.00")).toBe("20.00");
+    expect(resolveRepricingFloorAmount(floor(150), "10.00")).toBe("25.00");
+    expect(resolveRepricingFloorAmount(floor(REPRICING_POLICY_PERCENT_MAGNITUDE_CAP), "10.00")).toBe("110.00");
   });
 
   it("falls back to the seller-authored absolute floor when the cost-basis fact is missing", () => {

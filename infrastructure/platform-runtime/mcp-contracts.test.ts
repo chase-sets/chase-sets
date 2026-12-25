@@ -189,6 +189,7 @@ describe("MCP service catalog", () => {
     // composition guard.
     const publishedToolNames = [
       "authenticity.get-case-status",
+      "channels.get-sale-earnings",
       "checkout.add-cart-line",
       "checkout.cancel-session",
       "checkout.get-cart",
@@ -207,12 +208,14 @@ describe("MCP service catalog", () => {
       "fulfillment.raise-shipment-exception",
       "fulfillment.void-label",
       "identity.get-account",
+      "inventory.add-stock",
       "inventory.adjust-item",
       "inventory.commit-import-batch",
       "inventory.create-import-batch",
       "inventory.get-import-batch",
       "inventory.get-mutation-attempt",
       "inventory.list-import-sources",
+      "inventory.list-intake-cards",
       "inventory.list-items",
       "marketplace.accept-offer",
       "marketplace.confirm-unlisted-stock-listings",

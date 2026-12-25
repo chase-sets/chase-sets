@@ -116,7 +116,7 @@ const assertionToSourceMatrix = [
   {
     id: "account-permission-boundary",
     subjectId: "account-attribution-and-principal-liability",
-    ref: "infrastructure/platform-runtime/mcp-contracts.ts:166-192,262-297",
+    ref: "infrastructure/platform-runtime/mcp-contracts.ts:168-194,264-299",
     fragments: ["authenticated actor", "Missing required permission", "account-scoped actor"],
   },
   {
@@ -170,7 +170,7 @@ const assertionToSourceMatrix = [
   {
     id: "runtime-refusal-checks",
     subjectId: "suspension-and-revocation",
-    ref: "infrastructure/platform-runtime/mcp-contracts.ts:156-236",
+    ref: "infrastructure/platform-runtime/mcp-contracts.ts:158-238",
     fragments: ["allowed: false", "Missing required permission", "Confirmation is required"],
   },
   {

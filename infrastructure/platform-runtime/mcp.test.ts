@@ -532,6 +532,7 @@ describe("MCP runtime routes", () => {
     const body = (await response.json()) as { tools: Array<{ name: string; annotations: { availability: string } }> };
     expect(body.tools.map((tool) => tool.name).sort()).toEqual([
       "authenticity.get-case-status",
+      "channels.get-sale-earnings",
       "checkout.add-cart-line",
       "checkout.cancel-session",
       "checkout.get-cart",
@@ -550,12 +551,14 @@ describe("MCP runtime routes", () => {
       "fulfillment.raise-shipment-exception",
       "fulfillment.void-label",
       "identity.get-account",
+      "inventory.add-stock",
       "inventory.adjust-item",
       "inventory.commit-import-batch",
       "inventory.create-import-batch",
       "inventory.get-import-batch",
       "inventory.get-mutation-attempt",
       "inventory.list-import-sources",
+      "inventory.list-intake-cards",
       "inventory.list-items",
       "marketplace.accept-offer",
       "marketplace.confirm-unlisted-stock-listings",

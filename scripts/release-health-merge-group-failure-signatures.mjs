@@ -29,6 +29,10 @@ export const DELIVERY_LANES = Object.freeze([
 ]);
 
 const CIRCUIT_TITLE_PREFIX = "[Delivery circuit]";
+const CIRCUIT_ISSUE_CREATOR = "github-actions[bot]";
+const CIRCUIT_ISSUE_PAGE_SIZE = 100;
+// Past this many pages the scan refuses instead of deciding from part of the list.
+const CIRCUIT_ISSUE_PAGE_LIMIT = 50;
 const MARKER_PATTERN = /<!--\s*delivery-failure-signature\/v1\s+([\s\S]*?)\s*-->/g;
 const SUMMARY_PATTERN = /<!-- delivery-circuit-summary:start -->[\s\S]*?<!-- delivery-circuit-summary:end -->/;
 const BROWSER_AUTHORITY_PREFIX = "provider-browser-install-authority-observation ";
@@ -542,7 +546,14 @@ export async function collectMergeGroupFailureSignatures(options) {
       }
       let record = mergeCircuitRecord(previous, observation.signature, [observation.occurrence], options.checkedAt);
       if (issue) record.canonicalIssueNumber = issue.number;
+      const creating = !issue && options.mutate !== false;
       issue = await upsertCircuitIssue(options, issue, record);
+      if (creating && issue.user?.login !== CIRCUIT_ISSUE_CREATOR) {
+        throw new Error(
+          `Circuit issue ${issue.number} was not created by ${CIRCUIT_ISSUE_CREATOR}, so the guard cannot see it. ` +
+            "Run the Platform Delivery Failure Signatures workflow instead.",
+        );
+      }
       record = { ...record, canonicalIssueNumber: issue.number };
       if (parseCircuitMarker(issue.body)?.canonicalIssueNumber !== issue.number && options.mutate !== false) {
         issue = await updateCircuitIssue(options, issue, record);
@@ -834,7 +845,7 @@ async function fetchEligibleRuns(options) {
   const url = new URL(`${options.apiBaseUrl}/repos/${options.repository}/actions/runs`);
   url.searchParams.set("created", `${window.start}..${window.end}`);
   url.searchParams.set("per_page", "100");
-  const runs = await fetchPaginated(options, url, (body) => body?.workflow_runs ?? [], options.maxRuns);
+  const runs = await fetchPaginated(options, url, (body) => body?.workflow_runs, options.maxRuns);
   return runs
     .filter((run) => isEligibleRun(run.name, run.event))
     .sort(
@@ -869,7 +880,7 @@ async function fetchRunJobs(options, runId) {
   const url = new URL(`${options.apiBaseUrl}/repos/${options.repository}/actions/runs/${runId}/jobs`);
   url.searchParams.set("filter", "latest");
   url.searchParams.set("per_page", "100");
-  return fetchPaginated(options, url, (body) => body?.jobs ?? [], options.maxJobs);
+  return fetchPaginated(options, url, (body) => body?.jobs, options.maxJobs);
 }
 
 async function fetchJobLog(options, jobId) {
@@ -889,13 +900,37 @@ async function fetchFailedStepLog(options, jobId, failedStep) {
   return readTimestampWindow(response, window, options.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES);
 }
 
+// Workflows create every circuit, so a circuit is an issue by CIRCUIT_ISSUE_CREATOR and no other issue counts. Anyone
+// can remove a label from an active hold; nobody can change its creator.
 async function fetchCircuitIssues(options) {
   const url = new URL(`${options.apiBaseUrl}/repos/${options.repository}/issues`);
   url.searchParams.set("state", "all");
-  url.searchParams.set("sort", "updated");
-  url.searchParams.set("direction", "desc");
-  url.searchParams.set("per_page", "100");
-  return fetchPaginated(options, url, (body) => (body ?? []).filter(isCircuitIssue), 300);
+  // Creation order is fixed, so an issue updated during the read cannot move to a page already read.
+  url.searchParams.set("sort", "created");
+  url.searchParams.set("direction", "asc");
+  url.searchParams.set("per_page", String(CIRCUIT_ISSUE_PAGE_SIZE));
+  url.searchParams.set("creator", CIRCUIT_ISSUE_CREATOR);
+  const issues = [];
+  let page = url;
+  for (let count = 1; page; count += 1) {
+    if (count > CIRCUIT_ISSUE_PAGE_LIMIT) {
+      throw new Error(`Circuit issues exceed ${CIRCUIT_ISSUE_PAGE_LIMIT} pages, so the scan cannot be complete.`);
+    }
+    const { values, next, linked } = await fetchPage(options, page, (body) => body);
+    // Only the last page may be short, and a full page without any Link header does not say whether more follow.
+    if (next ? values.length !== CIRCUIT_ISSUE_PAGE_SIZE : values.length >= CIRCUIT_ISSUE_PAGE_SIZE && !linked) {
+      throw new Error(`Circuit issue page ${count} has ${values.length} issues, which contradicts its Link header.`);
+    }
+    issues.push(...values.filter((issue) => issue?.user?.login === CIRCUIT_ISSUE_CREATOR));
+    page = next;
+  }
+  // GitHub answers an unknown creator with an empty list, which must not read as "no holds".
+  if (issues.length === 0) {
+    throw new Error(`GitHub returned no issue created by ${CIRCUIT_ISSUE_CREATOR}, so circuit holds are unknown.`);
+  }
+  return issues
+    .filter(isCircuitIssue)
+    .sort((left, right) => Date.parse(right.updated_at ?? 0) - Date.parse(left.updated_at ?? 0));
 }
 
 async function ensureRepairLabel(options) {
@@ -1251,12 +1286,19 @@ async function fetchPaginated(options, initialUrl, select, limit = Number.POSITI
   const values = [];
   let url = initialUrl;
   while (url && values.length < limit) {
-    const response = await githubFetch(options, url);
-    const selected = select(await response.json());
-    values.push(...(Array.isArray(selected) ? selected : []));
-    url = nextLink(response.headers?.get?.("link"));
+    const page = await fetchPage(options, url, select);
+    values.push(...page.values);
+    url = page.next;
   }
   return values.slice(0, limit);
+}
+
+async function fetchPage(options, url, select) {
+  const response = await githubFetch(options, url);
+  const values = select(await response.json());
+  if (!Array.isArray(values)) throw new Error(`GitHub API returned a malformed page for ${url}.`);
+  const link = response.headers?.get?.("link");
+  return { values, next: nextLink(link), linked: Boolean(link) };
 }
 
 async function githubJson(options, path, request = {}) {
@@ -1296,7 +1338,8 @@ function nextLink(linkHeader) {
   if (!next) return null;
   const start = next.indexOf("<");
   const end = next.indexOf(">");
-  return start >= 0 && end > start ? new URL(next.slice(start + 1, end)) : null;
+  if (start < 0 || end <= start) throw new Error("GitHub API returned an unreadable next page link.");
+  return new URL(next.slice(start + 1, end));
 }
 
 function validateOptions(options) {

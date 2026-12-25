@@ -86,6 +86,7 @@ export {
   hasProjectionAppliedEvent,
   loadSubscriptionCheckpoint,
   loadSubscriptionWriterReceipt,
+  restoreZeroSubscriptionRecoveryMarker,
 } from "./subscription-store";
 export type {
   ContextProjectionGroup,

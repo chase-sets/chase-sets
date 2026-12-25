@@ -83,6 +83,8 @@ counter fallback is used.
 3. Payments determines whether a buyer was charged or refunded successfully.
 4. Payments may carry marketplace checkout fees and rebate inputs, but Settlement owns ledger postings.
 5. Self-service purchase cancellation refunds include the cancelled order total plus the allocated Marketplace Checkout Fee.
+6. A processor write that gets no answer has an unknown outcome. Only a refusal from the processor records a failure; everything else is repeated with the same idempotency key.
+7. A refund's id is derived from the cancelled order, support request or remedy it belongs to, so every delivery of that fact names the same refund.
 
 ## Tests
 

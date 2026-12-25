@@ -6,6 +6,8 @@
 pub mod api;
 pub mod auth;
 pub mod brand_mark;
+#[cfg(feature = "web-ui")]
+pub mod buttons;
 pub mod catalog_art;
 #[cfg(feature = "web-ui")]
 pub mod chart;

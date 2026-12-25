@@ -269,7 +269,8 @@ const MEMBER_LIMIT = 9;
  * order (its source, subscription, checkpoint, order, events and any stream
  * prefixes), then the handler kind (only a reaction's is named), then any group
  * setting the runner's behavior depends on, then the bindings of each source and
- * the target once, in that order, and the control plane.
+ * the target once, in that order, those of the further contexts its handlers read
+ * and the control plane.
  */
 export function groupHostFingerprint(
   input: Readonly<{
@@ -308,6 +309,16 @@ export function groupHostFingerprint(
   }
   const named = (name: string) => namedDatabase(databases, name);
   const contexts = [...new Set([...members.map((member) => member.sourceContextName), target])];
+  // Each further context is a database of its own beside them, named once.
+  for (const context of binding.furtherContextNames ?? []) {
+    if (
+      !CONTEXT.test(context) ||
+      [...contexts, "discovery", "control"].includes(context) ||
+      !Object.hasOwn(databases, context)
+    )
+      throw unavailable();
+    contexts.push(context);
+  }
   const line =
     [
       "fingerprint v1",

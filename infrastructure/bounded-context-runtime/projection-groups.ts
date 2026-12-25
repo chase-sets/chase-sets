@@ -1359,19 +1359,21 @@ async function syncProjectionGroupsInOrder(
  * Drains groups in order until a pass applies nothing. A group held by a dependency wait gets another
  * pass, because the group it waits on may have drained before the event was appended. A group held
  * twice on one event fails, whatever the other groups applied in between.
- * With a memory, a pass goes over a group that it proves has nothing to apply.
+ * With a memory, a pass goes over a group that it proves has nothing to apply. `visitEveryGroup` makes
+ * the first pass visit them all.
  */
 async function drainProjectionGroupsInOrder(
   groups: readonly ContextProjectionGroup[],
   drain: (group: ContextProjectionGroup) => Promise<number>,
   memory?: ProjectionDrainMemory,
+  visitEveryGroup = false,
 ): Promise<void> {
   let previousHolds: ReadonlyMap<ContextProjectionGroup, string> = new Map();
-  for (;;) {
+  for (let firstPass = true; ; firstPass = false) {
     let processed = 0;
     const holds = new Map<ContextProjectionGroup, string>();
     // Read once a pass: anything a pass applies causes another pass, which reads again.
-    const settled = await memory?.readSettledGroups(groups);
+    const settled = firstPass && visitEveryGroup ? undefined : await memory?.readSettledGroups(groups);
     for (const group of groups) {
       if (settled?.has(group)) continue;
       try {
@@ -1504,7 +1506,9 @@ export async function syncContextProjectionGroups(
 
 /**
  * Drain every declared projection group, optionally fencing each group. A caller that drains one runtime
- * repeatedly may pass one memory to every call. A drain that settles idle checkpoints visits every group.
+ * repeatedly may pass one memory to every call. A drain that settles idle checkpoints visits every group
+ * once, because an earlier drain may have left one behind its source head. That visit saves the checkpoint
+ * at the head, so a later pass goes over the group until its source grows again.
  */
 export async function drainProjectionGroups(
   runtime: Readonly<{
@@ -1529,7 +1533,8 @@ export async function drainProjectionGroups(
   await drainProjectionGroupsInOrder(
     sortProjectionGroups(runtime.projectionGroups),
     (group) => drainProjectionGroup(group, context, runWithLease, memory),
-    context?.settleIdleCheckpoints === true ? undefined : memory,
+    memory,
+    context?.settleIdleCheckpoints === true,
   );
 }
 

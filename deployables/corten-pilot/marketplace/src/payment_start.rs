@@ -43,7 +43,7 @@ use crate::{
     auth::{PaymentBuyer, Viewer},
     email_verification::{self, Purpose},
     payment::Place,
-    text::{OrdersMsg, PaymentStartMsg},
+    text::{PaymentStartMsg, Pilot},
     views::{self, Layout},
 };
 
@@ -475,13 +475,13 @@ async fn again(
 }
 
 fn draw(req: &Req, viewer: &Viewer, screen: &StartScreen, status: StatusCode) -> HtmlResult {
-    let (t, orders): (PaymentStartMsg, OrdersMsg) = (req.t(), req.t());
+    let (t, p): (PaymentStartMsg, Pilot) = (req.t(), req.t());
     let head = html! { <meta name="robots" content="noindex"> };
     req.page_with_status(
         status,
         html! {
             <Layout req={req} viewer={Some(viewer)} title={t.start_payment_marketplace()} head={head}>
-                <views::PaymentStartPage t={t} orders={orders} screen={screen} />
+                <views::PaymentStartPage t={t} p={p} screen={screen} />
             </Layout>
         },
     )

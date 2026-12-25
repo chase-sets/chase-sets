@@ -66,19 +66,25 @@ import {
 import {
   collectProjectionOperationRunners,
   collectWorkerRunners,
+  createProjectionGroupRunnerLeaseName,
   createProjectionGroupRunnerName,
+  createProjectionReceiptPublisher,
   createWorkerHost,
   createWorkerRunnerLoop,
   createNativeProjectionDispatchRecovery,
   createNativeProjectionDispatchRetry,
   startProjectionDispatchPump,
+  tryRunWithRenewedLease,
   type ProjectionDispatch,
   type WorkerHostRuntime,
   type WorkerRunner,
   type WorkerRunnerLoop,
 } from "@chase-sets/platform-runtime/worker";
 import { createWorkerObserver } from "@chase-sets/platform-runtime/worker-observer";
-import { createNativeProjectionRecoveryHealth } from "@chase-sets/platform-runtime/native-recovery-health";
+import {
+  createNativeProjectionRecoveryHealth,
+  type NativeRecoveryOutcome,
+} from "@chase-sets/platform-runtime/native-recovery-health";
 import {
   createProjectionWakeSchedulerRunners,
   startPostgresProjectionWakePushDispatcher,
@@ -169,7 +175,7 @@ import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
-import { nativeEmail, nativeJobSchedules } from "./native-jobs";
+import { nativeEmail, nativeJobRunsApart, nativeJobSchedules, type NativeJobName } from "./native-jobs";
 
 import { runStartupRetry } from "./startup-retry";
 
@@ -179,6 +185,7 @@ const config = loadConfig();
 const workerKind = PLATFORM_WORKER_KIND;
 const platformWorkerGroupsEnabled = config.runtimeProfile !== "landing";
 const NATIVE_JOBS_RUNNER_GROUP = "native-jobs";
+const APART_NATIVE_JOBS_RUNNER_GROUP = "native-jobs-apart";
 const pools = createPlatformWorkerPools(config);
 // The only direct work-signal connection: the wake push dispatcher's LISTEN.
 const workSignalListenerPool = createWorkSignalListenerPool(config);
@@ -728,9 +735,34 @@ function nativeHostName(dispatch: ProjectionDispatch) {
   if (shared) return shared.host;
   return "discovery-category-host";
 }
-// The host's own recovery of its group.
+// The host's own recovery of its group. While a blocked stream holds its rebuild open no
+// pass publishes the group's status, so the recovery does, under the group's lease.
+const publishProjectionReceipt = createProjectionReceiptPublisher(pools.control);
 function nativeDispatchRecovery(dispatch: ProjectionDispatch) {
-  return createNativeProjectionDispatchRecovery(dispatch, { workSignalStore });
+  return createNativeProjectionDispatchRecovery(dispatch, {
+    workSignalStore,
+    publishBlocked: async (status, signal) => {
+      await tryRunWithRenewedLease(
+        controlPlane,
+        {
+          leaseName: createProjectionGroupRunnerLeaseName(dispatch.group),
+          ownerId: config.workerId,
+          ttlMs: config.leaseTtlMs,
+          renewIntervalMs: config.leaseRenewIntervalMs,
+          signal,
+          metadata: { origin: "native-blocked-rebuild" },
+        },
+        ({ fencingToken }) =>
+          publishProjectionReceipt({
+            runnerName: createProjectionGroupRunnerName(dispatch.group),
+            ownerId: config.workerId,
+            fencingToken: BigInt(fencingToken!),
+            processed: 0,
+            status,
+          }),
+      );
+    },
+  });
 }
 // An operator's retry of a blocked stream of a group its host recovers.
 function nativeDispatchRetry(dispatch: ProjectionDispatch) {
@@ -751,11 +783,16 @@ const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch
   const reason = recoveryFailureReason;
   return {
     recover: nativeDispatchRecovery(dispatch),
-    onRecovery: (outcome: "recovered" | "contended" | "failed", cause?: unknown) => {
+    onRecovery: (outcome: NativeRecoveryOutcome, cause?: unknown) => {
       nativeRecoveryHealth.recordRecovery(host, outcome);
       const fields = { type: `${host}.recovery_${outcome}` };
       if (outcome === "failed")
         logger.error("Native projection group recovery did not finish; it retries with backoff.", {
+          ...fields,
+          reason: reason(cause),
+        });
+      else if (outcome === "blocked")
+        logger.warn("Native projection group rebuild waits for a blocked stream; its other streams stay current.", {
           ...fields,
           reason: reason(cause),
         });
@@ -831,10 +868,19 @@ const runnerGroups = [
   createRunnerGroup("inventory-jobs", inventoryImportJobRunners, config.inventoryImportBatchJobMaxConcurrentRunners),
   createRunnerGroup("dispatch", dispatchRunners, config.dispatchMaxConcurrentRunners),
   createRunnerGroup("scheduled", scheduledJobRunners, config.scheduledMaxConcurrentRunners),
-  // Apart from the scheduled lane: a native job can wait more than a minute for the
-  // host's admission, which must not hold back the TypeScript jobs. The host admits
-  // one pass at a time, so one slot serves them all.
-  createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP, nativeJobRunners, 1),
+  // Apart from the scheduled lane: a native job can wait more than a minute for one of
+  // the host's two admissions, which must not hold back the TypeScript jobs. Each
+  // admission lets one pass in at a time, so one slot serves the jobs under it.
+  createRunnerGroup(
+    NATIVE_JOBS_RUNNER_GROUP,
+    nativeJobRunners.filter((runner) => !nativeJobRunsApart(runner.name as NativeJobName)),
+    1,
+  ),
+  createRunnerGroup(
+    APART_NATIVE_JOBS_RUNNER_GROUP,
+    nativeJobRunners.filter((runner) => nativeJobRunsApart(runner.name as NativeJobName)),
+    1,
+  ),
   createRunnerGroup(
     "wakes",
     projectionWakeRunners,
@@ -1034,11 +1080,16 @@ void projectionWakeRelaySupervisor?.done.catch((error: unknown) => {
 const runnerCount = runnerGroups.reduce((total, group) => total + group.runners.length, 0);
 // Producers of event types newly added to existing subscriptions admit writes only once every live worker reads them.
 const consumedEventTypes = listConsumedEventTypes(runtime.subscriptionRunners);
-// A native job runs on the host's own sessions: its slot never holds one of this
-// worker's pooled connections beyond a single control query, so it is not counted.
+// A native job runs on the host's own sessions. Each slot holds at most one of this
+// worker's pooled connections, briefly: for a control query or, for a job that defines
+// one, its pending query on its own database. So neither is counted.
 const runnerCapacity = summarizeRunnerCapacity(
   config.pool.max,
-  runnerGroupCapacityInputs(runnerGroups.filter((group) => group.name !== NATIVE_JOBS_RUNNER_GROUP)),
+  runnerGroupCapacityInputs(
+    runnerGroups.filter(
+      (group) => group.name !== NATIVE_JOBS_RUNNER_GROUP && group.name !== APART_NATIVE_JOBS_RUNNER_GROUP,
+    ),
+  ),
 );
 const getDatabasePoolPressure = () => summarizeDatabasePoolPressure(config.pool.max, pools);
 assertRunnerCapacity(runnerCapacity, {

@@ -482,6 +482,11 @@ class ImportBatchDb implements PgQueryable {
       );
     }
 
+    // No fixture item has a name yet, as when Inventory has not received it from Catalog.
+    if (sql.includes("FROM inventory_catalog_items")) {
+      return this.result([]);
+    }
+
     if (sql.includes("FROM inventory_import_batches")) {
       const accountId = String(values[0]);
       const rows = [...this.batches.values()].filter((batch) => batch.account_id === accountId);
@@ -602,6 +607,8 @@ function itemServices(
       return { itemId: params.itemId, version: 2 };
     },
     ensureListingStock: vi.fn(async () => undefined) as never,
+    readIntakeCards: async () => [],
+    intakeStock: vi.fn(async () => undefined) as never,
     listItems: async () => ({ items: [], total: 0 }),
     getItem: async () => null,
     projectors: [],
@@ -961,6 +968,74 @@ describe("inventory import batch runtime", () => {
       expect((await resolve(next, next.next_needs_seller_row_id!)).next_needs_seller_row_id).toBeNull();
     },
   );
+
+  it("looks up item names to show a batch, never for a command on a whole one", async () => {
+    const db = dbWithLocations();
+    const accountId = "acc_1" as AccountId;
+    const services = runtime(db);
+    const batch = await services.createBatch(
+      {
+        accountId,
+        defaultStorageLocationId: "loc_active",
+        parsedRows: ["cat_unknown", "cat_active"].map((catalogItemId, index) => ({
+          rowNumber: index + 1,
+          values: {
+            catalogItemId,
+            storageLocationId: "loc_active",
+            totalQuantity: "2",
+            "option:condition": "near_mint",
+          },
+        })),
+      },
+      context,
+    );
+    const batchId = batch.batch_id;
+    const halted = createInventoryImportBatchRuntime({
+      db,
+      catalogItems: catalogServices(),
+      items: itemServices(
+        () => undefined,
+        () => undefined,
+      ),
+      importProductRollout: { stockProgressionEnabled: false },
+    });
+    /** How often the step read the batch's rows, and how often it looked up their names. */
+    const reads = async (step: () => Promise<unknown>) => {
+      const before = db.queries.length;
+      await step();
+      const count = (part: string) => db.queries.slice(before).filter(({ sql }) => sql.includes(part)).length;
+      return { rows: count("WHERE import_row.batch_id = $1"), names: count("FROM inventory_catalog_items") };
+    };
+    const rowId = batch.rows[0]!.row_id;
+    expect({
+      resolve: await reads(() =>
+        services.resolveRow(
+          {
+            accountId,
+            batchId,
+            rowId,
+            ...rowFacts(batch, rowId),
+            catalogItemId: "cat_active",
+            storageLocationId: "loc_active",
+            selectedOptions: [{ dimensionId: "condition", optionId: "near_mint" }],
+          },
+          context,
+        ),
+      ),
+      enqueueCommit: await reads(() =>
+        expect(halted.enqueueCommitBatchJob({ accountId, batchId }, context)).rejects.toThrow(
+          "progression is disabled",
+        ),
+      ),
+      commit: await reads(() => services.commitBatch({ accountId, batchId }, context)),
+      show: await reads(() => services.getBatch(batchId, accountId)),
+    }).toEqual({
+      resolve: { rows: 2, names: 0 },
+      enqueueCommit: { rows: 1, names: 0 },
+      commit: { rows: 2, names: 0 },
+      show: { rows: 1, names: 1 },
+    });
+  });
 
   const sources = inventoryImportSourceProfiles.map((profile) => profile.sourceKey);
   const cases = [

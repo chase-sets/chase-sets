@@ -198,7 +198,8 @@
     "connection-health",
     "connection-attention",
     "manual-sync",
-    "reconciliation"
+    "reconciliation",
+    "sale-earnings"
   ],
   "allowedSupportDirectories": ["request-support", "runtime-support", "seed-support"],
   "publicExports": [".", "./client", "./context", "./server", "./test-support", "./seed-support/*"],
@@ -274,6 +275,16 @@
       "portName": "readyToShipCanaryOwnerUserId",
       "providedBy": "platform-api",
       "purpose": "Name the one owner who may arm the ready-to-ship canary; unset keeps it closed."
+    },
+    {
+      "portName": "readSoldStockCosts",
+      "providedBy": "inventory",
+      "purpose": "Read what the units of each sale cost from Inventory's stock ledger for sale earnings; absent, every cost reads as missing."
+    },
+    {
+      "portName": "readOrderPostage",
+      "providedBy": "fulfillment",
+      "purpose": "Read what each channel order paid for postage from Fulfillment's labels for sale earnings; absent, every postage reads as missing."
     }
   ],
   "eventSubscriptions": [
@@ -874,6 +885,10 @@
       "requiredPermissions": ["support.manage"]
     }
   ],
+  "mcpCapabilities": {
+    "tools": [{ "name": "channels.get-sale-earnings", "ownerSlice": "sale-earnings" }],
+    "resources": []
+  },
   "readAfterWriteRouteInventory": [
     {
       "id": "channels.activation-to-manual-sync",
@@ -1407,6 +1422,11 @@
       "classification": "slice",
       "purpose": "The ebay-orders slice reads each eBay seller's orders, records managed listings' sales through Inventory once, and keeps the few lines the seller must check. It never keeps buyer data.",
       "expectedConsumers": ["Channels module composition, eBay connection routes and platform worker"]
+    },
+    "sale-earnings": {
+      "classification": "slice",
+      "purpose": "The sale-earnings slice reads what each imported channel sale earned after refunds, fees, postage and stock cost, and says which part of a sale is still unknown. It writes nothing.",
+      "expectedConsumers": ["Channels account routes and the seller earnings page"]
     },
     "ebay-publication": {
       "classification": "slice",

@@ -1,9 +1,15 @@
+/**
+ * How one native recovery ended. `blocked`: everything is replayed, but a blocked stream
+ * keeps the rebuild from completing until an operator retries it.
+ */
+export type NativeRecoveryOutcome = "recovered" | "contended" | "blocked" | "failed";
+
 export type NativeProjectionRecoveryHealthState = Readonly<{
   host: string;
   status: "healthy" | "recovering" | "degraded";
   recoveryAttempts: number;
   passFailures: number;
-  lastOutcome?: "recovered" | "contended" | "failed" | "pass_unconfirmed";
+  lastOutcome?: NativeRecoveryOutcome | "pass_unconfirmed";
   lastChangedAt: string;
 }>;
 
@@ -39,13 +45,13 @@ export function createNativeProjectionRecoveryHealth(options: Readonly<{ now?: (
     return created;
   };
 
-  const recordRecovery = (host: string, outcome: "recovered" | "contended" | "failed") => {
+  const recordRecovery = (host: string, outcome: NativeRecoveryOutcome) => {
     const state = stateFor(host);
     state.recoveryAttempts = Math.min(Number.MAX_SAFE_INTEGER, state.recoveryAttempts + 1);
     state.lastOutcome = outcome;
     state.lastChangedAt = clock();
     if (outcome === "recovered") state.status = "healthy";
-    else if (outcome === "failed") state.status = "degraded";
+    else if (outcome === "failed" || outcome === "blocked") state.status = "degraded";
     else state.status = "recovering";
   };
 

@@ -1,18 +1,33 @@
-//! The account's team (Identity's `TeamPage`, a `CustomerSummaryPage`): the title and what the
-//! page is for; what the last write did; Invite (an email and a role); then each member, with its
-//! role and status, Change Role and Revoke (behind a dialog that asks first) or Reinstate, and each
-//! invitation, with Resend and Cancel (behind a dialog) while it is pending. An invitation the last
-//! write saved but could not email is named in a warning that points to its Resend. One column on a phone, every
-//! control at least 2.75rem tall; from 48rem the invite form's fields sit side by side and each
-//! row's controls sit beside its words.
-use corten::prelude::*;
+//! The account's team (Identity's `TeamPage`): what the last write did; Invite someone, folded unless
+//! the reader is alone or the invitation was refused, with what each role can do; the people, a card
+//! each, with their role and what it lets them do, Change role (folded) and Remove (a dialog that asks
+//! first); those removed, with Add back; the invitations still open, with Send again and Cancel; and
+//! the past ones, folded. An invitation the last write saved but could not email is named in a warning
+//! that points to its Send again. What the reader's own role may not do is not offered.
+use corten::{form::Within, prelude::*};
+use platform::{
+    buttons::{outline, primary},
+    ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant},
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+    },
+};
 
-use super::account_home_page::humanized;
+use super::{
+    account_frame::{
+        AccountHeader, AskFirst, ConfirmDialog, LastWrite, RecordActions, day, outcome, role_does, role_name, to_account,
+    },
+    account_home_page::humanized,
+    fold::Fold,
+    form_fields::{FormBody, FormChoice, FormField, FormFields, FormRefusal, Kind},
+    record_card::{RecordCard, RecordList},
+};
 use crate::{
     addresses::Said,
     api::{AccountAction, Invitation, Membership},
-    app::url,
-    team::{Draft, Place, ROLES, TeamInput, TeamScreen},
+    app::{MEMBERSHIPS_MANAGE, url},
+    auth::Viewer,
+    team::{Draft, Place, ROLES, TeamInput, TeamScreen, grantable},
     text::{Pilot, TeamMsg},
 };
 
@@ -20,83 +35,38 @@ use crate::{
 #[derive(Id, Clone, Copy)]
 pub struct InviteFormId;
 
-/// The dialog a member's Revoke opens.
-#[derive(Id)]
-pub struct RevokeMemberDialogId<'a>(pub &'a str);
-
-/// The dialog an invitation's Cancel opens.
-#[derive(Id)]
-pub struct CancelInvitationDialogId<'a>(pub &'a str);
-
-/// Identity's `formatMachineValue` with this page's words.
-fn machine(known: Option<&'static str>, t: TeamMsg, family: &str, value: &str) -> String {
-    match (known, humanized(value)) {
-        (Some(word), _) => word.to_owned(),
-        (None, Some(human)) => t
-            .value_unrecognized_with_value(crate::text::team_msg::ValueUnrecognizedWithValue { family, value: &human })
-            .to_string(),
-        (None, None) => t.value_unrecognized(family).to_string(),
-    }
-}
-
-/// A role's words (`membershipRoleLabel`).
-pub fn role(t: TeamMsg, value: &str) -> String {
-    let known = match value {
-        "platform-admin" => Some(t.role_platform_admin()),
-        "owner" => Some(t.role_owner()),
-        "manager" => Some(t.role_manager()),
-        "fulfillment" => Some(t.role_fulfillment()),
-        "viewer" => Some(t.role_viewer()),
-        _ => None,
-    };
-    machine(known, t, t.family_membership_role(), value)
-}
-
-fn membership_status(t: TeamMsg, value: &str) -> String {
-    let known = match value {
-        "active" => Some(t.membership_status_active()),
-        "revoked" => Some(t.membership_status_revoked()),
-        _ => None,
-    };
-    machine(known, t, t.family_membership_status(), value)
-}
-
-fn invitation_status(t: TeamMsg, value: &str) -> String {
-    let known = match value {
-        "pending" => Some(t.invitation_status_pending()),
-        "accepted" => Some(t.invitation_status_accepted()),
-        "declined" => Some(t.invitation_status_declined()),
-        "cancelled" => Some(t.invitation_status_cancelled()),
-        "expired" => Some(t.invitation_status_expired()),
-        _ => None,
-    };
-    machine(known, t, t.family_invitation_status(), value)
-}
+/// A member's Change role form.
+#[derive(Id, Clone, Copy)]
+pub struct RoleFormId<'a>(pub &'a str);
 
 /// A member's name: its display name, else its email, else its id (`userLabel`).
 fn user_label(m: &Membership) -> &str {
     m.user_display_name.as_deref().or(m.user_primary_email.as_deref()).unwrap_or(&m.user_id)
 }
 
-fn account_label<'a>(display: &'a Option<String>, name: &'a Option<String>, id: &'a str) -> &'a str {
-    display.as_deref().or(name.as_deref()).unwrap_or(id)
+/// What the reader may do with the team: nothing without `memberships.manage`, and nothing to someone
+/// whose role is above theirs. Identity refuses the same, so the page does not offer it.
+#[derive(Clone, Copy)]
+struct May<'a> {
+    manage: bool,
+    role: &'a str,
+}
+
+impl<'a> May<'a> {
+    fn of(viewer: &'a Viewer) -> Self {
+        May { manage: viewer.actor.can(MEMBERSHIPS_MANAGE), role: &viewer.actor.role_key }
+    }
+
+    fn act_on(self, role: &str) -> bool {
+        self.manage && (!ROLES.contains(&self.role) || grantable(self.role).contains(&role))
+    }
 }
 
 /// The page.
 #[component(css)]
-pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, screen: &'a TeamScreen) -> impl Render {
-    let banner = match &screen.said {
-        Said::Editing => None,
-        Said::Saved => Some(("info", t.manage_state_succeeded())),
-        // A refused write's own words (an out-of-date form, invalid details), else nothing was recorded.
-        Said::NotSaved => {
-            Some(("danger", screen.posted.as_ref().and_then(|d| d.errors.form()).unwrap_or(t.manage_state_failed_safe())))
-        }
-        Said::Conflict => Some(("warning", t.manage_state_conflict())),
-        Said::Unconfirmed { .. } => Some(("warning", t.manage_state_ambiguous())),
-        Said::Denied => Some(("danger", t.manage_state_route_denied())),
-    };
-    let unsent = screen.unsent.as_deref().and_then(|id| unsent_words(t, &screen.invitations, id));
+pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, viewer: &'a Viewer, screen: &'a TeamScreen) -> impl Render {
+    let may = May::of(viewer);
+    let unsent = screen.unsent.as_deref().and_then(|id| unsent_words(p, &screen.invitations, id));
     let again = match &screen.said {
         Said::Unconfirmed { attempt, action, target } => Some(
             url::Team {
@@ -106,226 +76,319 @@ pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, screen: &'a TeamScreen) -> impl Render
         ),
         _ => None,
     };
+    let (people, removed): (Vec<_>, Vec<_>) = screen.memberships.iter().partition(|member| member.status == "active");
+    let (pending, past): (Vec<_>, Vec<_>) = screen.invitations.iter().partition(|invitation| invitation.status == "pending");
+    let alone = people.len() < 2 && pending.is_empty();
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <h1 class={Title}>{t.page_team()}</h1>
-                <p class={Muted}>{t.page_manage_the_people_who_can_act()}</p>
-            </div>
-            <InviteForm t={t} draft={&screen.invite()} held={screen.said.holds(AccountAction::CreateInvitation, None)} />
-        </header>
-        <div class={Status} role="status" aria-live="polite">
-            if let Some((tone, text)) = banner {
-                <div class={Banner} data-tone={tone} tabindex="-1" autofocus>
-                    <p class={Strong}>{text}</p>
-                    if let Some(again) = &again {
-                        <p><a href={again}>{p.addresses_check()}</a></p>
-                    }
-                </div>
-            }
-            if let Some(words) = &unsent {
-                <div class={Banner} data-tone="warning">
-                    <p class={Strong}>{t.page_invitation_unsent()}</p>
+        <AccountHeader
+            p={p}
+            title={t.page_team()}
+            description={p.account_pages_team_about()}
+            back={to_account(viewer, p)}
+        />
+        <LastWrite
+            p={p}
+            outcome={outcome(&screen.said, t, screen.refused)}
+            again={again}
+            pending={screen.pending.then(|| p.team_pending())}
+        />
+        if let Some(words) = &unsent {
+            <div class={Unsent}>
+                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                    <strong>{p.account_pages_team_unsent()}</strong>
                     <p>{words}</p>
-                </div>
-            }
-            if screen.pending {
-                <div class={Banner} data-tone="warning">
-                    <p>{p.team_pending()}</p>
-                </div>
-            }
-        </div>
-        <ul class={Rows}>
-            for member in &screen.memberships {
-                <MemberRow t={t} p={p} member={member} said={&screen.said} />
-            }
-            for invitation in &screen.invitations {
-                <InvitationRow t={t} p={p} invitation={invitation} said={&screen.said} />
-            }
-        </ul>
+                </Alert>
+            </div>
+        }
+        if may.manage {
+            <Fold
+                title={p.account_pages_team_invite()}
+                note={None}
+                open={alone || screen.posted.is_some()}
+            >
+                <InviteForm
+                    p={p}
+                    roles={grantable(may.role)}
+                    draft={&screen.invite()}
+                    held={screen.said.holds(AccountAction::CreateInvitation, None)}
+                />
+            </Fold>
+        }
+        if !people.is_empty() {
+            <RecordList id="team-people" title={p.account_pages_team_people()} about={None}>
+                for member in &people {
+                    <MemberCard
+                        p={p}
+                        member={member}
+                        you={member.user_id == viewer.actor.user_id}
+                        only_owner={screen.only_owner(member)}
+                        may={may}
+                        said={&screen.said}
+                    />
+                }
+            </RecordList>
+        }
+        if !pending.is_empty() {
+            <RecordList id="team-invitations" title={p.account_pages_team_invitations()} about={None}>
+                for invitation in &pending {
+                    <InvitationCard p={p} invitation={invitation} may={may} said={&screen.said} />
+                }
+            </RecordList>
+        }
+        if !removed.is_empty() {
+            <RecordList id="team-removed" title={p.account_pages_team_removed()} about={None}>
+                for member in &removed {
+                    <RemovedCard p={p} member={member} may={may} said={&screen.said} />
+                }
+            </RecordList>
+        }
+        if !past.is_empty() {
+            <Fold title={p.account_pages_team_past()} note={None} open={false}>
+                <ul class={Past}>
+                    for invitation in &past {
+                        <li>
+                            <span>{&invitation.email}</span>
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {past_status(p, &invitation.status)}
+                            </span>
+                        </li>
+                    }
+                </ul>
+            </Fold>
+        }
     }
+}
+
+/// What became of an invitation that is no longer open.
+fn past_status(p: Pilot, status: &str) -> String {
+    let known = match status {
+        "accepted" => p.account_pages_team_accepted(),
+        "declined" => p.account_pages_team_declined(),
+        "cancelled" => p.account_pages_team_cancelled(),
+        "expired" => p.account_pages_team_expired(),
+        other => return humanized(other).unwrap_or_default(),
+    };
+    known.to_owned()
 }
 
 /// What the warning says of the invitation the last write could not email: its email while it is
 /// listed and open, nothing once it is not pending or is past its expiry, and that it will appear
 /// below until it is listed.
-fn unsent_words(t: TeamMsg, invitations: &[Invitation], id: &str) -> Option<String> {
+fn unsent_words(p: Pilot, invitations: &[Invitation], id: &str) -> Option<String> {
     match invitations.iter().find(|invitation| invitation.invitation_id == id) {
-        None => Some(t.page_invitation_unsent_unlisted().to_owned()),
-        Some(invitation) if invitation.open() => Some(t.page_invitation_unsent_description(&invitation.email).to_string()),
+        None => Some(p.account_pages_team_unsent_unlisted().to_owned()),
+        Some(invitation) if invitation.open() => Some(p.account_pages_team_unsent_about(&invitation.email).to_string()),
         Some(_) => None,
     }
 }
 
-/// The roles a select offers, with `chosen` selected.
+/// The `roles` a choice offers, with `chosen` selected.
 #[component(css = TeamPage)]
-fn RoleSelect<'a>(t: TeamMsg, name: FieldName<String>, chosen: &'a str, label: &'a str) -> impl Render {
+fn RoleChoice<'a, I: Id>(p: Pilot, roles: &'a [&'static str], chosen: &'a str, errors: &'a Within<'a, I>) -> impl Render {
     html! {
-        <label class={Field}>
-            <span class={Label}>{label}</span>
-            <select name={name}>
-                for value in ROLES {
-                    <option value={value} selected={value == chosen}>{role(t, value)}</option>
-                }
-            </select>
-        </label>
+        <FormChoice label={p.account_pages_team_role()} name={TeamInput::FIELDS.role_key} auto="off" errors={errors}>
+            for role in roles {
+                <option value={*role} selected={*role == chosen}>{role_name(p, role)}</option>
+            }
+        </FormChoice>
     }
 }
 
-/// Invite: an email and a role, off while its last write is unconfirmed.
+/// Invite: an email and a role, with what each role can do, off while its last write is unconfirmed.
 #[component(css = TeamPage)]
-fn InviteForm<'a>(t: TeamMsg, draft: &'a Draft, held: bool) -> impl Render {
+fn InviteForm<'a>(p: Pilot, roles: &'a [&'static str], draft: &'a Draft, held: bool) -> impl Render {
     let f = TeamInput::FIELDS;
     let (i, e) = (&draft.input, draft.errors.within(InviteFormId));
     html! {
-        <form id={InviteFormId} class={Form} method="post" action={url::Team::default()}>
+        <form id={InviteFormId} method="post" action={url::Team::default()}>
             <input type="hidden" name={f.intent} value="create-invitation">
             {SubmitKey::field(f.attempt)}
-            {draft.errors.form_message()}
-            <fieldset class={Invite} disabled={held}>
-                <label class={Field}>
-                    <span class={Label}>{t.page_email()}</span>
-                    <input type="email" name={f.email} value={&i.email} required autocomplete="off" {..e.aria(f.email)}>
-                </label>
-                <RoleSelect t={t} name={f.role_key} chosen={&i.role_key} label={t.page_role()} />
-                <button type="submit" class={Primary}>{t.page_invite()}</button>
-            </fieldset>
+            <FormRefusal errors={&draft.errors} />
+            <FormBody held={held}>
+                <FormFields>
+                    <FormField
+                        label={p.account_pages_team_email()}
+                        name={f.email}
+                        value={&i.email}
+                        kind={Kind::Email}
+                        auto="off"
+                        required={true}
+                        hint={Some(p.account_pages_team_invite_note())}
+                        errors={&e}
+                    />
+                    <RoleChoice p={p} roles={roles} chosen={&i.role_key} errors={&e} />
+                </FormFields>
+                <section class={Roles} aria-labelledby="team-roles">
+                    <h3 id="team-roles">{p.account_pages_team_roles()}</h3>
+                    <dl>
+                        for role in roles {
+                            <div>
+                                <dt>{role_name(p, role)}</dt>
+                                <dd>{role_does(p, role).unwrap_or_default()}</dd>
+                            </div>
+                        }
+                    </dl>
+                </section>
+                <RecordActions>
+                    <button class={primary()} type="submit">{p.account_pages_team_send()}</button>
+                </RecordActions>
+            </FormBody>
         </form>
     }
 }
 
-/// A member: its name, role and status, Change Role, and Revoke (a dialog that asks first) while
-/// it is active, else Reinstate.
+/// A person on the team: their role, what it lets them do and their email, with Change role and
+/// Remove. The `only_owner` has neither until there is another.
 #[component(css = TeamPage)]
-fn MemberRow<'a>(t: TeamMsg, p: Pilot, member: &'a Membership, said: &'a Said) -> impl Render {
+fn MemberCard<'a>(p: Pilot, member: &'a Membership, you: bool, only_owner: bool, may: May<'a>, said: &'a Said) -> impl Render {
     let f = TeamInput::FIELDS;
     let id = member.membership_id.as_str();
-    let user = user_label(member);
-    let account = account_label(&member.account_display_name, &member.account_name, &member.account_id);
-    let summary = t
-        .page_membership_summary(crate::text::team_msg::PageMembershipSummary {
-            role: role(t, &member.role_key),
-            status: membership_status(t, &member.status),
-        })
-        .to_string();
-    let title = t.page_revoke_confirm_title(user).to_string();
-    let description =
-        t.page_revoke_confirm_description(crate::text::team_msg::PageRevokeConfirmDescription { user, account }).to_string();
-    let (title_id, text_id) = (format!("revoke-title-{id}"), format!("revoke-text-{id}"));
-    let active = member.status == "active";
+    let name = user_label(member);
+    let title = p.account_pages_team_remove_title(name).to_string();
+    let text = if you { p.account_pages_team_leave_text() } else { p.account_pages_team_remove_text() };
+    let dialog = format!("revoke-member-dialog-{id}");
+    let badges = html! {
+        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{role_name(p, &member.role_key)}</span>
+        if you {
+            <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>{p.account_pages_you()}</span>
+        }
+    };
     html! {
-        <li class={Row} data-membership={id}>
-            <div class={Words}>
-                <p class={Strong}>{user}</p>
-                <p class={Muted}>{&summary}</p>
-            </div>
-            <div class={Controls}>
-                <form class={RoleForm} method="post" action={url::Team::default()}>
-                    <input type="hidden" name={f.intent} value="change-role">
+        <RecordCard name={name} retired={false} badges={badges}>
+            if let Some(email) = member.user_primary_email.as_deref().filter(|email| *email != name) {
+                <p class={Email}>{email}</p>
+            }
+            if let Some(does) = role_does(p, &member.role_key) {
+                <p class={About}>{does}</p>
+            }
+            if !may.act_on(&member.role_key) {
+                {()}
+            } else if only_owner {
+                <p class={About}>{p.account_pages_team_only_owner()}</p>
+            } else {
+                <RecordActions>
+                    <AskFirst id={&dialog} label={p.account_pages_team_remove()} />
+                </RecordActions>
+                <Fold title={p.account_pages_team_change_role()} note={None} open={false}>
+                    <form method="post" action={url::Team::default()}>
+                        <input type="hidden" name={f.intent} value="change-role">
+                        <input type="hidden" name={f.membership_id} value={id}>
+                        {SubmitKey::field(f.attempt)}
+                        <FormBody held={said.holds(AccountAction::ChangeRole, Some(id))}>
+                            <RoleChoice
+                                p={p}
+                                roles={grantable(may.role)}
+                                chosen={&member.role_key}
+                                errors={&Within::none(RoleFormId(id))}
+                            />
+                            <RecordActions>
+                                <button class={outline()} type="submit">{p.account_pages_team_save_role()}</button>
+                            </RecordActions>
+                        </FormBody>
+                    </form>
+                </Fold>
+                <ConfirmDialog
+                    p={p}
+                    id={&dialog}
+                    title={&title}
+                    text={text}
+                    action={url::Team::default()}
+                    confirm={p.account_pages_team_remove()}
+                    held={said.holds(AccountAction::Revoke, Some(id))}
+                >
+                    <input type="hidden" name={f.intent} value="revoke">
                     <input type="hidden" name={f.membership_id} value={id}>
                     {SubmitKey::field(f.attempt)}
-                    <RoleSelect t={t} name={f.role_key} chosen={&member.role_key} label={t.page_role()} />
-                    <button type="submit" class={Secondary} disabled={said.holds(AccountAction::ChangeRole, Some(id))}>
-                        {t.page_change_role()}
-                    </button>
-                </form>
-                if active {
-                    <button type="button" class={Danger} command="show-modal" commandfor={RevokeMemberDialogId(id)}>
-                        {t.page_revoke()}
-                    </button>
-                } else {
-                    <form method="post" action={url::Team::default()}>
-                        <input type="hidden" name={f.intent} value="reinstate">
-                        <input type="hidden" name={f.membership_id} value={id}>
-                        {SubmitKey::field(f.attempt)}
-                        <button type="submit" class={Primary} disabled={said.holds(AccountAction::Reinstate, Some(id))}>
-                            {t.page_reinstate()}
-                        </button>
-                    </form>
-                }
-            </div>
-            if active {
-                <dialog id={RevokeMemberDialogId(id)} class={Dialog} aria-labelledby={&title_id} aria-describedby={&text_id}>
-                    <h2 id={&title_id} class={DialogTitle}>{&title}</h2>
-                    <p id={&text_id} class={Muted}>{&description}</p>
-                    <form class={Buttons} method="post" action={url::Team::default()}>
-                        <input type="hidden" name={f.intent} value="revoke">
-                        <input type="hidden" name={f.membership_id} value={id}>
-                        {SubmitKey::field(f.attempt)}
-                        <button type="button" class={Secondary} command="close" commandfor={RevokeMemberDialogId(id)}>
-                            {p.addresses_cancel()}
-                        </button>
-                        <button type="submit" class={Danger} disabled={said.holds(AccountAction::Revoke, Some(id))}>
-                            {t.page_revoke_confirm_action()}
-                        </button>
-                    </form>
-                </dialog>
+                </ConfirmDialog>
             }
-        </li>
+        </RecordCard>
     }
 }
 
-/// An invitation: its email, role and status, and Resend and Cancel (a dialog that asks first)
-/// while it is pending.
+/// Someone who was removed, and Add back.
 #[component(css = TeamPage)]
-fn InvitationRow<'a>(t: TeamMsg, p: Pilot, invitation: &'a Invitation, said: &'a Said) -> impl Render {
+fn RemovedCard<'a>(p: Pilot, member: &'a Membership, may: May<'a>, said: &'a Said) -> impl Render {
+    let f = TeamInput::FIELDS;
+    let id = member.membership_id.as_str();
+    let badge = html! {
+        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{role_name(p, &member.role_key)}</span>
+    };
+    html! {
+        <RecordCard name={user_label(member)} retired={true} badges={badge}>
+            if may.act_on(&member.role_key) {
+                <form method="post" action={url::Team::default()}>
+                    <input type="hidden" name={f.intent} value="reinstate">
+                    <input type="hidden" name={f.membership_id} value={id}>
+                    {SubmitKey::field(f.attempt)}
+                    <button class={outline()} type="submit" disabled={said.holds(AccountAction::Reinstate, Some(id))}>
+                        {p.account_pages_team_add_back()}
+                    </button>
+                </form>
+            }
+        </RecordCard>
+    }
+}
+
+/// An invitation nobody has answered: its role and how long its link works, with Send again and
+/// Cancel. One past its expiry has neither: Identity refuses both, and takes a new invitation to the
+/// same email.
+#[component(css = TeamPage)]
+fn InvitationCard<'a>(p: Pilot, invitation: &'a Invitation, may: May<'a>, said: &'a Said) -> impl Render {
     let f = TeamInput::FIELDS;
     let id = invitation.invitation_id.as_str();
-    let email = invitation.email.as_str();
-    let account = account_label(&invitation.account_display_name, &invitation.account_name, &invitation.account_id);
-    let summary = t
-        .page_invitation_summary(crate::text::team_msg::PageInvitationSummary {
-            role: role(t, &invitation.role_key),
-            status: invitation_status(t, invitation.effective_status()),
-        })
-        .to_string();
-    let title = t.page_cancel_confirm_title(email).to_string();
-    let description =
-        t.page_cancel_confirm_description(crate::text::team_msg::PageCancelConfirmDescription { email, account }).to_string();
-    let (title_id, text_id) = (format!("cancel-title-{id}"), format!("cancel-text-{id}"));
-    let (pending, open) = (invitation.status == "pending", invitation.open());
+    let open = invitation.open();
+    let title = p.account_pages_team_cancel_title(&invitation.email).to_string();
+    let dialog = format!("cancel-invitation-dialog-{id}");
+    let (tone, status) = if open {
+        (BadgeTone::Info, p.account_pages_team_invited())
+    } else {
+        (BadgeTone::Warning, p.account_pages_team_expired())
+    };
+    let badges = html! {
+        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+            {role_name(p, &invitation.role_key)}
+        </span>
+        <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{status}</span>
+    };
     html! {
-        <li class={Row} data-invitation={id}>
-            <div class={Words}>
-                <p class={Strong}>{email}</p>
-                <p class={Muted}>{&summary}</p>
-            </div>
-            if pending {
-                <div class={Controls}>
-                    if open {
-                        <form method="post" action={url::Team::default()}>
-                            <input type="hidden" name={f.intent} value="resend-invitation">
-                            <input type="hidden" name={f.invitation_id} value={id}>
-                            {SubmitKey::field(f.attempt)}
-                            <button
-                                type="submit"
-                                class={Secondary}
-                                disabled={said.holds(AccountAction::ResendInvitation, Some(id))}
-                            >
-                                {t.page_resend()}
-                            </button>
-                        </form>
-                    }
-                    <button type="button" class={Danger} command="show-modal" commandfor={CancelInvitationDialogId(id)}>
-                        {t.page_cancel()}
-                    </button>
-                </div>
-                <dialog id={CancelInvitationDialogId(id)} class={Dialog} aria-labelledby={&title_id} aria-describedby={&text_id}>
-                    <h2 id={&title_id} class={DialogTitle}>{&title}</h2>
-                    <p id={&text_id} class={Muted}>{&description}</p>
-                    <form class={Buttons} method="post" action={url::Team::default()}>
-                        <input type="hidden" name={f.intent} value="cancel-invitation">
+        <RecordCard name={&invitation.email} retired={false} badges={badges}>
+            <p class={About}>
+                if open {
+                    {p.account_pages_team_expires(&day(p, &invitation.expires_at))}
+                } else {
+                    {p.account_pages_team_expired_about()}
+                }
+            </p>
+            if open && may.act_on(&invitation.role_key) {
+                <RecordActions>
+                    <form method="post" action={url::Team::default()}>
+                        <input type="hidden" name={f.intent} value="resend-invitation">
                         <input type="hidden" name={f.invitation_id} value={id}>
                         {SubmitKey::field(f.attempt)}
-                        <button type="button" class={Secondary} command="close" commandfor={CancelInvitationDialogId(id)}>
-                            {p.addresses_cancel()}
-                        </button>
-                        <button type="submit" class={Danger} disabled={said.holds(AccountAction::CancelInvitation, Some(id))}>
-                            {t.page_cancel_confirm_action()}
+                        <button
+                            class={outline()}
+                            type="submit"
+                            disabled={said.holds(AccountAction::ResendInvitation, Some(id))}
+                        >
+                            {p.account_pages_team_send_again()}
                         </button>
                     </form>
-                </dialog>
+                    <AskFirst id={&dialog} label={p.account_pages_team_cancel()} />
+                </RecordActions>
+                <ConfirmDialog
+                    p={p}
+                    id={&dialog}
+                    title={&title}
+                    text={p.account_pages_team_cancel_text()}
+                    action={url::Team::default()}
+                    confirm={p.account_pages_team_cancel()}
+                    held={said.holds(AccountAction::CancelInvitation, Some(id))}
+                >
+                    <input type="hidden" name={f.intent} value="cancel-invitation">
+                    <input type="hidden" name={f.invitation_id} value={id}>
+                    {SubmitKey::field(f.attempt)}
+                </ConfirmDialog>
             }
-        </li>
+        </RecordCard>
     }
 }

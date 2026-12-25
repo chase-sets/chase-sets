@@ -1,4 +1,8 @@
-import { loadSubscriptionWriterReceipt, type ContextProjectionGroup } from "@chase-sets/bounded-context-runtime";
+import {
+  loadSubscriptionWriterReceipt,
+  restoreZeroSubscriptionRecoveryMarker,
+  type ContextProjectionGroup,
+} from "@chase-sets/bounded-context-runtime";
 import type { createProjectionReceiptPublisher } from "./control-plane";
 import {
   deadlineSignal,
@@ -8,8 +12,10 @@ import {
   ProjectionDispatchRecoveryRequiredError,
   projectionRecoveryOwned,
   raceAbort,
+  rebuiltPositions,
   UNVERIFIED,
   writerReceiptCurrent,
+  zeroMarkerMissing,
   type GroupBinding,
   type PassProgress,
   type ProjectionBinding,
@@ -231,7 +237,14 @@ export function createGroupProjectionDispatch(
         revision.recoveryRequired ||
         statuses.some((status) => status.recoveryRequired)
       )
-        throw new ProjectionDispatchRecoveryRequiredError();
+        throw new ProjectionDispatchRecoveryRequiredError(
+          await rebuiltPositions(
+            group,
+            revision,
+            members.map(({ checkpointKey }, i) => ({ checkpointKey, status: statuses[i]! })),
+            (key) => bounded(loadSubscriptionWriterReceipt(pool, key), signal),
+          ),
+        );
       if (revision.storedProjectionRevision !== binding.projectionRevision) refuse();
       for (const [i, status] of statuses.entries()) {
         const writer = writers[i];
@@ -269,6 +282,11 @@ export function createGroupProjectionDispatch(
     check();
     progress.stage = "before";
     const before = await read(true);
+    for (const [i, { writer }] of before.members.entries()) {
+      if (!zeroMarkerMissing(writer)) continue;
+      await bounded(restoreZeroSubscriptionRecoveryMarker(pool, members[i]!.checkpointKey), signal);
+      check();
+    }
     check();
     if (admission.requiredPosition !== undefined && before.position >= admission.requiredPosition)
       return { kind: "satisfied" as const, before, after: before, processed: 0 };

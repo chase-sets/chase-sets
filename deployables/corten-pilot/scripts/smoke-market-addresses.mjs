@@ -1,13 +1,13 @@
 // Changes the collector's shipping addresses in a browser, against the real platform API, as the
 // auth seed's collector. WRITES: each run adds two synthetic addresses ("Pilot smoke ..."), updates
-// one, makes it the default and archives both, then makes the collector's default the default again.
+// one, makes it the default and removes both, then makes the collector's default the default again.
 // - Read: the page lists what the Identity API lists; at 390 px nothing scrolls sideways and every
 //   control is at least 40 px tall.
 // - With JavaScript: Save address, then the page says it was saved and lists it (read after the
 //   write); a city sent empty (the input's `required` removed) is the form again with the API's
-//   words next to the field; Update address opens its dialog, modal, and saves the new label;
-//   Set default moves the Default badge; Archive asks in its dialog, then the address is gone.
-// - Without JavaScript: Save address and Archive (the dialog opened by its button's command).
+//   words next to the field; Edit address unfolds its form and saves the new label; Make default
+//   moves the Default badge; Remove asks in its dialog, then the address is gone.
+// - Without JavaScript: Save address and Remove (the dialog opened by its button's command).
 // - No console errors.
 // Usage: node scripts/smoke-market-addresses.mjs [pilot-url] [collector-state] [api-url]
 import { readFileSync } from "node:fs";
@@ -52,6 +52,10 @@ async function context(options = {}) {
 const main = (page) => page.evaluate(() => document.querySelector("main")?.innerText.replace(/\s+/g, " ") ?? "");
 const card = (page, label) => page.locator("li").filter({ has: page.getByText(label, { exact: true }) });
 const add = (page) => page.locator("#add-form");
+/** Unfold the add form, which waits behind its title once there is an address. */
+async function unfold(page) {
+  if (!(await add(page).isVisible())) await page.getByText("Add an address", { exact: true }).click();
+}
 /** Wait until the page shows `text` (or no longer does): a read the API has not caught up with
  * says so and reads itself again (Identity's list lags a write by seconds in the sandbox). */
 const until = (page, text, shown = true) =>
@@ -64,6 +68,7 @@ const until = (page, text, shown = true) =>
 /** Fill the add form and save it. */
 async function save(page, label, fields = {}) {
   const form = add(page);
+  await unfold(page);
   await form.getByLabel("Label").fill(label);
   await form.getByLabel("Recipient name").fill("Synthetic Collector");
   await form.getByLabel("Address line 1").fill(fields.line1 ?? "1 Test Way");
@@ -120,18 +125,15 @@ async function settle(page, text, shown) {
   check(invalid === "true", "a city sent empty is the form again with the API's words next to it");
 
   const mine = card(page, label);
-  await mine.getByRole("button", { name: "Update address" }).click();
-  const dialog = mine.locator("dialog").first();
-  const modal = await dialog.evaluate((d) => d.matches(":modal"));
-  check(modal, "Update address opens its dialog, modal");
-  await dialog.getByLabel("Label").fill(`${label} updated`);
-  await dialog.getByRole("button", { name: "Update address" }).click();
+  await mine.getByText("Edit address", { exact: true }).click();
+  await mine.getByLabel("Label").fill(`${label} updated`);
+  await mine.getByRole("button", { name: "Save changes" }).click();
   await page.getByText("Your change was saved").waitFor();
   await until(page, `${label} updated`);
-  check((await card(page, `${label} updated`).count()) === 1, "Update address saves the new label");
+  check((await card(page, `${label} updated`).count()) === 1, "Edit address saves the new label");
 
   const updated = card(page, `${label} updated`);
-  await updated.getByRole("button", { name: "Set default" }).click();
+  await updated.getByRole("button", { name: "Make default" }).click();
   await page.waitForFunction(
     (l) =>
       [...document.querySelectorAll("main li")].some(
@@ -143,14 +145,14 @@ async function settle(page, text, shown) {
   const defaults = (await list()).filter((a) => a.is_default).map((a) => a.label);
   check(
     defaults.length === 1 && defaults[0] === `${label} updated`,
-    `Set default moves the Default badge (${defaults.join(", ")})`,
+    `Make default moves the Default badge (${defaults.join(", ")})`,
   );
 
-  await card(page, `${label} updated`).getByRole("button", { name: "Archive" }).click();
-  const confirm = card(page, `${label} updated`).locator("dialog").nth(1);
-  await confirm.getByRole("button", { name: "Archive" }).click();
+  await card(page, `${label} updated`).getByRole("button", { name: "Remove" }).click();
+  const confirm = card(page, `${label} updated`).locator("dialog");
+  await confirm.getByRole("button", { name: "Remove" }).click();
   await until(page, `${label} updated`, false);
-  check(!(await main(page)).includes(`${label} updated`), "Archive asks in its dialog, then the address is gone");
+  check(!(await main(page)).includes(`${label} updated`), "Remove asks in its dialog, then the address is gone");
   check(problems.length === 0, `no console errors (${problems.join(" | ")})`);
   await ctx.close();
 }
@@ -165,11 +167,11 @@ async function settle(page, text, shown) {
   // A list the API has not caught up with refreshes itself (`ReadAgain`'s meta refresh).
   const found = await settle(page, label, true);
   check(found, "without JavaScript, Save address loads the page with the address");
-  await card(page, label).getByRole("button", { name: "Archive" }).click();
-  await card(page, label).locator("dialog").nth(1).getByRole("button", { name: "Archive" }).click();
+  await card(page, label).getByRole("button", { name: "Remove" }).click();
+  await card(page, label).locator("dialog").getByRole("button", { name: "Remove" }).click();
   await page.waitForURL(/saved=/);
   const gone = await settle(page, label, false);
-  check(gone, "without JavaScript, Archive asks in its dialog and the address is gone");
+  check(gone, "without JavaScript, Remove asks in its dialog and the address is gone");
   await ctx.close();
 }
 

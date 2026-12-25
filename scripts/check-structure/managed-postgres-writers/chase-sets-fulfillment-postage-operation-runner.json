@@ -4,10 +4,10 @@
   "manifest": "146472845f2d07b51e03c1f777444ef4e438ccc4b682f47a5586eab0b53c3484",
   "consumers": {
     "examples/fulfillment_postage_operation_runner_parity.rs": "fe38fd9c0a9e08912d070ca646bc1072d8e5cd35c5d3e6f997f22799c8504e03",
-    "src/lib.rs": "570faea7aa2b96de21df7b518ff5cdcb0ca6a75861d6b276d4a0b883038f631f",
-    "src/postgres.rs": "279d0a6776922a3e88a85b9fc18e5fd18a0d764f914063ea47bf7708a078c9f6",
+    "src/lib.rs": "11b1d5f308ace54dc7a2030f6c0540aa96b0c0fc8cf69abf80db7e87ce57f06c",
+    "src/postgres.rs": "bbc3c02d72d299dc5fd862bebffca8f7e464c3a386475ef77f46411a51790e3b",
     "src/postgres/shipments.rs": "79da51404273eacc01df80ae2b871ed947fdccae9d3a7db858b8241f78e34a66",
     "src/shipment.rs": "59c36815fe8fff7965310bfe99c06c134b15b35750f254af97f5763aadd302c8",
-    "src/tests.rs": "726cd8804eb73c47976e7df751fe3f01dc184ce1e6261ff6e8f4ec21d63fd69c"
+    "src/tests.rs": "71e32e1ab49464c3bee9143440f16e74316e96813ee861da72f74b834eeaae51"
   }
 }

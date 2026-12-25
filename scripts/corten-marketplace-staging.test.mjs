@@ -48,7 +48,8 @@ describe("Corten marketplace staging, first slice", () => {
       // Then for lowering the disabled worker autoscaler's maximum to staging's two workers.
       // Then for giving the worker production's tax-provider requirement (#13447).
       // Then for running node in place of the worker's container shell, so a pod's SIGTERM starts the drain.
-      "values.yaml": "aff6a9b0e9c06cf12117f8903610c2c8d726fa3dfe8525d70cc271d6649934b6",
+      // Then for EasyPost's versioned API address (#13668), which production overrides for now.
+      "values.yaml": "e7598de8055a89eecb55b46f0b3c32cccd21a00f2f0731f0a00a0dab3d576d1e",
       // Then for retiring admin-web: production keeps no admin-web resources and disables it.
       // Then for retiring public-web: production keeps no public-web resources and disables it.
       // Then for removing public-web from the base values: production no longer needs to disable it.
@@ -61,7 +62,8 @@ describe("Corten marketplace staging, first slice", () => {
       // Then for giving the worker production's tax-provider requirement (#13447).
       // Then for the read models left in Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations.
       // Then for handing the payment page back: a blocked stream keeps production's rebuild of it from finishing (#13317).
-      "values.production.yaml": "85232f73991bdbc31431316b447298c6dbd5849235541f310dbb5f8a4eba74bc",
+      // Then for keeping production on EasyPost's old address until live postage is approved (#13668).
+      "values.production.yaml": "5a82604f7cc813a1f93565968ad130eeff67bdd5ef076f94596f830cc0e40d53",
     })) {
       expect(
         createHash("sha256")

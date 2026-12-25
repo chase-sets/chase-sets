@@ -27,7 +27,7 @@ import {
   type Owner,
   type OwnerKind,
 } from "./owners";
-import { IdentityDomainError } from "../../../support/runtime-support/common";
+import { canManageRole, IdentityDomainError, parseRoleKey } from "../../../support/runtime-support/common";
 import { ShippingAddressFieldError, ShippingAddressUndeliverableError } from "../../shipping-addresses/domain/errors";
 import { AccountProfileFieldError } from "../../accounts/domain/errors";
 import { DisplayNameRejectedError } from "../../accounts/domain/display-name-safeguard";
@@ -433,6 +433,10 @@ async function assertNewEligibility(
   }
   if (owner.kind === "membership") {
     if (!owner.state.id || owner.state.accountId !== actor.accountId) throw new Error("authorization_forbidden");
+    // Only for a new write: a recorded one stays readable if the member's role has risen since.
+    const actorRole = parseRoleKey(actor.roleKey);
+    if (!actorRole || !owner.state.roleKey || !canManageRole(actorRole, owner.state.roleKey))
+      throw new Error("authorization_forbidden");
     const streamId = `identity.account-${actor.accountId}`;
     const accountHistory = await tx.read(streamId);
     const account = validateOwnerHistory("account", accountHistory, actor.tenantId);

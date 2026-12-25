@@ -1,10 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import {
-  closeMultiContextTestPools,
-  createMultiContextTestDatabaseUrls,
-  createMultiContextTestPools,
-  ensureMultiContextTestDatabases,
-  resetMultiContextTestSchemas,
+  createTestDatabaseSnapshot,
+  type TestDatabaseSnapshot,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import {
   bootstrapContextDatabase,
@@ -33,7 +30,6 @@ import {
 import type { PromotionAliasCandidate } from "../../../features/source-observations/api/provider-promotion-alias-planner";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
-const catalogContextNames = ["catalog"] as const;
 
 function requireDatabaseBaseUrl(): string {
   if (!databaseBaseUrl) {
@@ -50,6 +46,7 @@ const context: EventStoreContext = {
   },
 };
 
+let snapshot: TestDatabaseSnapshot | undefined;
 let pool: PgTransactionalPool;
 let services: CatalogServices;
 let subscriptionRunners: ReturnType<typeof resolveModuleSubscriptions>;
@@ -90,19 +87,16 @@ async function proposeAndDrain(candidate: CatalogAliasCandidate, actor = "usr_1"
 
 describe("Catalog Alias persistence (DB-backed)", () => {
   beforeAll(async () => {
-    const databaseUrls = createMultiContextTestDatabaseUrls(
+    snapshot = await createTestDatabaseSnapshot(
       requireDatabaseBaseUrl(),
-      catalogContextNames,
+      "catalog",
       "catalog_alias_persistence",
+      (fresh) => bootstrapContextDatabase(catalogModule, fresh),
     );
-    await ensureMultiContextTestDatabases(requireDatabaseBaseUrl(), databaseUrls);
-    const pools = createMultiContextTestPools(databaseUrls);
-    pool = pools.catalog;
   });
 
   beforeEach(async () => {
-    await resetMultiContextTestSchemas({ catalog: pool });
-    await bootstrapContextDatabase(catalogModule, pool);
+    pool = await snapshot!.restore();
     services = createCatalogServices(pool);
     subscriptionRunners = resolveModuleSubscriptions([
       {
@@ -116,7 +110,7 @@ describe("Catalog Alias persistence (DB-backed)", () => {
   });
 
   afterAll(async () => {
-    await closeMultiContextTestPools({ catalog: pool });
+    await snapshot?.close();
   });
 
   it("persists source-observation alias candidates idempotently by hash", async () => {
@@ -839,6 +833,80 @@ describe("Catalog Alias persistence (DB-backed)", () => {
     await drainCatalogProjections();
     expect(second.changed).toBe(0);
     expect(second.unchanged).toBe(1);
+  });
+
+  async function countPublishedDisplayIdentities(catalogItemId: string): Promise<number> {
+    const result = await pool.query<{ count: number }>(
+      `SELECT COUNT(*)::int AS count FROM event_store_events
+       WHERE stream_id = $1 AND event_type = 'catalog.catalog-item.display-identity-resolved'`,
+      [`catalog.item-${catalogItemId}`],
+    );
+    return result.rows[0]!.count;
+  }
+
+  it("takes back display identity work only after the running claim expires", async () => {
+    await createCatalogItem("cat_display_stuck", "Stuck");
+    await createCatalogItem("cat_display_busy", "Busy");
+    await drainCatalogProjections();
+    await processItemDisplayIdentityRecompute();
+    await pool.query(
+      `UPDATE catalog_item_display_identity_recompute_work
+       SET status = 'running',
+         updated_at = now() - CASE catalog_item_id
+           WHEN 'cat_display_stuck' THEN interval '16 minutes' ELSE interval '14 minutes' END
+       WHERE catalog_item_id IN ('cat_display_stuck', 'cat_display_busy')`,
+    );
+
+    await expect(processItemDisplayIdentityRecompute()).resolves.toMatchObject({ selected: 1, processed: 1 });
+
+    const work = await pool.query<{ catalog_item_id: string; status: string }>(
+      `SELECT catalog_item_id, status FROM catalog_item_display_identity_recompute_work
+       WHERE catalog_item_id IN ('cat_display_stuck', 'cat_display_busy') ORDER BY catalog_item_id`,
+    );
+    expect(work.rows).toEqual([
+      { catalog_item_id: "cat_display_busy", status: "running" },
+      { catalog_item_id: "cat_display_stuck", status: "completed" },
+    ]);
+  });
+
+  it("processes each display identity once when two workers run together", async () => {
+    const itemIds = Array.from({ length: 10 }, (_, index) => `cat_display_race_${index}`);
+    for (const itemId of itemIds) await createCatalogItem(itemId, itemId);
+    await drainCatalogProjections();
+
+    const [first, second] = await Promise.all([
+      processItemDisplayIdentityRecompute(),
+      processItemDisplayIdentityRecompute(),
+    ]);
+
+    expect(first.failed + second.failed).toBe(0);
+    expect(first.processed + second.processed).toBe(itemIds.length);
+    for (const itemId of itemIds) expect(await countPublishedDisplayIdentities(itemId)).toBe(1);
+  });
+
+  it("does not republish unchanged words, and dates the oldest pending work from its last queueing", async () => {
+    await createCatalogItem("cat_display_same", "Same");
+    await drainCatalogProjections();
+    await processItemDisplayIdentityRecompute();
+    expect(await countPublishedDisplayIdentities("cat_display_same")).toBe(1);
+    await pool.query(
+      `UPDATE catalog_item_display_identities
+       SET display_identity_hash = 'before', last_published_display_identity_hash = 'before'
+       WHERE catalog_item_id = 'cat_display_same'`,
+    );
+    const queued = await pool.query<{ queued_at: string }>(
+      `UPDATE catalog_item_display_identity_recompute_work
+       SET status = 'pending', available_at = now(), updated_at = now(), created_at = now() - interval '1 day'
+       WHERE catalog_item_id = 'cat_display_same'
+       RETURNING updated_at::text AS queued_at`,
+    );
+
+    const health = await services.items.getDisplayIdentityRecomputeHealth();
+    expect(health.pending).toBe(1);
+    expect(health.oldestPendingAt).toBe(queued.rows[0]!.queued_at);
+
+    await expect(processItemDisplayIdentityRecompute()).resolves.toMatchObject({ changed: 0, unchanged: 1 });
+    expect(await countPublishedDisplayIdentities("cat_display_same")).toBe(1);
   });
 
   it("publishes an empty resolved fact when the last accepted alias is revoked (#1910)", async () => {

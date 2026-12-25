@@ -1,35 +1,45 @@
-//! The account's orders, after Ordering's `order-list-page.tsx`, `order-detail-page.tsx`,
-//! `order-money-timeline.tsx` and `order-review-opportunity-callout.tsx`.
+//! The account's orders, on the buyer's side (purchases) and the seller's (sales).
 //!
 //! The list: the heading, the counts (orders, items, pending), each order as a card (its items, kind,
 //! date and reference, status, quantity, total and, on a sale, the seller's payout) with Open order,
 //! and the pages as links. One column, two from 80rem. A page past the last one says so and links
 //! back to the first, so an account that has orders is never told it has none.
 //!
-//! An order: the heading and Back, the order's facts and what can be done (Pay now, support, View
-//! fulfillment, Cancel), where it ships, its outcome (status, issue and review), its money
-//! timeline, its lines and, on a sale, the stock held for it; beside it on a wide screen and after
-//! it on a narrow one, the side's money and the protection it has. Every action is a link or a
-//! form; a sale's Cancel asks first in a dialog the button opens (`command`), without a script.
+//! An order opens with where it stands: a headline, one sentence on what is happening or what the
+//! reader does next, anything in the way of it, and its actions, at most one of them primary. Then
+//! its items, what it costs the buyer or pays the seller, where it is sent, what happened to its
+//! money, its support cases and its review. From 64rem the money and the address stand beside the
+//! rest. Every action is a link or a form; Cancel asks first in a dialog its button opens
+//! (`command`), without a script.
 use corten::{
     i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
 use platform::{
+    buttons::{destructive, ghost, outline, primary},
     glyphs,
+    surface::{Elevation, Surface},
     theme::gap_1,
     ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        dialog::{Dialog, DialogFooter, DialogHeader, DialogSize},
         icon::Icon,
         stack::{Gap, StackStart},
     },
 };
 
-use super::{account_page::page_range, marketplace, product_options::options};
+use super::{
+    account_page::page_range,
+    marketplace,
+    place_lines::{country_name, written},
+    product_options::options,
+    shipment_page::speed,
+};
 use crate::{
-    api::{InventorySyncHold, MoneyTimeline, OrderCard, OrderDetail, OrderLine, ReviewOpportunity, ReviewOutcome, Side},
+    api::{InventorySyncHold, MoneyTimeline, OrderCard, OrderDetail, OrderLine, ReviewOpportunity, Side, SupportCase},
     orders::{ListScreen, OrderScreen, cancel_href, list_href},
-    text::{OrdersMsg, Pilot},
+    text::{OrdersMsg, Pilot, pilot},
 };
 
 /// An amount the API sent, in the request's locale (`formatMoney`), or as sent when it is not money.
@@ -62,58 +72,17 @@ fn tone(status: &str) -> BadgeTone {
     }
 }
 
-/// How the order was made (`formatSourceType`): marketplace's words for the three it knows,
-/// else the code's words capitalized.
-fn source(p: Pilot, source: &str) -> String {
-    match source {
-        "buy-now" => p.orders_source_buy_now().to_owned(),
-        "cart" => p.orders_source_cart().to_owned(),
-        "offer-acceptance" => p.orders_source_offer_acceptance().to_owned(),
-        _ => capitalized(source.split('-')),
+/// An order's status in words, as its card shows it; a status without words is its code.
+pub fn status_words(p: Pilot, side: Side, status: &str) -> String {
+    match (status, side) {
+        ("pending-reservation", _) => p.order_status_reserving(),
+        ("pending-payment", Side::Buyer) => p.order_status_payment_due(),
+        ("pending-payment", Side::Seller) => p.order_status_awaiting_payment(),
+        ("ready-for-fulfillment", _) => p.order_status_paid(),
+        ("cancelled", _) => p.order_status_cancelled(),
+        (other, _) => other,
     }
-}
-
-fn capitalized<'a>(words: impl Iterator<Item = &'a str>) -> String {
-    words
-        .filter(|w| !w.is_empty())
-        .map(|w| {
-            let mut chars = w.chars();
-            chars.next().map(|c| c.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// An order's status in words (`orderStatusWords`); a status without words is its code.
-pub fn status_words(t: OrdersMsg, status: &str) -> String {
-    match status {
-        "pending-reservation" => t.detail_order_status_pending_reservation().to_owned(),
-        "pending-payment" => t.detail_order_status_pending_payment().to_owned(),
-        "ready-for-fulfillment" => t.detail_order_status_ready_for_fulfillment().to_owned(),
-        "cancelled" => t.detail_order_status_cancelled().to_owned(),
-        other => other.to_owned(),
-    }
-}
-
-/// An order's shipping option in words (`shippingOptionWords`), or its code.
-fn shipping_option_words(t: OrdersMsg, option: &str) -> String {
-    match option {
-        "standard" => t.detail_shipping_option_standard().to_owned(),
-        "expedited" => t.detail_shipping_option_expedited().to_owned(),
-        "priority" => t.detail_shipping_option_priority().to_owned(),
-        other => other.to_owned(),
-    }
-}
-
-/// An inventory hold's status in words (`inventoryHoldStatusWords`), or its code.
-fn hold_status_words(t: OrdersMsg, status: &str) -> String {
-    match status {
-        "active" => t.detail_hold_status_active().to_owned(),
-        "released" => t.detail_hold_status_released().to_owned(),
-        "consumed" => t.detail_hold_status_consumed().to_owned(),
-        "expired" => t.detail_hold_status_expired().to_owned(),
-        other => other.to_owned(),
-    }
+    .to_owned()
 }
 
 /// A support request's reference (`deriveDisplayReferenceOrRaw`): `sup_<ULID>` is `SUP-` and the
@@ -223,8 +192,11 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
             <section class={Part} aria-labelledby="order-list">
                 <div class={ListHead}>
                     <h2 id="order-list" class={SectionTitle}>{all}</h2>
+                    if screen.may_view_earnings && orders.total > 0 {
+                        <a class={outline()} href={crate::app::url::SaleEarnings::default()}>{p.earnings_title()}</a>
+                    }
                     if screen.may_view_history && orders.total > 0 {
-                        <a class={Secondary} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a>
+                        <a class={outline()} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a>
                     }
                 </div>
                 if orders.items.is_empty() {
@@ -232,7 +204,7 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
                 } else {
                     <ul class={Cards}>
                         for order in &orders.items {
-                            <li><OrderCardView t={t} side={side} order={order} /></li>
+                            <li><OrderCardView t={t} p={p} side={side} order={order} /></li>
                         }
                     </ul>
                 }
@@ -252,14 +224,14 @@ fn NoOrders<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
         <div class={Empty}>
             if screen.orders.total > 0 {
                 <h3 class={EmptyTitle}>{t.list_empty_page()}</h3>
-                <p><a class={Secondary} href={&screen.page_href(1)}>{t.list_first_page()}</a></p>
+                <p><a class={outline()} href={&screen.page_href(1)}>{t.list_first_page()}</a></p>
             } else {
                 match screen.side {
                     Side::Buyer => {
                         <h3 class={EmptyTitle}>{t.purchases_no_purchases_yet()}</h3>
                         <p class={Muted}>{t.purchases_your_checkout_activity_and_accepted_offers()}</p>
                         <p>
-                            <a class={Secondary} href={crate::app::url::Home::default()}>{t.list_browse_marketplace()}</a>
+                            <a class={outline()} href={crate::app::url::Home::default()}>{t.list_browse_marketplace()}</a>
                         </p>
                     }
                     Side::Seller => {
@@ -267,10 +239,15 @@ fn NoOrders<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
                         <p class={Muted}>{t.sales_accepted_offers_and_checkout_activity_create()}</p>
                         if screen.may_view_history {
                             <p>{p.orders_elsewhere()}</p>
-                            <p><a class={Secondary} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a></p>
+                            <p><a class={outline()} href={crate::app::url::OrderHistory::default()}>{p.history_title()}</a></p>
+                            if screen.may_view_earnings {
+                                <p>
+                                    <a class={outline()} href={crate::app::url::SaleEarnings::default()}>{p.earnings_title()}</a>
+                                </p>
+                            }
                         } else {
                             <p>
-                                <a class={Secondary} href={crate::app::url::SellerListings::default()}>
+                                <a class={outline()} href={crate::app::url::SellerListings::default()}>
                                     {t.list_your_listings()}
                                 </a>
                             </p>
@@ -284,7 +261,7 @@ fn NoOrders<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
 
 /// An order in the list: its items, kind, date and reference, status, numbers and Open order.
 #[component(css = OrderPage)]
-fn OrderCardView<'a>(t: OrdersMsg, side: Side, order: &'a OrderCard) -> impl Render {
+fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, side: Side, order: &'a OrderCard) -> impl Render {
     let (kind, glyph) = match side {
         Side::Buyer => (t.list_kind_purchase(), glyphs::BAG),
         Side::Seller => (t.list_kind_sale(), glyphs::TAG),
@@ -303,7 +280,7 @@ fn OrderCardView<'a>(t: OrdersMsg, side: Side, order: &'a OrderCard) -> impl Ren
                     <h3 class={Strong}>{&headline(t, &order.item_titles)}</h3>
                     <p class={Muted}>{&caption}</p>
                     <span class={Badge { tone: tone(&order.status), emphasis: BadgeEmphasis::Soft }}>
-                        {&status_words(t, &order.status)}
+                        {&status_words(p, side, &order.status)}
                     </span>
                 </div>
             </div>
@@ -323,7 +300,7 @@ fn OrderCardView<'a>(t: OrdersMsg, side: Side, order: &'a OrderCard) -> impl Ren
                     </div>
                 }
             </dl>
-            <a class={(Secondary, Wide)} href={&href}>{t.list_open_order()}</a>
+            <a class={(outline(), Wide)} href={&href}>{t.list_open_order()}</a>
         </article>
     }
 }
@@ -335,7 +312,7 @@ fn Pager<'a>(p: Pilot, screen: &'a ListScreen) -> impl Render {
     html! {
         <nav class={Pages} aria-label={p.account_pagination()}>
             if page > 1 {
-                <a class={Secondary} href={&screen.page_href(page - 1)}>{p.account_previous_page()}</a>
+                <a class={outline()} href={&screen.page_href(page - 1)}>{p.account_previous_page()}</a>
             }
             <ul class={Inline}>
                 for number in &page_range(page, pages) {
@@ -343,7 +320,7 @@ fn Pager<'a>(p: Pilot, screen: &'a ListScreen) -> impl Render {
                         match number {
                             Some(n) => {
                                 <a
-                                    class={if *n == page { Primary } else { Secondary }}
+                                    class={if *n == page { primary() } else { outline() }}
                                     href={&screen.page_href(*n)}
                                     aria-current={(*n == page).then_some("page")}
                                     aria-label={&p.account_page_number(*n).to_string()}
@@ -357,55 +334,97 @@ fn Pager<'a>(p: Pilot, screen: &'a ListScreen) -> impl Render {
                 }
             </ul>
             if page < pages {
-                <a class={Secondary} href={&screen.page_href(page + 1)}>{p.account_next_page()}</a>
+                <a class={outline()} href={&screen.page_href(page + 1)}>{p.account_next_page()}</a>
             }
         </nav>
     }
 }
 
-/// What the order's page knows of it, as `OrderingOrderDetailPage` works it out.
+/// Where an order stands, which decides what its page opens with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    Reserving,
+    AwaitingPayment,
+    /// A payment was started and has neither succeeded nor failed yet.
+    Confirming,
+    Paid,
+    /// Paid, its shipment not set up yet. It cannot be packed or cancelled for that moment.
+    Preparing,
+    /// Paid and past cancelling. Ordering says no more than that until a package arrives.
+    Started,
+    /// Paid, and its shipment was cancelled but the order was not, which only support can still do.
+    Unshipped,
+    PartDelivered,
+    Delivered,
+    Cancelled,
+    /// A status this page has no words for.
+    Other,
+}
+
+/// What the order's page knows of it.
 struct Known<'a> {
     side: Side,
     order: &'a OrderDetail,
-    /// "Purchase" or "Sale".
-    label: &'a str,
-    fully_delivered: bool,
+    state: State,
+    /// Whether the order can still be cancelled here and the caller may do it.
     can_cancel: bool,
     /// Where a buyer whose cancel awaits email verification verifies it, when the order could be
-    /// cancelled (`verifyEmailToCancel`).
+    /// cancelled.
     verify_email: Option<&'a str>,
     /// Where a buyer whose Pay now awaits email verification verifies it, when the purchase awaits
-    /// payment (`showVerifyEmailToPay`).
+    /// payment.
     verify_email_to_pay: Option<&'a str>,
     /// Whether the caller may pay for or cancel the order (`orders.manage`).
     may_manage: bool,
 }
 
 impl<'a> Known<'a> {
-    fn of(t: OrdersMsg, side: Side, order: &'a OrderDetail) -> Self {
-        let delivery = order.delivery_summary.as_ref().filter(|_| side == Side::Buyer);
-        let fully_delivered = delivery.is_some_and(|d| d.shipment_count > 0 && d.delivered_count == d.shipment_count);
-        let pending = matches!(order.status.as_str(), "pending-payment" | "pending-reservation");
-        // A started payment holds the items until it settles (`canSelfServiceCancel`).
-        let payment_unresolved = order.cancellation_unavailable_reason.as_deref() == Some("payment-unresolved");
-        let label = match side {
-            Side::Buyer => t.detail_purchase(),
-            Side::Seller => t.detail_sale(),
+    fn of(screen: &'a OrderScreen, order: &'a OrderDetail) -> Self {
+        let side = screen.side;
+        let reason = order.cancellation_unavailable_reason.as_deref();
+        let (sent, arrived) = match (side, &order.delivery_summary) {
+            (Side::Buyer, Some(d)) => (d.shipment_count, d.delivered_count),
+            _ => (0, 0),
         };
+        let state = match (order.status.as_str(), reason) {
+            ("cancelled", _) => State::Cancelled,
+            (_, Some("payment-unresolved")) => State::Confirming,
+            ("pending-reservation", _) => State::Reserving,
+            ("pending-payment", _) => State::AwaitingPayment,
+            ("ready-for-fulfillment", _) if sent > 0 && arrived == sent => State::Delivered,
+            ("ready-for-fulfillment", _) if arrived > 0 => State::PartDelivered,
+            ("ready-for-fulfillment", Some("fulfillment-started")) => State::Started,
+            ("ready-for-fulfillment", Some("fulfillment-pending")) => State::Preparing,
+            ("ready-for-fulfillment", Some("shipment-cancelled")) => State::Unshipped,
+            ("ready-for-fulfillment", _) => State::Paid,
+            _ => State::Other,
+        };
+        let cancellable = match state {
+            State::Reserving | State::AwaitingPayment => true,
+            State::Confirming | State::Delivered | State::Cancelled => false,
+            _ => order.self_service_cancellation_available,
+        };
+        let may_manage = screen.may_cancel;
         Known {
             side,
             order,
-            label,
-            fully_delivered,
-            can_cancel: !fully_delivered && !payment_unresolved && (order.self_service_cancellation_available || pending),
-            verify_email: None,
-            verify_email_to_pay: None,
-            may_manage: false,
+            state,
+            can_cancel: cancellable && may_manage,
+            verify_email: screen.verify_email.as_deref().filter(|_| cancellable && !may_manage),
+            verify_email_to_pay: screen
+                .verify_email_to_pay
+                .as_deref()
+                .filter(|_| side == Side::Buyer && order.status == "pending-payment" && !may_manage),
+            may_manage,
         }
     }
 
-    fn lower(&self) -> String {
-        self.label.to_lowercase()
+    /// "purchase" or "sale".
+    fn kind(&self, t: OrdersMsg) -> &'static str {
+        match self.side {
+            Side::Buyer => t.purchase_purchase(),
+            Side::Seller => t.sale_sale(),
+        }
     }
 
     fn counterparty(&self) -> &'a str {
@@ -416,39 +435,28 @@ impl<'a> Known<'a> {
         }
     }
 
-    /// A buyer's purchase that waits for payment.
+    /// A buyer's purchase that waits for payment, one already started included: it may still fail.
     fn awaiting_payment(&self) -> bool {
         self.side == Side::Buyer && self.order.status == "pending-payment"
     }
 
-    fn payment_unresolved(&self) -> bool {
-        self.order.cancellation_unavailable_reason.as_deref() == Some("payment-unresolved")
+    /// Where the packages of a paid order are followed.
+    fn shipments(&self) -> Option<String> {
+        let sent = self.order.delivery_summary.as_ref().is_some_and(|d| d.shipment_count > 0);
+        match (self.side, self.state) {
+            (_, State::Reserving | State::AwaitingPayment | State::Confirming | State::Preparing) => None,
+            (Side::Buyer, State::Cancelled) if !sent => None,
+            (Side::Buyer, _) => Some(crate::app::url::Shipments.href()),
+            (Side::Seller, _) => Some(crate::app::url::SaleShipments::default().href()),
+        }
     }
 
-    fn fulfillment_started(&self) -> bool {
-        self.order.cancellation_unavailable_reason.as_deref() == Some("fulfillment-started")
+    fn cases(&self) -> &'a [SupportCase] {
+        self.order.money_timeline.as_ref().map_or(&[], |m| m.support_cases.as_slice())
     }
 
-    /// The pilot's support page for the order (Report a problem), with the flow the page offers.
-    fn support_href(&self) -> String {
-        let flow = match self.side {
-            Side::Buyer if self.fulfillment_started() => Some("buyer-cancel-request"),
-            Side::Buyer => None,
-            Side::Seller => Some("seller-cannot-fulfill"),
-        };
-        support_for(&self.order.order_id, flow)
-    }
-
-    fn payment_deadline(&self) -> Option<&'a str> {
-        (self.order.status == "pending-payment").then_some(self.order.payment_deadline_at.as_deref()).flatten()
-    }
-
-    fn money(&self) -> MoneyTimeline {
-        self.order.money_timeline.clone().unwrap_or_else(|| MoneyTimeline {
-            refunded_amount: "0.00".into(),
-            currency_code: "USD".into(),
-            ..MoneyTimeline::default()
-        })
+    fn refunded(&self) -> Option<&'a MoneyTimeline> {
+        self.order.money_timeline.as_ref().filter(|m| cents(&m.refunded_amount) > 0)
     }
 }
 
@@ -466,202 +474,207 @@ fn cents(amount: &str) -> i64 {
     platform::money::cents(amount).unwrap_or(0)
 }
 
-/// Whether the money timeline has anything to say (`hasMoneyTimeline`).
-fn has_timeline(money: &MoneyTimeline) -> bool {
-    !money.refunds.is_empty() || money.support_cases.iter().any(|c| c.active_hold) || cents(&money.refunded_amount) > 0
+/// Whole cents as an amount, for one this page works out itself.
+fn from_cents(t: OrdersMsg, cents: i64) -> String {
+    let sign = if cents < 0 { "-" } else { "" };
+    usd(t, &format!("{sign}{}.{:02}", cents.unsigned_abs() / 100, cents.unsigned_abs() % 100))
 }
 
-/// A sale's Cancel dialog, which its button opens.
+/// Whether a case is over.
+fn closed(case: &SupportCase) -> bool {
+    matches!(case.status.as_str(), "resolved" | "closed")
+}
+
+fn case_href(case: &SupportCase) -> String {
+    crate::app::url::SupportCase { id: &case.support_request_id, place: Default::default() }.href()
+}
+
+/// The dialog that asks before an order is cancelled, which Cancel opens.
 #[derive(Id)]
 pub struct CancelDialogId;
 
-/// An order's page (`OrderingOrderDetailPage`), or, while a read after a write has not caught
-/// up, what marketplace's pending page says.
+/// An order's page, or, while a read after a write has not caught up, that it is on its way.
 #[component(css)]
 pub fn OrderPage<'a>(t: OrdersMsg, p: Pilot, screen: &'a OrderScreen) -> impl Render {
-    let back = list_href(screen.side, crate::orders::Paging::default());
-    let pending = match screen.side {
-        Side::Buyer => p.orders_purchase_pending(),
-        Side::Seller => p.orders_sale_pending(),
-    };
-    html! {
-        if let Some(order) = &screen.order {
-            <OrderView
-                t={t}
-                p={p}
-                side={screen.side}
-                order={order}
-                notice={screen.notice.as_deref()}
-                back={&back}
-                may_cancel={screen.may_cancel}
-                verify_email={screen.verify_email.as_deref()}
-                verify_email_to_pay={screen.verify_email_to_pay.as_deref()}
-            />
-        } else {
-            <div class={Page}>
-                <p class={(Banner, Info)} role="status">{pending}</p>
-                <p><a class={Secondary} href={&back}>{t.detail_back()}</a></p>
-            </div>
-        }
-    }
-}
-
-/// The order's page.
-#[component(css = OrderPage)]
-fn OrderView<'a>(
-    t: OrdersMsg,
-    p: Pilot,
-    side: Side,
-    order: &'a OrderDetail,
-    notice: Option<&'a str>,
-    back: &'a str,
-    may_cancel: bool,
-    verify_email: Option<&'a str>,
-    verify_email_to_pay: Option<&'a str>,
-) -> impl Render {
-    let mut facts = Known::of(t, side, order);
-    facts.verify_email = verify_email.filter(|_| facts.can_cancel && !may_cancel);
-    facts.verify_email_to_pay = verify_email_to_pay.filter(|_| facts.awaiting_payment() && !may_cancel);
-    facts.can_cancel &= may_cancel;
-    facts.may_manage = may_cancel;
-    let eyebrow = match side {
-        Side::Buyer => t.detail_buyer(),
-        Side::Seller => t.detail_seller(),
-    };
-    let title = t
-        .detail_order_title(crate::text::orders_msg::DetailOrderTitle {
-            projection_label: facts.label,
-            order_reference: &order.display_reference,
-        })
-        .to_string();
-    let counterparty = match side {
-        Side::Buyer => t.detail_counterparty_seller(facts.counterparty()).to_string(),
-        Side::Seller => t.detail_counterparty_buyer(facts.counterparty()).to_string(),
-    };
-    let money = facts.money();
-    let outcome_title = match side {
-        Side::Buyer => t.purchase_order_outcome(),
-        Side::Seller => t.sale_order_outcome(),
+    let href = list_href(screen.side, crate::orders::Paging::default());
+    let (back, pending) = match screen.side {
+        Side::Buyer => (t.list_all_purchases(), p.orders_purchase_pending()),
+        Side::Seller => (t.list_all_sales(), p.orders_sale_pending()),
     };
     html! {
         <div class={Page}>
-            <header class={Heading}>
-                <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                    <p class={Eyebrow}>{eyebrow}</p>
-                    <h1 class={Title}>{&title}</h1>
-                    <p class={Muted}>{&counterparty}</p>
-                </div>
-                <a class={Secondary} href={back}>{t.detail_back()}</a>
-            </header>
-            if let Some(message) = notice {
-                <div class={(Banner, Danger)} role="alert">
-                    <p class={Strong}>{&t.detail_projection_issue(facts.label).to_string()}</p>
-                    <p>{message}</p>
+            <p><a class={Back} href={&href}>{back}</a></p>
+            if let Some(order) = &screen.order {
+                <OrderView t={t} p={p} facts={Known::of(screen, order)} notice={screen.notice.as_deref()} />
+            } else {
+                <div role="status">
+                    <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}><p>{pending}</p></Alert>
                 </div>
             }
-            <div class={Layout}>
-                <div class={Main}>
-                    <OrderFacts t={t} p={p} facts={&facts} />
-                    <address class={Address} aria-label={t.detail_shipping_destination()}>
-                        <span class={Strong}>{t.detail_shipping_destination()}</span>
-                        for line in &destination(order) {
-                            <span>{line}</span>
-                        }
-                    </address>
-                    <section class={Part} aria-labelledby="order-outcome">
-                        <h2 id="order-outcome" class={SectionTitle}>{outcome_title}</h2>
-                        <Outcome t={t} facts={&facts} />
-                    </section>
-                    if has_timeline(&money) {
-                        <section class={Part} aria-labelledby="money-timeline">
-                            <h2 id="money-timeline" class={SectionTitle}>{t.money_title()}</h2>
-                            <Timeline t={t} facts={&facts} timeline={&money} />
-                        </section>
-                    }
-                    <section class={Part} aria-labelledby="order-lines">
-                        <h2 id="order-lines" class={SectionTitle}>{t.detail_lines()}</h2>
-                        <ul class={List}>
-                            for line in &order.lines {
-                                <li><Line t={t} p={p} side={side} line={line} /></li>
-                            }
-                        </ul>
-                    </section>
-                    if side == Side::Seller {
-                        <section class={Part} aria-labelledby="order-holds">
-                            <h2 id="order-holds" class={SectionTitle}>{t.detail_inventory_holds()}</h2>
-                            <ul class={List}>
-                                for hold in &order.inventory_holds {
-                                    <li class={(Card, Tinted)}>
-                                        <dl class={(Facts, Three)}>
-                                            <div>
-                                                <dt class={Strong}>{t.detail_reserved_item()}</dt>
-                                                <dd class={Muted}>{t.detail_inventory_is_reserved()}</dd>
-                                            </div>
-                                            <div>
-                                                <dt class={Muted}>{t.detail_quantity_2()}</dt>
-                                                <dd>{hold.quantity}</dd>
-                                            </div>
-                                            <div>
-                                                <dt class={Muted}>{t.detail_status_2()}</dt>
-                                                <dd>
-                                                    <span
-                                                        class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}
-                                                    >
-                                                        {&hold_status_words(t, &hold.status)}
-                                                    </span>
-                                                </dd>
-                                            </div>
-                                        </dl>
-                                    </li>
-                                }
-                            </ul>
-                        </section>
-                    }
-                </div>
-                <aside class={Aside} aria-label={p.orders_summary()}>
-                    <Summary t={t} facts={&facts} />
-                    <Protection t={t} p={p} facts={&facts} />
-                </aside>
-            </div>
         </div>
     }
 }
 
-/// The shipping address's lines (`destinationLines`).
-fn destination(order: &OrderDetail) -> Vec<String> {
-    let a = &order.shipping_destination_snapshot;
-    let city = format!(
-        "{}, {} {}",
-        a.city.as_deref().unwrap_or(""),
-        a.state.as_deref().unwrap_or(""),
-        a.postal_code.as_deref().unwrap_or("")
-    );
-    [a.name.clone(), a.company.clone(), a.line1.clone(), a.line2.clone(), Some(city), a.country.clone()]
-        .into_iter()
-        .flatten()
-        .filter(|l| !l.is_empty())
-        .collect()
+/// The order: who it is with, where it stands, then what it holds, costs and is sent to.
+#[component(css = OrderPage)]
+fn OrderView<'a>(t: OrdersMsg, p: Pilot, facts: Known<'a>, notice: Option<&'a str>) -> impl Render {
+    let order = facts.order;
+    let label = match facts.side {
+        Side::Buyer => t.detail_purchase(),
+        Side::Seller => t.detail_sale(),
+    };
+    let title = t
+        .detail_order_title(crate::text::orders_msg::DetailOrderTitle {
+            projection_label: label,
+            order_reference: &order.display_reference,
+        })
+        .to_string();
+    let name = facts.counterparty();
+    let placed = (!order.created_at.is_empty()).then(|| date(t, &order.created_at));
+    let who = match (facts.side, &placed) {
+        (Side::Buyer, Some(date)) => p.order_from_on(pilot::OrderFromOn { date, seller: name }).to_string(),
+        (Side::Buyer, None) => p.order_from(name).to_string(),
+        (Side::Seller, Some(date)) => p.order_by_on(pilot::OrderByOn { date, buyer: name }).to_string(),
+        (Side::Seller, None) => p.order_by(name).to_string(),
+    };
+    let review = review_state(order);
+    let events = if facts.side == Side::Buyer { events(t, order) } else { Vec::new() };
+    let more = review.is_some() || !events.is_empty() || !facts.cases().is_empty();
+    html! {
+        <header class={Heading}>
+            <h1 class={Title}>{&title}</h1>
+            <p class={Muted}>
+                {&who}
+                if order.source_type == "offer-acceptance" {
+                    " \u{b7} " {p.orders_source_offer_acceptance()}
+                }
+            </p>
+        </header>
+        // A cancel refused because the order is already cancelled has nothing left to say.
+        if let Some(message) = notice.filter(|_| facts.state != State::Cancelled) {
+            <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
+                <strong>{p.order_not_cancelled(facts.kind(t))}</strong>
+                <p>{message}</p>
+            </Alert>
+        }
+        <Now t={t} p={p} facts={facts} />
+        <div class={Columns}>
+            <Items t={t} p={p} facts={facts} />
+            <div class={Aside}>
+                match facts.side {
+                    Side::Buyer => { <Total t={t} p={p} order={order} /> }
+                    Side::Seller => { <Payout t={t} p={p} facts={facts} /> }
+                }
+                <ShipTo p={p} order={order} />
+                if facts.side == Side::Buyer {
+                    <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-protection">
+                        <h2 id="order-protection" class={PartTitle}>{t.detail_buyer_protection()}</h2>
+                        <p class={Muted}>{p.order_protection()}</p>
+                        <p><a href={&market_href("/help/buying/order-protection")}>{t.detail_protection_terms_link()}</a></p>
+                    </section>
+                }
+            </div>
+            if more {
+                <div class={More}>
+                    if !events.is_empty() {
+                        <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-payments">
+                            <h2 id="order-payments" class={PartTitle}>{p.order_payments()}</h2>
+                            <ol class={Events}>
+                                for (title, description, at) in &events {
+                                    <li>
+                                        <p class={Strong}>{*title}</p>
+                                        if let Some(description) = description {
+                                            <p class={Muted}>{description}</p>
+                                        }
+                                        <p class={Muted}>{at}</p>
+                                    </li>
+                                }
+                            </ol>
+                        </section>
+                    }
+                    if !facts.cases().is_empty() {
+                        <Cases p={p} cases={facts.cases()} />
+                    }
+                    if let Some(review) = review {
+                        <Review t={t} p={p} facts={facts} review={review} />
+                    }
+                </div>
+            }
+        </div>
+    }
 }
 
-/// The order's facts (source, support reference, counterparty, when its terms resolved), the
-/// payment deadline and cancellation window, and what can be done.
-#[component(css = OrderPage)]
-fn OrderFacts<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
-    let order = facts.order;
-    let reference = order.source_reference_id.as_deref().map(str::trim).filter(|r| !r.is_empty()).unwrap_or(&order.order_id);
-    let lower = facts.lower();
-    let window = match (facts.fully_delivered, order.status.as_str()) {
-        (false, "ready-for-fulfillment") if order.self_service_cancellation_available => {
-            Some(t.detail_cancellation_window_open(&lower).to_string())
+/// The headline and the sentence under it: what is happening, or what the reader does next.
+fn said(t: OrdersMsg, p: Pilot, facts: &Known<'_>) -> (String, Option<String>) {
+    let o = facts.order;
+    let deadline = o.payment_deadline_at.as_deref().map(|at| date_time(t, at));
+    let (headline, sentence): (&str, Option<String>) = match (facts.side, facts.state) {
+        (Side::Buyer, State::Reserving) => (p.order_now_reserving(), Some(p.order_now_reserving_text().to_owned())),
+        (Side::Buyer, State::AwaitingPayment) => (
+            p.order_status_payment_due(),
+            Some(deadline.map_or_else(|| p.order_now_pay_text().to_owned(), |at| p.order_now_pay_by(at).to_string())),
+        ),
+        (Side::Buyer, State::Confirming) => {
+            (t.detail_payment_unresolved_title(), Some(t.detail_payment_unresolved_description(facts.kind(t)).to_string()))
         }
-        (false, "ready-for-fulfillment") if facts.fulfillment_started() => {
-            Some(t.detail_cancellation_window_fulfillment_started(&lower).to_string())
+        (Side::Buyer, State::Paid) => (
+            p.order_now_paid(),
+            Some(if facts.can_cancel { p.order_now_paid_cancellable() } else { p.order_now_paid_text() }.to_owned()),
+        ),
+        (Side::Buyer, State::Preparing) => (p.order_now_paid(), Some(p.order_now_preparing_text().to_owned())),
+        (Side::Buyer, State::Started) => (p.order_now_started(), Some(p.order_now_started_text().to_owned())),
+        (_, State::Unshipped) => (p.order_now_unshipped(), Some(p.order_now_unshipped_text().to_owned())),
+        (Side::Buyer, State::PartDelivered) => {
+            let d = o.delivery_summary.clone().unwrap_or_default();
+            let words = pilot::OrderNowPartDelivered { delivered: d.delivered_count, total: d.shipment_count };
+            return (p.order_now_part_delivered(words).to_string(), Some(p.order_now_part_delivered_text().to_owned()));
         }
-        _ => None,
+        (Side::Buyer, State::Delivered) => {
+            let at = o.delivery_summary.as_ref().and_then(|d| d.latest_delivered_at.as_deref());
+            (t.detail_delivered(), at.map(|at| p.order_now_delivered_on(date(t, at)).to_string()))
+        }
+        (Side::Seller, State::Reserving) => (p.order_now_sale_reserving(), Some(p.order_now_sale_wait().to_owned())),
+        (Side::Seller, State::AwaitingPayment) => (
+            p.order_now_sale_awaiting(),
+            Some(deadline.map_or_else(|| p.order_now_sale_wait().to_owned(), |at| p.order_now_sale_awaiting_by(at).to_string())),
+        ),
+        (Side::Seller, State::Confirming) => (p.order_now_sale_confirming(), Some(p.order_now_sale_wait().to_owned())),
+        (Side::Seller, State::Paid) => (
+            p.order_now_sale_ready(),
+            Some(
+                if o.self_service_cancellation_available {
+                    p.order_now_sale_ready_cancellable()
+                } else {
+                    p.order_now_sale_ready_text()
+                }
+                .to_owned(),
+            ),
+        ),
+        (Side::Seller, State::Preparing) => (p.order_now_sale_started(), Some(p.order_now_sale_preparing_text().to_owned())),
+        (Side::Seller, State::Started | State::PartDelivered | State::Delivered) => {
+            (p.order_now_sale_started(), Some(p.order_now_sale_started_text().to_owned()))
+        }
+        (side, State::Cancelled) => {
+            let when = o.cancelled_at.as_deref().map(|at| p.order_now_cancelled_on(date(t, at)).to_string());
+            let then = match side {
+                Side::Buyer => p.order_now_cancelled_text(),
+                Side::Seller => p.order_now_sale_cancelled_text(),
+            };
+            (p.order_now_cancelled(), Some(when.map_or_else(|| then.to_owned(), |when| format!("{when} {then}"))))
+        }
+        (_, State::Other) => return (status_words(p, facts.side, &o.status), None),
     };
-    let deadline = facts.payment_deadline().map(|at| t.detail_payment_deadline_description(&date_time(t, at)).to_string());
+    (headline.to_owned(), sentence)
+}
+
+/// Where the order stands: one headline, one sentence, what stands in the way and what can be done.
+#[component(css = OrderPage)]
+fn Now<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
+    let order = facts.order;
+    let kind = facts.kind(t);
+    let (headline, sentence) = said(t, p, facts);
     // Pay now needs orders.manage, as Payments' start does; a buyer without it is told why
-    // instead of being sent to a refusal (account-purchase's `paymentAuthority`).
+    // instead of being sent to a refusal.
     let awaiting_payment = facts.awaiting_payment();
     let pay = (awaiting_payment && facts.may_manage).then(|| {
         let place = crate::payment_start::StartPlace::of(std::slice::from_ref(&order.order_id));
@@ -671,340 +684,155 @@ fn OrderFacts<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
     // One verified email unlocks both, so a purchase that can be paid for or cancelled shows one
     // notice, whose link comes back to pay.
     let verify = match (facts.verify_email_to_pay, facts.verify_email) {
-        (Some(href), cancel) => {
-            let title = if cancel.is_some() {
-                t.detail_verify_email_to_pay_or_cancel_title(&lower).to_string()
-            } else {
-                t.detail_verify_email_to_pay_title(&lower).to_string()
-            };
-            Some((href, title, t.detail_verify_email_to_pay_description()))
+        (Some(href), Some(_)) => Some((
+            href,
+            t.detail_verify_email_to_pay_or_cancel_title(kind).to_string(),
+            t.detail_verify_email_to_pay_description(),
+        )),
+        (Some(href), None) => {
+            Some((href, t.detail_verify_email_to_pay_title(kind).to_string(), t.detail_verify_email_to_pay_description()))
         }
         (None, Some(href)) => {
-            Some((href, t.detail_verify_email_to_cancel_title(&lower).to_string(), t.detail_verify_email_to_cancel_description()))
+            Some((href, t.detail_verify_email_to_cancel_title(kind).to_string(), t.detail_verify_email_to_cancel_description()))
         }
         (None, None) => None,
     };
-    let unresolved = facts.payment_unresolved().then(|| t.detail_payment_unresolved_description(&lower).to_string());
-    let support = !(facts.fully_delivered && facts.fulfillment_started());
-    let support_label = if facts.fulfillment_started() { t.detail_ask_to_cancel() } else { t.detail_open_support() };
-    let fulfillment = (!matches!(order.status.as_str(), "pending-payment" | "pending-reservation")).then(|| match facts.side {
-        Side::Buyer => crate::app::url::Shipments.href(),
-        Side::Seller => crate::app::url::SaleShipments::default().href(),
-    });
-    let cancel = t.detail_cancel_projection(&lower).to_string();
+    let held = facts.side == Side::Seller && facts.cases().iter().any(|c| c.active_hold);
+    let shipments = facts.shipments();
+    // Following the packages is the next step from when they are being sent; before and after, it is
+    // one thing among others.
+    let follow = matches!(
+        (facts.side, facts.state),
+        (_, State::Started) | (Side::Seller, State::Paid) | (Side::Buyer, State::PartDelivered)
+    );
+    let open = facts.cases().iter().find(|c| !closed(c));
+    let problem = (facts.side == Side::Seller && facts.state != State::Cancelled).then_some("seller-cannot-fulfill");
+    // Past cancelling here, a buyer asks for it; once the shipment is cancelled, either side does, and
+    // it is the next step.
+    let unshipped = facts.state == State::Unshipped;
+    let ask_to_cancel = match facts.side {
+        Side::Buyer => (unshipped || facts.state == State::Started).then_some("buyer-cancel-request"),
+        Side::Seller => problem.filter(|_| unshipped),
+    };
     html! {
-        <div class={(Card, Raised)}>
-            <dl class={(Facts, Four)}>
-                <div>
-                    <dt class={Muted}>{t.detail_source()}</dt>
-                    <dd class={Strong}>{&source(p, &order.source_type)}</dd>
-                </div>
-                <div>
-                    <dt class={Muted}>{t.detail_support_reference()}</dt>
-                    <dd class={(Strong, Anywhere)}>{reference}</dd>
-                </div>
-                <div>
-                    <dt class={Muted}>
-                        {match facts.side {
-                            Side::Buyer => t.detail_seller(),
-                            Side::Seller => t.detail_buyer(),
-                        }}
-                    </dt>
-                    <dd class={Strong}>{facts.counterparty()}</dd>
-                </div>
-                <div>
-                    <dt class={Muted}>{t.detail_terms_resolved()}</dt>
-                    <dd>{&date_time(t, &order.terms_resolved_at)}</dd>
-                </div>
-            </dl>
-            <hr class={Rule}>
-            if let Some(deadline) = &deadline {
-                <div class={(Banner, Info)} role="note">
-                    <p class={Strong}>{t.detail_payment_deadline_title()}</p>
-                    <p>{deadline}</p>
-                </div>
-            }
-            if let Some(window) = &window {
-                <p class={(Banner, Info)} role="note">{window}</p>
-            }
-            if let Some(unresolved) = &unresolved {
-                <div class={(Banner, Warning)} role="note">
-                    <p class={Strong}>{t.detail_payment_unresolved_title()}</p>
-                    <p>{unresolved}</p>
-                </div>
-            }
+        <section
+            class={(Panel, Surface { elevation: Elevation::Process })}
+            data-surface-role="order-status"
+            data-status={&order.status}
+            aria-labelledby="order-now"
+        >
+            <div class={Heading}>
+                <h2 id="order-now" class={StatusTitle}>{&headline}</h2>
+                if let Some(sentence) = &sentence {
+                    <p>{sentence}</p>
+                }
+            </div>
             if let Some((href, title, description)) = &verify {
-                <div class={(Banner, Info)} role="note">
-                    <p class={Strong}>{title}</p>
+                <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
+                    <strong>{title}</strong>
                     <p>{*description}</p>
-                    <p><a class={Secondary} href={*href}>{t.detail_verify_email()}</a></p>
-                </div>
+                    <p><a class={outline()} href={*href}>{t.detail_verify_email()}</a></p>
+                </Alert>
             }
             if cannot_pay {
-                <p class={(Banner, Info)} role="note">{t.detail_payment_authority_unavailable()}</p>
+                <p class={Muted}>{t.detail_payment_authority_unavailable()}</p>
             }
-            <div class={Actions}>
+            if held {
+                <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                    <strong>{t.money_hold_title()}</strong>
+                    <p>{t.money_hold_description(usd(t, &order.seller_payout_amount))}</p>
+                </Alert>
+            }
+            <div class={Row}>
                 if let Some(pay) = &pay {
-                    <a class={Primary} href={pay}>{t.detail_pay_now()}</a>
+                    // While a payment is being confirmed the next step is to wait. The start page does
+                    // not know that payment's choices, so this neither leads nor promises to resume it.
+                    if facts.state == State::Confirming {
+                        <a class={outline()} href={pay}>{p.order_go_to_payment()}</a>
+                    } else {
+                        <a class={primary()} href={pay}>{t.detail_pay_now()}</a>
+                    }
                 }
-                if support {
-                    <a class={Secondary} href={&facts.support_href()}>{support_label}</a>
+                if let Some(shipments) = &shipments {
+                    <a class={if follow { primary() } else { outline() }} href={shipments}>{p.order_shipments()}</a>
                 }
-                if let Some(fulfillment) = &fulfillment {
-                    <a class={Secondary} href={fulfillment}>{t.detail_view_fulfillment()}</a>
+                if let Some(case) = open {
+                    <a class={outline()} href={&case_href(case)}>{p.order_case_open()}</a>
+                } else {
+                    if ask_to_cancel.is_some() {
+                        <a
+                            class={if unshipped { primary() } else { outline() }}
+                            href={&support_for(&order.order_id, ask_to_cancel)}
+                        >
+                            {t.detail_ask_to_cancel()}
+                        </a>
+                    }
+                    if ask_to_cancel != problem || problem.is_none() {
+                        <a class={outline()} href={&support_for(&order.order_id, problem)}>{t.detail_open_support()}</a>
+                    }
                 }
                 if facts.can_cancel {
-                    <CancelForm t={t} facts={facts} label={&cancel} />
+                    <Cancel t={t} p={p} facts={facts} />
                 }
             </div>
-        </div>
+        </section>
     }
 }
 
-/// Cancel: a purchase's is its form's button; a sale's opens a dialog that asks first.
+/// Cancel, which asks in a dialog before it posts.
 #[component(css = OrderPage)]
-fn CancelForm<'a>(t: OrdersMsg, facts: &'a Known<'a>, label: &'a str) -> impl Render {
-    let action = cancel_href(facts.side, &facts.order.order_id);
-    html! {
-        if facts.side == Side::Buyer {
-            <form method="post" action={&action}>
-                <button type="submit" class={DangerButton}>{label}</button>
-            </form>
-        } else {
-            <button type="button" class={DangerButton} command="show-modal" commandfor={CancelDialogId}>{label}</button>
-            <dialog
-                id={CancelDialogId}
-                class={Dialog}
-                aria-labelledby="cancel-sale-title"
-                aria-describedby="cancel-sale-description"
-            >
-                <h2 id="cancel-sale-title" class={CardTitle}>{t.detail_cancel_sale_confirm_title()}</h2>
-                <p id="cancel-sale-description" class={Muted}>{t.detail_cancel_sale_confirm_description()}</p>
-                <form class={Actions} method="post" action={&action}>
-                    <button type="button" class={Secondary} command="close" commandfor={CancelDialogId}>
-                        {t.detail_cancel_sale_confirm_cancel()}
-                    </button>
-                    <button type="submit" class={DangerButton}>{t.detail_cancel_sale_confirm_confirm()}</button>
-                </form>
-            </dialog>
-        }
-    }
-}
-
-/// The order's outcome (`OrderOutcomePanel`): its status, Track issue, and where its review is.
-#[component(css = OrderPage)]
-fn Outcome<'a>(t: OrdersMsg, facts: &'a Known<'a>) -> impl Render {
-    let order = facts.order;
-    // marketplace's link adds `role`, which its support page does not read.
-    let track = support_for(&order.order_id, None);
-    let review_href = match facts.side {
-        Side::Buyer => crate::app::url::PurchaseReview { id: &order.order_id, ask: Default::default() }.href(),
-        Side::Seller => crate::app::url::SaleReview { id: &order.order_id, ask: Default::default() }.href(),
+fn Cancel<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
+    let label = t.detail_cancel_projection(facts.kind(t)).to_string();
+    let (title, description, keep) = match facts.side {
+        Side::Buyer => (p.order_cancel_title(), p.order_cancel_text(), p.order_cancel_keep()),
+        Side::Seller => (t.detail_cancel_sale_confirm_title(), p.order_cancel_sale_text(), t.detail_cancel_sale_confirm_cancel()),
     };
     html! {
-        <div class={(Card, Tinted)}>
-            <p class={Strong}>{t.outcome_title()}</p>
-            <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                <p class={Muted}>{t.outcome_order_status()}</p>
-                <span
-                    class={Badge { tone: if order.status == "cancelled" { BadgeTone::Neutral } else { BadgeTone::Success }, emphasis: BadgeEmphasis::Soft }}
-                >
-                    {&status_words(t, &order.status)}
-                </span>
-            </div>
-            <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                <p class={Muted}>{t.outcome_issue_status()}</p>
-                <a class={(Secondary, Wide)} href={&track}>{t.outcome_track_issue()}</a>
-            </div>
-            <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                <p class={Muted}>{t.outcome_review_status()}</p>
-                <Review t={t} facts={facts} review={order.review_outcome.as_ref()} href={&review_href} />
-            </div>
-        </div>
-    }
-}
-
-/// Where the order's review is (`ReviewOutcome` and `OrderReviewOpportunityCallout`).
-#[component(css = OrderPage)]
-fn Review<'a>(t: OrdersMsg, facts: &'a Known<'a>, review: Option<&'a ReviewOutcome>, href: &'a str) -> impl Render {
-    // No outcome is marketplace's `{ status: "unavailable" }`.
-    let unavailable = review.is_none_or(|r| r.status == "unavailable");
-    let opportunity = review.and_then(|r| r.opportunity.as_ref());
-    // A review the page only describes: its badge, words and badge tone.
-    let plain: Option<(&str, &str, BadgeTone)> = match (unavailable, opportunity) {
-        (true, _) => None,
-        (_, None) if facts.order.status != "cancelled" => {
-            Some((t.outcome_review_awaiting(), t.outcome_review_awaiting_description(), BadgeTone::Neutral))
-        }
-        (_, None) => Some((t.outcome_review_ineligible(), t.outcome_review_ineligible_description(), BadgeTone::Neutral)),
-        (_, Some(o)) if o.submission_state == "held" => {
-            Some((t.outcome_review_held(), t.outcome_review_held_description(), BadgeTone::Warning))
-        }
-        (_, Some(o)) if o.active_review_id.is_none() && (o.submission_state == "expired" || o.window_expired) => {
-            Some((t.outcome_review_expired(), t.outcome_review_expired_description(), BadgeTone::Neutral))
-        }
-        _ => None,
-    };
-    html! {
-        if unavailable {
-            <div class={(Banner, Warning)} role="note">
-                <p class={Strong}>{t.outcome_review_unavailable()}</p>
-                <p>{t.outcome_review_unavailable_description()}</p>
-            </div>
-        } else if let Some((badge, text, tone)) = plain {
-            <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{badge}</span>
-                <p class={Muted}>{text}</p>
-            </div>
-        } else if let Some(opportunity) = opportunity {
-            <Callout t={t} facts={facts} opportunity={opportunity} href={href} />
-        }
-    }
-}
-
-/// A review the account may write, or has written (`OrderReviewOpportunityCallout`).
-#[component(css = OrderPage)]
-fn Callout<'a>(t: OrdersMsg, facts: &'a Known<'a>, opportunity: &'a ReviewOpportunity, href: &'a str) -> impl Render {
-    let counterparty = if opportunity.author_role == "buyer" { "seller" } else { "buyer" };
-    let transaction = match facts.side {
-        Side::Buyer => "purchase",
-        Side::Seller => "sale",
-    };
-    let active = opportunity.active_review_id.as_deref();
-    let href = match active {
-        Some(id) => crate::app::url::Review { id, place: Default::default() }.href(),
-        None => href.to_owned(),
-    };
-    let published = opportunity.revealed && opportunity.active_review_revealed_at.is_some();
-    let heading = match active {
-        Some(_) => t.callout_your_account_review_is_already_active().to_owned(),
-        None => t
-            .callout_ready_for_counterparty_review(crate::text::orders_msg::CalloutReadyForCounterpartyReview {
-                transaction_label: transaction,
-                counterparty_role: counterparty,
-            })
-            .to_string(),
-    };
-    html! {
-        <div class={(Card, Tinted)}>
-            <p class={Strong}>{&heading}</p>
-            if active.is_some() {
-                <span
-                    class={Badge { tone: if published { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
-                >
-                    {if published { t.callout_revealed() } else { t.callout_awaiting_reveal() }}
-                </span>
-            }
-            if active.is_some() || opportunity.submission_state == "allowed" {
-                <a class={(Primary, Wide)} href={&href}>
-                    {if active.is_some() { t.callout_open_your_review() } else { t.callout_leave_account_review() }}
-                </a>
-            }
-        </div>
-    }
-}
-
-/// The money timeline (`OrderMoneyTimeline`): the buyer's payment and refunds and resolved cases;
-/// the seller's held proceeds and refund outcome.
-#[component(css = OrderPage)]
-fn Timeline<'a>(t: OrdersMsg, facts: &'a Known<'a>, timeline: &'a MoneyTimeline) -> impl Render {
-    let money_of = move |amount: &str, currency: &str| money(t, amount, currency);
-    let order = facts.order;
-    // Each case's link, by its reference: the case's own page (marketplace's goes to its support
-    // page for the order with a `requestId` that page does not read).
-    let link = |c: &crate::api::SupportCase| {
-        let case = crate::app::url::SupportCase { id: &c.support_request_id, place: Default::default() };
-        (case.href(), display_reference(&c.support_request_id))
-    };
-    let terminal: Vec<_> =
-        timeline.support_cases.iter().filter(|c| matches!(c.status.as_str(), "resolved" | "closed")).map(link).collect();
-    let active: Vec<_> = timeline.support_cases.iter().filter(|c| c.active_hold).map(link).collect();
-    let mut events: Vec<(&str, Option<String>, String)> = Vec::new();
-    if let Some(paid) = &order.ready_for_fulfillment_at {
-        events.push((t.money_paid(), None, date_time(t, paid)));
-    }
-    for refund in &timeline.refunds {
-        let amount = refund.amount.as_deref().map(|a| money_of(a, &refund.currency_code));
-        events.push((t.money_refund_requested(), amount, date_time(t, &refund.requested_at)));
-        match (refund.status.as_str(), &refund.issued_at, &refund.failed_at) {
-            ("issued", Some(at), _) => {
-                events.push((t.money_refund_issued(), Some(t.money_refund_issued_eta().to_owned()), date_time(t, at)))
-            }
-            ("failed", _, Some(at)) => {
-                events.push((t.money_refund_failed(), Some(t.money_refund_failed_support().to_owned()), date_time(t, at)))
-            }
-            _ => {}
-        }
-    }
-    let refunded = cents(&timeline.refunded_amount);
-    let retained = format!("{:.2}", (cents(&order.total_amount) - refunded).max(0) as f64 / 100.0);
-    html! {
-        if facts.side == Side::Buyer {
-            if !timeline.refunds.is_empty() || !terminal.is_empty() {
-                <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                    <ol class={Events} aria-label={t.money_title()}>
-                        for (title, description, at) in &events {
-                            <li>
-                                <p class={Strong}>{*title}</p>
-                                if let Some(description) = description {
-                                    <p class={Muted}>{description}</p>
-                                }
-                                <p class={Muted}>{at}</p>
-                            </li>
-                        }
-                    </ol>
-                    if !terminal.is_empty() {
-                        <div class={Actions}>
-                            <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
-                                {t.money_case_resolved()}
-                            </span>
-                            for (href, reference) in &terminal {
-                                <a class={Secondary} href={href}>{reference}</a>
-                            }
-                        </div>
-                    }
+        <button type="button" class={ghost()} command="show-modal" commandfor={CancelDialogId}>{&label}</button>
+        <dialog
+            id={CancelDialogId}
+            class={Dialog { size: DialogSize::Sm }}
+            closedby="any"
+            aria-labelledby="cancel-title"
+            aria-describedby="cancel-text"
+        >
+            <div class={DialogHeader {}}><h2 id="cancel-title">{title}</h2></div>
+            <p id="cancel-text">{description}</p>
+            <form method="post" action={&cancel_href(facts.side, &facts.order.order_id)}>
+                <div class={DialogFooter {}}>
+                    <button type="button" class={outline()} command="close" commandfor={CancelDialogId}>{keep}</button>
+                    <button type="submit" class={destructive()}>{&label}</button>
                 </div>
-            }
-        } else if !active.is_empty() || refunded > 0 {
-            <div class={(StackStart { gap: Gap::App }, gap_1())}>
-                if !active.is_empty() {
-                    <div class={(Banner, Warning)} role="note">
-                        <p class={Strong}>{t.money_hold_title()}</p>
-                        <p>
-                            {&t.money_hold_description(&money_of(&order.seller_payout_amount, &timeline.currency_code)).to_string()}
-                        </p>
-                    </div>
-                    <div class={Actions}>
-                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
-                            {t.money_hold_active()}
-                        </span>
-                        for (href, reference) in &active {
-                            <a class={Secondary} href={href}>{reference}</a>
-                        }
-                    </div>
-                }
-                if refunded > 0 {
-                    <div class={(Card, Tinted)}>
-                        <p class={Strong}>{t.money_refund_outcome()}</p>
-                        <dl class={Metrics}>
-                            <div class={Metric}>
-                                <dt class={MetricLabel}>{t.money_refunded()}</dt>
-                                <dd class={MetricValue}>{&money_of(&timeline.refunded_amount, &timeline.currency_code)}</dd>
-                            </div>
-                            <div class={Metric}>
-                                <dt class={MetricLabel}>{t.money_retained()}</dt>
-                                <dd class={MetricValue}>{&money_of(&retained, &timeline.currency_code)}</dd>
-                            </div>
-                        </dl>
-                    </div>
-                }
-            </div>
-        }
+            </form>
+        </dialog>
     }
 }
 
-/// A line: on a purchase, the seller's evidence when the offer was accepted; the item, its
-/// options, how many and its total.
+/// What was ordered, each line with its options and what it cost.
+#[component(css = OrderPage)]
+fn Items<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
+    let order = facts.order;
+    let held: u64 = match facts.side {
+        Side::Seller => order.inventory_holds.iter().filter(|h| h.status == "active").map(|h| h.quantity).sum(),
+        Side::Buyer => 0,
+    };
+    html! {
+        <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-items">
+            <h2 id="order-items" class={PartTitle}>{t.list_items()}</h2>
+            <ul class={Lines}>
+                for line in &order.lines {
+                    <li><Line t={t} p={p} side={facts.side} line={line} /></li>
+                }
+            </ul>
+            if held > 0 {
+                <p class={Muted}>{p.order_set_aside(held)}</p>
+            }
+        </section>
+    }
+}
+
+/// A line: the item, its options, how many and its total; on a purchase, the pictures the seller
+/// showed when the offer was accepted.
 #[component(css = OrderPage)]
 fn Line<'a>(t: OrdersMsg, p: Pilot, side: Side, line: &'a OrderLine) -> impl Render {
     let images: Vec<(String, String)> = if side == Side::Buyer {
@@ -1022,12 +850,30 @@ fn Line<'a>(t: OrdersMsg, p: Pilot, side: Side, line: &'a OrderLine) -> impl Ren
     } else {
         Vec::new()
     };
-    let summary = line.product_summary.as_deref().unwrap_or(t.detail_standard());
-    let total = format!("{} x {} = {}", line.quantity, usd(t, &line.unit_price_amount), usd(t, &line.line_total_amount));
+    let count = if line.quantity > 1 {
+        p.order_each(pilot::OrderEach { quantity: line.quantity, price: usd(t, &line.unit_price_amount) }).to_string()
+    } else {
+        p.order_quantity(line.quantity).to_string()
+    };
     html! {
-        <article class={Card}>
+        <article class={LineItem}>
+            <div class={LineHead}>
+                <h3 class={Strong}>{&line.item_title}</h3>
+                <p class={Amount}>{&usd(t, &line.line_total_amount)}</p>
+            </div>
+            if let Some(subtitle) = &line.item_subtitle {
+                <p class={Muted}>{subtitle}</p>
+            }
+            if let Some(summary) = &line.product_summary {
+                <ul class={Chips}>
+                    for option in &options(Some(summary)) {
+                        <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</li>
+                    }
+                </ul>
+            }
+            <p class={Muted}>{&count}</p>
             if !images.is_empty() {
-                <div class={(StackStart { gap: Gap::App }, gap_1())}>
+                <div class={Heading}>
                     <p class={Strong}>{t.detail_seller_evidence_at_acceptance()}</p>
                     <ul class={Evidence}>
                         for (src, alt) in &images {
@@ -1037,132 +883,258 @@ fn Line<'a>(t: OrdersMsg, p: Pilot, side: Side, line: &'a OrderLine) -> impl Ren
                     <p class={Muted}>{t.detail_seller_evidence_at_acceptance_description()}</p>
                 </div>
             }
-            <dl class={(Facts, Three)}>
-                <div>
-                    <dt class={Strong}>{&line.item_title}</dt>
-                    if let Some(subtitle) = &line.item_subtitle {
-                        <dd class={Muted}>{subtitle}</dd>
-                    }
-                    <dd>
-                        <ul class={Chips}>
-                            for option in &options(Some(summary)) {
-                                <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</li>
-                            }
-                        </ul>
-                    </dd>
-                </div>
-                <div>
-                    <dt class={Muted}>{t.detail_quantity()}</dt>
-                    <dd class={Strong}>{line.quantity}</dd>
-                </div>
-                <div>
-                    <dt class={Muted}>{t.detail_line_total()}</dt>
-                    <dd class={Strong}>{&total}</dd>
-                </div>
-            </dl>
         </article>
     }
 }
 
-/// The side's money (`PriceBreakdown`): the buyer's what they paid, the seller's their fee, net
-/// and payout; then the total.
+/// Labels beside their amounts, then the one they add up to.
 #[component(css = OrderPage)]
-fn Summary<'a>(t: OrdersMsg, facts: &'a Known<'a>) -> impl Render {
-    let o = facts.order;
-    let delivered_at = o
-        .delivery_summary
-        .as_ref()
-        .filter(|_| facts.fully_delivered)
-        .and_then(|d| d.latest_delivered_at.as_deref())
-        .map(|at| date_time(t, at));
-    let mut lines: Vec<(&str, String)> = vec![(t.detail_item_subtotal(), usd(t, &o.item_subtotal_amount))];
-    match facts.side {
-        Side::Buyer => {
-            lines.push((t.detail_shipping(), usd(t, &o.shipping_charge_amount)));
-            lines.push((t.detail_tax(), usd(t, &o.sales_tax_amount)));
-        }
-        Side::Seller => {
-            lines.push((t.detail_shipping_allowance(), usd(t, &o.shipping_allowance_amount)));
-            lines.push((t.detail_order_protection(), usd(t, o.protection_amount.as_deref().unwrap_or("0.00"))));
-            lines.push((t.detail_marketplace_fee(), usd(t, &o.marketplace_sales_fee_amount)));
-            lines.push((t.detail_seller_item_net(), usd(t, &o.seller_item_net_amount)));
-            lines.push((t.detail_seller_payout(), usd(t, &o.seller_payout_amount)));
-        }
-    }
-    let (badge, badge_tone) = if facts.fully_delivered {
-        (t.detail_delivered().to_owned(), BadgeTone::Success)
-    } else {
-        (status_words(t, &o.status), tone(&o.status))
-    };
+fn Sums<'a>(lines: Vec<(&'a str, String)>, total: (&'a str, String)) -> impl Render {
     html! {
-        <div class={(Card, Tinted)}>
-            <dl class={Breakdown}>
-                <div class={Row}>
-                    <dt>{t.detail_status()}</dt>
-                    <dd><span class={Badge { tone: badge_tone, emphasis: BadgeEmphasis::Soft }}>{&badge}</span></dd>
+        <dl class={Amounts}>
+            for (label, value) in lines.iter() {
+                <div>
+                    <dt>{*label}</dt>
+                    <dd>{value}</dd>
                 </div>
-                if let Some(at) = &delivered_at {
-                    <div class={Row}>
-                        <dt>{t.detail_delivered_at()}</dt>
-                        <dd>{at}</dd>
-                    </div>
-                }
-                for (label, value) in &lines {
-                    <div class={Row}>
-                        <dt>{*label}</dt>
-                        <dd class={Strong}>{value}</dd>
-                    </div>
-                }
-            </dl>
-            <div class={(Row, Total)}>
-                <p class={Strong}>{&t.detail_summary_title(facts.label).to_string()}</p>
-                <p class={TotalValue}>{&usd(t, &o.total_amount)}</p>
+            }
+            <div class={Sum}>
+                <dt>{total.0}</dt>
+                <dd>{&total.1}</dd>
             </div>
-            <p class={Secure}><span aria-hidden="true">"\u{1f512}"</span>" "{t.detail_secure_payment()}</p>
-        </div>
+        </dl>
     }
 }
 
-/// The protection the order has (`OrderProtectionModule`): what is included, the terms, the
-/// shipping preference and the payment state.
+/// What the buyer pays.
 #[component(css = OrderPage)]
-fn Protection<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
-    let o = facts.order;
-    let title = match facts.side {
-        Side::Buyer => t.detail_buyer_protection(),
-        Side::Seller => t.detail_seller_protection(),
-    };
-    let terms = if o.terms_schedule_id.is_some() { p.orders_terms_locked() } else { t.detail_no_schedule_snapshot() };
-    let payment = match facts.payment_deadline() {
-        Some(at) => t.detail_payment_deadline_description(&date_time(t, at)).to_string(),
-        None => status_words(t, &o.status),
-    };
-    let help = market_href("/help/buying/order-protection");
+fn Total<'a>(t: OrdersMsg, p: Pilot, order: &'a OrderDetail) -> impl Render {
+    let lines = vec![
+        (t.list_items(), usd(t, &order.item_subtotal_amount)),
+        (t.detail_shipping(), usd(t, &order.shipping_charge_amount)),
+        (p.order_sales_tax(), usd(t, &order.sales_tax_amount)),
+    ];
     html! {
-        <section class={(Card, Tinted)} aria-labelledby="order-protection">
-            <h3 id="order-protection" class={ProtectionTitle}>{title}</h3>
-            <ul class={Protections}>
-                <li>
-                    <p class={Strong}>{t.detail_protection_included()}</p>
-                    <p class={Muted}>
-                        {t.detail_protection_included_description()}" "
-                        <a href={&help}>{t.detail_protection_terms_link()}</a>
-                    </p>
-                </li>
-                <li>
-                    <p class={Strong}>{t.detail_resolved_terms()}</p>
-                    <p class={Muted}>{terms}</p>
-                </li>
-                <li>
-                    <p class={Strong}>{t.detail_shipping_preference()}</p>
-                    <p class={Muted}>{&shipping_option_words(t, &o.shipping_option)}</p>
-                </li>
-                <li>
-                    <p class={Strong}>{t.detail_payment_state()}</p>
-                    <p class={Muted}>{&payment}</p>
-                </li>
+        <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-total">
+            <h2 id="order-total" class={PartTitle}>{p.orders_summary()}</h2>
+            <Sums lines={lines} total={(t.list_total(), usd(t, &order.total_amount))} />
+        </section>
+    }
+}
+
+/// What the seller is paid, in lines that add up to it. The seller agreement promises Order
+/// Protection and the shipping allowance each on their own; the allowance is what the buyer was not
+/// charged, so it is said beside the lines and not added to them.
+#[component(css = OrderPage)]
+fn Payout<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
+    let o = facts.order;
+    let (items, fee) = (cents(&o.item_subtotal_amount), cents(&o.marketplace_sales_fee_amount));
+    let protection = cents(&o.protection_allowance_amount);
+    let shipping = cents(&o.seller_payout_amount) - (items - fee - protection);
+    let lines = vec![
+        (t.list_items(), from_cents(t, items)),
+        (p.order_sales_fee(), from_cents(t, -fee)),
+        (t.detail_buyer_protection(), from_cents(t, -protection)),
+        (p.order_payout_shipping(), from_cents(t, shipping)),
+    ];
+    html! {
+        <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-total">
+            <h2 id="order-total" class={PartTitle}>{p.order_payout_title()}</h2>
+            if facts.state == State::Cancelled {
+                <p class={Muted}>{p.order_payout_cancelled()}</p>
+            } else {
+                <Sums lines={lines} total={(t.list_seller_payout(), usd(t, &o.seller_payout_amount))} />
+                <p class={Muted}>
+                    if cents(&o.shipping_allowance_amount) > 0 {
+                        {p.order_payout_allowance(usd(t, &o.shipping_allowance_amount))}" "
+                    }
+                    {p.order_payout_postage()}
+                </p>
+            }
+            if let Some(money) = facts.refunded() {
+                <p>
+                    {p.order_buyer_refunded(self::money(t, &money.refunded_amount, &money.currency_code))}
+                    if facts.state != State::Cancelled {
+                        " " {p.order_payout_before_refund()}
+                    }
+                </p>
+            }
+            <p class={Muted}>{p.order_buyer_total(usd(t, &o.total_amount))}</p>
+        </section>
+    }
+}
+
+/// Where the order is sent, and how fast.
+#[component(css = OrderPage)]
+fn ShipTo<'a>(p: Pilot, order: &'a OrderDetail) -> impl Render {
+    html! {
+        <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-ship-to">
+            <h2 id="order-ship-to" class={PartTitle}>{p.shipment_ship_to()}</h2>
+            <address class={Address}>
+                for line in &destination(p, order) {
+                    <span>{line}</span>
+                }
+            </address>
+            <dl class={Amounts}>
+                <div>
+                    <dt>{p.shipment_speed()}</dt>
+                    <dd>{speed(p, &order.shipping_option)}</dd>
+                </div>
+            </dl>
+        </section>
+    }
+}
+
+/// The shipping address's lines.
+fn destination(p: Pilot, order: &OrderDetail) -> Vec<String> {
+    let a = &order.shipping_destination_snapshot;
+    let part = |part: &Option<String>| part.clone().unwrap_or_default();
+    let (city, state, postal_code) = (part(&a.city), part(&a.state), part(&a.postal_code));
+    written(
+        &part(&a.name),
+        a.company.as_deref(),
+        &part(&a.line1),
+        a.line2.as_deref(),
+        (&city, &state, &postal_code),
+        country_name(p, &part(&a.country)),
+    )
+}
+
+/// What happened to the buyer's money: paid, then each refund as it went.
+fn events(t: OrdersMsg, order: &OrderDetail) -> Vec<(&'static str, Option<String>, String)> {
+    let mut events = Vec::new();
+    if let Some(paid) = &order.ready_for_fulfillment_at {
+        events.push((t.money_paid(), None, date_time(t, paid)));
+    }
+    for refund in order.money_timeline.iter().flat_map(|m| &m.refunds) {
+        let amount = refund.amount.as_deref().map(|a| money(t, a, &refund.currency_code));
+        events.push((t.money_refund_requested(), amount, date_time(t, &refund.requested_at)));
+        match (refund.status.as_str(), &refund.issued_at, &refund.failed_at) {
+            ("issued", Some(at), _) => {
+                events.push((t.money_refund_issued(), Some(t.money_refund_issued_eta().to_owned()), date_time(t, at)))
+            }
+            ("failed", _, Some(at)) => {
+                events.push((t.money_refund_failed(), Some(t.money_refund_failed_support().to_owned()), date_time(t, at)))
+            }
+            _ => {}
+        }
+    }
+    events
+}
+
+/// The order's support cases, each with where it stands.
+#[component(css = OrderPage)]
+fn Cases<'a>(p: Pilot, cases: &'a [SupportCase]) -> impl Render {
+    html! {
+        <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-cases">
+            <h2 id="order-cases" class={PartTitle}>{p.order_cases_title()}</h2>
+            <ul class={Lines}>
+                for case in cases {
+                    <li class={Row}>
+                        <a href={&case_href(case)}>{&display_reference(&case.support_request_id)}</a>
+                        if closed(case) {
+                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                {p.order_cases_closed()}
+                            </span>
+                        } else {
+                            <span class={Badge { tone: BadgeTone::Info, emphasis: BadgeEmphasis::Soft }}>
+                                {p.order_cases_open()}
+                            </span>
+                        }
+                    </li>
+                }
             </ul>
         </section>
+    }
+}
+
+/// Where the order's review is.
+#[derive(Clone, Copy)]
+enum ReviewState<'a> {
+    /// The reviews could not be read.
+    Unavailable,
+    Held,
+    Expired,
+    /// The account may write it, or has written it.
+    Open(&'a ReviewOpportunity),
+}
+
+/// An order's review, or `None` while there is none to write.
+fn review_state(order: &OrderDetail) -> Option<ReviewState<'_>> {
+    let Some(review) = order.review_outcome.as_ref().filter(|r| r.status != "unavailable") else {
+        return Some(ReviewState::Unavailable);
+    };
+    let opportunity = review.opportunity.as_ref()?;
+    let written = opportunity.active_review_id.is_some();
+    match opportunity.submission_state.as_str() {
+        "held" => Some(ReviewState::Held),
+        "expired" if !written => Some(ReviewState::Expired),
+        _ if !written && opportunity.window_expired => Some(ReviewState::Expired),
+        _ => Some(ReviewState::Open(opportunity)),
+    }
+}
+
+#[component(css = OrderPage)]
+fn Review<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>, review: ReviewState<'a>) -> impl Render {
+    html! {
+        <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-review">
+            <h2 id="order-review" class={PartTitle}>{p.order_review()}</h2>
+            match review {
+                ReviewState::Unavailable => {
+                    <p>{t.outcome_review_unavailable()}</p>
+                    <p class={Muted}>{t.outcome_review_unavailable_description()}</p>
+                }
+                ReviewState::Held => {
+                    <p>{t.outcome_review_held()}</p>
+                    <p class={Muted}>{p.order_review_held()}</p>
+                }
+                ReviewState::Expired => { <p class={Muted}>{t.outcome_review_expired_description()}</p> }
+                ReviewState::Open(opportunity) => { <Callout t={t} facts={facts} opportunity={opportunity} /> }
+            }
+        </section>
+    }
+}
+
+/// A review the account may write, or has written.
+#[component(css = OrderPage)]
+fn Callout<'a>(t: OrdersMsg, facts: &'a Known<'a>, opportunity: &'a ReviewOpportunity) -> impl Render {
+    let id = &facts.order.order_id;
+    let (counterparty, new) = match facts.side {
+        Side::Buyer => ("seller", crate::app::url::PurchaseReview { id, ask: Default::default() }.href()),
+        Side::Seller => ("buyer", crate::app::url::SaleReview { id, ask: Default::default() }.href()),
+    };
+    let ask = t
+        .callout_ready_for_counterparty_review(crate::text::orders_msg::CalloutReadyForCounterpartyReview {
+            transaction_label: facts.kind(t),
+            counterparty_role: counterparty,
+        })
+        .to_string();
+    let published = opportunity.revealed && opportunity.active_review_revealed_at.is_some();
+    // A review is what is left to do once everything arrived.
+    let last = facts.side == Side::Buyer && facts.state == State::Delivered;
+    html! {
+        if let Some(written) = opportunity.active_review_id.as_deref() {
+            <div class={Row}>
+                <p>{t.callout_your_account_review_is_already_active()}</p>
+                <span
+                    class={Badge { tone: if published { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
+                >
+                    {if published { t.callout_revealed() } else { t.callout_awaiting_reveal() }}
+                </span>
+            </div>
+            <p>
+                <a class={outline()} href={&crate::app::url::Review { id: written, place: Default::default() }.href()}>
+                    {t.callout_open_your_review()}
+                </a>
+            </p>
+        } else {
+            <p>{&ask}</p>
+            if opportunity.submission_state == "allowed" {
+                <p>
+                    <a class={if last { primary() } else { outline() }} href={&new}>{t.callout_leave_account_review()}</a>
+                </p>
+            }
+        }
     }
 }
 
@@ -1180,14 +1152,12 @@ mod tests {
     }
 
     #[test]
-    fn statuses_and_sources_are_written_as_marketplace_writes_them() {
+    fn a_status_is_said_to_the_side_that_reads_it() {
         use corten::i18n::Messages as _;
-        let t = crate::text::OrdersMsg::for_locale("en");
-        assert_eq!(status_words(t, "ready-for-fulfillment"), "Ready for fulfillment");
-        assert_eq!(status_words(t, "cancelled"), "Cancelled");
-        assert_eq!(status_words(t, "on-hold"), "on-hold", "a status without words is its code");
-        assert_eq!(shipping_option_words(t, "expedited"), "Expedited");
-        assert_eq!(hold_status_words(t, "consumed"), "Used");
-        assert_eq!(capitalized("cart-checkout".split('-')), "Cart Checkout");
+        let p = Pilot::for_locale("en");
+        assert_eq!(status_words(p, Side::Buyer, "pending-payment"), "Payment due");
+        assert_eq!(status_words(p, Side::Seller, "pending-payment"), "Waiting for payment");
+        assert_eq!(status_words(p, Side::Seller, "ready-for-fulfillment"), "Paid");
+        assert_eq!(status_words(p, Side::Buyer, "on-hold"), "on-hold", "a status without words is its code");
     }
 }

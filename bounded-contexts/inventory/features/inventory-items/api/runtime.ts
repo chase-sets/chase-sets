@@ -56,6 +56,7 @@ import { buildInventoryItemProjectionHandlers } from "../read-model/projection";
 import { buildInventoryItemLedgerProjectionHandlers } from "../read-model/ledger-projection";
 import { getInventoryItem, getInventoryItemForListingStock, listInventoryItems } from "../read-model/queries";
 import type { InventoryEnsuredListingStock } from "./contracts";
+import { createStockIntakeServices, type StockIntakeServices } from "./stock-intake";
 
 const LISTING_STOCK_LOCATION_NAME = "Listing stock";
 const LISTING_STOCK_LOCATION_DESCRIPTION = "Auto-managed stock backing standard marketplace listings.";
@@ -131,6 +132,9 @@ function createListingStockInventoryItemId(
 }
 
 export type InventoryItemServices = Readonly<{
+  /** What each card can be counted in as, and counting many cards into one storage location at once. */
+  readIntakeCards: StockIntakeServices["readIntakeCards"];
+  intakeStock: StockIntakeServices["intakeStock"];
   commandHandler: CommandHandler<InventoryItemCommand, InventoryItemState, InventoryItemEvent>;
   createItem: (
     params: Readonly<{
@@ -250,7 +254,7 @@ export function createInventoryItemRuntime(
     );
   }
 
-  return {
+  const items: Omit<InventoryItemServices, keyof StockIntakeServices> = {
     commandHandler,
     createItem: async (params, context) => {
       const commandOccurredAt = new Date().toISOString();
@@ -693,6 +697,15 @@ export function createInventoryItemRuntime(
         handlers: buildInventoryItemProjectionHandlers(deps.db),
       }),
     ],
+  };
+  return {
+    ...items,
+    ...createStockIntakeServices({
+      db: deps.db,
+      createItem: items.createItem,
+      adjustItem: items.adjustItem,
+      itemExists: async (itemId) => (await repository.load(`inventory.item-${itemId}`)).state.id !== null,
+    }),
   };
 }
 
