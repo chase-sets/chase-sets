@@ -108,7 +108,16 @@ describe("Replace rows for one item, printing and location", () => {
 
     it("starts a new entry when each of them is one named card's", () => {
       const named = empty.map((each) => ({ ...each, names_card: true }));
-      expect(plan([row(2, 3)], named)).toEqual(["create"]);
+      for (const entries of [named, named.slice(0, 1)]) {
+        expect(plan([row(2, 3)], entries)).toEqual(["create"]);
+        expect(plan([card(2, 1)], entries)).toEqual(["create"]);
+        expect(plan([row(2, 0)], entries)).toEqual([`keep ${entries[0]!.item_id}`]);
+      }
+    });
+
+    it("restocks the only entry when it isn't one named card's", () => {
+      expect(plan([row(2, 3)], empty.slice(0, 1))).toEqual(["set a"]);
+      expect(plan([card(2, 1)], empty.slice(0, 1))).toEqual(["set a"]);
     });
 
     it("gives each card its own entry, also after the first one is imported", () => {

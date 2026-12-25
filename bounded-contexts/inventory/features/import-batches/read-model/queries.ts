@@ -459,10 +459,6 @@ function normalizeRow(row: RawImportBatchRow, sourceKey: InventoryImportSourceKe
   };
 }
 
-/**
- * The chosen options in words. A stored product schema that is not the shape it should be leaves this row without
- * them, rather than the whole batch without an answer.
- */
 /** What a stored product schema says about a selection; null when the schema can't be read. */
 function readStoredSchema<T>(read: () => T): T | null {
   try {
@@ -474,6 +470,10 @@ function readStoredSchema<T>(read: () => T): T | null {
   }
 }
 
+/**
+ * The chosen options in words. A stored product schema that is not the shape it should be leaves this row without
+ * them, rather than the whole batch without an answer.
+ */
 function chosenOptionsInWords(
   schema: InventoryProductSchema | null,
   selection: InventoryImportBatchRow["selected_options"],

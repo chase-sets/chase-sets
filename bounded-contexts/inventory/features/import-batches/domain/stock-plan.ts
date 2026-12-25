@@ -104,10 +104,10 @@ export function planReplaceStock(
       message: rows.length === 1 ? oneCardOfSeveralMessage : uncertainCardsMessage(rowNumbers),
     });
   }
-  if (total === 0 && (entries.length > 1 || fileRows.length > 1)) {
-    if (cards === rows.length) return planAll({ kind: "create" });
+  if (total === 0) {
+    if (cards === rows.length && (entries.length > 1 || fileRows.length > 1)) return planAll({ kind: "create" });
     // Nothing is left to tell apart, so the newest entry takes the stock, unless it is one named card's.
-    if (entries.length > 1) entries = entries.filter((entry) => !entry.names_card).slice(-1);
+    entries = entries.filter((entry) => !entry.names_card).slice(-1);
   }
   if (entries.length > 1) return planAll({ kind: "refuse", message: severalEntriesMessage });
   if (rows.length === 1) return entries.length === 1 ? setAll() : planAll({ kind: "create" });

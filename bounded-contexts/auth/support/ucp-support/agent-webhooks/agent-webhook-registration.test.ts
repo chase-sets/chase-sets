@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   AGENT_WEBHOOK_ORDER_SCOPE,
+  agentWebhookLoopbackAllowed,
   parseWebhookConfiguration,
   parseWebhookRegistration,
   resolveAgentWebhookSigningSecret,
@@ -33,10 +34,98 @@ describe("parseWebhookRegistration", () => {
     expect(result.ok).toBe(false);
   });
 
-  it("allows localhost http callbacks for local development", () => {
-    const result = parseWebhookRegistration({ webhook_callback_url: "http://localhost:4000/hooks" });
-    expect(result.ok).toBe(true);
+  it.each([
+    ["a private 10/8 address", "https://10.0.0.8/hooks"],
+    ["a private 172.16/12 address", "https://172.16.0.1/hooks"],
+    ["a private 192.168/16 address", "https://192.168.1.10/hooks"],
+    ["a private address on another port", "https://10.0.0.8:8443/hooks"],
+    ["an IPv4 loopback address", "https://127.0.0.1/hooks"],
+    ["a loopback address written as one number", "https://2130706433/hooks"],
+    ["a loopback address written in hexadecimal", "https://0x7f.0.0.1/hooks"],
+    ["a link-local address", "https://169.254.10.10/hooks"],
+    ["the link-local metadata address", "https://169.254.169.254/latest/meta-data"],
+    ["a carrier-grade NAT address", "https://100.64.0.1/hooks"],
+    ["the unspecified address", "https://0.0.0.0/hooks"],
+    ["a multicast address", "https://224.0.0.1/hooks"],
+    ["the IPv6 loopback address", "https://[::1]/hooks"],
+    ["an IPv6 link-local address", "https://[fe80::1]/hooks"],
+    ["an IPv6 unique-local address", "https://[fd00::1]/hooks"],
+    ["an IPv4-mapped private address", "https://[::ffff:10.0.0.1]/hooks"],
+    ["an IPv4-mapped loopback address", "https://[::ffff:127.0.0.1]/hooks"],
+    ["a NAT64 address", "https://[64:ff9b::a00:1]/hooks"],
+    ["a 6to4 address", "https://[2002:a00:1::1]/hooks"],
+    ["the localhost name", "https://localhost/hooks"],
+    ["a localhost name with a trailing dot", "https://localhost./hooks"],
+    ["a name under localhost", "https://receiver.localhost/hooks"],
+    ["plain HTTP to localhost", "http://localhost:4000/hooks"],
+    ["plain HTTP to a loopback address", "http://127.0.0.1:4000/hooks"],
+    ["a user name and password", "https://user:secret@agent.example/hooks"],
+    ["a user name alone", "https://user@agent.example/hooks"],
+    ["another scheme", "ftp://agent.example/hooks"],
+  ])("refuses %s", (_name, callbackUrl) => {
+    expect(parseWebhookRegistration({ webhook_callback_url: callbackUrl })).toEqual({
+      ok: false,
+      error: "webhook callback URL must be a public HTTPS address, without credentials or a fragment.",
+    });
+    expect(parseWebhookConfiguration({ callback_url: callbackUrl })).toMatchObject({ ok: false });
   });
+
+  it.each(["https://agent.example:8443/hooks", "https://8.8.8.8/hooks", "https://[2606:4700:4700::1111]/hooks"])(
+    "accepts a public HTTPS callback on any port: %s",
+    (callbackUrl) => {
+      expect(parseWebhookRegistration({ webhook_callback_url: callbackUrl })).toEqual({
+        ok: true,
+        registration: { callbackUrl },
+      });
+    },
+  );
+
+  describe("in local development", () => {
+    const localDevelopment = { allowLoopback: true };
+
+    it.each([
+      "http://localhost:4000/hooks",
+      "http://receiver.localhost:4000/hooks",
+      "http://127.0.0.1:4000/hooks",
+      "http://[::1]:4000/hooks",
+      "https://localhost/hooks",
+    ])("accepts the loopback callback %s", (callbackUrl) => {
+      expect(parseWebhookRegistration({ webhook_callback_url: callbackUrl }, localDevelopment)).toEqual({
+        ok: true,
+        registration: { callbackUrl },
+      });
+      expect(parseWebhookConfiguration({ callback_url: callbackUrl }, localDevelopment)).toEqual({
+        ok: true,
+        configuration: { callbackUrl },
+      });
+    });
+
+    it.each([
+      "http://agent.example/hooks",
+      "http://10.0.0.8/hooks",
+      "https://10.0.0.8/hooks",
+      "https://169.254.169.254/hooks",
+      "https://[::ffff:127.0.0.1]/hooks",
+      "https://user:secret@localhost/hooks",
+    ])("still refuses %s", (callbackUrl) => {
+      expect(parseWebhookRegistration({ webhook_callback_url: callbackUrl }, localDevelopment)).toMatchObject({
+        ok: false,
+      });
+    });
+  });
+});
+
+describe("agentWebhookLoopbackAllowed", () => {
+  it.each(["dev", "local", "test"] as const)("is on in the %s environment", (environment) => {
+    expect(agentWebhookLoopbackAllowed(environment)).toBe(true);
+  });
+
+  it.each(["production", "staging", "preview", "remote-dev"] as const)(
+    "is off in the %s environment",
+    (environment) => {
+      expect(agentWebhookLoopbackAllowed(environment)).toBe(false);
+    },
+  );
 });
 
 describe("parseWebhookConfiguration", () => {
