@@ -6270,13 +6270,25 @@ struct ActivityPage {
 }
 
 /// A grant's order-update webhook (`AgentGrantWebhook`). `signing_secret` is only in the answer
-/// to the save that made it.
+/// to the save that made it. `callback_url_accepted` is in a read's answer: `false` when updates
+/// are not sent to the saved address. `delivery_problem` too: why the last update sent there failed.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct GrantWebhook {
     pub callback_url: String,
+    pub callback_url_accepted: Option<bool>,
+    pub delivery_problem: Option<WebhookProblem>,
     pub signing_secret_preview: Option<String>,
     pub signing_secret: Option<String>,
+}
+
+/// Why the last order update to a webhook's address failed, and when.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct WebhookProblem {
+    pub reason: String,
+    pub response_status: Option<u16>,
+    pub at: String,
 }
 
 #[derive(Deserialize)]
