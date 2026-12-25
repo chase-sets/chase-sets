@@ -4448,7 +4448,7 @@ describe("another label for an order that already has one", () => {
     });
     expect(preview.another!.notes).toEqual([
       "This is a new purchase. The label order order-1 already has stays bought.",
-      "TCGplayer gets the tracking number of each box when you mark that box shipped, and keeps both.",
+      "TCGplayer gets the tracking number of each box when you mark that box shipped, and keeps each one.",
       "The buyer gets one shipping message, for the first box you mark shipped.",
     ]);
     const batch = (await test.postage.buy(actor, context, confirm)) as PostageBatch;
@@ -4456,6 +4456,14 @@ describe("another label for an order that already has one", () => {
     expect(batch.attempt).not.toBe(first.preview.attempt);
     expect(test.provider.charges).toEqual([id, id]);
     expect(standing(test, id)).toHaveLength(2);
+    // Asked for once more, it is a review of a third label, and says how many the order has.
+    const third = await reviewAnother(test, id, "second-box");
+    expect(third.preview.digest).not.toBe(preview.digest);
+    expect(third.preview.another).toMatchObject({ labelCount: 2 });
+    expect(third.preview.another!.notes[0]).toBe(
+      "This is a new purchase. Order order-1 already has 2 labels, and they stay bought.",
+    );
+    expect(test.provider.charges).toEqual([id, id]);
     // The order keeps out of the usual review and the ready list while either label stands.
     expect(((await test.postage.preview(actor, context, [id])) as PostagePreview).excluded).toMatchObject([
       { code: "labeled" },

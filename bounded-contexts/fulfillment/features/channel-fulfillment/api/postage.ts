@@ -654,13 +654,21 @@ function view(pkg: FrozenBatchPackage): PostagePackageView {
  * number to an order and never take one back: TCGplayer keeps every number sent, eBay takes one
  * shipment per number, and only a TCGplayer order gets a shipping message from here, once.
  */
-function anotherNotes(record: ChannelFulfillmentRecordSnapshot, reason: AnotherLabelReason, mailpiece: string) {
+function anotherNotes(
+  record: ChannelFulfillmentRecordSnapshot,
+  reason: AnotherLabelReason,
+  mailpiece: string,
+  labelCount: number,
+) {
   const said = words(record);
   const key = (name: string) => `fulfillment.features.channelFulfillment.postage.${name}`;
   const replacement = reason === "replacement";
   const ebay = record.providerKey === "ebay";
   return [
-    t(key(replacement ? "anotherNewReplacement" : "anotherNewBox"), said),
+    // An order with several labels is told how many, so one more is never mistaken for the last one.
+    labelCount > 1 && !replacement
+      ? t(key("anotherNewSeveral"), { ...said, count: labelCount })
+      : t(key(replacement ? "anotherNewReplacement" : "anotherNewBox"), said),
     t(
       key(mailpiece === "letter" ? "anotherLetter" : replacement ? "anotherTrackingReplacement" : "anotherTrackingBox"),
       said,
@@ -1531,7 +1539,7 @@ export function createChannelPostage(deps: Deps) {
             another: {
               reason: intent.reason,
               labelCount,
-              notes: frozen[0] ? anotherNotes(ordered[0]!.record, intent.reason, frozen[0].mailpiece) : [],
+              notes: frozen[0] ? anotherNotes(ordered[0]!.record, intent.reason, frozen[0].mailpiece, labelCount) : [],
             },
           }
         : {}),

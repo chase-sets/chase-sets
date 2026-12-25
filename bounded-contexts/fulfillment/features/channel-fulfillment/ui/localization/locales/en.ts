@@ -167,10 +167,12 @@ export const channelFulfillmentEnglishTranslations = {
     "This is a new purchase. The label order {order} already has stays bought until you void it.",
   "fulfillment.features.channelFulfillment.postage.anotherNewBox":
     "This is a new purchase. The label order {order} already has stays bought.",
+  "fulfillment.features.channelFulfillment.postage.anotherNewSeveral":
+    "This is a new purchase. Order {order} already has {count} labels, and they stay bought.",
   "fulfillment.features.channelFulfillment.postage.anotherTrackingReplacement":
     "{channel} gets only the new label's tracking number, when you mark it shipped.",
   "fulfillment.features.channelFulfillment.postage.anotherTrackingBox":
-    "{channel} gets the tracking number of each box when you mark that box shipped, and keeps both.",
+    "{channel} gets the tracking number of each box when you mark that box shipped, and keeps each one.",
   "fulfillment.features.channelFulfillment.postage.anotherTrackingEbay":
     "If eBay doesn't take the second number, the box's label says so and you can add it on eBay.",
   "fulfillment.features.channelFulfillment.postage.anotherLetter":
