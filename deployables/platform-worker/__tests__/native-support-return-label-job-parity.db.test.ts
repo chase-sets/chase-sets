@@ -942,11 +942,11 @@ it.skipIf(!config)(
         const cancels = () => command("left", steps.cancelled(), [ours]);
         easypost.says({ ...sells("left"), "POST eps_left/buy": { ...bought("left"), first: cancels } });
         await alone("m-left");
-        const [left] = await all(
+        const [purchased] = await all(
           native,
           "SELECT status FROM fulfillment_return_shipment_label_operations WHERE return_shipment_id='rsh_left'",
         );
-        note("m-left-purchase", String(left?.status));
+        note("m-left-purchase", String(purchased?.status));
         console.info("m: cancelled while the label is bought");
       });
       // Every request named the account, and said nothing else.
