@@ -142,6 +142,22 @@ Wallet Funding facts and the ones held for an operator (below). `GET /wallet/pre
 lots, reservations, disputes and exceptions from its Wallet stream. The read model is rebuilt
 from the stream and decides nothing.
 
+The same read adds, under `wallet_funding_refund_attention`, the Wallet Funding Refunds that wait
+for a person in Payments: reports on record that contradict a refund's outcome, and refused
+creations held beside other refunds of the payment, with those refunds' ids, amounts, currencies
+and statuses. Payments owns them and the composition root binds the read; on a host without
+Payments, or when that read fails, the section is null, a status member says why, and Settlement's
+own items are still returned. Two operator actions go through Settlement to Payments: a recheck has
+a held refused creation's list read again, by the same rules as the scheduled pass, and an
+acknowledgement records who took a recorded matter on, when and why. Neither chooses an outcome
+or moves money.
+
+Before Settlement credits a failed refund from its fact alone, it asks Payments whether a report
+that the refund was paid stands against the failure. With such a report on record the fact is
+held with the reason `refund-failure-contradicted`. While the report is unchecked, or Payments
+cannot be asked, the fact waits with the account's later facts behind it. Payments applies the
+same rule before it asks for a release or a credit itself.
+
 ## Turning it on
 
 One setting, `SETTLEMENT_PREPAID_BALANCE_ENABLED`, allows Settlement to write prepaid events. It
@@ -208,7 +224,10 @@ failing, with how often each has failed and when it is tried next. The catch-up 
 kept and held numbers are equal.
 
 A refund made at the card processor outside Payments produces no refunded fact, whether the setting
-is on or off. Payments records it for its own operators and the lot is corrected by hand.
+is on or off. Payments shows it to operators beside any refund creation the processor refuses for
+that payment, and keeps that creation's reservation while the other refund is live: its money went
+to the card and was never taken off the lot. No command records a correction against a lot yet, so
+such a creation stays held until one exists or the processor fails the other refund.
 
 ### Turning it off again
 
