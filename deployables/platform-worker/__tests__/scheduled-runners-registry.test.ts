@@ -37,6 +37,11 @@ const supportReturnLabelRunner = {
   lease: "job:fulfillment.support-return-labels",
   intervalMs: 5_000,
 };
+const channelLabelPurchaseRunner = {
+  name: "fulfillment.channel-label-purchase-reconciliation",
+  lease: "job:fulfillment.channel-label-purchase-reconciliation",
+  intervalMs: 300_000,
+};
 const pricingMaintenanceRunners = [
   "pricing.market-estimates-closer",
   "pricing.demand-curve-closer",
@@ -89,6 +94,10 @@ function expectedCensus(profile: "landing" | "proof" | "public", enabled = true)
       ({ name }) => name === "fulfillment.return-label-purchase-reconciliation",
     );
     expected.scheduled.splice(labelsPredecessor + 1, 0, supportReturnLabelRunner);
+    const voidsPredecessor = expected.scheduled.findIndex(
+      ({ name }) => name === "fulfillment.postage-label-void-reconciliation",
+    );
+    expected.scheduled.splice(voidsPredecessor + 1, 0, channelLabelPurchaseRunner);
     const afterRollups = expected.scheduled.findIndex(({ name }) => name === "pricing.market-rollups-closer") + 1;
     if (afterRollups) expected.scheduled.splice(afterRollups, 0, ...pricingMaintenanceRunners, recoveryRunner);
     else {
@@ -111,6 +120,7 @@ async function census(input: ReturnType<typeof censusInput>, entries: Registry =
   expectedIntervals.add(sellerSetupRunner.name);
   expectedIntervals.add(ebayOrdersRunner.name);
   expectedIntervals.add(supportReturnLabelRunner.name);
+  expectedIntervals.add(channelLabelPurchaseRunner.name);
   expectedIntervals.add(displayIdentityRunner.name);
   for (const { name } of pricingMaintenanceRunners) expectedIntervals.add(name);
   for (const runner of groups.scheduled) if (expectedIntervals.has(runner.name)) await runner.runOnce();
