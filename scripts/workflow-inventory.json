@@ -10446,7 +10446,7 @@
             },
             {
               "id": null,
-              "name": "Raise PostgreSQL lock table capacity for DB Profile",
+              "name": "Confirm PostgreSQL settings for DB Profile",
               "uses": null,
               "run": true,
               "if": null,
