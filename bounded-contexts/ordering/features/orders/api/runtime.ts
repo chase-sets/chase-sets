@@ -252,6 +252,8 @@ type OrderRuntimeDeps = Readonly<{
   taxQuoteResolver?: TaxQuoteResolver;
   notificationOutbox?: NotificationOutbox;
   authenticityFeePolicyResolver?: AuthenticityFeePolicyResolver;
+  /** Absent when the host does not mount Checkout: then no hold counts as the checkout's own. */
+  checkoutHoldReader?: CheckoutHoldReader;
   /** Required host capability; see `OrderingServiceOptions`. */
   inventoryCleanupAuthority: OrderingInventoryCleanupAuthorityCapability;
   /** Where Listing photos are served from now; absent leaves order photo galleries empty. */
@@ -295,6 +297,18 @@ export type CheckoutInventoryReservationInput = Readonly<{
   inventoryItemId: string;
   quantity: number;
 }>;
+
+/**
+ * Reads the unexpired holds a checkout has now, from Checkout's own record. A checkout that is not this
+ * buyer's, has another source, was cancelled or already has its orders has none.
+ */
+export type CheckoutHoldReader = (
+  checkout: Readonly<{
+    checkoutSessionId: string;
+    buyerAccountId: string;
+    sourceType: "cart-checkout" | "buy-now";
+  }>,
+) => Promise<readonly CheckoutInventoryReservationInput[]>;
 
 export type CheckoutShippingAddressSnapshot = TaxDestinationAddress;
 
@@ -498,7 +512,6 @@ export type OrderingOrderServices = Readonly<{
       optimizationGoal?: "lowest-total" | "fewest-shipments";
       fulfillmentPreviewRevision?: string | null;
       acknowledgedMaterialChanges?: boolean;
-      checkoutReservations?: readonly CheckoutInventoryReservationInput[];
       customerAccountIsGuest?: boolean;
       orderIdsOverride?: readonly OrderId[];
       /**
@@ -758,37 +771,60 @@ function isLockedCheckoutLine(line: CheckoutOrderLineSnapshot) {
   return line.fulfillmentMode === "locked-listing" || Boolean((line.lockedListingId ?? line.listingId)?.trim());
 }
 
-function enumerateDemandAllocations(demand: MarketplaceDemand, candidates: readonly MarketplaceSupplyCandidate[]) {
-  assertSupplyAvailable(candidates, demand.quantity, `Not enough active supply is available for ${demand.itemTitle}.`);
+/**
+ * Whether Inventory can give a checkout all of these together. It turns a whole hold into an order's
+ * reservation and takes anything else from stock nobody holds, and an order reserves an item once. So the
+ * units of one item are either exactly one of the checkout's own holds or fit in that free stock.
+ */
+function fitsStock(allocations: readonly DemandAllocation[]) {
+  return allocations.every(({ candidate }) => {
+    const units = (key: "listingId" | "inventoryItemId") =>
+      allocations.reduce((sum, other) => sum + (other.candidate[key] === candidate[key] ? other.quantity : 0), 0);
+    const { unheldQuantity, ownHoldQuantities } = candidate.itemStock;
+    const itemUnits = units("inventoryItemId");
+    return (
+      units("listingId") <= candidate.availableQuantity &&
+      (itemUnits <= unheldQuantity || ownHoldQuantities.includes(itemUnits))
+    );
+  });
+}
 
-  const results: DemandPlan[] = [];
-  const search = (index: number, remaining: number, chosen: DemandAllocation[]) => {
-    if (remaining === 0) {
-      results.push({ demand, allocations: [...chosen] });
-      return;
-    }
-    if (index >= candidates.length) {
-      return;
-    }
+/** Every way to take `quantity` from the candidates beside what locked lines of the same product take. */
+function* demandAllocations(
+  quantity: number,
+  candidates: readonly MarketplaceSupplyCandidate[],
+  locked: readonly DemandAllocation[],
+  chosen: readonly DemandAllocation[] = [],
+): Generator<readonly DemandAllocation[]> {
+  if (quantity === 0) {
+    if (fitsStock([...locked, ...chosen])) yield chosen;
+    return;
+  }
+  const [candidate, ...rest] = candidates;
+  if (!candidate) return;
+  for (let part = Math.min(candidate.availableQuantity, quantity); part >= 0; part -= 1) {
+    yield* demandAllocations(
+      quantity - part,
+      rest,
+      locked,
+      part > 0 ? [...chosen, { candidate, quantity: part }] : chosen,
+    );
+  }
+}
 
-    const candidate = candidates[index]!;
-    const maxQuantity = Math.min(candidate.availableQuantity, remaining);
-
-    for (let quantity = maxQuantity; quantity >= 0; quantity -= 1) {
-      if (quantity > 0) {
-        chosen.push({ candidate, quantity });
-      }
-      search(index + 1, remaining - quantity, chosen);
-      if (quantity > 0) {
-        chosen.pop();
-      }
-    }
-  };
-
-  search(0, demand.quantity, []);
-
+function enumerateDemandAllocations(
+  demand: MarketplaceDemand,
+  candidates: readonly MarketplaceSupplyCandidate[],
+  locked: readonly DemandAllocation[] = [],
+) {
+  const unavailable = `Not enough active supply is available for ${demand.itemTitle}.`;
+  assertSupplyAvailable(candidates, demand.quantity, unavailable);
+  const results: DemandPlan[] = [...demandAllocations(demand.quantity, candidates, locked)].map((allocations) => ({
+    demand,
+    allocations,
+  }));
   if (results.length === 0) {
-    throw new OrderingDomainError(`Not enough active supply is available for ${demand.itemTitle}.`);
+    throw new OrderingDomainError(unavailable);
   }
 
   return results;
@@ -820,14 +856,11 @@ function checkoutReservationMap(reservations: readonly CheckoutInventoryReservat
 
 function consumeCheckoutReservationHoldId(
   reservations: Map<string, CheckoutInventoryReservationInput[]>,
-  allocation: DemandAllocation,
+  request: Omit<CheckoutInventoryReservationInput, "holdId">,
 ) {
-  const key = checkoutReservationKey({
-    sellerAccountId: allocation.candidate.sellerAccountId,
-    inventoryItemId: allocation.candidate.inventoryItemId,
-  });
+  const key = checkoutReservationKey(request);
   const candidates = reservations.get(key);
-  const index = candidates?.findIndex((reservation) => reservation.quantity === allocation.quantity) ?? -1;
+  const index = candidates?.findIndex((reservation) => reservation.quantity === request.quantity) ?? -1;
   if (!candidates || index < 0) {
     return null;
   }
@@ -889,13 +922,14 @@ function quotePlan(
   sourceReferenceId: string | null = null,
   checkoutReservations: readonly CheckoutInventoryReservationInput[] = [],
 ): CheckoutPlan {
+  type ItemReservation = Omit<SellerOrderDraft["reservations"][number], "holdId">;
   const availableCheckoutReservations = checkoutReservationMap(checkoutReservations);
   const groupedBySellerAndOrigin = new Map<
     string,
     {
       sellerAccountId: string;
       lines: Array<SellerOrderDraft["lines"][number]>;
-      reservations: Array<SellerOrderDraft["reservations"][number]>;
+      reservations: Map<string, ItemReservation>;
       sellerDisplayName: string | null;
       shippingOriginSnapshot: AddressSnapshot;
       subtotalCents: bigint;
@@ -911,7 +945,7 @@ function quotePlan(
       const sellerDraft = groupedBySellerAndOrigin.get(sellerGroupKey) ?? {
         sellerAccountId: allocation.candidate.sellerAccountId,
         lines: [],
-        reservations: [],
+        reservations: new Map<string, ItemReservation>(),
         sellerDisplayName: allocation.candidate.sellerDisplayName,
         shippingOriginSnapshot,
         subtotalCents: 0n,
@@ -983,11 +1017,13 @@ function quotePlan(
         });
         sellerDraft.subtotalCents += moneyToCents(lineTotalAmount);
       }
-      sellerDraft.reservations.push({
-        reservationRequestId: createId("rsv"),
-        inventoryItemId: allocation.candidate.inventoryItemId,
-        quantity: allocation.quantity,
-        holdId: consumeCheckoutReservationHoldId(availableCheckoutReservations, allocation),
+      // One reservation for each item, however many lines take it: Inventory records a return by order and item.
+      const { inventoryItemId } = allocation.candidate;
+      const earlier = sellerDraft.reservations.get(inventoryItemId);
+      sellerDraft.reservations.set(inventoryItemId, {
+        reservationRequestId: earlier?.reservationRequestId ?? createId("rsv"),
+        inventoryItemId,
+        quantity: (earlier?.quantity ?? 0) + allocation.quantity,
       });
       sellerDraft.sellerDisplayName = sellerDraft.sellerDisplayName ?? allocation.candidate.sellerDisplayName;
       sellerDraft.listingIds.add(allocation.candidate.listingId);
@@ -1069,7 +1105,13 @@ function quotePlan(
       },
       shippingOriginSnapshot: draft.shippingOriginSnapshot,
       lines: draft.lines,
-      reservations: draft.reservations,
+      reservations: [...draft.reservations.values()].map((reservation) => ({
+        ...reservation,
+        holdId: consumeCheckoutReservationHoldId(availableCheckoutReservations, {
+          ...reservation,
+          sellerAccountId: draft.sellerAccountId,
+        }),
+      })),
     });
   }
 
@@ -1204,18 +1246,23 @@ async function buildDemandOptions(
   sellerAccountId?: string,
   sourceType: OrderSourceType = "cart-checkout",
   sourceReferenceId = "",
+  ownHoldIds: readonly string[] = [],
+  locked: readonly DemandAllocation[] = [],
 ) {
   const options: DemandPlan[][] = [];
 
   for (const demand of demandGroups) {
-    const rawCandidates = await listOrderingSupplyCandidates(db, {
-      ...demand,
-      sellerAccountId,
-    });
+    const rawCandidates = await listOrderingSupplyCandidates(db, { ...demand, sellerAccountId }, ownHoldIds);
     const candidates = buyerAccountId
       ? await applyPurchaseLimitAvailability(db, buyerAccountId, rawCandidates, sourceType, sourceReferenceId)
       : rawCandidates;
-    options.push(enumerateDemandAllocations(demand, candidates));
+    options.push(
+      enumerateDemandAllocations(
+        demand,
+        candidates,
+        locked.filter(({ candidate }) => candidate.productId === demand.productId.trim()),
+      ),
+    );
   }
 
   return options;
@@ -1225,18 +1272,20 @@ async function buildCheckoutDemandOptions(
   db: PgQueryable,
   buyerAccountId: string,
   lines: readonly CheckoutOrderLineSnapshot[],
-  sourceType: OrderSourceType = "cart-checkout",
-  sourceReferenceId = "",
+  sourceType: OrderSourceType,
+  sourceReferenceId: string,
+  ownHoldIds: readonly string[],
 ) {
   const optimizedLines = lines.filter((line) => !isLockedCheckoutLine(line));
   const options: DemandPlan[][] = [];
+  const locked: DemandAllocation[] = [];
 
   for (const line of lines.filter(isLockedCheckoutLine)) {
     const lockedListingId = (line.lockedListingId ?? line.listingId ?? "").trim();
     if (!lockedListingId) {
       throw new OrderingDomainError("Locked checkout line must reference a listing.");
     }
-    const candidate = await getOrderingSupplyCandidateByListingId(db, lockedListingId);
+    const candidate = await getOrderingSupplyCandidateByListingId(db, lockedListingId, { ownHoldIds });
     if (!candidate) {
       throw new OrderingDomainError(`Locked listing is not available for ${line.itemTitle}.`);
     }
@@ -1256,6 +1305,7 @@ async function buildCheckoutDemandOptions(
       line.quantity,
       `Not enough active supply is available for ${candidate.itemTitle}.`,
     );
+    locked.push({ candidate, quantity: line.quantity });
     options.push([
       {
         demand: {
@@ -1272,6 +1322,15 @@ async function buildCheckoutDemandOptions(
     ]);
   }
 
+  const optimizedProducts = new Set(optimizedLines.map((line) => line.productId.trim()));
+  for (const { candidate } of locked) {
+    // An optimized line of the same product is planned beside its locked lines below.
+    if (optimizedProducts.has(candidate.productId)) continue;
+    if (!fitsStock(locked.filter((other) => other.candidate.productId === candidate.productId))) {
+      throw new OrderingDomainError(`Not enough active supply is available for ${candidate.itemTitle}.`);
+    }
+  }
+
   if (optimizedLines.length > 0) {
     options.push(
       ...(await buildDemandOptions(
@@ -1281,6 +1340,8 @@ async function buildCheckoutDemandOptions(
         undefined,
         sourceType,
         sourceReferenceId,
+        ownHoldIds,
+        locked,
       )),
     );
   }
@@ -2354,6 +2415,9 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       const optimizationGoal = params.optimizationGoal ?? "lowest-total";
       const unavailableLines: Array<CheckoutFulfillmentPreview["unavailableLines"][number]> = [];
       const readyLines: CheckoutOrderLineSnapshot[] = [];
+      const ownHoldIds = ((await deps.checkoutHoldReader?.(params)) ?? []).map((hold) => hold.holdId);
+      const lockedSupply = new Map<CheckoutOrderLineSnapshot, DemandAllocation>();
+      const optimizedSupply = new Map<string, readonly MarketplaceSupplyCandidate[]>();
 
       for (const [index, line] of params.lines.entries()) {
         const lineKey = checkoutLineKey(line, index);
@@ -2361,7 +2425,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           if (isLockedCheckoutLine(line)) {
             const lockedListingId = (line.lockedListingId ?? line.listingId ?? "").trim();
             const candidate = lockedListingId
-              ? await getOrderingSupplyCandidateByListingId(deps.db, lockedListingId)
+              ? await getOrderingSupplyCandidateByListingId(deps.db, lockedListingId, { ownHoldIds })
               : null;
             if (!candidate) {
               unavailableLines.push({
@@ -2419,19 +2483,24 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
               });
               continue;
             }
+            lockedSupply.set(line, { candidate, quantity: line.quantity });
           } else {
             const candidates = await applyPurchaseLimitAvailability(
               deps.db,
               params.buyerAccountId,
-              await listOrderingSupplyCandidates(deps.db, {
-                catalogItemId: line.catalogItemId as CatalogItemId,
-                productId: line.productId as ProductKey,
-                itemTitle: line.itemTitle,
-                itemSubtitle: line.itemSubtitle,
-                selectedOptions: line.selectedOptions,
-                productSummary: line.productSummary,
-                quantity: line.quantity,
-              }),
+              await listOrderingSupplyCandidates(
+                deps.db,
+                {
+                  catalogItemId: line.catalogItemId as CatalogItemId,
+                  productId: line.productId as ProductKey,
+                  itemTitle: line.itemTitle,
+                  itemSubtitle: line.itemSubtitle,
+                  selectedOptions: line.selectedOptions,
+                  productSummary: line.productSummary,
+                  quantity: line.quantity,
+                },
+                ownHoldIds,
+              ),
               params.sourceType,
               params.checkoutSessionId,
             );
@@ -2448,6 +2517,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
               });
               continue;
             }
+            optimizedSupply.set(buildDemandSignature(line.productId), candidates);
           }
           readyLines.push(line);
         } catch (error) {
@@ -2459,6 +2529,35 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
             productSummary: line.productSummary,
             quantity: line.quantity,
             reason: error instanceof Error ? error.message : "This line cannot be fulfilled.",
+          });
+        }
+      }
+
+      // Each line has enough stock on its own by now. Lines of one product share that stock, so they must also fit
+      // together; the last ones give way.
+      for (const product of new Set(readyLines.map((line) => buildDemandSignature(line.productId)))) {
+        const lines = readyLines.filter((line) => buildDemandSignature(line.productId) === product);
+        const candidates = optimizedSupply.get(product) ?? [];
+        const fitTogether = () => {
+          const locked = lines.flatMap((line) => lockedSupply.get(line) ?? []);
+          const quantity = lines.reduce((sum, line) => sum + (lockedSupply.has(line) ? 0 : line.quantity), 0);
+          const available = candidates.reduce((sum, candidate) => sum + candidate.availableQuantity, 0);
+          return quantity <= available && !demandAllocations(quantity, candidates, locked).next().done;
+        };
+        const dropped: CheckoutOrderLineSnapshot[] = [];
+        while (!fitTogether()) dropped.unshift(lines.pop()!);
+        for (const line of dropped) {
+          readyLines.splice(readyLines.indexOf(line), 1);
+          unavailableLines.push({
+            lineKey: checkoutLineKey(line, params.lines.indexOf(line)),
+            catalogItemId: line.catalogItemId,
+            productId: line.productId,
+            itemTitle: line.itemTitle,
+            productSummary: line.productSummary,
+            quantity: line.quantity,
+            reason: lockedSupply.has(line)
+              ? "Locked listing has insufficient quantity."
+              : "No active supply can fulfill this product.",
           });
         }
       }
@@ -2492,6 +2591,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         readyLines,
         params.sourceType,
         params.checkoutSessionId,
+        ownHoldIds,
       );
       const postagePolicy = await postagePolicyResolver();
       const shippingRates = await deps.shippingRatesResolver();
@@ -2602,9 +2702,13 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
 
       // Resolved once: the stale-revision check below and the plan the order records quote the same rates.
       const shippingRates = await deps.shippingRatesResolver();
+      // Checkout's own record says which holds this checkout has.
+      const ownHolds = (await deps.checkoutHoldReader?.(params)) ?? [];
+      const ownHoldIds = ownHolds.map((hold) => hold.holdId);
       const preview = await createOrderingOrderRuntime({
         ...deps,
         shippingRatesResolver: async () => shippingRates,
+        checkoutHoldReader: async () => ownHolds,
       }).previewCheckoutFulfillment({
         ...params,
         authenticityCheckOptIn: Boolean(params.authenticityCheckOptIn?.selected),
@@ -2628,6 +2732,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         readyLines,
         params.sourceType,
         params.checkoutSessionId,
+        ownHoldIds,
       );
       const postagePolicy = await postagePolicyResolver();
       const plan = chooseBestPlan(
@@ -2641,7 +2746,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         params.sourceType,
         params.checkoutSessionId,
         params.optimizationGoal ?? "lowest-total",
-        params.checkoutReservations ?? [],
+        ownHolds,
       );
       await assertPlanPurchaseLimits(deps.db, params.buyerAccountId, plan, params.sourceType, params.checkoutSessionId);
       if (params.customerAccountIsGuest && (await planHasAccountScopedPurchaseLimits(deps.db, plan))) {
