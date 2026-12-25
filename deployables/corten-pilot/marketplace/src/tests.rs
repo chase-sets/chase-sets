@@ -33006,6 +33006,26 @@ fn postage_api(action: &str, body: &str) -> Response {
             }))
             .into_response()
         }
+        // A label a newer one replaced, and one whose replacement is not settled, beside one to ship.
+        "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174121" => {
+            let slip = |number: u64, more: Value| {
+                let mut package = json!({"number":number,"packageId":format!("pkg_{number}"),"packageVersion":0,"shipTo":null,
+                    "shipFrom":null,"state":"bought","labelUrl":format!("https://labels.test/{number}.pdf"),
+                    "orders":[{"externalOrderReference":format!("SHOP-7{number}"),"lines":[]}]});
+                package.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+                package
+            };
+            Json(json!({
+                "attempt":"123e4567-e89b-42d3-a456-426614174121","packageCount":3,"labelCount":1,"testLabelCount":0,"labelsReady":false,
+                "omittedCount":0,"sheets":[{"size":"4x6","mode":"production","count":1,"testCount":0}],
+                "packages":[
+                    slip(1, json!({"canShip":true,"canVoid":true})),
+                    slip(2, json!({"canVoid":true,"replaced":true})),
+                    slip(3, json!({"canVoid":true,"replacing":true}))
+                ]
+            }))
+            .into_response()
+        }
         "labels" if sent.get("part").is_some() => {
             assert_eq!(sent["part"], 2, "only a later part is named: {sent}");
             ([("content-type", "application/pdf"), ("x-label-count", "100")], "%PDF-1.4 stand-in part").into_response()
@@ -33897,6 +33917,49 @@ async fn a_shipped_batch_says_what_each_channel_knows_and_what_is_left_to_do() {
     for record in ["", "..%2Fdispatch", "cfr_57%3Fx"] {
         let (status, _, page) = pilot.send(post(retry, "shipper", &form(record), false)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{record}: {page}");
+    }
+}
+
+#[tokio::test]
+async fn a_label_that_a_newer_one_replaces_says_so_and_is_not_offered_to_mark_shipped() {
+    let pilot = Pilot::new().await;
+    let batch = "123e4567-e89b-42d3-a456-426614174121";
+    let uri = format!("/account/sales/shipments/postage/documents?batch={batch}");
+    let (status, _, page) = pilot.send(get(&uri, Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    // The list is open, so what stands in the way of a label is read without unfolding anything.
+    let open = page.split("<ol").next().and_then(|before| before.rsplit("<details").next()).expect("the list");
+    assert!(open.split('>').next().unwrap().contains(" open"), "{open}");
+    let list = page.split("<ol").nth(1).and_then(|list| list.split("</ol>").next()).expect("the labels");
+    let row = |number: usize| list.split("<li").nth(number).expect("the package").to_owned();
+    let void = |number: u64| format!(r#"action="/account/sales/shipments/postage/documents/package/pkg_{number}/void""#);
+    let ships = |row: &str, number: u64| row.contains(&format!(r#"name="package" value="pkg_{number}""#));
+
+    let live = row(1);
+    assert!(ships(&live, 1) && !text(&live).contains("replace"), "{live}");
+
+    // A label a newer one replaced says so. It can still be given back, and is not marked shipped.
+    let replaced = row(2);
+    let words = text(&replaced);
+    assert!(
+        words.contains("A newer label replaced this one, so it can’t be marked shipped. Void it if you won’t use it."),
+        "{words}"
+    );
+    assert!(replaced.contains(&void(2)) && !ships(&replaced, 2), "{replaced}");
+
+    // While nobody knows whether its replacement was bought, a label is not marked shipped either.
+    let unsettled = row(3);
+    let words = text(&unsettled);
+    assert!(
+        words.contains("A replacement for this label was started and isn’t finished, so this one can’t be marked shipped yet."),
+        "{words}"
+    );
+    assert!(!words.contains("A newer label replaced this one") && !ships(&unsettled, 3), "{unsettled}");
+
+    // Neither is among the packages to mark shipped together.
+    assert_eq!(page.matches(r#"type="checkbox" name="package""#).count(), 1, "{page}");
+    for number in [2, 3] {
+        assert!(!page.contains(&format!(r#"name="package" value="pkg_{number}""#)), "{page}");
     }
 }
 

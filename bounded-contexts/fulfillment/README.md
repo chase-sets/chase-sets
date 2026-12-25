@@ -108,7 +108,9 @@ stop at the first step. An API from before it would offer and buy a first label 
 only standing label is another label, and would ship a replaced label. An API of the first step
 cannot read a `confirmed-another` batch, so after a rollback to it an unfinished purchase of
 another label is neither bought nor shown until the second step is back, and the label it
-replaces does not ship meanwhile.
+replaces does not ship meanwhile. Only its seller's batch page settles a channel label purchase,
+and no scheduled job does, so nothing settles it in between. A label already bought that way
+cannot be printed from the first step either.
 
 The package another label ships as is not named by its order's record: its id is on the label's
 purchase (`packageId`). The native runners for channel records, order observations, tracking

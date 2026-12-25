@@ -189,7 +189,7 @@ pub fn BatchDocumentsPage<'a>(
                         class={Each}
                         open={documents.sheets.is_empty()
                             || documents.to_mark_shipped_count > 0
-                            || documents.packages.iter().any(|slip| slip.void_note.is_some())}
+                            || documents.packages.iter().any(|slip| slip.void_note.is_some() || slip.replaced || slip.replacing)}
                     >
                         <summary>{t.postage_docs_each_label()}</summary>
                         <ol class={Labels}>
