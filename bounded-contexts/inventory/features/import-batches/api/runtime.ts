@@ -67,9 +67,9 @@ import {
   findGradedEbayRows,
   getImportBatch,
   listImportBatches,
+  listItemIdsAheadOfStockList,
   listSharedStockRows,
   listStockEntries,
-  listUnlistedImportItemIds,
   type InventoryImportStockTarget,
   type InventoryImportBatchRow,
   type InventoryImportBatchDetail,
@@ -1749,9 +1749,9 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
 
   /**
    * The seller's entries of one stock as a row about to change it must see them: those in the stock list, then
-   * those an import created that the list doesn't show yet. Without the second kind, every row that comes
-   * before the list catches up would create an entry of its own. The lock makes rows for one stock take turns,
-   * so it must be taken in the transaction that writes the row's stock.
+   * those an import created that the list doesn't show yet. An entry the list is behind on is read from its own
+   * history. Otherwise a file imported again before the list catches up would count its stock twice. The lock
+   * makes rows for one stock take turns, so it must be taken in the transaction that writes the row's stock.
    */
   async function lockStockEntries(
     accountId: AccountId,
@@ -1763,15 +1763,18 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     await deps.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
       `inventory-import-stock/${accountId}/${key}`,
     ]);
-    // Read first, so an item the list picks up in between is still in one of the two.
-    const unlistedIds = await listUnlistedImportItemIds(deps.db, accountId, target);
-    const listed = (await readStockEntries(deps.db, accountId, [target])).get(key) ?? [];
-    const unlisted: StockEntry[] = [];
-    for (const itemId of unlistedIds) {
-      if (listed.some((entry) => entry.item_id === itemId)) continue;
+    // Asked first, so an item the list catches up on in between is still read from one of the two.
+    const aheadIds = await listItemIdsAheadOfStockList(deps.db, accountId, target);
+    const inList = (await readStockEntries(deps.db, accountId, [target])).get(key) ?? [];
+    const current = new Map<string, Pick<StockEntry, "total_quantity" | "held_quantity">>();
+    for (const itemId of aheadIds) {
       const stock = await items.readCurrentStock({ accountId, itemId }, context);
-      unlisted.push({ item_id: itemId, total_quantity: stock.totalQuantity, held_quantity: stock.heldQuantity });
+      current.set(itemId, { total_quantity: stock.totalQuantity, held_quantity: stock.heldQuantity });
     }
+    const listed = inList.map((entry) => ({ ...entry, ...current.get(entry.item_id) }));
+    for (const entry of inList) current.delete(entry.item_id);
+    // An import keeps no certificate number, so an entry it created names no card.
+    const unlisted = [...current].map(([item_id, stock]) => ({ item_id, ...stock, names_card: false }));
     return { listed, unlisted };
   }
 

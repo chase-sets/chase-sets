@@ -762,18 +762,29 @@ export async function listStockEntries(
 }
 
 /**
- * The items import rows wrote for one stock that the stock list doesn't show yet, oldest first. An item keeps
- * its Product and location, so the rows that wrote it still say which stock it is.
+ * The items of one stock that the stock list is behind on: listed ones with later events in their stream, then
+ * those import rows wrote that it doesn't show yet, oldest first. An item keeps its Product and location, so
+ * the rows that wrote it still say which stock it is.
  */
-export async function listUnlistedImportItemIds(
+export async function listItemIdsAheadOfStockList(
   db: PgQueryable,
   accountId: string,
   target: InventoryImportStockTarget,
 ): Promise<readonly string[]> {
   const result = await db.query<{ item_id: string }>(
-    `SELECT import_row.committed_inventory_item_id AS item_id
+    `SELECT item.item_id, NULL::timestamptz AS written_at
+     FROM inventory_items AS item
+     JOIN event_store_streams AS stream ON stream.stream_id = 'inventory.item-' || item.item_id
+     WHERE item.account_id = $1
+       AND item.storage_location_id = $2
+       AND item.catalog_catalog_item_id = $3
+       AND item.product_id = $4
+       AND stream.current_version > item.last_stream_version
+     UNION ALL
+     SELECT import_row.committed_inventory_item_id, min(import_row.committed_at)
      FROM inventory_import_batches AS batch
      JOIN inventory_import_batch_rows AS import_row ON import_row.batch_id = batch.batch_id
+     JOIN event_store_streams AS stream ON stream.stream_id = 'inventory.item-' || import_row.committed_inventory_item_id
      WHERE batch.account_id = $1
        AND import_row.storage_location_id = $2
        AND import_row.catalog_item_id = $3
@@ -784,7 +795,7 @@ export async function listUnlistedImportItemIds(
          SELECT 1 FROM inventory_items AS item WHERE item.item_id = import_row.committed_inventory_item_id
        )
      GROUP BY import_row.committed_inventory_item_id
-     ORDER BY min(import_row.committed_at), import_row.committed_inventory_item_id`,
+     ORDER BY written_at NULLS FIRST, item_id`,
     [accountId, target.storage_location_id, target.catalog_item_id, target.product_id],
   );
   return result.rows.map((row) => row.item_id);

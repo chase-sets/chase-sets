@@ -33,6 +33,10 @@ cat_seed_charizard_base_set,Main shelf,2,Raw,Near Mint,75.00,USD,box-a-001,125.0
 
 Use `storageLocation` for the visible active storage location name. `storageLocationId` is still accepted and is what the current-inventory export uses so reuploads target the exact same storage location.
 
+Location names are compared by their letters, accents and digits in any script. Case, spaces, punctuation and full-width forms make no difference. A name that fits more than one active location, or has no letter or digit, is refused.
+
+An import counts what earlier imports wrote even when the stock list has not caught up yet, so importing the same Replace file twice in a row sets the same totals. The check before Import still reads the list. It can refuse a row that the import would have accepted, but it never changes stock. An item just added by hand counts once the stock list shows it.
+
 Option columns may use Catalog dimension ids or visible dimension labels. Option values may use option ids, codes, or visible labels.
 
 `acquisitionCostAmount` and `acquisitionCostCurrencyCode` are optional, but must be supplied together. The currency is the seller-authored uppercase three-letter acquisition denomination; imports do not infer or convert it.

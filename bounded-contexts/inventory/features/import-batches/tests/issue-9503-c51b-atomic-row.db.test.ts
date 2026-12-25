@@ -697,6 +697,53 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
       expect(await readEntries(second.inventory)).toEqual([2]);
     });
 
+    it.each<{ name: string; files: readonly (readonly ["add" | "replace", number])[]; total: number }>([
+      {
+        name: "the same Replace file again",
+        files: [
+          ["replace", 3],
+          ["replace", 3],
+        ],
+        total: 3,
+      },
+      {
+        name: "a sold-out row",
+        files: [
+          ["add", 2],
+          ["replace", 0],
+        ],
+        total: 0,
+      },
+      {
+        name: "an Add row that takes away what was just added",
+        files: [
+          ["add", 4],
+          ["add", -5],
+        ],
+        total: 0,
+      },
+      {
+        name: "a Replace row after stock was taken away",
+        files: [
+          ["replace", 0],
+          ["replace", 2],
+        ],
+        total: 2,
+      },
+    ])("counts a change to a listed entry that the list is behind on for $name", async ({ files, total }) => {
+      await pools.inventory.query(
+        "INSERT INTO inventory_catalog_items (catalog_item_id, status) VALUES ($1, 'active')",
+        [card],
+      );
+      await stockItem(createInventoryServices(pools.inventory), "inv_c51b_listed", card, 1);
+      let last!: Awaited<ReturnType<typeof importRows>>;
+      for (const [mode, quantity] of files) {
+        last = await importRows(mode, [quantity]);
+        expect(last.rows).toMatchObject([{ status: "committed", committed_inventory_item_id: "inv_c51b_listed" }]);
+      }
+      expect(await readEntries(last.inventory)).toEqual([total]);
+    });
+
     it("is waited for while another worker still creates it", async () => {
       const first = await checkQuantities("add", [2]);
       const second = await checkQuantities("add", [3]);
@@ -1087,6 +1134,22 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
         [2, 1, "22222222"],
       ]);
       await importChecked(inventory, (await checkFile(inventory, "ebay-csv", file, "add")).batch_id);
+      expect(await totals()).toEqual([1, 1]);
+    });
+
+    it("keeps two graded cards when their file comes again before the stock list shows them", async () => {
+      const inventory = createInventoryServices(pools.inventory);
+      const file = slabs([
+        [1, 1, "11111111"],
+        [2, 1, "22222222"],
+      ]);
+      for (let time = 0; time < 2; time += 1) {
+        const { batch_id } = await checkFile(inventory, "ebay-csv", file);
+        const { jobId } = await commitRows(inventory, batch_id);
+        await inventory.importBatches.processNextImportBatchJob(claim);
+        expect((await inventory.importBatches.getImportBatchJob(jobId))?.status).toBe("completed");
+      }
+      await drainInventory(inventory);
       expect(await totals()).toEqual([1, 1]);
     });
 
