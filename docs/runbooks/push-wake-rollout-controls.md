@@ -7,7 +7,7 @@ This runbook covers the kill switches and rollout controls for the push-first pr
 No switch in this runbook removes durable correctness. Disabling any push path leaves intact:
 
 - Exact read-after-write waits: the read-consistency middleware's bounded durable polls against projection checkpoints run unconditionally; wake-before-wait only accelerates them.
-- Fallback polling: the worker `projections` runner group keeps draining every projection group on its poll interval regardless of wake configuration.
+- Fallback polling: the worker keeps polling every projection group regardless of wake configuration. Without wakes, a quiet group can take up to about 5s to notice a new event; see [Push-Wake Operations](./push-wake-operations.md).
 - Durable job and realtime SSE replay: both replay from durable rows/cursors and never depend on a wake being delivered.
 - Recovery: wake intents that nothing consumes are bounded by `expires_at` TTLs and reaped by the `work-signals.cleanup` runner; durable event rows remain the source of truth.
 

@@ -379,7 +379,7 @@ pnpm run ops release-health:report `
   --out .\artifacts\release-health\summary.md
 ```
 
-Staging capacity tuning is intentionally explicit. The current Terraform knobs are `staging_database_size`, `worker_instance_size_slug`, `worker_instance_count`, `worker_job_concurrency`, and `worker_database_pool_max`; their defaults keep staging representative enough for the shared full-platform environment. Change them only through a PR after the report shows passing production proof, passing projection freshness, passing connection-budget evidence, no staging abort or stale-skip cause under review, and at least 10 deployable release attempts. A healthy report may return `eligible-for-staging-capacity-downsize-review`, which means "open a deliberate PR for the proposed window," not "auto-downsize." If staging or production duration p95 exceeds 20 minutes while proof and budget checks pass, open a follow-up issue in the infrastructure milestone before changing Terraform.
+Staging capacity tuning is intentionally explicit. The staging database tier is the Terraform variable `staging_database_size`. Staging worker sizing is not in Terraform: `scripts/render-platform-helm-values.mjs` holds the worker's replica bounds (`doksStagingWorkerAutoscaling`), CPU and memory (`doksStagingWorkerResources`), and pool and concurrency settings such as `DATABASE_POOL_MAX` and `WORKER_PROJECTION_MAX_CONCURRENT_RUNNERS` (`doksStagingWorkerEnvOverrides`), and renders them into `infrastructure/helm/platform/values.staging.yaml`. The current values keep staging representative enough for the shared full-platform environment. Change them only through a PR after the report shows passing production proof, passing projection freshness, passing connection-budget evidence, no staging abort or stale-skip cause under review, and at least 10 deployable release attempts. A healthy report may return `eligible-for-staging-capacity-downsize-review`, which means "open a deliberate PR for the proposed window," not "auto-downsize." If staging or production duration p95 exceeds 20 minutes while proof and budget checks pass, open a follow-up issue in the infrastructure milestone before changing Terraform or the rendered values.
 
 Keep the shared platform image unless release-health data repeatedly shows that one deployable boundary causes disproportionate queue wait, staging duration, production duration, rollback cost, or operator recovery effort. The report keeps image splitting `deferred-shared-image` until at least three pressure signals recur in the reviewed evidence. A split image group must come with its own owner, dashboard, production marker, rollback path, and release-health gate before it reduces risk.
 
@@ -387,61 +387,17 @@ Operators inspect release state from CI evidence, not an in-app dashboard. The `
 
 ## Feature Rollout Controls
 
-Feature rollout for release-health is a delivery concern owned by CI (`.github/workflows`) and `scripts/`, not by the application. The rollout policy is a deterministic evaluation contract expressed in a release-health policy file and resolved by the deterministic rollout evaluator; the application does not persist, serve, or render that policy. Pre-launch, feature flags were not retained: a guarded capability was exposed by an explicit rollout policy and removed once it shipped. Product-surface flags are now governed separately by [ADR 0019: Feature Flags And Rollout Boundaries](../adr/0019-feature-flags-rollout-boundaries.md): flags may gate surfaces at composition edges, but never domain decisions or event semantics.
+The per-subject rollout policy this section used to describe is not available. Nothing in the repository reads a `feature-policy.json` file, and there is no rollout evaluator, account allowlist, account opt-out, percentage cohort or `killSwitchActive` field to set. Do not plan on any of them to limit or abort exposure. [ADR 0019: Feature Flags And Rollout Boundaries](../adr/0019-feature-flags-rollout-boundaries.md) records the accepted direction for product-surface flags: they may gate surfaces at composition edges, but never domain decisions or event semantics. Its flag provider is not implemented either.
 
-Supported primitives:
+The switches that exist:
 
-- Feature Rollout: named capability policy evaluated by environment and subject
-- Rollout Subject: account, membership, operator, or anonymous identity
-- Account Allowlist: enable a subject outside the percentage cohort
-- Account Opt-Out: disable a subject inside the percentage cohort
-- Percentage Rollout: deterministic cohort from 0 to 100
-- Kill Switch: disable the feature for every subject
+- **Environment values.** A capability is opened or closed for a whole environment by a value in `infrastructure/helm/platform/runtime-values.json` or `scripts/render-platform-helm-values.mjs`, for example `CHASE_SETS_CHECKOUT_CLOSED` and `CHASE_SETS_OFFER_LIFECYCLE_OPEN`. Edit the source, re-render with `node scripts/render-platform-helm-values.mjs`, and ship through Platform Deploy; a source edit alone changes nothing at runtime. See [Deployment Transitions](./deployment-transitions.md).
+- **Push-wake kill switches.** See the [kill-switch matrix](./push-wake-rollout-controls.md#kill-switch-matrix).
+- **Outbound channel work.** The `channels.outbound-kill-switch` platform policy; see [Channels Pilot Operations](./channels-pilot-operations.md#operator-kill-switch-for-outbound-work).
+- **Beta admission.** The `public-presence.beta-waves` policy decides who enters beta; see [Beta Wave Exposure](./beta-wave-exposure.md).
+- **Production promotion.** The release lock in [Release Locks](#release-locks) holds production deploys.
 
-A rollout policy is authored as a `feature-policy.json` file under `artifacts/release-health` and resolved by the deterministic rollout evaluator before any exposure widens. Example Stage 2 rollout policy for the first guarded capability:
-
-```json
-{
-  "environment": "production",
-  "featureKey": "pricing.account-repricing",
-  "percentage": 0,
-  "allowSubjects": ["account:acc_canary"],
-  "optOutSubjects": [],
-  "killSwitchActive": false,
-  "reason": "Stage 2 account canary for pricing.account-repricing",
-  "reference": "https://github.com/todd-skelton/chase-sets/pull/<pr>"
-}
-```
-
-Evaluation order:
-
-1. Kill switch disables the feature for every subject.
-2. Account opt-out disables the feature for that subject.
-3. Account allowlist enables the feature for that subject.
-4. Percentage rollout enables the feature when the deterministic subject bucket is below the percentage.
-5. Otherwise the feature remains disabled.
-
-Percentage cohorts must be deterministic and monotonic. Increasing from 10% to 20% keeps the first 10% enabled and only adds subjects.
-
-Initial candidate guarded capabilities:
-
-- `pricing.account-repricing`, currently the first real bounded-context consumer
-- production marketplace public checkout by account cohort after launch
-- UCP agentic write capabilities by account or operator cohort
-- live payout actions by operator-controlled seller accounts
-- postage provider label purchase by operator-controlled accounts
-
-Abort a rollout by setting `killSwitchActive=true` for the feature policy. Remove a subject by deleting it from `allowSubjects`; opt-out a subject with `optOutSubjects` when the percentage cohort would otherwise include them. Do not expand `percentage` above `0` until release-health evidence is green for the allowlisted account cohort.
-
-Hold any allowlisted account cohort to these policy preconditions before a percentage rollout widens exposure:
-
-- every cohort subject is an `account:<id>` subject
-- every cohort subject is explicitly allowlisted
-- `percentage` remains `0`
-- `killSwitchActive` is false
-- no cohort subject is in `optOutSubjects`
-
-Any policy that violates these preconditions must be corrected with the kill switch or allowlist/opt-out controls before exposing more traffic.
+None of these selects individual accounts or a percentage of traffic. To abort a rollout, use the switch that owns the capability. A capability without a switch is withdrawn by a release: revert the change, or follow the [rollback procedure](./doks-platform-operations.md#rollback).
 
 ## Production Gate Categories
 
@@ -453,7 +409,7 @@ Production gates must block the smallest surface they protect.
 | One-time or rare launch gates | Marketplace launch evidence, public presence copy audit, policy page review, launch supply measurement | No after posture is unchanged | Yes |
 | Provider/live-money gates | Stripe live keys, Stripe money operations evidence, EasyPost production evidence, SES transactional evidence | No for unrelated routine deploys | Yes for enabling or expanding live provider behavior |
 | Tax gates | Tax readiness evidence and `TAX_PROVIDER_BACKED_QUOTES_REQUIRED` posture | No for unrelated routine deploys | Yes for public checkout and tax-affecting changes |
-| Feature rollout gates | rollout percentage, allowlist, opt-out, kill switch | No | Yes |
+| Capability switches | per-environment capability values, platform policy kill switches | No | Yes |
 | Emergency recovery gates | release lock bypass, emergency reference, rollback owner | Only during lock or emergency | Yes |
 
 Examples:
@@ -514,6 +470,6 @@ The readiness output is a `rollback-readiness/v1` artifact. A passing readiness 
 
 ## Current Deferred Work
 
-The repository now contains the release-lock check, release-lock command generator, deterministic rollout evaluator, release-health report generator, merge-queue-enabled PR validation, and production release-health artifact emission with GitHub API-backed queue, staging, production, canary, and drift timing. All of this lives in CI (`.github/workflows`), `scripts/`, and `infrastructure/`; the application does not host release dashboards, release controls, or rollout-policy surfaces. The next implementation steps are:
+The repository now contains the release-lock check, release-lock command generator, release-health report generator, merge-queue-enabled PR validation, and production release-health artifact emission with GitHub API-backed queue, staging, production, canary, and drift timing. All of this lives in CI (`.github/workflows`), `scripts/`, and `infrastructure/`; the application does not host release dashboards, release controls, or rollout-policy surfaces. The next implementation steps are:
 
 - tune merge queue batch size only after at least 10 deployable release-health records meet the SLO posture in this runbook
