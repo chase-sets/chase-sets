@@ -25,6 +25,8 @@ use tokio_postgres::{
     types::{FromSql, ToSql},
 };
 
+pub mod due;
+
 const ACCEPTED: &str = "channels.order-fulfillment-observation.accepted";
 const STATUS_CHANGED: &str = "channels.order-fulfillment-observation.status-changed";
 /// Reads older than this may have lost their payload to retention.
@@ -283,7 +285,7 @@ fn stopped(stop: Stop) -> Error {
 
 async fn apply(handler: &mut Handler<'_>, row: &Fact) -> Result<(), Error> {
     match connection(row).map_err(stopped)? {
-        Some(connection) => interpret_connection(handler, connection).await,
+        Some(connection) => interpret_connection(handler, connection).await.map(drop),
         None => Ok(()),
     }
 }
@@ -355,11 +357,11 @@ async fn consumer(handler: &Handler<'_>, connection: &str) -> Result<Option<Stri
 }
 
 /// `interpretConnection`: the connection's unsettled reads and the next page of
-/// its sweep, in the order they were admitted.
+/// its sweep, in the order they were admitted. How many it settled or moved.
 pub async fn interpret_connection(
     handler: &mut Handler<'_>,
     connection: &str,
-) -> Result<(), Error> {
+) -> Result<u64, Error> {
     let stored = consumer(handler, connection).await?;
     page::opaque(connection).map_err(stopped)?;
     let cursor = match stored.as_deref() {
@@ -371,16 +373,16 @@ pub async fn interpret_connection(
     rows(handler, PAGE_UNDO, &[]).await?;
     rows(handler, PAGE_END, &[]).await?;
     let Some((page, next)) = read else {
-        return Ok(());
+        return Ok(0);
     };
     let lock = format!("channels.fulfillment:{connection}");
     rows(handler, LOCK, &[&lock]).await?;
     if consumer(handler, connection).await? != stored {
-        return Ok(());
+        return Ok(0);
     }
     let found = rows(handler, CONNECTION, &[&connection]).await?;
     let Some(row) = found.first() else {
-        return Ok(());
+        return Ok(0);
     };
     let account: String = get(row, 0)?;
     let scope = Scope {
@@ -410,14 +412,15 @@ pub async fn interpret_connection(
     for event in page {
         events.insert(event.sequence, event);
     }
+    let mut changed = 0;
     for event in events.values() {
-        interpret(handler, &scope, event).await?;
+        changed += interpret(handler, &scope, event).await?;
     }
     let next = next.map(|next| next.encode(connection));
     if next != stored {
         execute(handler, MOVE_CONSUMER, &[&connection, &next]).await?;
     }
-    Ok(())
+    Ok(changed)
 }
 
 /// `new Date(clock_timestamp()::text)`.
@@ -475,16 +478,16 @@ struct Reading<'a> {
     digest: &'a str,
 }
 
-/// `interpret`.
+/// `interpret`: 1 when the read's own row changed.
 async fn interpret(
     handler: &mut Handler<'_>,
     scope: &Scope<'_>,
     event: &Event,
-) -> Result<(), Error> {
+) -> Result<u64, Error> {
     if let Some(row) = rows(handler, STATE, &[&event.id]).await?.first()
         && !matches!(get::<&str>(row, 0)?, "awaiting-sale" | "sale-absent")
     {
-        return Ok(());
+        return Ok(0);
     }
     let age = scope.now.timestamp_millis() - event.received.timestamp_millis();
     let payload = match &event.payload {
@@ -492,15 +495,15 @@ async fn interpret(
         // Expired bytes cannot be read again from anywhere.
         _ => {
             execute(handler, EXPIRE, &[&event.id, &scope.now]).await?;
-            return Ok(());
+            return Ok(0);
         }
     };
     let Some(observation) = observation::read(payload).map_err(stopped)? else {
-        return Ok(());
+        return Ok(0);
     };
     let digest = hash(observation.value);
     if composed_reference(observation.reference, &digest) != event.reference {
-        return Ok(());
+        return Ok(0);
     }
     let reading = Reading {
         scope,
@@ -567,7 +570,7 @@ impl Reading<'_> {
         handler: &Handler<'_>,
         state: &str,
         reason: Option<&str>,
-    ) -> Result<(), Error> {
+    ) -> Result<u64, Error> {
         let Scope {
             account,
             connection,
@@ -592,18 +595,19 @@ impl Reading<'_> {
             received,
             now,
         ];
-        execute(handler, SAVE, &values).await?;
-        reconcile_attention(handler, self.scope, order).await
+        let saved = execute(handler, SAVE, &values).await?;
+        reconcile_attention(handler, self.scope, order).await?;
+        Ok(saved)
     }
 
-    async fn unaccepted(&self, handler: &Handler<'_>) -> Result<(), Error> {
+    async fn unaccepted(&self, handler: &Handler<'_>) -> Result<u64, Error> {
         self.save(handler, "refused", Some("accepted-reference-required"))
             .await
     }
 
     /// An order that ended before it was accepted leaves nothing to pack, so
     /// its earlier reads stop waiting.
-    async fn end(&self, handler: &Handler<'_>) -> Result<(), Error> {
+    async fn end(&self, handler: &Handler<'_>) -> Result<u64, Error> {
         let Scope {
             account,
             connection,
@@ -631,7 +635,7 @@ impl Reading<'_> {
     }
 
     /// A later read of an accepted order.
-    async fn follow(&self, handler: &mut Handler<'_>, order: &Order) -> Result<(), Error> {
+    async fn follow(&self, handler: &mut Handler<'_>, order: &Order) -> Result<u64, Error> {
         let observation = self.observation;
         if observation.full.is_some()
             && order.content.as_deref() != Some(&content_digest(observation.value))
@@ -653,8 +657,15 @@ impl Reading<'_> {
             return Err(Error::Handler);
         }
         if order.status != status {
-            self.publish(handler, STATUS_CHANGED, json!({ "status": status }))
-                .await?;
+            let says = json!({ "status": status });
+            publish(
+                handler,
+                self.scope,
+                observation.reference,
+                STATUS_CHANGED,
+                says,
+            )
+            .await?;
         }
         self.save(handler, "accepted", None).await
     }
@@ -665,96 +676,144 @@ impl Reading<'_> {
         full: &Full<'_>,
         lines: Vec<Value>,
         revision: Option<i64>,
-    ) -> Result<(), Error> {
-        let Scope {
-            account,
-            connection,
-            now,
-        } = self.scope;
-        let observation = self.observation;
-        let order = &observation.reference;
-        let status = observation.status.as_str();
-        let values: [&(dyn ToSql + Sync); 9] = [
-            connection,
-            order,
-            account,
-            &status,
-            &content_digest(observation.value),
-            &self.event.sequence,
-            now,
-            &js::stringify(observation.provider_status),
-            &revision,
-        ];
-        if execute(handler, ACCEPT, &values).await? != 1 {
-            return Err(Error::Handler);
-        }
-        let mut payload = json!({
-            "status": status,
-            "orderedAt": full.ordered_at,
-            "acceptedAt": iso_millis(*now).ok_or(Error::State)?,
-            "shippingOption": full.shipping_option,
-            // The buyer's address stays with the connector's read, which expires.
-            "shipTo": null,
-            "lines": lines,
-            "productAmount": full.product_amount,
-            "shippingAmount": full.shipping_amount,
-            "currencyCode": "USD",
-        });
-        if full.channel_label {
-            payload["label"] = "channel".into();
-        }
-        self.publish(handler, ACCEPTED, payload).await?;
-        execute(
+    ) -> Result<u64, Error> {
+        let accepted = Accepted {
+            observation: self.observation,
+            full,
+            lines,
+            sequence: self.event.sequence,
+            revision,
+        };
+        accept_order(handler, self.scope, accepted).await?;
+        stop_waiting(
             handler,
-            SUPERSEDE,
-            &[connection, order, now, &self.event.sequence],
+            self.scope,
+            self.observation.reference,
+            self.event.sequence,
         )
         .await?;
         self.save(handler, "accepted", None).await
     }
-
-    /// `publishOrderFulfillment`: the order's identity and `says`.
-    async fn publish(
-        &self,
-        handler: &mut Handler<'_>,
-        kind: &'static str,
-        mut says: Value,
-    ) -> Result<(), Error> {
-        let identity = json!({
-            "accountId": self.scope.account,
-            "connectionId": self.scope.connection,
-            "providerKey": "tcgplayer",
-            "externalOrderReference": self.observation.reference,
-        });
-        let stream = format!("channels.order-fulfillment-{}", hash(&identity));
-        if let (Value::Object(payload), Value::Object(identity)) = (&mut says, identity) {
-            payload.extend(identity);
-        }
-        let loaded = match rows(handler, HEAD, &[&stream]).await?.first() {
-            Some(row) => get(row, 0)?,
-            None => 0,
-        };
-        let context = Context {
-            audit: Audit {
-                tenant_id: "tnt_channels_worker".into(),
-                performed_by_user_id: "usr_channels_worker".into(),
-                for_account_id: self.scope.account.into(),
-            },
-            trace_id: None,
-            span_id: None,
-            parent_span_id: None,
-            trace_state: None,
-        };
-        let payload = says;
-        handler
-            .append(&context, &stream, loaded, &[Decided { kind, payload }])
-            .await
-    }
 }
 
-/// `resolveLines`'s answer.
-enum Lines {
-    Resolved(Vec<Value>),
+/// An order on its way to Fulfillment.
+struct Accepted<'a> {
+    observation: &'a Observation<'a>,
+    full: &'a Full<'a>,
+    lines: Vec<Value>,
+    /// The newest read it follows.
+    sequence: i64,
+    /// Of what Channels already keeps of it.
+    revision: Option<i64>,
+}
+
+/// `acceptOrder`: the order is recorded as accepted and handed to Fulfillment.
+async fn accept_order(
+    handler: &mut Handler<'_>,
+    scope: &Scope<'_>,
+    accepted: Accepted<'_>,
+) -> Result<(), Error> {
+    let Scope {
+        account,
+        connection,
+        now,
+    } = scope;
+    let Accepted {
+        observation,
+        full,
+        lines,
+        sequence,
+        revision,
+    } = accepted;
+    let order = &observation.reference;
+    let status = observation.status.as_str();
+    let values: [&(dyn ToSql + Sync); 9] = [
+        connection,
+        order,
+        account,
+        &status,
+        &content_digest(observation.value),
+        &sequence,
+        now,
+        &js::stringify(observation.provider_status),
+        &revision,
+    ];
+    if execute(handler, ACCEPT, &values).await? != 1 {
+        return Err(Error::Handler);
+    }
+    let mut payload = json!({
+        "status": status,
+        "orderedAt": full.ordered_at,
+        "acceptedAt": iso_millis(*now).ok_or(Error::State)?,
+        "shippingOption": full.shipping_option,
+        // The buyer's address stays with the connector's read, which expires.
+        "shipTo": null,
+        "lines": lines,
+        "productAmount": full.product_amount,
+        "shippingAmount": full.shipping_amount,
+        "currencyCode": "USD",
+    });
+    if full.channel_label {
+        payload["label"] = "channel".into();
+    }
+    publish(handler, scope, observation.reference, ACCEPTED, payload).await
+}
+
+/// `stopWaiting`: an accepted order leaves nothing for its earlier reads to
+/// wait for.
+async fn stop_waiting(
+    handler: &Handler<'_>,
+    scope: &Scope<'_>,
+    order: &str,
+    before: i64,
+) -> Result<(), Error> {
+    let values: [&(dyn ToSql + Sync); 4] = [&scope.connection, &order, &scope.now, &before];
+    execute(handler, SUPERSEDE, &values).await?;
+    Ok(())
+}
+
+/// `publishOrderFulfillment`: the order's identity and `says`.
+async fn publish(
+    handler: &mut Handler<'_>,
+    scope: &Scope<'_>,
+    order: &str,
+    kind: &'static str,
+    mut says: Value,
+) -> Result<(), Error> {
+    let identity = json!({
+        "accountId": scope.account,
+        "connectionId": scope.connection,
+        "providerKey": "tcgplayer",
+        "externalOrderReference": order,
+    });
+    let stream = format!("channels.order-fulfillment-{}", hash(&identity));
+    if let (Value::Object(payload), Value::Object(identity)) = (&mut says, identity) {
+        payload.extend(identity);
+    }
+    let loaded = match rows(handler, HEAD, &[&stream]).await?.first() {
+        Some(row) => get(row, 0)?,
+        None => 0,
+    };
+    let context = Context {
+        audit: Audit {
+            tenant_id: "tnt_channels_worker".into(),
+            performed_by_user_id: "usr_channels_worker".into(),
+            for_account_id: scope.account.into(),
+        },
+        trace_id: None,
+        span_id: None,
+        parent_span_id: None,
+        trace_state: None,
+    };
+    let payload = says;
+    handler
+        .append(&context, &stream, loaded, &[Decided { kind, payload }])
+        .await
+}
+
+/// `resolveLines`'s answer for an order's lines, or for one of them.
+enum Lines<T> {
+    Resolved(T),
     Waiting(&'static str),
     Refused(&'static str),
 }
@@ -765,75 +824,117 @@ async fn resolve_lines(
     scope: &Scope<'_>,
     observation: &Observation<'_>,
     full: &Full<'_>,
-) -> Result<Lines, Error> {
+) -> Result<Lines<Vec<Value>>, Error> {
     let mut lines = Vec::with_capacity(full.lines.len());
     for line in &full.lines {
-        if line_identity(observation.reference, line) != line.identity {
-            return Ok(Lines::Waiting("sale-not-found"));
+        match resolve_line(handler, scope, observation, full, line).await? {
+            Lines::Resolved(line) => lines.push(line),
+            Lines::Waiting(reason) => return Ok(Lines::Waiting(reason)),
+            Lines::Refused(reason) => return Ok(Lines::Refused(reason)),
         }
-        let Some((listing, item)) = sale_target(handler, scope, line, full.ordered_at).await?
-        else {
-            return Ok(Lines::Waiting("unmapped"));
-        };
-        let found = rows(
-            handler,
-            SALE,
-            &[&scope.connection, &"tcgplayer", &line.identity],
-        )
-        .await?;
-        let row = match found.as_slice() {
-            [] => return Ok(Lines::Waiting("sale-not-found")),
-            [row] => row,
-            _ => return Ok(Lines::Refused("ambiguous-sale")),
-        };
-        let (sale, fingerprint): (Value, &str) = (get(row, 0)?, get(row, 1)?);
-        let is = |name: &str, text: &str| sale.get(name).and_then(Value::as_str) == Some(text);
-        let sold = sale.get("requestedQuantity").and_then(Value::as_f64);
-        if !is("accountId", scope.account)
-            || !is("inventoryItemId", &item)
-            || sold.is_none()
-            || sold != line.quantity.as_f64()
-            || fingerprint != sale_fingerprint(line, &full.sold_at)
-        {
-            return Ok(Lines::Refused("sale-facts-mismatch"));
-        }
-        let named = rows(handler, LISTING, &[&listing, &scope.account]).await?;
-        let Some(row) = named.first() else {
-            return Ok(Lines::Waiting("unmapped"));
-        };
-        let title: Option<&str> = get(row, 2)?;
-        let Some(title) = title.filter(|title| !title.is_empty()) else {
-            return Ok(Lines::Waiting("unmapped"));
-        };
-        let mut resolved = json!({
-            "inventoryItemId": item,
-            "catalogItemId": get::<Option<&str>>(row, 0)?,
-            "productId": get::<Option<&str>>(row, 1)?,
-            "itemTitle": title,
-            "quantity": line.quantity,
-            "unitPriceAmount": line.unit_price,
-        });
-        // One the stored sale does not have stays out of the JSON.
-        for name in ["saleKey", "storageLocationId"] {
-            if let Some(kept) = sale.get(name) {
-                resolved[name] = kept.clone();
-            }
-        }
-        lines.push(resolved);
     }
     Ok(Lines::Resolved(lines))
 }
 
-/// `resolveTcgplayerOrderSaleTarget`: the listing and the item a sale of the
-/// line's SKU at `sold` comes from, none when Chase Sets cannot say. A listing
-/// that has given the SKU's row up since the sale comes before the one that
-/// holds it now.
+async fn resolve_line(
+    handler: &Handler<'_>,
+    scope: &Scope<'_>,
+    observation: &Observation<'_>,
+    full: &Full<'_>,
+    line: &Line<'_>,
+) -> Result<Lines<Value>, Error> {
+    if line_identity(observation.reference, line) != line.identity {
+        return Ok(Lines::Waiting("sale-not-found"));
+    }
+    let Some(target) = sale_target(handler, scope, line, full.ordered_at).await? else {
+        return Ok(Lines::Waiting("unmapped"));
+    };
+    let found = rows(
+        handler,
+        SALE,
+        &[&scope.connection, &"tcgplayer", &line.identity],
+    )
+    .await?;
+    let row = match found.as_slice() {
+        [] => return Ok(Lines::Waiting("sale-not-found")),
+        [row] => row,
+        _ => return Ok(Lines::Refused("ambiguous-sale")),
+    };
+    let (sale, fingerprint): (Value, &str) = (get(row, 0)?, get(row, 1)?);
+    let is = |name: &str, text: &str| sale.get(name).and_then(Value::as_str) == Some(text);
+    let sold = sale.get("requestedQuantity").and_then(Value::as_f64);
+    if !is("accountId", scope.account)
+        || !is("inventoryItemId", &target.item)
+        || sold.is_none()
+        || sold != line.quantity.as_f64()
+        || fingerprint != sale_fingerprint(line, &full.sold_at)
+    {
+        return Ok(Lines::Refused("sale-facts-mismatch"));
+    }
+    let Some(listed) = listed_item(handler, scope, &target.listing).await? else {
+        return Ok(Lines::Waiting("unmapped"));
+    };
+    let mut resolved = json!({
+        "inventoryItemId": target.item,
+        "catalogItemId": listed.catalog_item,
+        "productId": listed.product,
+        "itemTitle": listed.title,
+        "quantity": line.quantity,
+        "unitPriceAmount": line.unit_price,
+    });
+    // One the stored sale does not have stays out of the JSON.
+    for name in ["saleKey", "storageLocationId"] {
+        if let Some(kept) = sale.get(name) {
+            resolved[name] = kept.clone();
+        }
+    }
+    Ok(Lines::Resolved(resolved))
+}
+
+/// What a listing sells and what it calls it.
+struct Listed {
+    catalog_item: Option<String>,
+    product: Option<String>,
+    title: String,
+}
+
+/// `readListedItem`, none for one without a title.
+async fn listed_item(
+    handler: &Handler<'_>,
+    scope: &Scope<'_>,
+    listing: &str,
+) -> Result<Option<Listed>, Error> {
+    let named = rows(handler, LISTING, &[&listing, &scope.account]).await?;
+    let Some(row) = named.first() else {
+        return Ok(None);
+    };
+    let title: Option<String> = get(row, 2)?;
+    let Some(title) = title.filter(|title| !title.is_empty()) else {
+        return Ok(None);
+    };
+    Ok(Some(Listed {
+        catalog_item: get(row, 0)?,
+        product: get(row, 1)?,
+        title,
+    }))
+}
+
+/// Where a sold card comes from.
+struct Target {
+    listing: String,
+    item: String,
+    location: String,
+}
+
+/// `resolveTcgplayerOrderSaleTarget`: where a sale of the line's SKU at `sold`
+/// comes from, none when Chase Sets cannot say. A listing that has given the
+/// SKU's row up since the sale comes before the one that holds it now.
 async fn sale_target(
     handler: &Handler<'_>,
     scope: &Scope<'_>,
     line: &Line<'_>,
     sold: &str,
-) -> Result<Option<(String, String)>, Error> {
+) -> Result<Option<Target>, Error> {
     let earlier = rows(handler, EARLIER, &[&scope.connection, &line.sku, &sold]).await?;
     let found = match earlier.as_slice() {
         [] => {
@@ -862,19 +963,23 @@ async fn sale_target(
             return Ok(None);
         }
     }
-    let location: Option<&str> = get(row, 7)?;
+    let location: Option<String> = get(row, 7)?;
     let bindings: Option<Value> = get(row, 8)?;
-    let bound = location.filter(|id| !id.is_empty()).is_some_and(|id| {
+    let bound = |id: &String| {
         let bindings = bindings.as_ref().and_then(Value::as_array);
         bindings.is_some_and(|all| {
             all.iter()
                 .any(|binding| binding.get("storageLocationId").and_then(Value::as_str) == Some(id))
         })
-    });
-    if !bound {
+    };
+    let Some(location) = location.filter(|id| !id.is_empty()).filter(bound) else {
         return Ok(None);
-    }
-    Ok(Some((get(row, 5)?, get(row, 6)?)))
+    };
+    Ok(Some(Target {
+        listing: get(row, 5)?,
+        item: get(row, 6)?,
+        location,
+    }))
 }
 
 /// Whether the seller settled the order's stock by hand: `sellerOrderAnswer`'s

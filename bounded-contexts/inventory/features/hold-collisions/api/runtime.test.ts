@@ -197,6 +197,7 @@ function createRecoveryHarness(
   return {
     context,
     createServices,
+    db,
     eventStore,
     idempotencyRows,
     readAllEvents,
@@ -314,6 +315,28 @@ describe("inventory hold collision runtime", () => {
     ).toHaveLength(1);
     expect(readAllEvents().filter((event) => event.eventType === "inventory.hold-collision-recorded")).toHaveLength(1);
     expect(harness.releaseCount).toBe(0);
+  });
+
+  it("reports why a sale failed even when its claim cannot be released", async () => {
+    const harness = createRecoveryHarness();
+    await harness.seedItem();
+    const query = harness.db.query.getMockImplementation()!;
+    harness.db.query.mockImplementation(async (sql, values) => {
+      if (sql.includes("DELETE FROM inventory_item_adjustment_idempotency")) {
+        throw new Error("claim release failed");
+      }
+      return query(sql, values);
+    });
+    const services = harness.createServices({
+      ...harness.eventStore,
+      appendToStreams: async () => {
+        throw new Error("sale append failed");
+      },
+    });
+
+    await expect(services.reduceItem(harness.request("failed-release"), harness.context)).rejects.toThrow(
+      "sale append failed",
+    );
   });
 
   it("does not adopt a different key's otherwise identical offline sale", async () => {
