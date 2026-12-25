@@ -364,7 +364,7 @@ const WALLET_MAX_COMMIT_ATTEMPTS = 5;
  * state member, a different calculation. A snapshot of another version is ignored and the wallet is
  * replayed in full, so an image never decides money from a state another image folded differently.
  */
-export const WALLET_SNAPSHOT_SCHEMA_VERSION = 1;
+export const WALLET_SNAPSHOT_SCHEMA_VERSION = 2;
 /**
  * A wallet keeps every ledger entry, and folding one event copies them all, so a full replay grows with the
  * square of the history. A command folds only the events since the last snapshot. The snapshot holds every
