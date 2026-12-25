@@ -6,6 +6,7 @@
 //! is its own form, so none needs a script; the remedy lifecycle, Other actions and the full case
 //! context are `<details>`.
 use platform::{
+    buttons::{destructive, outline, primary},
     theme::gap_1,
     ui::{
         stack::{Gap, StackStart},
@@ -26,6 +27,7 @@ use crate::{
         RemedyWorkflow, Row, STATUSES, attachment_id, countdown, url,
     },
     text::{Pilot, Sup},
+    views::toned_by_name,
 };
 
 /// The sheet's title, which names it.
@@ -113,14 +115,7 @@ fn when(t: Sup, at: Option<&str>) -> String {
 /// A pill (`Badge`): its words and its tone.
 #[component(css = RequestsPage)]
 fn Tag<'a>(words: &'a str, tone: &'a str) -> impl Render {
-    html! {
-        match tone {
-            "danger" => <span class={(Pill, Danger)}>{words}</span>,
-            "warning" => <span class={(Pill, Warning)}>{words}</span>,
-            "success" => <span class={(Pill, Success)}>{words}</span>,
-            _ => <span class={(Pill, Neutral)}>{words}</span>,
-        }
-    }
+    html! { <span class={(toned_by_name(tone), Whole)}>{words}</span> }
 }
 
 /// A deadline's countdown and its time (`SupportDeadlineCountdown`).
@@ -166,7 +161,7 @@ fn Order<'a>(t: Sup, order_id: &'a str, marketplace: Option<&'a str>) -> impl Re
                     </a>
                 </span>
             } else {
-                <Tag words={t.ops_order_marketplace_link_unavailable()} tone="warning" />
+                <span class={(Small, Words)}>{t.ops_order_marketplace_link_unavailable()}</span>
             }
         </span>
     }
@@ -293,8 +288,8 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
                     </select>
                 </label>
                 <div class={Actions}>
-                    <button type="submit" class={Button}>{t.ops_apply_filters()}</button>
-                    <a class={(Button, Secondary)} href={url::Requests::default()}>{t.ops_clear_filters()}</a>
+                    <button type="submit" class={primary()}>{t.ops_apply_filters()}</button>
+                    <a class={outline()} href={url::Requests::default()}>{t.ops_clear_filters()}</a>
                 </div>
             </form>
             if !chips.is_empty() {
@@ -309,7 +304,7 @@ pub fn RequestsPage<'a>(t: Sup, p: Pilot, screen: &'a QueueScreen, now: SystemTi
                     {t.ops_queue_count(crate::text::sup::OpsQueueCount { count: screen.queue.count, total: screen.queue.total })}
                 </p>
                 <form method="post" action={&here}>
-                    <button type="submit" class={Button} disabled={screen.unavailable}>{t.ops_escalate_overdue()}</button>
+                    <button type="submit" class={primary()} disabled={screen.unavailable}>{t.ops_escalate_overdue()}</button>
                 </form>
             </div>
             if screen.queue.items.is_empty() {
@@ -482,6 +477,12 @@ fn RequestSheet<'a>(
                     <dt>{t.ops_accounts()}</dt>
                     <dd class={Words}>{format!("{} / {}", detail.buyer_account_id, detail.seller_account_id)}</dd>
                 </div>
+                if let Some(words) = detail.return_shipping.as_ref().and_then(|r| r.unsettled_label(t)) {
+                    <div>
+                        <dt>{t.ops_return_label()}</dt>
+                        <dd>{words}</dd>
+                    </div>
+                }
             </dl>
             if detail.adjudicating() {
                 <Adjudication t={t} detail={detail} />
@@ -728,7 +729,7 @@ fn Proposal<'a>(t: Sup, propose: &'a ActionOffer, screen: &'a QueueScreen, detai
             <div class={Actions}>
                 <button
                     type="submit"
-                    class={(Button, Secondary)}
+                    class={outline()}
                     name={f.intent}
                     value="preview-remedy"
                     disabled={!propose.allowed}
@@ -737,7 +738,7 @@ fn Proposal<'a>(t: Sup, propose: &'a ActionOffer, screen: &'a QueueScreen, detai
                 </button>
                 <button
                     type="submit"
-                    class={Button}
+                    class={primary()}
                     name={f.intent}
                     value="propose-remedy"
                     disabled={!propose.allowed || screen.remedy_preview.is_none()}
@@ -836,7 +837,7 @@ fn Workflow<'a>(
                         <span>{t.ops_remedy_evidence_references()}</span>
                         <textarea name={f.evidence_references} rows="2" required></textarea>
                     </label>
-                    <button type="submit" class={Button} name={f.intent} value="approve-remedy" disabled={!approve.allowed}>
+                    <button type="submit" class={primary()} name={f.intent} value="approve-remedy" disabled={!approve.allowed}>
                         {t.ops_remedy_approve_submit()}
                     </button>
                 </form>
@@ -878,7 +879,7 @@ fn Workflow<'a>(
                     </label>
                     <button
                         type="submit"
-                        class={(Button, Secondary)}
+                        class={outline()}
                         name={f.intent}
                         value="request-remedy-correction"
                         disabled={!correct.allowed}
@@ -970,7 +971,7 @@ fn EffectEntry<'a>(
                         <span>{t.ops_remedy_rationale()}</span>
                         <textarea name={f.rationale} rows="2" required></textarea>
                     </label>
-                    <button type="submit" class={Button} name={f.intent} value="retry-remedy-effect" disabled={!retry.allowed}>
+                    <button type="submit" class={primary()} name={f.intent} value="retry-remedy-effect" disabled={!retry.allowed}>
                         {t.ops_remedy_retry_submit()}
                     </button>
                 </form>
@@ -994,7 +995,7 @@ fn EffectEntry<'a>(
                     </label>
                     <button
                         type="submit"
-                        class={(Button, Secondary)}
+                        class={outline()}
                         name={f.intent}
                         value="waive-remedy-effect"
                         disabled={!waive.allowed}
@@ -1013,7 +1014,7 @@ fn EffectEntry<'a>(
                     </label>
                     <button
                         type="submit"
-                        class={Button}
+                        class={primary()}
                         name={f.intent}
                         value="release-remedy-refund"
                         disabled={!release.allowed}
@@ -1291,7 +1292,7 @@ fn CaseForm<'a>(t: Sup, action: CaseAction, detail: &'a Detail, href: &'a str) -
                         <span>{t.ops_response_summary()}</span>
                         <textarea name={f.summary} rows="3" required></textarea>
                     </label>
-                    <button type="submit" class={Button}>{t.ops_response_submit()}</button>
+                    <button type="submit" class={primary()}>{t.ops_response_submit()}</button>
                 }
                 CaseAction::Escalate => {
                     <input type="hidden" name={f.intent} value="escalate">
@@ -1299,7 +1300,7 @@ fn CaseForm<'a>(t: Sup, action: CaseAction, detail: &'a Detail, href: &'a str) -
                         <span>{t.ops_escalate_reason()}</span>
                         <textarea name={f.reason} rows="3" required></textarea>
                     </label>
-                    <button type="submit" class={(Button, Secondary)}>{t.ops_escalate_submit()}</button>
+                    <button type="submit" class={outline()}>{t.ops_escalate_submit()}</button>
                 }
                 CaseAction::Resolve => {
                     <input type="hidden" name={f.intent} value="resolve">
@@ -1340,7 +1341,7 @@ fn CaseForm<'a>(t: Sup, action: CaseAction, detail: &'a Detail, href: &'a str) -
                             <option value="insufficient-evidence">{t.ops_resolve_evidence_basis_insufficient_evidence()}</option>
                         </select>
                     </label>
-                    <button type="submit" class={Button}>{t.ops_resolve_submit()}</button>
+                    <button type="submit" class={primary()}>{t.ops_resolve_submit()}</button>
                 }
             }
         </form>
@@ -1369,7 +1370,7 @@ fn OtherActions<'a>(t: Sup, detail: &'a Detail, recommended: CaseAction, href: &
                         <span>{t.ops_note_summary()}</span>
                         <textarea name={f.summary} rows="3" required></textarea>
                     </label>
-                    <button type="submit" class={(Button, Secondary)}>{t.ops_note_submit()}</button>
+                    <button type="submit" class={outline()}>{t.ops_note_submit()}</button>
                 </form>
             </div>
         }
@@ -1381,7 +1382,7 @@ fn OtherActions<'a>(t: Sup, detail: &'a Detail, recommended: CaseAction, href: &
                     for reason in &detail.closure_blocking_reasons {
                         <Tag words={reason} tone="danger" />
                     }
-                    <button type="submit" class={(Button, Secondary)} disabled={!detail.closure_eligible}>
+                    <button type="submit" class={outline()} disabled={!detail.closure_eligible}>
                         {t.ops_close_submit()}
                     </button>
                 </form>
@@ -1395,7 +1396,7 @@ fn OtherActions<'a>(t: Sup, detail: &'a Detail, recommended: CaseAction, href: &
                         <span>{t.ops_cancel_reason()}</span>
                         <textarea name={f.reason} rows="3" required></textarea>
                     </label>
-                    <button type="submit" class={(Button, DangerButton)}>{t.ops_cancel_submit()}</button>
+                    <button type="submit" class={destructive()}>{t.ops_cancel_submit()}</button>
                 </form>
             </div>
         }

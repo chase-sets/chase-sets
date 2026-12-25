@@ -1,7 +1,7 @@
 import type { HonoClientResource } from "@chase-sets/http/hono-client";
 import type { ListResponse } from "@chase-sets/http/responses";
 import type { AccountRecommendationListItem } from "../read-model/queries";
-import type { PricingRecommendationJobStatus } from "./runtime";
+import type { PricingRecommendationApprovedPrice, PricingRecommendationJobStatus } from "./runtime";
 
 export function createRecommendationsClient(
   account: HonoClientResource,
@@ -41,10 +41,13 @@ export function createRecommendationsClient(
         }),
       );
     },
-    async applyRecommendations(recommendationIds: readonly string[]): Promise<PricingRecommendationJobStatus> {
+    /** Applies the recommendations at the prices the seller was shown, and at no other. */
+    async applyRecommendations(
+      approvedPrices: readonly PricingRecommendationApprovedPrice[],
+    ): Promise<PricingRecommendationJobStatus> {
       return parseJsonResponse(
         await account.recommendations.apply.$post({
-          json: { recommendationIds },
+          json: { recommendationIds: approvedPrices.map(({ recommendationId }) => recommendationId), approvedPrices },
           header: headers,
         }),
       );

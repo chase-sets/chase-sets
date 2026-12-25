@@ -298,6 +298,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/channels/features/outbound-sync/read-model/tracking-writeback-runner",
   "bounded-contexts/channels/features/tcgplayer-csv/read-model/sync-run-runner",
   "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner",
+  "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-picture-runner",
   "bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner",
   "bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner",
   "bounded-contexts/checkout/features/cart/integrations/marketplace/listing-options-runner",
@@ -322,6 +323,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/customer-feedback/features/csat/read-model/csat-outcome-fact-runner",
   "bounded-contexts/discovery/features/categories/read-model/category-projection-backend",
   "bounded-contexts/discovery/features/categories/read-model/category-projection-runner",
+  "bounded-contexts/discovery/features/google-shopping-operations/api/sync-job-runner",
   "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-backend",
   "bounded-contexts/discovery/features/google-shopping-operations/read-model/feed-row-projection-runner",
   "bounded-contexts/discovery/features/item-detail/read-model/item-detail-runner",
@@ -329,6 +331,8 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/discovery/features/product-alerts/read-model/alert-page-runner",
   "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-projection",
   "bounded-contexts/discovery/features/saved-list-addition/read-model/saved-list-picker-runner",
+  "bounded-contexts/discovery/features/search/integrations/voyage-embeddings",
+  "bounded-contexts/discovery/features/search/read-model/embedding-enrichment-runner",
   "bounded-contexts/discovery/features/search/read-model/search-projection-backend",
   "bounded-contexts/discovery/features/search/read-model/search-projection-runner",
   "bounded-contexts/discovery/support/market-support/listing-photo-runner",
@@ -390,6 +394,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner",
   "bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner",
   "bounded-contexts/marketplace/features/offers/integrations/managed-offer-request-runner",
+  "bounded-contexts/marketplace/features/offers/integrations/managed-work-runner",
   "bounded-contexts/marketplace/features/offers/read-model/managed-offer-runner",
   "bounded-contexts/marketplace/features/offers/read-model/offer-runner",
   "bounded-contexts/marketplace/features/reviews/api/review-sweeps-runner",
@@ -458,6 +463,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner",
   "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner",
   "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner",
+  "bounded-contexts/pricing/support/runtime-support/native-js-math",
   "bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner",
   "bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner",
   "bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner",
@@ -482,6 +488,7 @@ export const categoryHostImageCrates = Object.freeze([
   "infrastructure/event-core-postgres/native-read-model",
   "infrastructure/event-core-postgres/native-reported-content",
   "infrastructure/event-core-postgres/native-review-scoring",
+  "infrastructure/google-merchant/native",
   "infrastructure/platform-policy/native-fresh-window",
   "infrastructure/platform-policy/native-projection-runner",
   "infrastructure/platform-runtime/native",
@@ -496,6 +503,7 @@ const categoryHostImagePatterns = categoryHostImageCrates.map(
 // Keep the workspace exclusions in sync with the root .dockerignore, not the Corten image contexts.
 const incumbentImageExcludedPatterns = [
   /^(?:bounded-contexts|infrastructure)\/(?:[^/]+\/)*(?:[^/]*\.rs|Cargo\.(?:toml|lock)|target)(?:\/|$)/,
+  /^deployables\/platform-api\/native\//,
 ];
 const imageAssetPatterns = [
   /^\.dockerignore$/,

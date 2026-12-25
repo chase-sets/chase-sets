@@ -298,16 +298,27 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Ren
         </header>
         <section aria-label={p.money_figures()}>
             <dl class={Stats { surface: StatsSurface::Cards }}>
+                // The balance is what can be paid out. Pending is a figure of its own, with what it is
+                // waiting for one link away: a sale's money is pending until delivery and a clearance window.
                 <Stat
-                    label={p.money_available()}
+                    label={p.money_balance()}
                     value={money(t, &wallet.available_balance_amount, currency)}
-                    note={t.page_pending_balance(&money(t, &wallet.pending_balance_amount, currency))}
+                    note=""
+                    tone={StatTone::Neutral}
+                />
+                <Stat
+                    label={p.money_pending()}
+                    value={money(t, &wallet.pending_balance_amount, currency)}
+                    note={p.money_pending_note()}
                     tone={StatTone::Neutral}
                 />
                 if complete {
                     <Stat label={t.page_next_payout()} value={next.0} note={next.1} tone={StatTone::Neutral} />
                 }
             </dl>
+            <p class={(Muted, Under)}>
+                <a href={&on_marketplace("/help/selling/getting-paid")}>{p.money_how_paid()}</a>
+            </p>
         </section>
         if let Some(adjustment) = &screen.adjustment {
             <AdjustmentDialog t={t} p={p} adjustment={adjustment} />
@@ -381,7 +392,11 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Ren
     }
 }
 
-/// Request a payout: the form, or why there is none to fill in and where to fix it.
+/// Settlement's reason a payout cannot be requested for a week after one fails.
+const PAUSED: &str = "recent-payout-failure";
+
+/// Request a payout: the form, or why there is none to fill in and where to fix it. After a failed
+/// payout there is none until the time Settlement gives.
 #[component(css = MoneyPage)]
 fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
     let f = MoneyInput::FIELDS;
@@ -393,9 +408,13 @@ fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
     let draft = screen.said.draft.as_ref();
     let amount = draft.map_or("", |d| d.amount.as_str());
     let note = draft.and_then(|d| d.note.as_deref()).unwrap_or_default();
+    // The pause after a failed payout is said in the page's own sentence, with when it ends.
+    let paused = availability.unavailable_reasons.iter().any(|code| code == PAUSED);
+    let until = availability.paused_until.as_deref().map(str::trim).filter(|at| !at.is_empty());
     let reasons: Vec<String> = availability
         .unavailable_reasons
         .iter()
+        .filter(|code| *code != PAUSED)
         .map(|code| status_words(t, code).unwrap_or_else(|| code.replace('-', " ")))
         .collect();
     html! {
@@ -462,6 +481,14 @@ fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
                     <strong>{p.money_request_unavailable()}</strong>
                     for reason in reasons.iter() {
                         <p>{reason}</p>
+                    }
+                    if paused {
+                        <p data-payout-pause>
+                            {p.money_look_wait()}
+                            if let Some(until) = until {
+                                " "{p.money_request_paused_until(&date_time(t, until))}
+                            }
+                        </p>
                     }
                     if screen.setup_incomplete() && screen.may.setup {
                         <p class={Row}>
@@ -567,8 +594,8 @@ fn FeeTerms(p: Pilot) -> impl Render {
 }
 
 /// A payout to look at: what happened to its money and the seller's next step. A failed one never
-/// offers another payout, which Settlement refuses for a week, and says its money is back only once
-/// the balance's activity shows it.
+/// offers another payout (Request a payout says how long Settlement refuses one), and says its money
+/// is back only once the balance's activity shows it.
 #[component(css = MoneyPage)]
 fn BlockedRow<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen, row: &'a BlockedPayout) -> impl Render {
     let f = MoneyInput::FIELDS;
@@ -600,9 +627,6 @@ fn BlockedRow<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen, row: &'a Block
                 </p>
                 if let Some(why) = &why {
                     <p class={Muted}>{p.money_look_reason(why)}</p>
-                }
-                if failed {
-                    <p class={Muted}>{p.money_look_wait()}</p>
                 }
                 <p class={Muted}>{&row.reference}</p>
             </div>

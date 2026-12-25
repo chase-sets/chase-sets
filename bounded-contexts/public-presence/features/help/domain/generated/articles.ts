@@ -1018,7 +1018,7 @@ export const helpArticles = [
       "What to do about a declined payment, a charge you do not recognize, a wrong or duplicate charge, and how payment issues are handled.",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-07-13",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: ["payment-problem"],
     claimCategories: ["protection"],
@@ -1196,7 +1196,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "A payment problem asks you to attach the charge reference or the payment error you saw, plus a refund reference if your question is about a refund. Those details let support and the payment team trace the exact charge without a back-and-forth.",
+              "You can open a payment problem without a reference. After you open it, the case asks for the charge reference or the payment error you saw, or a refund reference if your question is about a refund. One of these is enough, and it helps support and the payment team trace the exact charge.",
           },
         ],
       },
@@ -1743,7 +1743,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Not yet. Trading is by invitation. You can join the waitlist to request early access, and invitations go out in numbered beta waves. Joining the waitlist does not guarantee an invitation, and no launch or wave dates are promised.",
+              "Not yet. Trading isn't open yet. When it opens, it starts by invitation. You can join the waitlist to request early access, and invitations go out in numbered beta waves. Joining the waitlist does not guarantee an invitation, and no launch or wave dates are promised.",
           },
         ],
       },
@@ -1853,7 +1853,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Checkout shows the shipping method, estimate, items from the same seller, and any earned shipping allowance before payment. Sellers buy USPS labels in-product with tracking attached automatically; ",
+              "Checkout shows the shipping method, estimate, items from the same seller, and any earned shipping allowance before payment. Sellers buy USPS labels in-product. Parcels get tracking automatically; low-value cards sent as letter mail have no tracking. ",
           },
           {
             type: "link",
@@ -3577,7 +3577,7 @@ export const helpArticles = [
       "Use the review-first inventory import to bring stock into Chase Sets from a native CSV, understand seller-SKU resolution and quantity modes, and turn accepted rows into draft listings.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-07-13",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: ["listing-confirmation"],
     claimCategories: [],
@@ -3687,7 +3687,8 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: ". To move a TCGplayer or eBay export instead, use the provider profiles described in the ",
+            value:
+              ". You can also upload a TCGplayer, eBay, Shopify, Whatnot, or CardTrader CSV by choosing that source on the same page. The ",
           },
           {
             type: "link",
@@ -3696,7 +3697,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: "; the review, SKU, and import behavior below is the same.",
+            value: " covers TCGplayer and eBay files; the review and import steps below are the same.",
           },
         ],
       },
@@ -3765,19 +3766,19 @@ export const helpArticles = [
           [
             {
               type: "code",
-              value: "storageLocation",
-            },
-            {
-              type: "text",
-              value: " — the visible name of an active storage location. ",
-            },
-            {
-              type: "code",
               value: "storageLocationId",
             },
             {
               type: "text",
-              value: " is also accepted.",
+              value: " — the location's id, which the template and the inventory export fill in for you. You can use ",
+            },
+            {
+              type: "code",
+              value: "storageLocation",
+            },
+            {
+              type: "text",
+              value: " with the visible name of an active storage location instead.",
             },
           ],
           [
@@ -3828,7 +3829,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " (such as ",
+              value: " (three capital letters, such as ",
             },
             {
               type: "code",
@@ -3837,6 +3838,25 @@ export const helpArticles = [
             {
               type: "text",
               value: ") — what you paid, when you want to track cost. Include both or neither.",
+            },
+          ],
+          [
+            {
+              type: "code",
+              value: "acquisitionOccurredAt",
+            },
+            {
+              type: "text",
+              value:
+                " — when you got the stock, if you want to record it. Use a date and time with a timezone, such as ",
+            },
+            {
+              type: "code",
+              value: "2026-12-01T15:00:00Z",
+            },
+            {
+              type: "text",
+              value: ".",
             },
           ],
           [
@@ -3880,7 +3900,16 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " — include all three when you want the import to create a draft listing.",
+              value:
+                " — include all three when you want the import to create a draft listing. The cap cannot be more than ",
+            },
+            {
+              type: "code",
+              value: "totalQuantity",
+            },
+            {
+              type: "text",
+              value: ".",
             },
           ],
           [
@@ -3974,7 +4003,31 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ". Seller SKUs are owned by Inventory and scoped to your account, so the same SKU text can safely map to different products for different sellers. Unknown or duplicate SKU mappings stay in import review rather than resolving to the wrong product.",
+              ". Seller SKUs are owned by Inventory and scoped to your account, so the same SKU text can safely map to different products for different sellers. Unknown or duplicate SKU mappings stay in import review rather than resolving to the wrong product. If a row also has a barcode in a ",
+          },
+          {
+            type: "code",
+            value: "GTIN",
+          },
+          {
+            type: "text",
+            value: ", ",
+          },
+          {
+            type: "code",
+            value: "UPC",
+          },
+          {
+            type: "text",
+            value: ", or ",
+          },
+          {
+            type: "code",
+            value: "EAN",
+          },
+          {
+            type: "text",
+            value: " column, Chase Sets tries the barcode before the SKU.",
           },
         ],
       },
@@ -4063,7 +4116,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " treats the number as a signed adjustment to existing stock.",
+              value: " treats the number as a signed adjustment to existing stock. It cannot be zero.",
             },
           ],
           [
@@ -4073,7 +4126,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " treats the number as the exact count to sync to.",
+              value: " treats the number as the exact count to sync to. Zero is allowed.",
             },
           ],
         ],
@@ -4123,6 +4176,24 @@ export const helpArticles = [
         ],
       },
       {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "With ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              ", the file is compared with all the stock you have of an item at that storage location. If you add a row yourself, give each item only one row per location: rows that set the same stock to a different total are not imported, and the review names them. If you have several stock entries for the same item at one location, such as two graded cards, an unedited export leaves them as they are, and a file that says 0 sets them all to 0. When they are all at 0, one row with the new total restocks the item. For any other change, open each entry's stock page.",
+          },
+        ],
+      },
+      {
         type: "heading",
         level: 2,
         id: "import-and-review-the-result",
@@ -4144,7 +4215,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " adds the rows that passed to your inventory. When a row includes a listing price, its currency and a quantity cap, the import can also create a ",
+              " adds the rows that passed to your inventory. When a row includes a listing price, its currency and a quantity limit, the import can also create a ",
           },
           {
             type: "strong",
@@ -4154,6 +4225,16 @@ export const helpArticles = [
             type: "text",
             value:
               " listing next to the inventory item. Rows with problems stay on the review page so you can fix a catalog or option choice and import them after that; they are never imported silently.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "Finish an import within 24 hours of uploading the file. After that it expires, and you upload the file again.",
           },
         ],
       },
@@ -4851,7 +4932,7 @@ export const helpArticles = [
       "Move an existing TCGplayer or eBay CSV into Chase Sets, review the result, create draft listings, and reprice them in bulk without overstating what beta supports.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-07-12",
+    reviewedAt: "2026-12-25",
     citedPolicies: [
       "commercial-terms.marketplace-sales-fee-schedule",
       "settlement.clearance-window",
@@ -4940,6 +5021,21 @@ export const helpArticles = [
       },
       {
         level: 2,
+        id: "rows-that-have-sold-out",
+        text: "Rows that have sold out",
+      },
+      {
+        level: 2,
+        id: "items-with-more-than-one-stock-entry",
+        text: "Items with more than one stock entry",
+      },
+      {
+        level: 2,
+        id: "if-some-rows-are-not-imported",
+        text: "If some rows are not imported",
+      },
+      {
+        level: 2,
         id: "reprice-listings-in-bulk",
         text: "Reprice listings in bulk",
       },
@@ -4988,7 +5084,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "This is a beta on-ramp, not a promise of a one-click marketplace migration or a provider sync. The current importer accepts CSV files; it does not store your TCGplayer or eBay credentials or schedule later provider syncs.",
+              "This is a beta on-ramp, not a promise of a one-click marketplace migration or a provider sync. The CSV importer reads the file you upload; it does not store your TCGplayer or eBay credentials or schedule later provider syncs. Bulk reprice may not be available for your account yet.",
           },
         ],
       },
@@ -5092,7 +5188,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ", ",
+              value: " and ",
             },
             {
               type: "code",
@@ -5100,7 +5196,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ", and ",
+              value: ". To start draft listings too, include ",
             },
             {
               type: "code",
@@ -5108,7 +5204,23 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " when you want stock, condition, and a starting listing price carried into review.",
+              value: " and a ",
+            },
+            {
+              type: "code",
+              value: "Currency",
+            },
+            {
+              type: "text",
+              value: " column with a code such as ",
+            },
+            {
+              type: "code",
+              value: "USD",
+            },
+            {
+              type: "text",
+              value: ".",
             },
           ],
           [
@@ -5184,7 +5296,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ". If a row includes a listing price, its currency and a quantity cap, the import can create a ",
+              value: ". A row with stock, a price and its currency also gets a ",
             },
             {
               type: "strong",
@@ -5192,7 +5304,8 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " listing alongside the inventory item. Publishing is a separate action in ",
+              value:
+                " listing. A row without a price changes stock only. A row with stock and a price but no currency is not imported, and the review shows why. Publishing is a separate action in ",
             },
             {
               type: "link",
@@ -5221,6 +5334,75 @@ export const helpArticles = [
             type: "text",
             value:
               " when present. When it is absent in a TCGplayer row, the source SKU is used as the account SKU candidate; keep your own SKU scheme stable if you plan to reprice by SKU later.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "A price on a row with stock needs its currency. If your file has prices and no ",
+          },
+          {
+            type: "code",
+            value: "Currency",
+          },
+          {
+            type: "text",
+            value: " column, add one with a code such as ",
+          },
+          {
+            type: "code",
+            value: "USD",
+          },
+          {
+            type: "text",
+            value:
+              ". A row without a price needs no currency. For a sold-out row with a quantity of 0, or a row that takes stock away, you can keep the price or leave it blank: either way the row only changes stock.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "An unedited TCGplayer inventory and pricing export, with columns such as ",
+          },
+          {
+            type: "code",
+            value: "TCGplayer Id",
+          },
+          {
+            type: "text",
+            value: ", ",
+          },
+          {
+            type: "code",
+            value: "Total Quantity",
+          },
+          {
+            type: "text",
+            value: ", and ",
+          },
+          {
+            type: "code",
+            value: "Add to Quantity",
+          },
+          {
+            type: "text",
+            value:
+              ", is the exception. It is read for stock only, so it needs no currency and you can leave its prices as they are. Upload it with ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              ". Its prices are not carried into draft listings, and custom listings that have no TCGplayer SKU are skipped.",
           },
         ],
       },
@@ -5300,6 +5482,14 @@ export const helpArticles = [
             },
             {
               type: "text",
+              value: ", ",
+            },
+            {
+              type: "code",
+              value: "Currency",
+            },
+            {
+              type: "text",
               value: ", and ",
             },
             {
@@ -5308,7 +5498,15 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ".",
+              value: ". A price needs its currency, such as ",
+            },
+            {
+              type: "code",
+              value: "USD",
+            },
+            {
+              type: "text",
+              value: "; a row without a price brings in stock only.",
             },
           ],
           [
@@ -5375,6 +5573,153 @@ export const helpArticles = [
         ],
       },
       {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. With ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              ", two new graded cards of the same item each get their own stock entry when both rows have a grader and a certificate number. With ",
+          },
+          {
+            type: "strong",
+            value: "Add stock",
+          },
+          {
+            type: "text",
+            value:
+              ", a graded card joins the stock entry you already have for that item, if there is one. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like ",
+          },
+          {
+            type: "code",
+            value: "1.23E+11",
+          },
+          {
+            type: "text",
+            value:
+              ". Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The price and currency rules are the same as for TCGplayer files.",
+          },
+        ],
+      },
+      {
+        type: "heading",
+        level: 2,
+        id: "rows-that-have-sold-out",
+        text: "Rows that have sold out",
+        content: [
+          {
+            type: "text",
+            value: "Rows that have sold out",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "With ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              ", a row with quantity 0 sets that item's stock to 0 at the storage location you chose, with or without a price. Stock at your other locations stays as it is. It never creates a draft listing. If you already have a listing for that stock, buyers can no longer buy it.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "If an order or hold is using some of the stock, that row is not imported and the review shows why. The other rows still import.",
+          },
+        ],
+      },
+      {
+        type: "heading",
+        level: 2,
+        id: "items-with-more-than-one-stock-entry",
+        text: "Items with more than one stock entry",
+        content: [
+          {
+            type: "text",
+            value: "Items with more than one stock entry",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "You can have several stock entries for the same item at one location, such as two graded cards. ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              " compares the file with all of them together. If the totals match, the stock stays as it is. If the file says 0, every entry is set to 0. If every entry is already at 0, one row with the new total restocks the item. If the totals differ in any other way, those rows are not imported, and you change each entry from its stock page.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "If only one of several graded cards of the same item sold, the file can't tell us which entry that was. Change that card from its stock page.",
+          },
+        ],
+      },
+      {
+        type: "heading",
+        level: 2,
+        id: "if-some-rows-are-not-imported",
+        text: "If some rows are not imported",
+        content: [
+          {
+            type: "text",
+            value: "If some rows are not imported",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "Fix those rows, then upload a file with only those rows. If you upload the whole file again with ",
+          },
+          {
+            type: "strong",
+            value: "Add stock",
+          },
+          {
+            type: "text",
+            value:
+              ", the rows that were already imported are counted twice. With either choice, rows with a price can start a second draft listing.",
+          },
+        ],
+      },
+      {
         type: "heading",
         level: 2,
         id: "reprice-listings-in-bulk",
@@ -5400,7 +5745,8 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: ". Download its template or use a CSV with these headers: ",
+            value:
+              ". If the page says bulk reprice is not available for your account yet, change prices on your listings instead. Otherwise, download its template or use a CSV with these headers: ",
           },
           {
             type: "code",
@@ -6226,7 +6572,7 @@ export const helpArticles = [
       "One page for creators and press: what Chase Sets is, how access works, the draft Founders offer, live marketplace fees, and Order Protection.",
     audience: "buyer",
     category: "getting-started",
-    reviewedAt: "2026-07-12",
+    reviewedAt: "2026-12-25",
     citedPolicies: ["commercial-terms.marketplace-sales-fee-schedule", "commercial-terms.checkout-processing-fee"],
     relatedFlows: [],
     claimCategories: ["fees", "protection"],
@@ -6685,7 +7031,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ". Chase Sets does not publish user or sales counts during prelaunch, so please do not cite traction numbers from third parties.",
+              ". Apart from a rounded waitlist count on the home page, Chase Sets does not publish user or sales counts during prelaunch, so please do not cite traction numbers from third parties.",
           },
         ],
       },

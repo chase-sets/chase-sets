@@ -1,8 +1,9 @@
 //! The connected agents pages (Auth's `AgentGrantListPage`, `AgentGrantDetailPage` and
-//! `AgentConsentPage`). The list: the title, how to connect an assistant (the connector URL with
-//! Copy, Learn more and each assistant's steps), then one card per grant (its name and status, scope
-//! count, spend and when it was connected) linking to its page. A grant's page: the breadcrumb,
-//! the name with its status, what the last write did, Revoke access (a dialog that asks first) and
+//! `AgentConsentPage`). The list: the title with the way back to the account, how to connect an
+//! assistant (the connector URL with Copy, Learn more and each assistant's steps; folded once one is
+//! connected, so the ones connected are not a screen down), then one card per grant (its name and
+//! status, scope count, spend and when it was connected) linking to its page. A grant's page: the
+//! breadcrumb, the name with its status, what the last write did, Revoke access (a dialog that asks first) and
 //! the revoke's state, then its agent, scopes by family, spend, the spending mandate's form, the
 //! webhook's form (a new secret shown once, with Copy) and its activity. The consent: who asks,
 //! where the answer goes and as which account, the access by family, Approve and Deny, and Use
@@ -18,13 +19,13 @@ use platform::{
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
-use super::account_home_page::humanized;
+use super::{account_home_page::humanized, fold::Fold};
 use crate::{
     agents::{
         ConsentAsk, ConsentScreen, DecideInput, GrantScreen, ListScreen, MandateInput, Place, Posted, RAILS, Revocation,
         RevokeInput, SwitchInput, WebhookInput, cap_field, cap_words, dollars, granted, said_words,
     },
-    api::{AgentGrant, GrantSpend},
+    api::{AgentGrant, GrantSpend, WebhookProblem},
     app::url,
     text::{AgentsMsg, Pilot},
 };
@@ -122,6 +123,17 @@ fn when(t: AgentsMsg, at: &str) -> String {
     )
 }
 
+/// Why the last order update to the saved address failed and what to change, for a reason the page knows.
+fn problem_words(p: Pilot, problem: &WebhookProblem) -> Option<String> {
+    Some(match (problem.reason.as_str(), problem.response_status) {
+        ("redirected", _) => p.agents_webhook_redirected().to_owned(),
+        ("destination-refused", _) => p.agents_webhook_unreachable().to_owned(),
+        ("no-answer", _) => p.agents_webhook_no_answer().to_owned(),
+        ("error-status", Some(status)) => p.agents_webhook_error_status(&status.to_string()).to_string(),
+        _ => return None,
+    })
+}
+
 /// What a grant has spent, once it has: until then an agent cannot pay, whatever its limits say.
 fn spent(grant: &AgentGrant) -> Option<&GrantSpend> {
     grant.spend.as_ref().filter(|s| s.daily_cents > 0 || s.monthly_cents > 0)
@@ -152,7 +164,7 @@ fn rail_words(t: AgentsMsg, rail: &str) -> &'static str {
 
 /// The list.
 #[component(css)]
-pub fn AgentsPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
+pub fn AgentsPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a ListScreen, back: Option<(String, &'a str)>) -> impl Render {
     let url = screen.mcp_url.as_str();
     let assistants = [
         (
@@ -183,36 +195,47 @@ pub fn AgentsPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a ListScreen) -> impl Re
     html! {
         <header class={Header}>
             <h1 class={Title}>{t.list_connected_agents()}</h1>
+            if let Some((href, label)) = &back {
+                <a class={outline()} href={href}>{*label}</a>
+            }
         </header>
-        <section class={Part} aria-labelledby="connect-title">
-            <h2 id="connect-title" class={PartTitle}>{t.list_connect_title()}</h2>
-            <p class={Muted}>{t.list_connect_description()}</p>
-            <p class={Label} id="connector-label">{t.list_connect_url_label()}</p>
-            <pre class={Code} aria-labelledby="connector-label"><code id={McpUrlId}>{url}</code></pre>
-            <div class={Links}>
-                <CopyButton text={McpUrlId} label={t.list_connect_copy()} copied={t.list_connect_copied()} class={outline()} />
-                <a
-                    class={ghost()}
-                    href="https://ucp.dev/latest/specification/overview"
-                    target="_blank"
-                    rel="noreferrer"
-                >
-                    {t.list_connect_learn_more()}
-                </a>
-            </div>
-            <div class={Assistants}>
-                for (name, steps) in &assistants {
-                    <div>
-                        <h3 class={Name}>{*name}</h3>
-                        <ol class={Steps}>
-                            for step in steps {
-                                <li>{step}</li>
-                            }
-                        </ol>
+        <div class={How}>
+            <Fold title={t.list_connect_title()} note={None} open={screen.grants.is_empty()}>
+                <div class={Connect}>
+                    <p class={Muted}>{t.list_connect_description()}</p>
+                    <p class={Label} id="connector-label">{t.list_connect_url_label()}</p>
+                    <pre class={Code} aria-labelledby="connector-label"><code id={McpUrlId}>{url}</code></pre>
+                    <div class={Links}>
+                        <CopyButton
+                            text={McpUrlId}
+                            label={t.list_connect_copy()}
+                            copied={t.list_connect_copied()}
+                            class={outline()}
+                        />
+                        <a
+                            class={ghost()}
+                            href="https://ucp.dev/latest/specification/overview"
+                            target="_blank"
+                            rel="noreferrer"
+                        >
+                            {t.list_connect_learn_more()}
+                        </a>
                     </div>
-                }
-            </div>
-        </section>
+                    <div class={Assistants}>
+                        for (name, steps) in &assistants {
+                            <div>
+                                <h3 class={Name}>{*name}</h3>
+                                <ol class={Steps}>
+                                    for step in steps {
+                                        <li>{step}</li>
+                                    }
+                                </ol>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </Fold>
+        </div>
         if screen.grants.is_empty() {
             <p class={Muted}>{t.list_no_agents_yet()}</p>
         } else {
@@ -513,10 +536,23 @@ fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Rend
     };
     let current = screen.webhook.as_ref();
     let address = posted.map_or_else(|| current.map_or("", |w| w.callback_url.as_str()), |i| i.callback_url.as_str());
+    let paused = current.is_some_and(|w| w.callback_url_accepted == Some(false));
+    // A revoked connection gets no updates and its address cannot be changed here.
+    let problem = current
+        .filter(|_| !paused && screen.detail.authorization.status == "active")
+        .and_then(|w| w.delivery_problem.as_ref())
+        .and_then(|problem| Some((problem_words(p, problem)?, when(t, &problem.at))));
     html! {
         <section class={Part} aria-labelledby="webhook-title">
             <h2 id="webhook-title" class={PartTitle}>{t.detail_webhook()}</h2>
             <p class={Muted}>{t.detail_webhook_description()}</p>
+            if paused {
+                <p class={Error}>{p.agents_webhook_paused()}</p>
+            }
+            if let Some((words, at)) = &problem {
+                <p class={Error}>{words}</p>
+                <p class={Muted}>{p.agents_webhook_tried(at)}</p>
+            }
             // Sent by the runtime when it runs (`data-patch`): the answer, with the new secret, replaces
             // the page and the address stays the grant's, so a reload reads it again instead of posting
             // the save again, which would rotate the secret.

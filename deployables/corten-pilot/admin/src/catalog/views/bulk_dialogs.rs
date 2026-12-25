@@ -1,5 +1,5 @@
 use corten::prelude::*;
-use platform::ui::table::TableLayout;
+use platform::ui::table::{CellLabel, TableLayout};
 
 use serde_json::Value;
 
@@ -10,6 +10,7 @@ use crate::{
         form::BulkInput,
     },
     text::{Cat, Pilot},
+    views::small,
 };
 
 /// How many records a preview or a result lists (admin-web's dialog shows the first 20).
@@ -60,8 +61,8 @@ pub fn PreviewDialog<'a>(t: Cat, p: Pilot, shown: Previewed<'a>) -> impl Patch {
                     <input type="hidden" name={f.ids} value={id}>
                 }
                 <div class={Footer}>
-                    <button type="submit" class={Small} disabled={!ready}>{t.bulk_confirm()}</button>
-                    <button type="button" class={(Small, Secondary)} command="close" commandfor={ids::PREVIEW_DIALOG}>
+                    <button type="submit" class={small::primary()} disabled={!ready}>{t.bulk_confirm()}</button>
+                    <button type="button" class={small::outline()} command="close" commandfor={ids::PREVIEW_DIALOG}>
                         {t.bulk_cancel()}
                     </button>
                 </div>
@@ -142,13 +143,25 @@ pub fn Candidates<'a>(t: Cat, candidates: &'a [Candidate]) -> impl Render {
         if candidates.is_empty() {
             <p class={Summary}>{t.bulk_no_records()}</p>
         } else {
-            <Table label={t.bulk_record()} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={t.bulk_record()} head={&head} all={None} layout={TableLayout::Stack}>
                 for c in shown {
                     <tr>
-                        <td>{&c.label}</td>
-                        <td>{&c.status}</td>
-                        <td><StatusPill status={&c.outcome} toned={false} /></td>
-                        <td>{c.reason.as_deref().unwrap_or("\u{2014}")}</td>
+                        <td>
+                            <CellLabel>{t.bulk_record()}</CellLabel>
+                            {&c.label}
+                        </td>
+                        <td>
+                            <CellLabel>{t.bulk_status()}</CellLabel>
+                            {&c.status}
+                        </td>
+                        <td>
+                            <CellLabel>{t.bulk_outcome()}</CellLabel>
+                            <StatusPill status={&c.outcome} toned={false} />
+                        </td>
+                        <td>
+                            <CellLabel>{t.bulk_reason()}</CellLabel>
+                            {c.reason.as_deref().unwrap_or("\u{2014}")}
+                        </td>
                     </tr>
                 }
             </Table>

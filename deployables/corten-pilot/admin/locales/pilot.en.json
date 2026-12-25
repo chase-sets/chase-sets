@@ -86,6 +86,13 @@
     "to_ship_none": "We found no orders waiting to ship.",
     "to_ship_unknown": "We couldn't count the orders this account still has to ship. Check with the seller before you close it."
   },
+  "attention": {
+    "reason_failed": "It could not be read. Reload to try again.",
+    "reason_unreadable": "The API refused what it sent, so none of its work is listed.",
+    "reason_not_mounted": "The API host isn't set up to read it, so its work is not listed.",
+    "reason_unknown": "It could not be read. The API gave its own reason, below.",
+    "reason_code": "Reason from the API: {code}"
+  },
   "bulk": {
     "label": "Bulk changes",
     "select_row": "Select row {id}",

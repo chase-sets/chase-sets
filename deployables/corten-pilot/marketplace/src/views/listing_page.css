@@ -212,10 +212,6 @@
   gap: var(--space-3);
   min-width: 0;
 }
-.section-title {
-  margin: 0;
-  font: 600 1.75rem/1.2 var(--font-display);
-}
 .form {
   display: grid;
   gap: var(--space-3);

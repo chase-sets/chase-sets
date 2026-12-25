@@ -27,6 +27,7 @@ describe("fulfillment host ports", () => {
       channelPickHeldResolver: "platform-api",
       channelUnshippedOrderResolver: "platform-api",
       channelShipToResolver: "platform-api",
+      channelKeptShipToResolver: "platform-api",
       postagePolicyResolver: "platform-api",
       productMeasureResolver: "platform-api",
       storageLocationShipFromResolver: "platform-api",

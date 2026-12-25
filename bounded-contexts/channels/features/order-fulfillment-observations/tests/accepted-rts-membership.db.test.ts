@@ -236,6 +236,22 @@ describeDb("accepted RTS owner", () => {
       await due();
       expect(await accepted()).toMatchObject([{ externalOrderReference: "nowhere" }]);
     });
+
+    it("goes on after a connection that keeps failing", async () => {
+      await pools.channels.query(`INSERT INTO channel_connections
+        (connection_id,account_id,provider_key,environment,status,created_at,created_at_instant,bindings,projection_updated_at,last_stream_version)
+        VALUES ('connection-0','account-1','tcgplayer','sandbox','active',now(),now(),'[]',now(),1)`);
+      await pools.channels.query("INSERT INTO channel_fulfillment_consumer VALUES ('connection-0','not-a-cursor')");
+      await seedListing({ Condition: "Near Mint" });
+      await admit(unlinked("behind"), minutesAgo(31));
+      const worker = runtime();
+      await expect(worker.interpretDueConnections()).rejects.toThrow();
+      expect(await accepted()).toEqual([]);
+      await worker.interpretDueConnections();
+      expect(await accepted()).toMatchObject([{ externalOrderReference: "behind" }]);
+      // The round still comes back to it.
+      await expect(worker.interpretDueConnections()).rejects.toThrow();
+    });
   });
 
   it("accepted-rts-acceptance: full and status-only changes retain qualified status while translated active stays unchanged", async () => {

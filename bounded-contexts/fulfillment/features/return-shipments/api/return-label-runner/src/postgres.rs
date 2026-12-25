@@ -1,4 +1,4 @@
-use crate::{Bought, PROVIDER, Refused, Return, Sold};
+use crate::{Bought, LAPSED, Marks, PROVIDER, Refused, Return, Sold};
 use chase_sets_easypost::{EasyPost, RefundStatus};
 pub use chase_sets_projection_runner::postgres::{Endpoint, Error, job::JobPass, sweeps::Done};
 use chase_sets_projection_runner::{
@@ -10,8 +10,12 @@ use chase_sets_projection_runner::{
         steps::{Fault, Steps, Tally, run_steps_fenced},
     },
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{num::NonZeroU32, time::Duration};
+
+pub(crate) mod support;
+
+pub use support::{SupportLabels, run_support_labels};
 
 const FULFILLMENT: &str = "fulfillment";
 
@@ -58,8 +62,10 @@ pub(crate) const LAPSED_RETURNS: &str = "SELECT page.return_shipment_id
        AND page.ship_by_deadline_at <= $1::text::timestamptz
      ORDER BY void_attempt.tried_at ASC NULLS FIRST, page.ship_by_deadline_at ASC, page.return_shipment_id ASC
      LIMIT $2";
-/// `listStaleReturnShipmentLabelOperations` for purchases, of what these jobs read.
-pub(crate) const STALE_PURCHASES: &str = "SELECT operation_key, return_shipment_id, idempotency_key
+/// `listStaleReturnShipmentLabelOperations` for purchases, of what these jobs read, and
+/// whether the incumbent's `unknownPurchaseWaitMs` is still running for each.
+pub(crate) const STALE_PURCHASES: &str = "SELECT operation_key, return_shipment_id,
+            idempotency_key, created_at > $1::text::timestamptz - interval '30 minutes'
      FROM fulfillment_return_shipment_label_operations
      WHERE status IN ('pending', 'provider-succeeded')
        AND updated_at <= $1::text::timestamptz - interval '5 minutes'
@@ -172,8 +178,9 @@ pub async fn run_deadline_sweep(
 /// One leased pass of `fulfillment.return-label-purchase-reconciliation`, for which
 /// the host names the EasyPost account too.
 ///
-/// `acted` counts the purchases whose label was found and settled. `failed` names the
-/// return of each other one: `not-purchased` is final and the rest are tried again.
+/// `acted` counts the purchases whose label was found and settled, and `ran` also those
+/// without one that are too young to give up on. `failed` names the return of each other
+/// one: `not-purchased` is final and the rest are tried again.
 pub async fn run_purchase_reconciliation(
     interval_ms: i32,
     target: Endpoint<'_>,
@@ -194,6 +201,7 @@ pub async fn run_purchase_reconciliation(
                             operation: text(0)?,
                             return_id: text(1)?,
                             key: text(2)?,
+                            waits: row.try_get(3).map_err(|_| Error::State)?,
                         })
                     })
                     .collect::<Result<Vec<_>, Error>>()
@@ -225,6 +233,8 @@ struct Purchase {
     operation: String,
     return_id: String,
     key: String,
+    /// A label may still appear, so none found yet is no answer.
+    waits: bool,
 }
 
 /// A return whose facts are not what the incumbent writes, or that has moved on.
@@ -260,29 +270,14 @@ async fn expire(
             }
             if let Some(label) = state.bought() {
                 let remedy = state.remedy().map_err(refused)?;
-                let mode = easypost.mode().as_str();
-                let request = js::stringify(&json!({
-                    "providerShipmentId": label.shipment_id,
-                    "providerLabelId": label.label_id,
-                    "trackingIdentifier": label.tracking,
-                }));
-                let reserve = handler.prepare(RESERVE).await?;
-                handler
-                    .execute(
-                        &reserve,
-                        &[
-                            &operation,
-                            &"void-label",
-                            &id,
-                            &remedy,
-                            &PROVIDER,
-                            &mode,
-                            &operation,
-                            &request,
-                            &requested_at,
-                        ],
-                    )
-                    .await?;
+                let void = Reserve {
+                    operation: &operation,
+                    kind: "void-label",
+                    return_id: id,
+                    remedy,
+                    request: returned(label),
+                };
+                void.pending(handler, easypost, &requested_at).await?;
                 return Ok(Began::Asks(label.clone()));
             }
             let events = vec![state.expire(id, expired_at).map_err(refused)?];
@@ -322,6 +317,7 @@ async fn expire(
             let state = Return::read(&history).map_err(refused)?;
             let voided = state.void(
                 &operation,
+                LAPSED,
                 refund.status.as_str(),
                 refund.reference.as_deref(),
                 &at,
@@ -344,8 +340,57 @@ async fn expire(
     Ok(expired)
 }
 
+/// An operation at the carrier, as it is written down before the carrier is asked.
+struct Reserve<'a> {
+    /// Its key, for the carrier too.
+    operation: &'a str,
+    kind: &'a str,
+    return_id: &'a str,
+    remedy: &'a str,
+    request: Value,
+}
+
+impl Reserve<'_> {
+    /// False when an earlier try reserved a purchase, or left any other operation open.
+    async fn pending(
+        &self,
+        handler: &Handler<'_>,
+        easypost: &EasyPost,
+        at: &str,
+    ) -> Result<bool, Error> {
+        let reserve = handler.prepare(RESERVE).await?;
+        let request = js::stringify(&self.request);
+        let reserved = handler
+            .execute(
+                &reserve,
+                &[
+                    &self.operation,
+                    &self.kind,
+                    &self.return_id,
+                    &self.remedy,
+                    &PROVIDER,
+                    &easypost.mode().as_str(),
+                    &self.operation,
+                    &request,
+                    &at,
+                ],
+            )
+            .await?;
+        Ok(reserved == 1)
+    }
+}
+
+/// What a void's operation keeps of its request.
+fn returned(label: &Bought) -> Value {
+    json!({
+        "providerShipmentId": label.shipment_id,
+        "providerLabelId": label.label_id,
+        "trackingIdentifier": label.tracking,
+    })
+}
+
 /// Finds out what one stale purchase bought and settles it
-/// (`reconcileStaleReturnLabelPurchase`).
+/// (`reconcileStaleReturnLabelPurchase`). False when its label may still appear.
 async fn reconcile(
     steps: &mut Steps<'_>,
     easypost: &EasyPost,
@@ -357,6 +402,10 @@ async fn reconcile(
         Err(error) => {
             put_back(steps, &purchase.operation, &at).await?;
             return Err(Fault::Failed(error.code()));
+        }
+        Ok(None) if purchase.waits => {
+            put_back(steps, &purchase.operation, &at).await?;
+            return Ok(false);
         }
         Ok(None) => {
             fail(steps, &purchase.operation, NOT_PURCHASED, &at).await?;
@@ -377,15 +426,18 @@ async fn reconcile(
         amount_cents: label.amount_cents,
         currency: &label.currency,
     };
+    let marks = Marks {
+        causation: &format!("{}:recover", purchase.operation),
+        key: &purchase.key,
+        policy: None,
+    };
     let settled = steps
         .settle(FULFILLMENT, async |handler: &mut Handler<'_>| {
             let stream = stream(&purchase.return_id);
             let history = handler.target_stream(&stream).await?;
             let state = Return::read(&history).map_err(refused)?;
             if state.requested() {
-                let (kind, payload) = state
-                    .attach(&purchase.operation, &purchase.key, &sold, &at)
-                    .map_err(refused)?;
+                let (kind, payload) = state.attach(&marks, &sold, &at).map_err(refused)?;
                 let loaded = i64::try_from(history.len()).map_err(|_| Error::State)?;
                 let events = [Decided { kind, payload }];
                 handler.append(&acting(), &stream, loaded, &events).await?;
@@ -435,13 +487,17 @@ async fn succeed(
 async fn fail(steps: &mut Steps<'_>, operation: &str, why: &str, at: &str) -> Result<(), Error> {
     steps
         .settle(FULFILLMENT, async |handler: &mut Handler<'_>| {
-            let failed = handler.prepare(FAILED).await?;
-            handler
-                .execute(&failed, &[&operation, &why, &at])
-                .await
-                .map(drop)
+            failed(handler, operation, why, at).await
         })
         .await
+}
+
+async fn failed(handler: &Handler<'_>, operation: &str, why: &str, at: &str) -> Result<(), Error> {
+    let failed = handler.prepare(FAILED).await?;
+    handler
+        .execute(&failed, &[&operation, &why, &at])
+        .await
+        .map(drop)
 }
 
 async fn put_back(steps: &mut Steps<'_>, operation: &str, at: &str) -> Result<(), Error> {

@@ -331,7 +331,10 @@ export type EbayOrderSale = Readonly<{
   inventoryItemId: string | null;
 }>;
 
-/** Sales Inventory still has to record, oldest first. */
+/**
+ * Sales Inventory still has to record, oldest first. Unmapped sales whose item is still in no location this
+ * connection sells from come last, so they never keep out a sale that can be recorded.
+ */
 export async function readUnrecordedEbaySales(
   db: PgQueryable,
   connectionId: string,
@@ -341,9 +344,13 @@ export async function readUnrecordedEbaySales(
        line.unit_price_amount AS "unitPriceAmount",line.sold_at AS "soldAt",link.inventory_item_id AS "inventoryItemId"
      FROM channels_ebay_order_lines line LEFT JOIN channels_ebay_sale_links link ON link.connection_id=line.connection_id
        AND link.external_listing_id=line.external_listing_id AND link.variation=line.variation
+     LEFT JOIN channel_connections connection ON connection.connection_id=line.connection_id
+     LEFT JOIN channels_inventory_item_facts item ON item.item_id=link.inventory_item_id AND item.account_id=connection.account_id
      WHERE line.connection_id=$1 AND line.checked_at IS NULL AND line.state IN ('pending','recording','unmapped')
        AND line.quantity IS NOT NULL AND line.unit_price_amount IS NOT NULL AND line.variation IS NOT NULL
-     ORDER BY line.sold_at,line.order_id,line.line_item_id LIMIT 500`,
+     ORDER BY line.state='unmapped' AND (connection.bindings @>
+         jsonb_build_array(jsonb_build_object('storageLocationId',item.storage_location_id))) IS NOT TRUE,
+       line.sold_at,line.order_id,line.line_item_id LIMIT 500`,
     [connectionId],
   );
   return rows.map((row) => ({ ...row, soldAt: row.soldAt.toISOString() }));

@@ -2666,8 +2666,8 @@
     },
     {
       "file": "bounded-contexts/inventory/features/import-batches/api/runtime.ts",
-      "symbol": "createInventoryImportBatchRuntime > commitBatchRows > commitRow",
-      "sink": "deps.items.adjustItem",
+      "symbol": "createInventoryImportBatchRuntime > applyRowStock > adjust",
+      "sink": "write.items.adjustItem",
       "ordinal": 1,
       "keys": ["stock"],
       "disposition": "enrolled",
@@ -2675,34 +2675,12 @@
     },
     {
       "file": "bounded-contexts/inventory/features/import-batches/api/runtime.ts",
-      "symbol": "createInventoryImportBatchRuntime > commitBatchRows > commitRow",
-      "sink": "deps.items.createItem",
+      "symbol": "createInventoryImportBatchRuntime > applyRowStock > create",
+      "sink": "write.items.createItem",
       "ordinal": 1,
       "keys": ["stock"],
       "disposition": "enrolled",
       "enrollment": "bounded-contexts/inventory/features/inventory-items/api/stock-reservations.ts::createInventoryStockReservations > appendInTransaction"
-    },
-    {
-      "file": "bounded-contexts/inventory/features/import-batches/api/runtime.ts",
-      "symbol": "createInventoryImportBatchRuntime > commitSingleRow > work",
-      "sink": "itemServices.adjustItem",
-      "ordinal": 1,
-      "keys": [],
-      "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/inventory/features/import-batches/api/runtime.ts::createInventoryImportBatchRuntime",
-      "foldTest": "bounded-contexts/inventory/features/inventory-items/api/stock-reservations.test.ts::excludes projections and unrelated Inventory streams from canonical stock authority",
-      "reason": "Own non-stock aggregate only; stock children are separately enrolled at their physical Item, allocation or Hold append."
-    },
-    {
-      "file": "bounded-contexts/inventory/features/import-batches/api/runtime.ts",
-      "symbol": "createInventoryImportBatchRuntime > commitSingleRow > work",
-      "sink": "itemServices.createItem",
-      "ordinal": 1,
-      "keys": [],
-      "disposition": "excluded",
-      "sourceSymbol": "bounded-contexts/inventory/features/import-batches/api/runtime.ts::createInventoryImportBatchRuntime",
-      "foldTest": "bounded-contexts/inventory/features/inventory-items/api/stock-reservations.test.ts::excludes projections and unrelated Inventory streams from canonical stock authority",
-      "reason": "Own non-stock aggregate only; stock children are separately enrolled at their physical Item, allocation or Hold append."
     },
     {
       "file": "bounded-contexts/inventory/features/inventory-items/api/mcp.ts",

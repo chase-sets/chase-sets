@@ -185,6 +185,7 @@ export async function claimPlanPurchaseLimitUsage(
   buyerAccountId: string,
   plan: PurchaseLimitCheckoutPlan,
   governed = false,
+  lockSource?: (client: PgQueryable) => Promise<void>,
 ) {
   const quantities = new Map<string, number>();
   let sourceType: OrderSourceType | null = null;
@@ -203,6 +204,7 @@ export async function claimPlanPurchaseLimitUsage(
   }
 
   await withPgTransaction(db, async (client) => {
+    await lockSource?.(client);
     if (governed && !(await lockOpenEvidenceWindowSource(client, { sourceType, sourceReferenceId, buyerAccountId }))) {
       throw new OrderingDomainError("Evidence window source binding is missing.");
     }
@@ -328,8 +330,9 @@ export async function claimPlanPurchaseLimitUsage(
   });
 }
 
+/** Runs in the transaction that cancels the order, so a buyer's limit and the order change together. */
 export async function releasePurchaseLimitClaimsForOrder(
-  db: PgTransactionalPool,
+  client: PgQueryable,
   order: Readonly<{
     source_type: string;
     source_reference_id: string | null;
@@ -345,13 +348,8 @@ export async function releasePurchaseLimitClaimsForOrder(
     return;
   }
 
-  await withPgTransaction(db, async (client) => {
-    const releasedClaims = await client.query<{
-      listing_id: string;
-      quantity: number | string;
-      claimed_day: string;
-    }>(
-      `UPDATE ordering_listing_purchase_limit_claims
+  const releasedClaims = await client.query<ReleasedPurchaseLimitClaim>(
+    `UPDATE ordering_listing_purchase_limit_claims
        SET status = 'released',
            released_at = now(),
            usage_residue_upper_bound_units = NULL
@@ -361,11 +359,10 @@ export async function releasePurchaseLimitClaimsForOrder(
          AND listing_id = ANY($4::text[])
          AND status = 'claimed'
        RETURNING listing_id, quantity, claimed_at::date::text AS claimed_day`,
-      [order.source_type, order.source_reference_id, order.buyer_account_id, listingIds],
-    );
+    [order.source_type, order.source_reference_id, order.buyer_account_id, listingIds],
+  );
 
-    await decrementPurchaseLimitUsage(client, order.buyer_account_id, releasedClaims.rows);
-  });
+  await decrementPurchaseLimitUsage(client, order.buyer_account_id, releasedClaims.rows);
 }
 
 export type ReleasedPurchaseLimitClaim = Readonly<{

@@ -1,10 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { metadataOnlyWebHosts } from "@chase-sets/platform-runtime/web";
-import { privacyExternalClientPackageClassifications } from "../domain/privacy-policy-product-truth";
+import { privacyPolicyArtifact } from "../domain/privacy-policy";
+import {
+  evaluatePrivacyProductTruthBindings,
+  privacyDerivedEvidence,
+  privacyExternalClientPackageClassifications,
+} from "../domain/privacy-policy-product-truth";
 import {
   classifyPrivacyProductTruthPartitionExclusion,
   collectPrivacyProductTruthInventory,
@@ -44,6 +50,13 @@ function factFor(factFamily: string, subject: string) {
   const fact = inventory.facts.find((entry) => entry.factFamily === factFamily && entry.subject === subject);
   expect(fact, `${factFamily} subject '${subject}' was not derived`).toBeDefined();
   return fact!;
+}
+
+/** The `path:start-end` a named evidence ref resolves to in the current source. */
+function currentRange(ref: string): string {
+  const { relativePath, start, end, error } = readCitedSourceSlice(repoRoot, ref);
+  expect(error, ref).toBeUndefined();
+  return `${relativePath}:${start === end ? start : `${start}-${end}`}`;
 }
 
 /**
@@ -266,12 +279,12 @@ describe("privacy product-truth derivation over the real repository", () => {
     // inventory reports one subject with both aliases rather than two subjects.
     expect(factFor("first-party-cookie", "chase_sets_session").detail.aliasCount).toBe(2);
     expect(factFor("first-party-cookie", "chase_sets_session").detail.aliasDeclarations).toEqual([
-      "bounded-contexts/auth/support/request-support/cookies.ts:1",
-      "contracts/auth-context/index.ts:3",
+      currentRange("bounded-contexts/auth/support/request-support/cookies.ts#session-name"),
+      currentRange("contracts/auth-context/index.ts#session-name"),
     ]);
     // The guest checkout cookie has one shipped constant, in the Auth contract.
     expect(factFor("first-party-cookie", "chase_sets_guest_checkout").detail.aliasDeclarations).toEqual([
-      "contracts/auth-context/index.ts:4",
+      currentRange("contracts/auth-context/index.ts#guest-checkout-name"),
     ]);
   });
 
@@ -361,11 +374,15 @@ describe("privacy product-truth derivation over the real repository", () => {
       "providerName",
       "providerSubject",
     ]);
-    expect(google.detail.registrationRefs).toEqual(["deployables/platform-api/src/main.ts:203-206"]);
+    expect(google.detail.registrationRefs).toEqual([
+      currentRange("deployables/platform-api/src/main.ts#google-provider"),
+    ]);
 
     const facebook = factFor("social-provider-profile", "facebook");
     expect(facebook.detail.mappedProfileFields).not.toContain("hostedDomain");
-    expect(facebook.detail.registrationRefs).toEqual(["deployables/platform-api/src/main.ts:211-214"]);
+    expect(facebook.detail.registrationRefs).toEqual([
+      currentRange("deployables/platform-api/src/main.ts#facebook-provider"),
+    ]);
   });
 
   it("resolves every derived evidence reference to real cited source lines", () => {
@@ -394,6 +411,44 @@ describe("privacy product-truth derivation over the real repository", () => {
 });
 
 describe("privacy product-truth one-variable controls", () => {
+  it(
+    "follows derived evidence that moved, and only to the lines the inventory derives",
+    () => {
+      const files = [
+        ...new Set(privacyDerivedEvidence.flatMap(({ evidence }) => evidence.map(({ ref }) => ref.split("#")[0]))),
+      ];
+      const moveDown = (source: string) => `// moved\n\n${source}`;
+      const moved = deriveWithMutatedSources(files.map((relativePath) => ({ relativePath, mutate: moveDown })));
+      const movedRoot = mkdtempSync(join(tmpdir(), "privacy-moved-evidence-"));
+      try {
+        for (const relativePath of files) {
+          const target = join(movedRoot, relativePath);
+          mkdirSync(dirname(target), { recursive: true });
+          writeFileSync(
+            target,
+            moveDown(sources.records.find((record) => record.relativePath === relativePath)!.source!),
+            "utf8",
+          );
+        }
+        const evaluate = (derivedRoot: string) =>
+          evaluatePrivacyProductTruthBindings({
+            inventory: moved,
+            artifact: privacyPolicyArtifact,
+            readCitedSource: (ref) =>
+              readCitedSourceSlice(files.includes(ref.split("#")[0]) ? derivedRoot : repoRoot, ref),
+          });
+        expect(evaluate(movedRoot)).toEqual([]);
+        // Read at the old positions, every derived binding is stale.
+        const stale = evaluate(repoRoot);
+        expect(stale).toHaveLength(privacyDerivedEvidence.length);
+        for (const violation of stale) expect(violation).toMatch(/^stale evidence on binding /);
+      } finally {
+        rmSync(movedRoot, { recursive: true, force: true });
+      }
+    },
+    LONG_DERIVATION_MS,
+  );
+
   it(
     "control 4: deleting only a reachable surface's loadStripe call makes only that provider surface disappear",
     () => {
@@ -559,7 +614,9 @@ describe("privacy product-truth one-variable controls", () => {
         mutant.facts.filter((fact) => fact.factFamily === "first-party-cookie").map((fact) => fact.subject),
       ).not.toContain("chase_sets_anonymous_saved_lists");
       expect(mutant.indeterminate.map((entry) => entry.reason)).toEqual([
-        "cookie write at bounded-contexts/collections/features/saved-lists/api/anonymous-cookie.ts:17-20 resolved to an empty cookie name",
+        `cookie write at ${currentRange(
+          "bounded-contexts/collections/features/saved-lists/api/anonymous-cookie.ts#cookie-set",
+        )} resolved to an empty cookie name`,
       ]);
     },
     LONG_DERIVATION_MS,

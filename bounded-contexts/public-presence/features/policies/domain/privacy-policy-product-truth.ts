@@ -201,8 +201,8 @@ const pilotAdmin = "deployables/corten-pilot/admin/src";
 const channelAddressUse: PrivacyPilotEvidence = {
   ref: `${channelFulfillment}/api/postage.ts#address-use`,
   token: "async function addressed(",
-  before: 6,
-  after: 23,
+  before: 23,
+  after: 125,
 };
 // The TypeScript inventory still derives Identity's writer. The Rust writers for
 // the same subject supplement those mandatory refs; they do not replace them.
@@ -582,7 +582,7 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
         ref: `${fulfillmentObservations}/read-model/ship-to.ts#address-read`,
         token: "export async function readKeptShipTo(",
         before: 5,
-        after: 30,
+        after: 35,
       },
       {
         ref: `${accountClosure}/api/tcgplayer.ts#closed-account-data`,
@@ -608,109 +608,316 @@ function pilotEvidenceRefs(factId: string): readonly string[] {
   return [...new Set(fact.evidence.map((entry) => entry.ref))].sort();
 }
 
+const authHttp = "bounded-contexts/auth/support/auth-support/http.ts";
+const authCookieNames = "bounded-contexts/auth/support/request-support/cookies.ts";
+const authContract = "contracts/auth-context/index.ts";
+const checkoutCookies = "bounded-contexts/checkout/support/request-support/guest-checkout.ts";
+const savedListCookie = "bounded-contexts/collections/features/saved-lists/api/anonymous-cookie.ts";
+const productAlertCookie = "bounded-contexts/discovery/support/request-support/anonymous-product-alert.ts";
+const listingDraftCookies = "bounded-contexts/marketplace/support/request-support/anonymous-listing-draft.ts";
+const colorModeCookie = "bounded-contexts/identity/features/preferences/api/color-mode-cookie.ts";
+const reviewDraft = "bounded-contexts/marketplace/features/reviews/ui/review-submission-page.tsx";
+const inventoryRecovery = "bounded-contexts/inventory/support/request-support/mutation-recovery.ts";
+const workbenchSelection =
+  "bounded-contexts/catalog/features/source-observations/ui/primary-workbench-selection-store.ts";
+const socialProviders = "bounded-contexts/auth/support/social-login-support/providers.ts";
+const platformApi = "deployables/platform-api/src/main.ts";
+
+/**
+ * Where to find the code behind each fact the inventory derives. The inventory
+ * stays the authority: evaluation resolves every ref to its current lines and
+ * requires exactly the lines the inventory derived. Naming the code instead of
+ * its line numbers keeps the published fingerprint unchanged when unrelated
+ * lines move, while an edit to the cited lines still changes it.
+ */
+export const privacyDerivedEvidence: readonly Readonly<{
+  factId: string;
+  evidence: readonly PrivacyPilotEvidence[];
+}>[] = [
+  {
+    factId: "cookie-session",
+    evidence: [
+      {
+        ref: `${authHttp}#session-set`,
+        token: "appendCookie(headers, AUTH_SESSION_COOKIE_NAME, sessionToken, {",
+        after: 3,
+      },
+      { ref: `${authHttp}#session-clear`, token: 'appendCookie(headers, AUTH_SESSION_COOKIE_NAME, "", {', after: 3 },
+      { ref: `${authCookieNames}#session-name`, token: 'AUTH_SESSION_COOKIE_NAME = "chase_sets_session"' },
+      { ref: `${authContract}#session-name`, token: 'AUTH_SESSION_COOKIE_NAME = "chase_sets_session"' },
+    ],
+  },
+  {
+    factId: "cookie-account-selection",
+    evidence: [
+      {
+        ref: `${authHttp}#account-selection-set`,
+        token: "appendCookie(headers, AUTH_ACCOUNT_SELECTION_COOKIE_NAME, selectionToken, {",
+        after: 3,
+      },
+      {
+        ref: `${authHttp}#account-selection-clear`,
+        token: 'appendCookie(headers, AUTH_ACCOUNT_SELECTION_COOKIE_NAME, "", {',
+        after: 3,
+      },
+      {
+        ref: `${authCookieNames}#account-selection-name`,
+        token: 'AUTH_ACCOUNT_SELECTION_COOKIE_NAME = "chase_sets_account_selection"',
+      },
+    ],
+  },
+  {
+    factId: "cookie-guest-checkout",
+    evidence: [
+      {
+        ref: `${authHttp}#guest-checkout-clear`,
+        token: 'appendCookie(headers, AUTH_GUEST_CHECKOUT_COOKIE_NAME, "", {',
+        after: 3,
+      },
+      {
+        ref: `${checkoutCookies}#guest-checkout-set`,
+        token: "serializeCookie(AUTH_GUEST_CHECKOUT_COOKIE_NAME, guestToken, {",
+        before: 2,
+        after: 1,
+      },
+      {
+        ref: `${authContract}#guest-checkout-name`,
+        token: 'AUTH_GUEST_CHECKOUT_COOKIE_NAME = "chase_sets_guest_checkout"',
+      },
+    ],
+  },
+  {
+    factId: "cookie-anonymous-cart",
+    evidence: [
+      {
+        ref: `${checkoutCookies}#cart-name`,
+        token: 'CHECKOUT_ANONYMOUS_CART_COOKIE_NAME = "chase_sets_anonymous_cart"',
+      },
+      {
+        ref: `${checkoutCookies}#cart-set`,
+        token: "serializeCookie(CHECKOUT_ANONYMOUS_CART_COOKIE_NAME, anonymousCartId, {",
+        before: 2,
+        after: 4,
+      },
+      { ref: `${checkoutCookies}#cart-clear`, token: 'serializeCookie(CHECKOUT_ANONYMOUS_CART_COOKIE_NAME, "", {' },
+    ],
+  },
+  {
+    factId: "cookie-anonymous-sell-list",
+    evidence: [
+      {
+        ref: `${authContract}#sell-list-name`,
+        token: 'CHECKOUT_ANONYMOUS_SELL_LIST_COOKIE_NAME = "chase_sets_anonymous_sell_list"',
+      },
+      {
+        ref: `${checkoutCookies}#sell-list-set`,
+        token: "serializeCookie(CHECKOUT_ANONYMOUS_SELL_LIST_COOKIE_NAME, anonymousSellListId, {",
+        before: 2,
+        after: 4,
+      },
+      {
+        ref: `${checkoutCookies}#sell-list-clear`,
+        token: 'serializeCookie(CHECKOUT_ANONYMOUS_SELL_LIST_COOKIE_NAME, "", {',
+        before: 2,
+        after: 1,
+      },
+    ],
+  },
+  {
+    factId: "cookie-anonymous-saved-lists",
+    evidence: [
+      {
+        ref: `${savedListCookie}#cookie-set`,
+        token: "`${COLLECTIONS_ANONYMOUS_SAVED_LIST_COOKIE_NAME}=",
+        before: 2,
+        after: 1,
+      },
+      {
+        ref: `${savedListCookie}#cookie-name`,
+        token: 'COLLECTIONS_ANONYMOUS_SAVED_LIST_COOKIE_NAME = "chase_sets_anonymous_saved_lists"',
+      },
+    ],
+  },
+  {
+    factId: "cookie-anonymous-product-alerts",
+    evidence: [
+      {
+        ref: `${productAlertCookie}#cookie-set`,
+        token: "serializeCookie(DISCOVERY_ANONYMOUS_PRODUCT_ALERT_COOKIE_NAME, anonymousOwnerId, {",
+        before: 2,
+        after: 4,
+      },
+      {
+        ref: `${productAlertCookie}#cookie-name`,
+        token: 'DISCOVERY_ANONYMOUS_PRODUCT_ALERT_COOKIE_NAME = "chase_sets_anonymous_product_alerts"',
+      },
+    ],
+  },
+  {
+    factId: "cookie-anonymous-listing-drafts",
+    evidence: [
+      {
+        ref: `${listingDraftCookies}#draft-name`,
+        token: 'MARKETPLACE_ANONYMOUS_LISTING_DRAFT_COOKIE_NAME = "chase_sets_anonymous_listing_drafts"',
+      },
+      {
+        ref: `${listingDraftCookies}#draft-set`,
+        token: "serializeCookie(MARKETPLACE_ANONYMOUS_LISTING_DRAFT_COOKIE_NAME, anonymousOwnerId, {",
+        before: 2,
+        after: 4,
+      },
+    ],
+  },
+  {
+    factId: "cookie-anonymous-reports",
+    evidence: [
+      {
+        ref: `${listingDraftCookies}#report-name`,
+        token: 'MARKETPLACE_ANONYMOUS_REPORT_COOKIE_NAME = "chase_sets_anonymous_reports"',
+      },
+      {
+        ref: `${listingDraftCookies}#report-set`,
+        token: "serializeCookie(MARKETPLACE_ANONYMOUS_REPORT_COOKIE_NAME, anonymousReportId, {",
+        before: 2,
+        after: 4,
+      },
+    ],
+  },
+  {
+    factId: "cookie-color-mode",
+    evidence: [
+      {
+        ref: `${colorModeCookie}#cookie-name`,
+        token: 'USER_PREFERENCES_COLOR_MODE_COOKIE_NAME = "chase_sets_color_mode"',
+      },
+      {
+        ref: `${colorModeCookie}#cookie-set`,
+        token: 'headers.append("Set-Cookie", serializeUserPreferencesColorModeCookie(',
+      },
+    ],
+  },
+  {
+    factId: "web-storage-review-draft",
+    evidence: [
+      { ref: `${reviewDraft}#draft-read`, token: "window.sessionStorage.getItem(draftStorageKey(" },
+      { ref: `${reviewDraft}#draft-remove`, token: "window.sessionStorage.removeItem(draftStorageKey(" },
+      { ref: `${reviewDraft}#draft-write`, token: "window.sessionStorage.setItem(", after: 3 },
+    ],
+  },
+  {
+    factId: "web-storage-inventory-recovery",
+    evidence: [
+      { ref: `${inventoryRecovery}#record-write`, token: "persistence.setItem(key(authority, family)" },
+      { ref: `${inventoryRecovery}#record-remove`, token: "persistence.removeItem(key(authority, family))" },
+      { ref: `${inventoryRecovery}#record-read`, token: "persistence.getItem(key(authority, family))" },
+    ],
+  },
+  {
+    factId: "web-storage-operator-primary-workbench-selection",
+    evidence: [
+      { ref: `${workbenchSelection}#selection-read`, token: "storage.getItem(storageKeyFor(scopeKey))" },
+      { ref: `${workbenchSelection}#selection-remove`, token: "storage.removeItem(storageKeyFor(scopeKey))" },
+      { ref: `${workbenchSelection}#selection-write`, token: "storage.setItem(storageKeyFor(scopeKey)" },
+    ],
+  },
+  {
+    factId: "social-provider-google",
+    evidence: [
+      {
+        ref: `${socialProviders}#google-profile`,
+        token: 'providerSubject: requireText(profile.sub, "subject")',
+        before: 2,
+        after: 7,
+      },
+      { ref: `${platformApi}#google-provider`, token: "createGoogleSocialLoginProvider({", after: 3 },
+    ],
+  },
+  {
+    factId: "social-provider-facebook",
+    evidence: [
+      {
+        ref: `${socialProviders}#facebook-profile`,
+        token: 'providerSubject: requireText(profile.id, "subject")',
+        before: 2,
+        after: 6,
+      },
+      { ref: `${platformApi}#facebook-provider`, token: "createFacebookSocialLoginProvider({", after: 3 },
+    ],
+  },
+];
+
+function derivedEvidenceRefs(factId: string): readonly string[] {
+  const fact = privacyDerivedEvidence.find((entry) => entry.factId === factId);
+  if (fact === undefined) throw new Error(`no derived evidence for fact '${factId}'`);
+  return fact.evidence.map((entry) => entry.ref);
+}
+
 /**
  * The complete binding set: the facts the current-source inventory derives,
  * plus the pilot-evidenced facts above.
- * Evidence refs are the exact code-shape-derived ranges the collector
- * resolved; an adjacent-but-resolving range is a stale-evidence violation, not
- * a near miss.
+ * Evidence refs must resolve to the exact code-shape-derived ranges the
+ * collector resolved; an adjacent-but-resolving range is a stale-evidence
+ * violation, not a near miss.
  */
 export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] = [
   cookieBinding(
     "cookie-session",
     "chase_sets_session",
-    [
-      "bounded-contexts/auth/support/auth-support/http.ts:63-66",
-      "bounded-contexts/auth/support/auth-support/http.ts:70-73",
-      "bounded-contexts/auth/support/request-support/cookies.ts:1",
-      "contracts/auth-context/index.ts:3",
-    ],
+    derivedEvidenceRefs("cookie-session"),
     "Auth sets and clears a first-party cookie named chase_sets_session that carries the signed-in session token, with its Max-Age derived from the server-issued expiry. Two tracked constants declare the same shipped name.",
   ),
   cookieBinding(
     "cookie-account-selection",
     "chase_sets_account_selection",
-    [
-      "bounded-contexts/auth/support/auth-support/http.ts:82-85",
-      "bounded-contexts/auth/support/auth-support/http.ts:89-92",
-      "bounded-contexts/auth/support/request-support/cookies.ts:2",
-    ],
+    derivedEvidenceRefs("cookie-account-selection"),
     "Auth sets and clears a first-party cookie named chase_sets_account_selection that carries the selected-account token.",
   ),
   cookieBinding(
     "cookie-guest-checkout",
     "chase_sets_guest_checkout",
-    [
-      "bounded-contexts/auth/support/auth-support/http.ts:96-99",
-      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:80-83",
-      "contracts/auth-context/index.ts:4",
-    ],
+    derivedEvidenceRefs("cookie-guest-checkout"),
     "Checkout sets and Auth clears a first-party cookie named chase_sets_guest_checkout carrying the guest-checkout token, with its Max-Age tracking the token's expiry. One Auth contract constant declares the shipped name.",
   ),
   cookieBinding(
     "cookie-anonymous-cart",
     "chase_sets_anonymous_cart",
-    [
-      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:5",
-      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:50-56",
-      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:87",
-    ],
+    derivedEvidenceRefs("cookie-anonymous-cart"),
     "Checkout sets and clears a first-party cookie named chase_sets_anonymous_cart that identifies a signed-out visitor's cart.",
   ),
   cookieBinding(
     "cookie-anonymous-sell-list",
     "chase_sets_anonymous_sell_list",
-    [
-      "contracts/auth-context/index.ts:5",
-      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:60-66",
-      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:91-94",
-    ],
+    derivedEvidenceRefs("cookie-anonymous-sell-list"),
     "Checkout sets and clears a first-party cookie named chase_sets_anonymous_sell_list that identifies a signed-out visitor's sell list.",
   ),
   cookieBinding(
     "cookie-anonymous-saved-lists",
     "chase_sets_anonymous_saved_lists",
-    [
-      "bounded-contexts/collections/features/saved-lists/api/anonymous-cookie.ts:17-20",
-      "bounded-contexts/collections/features/saved-lists/api/anonymous-cookie.ts:3",
-    ],
+    derivedEvidenceRefs("cookie-anonymous-saved-lists"),
     "Collections sets a first-party cookie named chase_sets_anonymous_saved_lists that identifies a signed-out visitor's saved lists.",
   ),
   cookieBinding(
     "cookie-anonymous-product-alerts",
     "chase_sets_anonymous_product_alerts",
-    [
-      "bounded-contexts/discovery/support/request-support/anonymous-product-alert.ts:39-45",
-      "bounded-contexts/discovery/support/request-support/anonymous-product-alert.ts:4",
-    ],
+    derivedEvidenceRefs("cookie-anonymous-product-alerts"),
     "Discovery sets a first-party cookie named chase_sets_anonymous_product_alerts that identifies a signed-out visitor's product alerts.",
   ),
   cookieBinding(
     "cookie-anonymous-listing-drafts",
     "chase_sets_anonymous_listing_drafts",
-    [
-      "bounded-contexts/marketplace/support/request-support/anonymous-listing-draft.ts:4",
-      "bounded-contexts/marketplace/support/request-support/anonymous-listing-draft.ts:40-46",
-    ],
+    derivedEvidenceRefs("cookie-anonymous-listing-drafts"),
     "Marketplace sets a first-party cookie named chase_sets_anonymous_listing_drafts that identifies a signed-out visitor's listing drafts.",
   ),
   cookieBinding(
     "cookie-anonymous-reports",
     "chase_sets_anonymous_reports",
-    [
-      "bounded-contexts/marketplace/support/request-support/anonymous-listing-draft.ts:5",
-      "bounded-contexts/marketplace/support/request-support/anonymous-listing-draft.ts:59-65",
-    ],
+    derivedEvidenceRefs("cookie-anonymous-reports"),
     "Marketplace sets a first-party cookie named chase_sets_anonymous_reports that identifies a signed-out visitor's listing reports.",
   ),
   cookieBinding(
     "cookie-color-mode",
     "chase_sets_color_mode",
-    [
-      "bounded-contexts/identity/features/preferences/api/color-mode-cookie.ts:3",
-      "bounded-contexts/identity/features/preferences/api/color-mode-cookie.ts:64",
-      ...colorModeWriters.map(({ ref }) => ref),
-    ],
+    [...derivedEvidenceRefs("cookie-color-mode"), ...colorModeWriters.map(({ ref }) => ref)],
     "Identity, the public site, marketplace and admin set the first-party chase_sets_color_mode cookie to remember the visitor's colour-mode preference on that host.",
   ),
   cookieBinding(
@@ -739,11 +946,7 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     factId: "web-storage-review-draft",
     classification: { noticeBoundary: "consumer-notice", factFamily: "web-storage" },
     inventorySubject: "chase-sets:review-draft:*",
-    evidenceRefs: [
-      "bounded-contexts/marketplace/features/reviews/ui/review-submission-page.tsx:108",
-      "bounded-contexts/marketplace/features/reviews/ui/review-submission-page.tsx:134",
-      "bounded-contexts/marketplace/features/reviews/ui/review-submission-page.tsx:168-171",
-    ],
+    evidenceRefs: derivedEvidenceRefs("web-storage-review-draft"),
     factualSummary:
       "The review submission page reads, writes, and removes sessionStorage entries in the order-scoped chase-sets:review-draft: key family holding an unfinished review's rating, feedback text, and problem categories.",
     disclosures: [{ sectionId: cookiesSection, requiredTokens: ["chase-sets:review-draft:"] }],
@@ -752,11 +955,7 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     factId: "web-storage-inventory-recovery",
     classification: { noticeBoundary: "consumer-notice", factFamily: "web-storage" },
     inventorySubject: "inventory-mutation/v1:*",
-    evidenceRefs: [
-      "bounded-contexts/inventory/support/request-support/mutation-recovery.ts:85",
-      "bounded-contexts/inventory/support/request-support/mutation-recovery.ts:89",
-      "bounded-contexts/inventory/support/request-support/mutation-recovery.ts:94",
-    ],
+    evidenceRefs: derivedEvidenceRefs("web-storage-inventory-recovery"),
     factualSummary:
       "Inventory recovery reads, writes, and removes sessionStorage entries in the inventory-mutation/v1: key family through an injected Storage seam. A record holds the opaque attempt, account, acting User, operation family, target and creation time, not the mutation payload or result.",
     disclosures: [{ sectionId: cookiesSection, requiredTokens: ["inventory-mutation/v1:"] }],
@@ -792,11 +991,7 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     factId: "web-storage-operator-primary-workbench-selection",
     classification: { noticeBoundary: "operator-only", factFamily: "web-storage" },
     inventorySubject: "catalog.primaryWorkbench.observationSelection.*",
-    evidenceRefs: [
-      "bounded-contexts/catalog/features/source-observations/ui/primary-workbench-selection-store.ts:58",
-      "bounded-contexts/catalog/features/source-observations/ui/primary-workbench-selection-store.ts:76",
-      "bounded-contexts/catalog/features/source-observations/ui/primary-workbench-selection-store.ts:79",
-    ],
+    evidenceRefs: derivedEvidenceRefs("web-storage-operator-primary-workbench-selection"),
     factualSummary:
       "The Catalog primary workbench reads, writes, and removes sessionStorage entries in the catalog.primaryWorkbench.observationSelection. key family holding an operator's review working set. The surface is operator-only, so it sits outside the consumer notice boundary and stays a counsel-owned question.",
     disclosures: [],
@@ -952,10 +1147,7 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     factId: "social-provider-google",
     classification: { noticeBoundary: "consumer-notice", factFamily: "social-provider-profile" },
     inventorySubject: "google",
-    evidenceRefs: [
-      "bounded-contexts/auth/support/social-login-support/providers.ts:165-174",
-      "deployables/platform-api/src/main.ts:203-206",
-    ],
+    evidenceRefs: derivedEvidenceRefs("social-provider-google"),
     factualSummary:
       "A registered social-login provider named google maps a provider profile containing providerName, providerSubject, email, emailVerified, hostedDomain, displayName, givenName, and familyName. The platform API registers the provider executably.",
     disclosures: [
@@ -967,10 +1159,7 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     factId: "social-provider-facebook",
     classification: { noticeBoundary: "consumer-notice", factFamily: "social-provider-profile" },
     inventorySubject: "facebook",
-    evidenceRefs: [
-      "bounded-contexts/auth/support/social-login-support/providers.ts:197-205",
-      "deployables/platform-api/src/main.ts:211-214",
-    ],
+    evidenceRefs: derivedEvidenceRefs("social-provider-facebook"),
     factualSummary:
       "A registered social-login provider named facebook maps a provider profile containing providerName, providerSubject, email, emailVerified, displayName, givenName, and familyName. The platform API registers the provider executably.",
     disclosures: [
@@ -1115,7 +1304,9 @@ function textDisclosesToken(text: string, token: string): boolean {
  * The one binding-integrity evaluation. Returns a stable, sorted violation
  * list; an empty list is the only passing result.
  */
-export type PrivacyCitedSourceReader = (ref: string) => Readonly<{ text?: string; error?: string }>;
+export type PrivacyCitedSourceReader = (
+  ref: string,
+) => Readonly<{ relativePath?: string; start?: number; end?: number; text?: string; error?: string }>;
 
 /** Route parameters compare by position, so a policy's `:paymentId` matches
  *  the pilot's `{id}`; everything else compares literally. */
@@ -1169,6 +1360,50 @@ function readPilotEvidence(
     texts.push(canonicalRouteParameters(slice.text));
   }
   return texts;
+}
+
+/** Checks one derived binding: every named ref must resolve, and together they
+ *  must be exactly the ranges the inventory derived for the fact. */
+function evaluateDerivedEvidence(
+  binding: PrivacyProductTruthBinding,
+  fact: PrivacyProductTruthInventoryFact,
+  readCitedSource: PrivacyCitedSourceReader | undefined,
+  violations: string[],
+): void {
+  const { factId } = binding;
+  if (readCitedSource === undefined) {
+    violations.push(`derived binding '${factId}' cannot be checked without a cited-source reader.`);
+    return;
+  }
+  const writers =
+    fact.factFamily === "first-party-cookie" && fact.subject === "chase_sets_color_mode" ? colorModeWriters : [];
+  if (writers.length) readPilotEvidence(factId, writers, readCitedSource, violations);
+  const writerRefs = new Set(writers.map(({ ref }) => ref));
+
+  const citedRefs: string[] = [];
+  let unresolved = false;
+  for (const ref of binding.evidenceRefs) {
+    if (writerRefs.has(ref) || !ref.includes("#")) {
+      citedRefs.push(ref);
+      continue;
+    }
+    const { relativePath, start, end, error } = readCitedSource(ref);
+    if (error !== undefined || relativePath === undefined || start === undefined || end === undefined) {
+      violations.push(`derived evidence '${ref}' for binding '${factId}' does not resolve: ${error ?? "no range"}.`);
+      unresolved = true;
+      continue;
+    }
+    citedRefs.push(`${relativePath}:${start === end ? start : `${start}-${end}`}`);
+  }
+  if (unresolved) return;
+
+  citedRefs.sort();
+  const derivedRefs = [...fact.evidenceRefs, ...writerRefs].sort();
+  if (citedRefs.length !== derivedRefs.length || citedRefs.some((ref, at) => ref !== derivedRefs[at])) {
+    violations.push(
+      `stale evidence on binding '${factId}': cited [${citedRefs.join(", ")}] but the inventory derives [${derivedRefs.join(", ")}].`,
+    );
+  }
 }
 
 export function evaluatePrivacyProductTruthBindings(
@@ -1260,16 +1495,7 @@ export function evaluatePrivacyProductTruthBindings(
         continue;
       }
 
-      const bindingRefs = [...binding.evidenceRefs].sort();
-      const writers =
-        fact.factFamily === "first-party-cookie" && fact.subject === "chase_sets_color_mode" ? colorModeWriters : [];
-      if (writers.length) readPilotEvidence(factId, writers, readCitedSource, violations);
-      const derivedRefs = [...fact.evidenceRefs, ...writers.map(({ ref }) => ref)].sort();
-      if (bindingRefs.length !== derivedRefs.length || bindingRefs.some((ref, at) => ref !== derivedRefs[at])) {
-        violations.push(
-          `stale evidence on binding '${factId}': cited [${bindingRefs.join(", ")}] but the inventory derives [${derivedRefs.join(", ")}].`,
-        );
-      }
+      evaluateDerivedEvidence(binding, fact, readCitedSource, violations);
 
       if (fact.trackedGeneratedDerived === true) {
         violations.push(

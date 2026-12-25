@@ -16,9 +16,12 @@ import { createPayoutRuntime, type PayoutRuntimeDeps } from "./runtime";
 import type { PayoutReadinessServices } from "../../payout-readiness/api/runtime";
 import type { MoneyMovementGateway } from "@chase-sets/money-movement";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
+import { moneyStatusDetails } from "@chase-sets/http/money-status";
+import { ProviderAdapterError, ProviderTimeoutError } from "@chase-sets/http/provider-errors";
 import { SettlementDomainError } from "../../../support/runtime-support/common";
 import type { SettlementPayoutBoundsPolicyValue, SettlementPayoutFeePolicyValue } from "../domain/payout-policy";
 import type { SettlementOperationsRecorder } from "./operations";
+import { payoutReconciliationErrorCode } from "./payout-primitives";
 
 function createCheckpointStore(): ProjectionCheckpointStore {
   const checkpoints = new Map<string, GlobalPosition>();
@@ -38,6 +41,11 @@ const context = {
     forAccountId: "acc_seller" as never,
   },
 };
+
+/** What an adapter throws when the provider answered that it will not do what was asked. */
+function refusedForGood(message: string) {
+  return new ProviderAdapterError("configuration", message, 400, true);
+}
 
 async function seedAvailableWallet(wallets: ReturnType<typeof createWalletRuntime>, amount = "20.00") {
   await wallets.postEntry(
@@ -120,6 +128,7 @@ function createPayoutArithmeticRuntime(
     boundsPolicy?: SettlementPayoutBoundsPolicyValue;
     feePolicy?: SettlementPayoutFeePolicyValue;
     moneyMovementGateway?: MoneyMovementGateway;
+    recentFailurePauseEndsAt?: string;
   }> = {},
 ) {
   const { eventStore, readAllEvents } = createInMemoryEventStore();
@@ -166,9 +175,10 @@ function createPayoutArithmeticRuntime(
         return {
           rows: [
             {
-              failed_payout_count: "0",
+              failed_payout_count: options.recentFailurePauseEndsAt ? "1" : "0",
               stale_requested_payout_count: "0",
               in_transit_payout_count: "0",
+              recent_failure_pause_ends_at: options.recentFailurePauseEndsAt ?? null,
             },
           ],
           rowCount: 1,
@@ -214,7 +224,7 @@ function createPayoutArithmeticRuntime(
   const payouts = createPayoutRuntime({
     eventStore,
     checkpointStore: createCheckpointStore(),
-    db: db as never,
+    db: withProviderAttempts(db) as never,
     wallets: wallets as unknown as WalletServices,
     payoutReadiness: createPayoutReadiness("ready"),
     moneyMovementGateway:
@@ -272,8 +282,33 @@ async function expectNamedSettlementRejection(promise: Promise<unknown>, message
 function createPayoutProviderOperationDb(payoutRows: () => Record<string, unknown>[]) {
   const operations = new Map<string, Record<string, unknown>>();
   const processedProviderEvents = new Set<string>();
+  // Which caller holds each payout's provider attempt, as the claim, renew, release and read statements keep it.
+  const providerAttempts = new Map<string, unknown>();
   const db = {
     query: async (sql: string, values?: readonly unknown[]) => {
+      if (sql.includes("'payout-provider-attempt'")) {
+        const payoutId = String(values?.[0]);
+        const holder = providerAttempts.get(payoutId);
+        if (sql.includes("SELECT 1")) {
+          const heldByAnother = holder !== undefined && holder !== (values?.[1] ?? null);
+          return { rows: heldByAnother ? [{}] : [], rowCount: heldByAnother ? 1 : 0 };
+        }
+        if (sql.includes("INSERT INTO settlement_work_claims")) {
+          if (holder !== undefined) {
+            return { rows: [], rowCount: 0 };
+          }
+          providerAttempts.set(payoutId, values?.[1]);
+          return { rows: [], rowCount: 1 };
+        }
+        if (holder !== values?.[1]) {
+          return { rows: [], rowCount: 0 };
+        }
+        if (!sql.includes("milliseconds")) {
+          providerAttempts.delete(payoutId);
+        }
+        return { rows: [], rowCount: 1 };
+      }
+
       if (sql.includes("FROM settlement_wallet_pages")) {
         return {
           rows: [
@@ -312,7 +347,22 @@ function createPayoutProviderOperationDb(payoutRows: () => Record<string, unknow
         return { rows: [], rowCount: 1 };
       }
 
-      if (sql.includes("UPDATE settlement_provider_operations") && sql.includes("status = 'succeeded'")) {
+      if (sql.includes("UPDATE settlement_provider_operations") && sql.includes("SET status = 'pending'")) {
+        const existing = operations.get(String(values?.[0]));
+        if (existing?.status === "succeeded") {
+          operations.set(String(values?.[0]), {
+            ...existing,
+            status: "pending",
+            provider_object_reference: null,
+            completed_at: null,
+            updated_at: values?.[1],
+          });
+          return { rows: [], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      }
+
+      if (sql.includes("UPDATE settlement_provider_operations") && sql.includes("SET status = 'succeeded'")) {
         const existing = operations.get(String(values?.[0]));
         if (existing) {
           operations.set(String(values?.[0]), {
@@ -389,7 +439,19 @@ function createPayoutProviderOperationDb(payoutRows: () => Record<string, unknow
     },
   };
 
-  return { db, operations };
+  return { db, operations, expireProviderAttempts: () => providerAttempts.clear() };
+}
+
+/** Lets a stub database that knows nothing about provider attempts grant them to one caller at a time. */
+function withProviderAttempts<Db extends { query: (sql: string, values?: readonly unknown[]) => Promise<unknown> }>(
+  db: Db,
+): Db {
+  const { db: attempts } = createPayoutProviderOperationDb(() => []);
+  return {
+    ...db,
+    query: (sql: string, values?: readonly unknown[]) =>
+      sql.includes("'payout-provider-attempt'") ? attempts.query(sql, values) : db.query(sql, values),
+  } as Db;
 }
 
 describe("settlement payout runtime", () => {
@@ -615,10 +677,7 @@ describe("settlement payout runtime", () => {
         moneyMovementGateway: {
           ...fakeGateway,
           async transferPlatformBalanceToConnectedAccount() {
-            throw Object.assign(new Error("Synthetic terminal decline."), {
-              statusCode: 400,
-              code: "invalid_transfer",
-            });
+            throw refusedForGood("Synthetic terminal decline.");
           },
         },
       });
@@ -814,7 +873,7 @@ describe("settlement payout runtime", () => {
     const payouts = createPayoutRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
-      db: db as never,
+      db: withProviderAttempts(db) as never,
       wallets: {
         ...realWallets,
         getWallet: async () => ({
@@ -915,6 +974,33 @@ describe("settlement payout runtime", () => {
     );
     expect(requestRuntime.readAllEvents()).toHaveLength(0);
     expect(requestRuntime.wallets.postEntry).not.toHaveBeenCalled();
+  });
+
+  it("says in the payouts read that requests are paused after a failed payout, as the request itself decides", async () => {
+    const pausedUntil = "2026-09-01T00:00:00.000Z";
+    const paused = createPayoutArithmeticRuntime({ recentFailurePauseEndsAt: pausedUntil });
+
+    const summary = await paused.payouts.getPayoutSummary({ accountId: "acc_seller", canRequestPayouts: true });
+    expect(summary.availability).toEqual({
+      can_request: false,
+      unavailable_reasons: ["recent-payout-failure"],
+      unavailable_reason_details: moneyStatusDetails(["recent-payout-failure"]),
+      paused_until: pausedUntil,
+    });
+    const preview = await paused.payouts.previewPayoutRequest(
+      { accountId: "acc_seller" as never, amount: "10.00" },
+      context,
+    );
+    expect(preview.unavailable_reasons).toEqual(["recent-payout-failure"]);
+    await expectNamedSettlementRejection(
+      paused.payouts.requestPayout({ accountId: "acc_seller" as never, amount: "10.00" }, context),
+      "Recent payout failures must be reviewed before requesting another payout.",
+    );
+    expect(paused.readAllEvents()).toHaveLength(0);
+
+    const open = createPayoutArithmeticRuntime();
+    const openSummary = await open.payouts.getPayoutSummary({ accountId: "acc_seller", canRequestPayouts: true });
+    expect(openSummary.availability).toMatchObject({ can_request: true, unavailable_reasons: [], paused_until: null });
   });
 
   it("payout preview unavailable reasons are unchanged after money consolidation", async () => {
@@ -1105,7 +1191,7 @@ describe("settlement payout runtime", () => {
     const payouts = createPayoutRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
-      db: db as never,
+      db: withProviderAttempts(db) as never,
       wallets,
       payoutReadiness: createPayoutReadiness("ready"),
       moneyMovementGateway: createFakeMoneyMovementGateway(),
@@ -1253,7 +1339,7 @@ describe("settlement payout runtime", () => {
     const payouts = createPayoutRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
-      db: db as never,
+      db: withProviderAttempts(db) as never,
       wallets: wallets as never,
       payoutReadiness: createPayoutReadiness("ready", {
         payoutDestinationChangedAt: "2026-06-02T09:00:00.000Z",
@@ -1300,7 +1386,7 @@ describe("settlement payout runtime", () => {
     const payouts = createPayoutRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
-      db: db as never,
+      db: withProviderAttempts(db) as never,
       wallets: {
         getWallet: vi.fn(async () => ({
           account_id: "acc_seller",
@@ -1642,7 +1728,7 @@ describe("settlement payout runtime", () => {
     const payouts = createPayoutRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
-      db: db as never,
+      db: withProviderAttempts(db) as never,
       wallets,
       payoutReadiness: createPayoutReadiness("ready", {
         updatedAt: "2026-04-30T17:00:00.000Z",
@@ -1884,7 +1970,7 @@ describe("settlement payout runtime", () => {
     const payouts = createPayoutRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
-      db: db as never,
+      db: withProviderAttempts(db) as never,
       wallets,
       payoutReadiness: createPayoutReadiness("ready"),
       moneyMovementGateway,
@@ -2053,7 +2139,7 @@ describe("settlement payout runtime", () => {
     const payouts = createPayoutRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
-      db: db as never,
+      db: withProviderAttempts(db) as never,
       wallets,
       payoutReadiness: createPayoutReadiness("ready"),
       moneyMovementGateway: gateway,
@@ -2132,16 +2218,13 @@ describe("settlement payout runtime", () => {
     const terminalDeclineGateway = {
       ...fakeGateway,
       async transferPlatformBalanceToConnectedAccount() {
-        throw Object.assign(new Error("Provider transfer declined."), {
-          statusCode: 400,
-          code: "invalid_transfer",
-        });
+        throw refusedForGood("Provider transfer declined.");
       },
     } satisfies typeof fakeGateway;
     const payouts = createPayoutRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
-      db: db as never,
+      db: withProviderAttempts(db) as never,
       wallets,
       payoutReadiness: createPayoutReadiness("ready"),
       moneyMovementGateway: terminalDeclineGateway,
@@ -2549,16 +2632,13 @@ describe("settlement payout runtime", () => {
     const payouts = createPayoutRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
-      db: db as never,
+      db: withProviderAttempts(db) as never,
       wallets,
       payoutReadiness: createPayoutReadiness("ready"),
       moneyMovementGateway: {
         ...createFakeMoneyMovementGateway(),
         async transferPlatformBalanceToConnectedAccount() {
-          throw Object.assign(new Error("Provider transfer declined."), {
-            statusCode: 400,
-            code: "invalid_transfer",
-          });
+          throw refusedForGood("Provider transfer declined.");
         },
       },
     });
@@ -2808,7 +2888,7 @@ describe("settlement payout runtime", () => {
     const payouts = createPayoutRuntime({
       eventStore,
       checkpointStore: createCheckpointStore(),
-      db: db as never,
+      db: withProviderAttempts(db) as never,
       wallets,
       payoutReadiness: createPayoutReadiness("ready"),
       moneyMovementGateway: createFakeMoneyMovementGateway(),
@@ -2948,9 +3028,17 @@ function recordGatewayEffects(effects: string[], gateway: MoneyMovementGateway):
       effects.push(`gateway transferPlatformBalanceToConnectedAccount ${JSON.stringify(input)}`);
       return gateway.transferPlatformBalanceToConnectedAccount(input);
     },
+    async findPlatformTransferForPayout(input) {
+      effects.push(`gateway findPlatformTransferForPayout ${JSON.stringify(input)}`);
+      return gateway.findPlatformTransferForPayout(input);
+    },
     async reversePlatformTransfer(input) {
       effects.push(`gateway reversePlatformTransfer ${JSON.stringify(input)}`);
       return gateway.reversePlatformTransfer(input);
+    },
+    async findConnectedAccountPayoutForPayout(input) {
+      effects.push(`gateway findConnectedAccountPayoutForPayout ${JSON.stringify(input)}`);
+      return gateway.findConnectedAccountPayoutForPayout(input);
     },
     async createConnectedAccountPayout(input) {
       effects.push(`gateway createConnectedAccountPayout ${JSON.stringify(input)}`);
@@ -3007,9 +3095,13 @@ function createRelocationHarness(
   options: Readonly<{
     payoutRows?: () => Record<string, unknown>[];
     gateway?: MoneyMovementGateway;
-    renewWorkClaims?: boolean;
+    /** Whether a pass still holds its claim on a payout when it reaches it. Left out, the claim is as stored. */
+    renewWorkClaims?: boolean | ((payoutId: string) => boolean);
     payoutPostingFault?: PayoutRuntimeDeps["payoutPostingFault"];
     wrapWallets?: (wallets: WalletServices) => WalletServices;
+    beforeQuery?: (sql: string, values?: readonly unknown[]) => Promise<void>;
+    /** The seller's provider account as payout setup reports it now. It is `acct_test` when this is left out. */
+    providerAccount?: () => string | null;
   }> = {},
 ) {
   const effects: string[] = [];
@@ -3031,12 +3123,25 @@ function createRelocationHarness(
       return results;
     },
   };
-  const { db: operationDb } = createPayoutProviderOperationDb(options.payoutRows ?? (() => []));
+  const {
+    db: operationDb,
+    operations,
+    expireProviderAttempts,
+  } = createPayoutProviderOperationDb(options.payoutRows ?? (() => []));
   const db = {
     query: async (sql: string, values?: readonly unknown[]) => {
       effects.push(`db ${sqlEffect(sql)}`);
-      if (options.renewWorkClaims !== undefined && sql.includes("UPDATE settlement_work_claims")) {
-        return { rows: [], rowCount: options.renewWorkClaims ? 1 : 0 };
+      await options.beforeQuery?.(sql, values);
+      if (
+        options.renewWorkClaims !== undefined &&
+        sql.includes("UPDATE settlement_work_claims") &&
+        sql.includes("'payout-reconciliation'")
+      ) {
+        const renewed =
+          typeof options.renewWorkClaims === "function"
+            ? options.renewWorkClaims(String(values?.[0]))
+            : options.renewWorkClaims;
+        return { rows: [], rowCount: renewed ? 1 : 0 };
       }
       return operationDb.query(sql, values);
     },
@@ -3046,7 +3151,8 @@ function createRelocationHarness(
     ...readiness,
     getPayoutReadiness: async (...args) => {
       effects.push("readiness getPayoutReadiness");
-      return readiness.getPayoutReadiness(...args);
+      const current = await readiness.getPayoutReadiness(...args);
+      return options.providerAccount ? { ...current, provider_reference: options.providerAccount() } : current;
     },
   };
   const operationsRecorder: SettlementOperationsRecorder = {
@@ -3070,6 +3176,8 @@ function createRelocationHarness(
     payouts,
     wallets,
     readAllEvents,
+    operations,
+    expireProviderAttempts,
     takeEffects(payoutId?: string) {
       return effects.splice(0).map((effect) => (payoutId ? effect.replaceAll(payoutId, RELOCATED_PAYOUT) : effect));
     },
@@ -3209,14 +3317,20 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "event settlement.payout.monthly-request-counted",
       "event settlement.payout.requested",
       "operation payout-requested",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
       "event settlement.wallet.ledger-entry-posted",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
       "event settlement.wallet.ledger-entry-posted",
+      "db INSERT settlement_work_claims",
       "read settlement.payout-<payout>",
       "db INSERT settlement_provider_operations",
+      "db UPDATE settlement_work_claims",
       'gateway transferPlatformBalanceToConnectedAccount {"payoutId":"<payout>","accountId":"acc_seller","providerReference":"acct_test","amount":"12.21","currencyCode":"usd","idempotencyKey":"settlement:payout:<payout>:transfer"}',
       "db UPDATE settlement_provider_operations",
       "db INSERT settlement_provider_idempotency_keys",
@@ -3224,6 +3338,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "event settlement.payout.provider-references-recorded",
       "operation provider-transfer-submitted",
       "db INSERT settlement_provider_operations",
+      "db UPDATE settlement_work_claims",
       'gateway createConnectedAccountPayout {"payoutId":"<payout>","accountId":"acc_seller","providerReference":"acct_test","amount":"12.21","currencyCode":"usd","idempotencyKey":"settlement:payout:<payout>:payout"}',
       "db UPDATE settlement_provider_operations",
       "db INSERT settlement_provider_idempotency_keys",
@@ -3232,6 +3347,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "operation provider-payout-submitted",
       "read settlement.payout-<payout>",
       "event settlement.payout.in-transit-recorded",
+      "db UPDATE settlement_work_claims",
     ]);
   });
 
@@ -3241,7 +3357,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       gateway: {
         ...fakeGateway,
         async transferPlatformBalanceToConnectedAccount() {
-          throw Object.assign(new Error("Provider transfer declined."), { statusCode: 400, code: "invalid_transfer" });
+          throw refusedForGood("Provider transfer declined.");
         },
       },
     });
@@ -3270,37 +3386,46 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "event settlement.payout.monthly-request-counted",
       "event settlement.payout.requested",
       "operation payout-requested",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
       "event settlement.wallet.ledger-entry-posted",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
       "event settlement.wallet.ledger-entry-posted",
+      "db INSERT settlement_work_claims",
       "read settlement.payout-<payout>",
       "db INSERT settlement_provider_operations",
+      "db UPDATE settlement_work_claims",
       'gateway transferPlatformBalanceToConnectedAccount {"payoutId":"<payout>","accountId":"acc_seller","providerReference":"acct_test","amount":"12.21","currencyCode":"usd","idempotencyKey":"settlement:payout:<payout>:transfer"}',
       "db UPDATE settlement_provider_operations",
       "operation payout-failed: Provider transfer declined.",
+      "db UPDATE settlement_work_claims",
       "db SELECT settlement_payout_pages",
       "read settlement.payout-<payout>",
       "read settlement.payout-month-acc_seller-<month>",
       "event settlement.payout.monthly-request-released",
       "event settlement.payout.failed",
+      "db SELECT settlement_work_claims",
       "db SELECT settlement_provider_operations",
+      // One read of the ledger, then the two commands of each reversal's posting.
       "read settlement.wallet-acc_seller",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
-      "read settlement.wallet-acc_seller",
-      "read settlement.wallet-acc_seller",
-      "read settlement.wallet-acc_seller",
-      "read settlement.wallet-acc_seller",
-      "event settlement.wallet.ledger-entry-posted",
-      "operation payout-reversal-posted: Payout account details need review.",
-      "read settlement.wallet-acc_seller",
-      "read settlement.wallet-acc_seller",
-      "read settlement.wallet-acc_seller",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
       "event settlement.wallet.ledger-entry-posted",
       "operation payout-reversal-posted: Payout account details need review.",
+      "db SELECT event_store_aggregate_snapshots",
+      "read settlement.wallet-acc_seller",
+      "db SELECT event_store_aggregate_snapshots",
+      "read settlement.wallet-acc_seller",
+      "event settlement.wallet.ledger-entry-posted",
+      "operation payout-reversal-posted: Payout account details need review.",
+      "db UPDATE settlement_work_claims",
     ]);
     expect(
       harness
@@ -3317,6 +3442,39 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       `led_payout_reversal_${requested.payoutId}`,
       `led_payout_fee_reversal_${requested.payoutId}`,
     ]);
+  });
+
+  it("leaves recording a reversal to the run that posted it first", async () => {
+    const fakeGateway = createFakeMoneyMovementGateway();
+    const harness = createRelocationHarness({
+      gateway: {
+        ...fakeGateway,
+        async transferPlatformBalanceToConnectedAccount() {
+          throw refusedForGood("Provider transfer declined.");
+        },
+      },
+      wrapWallets: (wallets) => ({
+        ...wallets,
+        async postEntry(params, eventContext) {
+          // Another run returns the money after this one has read the ledger.
+          if (params.ledgerEntryId.startsWith("led_payout_reversal_")) await wallets.postEntry(params, eventContext);
+          return wallets.postEntry(params, eventContext);
+        },
+      }),
+    });
+    await seedAvailableWallet(harness.wallets);
+    const before = await harness.wallets.loadWalletState("acc_seller" as never);
+    harness.takeEffects();
+
+    await harness.payouts.requestPayout({ accountId: "acc_seller" as never, amount: "12.50" }, context);
+
+    // Only the fee reversal is this run's own.
+    expect(
+      harness.takeEffects().filter((effect) => effect.startsWith("operation payout-reversal-posted")),
+    ).toHaveLength(1);
+    const after = await harness.wallets.loadWalletState("acc_seller" as never);
+    expect(after.availableBalanceAmount).toBe(before.availableBalanceAmount);
+    expect(after.entries.filter((entry) => entry.payoutId !== null && entry.direction === "credit")).toHaveLength(2);
   });
 
   it("records provider references before completing from webhook metadata and dedupes the redelivery", async () => {
@@ -3352,9 +3510,9 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "read settlement.payout-<payout>",
       "read settlement.payout-<payout>",
       "event settlement.payout.provider-references-recorded",
-      "read settlement.payout-<payout>",
       "event settlement.payout.completed",
       "operation payout-completed",
+      "db SELECT settlement_provider_operations",
       "db INSERT settlement_money_movement_webhook_events",
     ]);
     expect(redelivery).toEqual({ received: true, ignored: true, failure_class: "inbox-conflict" });
@@ -3411,11 +3569,12 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "db WITH candidates",
       "db UPDATE settlement_work_claims",
       "db SELECT settlement_payout_pages",
-      "readiness getPayoutReadiness",
+      "db SELECT settlement_provider_operations",
       'gateway retrieveConnectedAccountPayout {"providerReference":"acct_test","providerPayoutReference":"po_<payout>"} options=signal signal=live',
       "read settlement.payout-<payout>",
       "event settlement.payout.completed",
       "operation payout-completed",
+      "db SELECT settlement_provider_operations",
       "db INSERT settlement_reconciliation_runs",
     ]);
     expect(jobContext.throwIfCancelled).toHaveBeenCalledTimes(2);
@@ -3427,20 +3586,43 @@ describe("payout relocation preserves ordered effects and transaction rollback",
     ]);
   });
 
-  it("stops before provider I/O when the payout work claim cannot be renewed", async () => {
+  it("skips a payout whose work claim cannot be renewed, before any provider I/O, and records the pass", async () => {
     const harness = createRelocationHarness({
       payoutRows: () => [relocationPayoutRow("pyo_relocation_claim")],
       renewWorkClaims: false,
     });
 
-    await expectNamedSettlementRejection(
+    await expect(
       harness.payouts.reconcilePayoutsNeedingAttention(
         { accountId: "acc_seller", limit: 1, claimOwnerId: "worker_relocation", claimTtlMs: 60_000 },
         context,
       ),
-      "Payout reconciliation work claim was lost before processing completed.",
+    ).resolves.toEqual({ checked: 1, reconciled: 0, ignored: 0, skipped: 1, errors: [] });
+    expect(harness.takeEffects()).toEqual([
+      "db WITH candidates",
+      "db UPDATE settlement_work_claims",
+      "db INSERT settlement_reconciliation_runs",
+    ]);
+  });
+
+  it("goes on to the next payout when the claim on one was lost", async () => {
+    const harness = createRelocationHarness({
+      payoutRows: () => [relocationPayoutRow("pyo_claim_lost"), relocationPayoutRow("pyo_claim_kept")],
+      renewWorkClaims: (payoutId) => payoutId !== "pyo_claim_lost",
+    });
+
+    const result = await harness.payouts.reconcilePayoutsNeedingAttention(
+      { accountId: "acc_seller", limit: 2, claimOwnerId: "worker_relocation", claimTtlMs: 60_000 },
+      context,
     );
-    expect(harness.takeEffects()).toEqual(["db WITH candidates", "db UPDATE settlement_work_claims"]);
+
+    expect(result).toMatchObject({ checked: 2, skipped: 1, errors: [] });
+    expect(result.reconciled + result.ignored).toBe(1);
+    const effects = harness.takeEffects();
+    const providerCalls = effects.filter((effect) => effect.startsWith("gateway "));
+    expect(providerCalls).toHaveLength(1);
+    expect(providerCalls[0]).toContain('"providerPayoutReference":"po_pyo_claim_kept"');
+    expect(effects.at(-1)).toBe("db INSERT settlement_reconciliation_runs");
   });
 
   it("resubmits a missing transfer and payout through reconciliation with the recorded idempotency identities", async () => {
@@ -3483,17 +3665,25 @@ describe("payout relocation preserves ordered effects and transaction rollback",
     expect(result).toEqual({ checked: 1, reconciled: 1, ignored: 0, skipped: 0, errors: [] });
     expect(harness.takeEffects(requested.payoutId)).toEqual([
       "db SELECT settlement_payout_pages",
+      "db INSERT settlement_work_claims",
       "read settlement.payout-<payout>",
       "read settlement.wallet-acc_seller",
       "readiness getPayoutReadiness",
       "db SELECT settlement_provider_operations",
+      'gateway findPlatformTransferForPayout {"payoutId":"<payout>","accountId":"acc_seller","providerReference":"acct_test","amount":"12.21","currencyCode":"usd"}',
+      "read settlement.payout-<payout>",
+      "read settlement.wallet-acc_seller",
       "db INSERT settlement_provider_operations",
+      "db UPDATE settlement_work_claims",
       'gateway transferPlatformBalanceToConnectedAccount {"payoutId":"<payout>","accountId":"acc_seller","providerReference":"acct_test","amount":"12.21","currencyCode":"usd","idempotencyKey":"settlement:payout:<payout>:transfer"}',
       "db UPDATE settlement_provider_operations",
       "db INSERT settlement_provider_idempotency_keys",
       "read settlement.payout-<payout>",
       "event settlement.payout.provider-references-recorded",
+      "read settlement.payout-<payout>",
+      "read settlement.wallet-acc_seller",
       "db INSERT settlement_provider_operations",
+      "db UPDATE settlement_work_claims",
       'gateway createConnectedAccountPayout {"payoutId":"<payout>","accountId":"acc_seller","providerReference":"acct_test","amount":"12.21","currencyCode":"usd","idempotencyKey":"settlement:payout:<payout>:payout"}',
       "db UPDATE settlement_provider_operations",
       "db INSERT settlement_provider_idempotency_keys",
@@ -3501,6 +3691,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "event settlement.payout.provider-references-recorded",
       "read settlement.payout-<payout>",
       "event settlement.payout.in-transit-recorded",
+      "db UPDATE settlement_work_claims",
       "db INSERT settlement_reconciliation_runs",
     ]);
   });
@@ -3652,10 +3843,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
         async transferPlatformBalanceToConnectedAccount(input) {
           attempts += 1;
           if (attempts === 1) {
-            throw Object.assign(new Error("Provider transfer declined."), {
-              statusCode: 400,
-              code: "invalid_transfer",
-            });
+            throw refusedForGood("Provider transfer declined.");
           }
           return gateway.transferPlatformBalanceToConnectedAccount(input);
         },
@@ -3764,7 +3952,47 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       );
     });
 
-    it("asks for review instead of refunding when the transfer's outcome is unknown", async () => {
+    it("asks for review once when a failed payout the provider has a payout for holds a debit that cannot be matched", async () => {
+      const payoutId = "pyo_generated_ledger_id_sent";
+      const harness = createRelocationHarness({
+        payoutRows: () => [
+          relocationPayoutRow(payoutId, {
+            ...requestedRow,
+            status: "failed",
+            provider_payout_reference: `po_${payoutId}`,
+          }),
+        ],
+        gateway: {
+          ...createFakeMoneyMovementGateway(),
+          retrieveConnectedAccountPayout: async () => ({
+            providerPayoutReference: `po_${payoutId}`,
+            providerStatus: "failed",
+            failureCode: "account_closed",
+            failureMessage: "The bank account was closed.",
+          }),
+        },
+      });
+      await seedAvailableWallet(harness.wallets);
+      await requestWithoutSending(harness, payoutId);
+      await postDebit(harness, payoutId, "led_generated");
+      await failWithoutRefund(harness, payoutId);
+
+      for (let run = 0; run < 2; run += 1) {
+        await expect(
+          harness.payouts.reconcilePayoutsNeedingAttention({ accountId: "acc_seller", limit: 1 }, context),
+        ).resolves.toMatchObject({ checked: 1, reconciled: 0, ignored: 1, errors: [] });
+      }
+
+      const effects = harness.takeEffects(payoutId);
+      expect(sends(effects)).toEqual([]);
+      expect(returns(effects)).toEqual([]);
+      expect(effects.filter((effect) => effect.startsWith("operation payout-review-required"))).toEqual([
+        "operation payout-review-required: A failed payout still holds wallet money that could not be matched to its debit.",
+      ]);
+      expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21"]);
+    });
+
+    it("asks the provider instead of refunding when the transfer's outcome is unknown", async () => {
       let payoutRow: Record<string, unknown> | null = null;
       const harness = createRelocationHarness({
         payoutRows: () => (payoutRow ? [payoutRow] : []),
@@ -3786,11 +4014,12 @@ describe("payout relocation preserves ordered effects and transaction rollback",
 
       await harness.payouts.reconcilePayoutsNeedingAttention({ accountId: "acc_seller", limit: 1 }, context);
 
+      // The attempt was moments ago, so the provider's "no such transfer" is not taken as final yet.
       const effects = harness.takeEffects(payoutId);
       expect(sends(effects)).toEqual([]);
-      expect(effects).toContain(
-        "operation payout-review-required: A payout that must not be sent has a transfer on record.",
-      );
+      expect(effects.filter((effect) => effect.startsWith("gateway ")).map((effect) => effect.split(" ")[1])).toEqual([
+        "findPlatformTransferForPayout",
+      ]);
       expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
     });
 
@@ -3855,12 +4084,13 @@ describe("payout relocation preserves ordered effects and transaction rollback",
         { accountId: "acc_seller" as never, amount: "12.50" },
         context,
       );
+      harness.takeEffects();
       await harness.payouts.failPayout(
         { payoutId, accountId: "acc_seller", netAmount: "12.21", feeAmount: "0.29", currencyCode: "usd" },
         context,
       );
       payoutRow = relocationPayoutRow(payoutId, { ...requestedRow, status: "failed" });
-      harness.takeEffects();
+      const closing = harness.takeEffects(payoutId);
 
       const result = await harness.payouts.reconcilePayoutsNeedingAttention(
         { accountId: "acc_seller", limit: 1 },
@@ -3870,9 +4100,10 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       expect(result).toMatchObject({ checked: 1, ignored: 1, errors: [] });
       const effects = harness.takeEffects(payoutId);
       expect(sends(effects)).toEqual([]);
-      expect(effects).toContain(
-        "operation payout-review-required: A payout that must not be sent has a transfer on record.",
-      );
+      // Closing the payout asked for the review. The pass that finds it again does not ask a second time.
+      expect(
+        [...closing, ...effects].filter((effect) => effect.startsWith("operation payout-review-required")),
+      ).toEqual(["operation payout-review-required: A payout that must not be sent has a transfer on record."]);
       expect(returns(effects)).toEqual([]);
       expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
     });
@@ -3983,7 +4214,10 @@ describe("payout relocation preserves ordered effects and transaction rollback",
 
         payoutRow = relocationPayoutRow(payoutId, { status: "failed" });
         await expect(reconcile()).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
-        expect(returns(harness.takeEffects(payoutId))).toHaveLength(1);
+        const askedAgain = harness.takeEffects(payoutId);
+        expect(returns(askedAgain)).toHaveLength(1);
+        // The same reason is not reported a second time.
+        expect(askedAgain.filter((effect) => effect.startsWith("operation payout-review-required"))).toEqual([]);
         expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
 
         refuse = false;
@@ -4104,6 +4338,45 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21", "credit 12.21"]);
     });
 
+    it.each([
+      ["with a provider payout", { status: "failed" }],
+      ["without a provider payout", { ...requestedRow, status: "failed" }],
+    ])("names both reasons when a failed payout's older debit and its transfer stand, %s", async (_name, row) => {
+      const payoutId = "pyo_older_debit";
+      const harness = createRelocationHarness({
+        payoutRows: () => [relocationPayoutRow(payoutId, row)],
+        gateway: {
+          ...createFakeMoneyMovementGateway(),
+          retrieveConnectedAccountPayout: async (input) => ({
+            providerPayoutReference: input.providerPayoutReference,
+            providerStatus: "failed",
+            failureCode: "account_closed",
+            failureMessage: "The bank account is closed.",
+          }),
+        },
+      });
+      await seedAvailableWallet(harness.wallets);
+      await requestWithoutSending(harness, payoutId);
+      await postDebit(harness, payoutId, "led_01OLDER");
+      await recordTransfer(harness, payoutId);
+      await failWithoutRefund(harness, payoutId);
+      harness.takeEffects();
+
+      for (let run = 0; run < 2; run += 1) {
+        await expect(
+          harness.payouts.reconcilePayoutsNeedingAttention({ accountId: "acc_seller", limit: 1 }, context),
+        ).resolves.toMatchObject({ checked: 1, reconciled: 0, ignored: 1, errors: [] });
+      }
+
+      const effects = harness.takeEffects(payoutId);
+      expect([...sends(effects), ...returns(effects)]).toEqual([]);
+      expect(effects.filter((effect) => effect.startsWith("operation "))).toEqual([
+        "operation payout-review-required: A closed payout still has a transfer that was not returned.",
+        "operation payout-review-required: A failed payout still holds wallet money that could not be matched to its debit.",
+      ]);
+      expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21"]);
+    });
+
     it("asks for review when the provider reports a failure for a payout with no transfer on record", async () => {
       const payoutId = "pyo_no_transfer";
       const harness = createRelocationHarness({ payoutRows: () => [relocationPayoutRow(payoutId, requestedRow)] });
@@ -4121,6 +4394,2129 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       expect(walletEffect(harness, payoutId)).toEqual(["debit 12.21"]);
     });
   });
+  describe("keeps the provider payout a payout was paid with", () => {
+    function deliver(
+      harness: ReturnType<typeof createRelocationHarness>,
+      kind: "payout-completed" | "payout-failed",
+      payoutId: string,
+      providerPayoutReference: string,
+      providerEventId: string,
+    ) {
+      return harness.payouts.processMoneyMovementWebhook(
+        {
+          rawBody: JSON.stringify({ kind, providerEventId, payoutId, providerPayoutReference }),
+          signatureHeader: null,
+        },
+        context,
+      );
+    }
+
+    function payoutEvents(harness: ReturnType<typeof createRelocationHarness>, payoutId: string) {
+      return harness
+        .readAllEvents()
+        .filter((event) => event.streamId === `settlement.payout-${payoutId}`)
+        .map((event) => event.eventType);
+    }
+
+    function walletEntries(harness: ReturnType<typeof createRelocationHarness>, payoutId: string) {
+      return harness
+        .readAllEvents()
+        .filter((event) => event.eventType === "settlement.wallet.ledger-entry-posted")
+        .map((event) => event.payload as { payoutId?: string; direction: string; amount: string })
+        .filter((entry) => entry.payoutId === payoutId)
+        .map((entry) => `${entry.direction} ${entry.amount}`);
+    }
+
+    it("records the provider payout of a payout that completed without one, so the bank can return it once", async () => {
+      const harness = createRelocationHarness({ gateway: createFakeMoneyMovementGateway({ failPayout: true }) });
+      await seedAvailableWallet(harness.wallets);
+      const { payoutId, payout } = await harness.payouts.requestPayout(
+        { accountId: "acc_seller" as never, amount: "12.50" },
+        context,
+      );
+      expect(payout).toMatchObject({ status: "requested", provider_payout_reference: null });
+      await harness.payouts.commandHandler({
+        streamId: `settlement.payout-${payoutId}`,
+        command: { type: "CompletePayout", completedAt: "2026-04-02T02:00:00.000Z" },
+        context,
+      });
+
+      await expect(deliver(harness, "payout-completed", payoutId, "po_late", "evt_paid")).resolves.toMatchObject({
+        received: true,
+        ignored: false,
+      });
+
+      expect(payoutEvents(harness, payoutId).slice(-2)).toEqual([
+        "settlement.payout.completed",
+        "settlement.payout.provider-references-recorded",
+      ]);
+      await expect(deliver(harness, "payout-failed", payoutId, "po_other", "evt_other")).rejects.toThrow(
+        "This failure names another provider payout.",
+      );
+      expect(walletEntries(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+
+      await expect(deliver(harness, "payout-failed", payoutId, "po_late", "evt_returned")).resolves.toMatchObject({
+        ignored: false,
+      });
+      await expect(deliver(harness, "payout-failed", payoutId, "po_late", "evt_returned_again")).resolves.toMatchObject(
+        { ignored: true },
+      );
+      expect(walletEntries(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29", "credit 12.21", "credit 0.29"]);
+    });
+
+    it.each(["still moving", "already paid"])(
+      "asks for review when the provider reports another payout paid for a payout %s",
+      async (before) => {
+        const harness = createRelocationHarness();
+        await seedAvailableWallet(harness.wallets);
+        const { payoutId } = await harness.payouts.requestPayout(
+          { accountId: "acc_seller" as never, amount: "12.50" },
+          context,
+        );
+        if (before === "already paid") {
+          await deliver(harness, "payout-completed", payoutId, `po_${payoutId}`, "evt_paid");
+        }
+        const recorded = payoutEvents(harness, payoutId);
+        harness.takeEffects();
+
+        await expect(deliver(harness, "payout-completed", payoutId, "po_other", "evt_other_paid")).resolves.toEqual({
+          received: true,
+          ignored: true,
+        });
+
+        expect(payoutEvents(harness, payoutId)).toEqual(recorded);
+        expect(harness.takeEffects(payoutId).filter((effect) => effect.startsWith("operation "))).toEqual([
+          "operation payout-review-required: Provider reports another payout paid for this payout; operator review is required.",
+        ]);
+        // The payout on record still completes, and only that one can be returned.
+        if (before === "still moving") {
+          await expect(
+            deliver(harness, "payout-completed", payoutId, `po_${payoutId}`, "evt_paid"),
+          ).resolves.toMatchObject({ ignored: false });
+        }
+        await expect(deliver(harness, "payout-failed", payoutId, "po_other", "evt_other_failed")).rejects.toThrow(
+          "This failure names another provider payout.",
+        );
+        expect(walletEntries(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+        // Paying the payout on record does not answer why the provider paid another one.
+        expect(
+          [...harness.operations.values()]
+            .filter((operation) => operation.operation_kind === "payout-review-required")
+            .map((operation) => operation.status),
+        ).toEqual(["pending"]);
+      },
+    );
+
+    it.each(["a run", "the provider's report"])(
+      "asks for review when %s finds a payout paid that failed here, before its page shows the failure",
+      async (source) => {
+        let page: Record<string, unknown>[] = [];
+        const harness = createRelocationHarness({
+          payoutRows: () => page,
+          gateway: {
+            ...createFakeMoneyMovementGateway(),
+            retrieveConnectedAccountPayout: async ({ providerPayoutReference }) => ({
+              providerPayoutReference,
+              providerStatus: "paid",
+              failureCode: null,
+              failureMessage: null,
+            }),
+          },
+        });
+        await seedAvailableWallet(harness.wallets);
+        const { payoutId } = await harness.payouts.requestPayout(
+          { accountId: "acc_seller" as never, amount: "12.50" },
+          context,
+        );
+        await deliver(harness, "payout-failed", payoutId, `po_${payoutId}`, "evt_failed");
+        const recorded = payoutEvents(harness, payoutId);
+        const wallet = walletEntries(harness, payoutId);
+        expect(recorded.at(-1)).toBe("settlement.payout.failed");
+        page = [
+          relocationPayoutRow(payoutId, {
+            status: "in-transit",
+            provider_transfer_reference: `tr_${payoutId}`,
+            provider_payout_reference: `po_${payoutId}`,
+          }),
+        ];
+        harness.takeEffects();
+
+        for (let again = 0; again < 2; again += 1) {
+          if (source === "a run") {
+            await expect(
+              harness.payouts.reconcilePayoutsNeedingAttention({ accountId: "acc_seller", limit: 1 }, context),
+            ).resolves.toMatchObject({ checked: 1, reconciled: 0, ignored: 1, errors: [] });
+          } else {
+            await expect(
+              deliver(harness, "payout-completed", payoutId, `po_${payoutId}`, `evt_paid_${again}`),
+            ).resolves.toEqual({ received: true, ignored: true });
+          }
+        }
+
+        expect(harness.takeEffects(payoutId).filter((effect) => effect.startsWith("operation "))).toEqual([
+          "operation payout-review-required: Provider reports paid for a locally failed payout; operator review is required.",
+        ]);
+        expect(payoutEvents(harness, payoutId)).toEqual(recorded);
+        expect(walletEntries(harness, payoutId)).toEqual(wallet);
+      },
+    );
+
+    it("completes once when the provider's report arrives before the request has recorded its payout", async () => {
+      const fakeGateway = createFakeMoneyMovementGateway();
+      const harness = createRelocationHarness({
+        gateway: {
+          ...fakeGateway,
+          async createConnectedAccountPayout(input) {
+            const created = await fakeGateway.createConnectedAccountPayout(input);
+            await deliver(harness, "payout-completed", input.payoutId, created.providerPayoutReference, "evt_early");
+            return created;
+          },
+        },
+      });
+      await seedAvailableWallet(harness.wallets);
+
+      const { payoutId } = await harness.payouts.requestPayout(
+        { accountId: "acc_seller" as never, amount: "12.50" },
+        context,
+      );
+
+      const events = payoutEvents(harness, payoutId);
+      expect(events.filter((type) => type === "settlement.payout.completed")).toHaveLength(1);
+      expect(events).not.toContain("settlement.payout.failed");
+      expect(walletEntries(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+      await expect(
+        deliver(harness, "payout-failed", payoutId, `po_${payoutId}`, "evt_returned"),
+      ).resolves.toMatchObject({ ignored: false });
+      expect(walletEntries(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29", "credit 12.21", "credit 0.29"]);
+    });
+  });
+
+  describe("keeps one transfer and one provider payout per payout", () => {
+    type Harness = ReturnType<typeof createRelocationHarness>;
+    type Step = "transfer" | "payout";
+    const unanswered = () => Object.assign(new Error("The provider did not answer."), { code: "timeout" });
+
+    /** A gateway whose first transfer or payout creation happens at the provider and then loses its answer. */
+    function losingFirstAnswer(step: Step, overrides: Partial<MoneyMovementGateway> = {}): MoneyMovementGateway {
+      const gateway = createFakeMoneyMovementGateway();
+      let attempts = 0;
+      const firstAnswerLost = async <T>(create: () => Promise<T>) => {
+        const created = await create();
+        attempts += 1;
+        if (attempts === 1) {
+          throw unanswered();
+        }
+        return created;
+      };
+      return {
+        ...gateway,
+        transferPlatformBalanceToConnectedAccount: (input) =>
+          step === "transfer"
+            ? firstAnswerLost(() => gateway.transferPlatformBalanceToConnectedAccount(input))
+            : gateway.transferPlatformBalanceToConnectedAccount(input),
+        createConnectedAccountPayout: (input) =>
+          step === "payout"
+            ? firstAnswerLost(() => gateway.createConnectedAccountPayout(input))
+            : gateway.createConnectedAccountPayout(input),
+        ...overrides,
+      };
+    }
+
+    /** Requests a payout whose first attempt at `step` was left unanswered, as the reconciliation job finds it. */
+    async function requestLeftUnanswered(step: Step, gateway: MoneyMovementGateway) {
+      let payoutRow: Record<string, unknown> | null = null;
+      const harness = createRelocationHarness({ payoutRows: () => (payoutRow ? [payoutRow] : []), gateway });
+      await seedAvailableWallet(harness.wallets);
+      const { payoutId, payout } = await harness.payouts.requestPayout(
+        { accountId: "acc_seller" as never, amount: "12.50" },
+        context,
+      );
+      expect(payout).toMatchObject({ status: "requested", provider_payout_reference: null });
+      const row = (overrides: Readonly<Record<string, unknown>> = {}) => {
+        payoutRow = relocationPayoutRow(payoutId, {
+          status: "requested",
+          provider_transfer_reference: step === "payout" ? `tr_${payoutId}` : null,
+          provider_payout_reference: null,
+          provider_status: null,
+          sent_at: null,
+          ...overrides,
+        });
+      };
+      row();
+      harness.takeEffects();
+      return { harness, payoutId, row };
+    }
+
+    function reconcile(harness: Harness) {
+      return harness.payouts.reconcilePayoutsNeedingAttention({ accountId: "acc_seller", limit: 1 }, context);
+    }
+
+    function created(effects: readonly string[]) {
+      return effects
+        .filter((effect) => /^gateway (transferPlatformBalance|createConnectedAccountPayout)/.test(effect))
+        .map((effect) => effect.split(" ")[1]);
+    }
+
+    function payoutEvents(harness: Harness, payoutId: string) {
+      return harness.readAllEvents().filter((event) => event.streamId === `settlement.payout-${payoutId}`);
+    }
+
+    function walletEntries(harness: Harness, payoutId: string) {
+      return harness
+        .readAllEvents()
+        .filter((event) => event.eventType === "settlement.wallet.ledger-entry-posted")
+        .map((event) => event.payload as { payoutId?: string; direction: string; amount: string })
+        .filter((entry) => entry.payoutId === payoutId)
+        .map((entry) => `${entry.direction} ${entry.amount}`);
+    }
+
+    it("keeps the transfer an unanswered attempt made instead of making another", async () => {
+      const { harness, payoutId } = await requestLeftUnanswered("transfer", losingFirstAnswer("transfer"));
+
+      await expect(reconcile(harness)).resolves.toEqual({
+        checked: 1,
+        reconciled: 1,
+        ignored: 0,
+        skipped: 0,
+        errors: [],
+      });
+
+      expect(created(harness.takeEffects(payoutId))).toEqual(["createConnectedAccountPayout"]);
+      expect(payoutEvents(harness, payoutId).at(-1)).toMatchObject({
+        eventType: "settlement.payout.in-transit-recorded",
+        payload: { providerTransferReference: `tr_${payoutId}`, providerPayoutReference: `po_${payoutId}` },
+      });
+      expect(walletEntries(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+    });
+
+    it("keeps the provider payout an unanswered attempt created instead of creating another", async () => {
+      const { harness, payoutId } = await requestLeftUnanswered("payout", losingFirstAnswer("payout"));
+
+      await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+
+      expect(created(harness.takeEffects(payoutId))).toEqual([]);
+      expect(payoutEvents(harness, payoutId).at(-1)).toMatchObject({
+        eventType: "settlement.payout.in-transit-recorded",
+        payload: { providerTransferReference: `tr_${payoutId}`, providerPayoutReference: `po_${payoutId}` },
+      });
+    });
+
+    it.each([
+      ["transfer", "An earlier transfer attempt could not be confirmed. The provider's records disagree."],
+      ["payout", "An earlier payout attempt could not be confirmed. The provider's records disagree."],
+    ] as const)("stops for review when the provider's records do not settle an earlier %s", async (step, reason) => {
+      const unclear = async () => ({ outcome: "unclear", reason: "The provider's records disagree." }) as const;
+      const { harness, payoutId } = await requestLeftUnanswered(
+        step,
+        losingFirstAnswer(step, {
+          findPlatformTransferForPayout: unclear,
+          findConnectedAccountPayoutForPayout: unclear,
+        }),
+      );
+      const recorded = payoutEvents(harness, payoutId).length;
+
+      for (let run = 0; run < 2; run += 1) {
+        await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+      }
+
+      const effects = harness.takeEffects(payoutId);
+      expect(created(effects)).toEqual([]);
+      // Both passes stop the same way. The reason is reported once.
+      expect(effects.filter((effect) => effect.startsWith("operation "))).toEqual([
+        `operation payout-review-required: ${reason}`,
+      ]);
+      expect(payoutEvents(harness, payoutId)).toHaveLength(recorded);
+      expect(walletEntries(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+    });
+
+    it.each([
+      ["transfer", "closed"],
+      ["transfer", "given its transfer"],
+      ["transfer", "sent"],
+      ["payout", "closed"],
+      ["payout", "given its provider payout"],
+      ["payout", "sent"],
+    ] as const)("creates no %s for a payout that was %s while the provider was asked", async (step, change) => {
+      const at = "2026-04-02T00:30:00.000Z";
+      const references = { providerTransferReference: "tr_elsewhere", providerPayoutReference: "po_elsewhere" };
+      // The provider has nothing from the earlier attempt, and the payout moves on before it answers.
+      const movesOn = async (input: Readonly<{ payoutId: string }>) => {
+        await harness.payouts.commandHandler({
+          streamId: `settlement.payout-${input.payoutId}`,
+          command:
+            change === "closed"
+              ? { type: "FailPayout", failedAt: at }
+              : change === "sent"
+                ? { type: "MarkPayoutInTransit", ...references, sentAt: at }
+                : {
+                    type: "RecordPayoutProviderReferences",
+                    ...(step === "transfer"
+                      ? { providerTransferReference: references.providerTransferReference }
+                      : { providerPayoutReference: references.providerPayoutReference }),
+                    recordedAt: at,
+                  },
+          context,
+        });
+        return { outcome: "none" } as const;
+      };
+      const { harness, payoutId } = await requestLeftUnanswered(
+        step,
+        losingFirstAnswer(step, {
+          findPlatformTransferForPayout: movesOn,
+          findConnectedAccountPayoutForPayout: movesOn,
+        }),
+      );
+
+      await expect(reconcile(harness)).resolves.toMatchObject({ checked: 1, errors: [] });
+
+      const effects = harness.takeEffects(payoutId);
+      expect(created(effects)).toEqual([]);
+      expect(effects.filter((effect) => effect.startsWith("gateway reversePlatformTransfer"))).toEqual([]);
+      expect(walletEntries(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+    });
+
+    it.each(["transfer", "payout"] as const)(
+      "creates nothing while the provider cannot say whether an earlier %s happened",
+      async (step) => {
+        const unavailable = async () => {
+          throw new Error("The provider is unavailable.");
+        };
+        const { harness, payoutId } = await requestLeftUnanswered(
+          step,
+          losingFirstAnswer(step, {
+            findPlatformTransferForPayout: unavailable,
+            findConnectedAccountPayoutForPayout: unavailable,
+          }),
+        );
+
+        // The payout was requested long ago, so a person is asked to look instead of the pass failing again.
+        await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+
+        const effects = harness.takeEffects(payoutId);
+        expect(created(effects)).toEqual([]);
+        expect(effects.filter((effect) => effect.startsWith("operation payout-review-required"))).toEqual([
+          "operation payout-review-required: A payout has not been sent after repeated attempts.",
+        ]);
+        expect(walletEntries(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+      },
+    );
+
+    it("tries again under the recorded identity when the provider holds nothing for the earlier attempt", async () => {
+      const gateway = createFakeMoneyMovementGateway();
+      let attempts = 0;
+      const { harness, payoutId } = await requestLeftUnanswered("payout", {
+        ...gateway,
+        async createConnectedAccountPayout(input) {
+          attempts += 1;
+          if (attempts === 1) {
+            throw unanswered();
+          }
+          return gateway.createConnectedAccountPayout(input);
+        },
+      });
+
+      await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+
+      expect(harness.takeEffects(payoutId).filter((effect) => effect.startsWith("gateway "))).toEqual([
+        'gateway findConnectedAccountPayoutForPayout {"payoutId":"<payout>","accountId":"acc_seller","providerReference":"acct_test","amount":"12.21","currencyCode":"usd","createdSince":"2026-04-01T00:00:00.000Z"}',
+        'gateway createConnectedAccountPayout {"payoutId":"<payout>","accountId":"acc_seller","providerReference":"acct_test","amount":"12.21","currencyCode":"usd","idempotencyKey":"settlement:payout:<payout>:payout"}',
+      ]);
+    });
+
+    it("makes one transfer when the job reaches a payout whose request is still waiting for the answer", async () => {
+      const gateway = createFakeMoneyMovementGateway();
+      let payoutRow: Record<string, unknown> | null = null;
+      const harness = createRelocationHarness({
+        payoutRows: () => (payoutRow ? [payoutRow] : []),
+        gateway: {
+          ...gateway,
+          async transferPlatformBalanceToConnectedAccount(input) {
+            const transfer = await gateway.transferPlatformBalanceToConnectedAccount(input);
+            if (!payoutRow) {
+              payoutRow = relocationPayoutRow(input.payoutId, {
+                status: "requested",
+                provider_transfer_reference: null,
+                provider_payout_reference: null,
+                provider_status: null,
+                sent_at: null,
+              });
+              // The request is still sending this payout, so the job leaves it alone.
+              await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+            }
+            return transfer;
+          },
+        },
+      });
+      await seedAvailableWallet(harness.wallets);
+
+      const { payoutId, payout } = await harness.payouts.requestPayout(
+        { accountId: "acc_seller" as never, amount: "12.50" },
+        context,
+      );
+
+      expect(payout).toMatchObject({
+        status: "in-transit",
+        provider_transfer_reference: `tr_${payoutId}`,
+        provider_payout_reference: `po_${payoutId}`,
+      });
+      expect(created(harness.takeEffects(payoutId))).toEqual([
+        "transferPlatformBalanceToConnectedAccount",
+        "createConnectedAccountPayout",
+      ]);
+      expect(
+        payoutEvents(harness, payoutId).filter((event) => event.eventType === "settlement.payout.in-transit-recorded"),
+      ).toHaveLength(1);
+      expect(walletEntries(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+    });
+
+    it("completes once when the provider already paid the payout an unanswered attempt created", async () => {
+      const { harness, payoutId } = await requestLeftUnanswered(
+        "payout",
+        losingFirstAnswer("payout", {
+          findConnectedAccountPayoutForPayout: async (input) => ({
+            outcome: "found",
+            providerPayoutReference: `po_${input.payoutId}`,
+            providerStatus: "paid",
+          }),
+        }),
+      );
+
+      await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+      await expect(
+        harness.payouts.processMoneyMovementWebhook(
+          {
+            rawBody: JSON.stringify({
+              kind: "payout-completed",
+              providerEventId: "evt_paid",
+              payoutId,
+              providerPayoutReference: `po_${payoutId}`,
+            }),
+            signatureHeader: null,
+          },
+          context,
+        ),
+      ).resolves.toMatchObject({ ignored: true });
+
+      expect(created(harness.takeEffects(payoutId))).toEqual([]);
+      const events = payoutEvents(harness, payoutId);
+      expect(events.filter((event) => event.eventType === "settlement.payout.completed")).toHaveLength(1);
+      expect(events.at(-1)).toMatchObject({ eventType: "settlement.payout.completed" });
+      expect(walletEntries(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
+    });
+
+    it("returns the money once when the payout an unanswered attempt created has since failed", async () => {
+      const failed = {
+        providerStatus: "failed",
+        failureCode: "account_closed",
+        failureMessage: "The bank account is closed.",
+      } as const;
+      const { harness, payoutId, row } = await requestLeftUnanswered(
+        "payout",
+        losingFirstAnswer("payout", {
+          findConnectedAccountPayoutForPayout: async (input) => ({
+            outcome: "found",
+            providerPayoutReference: `po_${input.payoutId}`,
+            providerStatus: failed.providerStatus,
+          }),
+          retrieveConnectedAccountPayout: async (input) => ({
+            providerPayoutReference: input.providerPayoutReference,
+            ...failed,
+          }),
+        }),
+      );
+
+      await reconcile(harness);
+      row({ status: "in-transit", provider_payout_reference: `po_${payoutId}` });
+      for (let run = 0; run < 2; run += 1) {
+        await reconcile(harness);
+      }
+
+      const effects = harness.takeEffects(payoutId);
+      expect(created(effects)).toEqual([]);
+      expect(effects.filter((effect) => effect.startsWith("gateway reversePlatformTransfer"))).toHaveLength(1);
+      expect(payoutEvents(harness, payoutId).at(-1)).toMatchObject({ eventType: "settlement.payout.failed" });
+      expect(walletEntries(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29", "credit 12.21", "credit 0.29"]);
+    });
+  });
+
+  describe("closes a payout the provider refuses for good, once", () => {
+    type Harness = ReturnType<typeof createRelocationHarness>;
+    type Step = "transfer" | "payout";
+    const credited = ["debit 12.21", "debit 0.29", "credit 12.21", "credit 0.29"];
+    const debited = ["debit 12.21", "debit 0.29"];
+
+    /** A gateway whose transfer or payout creation gives each of `answers` in turn, then the last one again. */
+    function answering(step: Step, answers: readonly Error[], overrides: Partial<MoneyMovementGateway> = {}) {
+      const gateway = createFakeMoneyMovementGateway();
+      let attempts = 0;
+      const refuse = () => {
+        attempts += 1;
+        throw answers[Math.min(attempts, answers.length) - 1]!;
+      };
+      return {
+        ...gateway,
+        transferPlatformBalanceToConnectedAccount: async (input) =>
+          step === "transfer" ? refuse() : gateway.transferPlatformBalanceToConnectedAccount(input),
+        createConnectedAccountPayout: async (input) =>
+          step === "payout" ? refuse() : gateway.createConnectedAccountPayout(input),
+        ...overrides,
+      } satisfies MoneyMovementGateway;
+    }
+
+    async function request(
+      step: Step,
+      options: Parameters<typeof createRelocationHarness>[0],
+      rowOverrides: Readonly<Record<string, unknown>> = {},
+    ) {
+      let payoutRow: Record<string, unknown> | null = null;
+      const harness = createRelocationHarness({ ...options, payoutRows: () => (payoutRow ? [payoutRow] : []) });
+      await seedAvailableWallet(harness.wallets);
+      const outcome = await harness.payouts
+        .requestPayout({ accountId: "acc_seller" as never, amount: "12.50" }, context)
+        .then(
+          (requested) => requested.payout.status,
+          (error: Error) => error.message,
+        );
+      const payoutId = (
+        harness.readAllEvents().find((event) => event.eventType === "settlement.payout.requested")!.payload as {
+          payoutId: string;
+        }
+      ).payoutId;
+      // The job reads the payout page, which shows what the payout's own history says.
+      const row = () => {
+        const status = payoutEvents(harness, payoutId).at(-1) === "settlement.payout.failed" ? "failed" : "requested";
+        payoutRow = relocationPayoutRow(payoutId, {
+          status,
+          provider_transfer_reference: step === "payout" ? `tr_${payoutId}` : null,
+          provider_payout_reference: null,
+          provider_status: null,
+          sent_at: null,
+          ...rowOverrides,
+        });
+      };
+      row();
+      return { harness, payoutId, outcome, row };
+    }
+
+    async function reconcile(harness: Harness, row: () => void) {
+      const result = await harness.payouts.reconcilePayoutsNeedingAttention(
+        { accountId: "acc_seller", limit: 1 },
+        context,
+      );
+      row();
+      return result;
+    }
+
+    function gatewayCalls(effects: readonly string[]) {
+      return effects.filter((effect) => effect.startsWith("gateway ")).map((effect) => effect.split(" ")[1]);
+    }
+
+    function payoutEvents(harness: Harness, payoutId: string) {
+      return harness
+        .readAllEvents()
+        .filter((event) => event.streamId === `settlement.payout-${payoutId}`)
+        .map((event) => event.eventType);
+    }
+
+    function walletEntries(harness: Harness, payoutId: string) {
+      return harness
+        .readAllEvents()
+        .filter((event) => event.eventType === "settlement.wallet.ledger-entry-posted")
+        .map((event) => event.payload as { payoutId?: string; direction: string; amount: string })
+        .filter((entry) => entry.payoutId === payoutId)
+        .map((entry) => `${entry.direction} ${entry.amount}`);
+    }
+
+    it("returns the transfer and the money once when the provider refuses the request's payout", async () => {
+      const { harness, payoutId, outcome, row } = await request("payout", {
+        gateway: answering("payout", [refusedForGood("This account cannot receive payouts.")]),
+      });
+
+      expect(outcome).toBe("failed");
+      expect(gatewayCalls(harness.takeEffects(payoutId))).toEqual([
+        "retrievePlatformBalance",
+        "transferPlatformBalanceToConnectedAccount",
+        "createConnectedAccountPayout",
+        "reversePlatformTransfer",
+      ]);
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+
+      for (let run = 0; run < 2; run += 1) {
+        await reconcile(harness, row);
+      }
+
+      expect(gatewayCalls(harness.takeEffects(payoutId))).toEqual([]);
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+      expect(payoutEvents(harness, payoutId).filter((type) => type === "settlement.payout.failed")).toHaveLength(1);
+    });
+
+    it.each([
+      ["transfer", ["findPlatformTransferForPayout", "transferPlatformBalanceToConnectedAccount"]],
+      ["payout", ["findConnectedAccountPayoutForPayout", "createConnectedAccountPayout", "reversePlatformTransfer"]],
+    ] as const)("closes a payout once when the job's own %s attempt is refused for good", async (step, calls) => {
+      const { harness, payoutId, outcome, row } = await request(step, {
+        gateway: answering(step, [new Error("The provider did not answer."), refusedForGood("Not allowed.")]),
+      });
+      expect(outcome).toBe("requested");
+      harness.takeEffects();
+
+      await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+      for (let run = 0; run < 2; run += 1) {
+        await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 0, errors: [] });
+      }
+
+      expect(gatewayCalls(harness.takeEffects(payoutId))).toEqual(calls);
+      expect(payoutEvents(harness, payoutId).filter((type) => type === "settlement.payout.failed")).toHaveLength(1);
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+    });
+
+    it.each(["transfer", "payout"] as const)(
+      "keeps a payout open when the provider's refusal of its %s may change",
+      async (step) => {
+        const notNow = new ProviderAdapterError("balance_insufficient", "Insufficient funds.", 400);
+        const { harness, payoutId, outcome, row } = await request(step, { gateway: answering(step, [notNow]) });
+        expect(outcome).toBe("requested");
+
+        await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+
+        expect(payoutEvents(harness, payoutId)).not.toContain("settlement.payout.failed");
+        expect(walletEntries(harness, payoutId)).toEqual(debited);
+        expect(gatewayCalls(harness.takeEffects(payoutId))).not.toContain("reversePlatformTransfer");
+      },
+    );
+
+    it("returns the money on a later pass when a refused transfer was closed without the wallet credit", async () => {
+      let stopped = false;
+      const { harness, payoutId, outcome, row } = await request("transfer", {
+        gateway: answering("transfer", [refusedForGood("This account cannot receive transfers.")]),
+        wrapWallets: (wallets) => ({
+          ...wallets,
+          postEntry: async (entry, entryContext) => {
+            if (entry.direction === "credit" && entry.payoutId && !stopped) {
+              stopped = true;
+              throw new Error("Stopped before the wallet credit.");
+            }
+            return wallets.postEntry(entry, entryContext);
+          },
+        }),
+      });
+      expect(outcome).toBe("Stopped before the wallet credit.");
+      expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.failed");
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+      harness.takeEffects();
+
+      for (let run = 0; run < 2; run += 1) {
+        await reconcile(harness, row);
+      }
+
+      expect(gatewayCalls(harness.takeEffects(payoutId))).toEqual([]);
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+    });
+
+    it("returns the money on a later pass when a refused payout's transfer could not be returned at first", async () => {
+      const fake = createFakeMoneyMovementGateway();
+      let returns = 0;
+      const { harness, payoutId, outcome, row } = await request("payout", {
+        gateway: {
+          ...answering("payout", [refusedForGood("This account cannot receive payouts.")]),
+          async reversePlatformTransfer(input) {
+            returns += 1;
+            if (returns === 1) {
+              throw new Error("The provider did not answer.");
+            }
+            return fake.reversePlatformTransfer(input);
+          },
+        },
+      });
+      expect(outcome).toBe("failed");
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+      harness.takeEffects();
+
+      for (let run = 0; run < 2; run += 1) {
+        await reconcile(harness, row);
+      }
+
+      expect(gatewayCalls(harness.takeEffects(payoutId))).toEqual(["reversePlatformTransfer"]);
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+    });
+
+    /** A job whose own payout attempt is refused for good just after another path changed the payout. */
+    async function refusedAfter(change: (payoutId: string) => Promise<unknown>) {
+      let attempts = 0;
+      return request("payout", {
+        gateway: answering("payout", [], {
+          createConnectedAccountPayout: async (input) => {
+            attempts += 1;
+            if (attempts === 1) {
+              throw new Error("The provider did not answer.");
+            }
+            await change(input.payoutId);
+            throw refusedForGood("Not allowed.");
+          },
+        }),
+      });
+    }
+
+    const refusedWhatWasSent =
+      "operation payout-review-required: The provider refused a payout that was already sent or has a provider payout on record.";
+
+    it("keeps a refused payout's transfer for review when a provider payout is on record for it", async () => {
+      const { harness, payoutId, row } = await refusedAfter((id) =>
+        harness.payouts.commandHandler({
+          streamId: `settlement.payout-${id}`,
+          command: {
+            type: "RecordPayoutProviderReferences",
+            providerPayoutReference: "po_elsewhere",
+            recordedAt: "2026-04-02T00:30:00.000Z",
+          },
+          context,
+        }),
+      );
+      harness.takeEffects();
+
+      for (let run = 0; run < 3; run += 1) {
+        await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+      }
+
+      const effects = harness.takeEffects(payoutId);
+      expect(gatewayCalls(effects)).not.toContain("reversePlatformTransfer");
+      expect(gatewayCalls(effects).filter((call) => call === "createConnectedAccountPayout")).toHaveLength(1);
+      expect(effects.filter((effect) => effect.startsWith("operation payout-review-required"))).toEqual([
+        refusedWhatWasSent,
+      ]);
+      // The payout is still requested: only what the provider reports for the payout on record closes it.
+      expect(payoutEvents(harness, payoutId)).not.toContain("settlement.payout.failed");
+      expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.provider-references-recorded");
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    it("keeps a payout in transit when a refusal arrives after it was sent", async () => {
+      const { harness, payoutId, row } = await refusedAfter((id) =>
+        harness.payouts.commandHandler({
+          streamId: `settlement.payout-${id}`,
+          command: {
+            type: "MarkPayoutInTransit",
+            providerTransferReference: `tr_${id}`,
+            providerPayoutReference: "po_elsewhere",
+            sentAt: "2026-04-02T00:30:00.000Z",
+          },
+          context,
+        }),
+      );
+      harness.takeEffects();
+
+      await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+
+      const effects = harness.takeEffects(payoutId);
+      expect(gatewayCalls(effects)).not.toContain("reversePlatformTransfer");
+      expect(effects.filter((effect) => effect.startsWith("operation payout-review-required"))).toEqual([
+        refusedWhatWasSent,
+      ]);
+      expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    it.each([
+      ["transfer", "long ago", 1],
+      ["payout", "long ago", 1],
+      ["transfer", "just now", 0],
+      ["payout", "just now", 0],
+    ] as const)(
+      "keeps trying a %s the provider may still accept, for a payout requested %s, with %i review",
+      async (step, requested, reviews) => {
+        const notNow = new ProviderAdapterError("balance_insufficient", "Insufficient funds.", 400);
+        const { harness, payoutId, row } = await request(
+          step,
+          { gateway: answering(step, [notNow]) },
+          { requested_at: requested === "just now" ? new Date().toISOString() : "2026-04-02T00:00:00.000Z" },
+        );
+        harness.takeEffects();
+
+        for (let run = 0; run < 3; run += 1) {
+          await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+        }
+
+        const effects = harness.takeEffects(payoutId);
+        expect(
+          gatewayCalls(effects).filter((call) =>
+            ["transferPlatformBalanceToConnectedAccount", "createConnectedAccountPayout"].includes(call!),
+          ),
+        ).toHaveLength(3);
+        expect(effects.filter((effect) => effect.startsWith("operation payout-review-required"))).toEqual(
+          Array.from(
+            { length: reviews },
+            () => "operation payout-review-required: A payout has not been sent after repeated attempts.",
+          ),
+        );
+        expect(payoutEvents(harness, payoutId)).not.toContain("settlement.payout.failed");
+        expect(walletEntries(harness, payoutId)).toEqual(debited);
+      },
+    );
+
+    // The provider repeats its first answer for a key for about a day, and a request it could not finish may still
+    // be completed on its side later. A second key would be a second request for the same money, so every attempt
+    // carries the key of the first, whatever the provider answered.
+    it.each(
+      (["transfer", "payout"] as const).flatMap((step) =>
+        (
+          [
+            ["gave no answer", () => new Error("The provider did not answer.")],
+            ["was busy", () => new ProviderAdapterError("provider_unavailable", "Too many requests.", 429)],
+            ["was still handling the key", () => new ProviderAdapterError("capability_missing", "In use.", 409)],
+            ["had a server error", () => new ProviderAdapterError("provider_unavailable", "Server error.", 503)],
+            ["refused for now", () => new ProviderAdapterError("balance_insufficient", "Insufficient funds.", 400)],
+          ] as const
+        ).map(([answer, error]) => [step, answer, error] as const),
+      ),
+    )("sends every %s attempt with the first attempt's key after the provider %s", async (step, _answer, error) => {
+      const { harness, payoutId, row } = await request(step, { gateway: answering(step, [error()]) });
+      for (let run = 0; run < 2; run += 1) {
+        await reconcile(harness, row);
+      }
+
+      const call = step === "transfer" ? "transferPlatformBalanceToConnectedAccount" : "createConnectedAccountPayout";
+      const keys = harness
+        .takeEffects()
+        .filter((effect) => effect.startsWith(`gateway ${call} `))
+        .map(
+          (effect) =>
+            (JSON.parse(effect.slice(`gateway ${call} `.length)) as { idempotencyKey: string }).idempotencyKey,
+        );
+      expect(keys).toEqual(Array.from({ length: 3 }, () => `settlement:payout:${payoutId}:${step}`));
+      expect(harness.operations.get(`payout:${payoutId}:${step}`)).toMatchObject({
+        idempotency_key: `settlement:payout:${payoutId}:${step}`,
+      });
+      expect(payoutEvents(harness, payoutId)).not.toContain("settlement.payout.failed");
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    it("sends a paid report for a payout closed as refused to review and leaves the money as it is", async () => {
+      const { harness, payoutId } = await request("payout", {
+        gateway: answering("payout", [refusedForGood("This account cannot receive payouts.")]),
+      });
+      harness.takeEffects();
+
+      await expect(
+        harness.payouts.processMoneyMovementWebhook(
+          {
+            rawBody: JSON.stringify({
+              kind: "payout-completed",
+              providerEventId: "evt_paid",
+              payoutId,
+              providerPayoutReference: `po_${payoutId}`,
+            }),
+            signatureHeader: null,
+          },
+          context,
+        ),
+      ).resolves.toEqual({ received: true, ignored: true });
+
+      expect(
+        harness.takeEffects(payoutId).filter((effect) => effect.startsWith("operation payout-review-required")),
+      ).toHaveLength(1);
+      expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.failed");
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+    });
+  });
+
+  describe("lets one caller at a time send or close a payout", () => {
+    type Harness = ReturnType<typeof createRelocationHarness>;
+    type Step = "transfer" | "payout";
+    const debited = ["debit 12.21", "debit 0.29"];
+    const credited = [...debited, "credit 12.21", "credit 0.29"];
+    const operationKind = { transfer: "platform-transfer-create", payout: "connected-account-payout-create" } as const;
+    const creation = {
+      transfer: "transferPlatformBalanceToConnectedAccount",
+      payout: "createConnectedAccountPayout",
+    } as const;
+    const unanswered = () => new Error("The provider did not answer.");
+
+    /** A gateway whose creation of `step` is answered by `answer`, which is told how many attempts came before. */
+    function creating(
+      step: Step,
+      answer: <T>(earlier: number, send: () => Promise<T>) => Promise<T>,
+    ): MoneyMovementGateway {
+      const fake = createFakeMoneyMovementGateway();
+      let attempts = 0;
+      return {
+        ...fake,
+        transferPlatformBalanceToConnectedAccount: (input) =>
+          step === "transfer"
+            ? answer(attempts++, () => fake.transferPlatformBalanceToConnectedAccount(input))
+            : fake.transferPlatformBalanceToConnectedAccount(input),
+        createConnectedAccountPayout: (input) =>
+          step === "payout"
+            ? answer(attempts++, () => fake.createConnectedAccountPayout(input))
+            : fake.createConnectedAccountPayout(input),
+      };
+    }
+
+    /**
+     * Requests a payout and leaves it as the reconciliation job finds it. `beforeReserving` runs each time a caller
+     * is about to record that it will ask the provider for `step`, `beforeTaking` each time one is about to take the
+     * payout.
+     */
+    async function request(
+      step: Step,
+      gateway: MoneyMovementGateway,
+      beforeReserving: (harness: Harness, payoutId: string) => Promise<void> = async () => undefined,
+      beforeTaking: () => void = () => undefined,
+    ) {
+      let payoutRow: Record<string, unknown> | null = null;
+      const harness: Harness = createRelocationHarness({
+        payoutRows: () => (payoutRow ? [payoutRow] : []),
+        gateway,
+        beforeQuery: async (sql, values) => {
+          if (sql.includes("INSERT INTO settlement_work_claims") && sql.includes("'payout-provider-attempt'")) {
+            beforeTaking();
+          }
+          if (sql.includes("INSERT INTO settlement_provider_operations") && values?.[2] === operationKind[step]) {
+            await beforeReserving(harness, String(values[4]));
+          }
+        },
+      });
+      await seedAvailableWallet(harness.wallets);
+      const outcome = await harness.payouts
+        .requestPayout({ accountId: "acc_seller" as never, amount: "12.50" }, context)
+        .then(
+          (requested) => requested.payout.status,
+          (error: Error) => error.message,
+        );
+      const payoutId = (
+        harness.readAllEvents().find((event) => event.eventType === "settlement.payout.requested")!.payload as {
+          payoutId: string;
+        }
+      ).payoutId;
+      // The job reads the payout page, which shows what the payout's own history says.
+      const row = () => {
+        payoutRow = relocationPayoutRow(payoutId, {
+          status: payoutEvents(harness, payoutId).at(-1) === "settlement.payout.failed" ? "failed" : "requested",
+          provider_transfer_reference: step === "payout" ? `tr_${payoutId}` : null,
+          provider_payout_reference: null,
+          provider_status: null,
+          sent_at: null,
+        });
+      };
+      row();
+      harness.takeEffects();
+      return { harness, payoutId, outcome, row };
+    }
+
+    async function reconcile(harness: Harness, row: () => void) {
+      const result = await harness.payouts.reconcilePayoutsNeedingAttention(
+        { accountId: "acc_seller", limit: 1 },
+        context,
+      );
+      row();
+      return result;
+    }
+
+    /** Another path closes the payout without a word from the provider. */
+    function close(harness: Harness, payoutId: string) {
+      return harness.payouts.failPayout(
+        {
+          payoutId,
+          accountId: "acc_seller",
+          failureReason: "Payout was not sent.",
+          netAmount: "12.21",
+          feeAmount: "0.29",
+          currencyCode: "usd",
+        },
+        context,
+      );
+    }
+
+    function gatewayCalls(harness: Harness, payoutId: string) {
+      return harness
+        .takeEffects(payoutId)
+        .filter((effect) => effect.startsWith("gateway "))
+        .map((effect) => effect.split(" ")[1]!);
+    }
+
+    function payoutEvents(harness: Harness, payoutId: string) {
+      return harness
+        .readAllEvents()
+        .filter((event) => event.streamId === `settlement.payout-${payoutId}`)
+        .map((event) => event.eventType);
+    }
+
+    function walletEntries(harness: Harness, payoutId: string) {
+      return harness
+        .readAllEvents()
+        .filter((event) => event.eventType === "settlement.wallet.ledger-entry-posted")
+        .map((event) => event.payload as { payoutId?: string; direction: string; amount: string })
+        .filter((entry) => entry.payoutId === payoutId)
+        .map((entry) => `${entry.direction} ${entry.amount}`);
+    }
+
+    it("returns no money for a payout closed while its request sends the transfer, until the transfer is back", async () => {
+      let closed = false;
+      const { harness, payoutId, row } = await request(
+        "transfer",
+        createFakeMoneyMovementGateway(),
+        async (requesting, id) => {
+          if (!closed) {
+            closed = true;
+            await close(requesting, id);
+          }
+        },
+      );
+
+      expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.failed");
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+
+      for (let run = 0; run < 2; run += 1) {
+        await reconcile(harness, row);
+      }
+
+      expect(gatewayCalls(harness, payoutId)).toEqual(["reversePlatformTransfer"]);
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+    });
+
+    it("returns no money for a payout closed while the job sends its transfer, until the transfer is back", async () => {
+      let stage: "request" | "job" | "closed" = "request";
+      const { harness, payoutId, outcome, row } = await request(
+        "transfer",
+        createFakeMoneyMovementGateway(),
+        async (reconciling, id) => {
+          if (stage === "request") {
+            throw new Error("Stopped before the provider was asked.");
+          }
+          if (stage === "job") {
+            stage = "closed";
+            await close(reconciling, id);
+          }
+        },
+      );
+      expect(outcome).toBe("Stopped before the provider was asked.");
+      stage = "job";
+
+      // The job finds the payout closed once its transfer is made, and returns that transfer in the same pass.
+      await expect(reconcile(harness, row)).resolves.toMatchObject({ checked: 1, errors: [] });
+
+      expect(gatewayCalls(harness, payoutId)).toEqual([creation.transfer, "reversePlatformTransfer"]);
+      expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.failed");
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+
+      for (let run = 0; run < 2; run += 1) {
+        await reconcile(harness, row);
+      }
+
+      expect(gatewayCalls(harness, payoutId)).toEqual([]);
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+    });
+
+    it("returns no money for a payout closed while the job sends its provider payout, until the provider reports on it", async () => {
+      let stage: "request" | "job" | "closed" = "request";
+      const { harness, payoutId, outcome, row } = await request(
+        "payout",
+        createFakeMoneyMovementGateway(),
+        async (reconciling, id) => {
+          if (stage === "request") {
+            throw new Error("Stopped before the provider was asked.");
+          }
+          if (stage === "job") {
+            stage = "closed";
+            await close(reconciling, id);
+          }
+        },
+      );
+      expect(outcome).toBe("Stopped before the provider was asked.");
+      stage = "job";
+
+      for (let run = 0; run < 3; run += 1) {
+        await reconcile(harness, row);
+      }
+
+      // The provider payout is on its way to the bank, so the transfer stays where it is and nothing is credited.
+      // The pass that made it asks the provider once how it stands, since the payout was closed meanwhile.
+      expect(gatewayCalls(harness, payoutId)).toEqual([creation.payout, "retrieveConnectedAccountPayout"]);
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+
+      await harness.payouts.processMoneyMovementWebhook(
+        {
+          rawBody: JSON.stringify({
+            kind: "payout-failed",
+            providerEventId: "evt_returned",
+            payoutId,
+            providerPayoutReference: `po_${payoutId}`,
+          }),
+          signatureHeader: null,
+        },
+        context,
+      );
+
+      expect(gatewayCalls(harness, payoutId)).toEqual(["parseMoneyMovementWebhook", "reversePlatformTransfer"]);
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+    });
+
+    it.each(["transfer", "payout"] as const)(
+      "keeps a second pass from sending a %s while the first waits for the provider's answer",
+      async (step) => {
+        let second: unknown = null;
+        const { harness, payoutId, outcome, row } = await request(
+          step,
+          creating(step, async (earlier, send) => {
+            if (earlier === 0) {
+              throw unanswered();
+            }
+            if (earlier === 1) {
+              second = await reconcile(harness, row);
+              return send();
+            }
+            throw refusedForGood("Not allowed.");
+          }),
+        );
+        expect(outcome).toBe("requested");
+
+        await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+
+        expect(second).toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+        expect(gatewayCalls(harness, payoutId).filter((call) => call === creation[step])).toHaveLength(1);
+        expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+        expect(walletEntries(harness, payoutId)).toEqual(debited);
+      },
+    );
+
+    it("leaves a payout open when a transfer is refused for a caller that no longer holds it", async () => {
+      let second: Promise<unknown> = Promise.resolve();
+      let secondAsked = () => {};
+      const askedBySecond = new Promise<void>((resolve) => {
+        secondAsked = resolve;
+      });
+      let answerSecond = () => {};
+      const secondAnswered = new Promise<void>((resolve) => {
+        answerSecond = resolve;
+      });
+      const { harness, payoutId, row } = await request(
+        "transfer",
+        creating("transfer", async (earlier, send) => {
+          if (earlier === 0) {
+            throw unanswered();
+          }
+          if (earlier === 1) {
+            // The first pass waits so long that its hold runs out, and a second pass asks the provider again.
+            harness.expireProviderAttempts();
+            second = reconcile(harness, row);
+            await askedBySecond;
+            throw refusedForGood("Not allowed.");
+          }
+          secondAsked();
+          await secondAnswered;
+          return send();
+        }),
+      );
+
+      await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+      expect(payoutEvents(harness, payoutId)).not.toContain("settlement.payout.failed");
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+
+      answerSecond();
+      await expect(second).resolves.toMatchObject({ reconciled: 1, errors: [] });
+      expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    it.each(["transfer", "payout"] as const)(
+      "sends no %s once the caller's hold on the payout has run out",
+      async (step) => {
+        let runOut = false;
+        const { harness, payoutId, row } = await request(
+          step,
+          creating(step, async (earlier, send) => {
+            if (earlier === 0) {
+              throw unanswered();
+            }
+            return send();
+          }),
+          async (reconciling) => {
+            if (runOut) {
+              runOut = false;
+              reconciling.expireProviderAttempts();
+            }
+          },
+        );
+        runOut = true;
+
+        await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+        expect(gatewayCalls(harness, payoutId)).not.toContain(creation[step]);
+
+        await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+        expect(gatewayCalls(harness, payoutId).filter((call) => call === creation[step])).toHaveLength(1);
+        expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+        expect(walletEntries(harness, payoutId)).toEqual(debited);
+      },
+    );
+
+    it.each([
+      ["paid", "payout-completed", "settlement.payout.completed", debited],
+      ["failed", "payout-failed", "settlement.payout.failed", credited],
+    ] as const)(
+      "settles a payout the provider reports %s before the job has recorded its provider payout, in that pass",
+      async (_, report, lastEvent, wallet) => {
+        let stage: "request" | "job" = "request";
+        const fake = createFakeMoneyMovementGateway();
+        const { harness, payoutId, row } = await request(
+          "payout",
+          {
+            ...fake,
+            async createConnectedAccountPayout(input) {
+              const created = await fake.createConnectedAccountPayout(input);
+              // The provider's report arrives before the job has recorded the provider payout it just created.
+              await harness.payouts.processMoneyMovementWebhook(
+                {
+                  rawBody: JSON.stringify({
+                    kind: report,
+                    providerEventId: "evt_early",
+                    payoutId: input.payoutId,
+                    providerPayoutReference: created.providerPayoutReference,
+                  }),
+                  signatureHeader: null,
+                },
+                context,
+              );
+              return created;
+            },
+            async retrieveConnectedAccountPayout(input) {
+              return {
+                providerPayoutReference: input.providerPayoutReference,
+                providerStatus: report === "payout-failed" ? "failed" : "paid",
+                failureCode: report === "payout-failed" ? "account_closed" : null,
+                failureMessage: report === "payout-failed" ? "The bank account is closed." : null,
+              };
+            },
+          },
+          async () => {
+            if (stage === "request") {
+              throw new Error("Stopped before the provider was asked.");
+            }
+          },
+        );
+        stage = "job";
+
+        await expect(reconcile(harness, row)).resolves.toMatchObject({ checked: 1, errors: [] });
+
+        expect(payoutEvents(harness, payoutId).at(-1)).toBe(lastEvent);
+        expect(payoutEvents(harness, payoutId).filter((event) => event === lastEvent)).toHaveLength(1);
+        expect(gatewayCalls(harness, payoutId).filter((call) => call === "reversePlatformTransfer")).toHaveLength(
+          report === "payout-failed" ? 1 : 0,
+        );
+        expect(walletEntries(harness, payoutId)).toEqual(wallet);
+      },
+    );
+
+    it.each(["transfer", "payout"] as const)(
+      "sends no %s from a request whose hold on the payout ran out before the provider was asked",
+      async (step) => {
+        let created = 0;
+        let runOut = false;
+        const { harness, payoutId, outcome } = await request(
+          step,
+          creating(step, async (_, send) => {
+            created += 1;
+            return send();
+          }),
+          async (requesting) => {
+            if (!runOut) {
+              runOut = true;
+              requesting.expireProviderAttempts();
+            }
+          },
+        );
+
+        expect(outcome).toBe("requested");
+        expect(created).toBe(0);
+        expect(payoutEvents(harness, payoutId)).not.toContain("settlement.payout.failed");
+        expect(walletEntries(harness, payoutId)).toEqual(debited);
+      },
+    );
+
+    it.each(["transfer", "payout"] as const)(
+      "sends no %s when renewing the hold took so long that it may run out during the request",
+      async (step) => {
+        let stage: "request" | "slow" | "normal" = "request";
+        let clock = 0;
+        const now = vi.spyOn(performance, "now").mockImplementation(() => {
+          clock += stage === "slow" ? 100_000 : 1;
+          return clock;
+        });
+        try {
+          const { harness, payoutId, row } = await request(
+            step,
+            creating(step, async (earlier, send) => {
+              if (earlier === 0) {
+                throw unanswered();
+              }
+              return send();
+            }),
+          );
+          stage = "slow";
+
+          await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+          expect(gatewayCalls(harness, payoutId)).not.toContain(creation[step]);
+
+          stage = "normal";
+          await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+          expect(gatewayCalls(harness, payoutId).filter((call) => call === creation[step])).toHaveLength(1);
+          expect(walletEntries(harness, payoutId)).toEqual(debited);
+        } finally {
+          now.mockRestore();
+        }
+      },
+    );
+
+    /**
+     * A payout that another path closed while its request sent the transfer, and whose request got no answer for
+     * that transfer. `made` says whether the provider made the transfer.
+     */
+    async function closedWithTransferUnanswered(made: boolean, overrides: Partial<MoneyMovementGateway> = {}) {
+      let closed = false;
+      const left = await request(
+        "transfer",
+        {
+          ...creating("transfer", async (_, send) => {
+            if (made) {
+              await send();
+            }
+            throw unanswered();
+          }),
+          ...overrides,
+        },
+        async (requesting, id) => {
+          if (!closed) {
+            closed = true;
+            await close(requesting, id);
+          }
+        },
+      );
+      expect(payoutEvents(left.harness, left.payoutId).at(-1)).toBe("settlement.payout.failed");
+      expect(walletEntries(left.harness, left.payoutId)).toEqual(debited);
+      const attempt = left.harness.operations.get(`payout:${left.payoutId}:transfer`)!;
+      expect(attempt.provider_object_reference ?? null).toBeNull();
+      return {
+        ...left,
+        /** Moves the time of the transfer attempt, as its record has it. */
+        attemptedAgo: (ms: number) => {
+          attempt.updated_at = new Date(Date.now() - ms).toISOString();
+        },
+      };
+    }
+
+    function reviewsAndCalls(harness: Harness, payoutId: string) {
+      const effects = harness.takeEffects(payoutId);
+      return {
+        reviews: effects
+          .filter((effect) => effect.startsWith("operation payout-review-required"))
+          .map((effect) => effect.slice("operation payout-review-required: ".length)),
+        calls: effects.filter((effect) => effect.startsWith("gateway ")).map((effect) => effect.split(" ")[1]!),
+      };
+    }
+
+    it("returns the transfer an unanswered attempt made for a payout closed meanwhile, and credits it once", async () => {
+      const { harness, payoutId, row } = await closedWithTransferUnanswered(true);
+
+      for (let run = 0; run < 3; run += 1) {
+        await expect(reconcile(harness, row)).resolves.toMatchObject({ errors: [] });
+      }
+
+      expect(reviewsAndCalls(harness, payoutId)).toEqual({
+        reviews: [],
+        calls: ["findPlatformTransferForPayout", "reversePlatformTransfer"],
+      });
+      expect(harness.operations.get(`payout:${payoutId}:transfer`)).toMatchObject({
+        status: "succeeded",
+        provider_object_reference: `tr_${payoutId}`,
+      });
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+    });
+
+    it("credits a closed payout once the provider has had time to show the transfer and has none", async () => {
+      const { harness, payoutId, row, attemptedAgo } = await closedWithTransferUnanswered(false);
+
+      // The attempt is recent, so its request may still reach the provider.
+      attemptedAgo(14 * 60 * 1000);
+      await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+      expect(reviewsAndCalls(harness, payoutId)).toEqual({ reviews: [], calls: ["findPlatformTransferForPayout"] });
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+
+      attemptedAgo(16 * 60 * 1000);
+      for (let run = 0; run < 3; run += 1) {
+        await expect(reconcile(harness, row)).resolves.toMatchObject({ errors: [] });
+      }
+
+      expect(reviewsAndCalls(harness, payoutId)).toEqual({ reviews: [], calls: ["findPlatformTransferForPayout"] });
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+    });
+
+    it.each([
+      [
+        "cannot say what the attempt left",
+        async () => ({ outcome: "unclear", reason: "The list is incomplete." }) as const,
+        "An earlier transfer attempt could not be confirmed. The list is incomplete.",
+      ],
+      [
+        "cannot be asked",
+        async () => {
+          throw new ProviderAdapterError("provider_unavailable", "The provider is down.", 503);
+        },
+        "The provider could not be asked whether a failed payout's transfer was made. Look for a transfer in the payout's transfer group at the provider.",
+      ],
+    ] as const)(
+      "asks for a review of a closed payout when the provider %s, and credits nothing",
+      async (_, find, reason) => {
+        const { harness, payoutId, row, attemptedAgo } = await closedWithTransferUnanswered(true, {
+          findPlatformTransferForPayout: find,
+        });
+        attemptedAgo(60 * 60 * 1000);
+
+        for (let run = 0; run < 2; run += 1) {
+          await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+        }
+
+        const { reviews, calls } = reviewsAndCalls(harness, payoutId);
+        expect(reviews).toEqual([reason]);
+        expect(calls).not.toContain("reversePlatformTransfer");
+        expect(walletEntries(harness, payoutId)).toEqual(debited);
+      },
+    );
+
+    function openReviews(harness: Harness) {
+      return [...harness.operations.values()]
+        .filter((operation) => operation.operation_kind === "payout-review-required" && operation.status === "pending")
+        .map((operation) => (operation.request_json as { reason: string }).reason);
+    }
+
+    it("closes the review of a transfer the provider did not return once it is back and the wallet is credited", async () => {
+      const fake = createFakeMoneyMovementGateway();
+      let returnable = false;
+      const { harness, payoutId, row } = await request("payout", {
+        ...fake,
+        createConnectedAccountPayout: async () => {
+          throw refusedForGood("This account cannot receive payouts.");
+        },
+        reversePlatformTransfer: async (input) => {
+          if (!returnable) {
+            throw new Error("Not enough balance in the connected account.");
+          }
+          return fake.reversePlatformTransfer(input);
+        },
+      });
+      expect(openReviews(harness)).toEqual(["The provider did not return a failed payout's transfer."]);
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+
+      returnable = true;
+      await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+      expect(openReviews(harness)).toEqual([]);
+    });
+
+    it.each([
+      ["transfer was made", "could not say", true],
+      ["transfer was made", "could not be asked", true],
+      ["transfer was not made", "could not say", false],
+      ["transfer was not made", "could not be asked", false],
+    ] as const)(
+      "closes the review of a closed payout once the provider says its %s, after it %s",
+      async (_, first, made) => {
+        let clear = false;
+        const { harness, payoutId, row, attemptedAgo } = await closedWithTransferUnanswered(made, {
+          findPlatformTransferForPayout: async () => {
+            if (clear) {
+              return made
+                ? { outcome: "found", providerTransferReference: `tr_${payoutId}`, providerStatus: "created" }
+                : { outcome: "none" };
+            }
+            if (first === "could not say") {
+              return { outcome: "unclear", reason: "The list is incomplete." };
+            }
+            throw new ProviderAdapterError("provider_unavailable", "The provider is down.", 503);
+          },
+        });
+        attemptedAgo(60 * 60 * 1000);
+        await reconcile(harness, row);
+        expect(openReviews(harness)).toHaveLength(1);
+
+        clear = true;
+        await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+
+        expect(walletEntries(harness, payoutId)).toEqual(credited);
+        expect(openReviews(harness)).toEqual([]);
+      },
+    );
+
+    it("opens an answered review again when its reason comes back before the wallet is credited", async () => {
+      const reason =
+        "The provider could not be asked whether a failed payout's transfer was made. Look for a transfer in the payout's transfer group at the provider.";
+      let down = true;
+      const { harness, payoutId, row, attemptedAgo } = await closedWithTransferUnanswered(false, {
+        findPlatformTransferForPayout: async () => {
+          if (down) {
+            throw new ProviderAdapterError("provider_unavailable", "The provider is down.", 503);
+          }
+          return { outcome: "none" };
+        },
+      });
+      attemptedAgo(60 * 60 * 1000);
+      await reconcile(harness, row);
+      expect(openReviews(harness)).toEqual([reason]);
+
+      // The provider answers, which closes the review, and then the credit does not get through.
+      down = false;
+      const postEntry = vi
+        .spyOn(harness.wallets, "postEntry")
+        .mockRejectedValueOnce(new Error("The wallet could not be written."));
+      expect((await reconcile(harness, row)).errors).toHaveLength(1);
+      expect(postEntry).toHaveBeenCalledTimes(1);
+      postEntry.mockRestore();
+      expect(openReviews(harness)).toEqual([]);
+
+      down = true;
+      harness.takeEffects();
+      for (let run = 0; run < 2; run += 1) {
+        await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+      }
+      expect(reviewsAndCalls(harness, payoutId).reviews).toEqual([reason]);
+      expect(openReviews(harness)).toEqual([reason]);
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+
+      down = false;
+      await expect(reconcile(harness, row)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+      expect(openReviews(harness)).toEqual([]);
+    });
+
+    it("keeps a review open that asks whether the seller was paid when the payout settles by failure", async () => {
+      const fake = createFakeMoneyMovementGateway();
+      let returnable = false;
+      const { harness, payoutId, row } = await request("payout", {
+        ...fake,
+        createConnectedAccountPayout: async () => {
+          throw refusedForGood("This account cannot receive payouts.");
+        },
+        reversePlatformTransfer: async (input) => {
+          if (!returnable) {
+            throw new Error("Not enough balance in the connected account.");
+          }
+          return fake.reversePlatformTransfer(input);
+        },
+      });
+      await harness.payouts.processMoneyMovementWebhook(
+        {
+          rawBody: JSON.stringify({
+            kind: "payout-completed",
+            providerEventId: "evt_paid_elsewhere",
+            payoutId,
+            providerPayoutReference: "po_elsewhere",
+          }),
+          signatureHeader: null,
+        },
+        context,
+      );
+
+      returnable = true;
+      await reconcile(harness, row);
+
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
+      expect(openReviews(harness)).toEqual([
+        "Provider reports paid for a locally failed payout; operator review is required.",
+      ]);
+    });
+
+    it("takes a stalled request's transfer attempt as made when it was, not when the payout was requested", async () => {
+      let stalledUntil = 0;
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        const { harness, payoutId } = await request(
+          "transfer",
+          creating("transfer", async () => {
+            throw unanswered();
+          }),
+          async () => undefined,
+          () => {
+            stalledUntil = Date.now() + 20 * 60 * 1000;
+            vi.setSystemTime(stalledUntil);
+          },
+        );
+
+        const attempt = harness.operations.get(`payout:${payoutId}:transfer`)!;
+        expect(stalledUntil).toBeGreaterThan(0);
+        expect(Date.parse(String(attempt.created_at))).toBeGreaterThanOrEqual(stalledUntil);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe("keeps a payout with the provider account its transfer went to", () => {
+    type Harness = ReturnType<typeof createRelocationHarness>;
+    type Left = "transfer unanswered" | "payout not started" | "payout unanswered" | "in transit";
+    const debited = ["debit 12.21", "debit 0.29"];
+    const differentAccounts = "A payout's transfer and provider payout name different provider accounts.";
+    const unanswered = () => new Error("The provider did not answer.");
+    const notFound = () => new ProviderAdapterError("unknown", "No such payout.", 404);
+
+    /**
+     * Requests a payout while the seller's provider account is `acct_test` and leaves it as `left` says. The test
+     * then changes the account payout setup reports through `setAccount`.
+     */
+    async function requested(left: Left, overrides: Partial<MoneyMovementGateway> = {}) {
+      let payoutRow: Record<string, unknown> | null = null;
+      let account: string | null = "acct_test";
+      let requesting = true;
+      const fake = createFakeMoneyMovementGateway();
+      const harness = createRelocationHarness({
+        payoutRows: () => (payoutRow ? [payoutRow] : []),
+        providerAccount: () => account,
+        gateway: {
+          ...fake,
+          async transferPlatformBalanceToConnectedAccount(input) {
+            const created = await fake.transferPlatformBalanceToConnectedAccount(input);
+            if (requesting && left === "transfer unanswered") {
+              throw unanswered();
+            }
+            return created;
+          },
+          async createConnectedAccountPayout(input) {
+            if (requesting && (left === "payout not started" || left === "payout unanswered")) {
+              throw unanswered();
+            }
+            return fake.createConnectedAccountPayout(input);
+          },
+          ...overrides,
+        },
+      });
+      await seedAvailableWallet(harness.wallets);
+      const { payoutId } = await harness.payouts.requestPayout(
+        { accountId: "acc_seller" as never, amount: "12.50" },
+        context,
+      );
+      requesting = false;
+      const sent = left === "in transit";
+      if (left === "payout not started") {
+        harness.operations.delete(`payout:${payoutId}:payout`);
+      }
+      payoutRow = relocationPayoutRow(payoutId, {
+        status: sent ? "in-transit" : "requested",
+        provider_transfer_reference: left === "transfer unanswered" ? null : `tr_${payoutId}`,
+        provider_payout_reference: sent ? `po_${payoutId}` : null,
+        provider_status: sent ? "pending" : null,
+        sent_at: sent ? "2026-04-02T00:00:00.000Z" : null,
+      });
+      harness.takeEffects();
+      return {
+        harness,
+        payoutId,
+        setAccount: (next: string | null) => {
+          account = next;
+        },
+        setRequestedAt: (requestedAt: string) => {
+          payoutRow = { ...payoutRow, requested_at: requestedAt };
+        },
+        setStatus: (status: string) => {
+          payoutRow = { ...payoutRow, status };
+        },
+        /** Changes the provider account a recorded transfer or provider payout request names. */
+        setRecordedAccount: (step: "transfer" | "payout", recorded: string | null) => {
+          const operation = harness.operations.get(`payout:${payoutId}:${step}`)!;
+          const request = Object.fromEntries(
+            Object.entries(operation.request_json as Record<string, unknown>).filter(
+              ([field]) => field !== "providerReference",
+            ),
+          );
+          operation.request_json = recorded === null ? request : { ...request, providerReference: recorded };
+        },
+      };
+    }
+
+    function reconcile(harness: Harness) {
+      return harness.payouts.reconcilePayoutsNeedingAttention({ accountId: "acc_seller", limit: 1 }, context);
+    }
+
+    /** Each provider call of a pass with the provider account it named, such as `createConnectedAccountPayout acct_test`. */
+    function providerCalls(effects: readonly string[]) {
+      return effects
+        .filter((effect) => effect.startsWith("gateway "))
+        .map((effect) => {
+          const [, call] = effect.split(" ");
+          const account = /"providerReference":"([^"]+)"/.exec(effect)?.[1];
+          return account ? `${call} ${account}` : call;
+        });
+    }
+
+    function reviews(effects: readonly string[]) {
+      return effects
+        .filter((effect) => effect.startsWith("operation payout-review-required"))
+        .map((effect) => effect.slice("operation payout-review-required: ".length));
+    }
+
+    function payoutEvents(harness: Harness, payoutId: string) {
+      return harness
+        .readAllEvents()
+        .filter((event) => event.streamId === `settlement.payout-${payoutId}`)
+        .map((event) => event.eventType);
+    }
+
+    function walletEntries(harness: Harness, payoutId: string) {
+      return harness
+        .readAllEvents()
+        .filter((event) => event.eventType === "settlement.wallet.ledger-entry-posted")
+        .map((event) => event.payload as { payoutId?: string; direction: string; amount: string })
+        .filter((entry) => entry.payoutId === payoutId)
+        .map((entry) => `${entry.direction} ${entry.amount}`);
+    }
+
+    it("sends the provider payout to the account an unanswered transfer went to after the seller's account changed", async () => {
+      const { harness, payoutId, setAccount } = await requested("transfer unanswered");
+      setAccount("acct_new");
+
+      await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+
+      expect(providerCalls(harness.takeEffects(payoutId))).toEqual([
+        "findPlatformTransferForPayout acct_test",
+        "createConnectedAccountPayout acct_test",
+      ]);
+      expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+    });
+
+    it.each(["acct_new", null])(
+      "starts the provider payout on the account the transfer went to when the seller's account is now %s",
+      async (account) => {
+        const { harness, payoutId, setAccount } = await requested("payout not started");
+        setAccount(account);
+
+        await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+
+        expect(providerCalls(harness.takeEffects(payoutId))).toEqual(["createConnectedAccountPayout acct_test"]);
+        expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+      },
+    );
+
+    it.each(["acct_new", null])(
+      "reads a payout in transit on the account it was sent from when the seller's account is now %s",
+      async (account) => {
+        const { harness, payoutId, setAccount } = await requested("in transit", {
+          retrieveConnectedAccountPayout: async (input) => ({
+            providerPayoutReference: input.providerPayoutReference,
+            providerStatus: "paid",
+            failureCode: null,
+            failureMessage: null,
+          }),
+        });
+        setAccount(account);
+
+        await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+
+        expect(providerCalls(harness.takeEffects(payoutId))).toEqual(["retrieveConnectedAccountPayout acct_test"]);
+        expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.completed");
+      },
+    );
+
+    it("creates nothing for a payout whose transfer and provider payout name different accounts", async () => {
+      const { harness, payoutId, setRecordedAccount } = await requested("payout unanswered");
+      setRecordedAccount("payout", "acct_other");
+
+      for (let run = 0; run < 2; run += 1) {
+        await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+      }
+
+      const effects = harness.takeEffects(payoutId);
+      expect(providerCalls(effects)).toEqual([]);
+      expect(reviews(effects)).toEqual([differentAccounts]);
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    it("reads a provider payout that was created on another account than the transfer where it was created", async () => {
+      const { harness, payoutId, setRecordedAccount } = await requested("in transit");
+      setRecordedAccount("payout", "acct_other");
+
+      await expect(reconcile(harness)).resolves.toMatchObject({ errors: [] });
+
+      const effects = harness.takeEffects(payoutId);
+      expect(providerCalls(effects)).toEqual(["retrieveConnectedAccountPayout acct_other"]);
+      expect(reviews(effects)).toEqual([differentAccounts]);
+    });
+
+    it("sends a payout the provider does not have on the account it was sent from to review and returns no money", async () => {
+      const { harness, payoutId, setAccount } = await requested("in transit", {
+        retrieveConnectedAccountPayout: async () => {
+          throw notFound();
+        },
+      });
+      setAccount("acct_new");
+
+      for (let run = 0; run < 2; run += 1) {
+        await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+      }
+
+      const effects = harness.takeEffects(payoutId);
+      expect(providerCalls(effects)).toEqual([
+        "retrieveConnectedAccountPayout acct_test",
+        "retrieveConnectedAccountPayout acct_test",
+      ]);
+      expect(reviews(effects)).toEqual([
+        "The provider has no payout by this reference on the account it was sent from.",
+      ]);
+      expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    it("reports a payout the provider does not have yet as an error of the pass during its first hour", async () => {
+      const { harness, payoutId, setRequestedAt } = await requested("in transit", {
+        retrieveConnectedAccountPayout: async () => {
+          throw notFound();
+        },
+      });
+      setRequestedAt(new Date(Date.now() - 59 * 60 * 1000).toISOString());
+
+      await expect(reconcile(harness)).resolves.toMatchObject({
+        reconciled: 0,
+        errors: [{ payoutId, message: "No such payout.", code: "provider:unknown:404" }],
+      });
+
+      expect(reviews(harness.takeEffects(payoutId))).toEqual([]);
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    it("reads a payout whose records name no account on the seller's account, and sends it to review when it is not there", async () => {
+      const { harness, payoutId, setAccount, setRecordedAccount } = await requested("in transit", {
+        retrieveConnectedAccountPayout: async () => {
+          throw notFound();
+        },
+      });
+      setRecordedAccount("transfer", null);
+      setRecordedAccount("payout", null);
+      setAccount("acct_new");
+
+      await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+
+      const effects = harness.takeEffects(payoutId);
+      expect(providerCalls(effects)).toEqual(["retrieveConnectedAccountPayout acct_new"]);
+      expect(reviews(effects)).toEqual([
+        "The provider has no payout by this reference on the seller's provider account, and the account it was sent from is not on record.",
+      ]);
+      expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    it("marks the review of a payout the provider could not report on done once the provider reports it paid", async () => {
+      let missing = true;
+      const { harness, payoutId } = await requested("in transit", {
+        retrieveConnectedAccountPayout: async (input) => {
+          if (missing) {
+            throw notFound();
+          }
+          return {
+            providerPayoutReference: input.providerPayoutReference,
+            providerStatus: "paid",
+            failureCode: null,
+            failureMessage: null,
+          };
+        },
+      });
+      const review = () =>
+        [...harness.operations.values()]
+          .filter((operation) => operation.operation_kind === "payout-review-required")
+          .map(({ status, provider_object_reference }) => ({ status, provider_object_reference }));
+
+      await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+      expect(review()).toEqual([{ status: "pending", provider_object_reference: null }]);
+
+      missing = false;
+      await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+
+      expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.completed");
+      expect(review()).toEqual([{ status: "succeeded", provider_object_reference: `po_${payoutId}` }]);
+    });
+
+    it("marks that review done too once the provider reports the payout failed and the wallet is credited", async () => {
+      let missing = true;
+      const { harness, payoutId } = await requested("in transit", {
+        retrieveConnectedAccountPayout: async (input) => {
+          if (missing) {
+            throw notFound();
+          }
+          return {
+            providerPayoutReference: input.providerPayoutReference,
+            providerStatus: "failed",
+            failureCode: "account_closed",
+            failureMessage: "The bank account is closed.",
+          };
+        },
+      });
+      const review = () =>
+        [...harness.operations.values()]
+          .filter((operation) => operation.operation_kind === "payout-review-required")
+          .map((operation) => operation.status);
+
+      await reconcile(harness);
+      expect(review()).toEqual(["pending"]);
+
+      missing = false;
+      await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+
+      expect(walletEntries(harness, payoutId)).toEqual([...debited, "credit 12.21", "credit 0.29"]);
+      expect(review()).toEqual(["succeeded"]);
+    });
+
+    it("asks once for a review of a payout with no provider account to be sent to, and sends it when there is one", async () => {
+      const { harness, payoutId, setAccount, setRequestedAt } = await requested("transfer unanswered");
+      // The request stopped before it recorded that it would ask the provider.
+      harness.operations.delete(`payout:${payoutId}:transfer`);
+      setAccount(null);
+
+      setRequestedAt(new Date(Date.now() - 59 * 60 * 1000).toISOString());
+      await expect(reconcile(harness)).resolves.toMatchObject({
+        errors: [{ payoutId, message: "Payout setup must include a provider account for reconciliation." }],
+      });
+      expect(reviews(harness.takeEffects(payoutId))).toEqual([]);
+
+      setRequestedAt(new Date(Date.now() - 61 * 60 * 1000).toISOString());
+      for (let run = 0; run < 2; run += 1) {
+        await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+      }
+      const effects = harness.takeEffects(payoutId);
+      expect(reviews(effects)).toEqual(["A payout has no provider account to be sent to."]);
+      expect(providerCalls(effects)).toEqual([]);
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+
+      setAccount("acct_new");
+      await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 1, errors: [] });
+      expect(providerCalls(harness.takeEffects(payoutId))).toEqual([
+        "transferPlatformBalanceToConnectedAccount acct_new",
+        "createConnectedAccountPayout acct_new",
+      ]);
+    });
+
+    it.each([
+      ["in-transit", ["A payout has no provider account to be checked on."]],
+      ["completed", []],
+    ])("does not fail the pass for a payout %s with no provider account to be checked on", async (status, expected) => {
+      const { harness, payoutId, setAccount, setRecordedAccount, setStatus } = await requested("in transit");
+      setRecordedAccount("transfer", null);
+      setRecordedAccount("payout", null);
+      setAccount(null);
+      setStatus(status);
+
+      for (let run = 0; run < 2; run += 1) {
+        await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+      }
+
+      const effects = harness.takeEffects(payoutId);
+      expect(reviews(effects)).toEqual(expected);
+      expect(providerCalls(effects)).toEqual([]);
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    it.each([401, 403])(
+      "sends a payout the provider refuses to report on (%s) to review and returns no money",
+      async (status) => {
+        const { harness, payoutId } = await requested("in transit", {
+          retrieveConnectedAccountPayout: async () => {
+            throw new ProviderAdapterError("authentication", "No access to this account.", status);
+          },
+        });
+
+        for (let run = 0; run < 2; run += 1) {
+          await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+        }
+
+        expect(reviews(harness.takeEffects(payoutId))).toEqual([
+          "The provider refused to report on this payout on the account it was sent from.",
+        ]);
+        expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+        expect(walletEntries(harness, payoutId)).toEqual(debited);
+      },
+    );
+
+    it.each([
+      [
+        "is down",
+        () => new ProviderAdapterError("provider_unavailable", "The provider is down.", 503),
+        "provider:provider_unavailable:503",
+      ],
+      [
+        "is busy",
+        () => new ProviderAdapterError("provider_unavailable", "The provider is down.", 429),
+        "provider:provider_unavailable:429",
+      ],
+      [
+        "does not answer",
+        () => new ProviderAdapterError("provider_unavailable", "The provider is down."),
+        "provider:provider_unavailable",
+      ],
+    ])("keeps a payout in transit out of review while the provider %s", async (_, failure, code) => {
+      const { harness, payoutId } = await requested("in transit", {
+        retrieveConnectedAccountPayout: async () => {
+          throw failure();
+        },
+      });
+
+      await expect(reconcile(harness)).resolves.toMatchObject({
+        reconciled: 0,
+        errors: [{ payoutId, message: "The provider is down.", code }],
+      });
+
+      expect(reviews(harness.takeEffects(payoutId))).toEqual([]);
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    const earlierAttemptLookups = [
+      ["transfer unanswered", "findPlatformTransferForPayout", 403],
+      ["transfer unanswered", "findPlatformTransferForPayout", 404],
+      ["payout unanswered", "findConnectedAccountPayoutForPayout", 401],
+      ["payout unanswered", "findConnectedAccountPayoutForPayout", 404],
+      ["payout unanswered", "findConnectedAccountPayoutForPayout", undefined],
+    ] as const;
+
+    it.each(earlierAttemptLookups)(
+      "sends a payout left with its %s to review when %s keeps failing (%s), and creates nothing",
+      async (left, lookup, status) => {
+        const { harness, payoutId } = await requested(left, {
+          [lookup]: async () => {
+            throw new ProviderAdapterError("unknown", "The provider cannot be asked.", status);
+          },
+        });
+
+        for (let run = 0; run < 2; run += 1) {
+          await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+        }
+
+        const effects = harness.takeEffects(payoutId);
+        expect(providerCalls(effects)).toEqual([`${lookup} acct_test`, `${lookup} acct_test`]);
+        expect(reviews(effects)).toEqual(["A payout has not been sent after repeated attempts."]);
+        expect(payoutEvents(harness, payoutId)).not.toContain("settlement.payout.failed");
+        expect(walletEntries(harness, payoutId)).toEqual(debited);
+      },
+    );
+
+    it("reports an earlier attempt that cannot be looked up as an error of the pass during the payout's first hour", async () => {
+      const { harness, payoutId, setRequestedAt } = await requested("payout unanswered", {
+        findConnectedAccountPayoutForPayout: async () => {
+          throw new ProviderAdapterError("authentication", "The provider cannot be asked.", 403);
+        },
+      });
+      setRequestedAt(new Date(Date.now() - 59 * 60 * 1000).toISOString());
+
+      await expect(reconcile(harness)).resolves.toMatchObject({
+        reconciled: 0,
+        errors: [{ payoutId, message: "The provider cannot be asked.", code: "provider:authentication:403" }],
+      });
+
+      expect(reviews(harness.takeEffects(payoutId))).toEqual([]);
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+  });
+
+  it.each([
+    ["a provider that did not answer in time", new ProviderTimeoutError(30_000), "provider:timeout"],
+    ["a broken rule of our own", new SettlementDomainError("Payout acc_seller cannot be sent."), "settlement-rule"],
+    ["anything else", new TypeError("Cannot read properties of undefined (reading 'id')"), "internal"],
+    ["something that is not an error", "acct_test refused", "internal"],
+  ])("names %s by a fixed code that carries none of its words", (_, error, code) => {
+    expect(payoutReconciliationErrorCode(error)).toBe(code);
+  });
+
   it("keeps the completed-run write inside the work-unit transaction that rolls back", async () => {
     const effects: string[] = [];
     const pool = createReconciliationJobPool(effects, {
@@ -4150,6 +6546,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "tx1 COMMIT",
       "tx1 release",
       "pool SELECT settlement_payout_pages",
+      "pool SELECT settlement_provider_operations",
       'gateway retrieveConnectedAccountPayout {"providerReference":"acct_test","providerPayoutReference":"po_pyo_relocation_rollback"} options=signal signal=none',
       "tx2 BEGIN",
       "tx2 WITH terminal_unit",

@@ -80,10 +80,6 @@ It differs from the incumbent in these ways:
   logs the failed job. Scopes run in the same order at each interval, so those
   after it are not graded until it passes. Only the native pass also fails on
   time: a statement has 15 seconds and the pass 60.
-- A power is computed by the host's C library, and by Node for the incumbent. The
-  two differ in the last bits for some inputs, so `expectedShare` and `brier`
-  can too. A grade's values are not part of its stream's name, so a handover
-  records nothing twice.
 - A pass has 60 seconds and starts no scope after 30. The scopes it did not reach
   run at the next interval.
 
@@ -99,6 +95,17 @@ DELETE on `pricing_forecast_grades`; SELECT, INSERT and UPDATE on
 INSERT on `event_store_events` with its position sequence. Its control role needs
 SELECT, INSERT and UPDATE on `platform_scheduled_runners` beside the lease
 grants.
+
+Its powers are computed with Pricing's `native-js-math`, as Node does on x86-64 Linux,
+to the last bit. Builds before that took them from the C library they were linked
+against, so `expectedShare` and `brier` could end in other digits.
+
+- A replay, a recovery or a rebuild of the projection grades nothing, so it changes no
+  stored value. The subscription version, the revision and the checkpoint must stay as
+  they are.
+- A scope is graded again only once its rules or inputs change. A fact that is recorded
+  stays, and a grade's values are not part of its stream's name, so a new build
+  records nothing twice.
 
 ## Differences from the incumbent
 
@@ -137,7 +144,7 @@ same entries, sales and stock: the grades, the facts with their streams, and the
 recorded inputs, through a first grade of three scopes, a scope checked within
 the hour, unchanged after it, changed by a sale and by stock, changed and refused
 dials, facts recorded before the cache moved, and handover both ways. Grade
-values are compared to twelve significant digits. The unit tests reproduce the
+values are compared to the last digit. The unit tests reproduce the
 parity app's recorded cohorts and grades. Before the grading's cutover, time its
 version, entries and sales statements on the target against their 15 seconds.
 

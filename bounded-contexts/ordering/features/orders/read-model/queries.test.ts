@@ -3,6 +3,7 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   getPurchase,
   getSale,
+  listAcceptedOfferOrders,
   listPurchases,
   listSales,
   resolveOrderRecipient,
@@ -144,5 +145,52 @@ describe("ordering order read-model queries", () => {
       const unhosted = await read(db, "ord_1", "acc_1");
       expect(unhosted?.lines[0]?.listing_evidence_gallery).toEqual([]);
     }
+  });
+
+  it("names the latest payment on a purchase and never on a sale", async () => {
+    const read = (payments: readonly unknown[]) => {
+      const queries: string[] = [];
+      const db = {
+        query: async <T>(sql: string) => {
+          queries.push(sql);
+          return {
+            rows: (sql.includes("FROM ordering_order_pages AS page")
+              ? [{ order_id: "ord_1" }]
+              : sql.includes("FROM ordering_payment_deadline_inputs")
+                ? payments
+                : []) as T[],
+          };
+        },
+      } satisfies PgQueryable;
+      return { db, queries };
+    };
+
+    await expect(getPurchase(read([{ payment_id: "pay_1" }]).db, "ord_1", "acc_1")).resolves.toMatchObject({
+      payment_id: "pay_1",
+    });
+    await expect(getPurchase(read([]).db, "ord_1", "acc_1")).resolves.toMatchObject({ payment_id: null });
+
+    const sale = read([{ payment_id: "pay_1" }]);
+    expect(await getSale(sale.db, "ord_1", "acc_1")).not.toHaveProperty("payment_id");
+    expect(sale.queries.some((sql) => sql.includes("FROM ordering_payment_deadline_inputs"))).toBe(false);
+  });
+
+  it("looks accepted offers up by buyer, and asks nothing when no offer is named", async () => {
+    const queries: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
+    const rows = [{ offer_id: "off_1", order_id: "ord_1" }];
+    const db = {
+      query: async <T>(sql: string, params?: readonly unknown[]) => {
+        queries.push({ sql, params });
+        return { rows: rows as T[] };
+      },
+    } satisfies PgQueryable;
+
+    await expect(listAcceptedOfferOrders(db, { buyerAccountId: "acc_buyer", offerIds: [] })).resolves.toEqual([]);
+    expect(queries).toEqual([]);
+
+    await expect(
+      listAcceptedOfferOrders(db, { buyerAccountId: "acc_buyer", offerIds: ["off_1", "off_2"] }),
+    ).resolves.toEqual(rows);
+    expect(queries[0]?.params).toEqual(["acc_buyer", ["off_1", "off_2"]]);
   });
 });

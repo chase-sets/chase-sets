@@ -615,7 +615,7 @@ describe("paired market evidence reads", () => {
     const unwired = mutatedStagedImport({
       coordinator: [
         [
-          "                  // Like history: these reads run under this claim, so its server time stamps the observation.\n                  signedIn: (value) => sellerSignIn(input).observe(value, time),\n",
+          "                  // Like history: these reads run under this claim, so its server time stamps the observation.\n                  signedIn: (value) => observeSignIn(input, value, time),\n",
           "",
         ],
       ],
@@ -643,6 +643,23 @@ describe("paired market evidence reads", () => {
     ]);
     // After the wrong seller, nothing past the session was read.
     expect(paths(m.reads).slice(-1)).toEqual(["/account/auth-detail"]);
+  });
+
+  it("says the seller is signed in before saying the market read after it failed", async () => {
+    const observed = async (session: number) => {
+      const m = await grantedMarketFixture((input) =>
+        !input.url.includes("auth-detail")
+          ? new Response(null, { status: 503 })
+          : session === 200
+            ? healthy(input)
+            : new Response(null, { status: session }),
+      );
+      const events: string[] = [];
+      await m.coordinator.coordinate({ ...m.f.input, reason: "work", observe: (event) => events.push(event) });
+      return events.filter((event) => event !== "answered");
+    };
+    expect(await observed(200)).toEqual(["signed-in", "read-failed"]);
+    expect(await observed(401)).toEqual(["sign-in"]);
   });
 
   it("stops every read once the server no longer authorizes the connection after a long budget wait", async () => {

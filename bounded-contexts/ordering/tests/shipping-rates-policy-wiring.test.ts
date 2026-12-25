@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
-import type { EventStore } from "@chase-sets/event-core/event-store";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import type { PostgresEventStore } from "@chase-sets/event-core-postgres";
 import {
   context,
   createSupplyDb,
@@ -13,7 +13,7 @@ import { shippingRatesPolicy, type ShippingRates } from "../features/orders/doma
 import { createOrderingServices } from "../support/runtime-support/services";
 
 // Hoisted by Vitest; hands the composed Ordering services an in-memory event store.
-const composition = vi.hoisted(() => ({ eventStore: undefined as EventStore | undefined }));
+const composition = vi.hoisted(() => ({ eventStore: undefined as Partial<PostgresEventStore> | undefined }));
 vi.mock("@chase-sets/event-core-postgres", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@chase-sets/event-core-postgres")>()),
   createPostgresEventStore: () => composition.eventStore,
@@ -108,7 +108,11 @@ describe("Ordering services", () => {
     // The policy cache ages by the wall clock; a frozen clock keeps both operations inside one read.
     vi.useFakeTimers({ toFake: ["Date"] });
     const { eventStore, readAllEvents } = createInMemoryEventStore();
-    composition.eventStore = eventStore;
+    composition.eventStore = {
+      ...eventStore,
+      appendToStreamInTransaction: (_client, input) => eventStore.appendToStream(input),
+      readStreamInTransaction: (_client, input) => eventStore.readStream(input),
+    };
     const db = orderingDatabase();
     const { orders, policies, projectors } = createOrderingServices(db as never, {
       inventoryCleanupAuthority: { kind: "not-mounted" },

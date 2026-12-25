@@ -1013,6 +1013,8 @@ export type InventoryServices = Existing & { syntheticNew: Existing["holds"] };`
     // Order cancellation re-reads the seller's own hold after a failed release (retained reader).
     // Counting a set into inventory reads the account's items, cards and locations and records stock through
     // Inventory's own commands (eight retained callers).
+    // Its cost preview, in the API and as an MCP tool, adds two retained readers.
+    // Both ways to import a row share one function that creates or adjusts its stock (four retained callers became two).
     expect([partition.callers.length, retained.length, partition.callers.length - retained.length]).toEqual([
       140, 127, 13,
     ]);

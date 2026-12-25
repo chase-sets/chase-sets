@@ -1,9 +1,10 @@
-import { catalogState, sellerView } from "./platform-popup-view";
+import { catalogFailures, catalogState, sellerView } from "./platform-popup-view";
 
 const parentOrigin = "chrome-extension://" + location.host;
 const seller = document.querySelector<HTMLElement>("#seller");
 const sellerDetail = document.querySelector<HTMLElement>("#seller-detail");
 const catalog = document.querySelector<HTMLElement>("#catalog");
+const catalogDetail = document.querySelector<HTMLElement>("#catalog-detail");
 const refresh = document.querySelector<HTMLButtonElement>("#refresh");
 const pair = document.querySelector<HTMLButtonElement>("#pair");
 const permissions = document.querySelector<HTMLButtonElement>("#permissions");
@@ -29,6 +30,11 @@ window.addEventListener("message", (event) => {
       .slice(0, 2)
       .map((value: unknown, index: number) => `${index ? "production" : "staging"}: ${catalogState(value)}`)
       .join(" · ");
+  if (catalogDetail) {
+    const failures = catalogFailures(data.catalog);
+    catalogDetail.textContent = failures.join("\n");
+    catalogDetail.hidden = failures.length === 0;
+  }
   reportHeight();
 });
 

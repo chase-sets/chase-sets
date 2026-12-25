@@ -263,6 +263,38 @@ export function mapSupportRequestsToItems(
 }
 
 // ---------------------------------------------------------------------------
+// Orders past their payment deadline — still unpaid, with their stock reserved,
+// because the payment is unsettled or could not be checked. A warning at first,
+// critical once a day has passed.
+// ---------------------------------------------------------------------------
+
+export type OrderPastPaymentDeadlineInput = Readonly<{
+  order_id: string;
+  display_reference: string;
+  payment_deadline_at: string;
+}>;
+
+const ORDER_PAYMENT_CRITICAL_AFTER_MS = 24 * 60 * 60 * 1000;
+
+export function mapOrdersPastPaymentDeadlineToItems(
+  orders: readonly OrderPastPaymentDeadlineInput[],
+  context: OperationsAttentionContext,
+): readonly OperationsAttentionItem[] {
+  return orders.map((order) => {
+    const dueAt = isoOrNull(order.payment_deadline_at);
+    const heldForMs = dueAt === null ? 0 : Date.parse(context.now) - Date.parse(dueAt);
+    return buildOperationsAttentionItem({
+      source: "order-payment-overdue",
+      entityId: order.order_id,
+      severity: heldForMs >= ORDER_PAYMENT_CRITICAL_AFTER_MS ? "critical" : "warning",
+      summary: { code: "orderPaymentOverdue", params: { reference: order.display_reference || order.order_id } },
+      observedAt: dueAt ?? context.now,
+      dueAt,
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Unreviewed platform feedback — submissions still awaiting operator review.
 // Informational: worth reading, never blocking.
 // ---------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 import {
+  assertPgCommitted,
   isPgConnectionLevelError,
   type PgPoolClient,
   type PgQueryResult,
@@ -133,12 +134,12 @@ export async function withOperatorSessionBackend<T>(
           frames.push({ savepoint, work: [] });
           savepoints.push(savepoint);
           openSavepoints++;
-          return { rows: [], rowCount: 0 };
+          return { rows: [], rowCount: 0, command };
         }
         if (command === "COMMIT" || command === "ROLLBACK") {
           const savepoint = savepoints.pop();
           if (!savepoint) {
-            if (command === "ROLLBACK") return { rows: [], rowCount: 0 };
+            if (command === "ROLLBACK") return { rows: [], rowCount: 0, command };
             throw refuseTransactionControl();
           }
           openSavepoints--;
@@ -159,7 +160,7 @@ export async function withOperatorSessionBackend<T>(
               await run(`RELEASE SAVEPOINT ${savepoint}`);
             }
           }
-          return { rows: [], rowCount: 0 };
+          return { rows: [], rowCount: 0, command };
         }
         if (command === "OTHER") throw refuseTransactionControl();
         return run<Row>(
@@ -236,7 +237,7 @@ export async function withOperatorSessionBackend<T>(
       if (openSavepoints > 0) poisoned = true;
       if (locked && !poisoned) {
         try {
-          await client.query("COMMIT");
+          assertPgCommitted(await client.query("COMMIT"));
           committed = true;
         } catch {
           poisoned = true;

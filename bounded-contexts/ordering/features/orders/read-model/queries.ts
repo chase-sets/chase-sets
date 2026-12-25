@@ -137,6 +137,17 @@ export type OrderingOrderDetailRow = OrderingOrderListRow &
     money_timeline: OrderingOrderMoneyTimeline;
   }>;
 
+export type OrderingPurchaseDetailRow = OrderingOrderDetailRow &
+  Readonly<{
+    /** The latest payment started for this order. It may still be unconfirmed, or have failed. */
+    payment_id: string | null;
+  }>;
+
+export type OrderingAcceptedOfferOrderRow = Readonly<{
+  offer_id: string;
+  order_id: string;
+}>;
+
 type BaseOrderPageRow = Readonly<{
   order_id: string;
   display_reference: string;
@@ -457,7 +468,7 @@ export async function getPurchase(
   buyerAccountId: string,
   /** Where Listing photos are served from now; without it the order's photo galleries are empty. */
   photoDelivery?: ListingPhotoDelivery,
-): Promise<OrderingOrderDetailRow | null> {
+): Promise<OrderingPurchaseDetailRow | null> {
   const result = await db.query<BaseOrderPageRow>(
     `${baseOrderSelect}
      WHERE page.order_id = $1
@@ -469,7 +480,7 @@ export async function getPurchase(
     return null;
   }
 
-  const [linesResult, holdsResult, moneyTimeline] = await Promise.all([
+  const [linesResult, holdsResult, moneyTimeline, paymentResult] = await Promise.all([
     db.query<OrderLinePageRow>(
       `SELECT
          line_id,
@@ -512,6 +523,12 @@ export async function getPurchase(
       [orderId],
     ),
     getOrderMoneyTimeline(db, orderId),
+    db.query<{ payment_id: string | null }>(
+      `SELECT payment_id
+       FROM ordering_payment_deadline_inputs
+       WHERE order_id = $1`,
+      [orderId],
+    ),
   ]);
 
   return {
@@ -519,7 +536,51 @@ export async function getPurchase(
     lines: linesResult.rows.map((line) => mapOrderLine(line, photoDelivery)),
     inventory_holds: holdsResult.rows,
     money_timeline: moneyTimeline,
+    payment_id: paymentResult.rows[0]?.payment_id ?? null,
   };
+}
+
+/**
+ * The order each of the buyer's accepted offers became.
+ *
+ * Offers accepted together share one source reference, so the offer is matched
+ * to the order holding its own Listing and product. An offer that matches no
+ * order yet, or more than one, is left out.
+ */
+export async function listAcceptedOfferOrders(
+  db: PgQueryable,
+  params: Readonly<{ buyerAccountId: string; offerIds: readonly string[] }>,
+): Promise<OrderingAcceptedOfferOrderRow[]> {
+  if (params.offerIds.length === 0) {
+    return [];
+  }
+
+  const result = await db.query<OrderingAcceptedOfferOrderRow>(
+    `SELECT
+       accepted.offer_id,
+       MIN(page.order_id) AS order_id
+     FROM ordering_offer_acceptance_inputs AS accepted
+     JOIN ordering_order_pages AS page
+       ON page.buyer_account_id = accepted.buyer_account_id
+       AND page.seller_account_id = accepted.seller_account_id
+       AND page.source_type = 'offer-acceptance'
+       AND page.source_reference_id IN (accepted.offer_id, accepted.acceptance_batch_id)
+     WHERE accepted.buyer_account_id = $1
+       AND accepted.offer_id = ANY($2::text[])
+       AND EXISTS (
+         SELECT 1
+         FROM ordering_order_line_pages AS line
+         WHERE line.order_id = page.order_id
+           AND line.listing_id = accepted.listing_id
+           AND line.product_id = accepted.product_id
+       )
+     GROUP BY accepted.offer_id
+     HAVING COUNT(*) = 1
+     ORDER BY accepted.offer_id ASC`,
+    [params.buyerAccountId, params.offerIds],
+  );
+
+  return result.rows;
 }
 
 export async function listSales(
@@ -689,7 +750,24 @@ export type PaymentDeadlineCancellationCandidate = PaymentDeadlineCursor &
   Readonly<{
     buyer_account_id: string;
     payment_id: string | null;
+    /** Ordering received a capture for the order and has not applied it yet. */
+    capture_received: boolean;
   }>;
+
+const pastDeadlineCandidateSelect = `SELECT
+       page.order_id,
+       page.buyer_account_id,
+       payment_deadline.payment_id,
+       COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at)::text AS payment_deadline_at,
+       EXISTS (
+         SELECT 1 FROM ordering_payment_capture_inputs AS capture
+         WHERE capture.buyer_account_id = page.buyer_account_id AND capture.order_ids ? page.order_id
+       ) AS capture_received
+     FROM ordering_order_pages AS page
+     LEFT JOIN ordering_payment_deadline_inputs AS payment_deadline
+       ON payment_deadline.order_id = page.order_id
+     WHERE page.status = 'pending-payment'
+       AND COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at) <= $1::timestamptz`;
 
 export async function listPendingPaymentOrdersPastDeadline(
   db: PgQueryable,
@@ -699,23 +777,10 @@ export async function listPendingPaymentOrdersPastDeadline(
 > {
   const limit = Math.max(1, Math.min(params.limit ?? 100, 500));
   const result = await db.query<PaymentDeadlineCancellationCandidate>(
-    `SELECT
-       page.order_id,
-       page.buyer_account_id,
-       payment_deadline.payment_id,
-       COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at)::text AS payment_deadline_at
-     FROM ordering_order_pages AS page
-     LEFT JOIN ordering_payment_deadline_inputs AS payment_deadline
-       ON payment_deadline.order_id = page.order_id
-     WHERE page.status = 'pending-payment'
-       AND COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at) <= $1::timestamptz
+    `${pastDeadlineCandidateSelect}
        AND ($3::timestamptz IS NULL OR
             (COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at), page.order_id)
               > ($3::timestamptz, $4::text))
-       AND NOT EXISTS (
-         SELECT 1 FROM ordering_payment_capture_inputs AS capture
-         WHERE capture.buyer_account_id = page.buyer_account_id AND capture.order_ids ? page.order_id
-       )
      ORDER BY COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at), page.order_id
      LIMIT $2`,
     [params.now, limit + 1, params.after?.payment_deadline_at ?? null, params.after?.order_id ?? null],
@@ -728,4 +793,50 @@ export async function listPendingPaymentOrdersPastDeadline(
       ? { order_id: last.order_id, payment_deadline_at: last.payment_deadline_at }
       : null;
   return { candidates, nextCursor };
+}
+
+/** The same order as it is now, or null once it left pending payment or is no longer past its deadline. */
+export async function getPendingPaymentOrderPastDeadline(
+  db: PgQueryable,
+  params: Readonly<{ now: string; orderId: string }>,
+): Promise<PaymentDeadlineCancellationCandidate | null> {
+  const result = await db.query<PaymentDeadlineCancellationCandidate>(
+    `${pastDeadlineCandidateSelect}
+       AND page.order_id = $2`,
+    [params.now, params.orderId],
+  );
+  return result.rows[0] ?? null;
+}
+
+export type OrderPastPaymentDeadline = Readonly<{
+  order_id: string;
+  display_reference: string;
+  payment_deadline_at: string;
+}>;
+
+/** Unpaid orders whose stock is still reserved after their payment deadline, oldest deadline first. */
+export async function listOrdersPastPaymentDeadline(
+  db: PgQueryable,
+  params: Readonly<{ deadlineBefore: string; limit: number }>,
+): Promise<Readonly<{ items: readonly OrderPastPaymentDeadline[]; total: number | "unknown" }>> {
+  const result = await db.query<{ order_id: string; display_reference: string; payment_deadline_at: Date | string }>(
+    `SELECT
+       page.order_id,
+       page.display_reference,
+       COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at) AS payment_deadline_at
+     FROM ordering_order_pages AS page
+     LEFT JOIN ordering_payment_deadline_inputs AS payment_deadline
+       ON payment_deadline.order_id = page.order_id
+     WHERE page.status = 'pending-payment'
+       AND COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at) <= $1::timestamptz
+     ORDER BY COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at), page.order_id
+     LIMIT $2`,
+    [params.deadlineBefore, params.limit + 1],
+  );
+  return {
+    items: result.rows
+      .slice(0, params.limit)
+      .map((row) => ({ ...row, payment_deadline_at: new Date(row.payment_deadline_at).toISOString() })),
+    total: result.rows.length > params.limit ? "unknown" : result.rows.length,
+  };
 }

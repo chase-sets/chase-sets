@@ -250,6 +250,12 @@ export type ProcessorPaymentReconciliationOutcome =
   | "cancelled"
   | "unknown";
 
+/**
+ * Captured money the processor no longer holds for the payment: "all" of it was refunded, or "some" was refunded or
+ * the charge was disputed.
+ */
+export type ProcessorReturnedMoney = "some" | "all";
+
 export type ProcessorPaymentReconciliationResult = Readonly<{
   processorName: PaymentProcessorName;
   processorPaymentKind: ProcessorPaymentKind;
@@ -259,8 +265,12 @@ export type ProcessorPaymentReconciliationResult = Readonly<{
   processorRedirectUrl?: string | null;
   occurredAt: string;
   internalPaymentId?: ProcessorPaymentId | null | undefined;
+  /** What the processor holds: the amount received once captured, otherwise the amount asked for. */
+  amount?: string | null;
+  currencyCode?: string | null;
   failureCode?: string | null;
   failureMessage?: string | null;
+  returnedMoney?: ProcessorReturnedMoney | null;
   liabilityShiftOutcome?: ProcessorLiabilityShiftOutcome | null;
   savedPaymentMethod?: ProcessorSavedPaymentMethod | null;
   savedPaymentConsentId?: string | null;
@@ -372,12 +382,18 @@ export type PaymentProcessorWebhookEvent = Readonly<{
   fraudType?: string | null;
   fraudReviewReason?: string | null;
   fraudReviewOutcome?: string | null;
+  returnedMoney?: ProcessorReturnedMoney | null;
   liabilityShiftOutcome?: ProcessorLiabilityShiftOutcome | null;
   savedPaymentMethod?: ProcessorSavedPaymentMethod | null;
   savedPaymentConsentId?: string | null;
   savedPaymentConsentText?: string | null;
   processorSetupReference?: string | null;
   setupIntentReference?: string | null;
+}>;
+
+export type ProcessorPaymentClosure = Readonly<{
+  closed: boolean;
+  result: ProcessorPaymentReconciliationResult;
 }>;
 
 export interface PaymentProcessorGateway {
@@ -418,10 +434,23 @@ export interface PaymentProcessorGateway {
     governance: ProviderCancelGovernance,
   ): Promise<ProcessorPaymentReconciliationResult>;
   retrievePaymentResult(processorPaymentReference: string): Promise<ProcessorPaymentReconciliationResult | null>;
+  /**
+   * Ends a payment that still waits on the buyer and returns what the processor then holds. A payment the processor
+   * is already handling is left alone. `closed` means nothing can be captured on the payment any more.
+   */
+  closePayment(processorPaymentReference: string): Promise<ProcessorPaymentClosure | null>;
   retrieveCheckoutSessionPaymentIntentReference?(processorPaymentReference: string): Promise<string | null>;
   retrievePaymentResultByPaymentId?(
     paymentId: ProcessorPaymentId,
   ): Promise<ProcessorPaymentReconciliationResult | null>;
+  /**
+   * The Checkout Session created for a payment in a time range. Null when there is none, or when it is not clear which
+   * one it is.
+   */
+  findCheckoutSessionReferenceByPaymentId?(
+    paymentId: ProcessorPaymentId,
+    created: Readonly<{ from: Date; until: Date }>,
+  ): Promise<string | null>;
   createRefund(input: CreateProcessorRefundInput): Promise<CreatedProcessorRefund>;
   retrieveWalletFundingRefund?(input: ProcessorRefundLookupInput): Promise<ProcessorRefundResult | null>;
   submitDisputeEvidence?(input: SubmitProcessorDisputeEvidenceInput): Promise<SubmittedProcessorDisputeEvidence>;

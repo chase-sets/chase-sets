@@ -3,18 +3,21 @@
 //! (each with Confirm current for an operator who may), and a section per owning context with its
 //! policies. Each table stacks on a phone, a row a block of labelled lines.
 use corten::prelude::*;
-use platform::ui::table::{CellLabel, Table as KitTable, TableLayout};
+use platform::{
+    buttons::outline,
+    ui::table::{CellLabel, Table as KitTable, TableLayout},
+};
 
 use super::{status, when};
 use crate::{
     policy_console::{ConfirmForm, ConsoleScreen, context_label, url},
     text::Ops,
-    views::{Here, link_to},
+    views::{Here, link_to, small, toned_by_name},
 };
 
-#[component(css = PolicyConsolePage)]
+#[component]
 fn Pill(words: &'static str, tone: &'static str) -> impl Render {
-    html! { <span class={Tag} data-tone={tone}>{words}</span> }
+    html! { <span class={toned_by_name(tone)} data-tone={tone}>{words}</span> }
 }
 
 #[component(css)]
@@ -35,7 +38,7 @@ pub fn PolicyConsolePage<'a>(o: Ops, req: &'a Req, here: &'a Here, screen: &'a C
             <section class={Card} aria-labelledby="policy-terms">
                 <h2 class={Heading} id="policy-terms">{o.policy_commercial_terms_link_title()}</h2>
                 <p class={Muted}>{o.policy_commercial_terms_link_description()}</p>
-                <a class={(Button, Secondary)} href={&terms}>{o.policy_commercial_terms_link_action()}</a>
+                <a class={outline()} href={&terms}>{o.policy_commercial_terms_link_action()}</a>
             </section>
             <section class={Card} aria-labelledby="policy-attention">
                 <h2 class={Heading} id="policy-attention">{o.policy_commercial_terms_attention_title()}</h2>
@@ -67,7 +70,7 @@ pub fn PolicyConsolePage<'a>(o: Ops, req: &'a Req, here: &'a Here, screen: &'a C
                                             <td>
                                                 <CellLabel>{o.policy_commercial_terms_attention_action()}</CellLabel>
                                                 <a
-                                                    class={(Button, Secondary)}
+                                                    class={small::outline()}
                                                     href={link_to(req, &item.href).unwrap_or_default()}
                                                 >
                                                     {o.policy_commercial_terms_attention_review()}
@@ -124,7 +127,7 @@ pub fn PolicyConsolePage<'a>(o: Ops, req: &'a Req, here: &'a Here, screen: &'a C
                                                         <input type="hidden" name={f.locale} value={&review.locale}>
                                                         <input type="hidden" name={f.article_slug} value={&review.article_slug}>
                                                         <input type="hidden" name={f.policy_key} value={&review.policy_key}>
-                                                        <button class={(Button, Secondary)} type="submit">
+                                                        <button class={small::outline()} type="submit">
                                                             {o.policy_review_queue_confirm()}
                                                         </button>
                                                     </form>

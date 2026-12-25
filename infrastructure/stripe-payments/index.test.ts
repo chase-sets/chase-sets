@@ -142,6 +142,83 @@ describe("Stripe payment processor gateway", () => {
   });
 
   it.each([
+    ["a captured intent", { status: "succeeded" }, null, "13.97"],
+    ["an intent that waits on the buyer", { status: "requires_action" }, null, "15.00"],
+    ["the captured intent of a session", { status: "succeeded" }, "paid", "13.97"],
+    ["a paid session without an intent", null, "paid", "12.34"],
+    ["an unpaid session", { status: "requires_payment_method" }, "unpaid", "12.34"],
+  ])("reports the amount and currency of %s", async (_, state, paymentStatus, amount) => {
+    const intent = state && {
+      id: "pi_amount",
+      object: "payment_intent",
+      amount: 15_00,
+      amount_received: state.status === "succeeded" ? 13_97 : 0,
+      currency: "USD",
+      ...state,
+    };
+    const session = {
+      id: "cs_amount",
+      object: "checkout.session",
+      status: paymentStatus === "paid" ? "complete" : "open",
+      payment_status: paymentStatus,
+      payment_intent: intent?.id ?? null,
+      amount_total: 12_34,
+      currency: "usd",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => Response.json(url.includes("/checkout/sessions/") ? session : intent)),
+    );
+    await expect(
+      stripeGateway().retrievePaymentResult(paymentStatus ? "cs_amount" : "pi_amount"),
+    ).resolves.toMatchObject({ amount, currencyCode: "usd" });
+  });
+
+  it.each([
+    ["nothing", { amount_refunded: 0, refunded: false, disputed: false }, undefined],
+    ["a part", { amount_refunded: 100, refunded: false, disputed: false }, "some"],
+    ["everything", { amount_refunded: 2606, refunded: true, disputed: false }, "all"],
+    ["a dispute", { amount_refunded: 0, refunded: false, disputed: true }, "some"],
+    ["a dispute after a refund", { amount_refunded: 2606, refunded: true, disputed: true }, "some"],
+  ])("says how much captured money went back after %s", async (_, facts, returnedMoney) => {
+    const intent = {
+      id: "pi_returned",
+      status: "succeeded",
+      amount_received: 2606,
+      currency: "usd",
+      latest_charge: "ch_returned",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        Response.json(
+          url.includes("/charges/")
+            ? { id: "ch_returned", ...facts }
+            : url.includes("/checkout/sessions/")
+              ? { id: "cs_returned", object: "checkout.session", payment_status: "paid", payment_intent: "pi_returned" }
+              : intent,
+        ),
+      ),
+    );
+    const gateway = stripeGateway();
+    for (const reference of ["pi_returned", "cs_returned"]) {
+      const result = await gateway.retrievePaymentResult(reference);
+      expect(result).toMatchObject({ outcome: "captured", amount: "26.06" });
+      expect(result?.returnedMoney).toBe(returnedMoney);
+    }
+    const created = Math.floor(Date.now() / 1000);
+    const rawBody = JSON.stringify({
+      id: "evt_returned",
+      type: "payment_intent.succeeded",
+      created,
+      data: { object: intent },
+    });
+    const event = await gateway.parseWebhook({ rawBody, signatureHeader: signature(rawBody, "whsec_test", created) });
+    expect(event?.kind).toBe("payment-captured");
+    expect(event?.returnedMoney).toBe(returnedMoney);
+  });
+
+  it.each([
     ["data_share_only", "not-shifted"],
     ["authenticated", "shifted"],
     ["attempt_acknowledged", "attempted"],
@@ -633,6 +710,58 @@ describe("Stripe payment processor gateway", () => {
     expect(decodeURIComponent(url)).toContain("metadata['payment_id']:'pay_orphan'");
 
     vi.unstubAllGlobals();
+  });
+
+  describe("looking up the Checkout Session created for a payment", () => {
+    const created = { from: new Date("2026-12-25T10:00:00.000Z"), until: new Date("2026-12-25T10:25:00.900Z") };
+    const own = { id: "cs_own", client_reference_id: "pay_own", metadata: { payment_id: "pay_own" } };
+    const other = { id: "cs_other", client_reference_id: "pay_other", metadata: { payment_id: "pay_other" } };
+    const lookup = async (pages: readonly Readonly<{ data: readonly unknown[]; has_more: boolean }>[]) => {
+      const lists: URLSearchParams[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: string) => {
+          const url = new URL(input);
+          if (url.pathname !== "/v1/checkout/sessions") throw new Error(`Unexpected read ${url.pathname}`);
+          lists.push(url.searchParams);
+          return Response.json(pages[Math.min(lists.length, pages.length) - 1]);
+        }),
+      );
+      try {
+        const gateway = createStripePaymentProcessorGateway({
+          secretKey: "sk_test",
+          publishableKey: "pk_test",
+          webhookSecret: "whsec_test",
+          apiBaseUrl: "https://stripe.test",
+        });
+        return { found: await gateway.findCheckoutSessionReferenceByPaymentId?.("pay_own" as never, created), lists };
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+
+    it("reads every page of the time range and returns the only match", async () => {
+      const { found, lists } = await lookup([
+        { data: [own, other], has_more: true },
+        { data: [{ ...other, id: "cs_last" }], has_more: false },
+      ]);
+
+      expect(found).toBe("cs_own");
+      expect(lists.map((query) => Object.fromEntries(query))).toEqual([
+        { "created[gte]": "1798192800", "created[lte]": "1798194301", limit: "100" },
+        { "created[gte]": "1798192800", "created[lte]": "1798194301", limit: "100", starting_after: "cs_other" },
+      ]);
+    });
+
+    it.each([
+      ["no session matches", [{ data: [other], has_more: false }]],
+      ["two sessions match", [{ data: [own, { ...own, id: "cs_twin" }], has_more: false }]],
+      ["the list does not end", [{ data: [own], has_more: true }]],
+    ])("returns nothing when %s", async (_, pages) => {
+      const { found, lists } = await lookup(pages);
+      expect(found).toBeNull();
+      expect(lists.length).toBeLessThanOrEqual(10);
+    });
   });
 
   it("creates Stripe customers and hosted_page setup sessions for saved payment methods", async () => {
@@ -2966,6 +3095,141 @@ describe("Stripe payment processor gateway", () => {
       "Only direct payment intents can be cancelled",
     );
     vi.unstubAllGlobals();
+  });
+
+  describe("closing a payment", () => {
+    const intent = (status: string, error?: string) => ({
+      id: "pi_deadline",
+      object: "payment_intent",
+      status,
+      metadata: { payment_id: "pay_deadline" },
+      ...(error ? { last_payment_error: { code: error, message: "Declined" } } : {}),
+    });
+    const session = (status: string, paymentIntent: string | null = null) => ({
+      id: "cs_deadline",
+      object: "checkout.session",
+      status,
+      payment_status: "unpaid",
+      payment_intent: paymentIntent,
+      metadata: { payment_id: "pay_deadline" },
+    });
+
+    type Processor = { intent?: ReturnType<typeof intent>; session?: ReturnType<typeof session> };
+
+    /** Answers reads with the processor's present state; a write moves it to `written` or is refused. */
+    function processor(state: Processor, written: Processor | null, refuse = false) {
+      const writes: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string, init?: RequestInit) => {
+          if (init?.method === "POST") {
+            writes.push(new URL(url).pathname);
+            state = written ?? state;
+            if (refuse) return stripeResponse({ error: { type: "invalid_request_error" } }, 400);
+          }
+          return stripeResponse(url.includes("/checkout/sessions/") ? state.session : state.intent);
+        }),
+      );
+      return writes;
+    }
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    const cancelIntent = "/v1/payment_intents/pi_deadline/cancel";
+    const expireSession = "/v1/checkout/sessions/cs_deadline/expire";
+
+    it.each([
+      ["requires_payment_method", undefined],
+      ["requires_payment_method", "card_declined"],
+      ["requires_confirmation", undefined],
+      ["requires_action", undefined],
+    ])("cancels an intent that waits on the buyer (%s, last error %s)", async (status, error) => {
+      const writes = processor({ intent: intent(status, error) }, { intent: intent("canceled") });
+      await expect(stripeGateway().closePayment("pi_deadline")).resolves.toMatchObject({
+        closed: true,
+        result: { processorPaymentReference: "pi_deadline", outcome: "cancelled", internalPaymentId: "pay_deadline" },
+      });
+      expect(writes).toEqual([cancelIntent]);
+    });
+
+    it.each([
+      ["processing", "pending"],
+      ["requires_capture", "authorized"],
+      ["succeeded", "captured"],
+    ])("leaves an intent that is %s alone", async (status, outcome) => {
+      const writes = processor({ intent: intent(status) }, null);
+      await expect(stripeGateway().closePayment("pi_deadline")).resolves.toMatchObject({
+        closed: false,
+        result: { outcome },
+      });
+      expect(writes).toEqual([]);
+    });
+
+    it.each([
+      ["processing", false, "pending"],
+      ["succeeded", false, "captured"],
+      ["canceled", true, "cancelled"],
+    ])("reports what the processor holds after a refused cancel (%s)", async (status, closed, outcome) => {
+      const writes = processor({ intent: intent("requires_action") }, { intent: intent(status) }, true);
+      await expect(stripeGateway().closePayment("pi_deadline")).resolves.toMatchObject({ closed, result: { outcome } });
+      expect(writes).toEqual([cancelIntent]);
+    });
+
+    it("expires an open session", async () => {
+      const writes = processor(
+        { session: session("open", "pi_deadline"), intent: intent("requires_payment_method", "card_declined") },
+        { session: session("expired", "pi_deadline"), intent: intent("canceled") },
+      );
+      await expect(stripeGateway().closePayment("cs_deadline")).resolves.toMatchObject({
+        closed: true,
+        result: {
+          processorPaymentKind: "checkout-session",
+          processorPaymentReference: "cs_deadline",
+          outcome: "cancelled",
+        },
+      });
+      expect(writes).toEqual([expireSession]);
+    });
+
+    it.each([
+      ["expired", null, true, "cancelled"],
+      ["expired", "processing", false, "cancelled"],
+      ["complete", "processing", false, "authorized"],
+      ["complete", "requires_action", false, "authorized"],
+      ["complete", "canceled", true, "cancelled"],
+      ["complete", "requires_payment_method", true, "failed"],
+    ])("only reads an ended session (%s, intent %s)", async (status, intentStatus, closed, outcome) => {
+      const writes = processor(
+        {
+          session: session(status, intentStatus && "pi_deadline"),
+          intent: intent(intentStatus ?? "", outcome === "failed" ? "bank_account_unverified" : undefined),
+        },
+        null,
+      );
+      await expect(stripeGateway().closePayment("cs_deadline")).resolves.toMatchObject({ closed, result: { outcome } });
+      expect(writes).toEqual([]);
+    });
+
+    it("changes nothing at the processor while an evidence window is open", async () => {
+      for (const [reference, state] of [
+        ["pi_deadline", { intent: intent("requires_action") }],
+        ["cs_deadline", { session: session("open") }],
+      ] as const) {
+        const writes = processor(state, null);
+        const gateway = stripeGateway("https://stripe.test", async () => ({
+          windowId: "a".repeat(32),
+          expiresAt: "2099-01-01T00:00:00Z",
+        }));
+        await expect(gateway.closePayment(reference)).resolves.toMatchObject({ closed: false });
+        expect(writes).toEqual([]);
+      }
+    });
+
+    it("answers for no other object than the one it was asked about", async () => {
+      const writes = processor({ intent: { ...intent("requires_action"), id: "pi_other" } }, null);
+      await expect(stripeGateway().closePayment("pi_deadline")).resolves.toBeNull();
+      expect(writes).toEqual([]);
+    });
   });
 
   it("rejects tampered webhook payloads even when the original payload was signed", async () => {
