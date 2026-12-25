@@ -3209,10 +3209,14 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "event settlement.payout.monthly-request-counted",
       "event settlement.payout.requested",
       "operation payout-requested",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
       "event settlement.wallet.ledger-entry-posted",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
       "event settlement.wallet.ledger-entry-posted",
       "read settlement.payout-<payout>",
@@ -3270,10 +3274,14 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "event settlement.payout.monthly-request-counted",
       "event settlement.payout.requested",
       "operation payout-requested",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
       "event settlement.wallet.ledger-entry-posted",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
       "event settlement.wallet.ledger-entry-posted",
       "read settlement.payout-<payout>",
@@ -3287,17 +3295,17 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       "event settlement.payout.monthly-request-released",
       "event settlement.payout.failed",
       "db SELECT settlement_provider_operations",
+      // One read of the ledger, then the two commands of each reversal's posting.
       "read settlement.wallet-acc_seller",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
-      "read settlement.wallet-acc_seller",
-      "read settlement.wallet-acc_seller",
-      "read settlement.wallet-acc_seller",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
       "event settlement.wallet.ledger-entry-posted",
       "operation payout-reversal-posted: Payout account details need review.",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
-      "read settlement.wallet-acc_seller",
-      "read settlement.wallet-acc_seller",
+      "db SELECT event_store_aggregate_snapshots",
       "read settlement.wallet-acc_seller",
       "event settlement.wallet.ledger-entry-posted",
       "operation payout-reversal-posted: Payout account details need review.",
@@ -3317,6 +3325,39 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       `led_payout_reversal_${requested.payoutId}`,
       `led_payout_fee_reversal_${requested.payoutId}`,
     ]);
+  });
+
+  it("leaves recording a reversal to the run that posted it first", async () => {
+    const fakeGateway = createFakeMoneyMovementGateway();
+    const harness = createRelocationHarness({
+      gateway: {
+        ...fakeGateway,
+        async transferPlatformBalanceToConnectedAccount() {
+          throw Object.assign(new Error("Provider transfer declined."), { statusCode: 400, code: "invalid_transfer" });
+        },
+      },
+      wrapWallets: (wallets) => ({
+        ...wallets,
+        async postEntry(params, eventContext) {
+          // Another run returns the money after this one has read the ledger.
+          if (params.ledgerEntryId.startsWith("led_payout_reversal_")) await wallets.postEntry(params, eventContext);
+          return wallets.postEntry(params, eventContext);
+        },
+      }),
+    });
+    await seedAvailableWallet(harness.wallets);
+    const before = await harness.wallets.loadWalletState("acc_seller" as never);
+    harness.takeEffects();
+
+    await harness.payouts.requestPayout({ accountId: "acc_seller" as never, amount: "12.50" }, context);
+
+    // Only the fee reversal is this run's own.
+    expect(
+      harness.takeEffects().filter((effect) => effect.startsWith("operation payout-reversal-posted")),
+    ).toHaveLength(1);
+    const after = await harness.wallets.loadWalletState("acc_seller" as never);
+    expect(after.availableBalanceAmount).toBe(before.availableBalanceAmount);
+    expect(after.entries.filter((entry) => entry.payoutId !== null && entry.direction === "credit")).toHaveLength(2);
   });
 
   it("records provider references before completing from webhook metadata and dedupes the redelivery", async () => {
