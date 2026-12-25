@@ -155,7 +155,9 @@ export async function activateCutoverBaseline(
 
 /**
  * Releases the outbound fence only after a newer, current Live shadow is
- * complete and has the exact seller-SKU quantities captured by the baseline.
+ * complete and has exactly the quantities Inventory has. A row with a seller
+ * SKU is compared by it. A Live export has none, so its rows are compared by
+ * the Product their TCGplayer SKU resolved to.
  */
 export async function verifyCutoverShadow(
   db: PgQueryable,
@@ -186,18 +188,31 @@ export async function verifyCutoverShadow(
     )
   ).rows[0];
   if (!shadow || shadow.superseded_at) throw new CutoverRefused("shadow-stale");
-  if (Date.parse(String(shadow.captured_at)) <= Date.parse(baseline.oldWriterStoppedAt))
+  if (Date.parse(instant(shadow.captured_at)!) <= Date.parse(baseline.oldWriterStoppedAt))
     throw new CutoverRefused("shadow-stale");
   if (shadow.total_count <= 0 || shadow.accepted_count !== shadow.total_count || shadow.rejected_count !== 0)
     throw new CutoverRefused("shadow-incomplete");
   const shadowRows = (
-    await db.query<{ seller_sku: string | null; total_quantity: number | null; status: string }>(
-      `SELECT seller_sku,total_quantity,status FROM inventory_import_batch_rows
+    await db.query<{
+      seller_sku: string | null;
+      listing_sku: string | null;
+      product_id: string | null;
+      total_quantity: number | null;
+    }>(
+      `SELECT seller_sku,raw_row->>'tcgplayerSku' AS listing_sku,product_id,total_quantity
+         FROM inventory_import_batch_rows
         WHERE batch_id=$1 ORDER BY row_number`,
       [input.shadowBatchId],
     )
   ).rows;
   const current = await holdings(db, input.accountId, null);
+  const byProduct = new Map<string, number[]>();
+  for (const [index, { product }] of current.entries()) {
+    if (!product) continue;
+    const sameProduct = byProduct.get(product);
+    if (sameProduct) sameProduct.push(index);
+    else byProduct.set(product, [index]);
+  }
   const ambiguous = new Set(
     (
       await db.query<{ normalized_seller_sku: string }>(
@@ -215,29 +230,33 @@ export async function verifyCutoverShadow(
   const matched = new Set<number>();
   for (const row of shadowRows) {
     const sku = normalizeInventoryImportSellerSku(String(row.seller_sku ?? ""));
+    const name = sku || row.listing_sku;
+    const identity = sku ? `sku:${sku}` : row.product_id && `product:${row.product_id}`;
     const quantity = Number(row.total_quantity ?? 0);
-    if (!sku || seen.has(sku)) {
+    if (!identity || seen.has(identity)) {
       drift.push({
         reason: "duplicate",
-        sku: row.seller_sku ?? null,
+        sku: row.seller_sku ?? row.listing_sku,
       });
       continue;
     }
-    seen.add(sku);
-    const candidates = current.flatMap((holding, index) =>
-      holding.skus.some((alias) => normalizeInventoryImportSellerSku(alias) === sku) ? [index] : [],
-    );
+    seen.add(identity);
+    const candidates = sku
+      ? current.flatMap((holding, index) =>
+          holding.skus.some((alias) => normalizeInventoryImportSellerSku(alias) === sku) ? [index] : [],
+        )
+      : (byProduct.get(row.product_id!) ?? []);
     if (!candidates.length) {
-      if (quantity !== 0) drift.push({ reason: ambiguous.has(sku) ? "ambiguous" : "unresolved", sku });
+      if (quantity !== 0) drift.push({ reason: ambiguous.has(sku) ? "ambiguous" : "unresolved", sku: name });
       continue;
     }
     if (candidates.some((candidate) => matched.has(candidate))) {
-      drift.push({ reason: "ambiguous", sku });
+      drift.push({ reason: "ambiguous", sku: name });
       continue;
     }
     candidates.forEach((candidate) => matched.add(candidate));
     const available = candidates.reduce((sum, candidate) => sum + (current[candidate]?.available ?? 0), 0);
-    if (available !== quantity) drift.push({ reason: "quantity", sku, expected: available, available: quantity });
+    if (available !== quantity) drift.push({ reason: "quantity", sku: name, expected: available, available: quantity });
   }
   for (const [index, holding] of current.entries()) {
     if (holding.available === 0 || matched.has(index)) continue;

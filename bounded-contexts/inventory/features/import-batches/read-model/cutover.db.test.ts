@@ -10,6 +10,7 @@ import {
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { module as inventoryModule } from "../../../index";
+import { createInventoryServices } from "../../../support/runtime-support/services";
 import { activateCutoverBaseline, verifyCutoverShadow } from "./cutover";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -182,6 +183,142 @@ describeDb("inventory cutover baseline and shadow fence", () => {
     );
     await expect(verifyCutoverShadow(db, { accountId, shadowBatchId: "batch_cutover_early" })).rejects.toMatchObject({
       reason: "shadow-incomplete",
+    });
+  });
+
+  it.each([
+    ["after", 700, "active"],
+    ["at", 300, "awaiting-shadow"],
+    ["before", 100, "awaiting-shadow"],
+  ])("takes an export captured %s the stop within the same second by its time", async (_name, capturedMs, status) => {
+    const second = Math.floor(Date.parse(stoppedAt) / 1000) * 1000;
+    await activateCutoverBaseline(db, {
+      accountId,
+      runId,
+      oldWriterStopped: true,
+      stoppedAt: new Date(second + 300).toISOString(),
+    });
+    await db.query(
+      `INSERT INTO inventory_import_batches(batch_id,account_id,status,source_key,total_count,accepted_count,rejected_count,created_at,updated_at)
+       VALUES('batch_cutover_second',$1,'accepted','tcgplayer-live',1,1,0,now(),now())`,
+      [accountId],
+    );
+    await db.query(
+      `INSERT INTO inventory_import_batch_rows(row_id,batch_id,row_number,status,total_quantity,seller_sku,created_at,updated_at)
+       VALUES('row_cutover_second','batch_cutover_second',1,'accepted',5,'SKU-CUTOVER',now(),now())`,
+    );
+    await db.query(
+      `INSERT INTO inventory_import_connector_shadows(batch_id,account_id,provider_key,connection_id,snapshot_id,export_sequence,job_id,input_id,captured_at)
+       VALUES('batch_cutover_second',$1,'tcgplayer','connection_cutover','snapshot_cutover_second',1,'job_cutover_second','input_cutover_second',$2)`,
+      [accountId, new Date(second + capturedMs).toISOString()],
+    );
+    const verified = verifyCutoverShadow(db, { accountId, shadowBatchId: "batch_cutover_second" });
+    if (status === "active") await expect(verified).resolves.toMatchObject({ status });
+    else await expect(verified).rejects.toMatchObject({ reason: "shadow-stale" });
+  });
+
+  describe("with a Live export from the seller's connector", () => {
+    const header = [
+      "TCGplayer Id",
+      "Product Line",
+      "Set Name",
+      "Product Name",
+      "Title",
+      "Number",
+      "Rarity",
+      "Condition",
+      "TCG Market Price",
+      "TCG Direct Low",
+      "TCG Low Price With Shipping",
+      "TCG Low Price",
+      "Total Quantity",
+      "Add to Quantity",
+      "TCG Marketplace Price",
+      "Photo URL",
+    ];
+
+    beforeEach(async () => {
+      await db.query("UPDATE inventory_items SET product_id='cat_cutover::' WHERE account_id=$1", [accountId]);
+      await db.query(`INSERT INTO inventory_catalog_items(catalog_item_id,status) VALUES ('cat_unstocked','active')`);
+      await db.query(
+        `INSERT INTO inventory_catalog_external_product_references(provider_key,external_key,catalog_item_id)
+         VALUES ('tcgplayer','sku:7001001','cat_cutover'),('tcgplayer','sku:7001002','cat_cutover'),
+                ('tcgplayer','sku:7001003','cat_unstocked')`,
+      );
+      await activateCutoverBaseline(db, { accountId, runId, oldWriterStopped: true, stoppedAt });
+    });
+
+    /** Checks an export of these TCGplayer SKUs and quantities as the import worker does. */
+    async function checkExport(listings: readonly (readonly [sku: string, quantity: number])[]) {
+      const { importBatches } = createInventoryServices(db);
+      const { batchId } = await importBatches.ingestConnectorLiveSnapshot({
+        accountId,
+        connectionId: "connection_cutover",
+        snapshotId: "snapshot_cutover_live",
+        exportSequence: "1",
+        capturedAt: shadowCapturedAt,
+        contentSha256: "c".repeat(64),
+        rows: listings.map(([sku, quantity], index) => {
+          const values: Record<string, string> = {
+            "TCGplayer Id": sku,
+            "Product Line": "Pokemon",
+            "Product Name": "Synthetic card",
+            Condition: "Near Mint",
+            "Total Quantity": String(quantity),
+            "Add to Quantity": "0",
+            "TCG Marketplace Price": "1.25",
+          };
+          return {
+            rowNumber: index + 2,
+            values: Object.fromEntries(header.map((column) => [column, values[column] ?? ""])),
+          };
+        }),
+      });
+      const claim = { claimOwnerId: "cutover-worker-synthetic", claimTtlMs: 30_000 };
+      while ((await importBatches.processNextImportBatchJob(claim)) > 0);
+      const batch = await importBatches.getBatch(batchId, accountId);
+      expect(batch!.rows.map((row) => [row.status, row.validation_errors])).toEqual(
+        listings.map(() => ["accepted", []]),
+      );
+      const baseline = await db.query<{ status: string; drift: unknown }>(
+        "SELECT status,drift FROM inventory_switch_cutover_baselines WHERE account_id=$1",
+        [accountId],
+      );
+      return baseline.rows[0];
+    }
+
+    it("releases the hold when every listing has the stock Inventory has", async () => {
+      expect(await checkExport([["7001001", 5]])).toEqual({ status: "active", drift: null });
+    });
+
+    it.each<[string, readonly (readonly [string, number])[], unknown]>([
+      ["another quantity", [["7001001", 4]], [{ reason: "quantity", sku: "7001001", expected: 5, available: 4 }]],
+      [
+        "a listing of an item without stock",
+        [
+          ["7001001", 5],
+          ["7001003", 1],
+        ],
+        [{ reason: "unresolved", sku: "7001003" }],
+      ],
+      [
+        "two listings of the same stock",
+        [
+          ["7001001", 5],
+          ["7001002", 0],
+        ],
+        [{ reason: "duplicate", sku: "7001002" }],
+      ],
+      [
+        "no listing of stock it has",
+        [["7001003", 0]],
+        [
+          { reason: "missing", sku: "SKU-ALIAS" },
+          { reason: "missing", sku: "SKU-ALIAS" },
+        ],
+      ],
+    ])("keeps the hold and names the listing for %s", async (_name, listings, drift) => {
+      expect(await checkExport(listings)).toEqual({ status: "awaiting-shadow", drift });
     });
   });
 
