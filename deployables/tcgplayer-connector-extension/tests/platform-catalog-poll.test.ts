@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { chromeFixture } from "./chrome-test-support";
+import { lastFailureText } from "../src/last-failure";
+import { sellerView } from "../src/platform-popup-view";
 
 const adminOrigin = "https://admin.staging.chasesets.com";
 const operatorPath = "/api/public/catalog/operator-session";
@@ -67,14 +69,25 @@ async function loadPlatform(answer: (request: Request) => Response) {
   });
   vi.stubEnv("VITE_PLATFORM_API_URL", "https://marketplace.staging.chasesets.com");
   vi.stubEnv("VITE_CONNECTOR_CLIENT_ID", "cc_client_synthetic");
-  await import("../src/platform-background");
+  const { background } = await import("../src/platform-background");
   // The seller connector shares this worker and answers alarms only once its boot has restricted storage.
   await vi.waitFor(() => expect(fixture.calls).toContain("local:trusted"));
   const poll = () =>
     Promise.all(
       fixture.chrome.alarms.onAlarm.listeners.map((listener) => listener({ name: "catalog-observation-poll" })),
     );
-  return { sent, poll };
+  /** What the popup gets when it asks for the seller connection. */
+  const askStatus = () =>
+    new Promise<unknown>((resolve) => {
+      const popup = `chrome-extension://${platformExtensionId}`;
+      for (const [listener] of fixture.chrome.runtime.onMessage.addListener.mock.calls)
+        listener(
+          { type: "connector-status" },
+          { id: platformExtensionId, url: `${popup}/popup.html`, origin: popup },
+          resolve,
+        );
+    });
+  return { sent, poll, background, askStatus };
 }
 
 /** The throttle's stored state, shared by catalog and seller reads. */
@@ -94,6 +107,18 @@ async function throttleState(): Promise<unknown> {
 }
 
 describe("platform-catalog-poll", () => {
+  it("tells the popup in words what the seller connection could not finish last", async () => {
+    const { background, askStatus } = await loadPlatform(() => Response.json({}));
+    const lastFailure = { kind: "read-failed", at: "2026-10-07T12:00:00.000Z" } as const;
+    const status = { ...(await background.status()), state: "paired-idle" } as const;
+    const read = vi.spyOn(background, "status").mockResolvedValue({ ...status, lastFailure });
+    const words = lastFailureText(lastFailure);
+    expect(words).toContain("TCGplayer didn't answer");
+    expect(sellerView(await askStatus())).toEqual({ state: "Paired", detail: words, canPair: false });
+    read.mockResolvedValue(status);
+    expect(sellerView(await askStatus())).toEqual({ state: "Paired", detail: null, canPair: false });
+  });
+
   it("asks the paired admin host for catalog work on the poll alarm", async () => {
     const { sent, poll } = await loadPlatform(() => Response.json({ contractVersion: 2, request: null }));
     await poll();

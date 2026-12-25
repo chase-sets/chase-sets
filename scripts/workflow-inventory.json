@@ -8959,161 +8959,6 @@
       "secretReferences": []
     },
     {
-      "file": ".github/workflows/platform-observability-state-migration.yml",
-      "name": "Platform Observability State Migration",
-      "triggers": ["workflow_dispatch"],
-      "permissions": {
-        "contents": "read"
-      },
-      "concurrency": {
-        "cancel-in-progress": false,
-        "group": "platform-observability-state-migration"
-      },
-      "jobs": [
-        {
-          "id": "migrate",
-          "name": "Migrate Observability Terraform State (Plan-Only)",
-          "needs": [],
-          "if": null,
-          "uses": null,
-          "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 45,
-          "environment": "production",
-          "permissions": null,
-          "strategyKeys": [],
-          "outputs": null,
-          "steps": [
-            {
-              "id": null,
-              "name": "Confirm one-shot migration",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Validate migration inputs",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Pull and archive both source states",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload source state archives",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "sensitive-observability-state-migration-archives-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/observability-state-archives",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
-            },
-            {
-              "id": null,
-              "name": "Migrate state, import staging aliases, and verify the plan",
-              "uses": null,
-              "run": true,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": "Upload verification artifacts",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "always()",
-              "outputReferences": [],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "observability-state-migration-verification-${{ github.run_id }}-${{ github.run_attempt }}",
-                "path": "artifacts/observability-state-migration",
-                "ifNoFilesFound": "ignore",
-                "runId": null
-              }
-            },
-            {
-              "id": null,
-              "name": "Summarize migration outcome",
-              "uses": null,
-              "run": true,
-              "if": "always()",
-              "outputReferences": [],
-              "artifact": null
-            }
-          ],
-          "secretReferences": [
-            "DIGITALOCEAN_ACCESS_TOKEN",
-            "OBSERVABILITY_GRAFANA_ADMIN_PASSWORD",
-            "OBSERVABILITY_OTEL_WRITE_TOKEN",
-            "PROMETHEUS_QUERY_TOKEN",
-            "SES_AWS_ACCESS_KEY_ID",
-            "SES_AWS_SECRET_ACCESS_KEY",
-            "SES_SOURCE_ARN",
-            "SPACES_ACCESS_ID",
-            "SPACES_SECRET_KEY"
-          ]
-        }
-      ],
-      "secretReferences": [
-        "DIGITALOCEAN_ACCESS_TOKEN",
-        "OBSERVABILITY_GRAFANA_ADMIN_PASSWORD",
-        "OBSERVABILITY_OTEL_WRITE_TOKEN",
-        "PROMETHEUS_QUERY_TOKEN",
-        "SES_AWS_ACCESS_KEY_ID",
-        "SES_AWS_SECRET_ACCESS_KEY",
-        "SES_SOURCE_ARN",
-        "SPACES_ACCESS_ID",
-        "SPACES_SECRET_KEY"
-      ]
-    },
-    {
       "file": ".github/workflows/platform-policy-decode-census.yml",
       "name": "Platform Policy Decode Census",
       "triggers": ["workflow_dispatch"],
@@ -9919,8 +9764,8 @@
         {
           "id": "change-scope",
           "name": "Change Scope",
-          "needs": ["known-failure-guard"],
-          "if": "!cancelled() && ((github.event_name == 'pull_request' && needs['known-failure-guard'].result == 'skipped') ||\n (github.event_name == 'merge_group' && needs['known-failure-guard'].result == 'success'))\n",
+          "needs": [],
+          "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 5,
@@ -10691,8 +10536,8 @@
         {
           "id": "docker-image",
           "name": "Docker Image Build",
-          "needs": ["change-scope"],
-          "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.docker_image_required == 'true'",
+          "needs": ["change-scope", "known-failure-guard"],
+          "if": "!cancelled() && (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.docker_image_required == 'true'\n",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 25,
@@ -11200,6 +11045,7 @@
             "db-tests",
             "docker-image",
             "e2e-tests",
+            "known-failure-guard",
             "static",
             "static-source",
             "terraform-preview-plan",
@@ -11209,7 +11055,7 @@
             "unit-tests",
             "workflow-lint"
           ],
-          "if": "always() && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' && (needs['change-scope'].outputs.static_required != 'true' ||\n (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&\n(needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') && (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success') && (needs['change-scope'].outputs.db_tests_required != 'true' ||\n needs['db-tests'].result == 'success') &&\n(needs['change-scope'].outputs.e2e_tests_required != 'true' ||\n needs['e2e-tests'].result == 'success') &&\n(needs['change-scope'].outputs.build_required != 'true' ||\n needs.build.result == 'success') &&\n(needs['change-scope'].outputs.docker_image_required != 'true' ||\n needs['docker-image'].result == 'success') &&\n(needs['change-scope'].outputs.workflow_lint_required != 'true' || needs['workflow-lint'].result == 'success') && (needs['change-scope'].outputs.terraform_preview_plan_required != 'true' ||\n (needs['terraform-preview-plan'].result == 'success' &&\n  needs['terraform-staging-plan'].result == 'success' &&\n  needs['terraform-production-plan'].result == 'success'))\n",
+          "if": "always() && (github.event_name == 'pull_request' || needs['known-failure-guard'].result == 'success') && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.preview_deploy_smoke_required == 'true' && (needs['change-scope'].outputs.static_required != 'true' ||\n (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&\n(needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success') && (needs['change-scope'].outputs.unit_tests_required != 'true' || needs['unit-tests'].result == 'success') && (needs['change-scope'].outputs.db_tests_required != 'true' ||\n needs['db-tests'].result == 'success') &&\n(needs['change-scope'].outputs.e2e_tests_required != 'true' ||\n needs['e2e-tests'].result == 'success') &&\n(needs['change-scope'].outputs.build_required != 'true' ||\n needs.build.result == 'success') &&\n(needs['change-scope'].outputs.docker_image_required != 'true' ||\n needs['docker-image'].result == 'success') &&\n(needs['change-scope'].outputs.workflow_lint_required != 'true' || needs['workflow-lint'].result == 'success') && (needs['change-scope'].outputs.terraform_preview_plan_required != 'true' ||\n (needs['terraform-preview-plan'].result == 'success' &&\n  needs['terraform-staging-plan'].result == 'success' &&\n  needs['terraform-production-plan'].result == 'success'))\n",
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 75,
@@ -14445,7 +14291,7 @@
           "id": "recover-production-stale-helm-upgrade",
           "name": "Recover Production Stale Helm Upgrade",
           "needs": ["refuse-unconfirmed"],
-          "if": "always() && needs.refuse-unconfirmed.result == 'skipped'",
+          "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
           "timeoutMinutes": 45,
@@ -14561,18 +14407,38 @@
           "id": "refuse-unconfirmed",
           "name": "Refuse Unconfirmed Production Stale Helm Recovery",
           "needs": [],
-          "if": "inputs.confirm != 'recover issue 7504 stale pending upgrade' || inputs.incident_reference != 'https://github.com/chase-sets/chase-sets/issues/7504' || github.ref != 'refs/heads/main'",
+          "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
-          "timeoutMinutes": null,
+          "timeoutMinutes": 5,
           "environment": null,
           "permissions": null,
           "strategyKeys": [],
-          "outputs": null,
+          "outputs": {
+            "issue_number": "${{ steps.incident.outputs.issue_number }}",
+            "marker_commit": "${{ steps.incident.outputs.marker_commit }}",
+            "oci_index_digest": "${{ steps.incident.outputs.oci_index_digest }}",
+            "pending_description": "${{ steps.incident.outputs.pending_description }}",
+            "pending_revision": "${{ steps.incident.outputs.pending_revision }}",
+            "pending_status": "${{ steps.incident.outputs.pending_status }}",
+            "platform_digest": "${{ steps.incident.outputs.platform_digest }}",
+            "release_tag": "${{ steps.incident.outputs.release_tag }}",
+            "source_description": "${{ steps.incident.outputs.source_description }}",
+            "source_revision": "${{ steps.incident.outputs.source_revision }}"
+          },
           "steps": [
             {
               "id": null,
-              "name": "Refuse unconfirmed or non-main recovery",
+              "name": null,
+              "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+              "run": false,
+              "if": null,
+              "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": "incident",
+              "name": "Admit only the reviewed and confirmed incident",
               "uses": null,
               "run": true,
               "if": null,
@@ -14939,15 +14805,6 @@
             },
             {
               "id": null,
-              "name": null,
-              "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": "steps.release_image.outputs.built == 'true'",
-              "outputReferences": ["steps.release_image.outputs.built"],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Boot smoke release image",
               "uses": null,
               "run": true,
@@ -15130,7 +14987,7 @@
                 "direction": "upload",
                 "action": "actions/upload-artifact",
                 "name": "app-platform-decommission-live-plans",
-                "path": "artifacts/decommission-live-plans/*",
+                "path": "artifacts/decommission-live-plans/*.txt",
                 "ifNoFilesFound": "error",
                 "runId": null
               }
@@ -15467,29 +15324,22 @@
               "artifact": null
             },
             {
-              "id": "capture_production_terraform_errored_state",
-              "name": "Capture production Terraform errored state",
+              "id": null,
+              "name": "Store production Terraform errored state",
               "uses": null,
               "run": true,
-              "if": "failure() && env.SHOULD_DEPLOY != 'false'",
+              "if": "(failure() || cancelled()) && env.SHOULD_DEPLOY != 'false'",
               "outputReferences": [],
               "artifact": null
             },
             {
               "id": null,
-              "name": "Upload production Terraform errored state",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "failure() && env.SHOULD_DEPLOY != 'false' && steps.capture_production_terraform_errored_state.outputs.captured == 'true'",
-              "outputReferences": ["steps.capture_production_terraform_errored_state.outputs.captured"],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "sensitive-production-terraform-errored-state-recovery-only",
-                "path": "infrastructure/digitalocean/platform/artifacts/terraform-errored-state/production-errored.tfstate",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
+              "name": "Remove local production Terraform errored state",
+              "uses": null,
+              "run": true,
+              "if": "always()",
+              "outputReferences": [],
+              "artifact": null
             },
             {
               "id": null,
@@ -16277,29 +16127,22 @@
               "artifact": null
             },
             {
-              "id": "capture_staging_terraform_errored_state",
-              "name": "Capture staging Terraform errored state",
+              "id": null,
+              "name": "Store staging Terraform errored state",
               "uses": null,
               "run": true,
-              "if": "failure() && env.SHOULD_DEPLOY != 'false'",
+              "if": "(failure() || cancelled()) && env.SHOULD_DEPLOY != 'false'",
               "outputReferences": [],
               "artifact": null
             },
             {
               "id": null,
-              "name": "Upload staging Terraform errored state",
-              "uses": "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-              "run": false,
-              "if": "failure() && env.SHOULD_DEPLOY != 'false' && steps.capture_staging_terraform_errored_state.outputs.captured == 'true'",
-              "outputReferences": ["steps.capture_staging_terraform_errored_state.outputs.captured"],
-              "artifact": {
-                "direction": "upload",
-                "action": "actions/upload-artifact",
-                "name": "sensitive-staging-terraform-errored-state-recovery-only",
-                "path": "infrastructure/digitalocean/platform/artifacts/terraform-errored-state/staging-errored.tfstate",
-                "ifNoFilesFound": "error",
-                "runId": null
-              }
+              "name": "Remove local staging Terraform errored state",
+              "uses": null,
+              "run": true,
+              "if": "always()",
+              "outputReferences": [],
+              "artifact": null
             },
             {
               "id": null,

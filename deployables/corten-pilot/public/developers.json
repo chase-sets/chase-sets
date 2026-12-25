@@ -5277,7 +5277,7 @@
       "confirmation": true,
       "idempotency": "required",
       "dry_run": false,
-      "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"storageLocationId\",\n    \"lines\",\n    \"idempotencyKey\",\n    \"confirmationText\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"storageLocationId\": {\n      \"type\": \"string\",\n      \"description\": \"Storage location that receives the cards (ULID).\"\n    },\n    \"lines\": {\n      \"type\": \"array\",\n      \"description\": \"1 to 100 cards. Graded cards are added one at a time instead.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"One card and how many copies to add.\",\n        \"additionalProperties\": false,\n        \"required\": [\n          \"catalogItemId\",\n          \"selectedOptions\",\n          \"quantity\"\n        ],\n        \"properties\": {\n          \"catalogItemId\": {\n            \"type\": \"string\",\n            \"description\": \"Catalog Item identifier.\"\n          },\n          \"selectedOptions\": {\n            \"type\": \"array\",\n            \"description\": \"Options from inventory.list-intake-cards.\",\n            \"items\": {\n              \"type\": \"object\",\n              \"description\": \"One chosen option.\",\n              \"additionalProperties\": false,\n              \"required\": [\n                \"dimensionId\",\n                \"optionId\"\n              ],\n              \"properties\": {\n                \"dimensionId\": {\n                  \"type\": \"string\",\n                  \"description\": \"Catalog dimension, such as condition.\"\n                },\n                \"optionId\": {\n                  \"type\": \"string\",\n                  \"description\": \"Chosen option of that dimension.\"\n                }\n              }\n            }\n          },\n          \"quantity\": {\n            \"type\": \"integer\",\n            \"description\": \"Copies to add, from 1 to 10,000.\"\n          }\n        }\n      }\n    },\n    \"acquisitionCostAmount\": {\n      \"type\": \"string\",\n      \"description\": \"What each copy cost, in decimal currency format. Send it with its currency.\"\n    },\n    \"acquisitionCostCurrencyCode\": {\n      \"type\": \"string\",\n      \"description\": \"Three-letter ISO-4217 currency code.\"\n    },\n    \"idempotencyKey\": {\n      \"type\": \"string\",\n      \"description\": \"Caller-created Inventory mutation attempt UUIDv4. Reuse only for the same normalized intent; after response loss read the original result.\"\n    },\n    \"confirmationText\": {\n      \"type\": \"string\",\n      \"description\": \"Exact user or policy confirmation text.\"\n    },\n    \"confirmed\": {\n      \"type\": \"boolean\",\n      \"description\": \"Confirm this exact action.\"\n    }\n  }\n}",
+      "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"storageLocationId\",\n    \"lines\",\n    \"idempotencyKey\",\n    \"confirmationText\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"storageLocationId\": {\n      \"type\": \"string\",\n      \"description\": \"Storage location that receives the cards (ULID).\"\n    },\n    \"lines\": {\n      \"type\": \"array\",\n      \"description\": \"1 to 100 cards. Graded cards are added one at a time instead.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"One card and how many copies to add.\",\n        \"additionalProperties\": false,\n        \"required\": [\n          \"catalogItemId\",\n          \"selectedOptions\",\n          \"quantity\"\n        ],\n        \"properties\": {\n          \"catalogItemId\": {\n            \"type\": \"string\",\n            \"description\": \"Catalog Item identifier.\"\n          },\n          \"selectedOptions\": {\n            \"type\": \"array\",\n            \"description\": \"Options from inventory.list-intake-cards.\",\n            \"items\": {\n              \"type\": \"object\",\n              \"description\": \"One chosen option.\",\n              \"additionalProperties\": false,\n              \"required\": [\n                \"dimensionId\",\n                \"optionId\"\n              ],\n              \"properties\": {\n                \"dimensionId\": {\n                  \"type\": \"string\",\n                  \"description\": \"Catalog dimension, such as condition.\"\n                },\n                \"optionId\": {\n                  \"type\": \"string\",\n                  \"description\": \"Chosen option of that dimension.\"\n                }\n              }\n            }\n          },\n          \"quantity\": {\n            \"type\": \"integer\",\n            \"description\": \"Copies to add, from 1 to 10,000.\"\n          },\n          \"marketUnitAmount\": {\n            \"type\": [\n              \"string\",\n              \"null\"\n            ],\n            \"description\": \"With cost: the market value inventory.preview-stock-cost returned, null when the card has none. A rate of market value needs it on every line; a card with null is added without a cost.\"\n          }\n        }\n      }\n    },\n    \"acquisitionCostAmount\": {\n      \"type\": \"string\",\n      \"description\": \"What each copy cost, in decimal currency format. Send it with its currency.\"\n    },\n    \"acquisitionCostCurrencyCode\": {\n      \"type\": \"string\",\n      \"description\": \"Three-letter ISO-4217 currency code.\"\n    },\n    \"cost\": {\n      \"type\": \"object\",\n      \"description\": \"One cost for all the cards: a total to share out, or a rate of each card's market value.\",\n      \"additionalProperties\": false,\n      \"required\": [\n        \"kind\"\n      ],\n      \"properties\": {\n        \"kind\": {\n          \"type\": \"string\",\n          \"description\": \"actual for a total that was paid, estimated for a total that is a guess, market-rate-v2 for a rate of market value.\",\n          \"enum\": [\n            \"actual\",\n            \"estimated\",\n            \"market-rate-v2\"\n          ]\n        },\n        \"totalAmount\": {\n          \"type\": \"string\",\n          \"description\": \"With actual or estimated: what all the cards cost together, in decimal currency format. It is shared by market value when every card has one, otherwise the same for every copy.\"\n        },\n        \"currencyCode\": {\n          \"type\": \"string\",\n          \"description\": \"With totalAmount: three-letter ISO-4217 currency code.\"\n        },\n        \"rateBps\": {\n          \"type\": \"integer\",\n          \"description\": \"With market-rate-v2: hundredths of a percent of market value, so 7000 is 70%.\"\n        },\n        \"deductionCents\": {\n          \"type\": \"integer\",\n          \"description\": \"With market-rate-v2: US cents taken off each copy. Send 0 for a plain percentage.\"\n        }\n      }\n    },\n    \"idempotencyKey\": {\n      \"type\": \"string\",\n      \"description\": \"Caller-created Inventory mutation attempt UUIDv4. Reuse only for the same normalized intent; after response loss read the original result.\"\n    },\n    \"confirmationText\": {\n      \"type\": \"string\",\n      \"description\": \"Exact user or policy confirmation text.\"\n    },\n    \"confirmed\": {\n      \"type\": \"boolean\",\n      \"description\": \"Confirm this exact action.\"\n    }\n  }\n}",
       "output_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"storageLocationId\",\n    \"quantityAdded\",\n    \"status\",\n    \"lines\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"storageLocationId\": {\n      \"type\": \"string\",\n      \"description\": \"Storage location the cards were counted into.\"\n    },\n    \"quantityAdded\": {\n      \"type\": \"integer\",\n      \"description\": \"Copies added in total.\"\n    },\n    \"status\": {\n      \"type\": \"string\",\n      \"description\": \"Always added: a refused request adds nothing.\",\n      \"enum\": [\n        \"added\"\n      ]\n    },\n    \"lines\": {\n      \"type\": \"array\",\n      \"description\": \"What each line added, in the order sent.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"One line.\",\n        \"additionalProperties\": false,\n        \"required\": [\n          \"catalogItemId\",\n          \"itemId\",\n          \"quantity\",\n          \"created\"\n        ],\n        \"properties\": {\n          \"catalogItemId\": {\n            \"type\": \"string\",\n            \"description\": \"Catalog Item identifier.\"\n          },\n          \"itemId\": {\n            \"type\": \"string\",\n            \"description\": \"Inventory item that holds the copies.\"\n          },\n          \"quantity\": {\n            \"type\": \"integer\",\n            \"description\": \"Copies added.\"\n          },\n          \"created\": {\n            \"type\": \"boolean\",\n            \"description\": \"Whether the inventory item is new.\"\n          }\n        }\n      }\n    }\n  }\n}",
       "manifest": {
         "name": "inventory.add-stock",
@@ -5348,6 +5348,13 @@
                   "quantity": {
                     "type": "integer",
                     "description": "Copies to add, from 1 to 10,000."
+                  },
+                  "marketUnitAmount": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "With cost: the market value inventory.preview-stock-cost returned, null when the card has none. A rate of market value needs it on every line; a card with null is added without a cost."
                   }
                 }
               }
@@ -5359,6 +5366,41 @@
             "acquisitionCostCurrencyCode": {
               "type": "string",
               "description": "Three-letter ISO-4217 currency code."
+            },
+            "cost": {
+              "type": "object",
+              "description": "One cost for all the cards: a total to share out, or a rate of each card's market value.",
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "description": "actual for a total that was paid, estimated for a total that is a guess, market-rate-v2 for a rate of market value.",
+                  "enum": [
+                    "actual",
+                    "estimated",
+                    "market-rate-v2"
+                  ]
+                },
+                "totalAmount": {
+                  "type": "string",
+                  "description": "With actual or estimated: what all the cards cost together, in decimal currency format. It is shared by market value when every card has one, otherwise the same for every copy."
+                },
+                "currencyCode": {
+                  "type": "string",
+                  "description": "With totalAmount: three-letter ISO-4217 currency code."
+                },
+                "rateBps": {
+                  "type": "integer",
+                  "description": "With market-rate-v2: hundredths of a percent of market value, so 7000 is 70%."
+                },
+                "deductionCents": {
+                  "type": "integer",
+                  "description": "With market-rate-v2: US cents taken off each copy. Send 0 for a plain percentage."
+                }
+              }
             },
             "idempotencyKey": {
               "type": "string",
@@ -6785,6 +6827,259 @@
         },
         "expectedUsage": [
           "Use before creating or updating listings, pricing recommendations, or stock holds."
+        ]
+      }
+    },
+    {
+      "name": "inventory.preview-stock-cost",
+      "title": "Preview Stock Cost",
+      "description": "Work out what each card costs from one total or a rate of market value, before adding stock. Nothing is added.",
+      "available": true,
+      "service": "inventory",
+      "risk": "read",
+      "scope": "account",
+      "permissions": [
+        "inventory.manage"
+      ],
+      "scopes": [
+        "inventory:write"
+      ],
+      "usage": [
+        "Use before adding stock with a cost, so the seller can check it. Send the same lines, cost and market values on."
+      ],
+      "confirmation": false,
+      "idempotency": "not-applicable",
+      "dry_run": false,
+      "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"lines\",\n    \"cost\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"lines\": {\n      \"type\": \"array\",\n      \"description\": \"1 to 100 cards, as inventory.add-stock takes them.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"One card and how many copies there are.\",\n        \"additionalProperties\": false,\n        \"required\": [\n          \"catalogItemId\",\n          \"selectedOptions\",\n          \"quantity\"\n        ],\n        \"properties\": {\n          \"catalogItemId\": {\n            \"type\": \"string\",\n            \"description\": \"Catalog Item identifier.\"\n          },\n          \"selectedOptions\": {\n            \"type\": \"array\",\n            \"description\": \"Options from inventory.list-intake-cards.\",\n            \"items\": {\n              \"type\": \"object\",\n              \"description\": \"One chosen option.\",\n              \"additionalProperties\": false,\n              \"required\": [\n                \"dimensionId\",\n                \"optionId\"\n              ],\n              \"properties\": {\n                \"dimensionId\": {\n                  \"type\": \"string\",\n                  \"description\": \"Catalog dimension, such as condition.\"\n                },\n                \"optionId\": {\n                  \"type\": \"string\",\n                  \"description\": \"Chosen option of that dimension.\"\n                }\n              }\n            }\n          },\n          \"quantity\": {\n            \"type\": \"integer\",\n            \"description\": \"Copies, from 1 to 10,000.\"\n          }\n        }\n      }\n    },\n    \"cost\": {\n      \"type\": \"object\",\n      \"description\": \"One cost for all the cards: a total to share out, or a rate of each card's market value.\",\n      \"additionalProperties\": false,\n      \"required\": [\n        \"kind\"\n      ],\n      \"properties\": {\n        \"kind\": {\n          \"type\": \"string\",\n          \"description\": \"actual for a total that was paid, estimated for a total that is a guess, market-rate-v2 for a rate of market value.\",\n          \"enum\": [\n            \"actual\",\n            \"estimated\",\n            \"market-rate-v2\"\n          ]\n        },\n        \"totalAmount\": {\n          \"type\": \"string\",\n          \"description\": \"With actual or estimated: what all the cards cost together, in decimal currency format. It is shared by market value when every card has one, otherwise the same for every copy.\"\n        },\n        \"currencyCode\": {\n          \"type\": \"string\",\n          \"description\": \"With totalAmount: three-letter ISO-4217 currency code.\"\n        },\n        \"rateBps\": {\n          \"type\": \"integer\",\n          \"description\": \"With market-rate-v2: hundredths of a percent of market value, so 7000 is 70%.\"\n        },\n        \"deductionCents\": {\n          \"type\": \"integer\",\n          \"description\": \"With market-rate-v2: US cents taken off each copy. Send 0 for a plain percentage.\"\n        }\n      }\n    }\n  }\n}",
+      "output_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"splitBy\",\n    \"currencyCode\",\n    \"lines\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"splitBy\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"How a total is shared out: market-value, or quantity for the same on every copy. Null for a rate of market value.\"\n    },\n    \"currencyCode\": {\n      \"type\": \"string\",\n      \"description\": \"Currency of every cost.\"\n    },\n    \"lines\": {\n      \"type\": \"array\",\n      \"description\": \"What each line costs, in the order sent.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"One line.\",\n        \"additionalProperties\": false,\n        \"required\": [\n          \"catalogItemId\",\n          \"quantity\",\n          \"marketUnitAmount\",\n          \"status\",\n          \"totalAmount\",\n          \"units\"\n        ],\n        \"properties\": {\n          \"catalogItemId\": {\n            \"type\": \"string\",\n            \"description\": \"Catalog Item identifier.\"\n          },\n          \"quantity\": {\n            \"type\": \"integer\",\n            \"description\": \"Copies.\"\n          },\n          \"marketUnitAmount\": {\n            \"type\": [\n              \"string\",\n              \"null\"\n            ],\n            \"description\": \"Market value of one copy in US dollars, null when it has none. Send it back with the line when adding stock.\"\n          },\n          \"status\": {\n            \"type\": \"string\",\n            \"description\": \"Whether the cost was paid, is an estimate, or is not known.\",\n            \"enum\": [\n              \"actual\",\n              \"estimated\",\n              \"unknown\"\n            ]\n          },\n          \"totalAmount\": {\n            \"type\": [\n              \"string\",\n              \"null\"\n            ],\n            \"description\": \"Cost of the whole line.\"\n          },\n          \"units\": {\n            \"type\": \"array\",\n            \"description\": \"Cost of each copy. Copies differ by a cent when the total does not divide evenly.\",\n            \"items\": {\n              \"type\": \"object\",\n              \"description\": \"Copies that cost the same.\",\n              \"additionalProperties\": false,\n              \"required\": [\n                \"quantity\",\n                \"amount\"\n              ],\n              \"properties\": {\n                \"quantity\": {\n                  \"type\": \"integer\",\n                  \"description\": \"Copies.\"\n                },\n                \"amount\": {\n                  \"type\": \"string\",\n                  \"description\": \"Cost of each.\"\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}",
+      "manifest": {
+        "name": "inventory.preview-stock-cost",
+        "title": "Preview Stock Cost",
+        "description": "Work out what each card costs from one total or a rate of market value, before adding stock. Nothing is added.",
+        "availability": "available",
+        "serviceId": "inventory",
+        "risk": "read",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "accountId",
+            "lines",
+            "cost"
+          ],
+          "properties": {
+            "accountId": {
+              "type": "string",
+              "description": "Authenticated account scope."
+            },
+            "lines": {
+              "type": "array",
+              "description": "1 to 100 cards, as inventory.add-stock takes them.",
+              "items": {
+                "type": "object",
+                "description": "One card and how many copies there are.",
+                "additionalProperties": false,
+                "required": [
+                  "catalogItemId",
+                  "selectedOptions",
+                  "quantity"
+                ],
+                "properties": {
+                  "catalogItemId": {
+                    "type": "string",
+                    "description": "Catalog Item identifier."
+                  },
+                  "selectedOptions": {
+                    "type": "array",
+                    "description": "Options from inventory.list-intake-cards.",
+                    "items": {
+                      "type": "object",
+                      "description": "One chosen option.",
+                      "additionalProperties": false,
+                      "required": [
+                        "dimensionId",
+                        "optionId"
+                      ],
+                      "properties": {
+                        "dimensionId": {
+                          "type": "string",
+                          "description": "Catalog dimension, such as condition."
+                        },
+                        "optionId": {
+                          "type": "string",
+                          "description": "Chosen option of that dimension."
+                        }
+                      }
+                    }
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "description": "Copies, from 1 to 10,000."
+                  }
+                }
+              }
+            },
+            "cost": {
+              "type": "object",
+              "description": "One cost for all the cards: a total to share out, or a rate of each card's market value.",
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "description": "actual for a total that was paid, estimated for a total that is a guess, market-rate-v2 for a rate of market value.",
+                  "enum": [
+                    "actual",
+                    "estimated",
+                    "market-rate-v2"
+                  ]
+                },
+                "totalAmount": {
+                  "type": "string",
+                  "description": "With actual or estimated: what all the cards cost together, in decimal currency format. It is shared by market value when every card has one, otherwise the same for every copy."
+                },
+                "currencyCode": {
+                  "type": "string",
+                  "description": "With totalAmount: three-letter ISO-4217 currency code."
+                },
+                "rateBps": {
+                  "type": "integer",
+                  "description": "With market-rate-v2: hundredths of a percent of market value, so 7000 is 70%."
+                },
+                "deductionCents": {
+                  "type": "integer",
+                  "description": "With market-rate-v2: US cents taken off each copy. Send 0 for a plain percentage."
+                }
+              }
+            }
+          }
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "accountId",
+            "splitBy",
+            "currencyCode",
+            "lines"
+          ],
+          "properties": {
+            "accountId": {
+              "type": "string",
+              "description": "Authenticated account scope."
+            },
+            "splitBy": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "How a total is shared out: market-value, or quantity for the same on every copy. Null for a rate of market value."
+            },
+            "currencyCode": {
+              "type": "string",
+              "description": "Currency of every cost."
+            },
+            "lines": {
+              "type": "array",
+              "description": "What each line costs, in the order sent.",
+              "items": {
+                "type": "object",
+                "description": "One line.",
+                "additionalProperties": false,
+                "required": [
+                  "catalogItemId",
+                  "quantity",
+                  "marketUnitAmount",
+                  "status",
+                  "totalAmount",
+                  "units"
+                ],
+                "properties": {
+                  "catalogItemId": {
+                    "type": "string",
+                    "description": "Catalog Item identifier."
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "description": "Copies."
+                  },
+                  "marketUnitAmount": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Market value of one copy in US dollars, null when it has none. Send it back with the line when adding stock."
+                  },
+                  "status": {
+                    "type": "string",
+                    "description": "Whether the cost was paid, is an estimate, or is not known.",
+                    "enum": [
+                      "actual",
+                      "estimated",
+                      "unknown"
+                    ]
+                  },
+                  "totalAmount": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Cost of the whole line."
+                  },
+                  "units": {
+                    "type": "array",
+                    "description": "Cost of each copy. Copies differ by a cent when the total does not divide evenly.",
+                    "items": {
+                      "type": "object",
+                      "description": "Copies that cost the same.",
+                      "additionalProperties": false,
+                      "required": [
+                        "quantity",
+                        "amount"
+                      ],
+                      "properties": {
+                        "quantity": {
+                          "type": "integer",
+                          "description": "Copies."
+                        },
+                        "amount": {
+                          "type": "string",
+                          "description": "Cost of each."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "permissionBoundary": {
+          "scope": "account",
+          "requiredPermissions": [
+            "inventory.manage"
+          ],
+          "requiredScopes": [
+            "inventory:write"
+          ],
+          "accountScoped": true,
+          "auditPrincipal": "actor"
+        },
+        "guardrails": {
+          "confirmation": {
+            "required": false
+          },
+          "idempotencyKey": "not-applicable",
+          "idempotencyAuthority": "platform",
+          "dryRunSupported": false,
+          "notes": [
+            "Return only account-scoped data that the actor can already view."
+          ]
+        },
+        "expectedUsage": [
+          "Use before adding stock with a cost, so the seller can check it. Send the same lines, cost and market values on."
         ]
       }
     },
@@ -12474,7 +12769,7 @@
       "idempotency": "not-applicable",
       "dry_run": false,
       "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"limit\": {\n      \"type\": \"integer\",\n      \"description\": \"Maximum number of payouts to return.\"\n    },\n    \"offset\": {\n      \"type\": \"integer\",\n      \"description\": \"Number of payouts to skip.\"\n    }\n  }\n}",
-      "output_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"items\",\n    \"total\",\n    \"count\",\n    \"completeness\",\n    \"next_payout\",\n    \"blocked_payouts\",\n    \"availability\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"items\": {\n      \"type\": \"array\",\n      \"description\": \"Payouts visible to the actor.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"Settlement payout row.\",\n        \"additionalProperties\": true,\n        \"required\": [\n          \"payout_id\",\n          \"account_id\",\n          \"amount\",\n          \"currency_code\",\n          \"status\",\n          \"requested_at\",\n          \"updated_at\"\n        ],\n        \"properties\": {\n          \"payout_id\": {\n            \"type\": \"string\",\n            \"description\": \"Payout identifier.\"\n          },\n          \"account_id\": {\n            \"type\": \"string\",\n            \"description\": \"Account that owns the payout.\"\n          },\n          \"amount\": {\n            \"type\": \"string\",\n            \"description\": \"Payout amount.\"\n          },\n          \"currency_code\": {\n            \"type\": \"string\",\n            \"description\": \"Payout currency code.\"\n          },\n          \"status\": {\n            \"type\": \"string\",\n            \"description\": \"Payout lifecycle status.\"\n          },\n          \"requested_at\": {\n            \"type\": \"string\",\n            \"description\": \"Payout request timestamp.\"\n          },\n          \"updated_at\": {\n            \"type\": \"string\",\n            \"description\": \"Payout update timestamp.\"\n          }\n        }\n      }\n    },\n    \"total\": {\n      \"type\": \"integer\",\n      \"description\": \"Total payout count.\"\n    },\n    \"count\": {\n      \"type\": \"integer\",\n      \"description\": \"Returned payout count.\"\n    },\n    \"completeness\": {\n      \"type\": \"object\",\n      \"description\": \"Whether the payout summary is complete or capped.\",\n      \"additionalProperties\": false,\n      \"required\": [\n        \"kind\",\n        \"total\"\n      ],\n      \"properties\": {\n        \"kind\": {\n          \"type\": \"string\",\n          \"description\": \"Summary completeness state.\"\n        },\n        \"total\": {\n          \"type\": \"integer\",\n          \"description\": \"Total actionable payout count.\"\n        },\n        \"cap\": {\n          \"type\": \"integer\",\n          \"description\": \"Summary hard cap when bounded.\"\n        },\n        \"reason\": {\n          \"type\": \"string\",\n          \"description\": \"Reason the summary is bounded.\"\n        }\n      }\n    },\n    \"next_payout\": {\n      \"type\": [\n        \"object\",\n        \"null\"\n      ],\n      \"description\": \"Next requested or in-transit payout.\",\n      \"additionalProperties\": false,\n      \"required\": [\n        \"payout_id\",\n        \"amount\",\n        \"requested_amount\",\n        \"fee_amount\",\n        \"currency_code\",\n        \"estimated_arrival_at\"\n      ],\n      \"properties\": {\n        \"payout_id\": {\n          \"type\": \"string\",\n          \"description\": \"Payout identifier.\"\n        },\n        \"amount\": {\n          \"type\": \"string\",\n          \"description\": \"Net payout amount.\"\n        },\n        \"requested_amount\": {\n          \"type\": \"string\",\n          \"description\": \"Requested payout amount.\"\n        },\n        \"fee_amount\": {\n          \"type\": \"string\",\n          \"description\": \"Payout fee amount.\"\n        },\n        \"currency_code\": {\n          \"type\": \"string\",\n          \"description\": \"Payout currency code.\"\n        },\n        \"estimated_arrival_at\": {\n          \"type\": \"string\",\n          \"description\": \"Estimated arrival timestamp.\"\n        }\n      }\n    },\n    \"blocked_payouts\": {\n      \"type\": \"array\",\n      \"description\": \"Payouts requiring retry or reconciliation.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"Blocked payout summary row.\",\n        \"additionalProperties\": false,\n        \"required\": [\n          \"payout_id\",\n          \"account_id\",\n          \"reference\",\n          \"block_reason\",\n          \"kind\",\n          \"next_action\",\n          \"observed_at\"\n        ],\n        \"properties\": {\n          \"payout_id\": {\n            \"type\": \"string\",\n            \"description\": \"Payout identifier.\"\n          },\n          \"account_id\": {\n            \"type\": \"string\",\n            \"description\": \"Account that owns the payout.\"\n          },\n          \"reference\": {\n            \"type\": \"string\",\n            \"description\": \"Human payout reference.\"\n          },\n          \"block_reason\": {\n            \"type\": \"string\",\n            \"description\": \"Provider-neutral blocked reason.\"\n          },\n          \"kind\": {\n            \"type\": \"string\",\n            \"description\": \"Blocked payout kind.\"\n          },\n          \"next_action\": {\n            \"type\": \"string\",\n            \"description\": \"Recommended next action.\"\n          },\n          \"observed_at\": {\n            \"type\": \"string\",\n            \"description\": \"Timestamp the block was observed.\"\n          }\n        }\n      }\n    },\n    \"availability\": {\n      \"type\": \"object\",\n      \"description\": \"Settlement payout availability.\",\n      \"additionalProperties\": false,\n      \"required\": [\n        \"can_request\",\n        \"unavailable_reasons\",\n        \"unavailable_reason_details\"\n      ],\n      \"properties\": {\n        \"can_request\": {\n          \"type\": \"boolean\",\n          \"description\": \"Whether the actor may request a payout.\"\n        },\n        \"unavailable_reasons\": {\n          \"type\": \"array\",\n          \"description\": \"Availability reason codes.\",\n          \"items\": {\n            \"type\": \"string\",\n            \"description\": \"Reason code.\"\n          }\n        },\n        \"unavailable_reason_details\": {\n          \"type\": \"array\",\n          \"description\": \"Availability reason details.\",\n          \"items\": {\n            \"type\": \"object\",\n            \"description\": \"Availability reason detail.\",\n            \"additionalProperties\": false,\n            \"required\": [\n              \"code\",\n              \"message\"\n            ],\n            \"properties\": {\n              \"code\": {\n                \"type\": \"string\",\n                \"description\": \"Reason code.\"\n              },\n              \"message\": {\n                \"type\": \"string\",\n                \"description\": \"Human reason message.\"\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}",
+      "output_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"items\",\n    \"total\",\n    \"count\",\n    \"completeness\",\n    \"next_payout\",\n    \"blocked_payouts\",\n    \"availability\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"items\": {\n      \"type\": \"array\",\n      \"description\": \"Payouts visible to the actor.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"Settlement payout row.\",\n        \"additionalProperties\": true,\n        \"required\": [\n          \"payout_id\",\n          \"account_id\",\n          \"amount\",\n          \"currency_code\",\n          \"status\",\n          \"requested_at\",\n          \"updated_at\"\n        ],\n        \"properties\": {\n          \"payout_id\": {\n            \"type\": \"string\",\n            \"description\": \"Payout identifier.\"\n          },\n          \"account_id\": {\n            \"type\": \"string\",\n            \"description\": \"Account that owns the payout.\"\n          },\n          \"amount\": {\n            \"type\": \"string\",\n            \"description\": \"Payout amount.\"\n          },\n          \"currency_code\": {\n            \"type\": \"string\",\n            \"description\": \"Payout currency code.\"\n          },\n          \"status\": {\n            \"type\": \"string\",\n            \"description\": \"Payout lifecycle status.\"\n          },\n          \"requested_at\": {\n            \"type\": \"string\",\n            \"description\": \"Payout request timestamp.\"\n          },\n          \"updated_at\": {\n            \"type\": \"string\",\n            \"description\": \"Payout update timestamp.\"\n          }\n        }\n      }\n    },\n    \"total\": {\n      \"type\": \"integer\",\n      \"description\": \"Total payout count.\"\n    },\n    \"count\": {\n      \"type\": \"integer\",\n      \"description\": \"Returned payout count.\"\n    },\n    \"completeness\": {\n      \"type\": \"object\",\n      \"description\": \"Whether the payout summary is complete or capped.\",\n      \"additionalProperties\": false,\n      \"required\": [\n        \"kind\",\n        \"total\"\n      ],\n      \"properties\": {\n        \"kind\": {\n          \"type\": \"string\",\n          \"description\": \"Summary completeness state.\"\n        },\n        \"total\": {\n          \"type\": \"integer\",\n          \"description\": \"Total actionable payout count.\"\n        },\n        \"cap\": {\n          \"type\": \"integer\",\n          \"description\": \"Summary hard cap when bounded.\"\n        },\n        \"reason\": {\n          \"type\": \"string\",\n          \"description\": \"Reason the summary is bounded.\"\n        }\n      }\n    },\n    \"next_payout\": {\n      \"type\": [\n        \"object\",\n        \"null\"\n      ],\n      \"description\": \"Next requested or in-transit payout.\",\n      \"additionalProperties\": false,\n      \"required\": [\n        \"payout_id\",\n        \"amount\",\n        \"requested_amount\",\n        \"fee_amount\",\n        \"currency_code\",\n        \"estimated_arrival_at\"\n      ],\n      \"properties\": {\n        \"payout_id\": {\n          \"type\": \"string\",\n          \"description\": \"Payout identifier.\"\n        },\n        \"amount\": {\n          \"type\": \"string\",\n          \"description\": \"Net payout amount.\"\n        },\n        \"requested_amount\": {\n          \"type\": \"string\",\n          \"description\": \"Requested payout amount.\"\n        },\n        \"fee_amount\": {\n          \"type\": \"string\",\n          \"description\": \"Payout fee amount.\"\n        },\n        \"currency_code\": {\n          \"type\": \"string\",\n          \"description\": \"Payout currency code.\"\n        },\n        \"estimated_arrival_at\": {\n          \"type\": \"string\",\n          \"description\": \"Estimated arrival timestamp.\"\n        }\n      }\n    },\n    \"blocked_payouts\": {\n      \"type\": \"array\",\n      \"description\": \"Payouts requiring retry or reconciliation.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"Blocked payout summary row.\",\n        \"additionalProperties\": false,\n        \"required\": [\n          \"payout_id\",\n          \"account_id\",\n          \"reference\",\n          \"block_reason\",\n          \"kind\",\n          \"next_action\",\n          \"observed_at\"\n        ],\n        \"properties\": {\n          \"payout_id\": {\n            \"type\": \"string\",\n            \"description\": \"Payout identifier.\"\n          },\n          \"account_id\": {\n            \"type\": \"string\",\n            \"description\": \"Account that owns the payout.\"\n          },\n          \"reference\": {\n            \"type\": \"string\",\n            \"description\": \"Human payout reference.\"\n          },\n          \"block_reason\": {\n            \"type\": \"string\",\n            \"description\": \"Provider-neutral blocked reason.\"\n          },\n          \"kind\": {\n            \"type\": \"string\",\n            \"description\": \"Blocked payout kind.\"\n          },\n          \"next_action\": {\n            \"type\": \"string\",\n            \"description\": \"Recommended next action.\"\n          },\n          \"observed_at\": {\n            \"type\": \"string\",\n            \"description\": \"Timestamp the block was observed.\"\n          }\n        }\n      }\n    },\n    \"availability\": {\n      \"type\": \"object\",\n      \"description\": \"Settlement payout availability.\",\n      \"additionalProperties\": false,\n      \"required\": [\n        \"can_request\",\n        \"unavailable_reasons\",\n        \"unavailable_reason_details\",\n        \"paused_until\"\n      ],\n      \"properties\": {\n        \"can_request\": {\n          \"type\": \"boolean\",\n          \"description\": \"Whether the actor may request a payout.\"\n        },\n        \"unavailable_reasons\": {\n          \"type\": \"array\",\n          \"description\": \"Availability reason codes.\",\n          \"items\": {\n            \"type\": \"string\",\n            \"description\": \"Reason code.\"\n          }\n        },\n        \"unavailable_reason_details\": {\n          \"type\": \"array\",\n          \"description\": \"Availability reason details.\",\n          \"items\": {\n            \"type\": \"object\",\n            \"description\": \"Availability reason detail.\",\n            \"additionalProperties\": false,\n            \"required\": [\n              \"code\",\n              \"message\"\n            ],\n            \"properties\": {\n              \"code\": {\n                \"type\": \"string\",\n                \"description\": \"Reason code.\"\n              },\n              \"message\": {\n                \"type\": \"string\",\n                \"description\": \"Human reason message.\"\n              }\n            }\n          }\n        },\n        \"paused_until\": {\n          \"type\": [\n            \"string\",\n            \"null\"\n          ],\n          \"description\": \"When the pause after a failed payout ends, or null.\"\n        }\n      }\n    }\n  }\n}",
       "manifest": {
         "name": "settlement.list-payouts",
         "title": "List Payouts",
@@ -12701,7 +12996,8 @@
               "required": [
                 "can_request",
                 "unavailable_reasons",
-                "unavailable_reason_details"
+                "unavailable_reason_details",
+                "paused_until"
               ],
               "properties": {
                 "can_request": {
@@ -12738,6 +13034,13 @@
                       }
                     }
                   }
+                },
+                "paused_until": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "When the pause after a failed payout ends, or null."
                 }
               }
             }

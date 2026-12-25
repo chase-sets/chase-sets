@@ -86,6 +86,7 @@ describe("nullable MCP input schema vocabulary", () => {
       "identity.close-account.input.reference",
       "identity.reactivate-account.input.reference",
       "identity.suspend-account.input.reference",
+      "inventory.add-stock.input.lines[].marketUnitAmount",
       "inventory.get-import-batch.output.rows[].card_variant",
       "inventory.get-import-batch.output.rows[].item_language_code",
       "inventory.get-import-batch.output.rows[].item_subtitle",
@@ -93,6 +94,9 @@ describe("nullable MCP input schema vocabulary", () => {
       "inventory.get-import-batch.output.rows[].product_summary",
       "inventory.list-intake-cards.output.items[].choices[].code",
       "inventory.list-intake-cards.output.items[].choices[].label",
+      "inventory.preview-stock-cost.output.lines[].marketUnitAmount",
+      "inventory.preview-stock-cost.output.lines[].totalAmount",
+      "inventory.preview-stock-cost.output.splitBy",
       "marketplace.confirm-unlisted-stock-listings.output.review",
       "marketplace.confirm-unlisted-stock-listings.output.review.pricedAt",
       "marketplace.get-unlisted-stock-review.output.items[].listingId",
@@ -119,6 +123,7 @@ describe("nullable MCP input schema vocabulary", () => {
       "ordering.revise-postage-policy.input.effectiveUntil",
       "ordering.revise-postage-policy.input.insuranceRequiredDeclaredValueAmount",
       "ordering.revise-postage-policy.input.signatureRequiredDeclaredValueAmount",
+      "settlement.list-payouts.output.availability.paused_until",
       "settlement.list-payouts.output.next_payout",
     ]);
   });
