@@ -12,7 +12,6 @@ import * as roundPlanner from "../domain/round";
 import { createRepricingEngineRuntime, type RepricingMarketplaceGateway } from "../api/runtime";
 import { dryRunBody, dryRunContext, seedDryRunListings } from "./dry-run-fixture";
 import { economicsNeverResolved } from "./round-capture-fixture";
-import { interceptedPool } from "./intercepted-pool";
 import { registerShadowGoals, shadowGoal } from "./shadow-goal-fixture";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -32,7 +31,7 @@ type MatrixRow = {
   clamp?: "floor" | "ceiling" | "maxMove";
   exhausted?: RepricingPolicyListingTrace["exhaustedAnchors"];
   ruleIndex?: number;
-  lastSold?: "native-undenominated" | "supplied-denominated-snapshot";
+  lastSold?: Readonly<{ currency: string | null; daysAgo: number }>;
   curve?: boolean;
 };
 const market = (amount: string) => ({
@@ -142,19 +141,35 @@ const matrix: MatrixRow[] = [
     exhausted: [{ source: "last-sold", state: "absent" }],
   },
   {
-    name: "native last-sold remains undenominated",
-    lastSold: "native-undenominated",
+    name: "last sold without a recorded currency",
+    lastSold: { currency: null, daysAgo: 0 },
     directive: { anchorChain: [{ source: "last-sold" }] },
     target: null,
     skip: "currency-input-incomplete-or-mismatched",
     exhausted: [{ source: "last-sold", state: "currency-incomplete" }],
   },
   {
-    name: "last-sold stratum with an explicitly supplied denominated snapshot",
-    lastSold: "supplied-denominated-snapshot",
+    name: "last sold in the listing's currency",
+    lastSold: { currency: "USD", daysAgo: 0 },
     directive: { anchorChain: [{ source: "last-sold" }] },
     target: "14.00",
     anchor: { source: "last-sold", amount: "14.00", stratum: "last-sold", contributingListingCount: 0 },
+  },
+  {
+    name: "last sold in another currency",
+    lastSold: { currency: "EUR", daysAgo: 0 },
+    directive: { anchorChain: [{ source: "last-sold" }] },
+    target: null,
+    skip: "currency-input-incomplete-or-mismatched",
+    exhausted: [{ source: "last-sold", state: "currency-mismatch" }],
+  },
+  {
+    name: "last sold too long ago",
+    lastSold: { currency: "USD", daysAgo: 31 },
+    directive: { anchorChain: [{ source: "last-sold" }], terminal: { kind: "hold" } },
+    target: null,
+    skip: "terminal-hold",
+    exhausted: [{ source: "last-sold", state: "stale" }],
   },
   { name: "ordered default rule", estimate: "12.00", target: "12.00", anchor: market("12.00"), ruleIndex: 1 },
   {
@@ -273,24 +288,12 @@ describeDb("independent repricing plan parity through preview/live/dry-run", () 
       await pool.query(
         `INSERT INTO pricing_market_trades
        (order_id, line_id, seller_account_id, buyer_account_id, catalog_catalog_item_id, product_id,
-        unit_price_amount, quantity, sale_channel, sold_at, updated_at)
-       VALUES ('ord_7910', 'line_1', 'acc_sale', 'acc_buyer', $1, $2, 14, 1, 'listing', now(), now())`,
-        [product.catalogItemId, product.productId],
+        unit_price_amount, currency_code, quantity, sale_channel, sold_at, updated_at)
+       VALUES ('ord_7910', 'line_1', 'acc_sale', 'acc_buyer', $1, $2, 14, $3, 1, 'listing',
+         now() - make_interval(days => $4::int), now())`,
+        [product.catalogItemId, product.productId, row.lastSold.currency, row.lastSold.daysAgo],
       );
-    const db = interceptedPool(pool, async (sql, _values, next) => {
-      const result = await next();
-      if (row.lastSold !== "supplied-denominated-snapshot" || !sql.includes("NULL::text AS currency_code"))
-        return result;
-      return {
-        ...result,
-        rows: result.rows.map((item) =>
-          item !== null && typeof item === "object" && "currency_code" in item
-            ? { ...item, currency_code: "USD" }
-            : item,
-        ),
-      };
-    });
-    const services = createRepricingEngineRuntime({ economics: economicsNeverResolved, db, eventStore });
+    const services = createRepricingEngineRuntime({ economics: economicsNeverResolved, db: pool, eventStore });
     const spy = vi.spyOn(roundPlanner, "planRepricingRound");
     const preview = (await services.previewProductRound(product)).find(
       (item) => item.listingId === "lst_7910_00000001",
