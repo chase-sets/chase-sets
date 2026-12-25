@@ -1054,6 +1054,17 @@ function applyErroredStateStorage(grants) {
   return current;
 }
 
+// The restore point's key includes the live Helm revision, so the Kubernetes context step moves from position 25 to just
+// before the restore point at 24. The registry login renewal, a step without secrets, is inserted at 28.
+function applyRestorePointKeyStepMoves(record) {
+  if (record.file !== workflowPath || record.jobId !== "deploy-production") return record;
+  const named = /^(name:.*#)(\d+)$/.exec(record.stepAnchor);
+  if (!named) return record;
+  const position = Number(named[2]);
+  if (position !== 24 && position < 28) return record;
+  return { ...record, stepAnchor: `${named[1]}${position + 1}` };
+}
+
 function movePreviewCleanupWorker(record) {
   if (record.file !== ".github/workflows/platform-preview-cleanup.yml" || record.jobId !== "destroy-preview") {
     return record;
@@ -1631,7 +1642,8 @@ describe("managed Postgres authority source generator", () => {
     );
     expected.grants = applyErroredStateStorage(removeDeploymentBuilders(expected.grants))
       .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
-      .map(moveReviewedPreviewCleanupAnchors);
+      .map(moveReviewedPreviewCleanupAnchors)
+      .map(applyRestorePointKeyStepMoves);
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.
     const isCatalogKeyring = ({ secretName }) => secretName === "CATALOG_OPERATOR_SESSION_KEYRING_JSON";
     expect(generated.grants.filter(isCatalogKeyring)).toEqual([]);

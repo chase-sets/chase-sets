@@ -24,7 +24,7 @@ const probeDraft = { product: probeProduct, trackedQuantity: 1, sourceSurface: "
 function operationRow(status: string, extra: Record<string, unknown> = {}) {
   const request = {
     ...probeDraft,
-    destination: { kind: "existing" as const, listId: "svl_probe" },
+    destination: { kind: "existing" as const, listId: "svl_01K0A000000000000000000001" },
     addCommandId: "slc_probe_add",
     lineId: "sll_probe",
   };
@@ -40,7 +40,7 @@ function operationRow(status: string, extra: Record<string, unknown> = {}) {
       "collections.addition.v1",
       probeContext.audit.forAccountId,
       "slo_probe",
-      ["existing", "svl_probe"],
+      ["existing", "svl_01K0A000000000000000000001"],
       savedListCanonicalProduct(probeProduct),
       1,
       "search",
@@ -74,7 +74,7 @@ async function expiryHarness(row: ReturnType<typeof operationRow>, foreign = fal
   await createSavedListRuntime({ eventStore: memory.eventStore, productCatalog }).createSavedList(
     {
       commandId: "slc_probe_create" as never,
-      listId: "svl_probe" as never,
+      listId: "svl_01K0A000000000000000000001" as never,
       ownerAccountId: owner.audit.forAccountId,
       title: "Probe",
     },
@@ -166,6 +166,34 @@ describe("retained-recovery-expiry-fence regression proofs", () => {
     expect(query.mock.calls.some(([sql]) => sql === "ROLLBACK")).toBe(true);
   });
 
+  it.each([
+    undefined,
+    null,
+    { kind: "existing" },
+    { kind: "existing", listId: "svl_probe" },
+    { kind: "existing", listId: "other" },
+    { kind: "other", listId: "svl_01K0A000000000000000000001" },
+    { kind: "new", listId: "svl_probe", createCommandId: "slc_create", title: "List" },
+    { kind: "new", listId: "svl_01K0A000000000000000000001", createCommandId: "slc_create" },
+  ])("refuses the destination %j before reading an operation", async (destination) => {
+    const { service, query } = await expiryHarness(operationRow("prepared"));
+    await expect(
+      service.confirm({ operationId: "slo_probe", revision: 2, destination: destination as never }, probeContext),
+    ).rejects.toMatchObject({ name: "SavedListRecoveryError", code: "invalid-request" });
+    await expect(
+      service.reserveAnonymous(
+        {
+          anonymousOwnerId: "anon_probe",
+          intentId: "sli_probe",
+          destination: destination as never,
+          trackedQuantity: 1,
+        },
+        probeContext,
+      ),
+    ).rejects.toMatchObject({ name: "SavedListRecoveryError", code: "invalid-request" });
+    expect(query.mock.calls.every(([sql]) => sql.includes("collections_anonymous_owner_activation"))).toBe(true);
+  });
+
   it.each(["prepared", "confirmed"])(
     "F1 confirmation rejects foreign %s destinations transaction-locally",
     async (status) => {
@@ -178,7 +206,11 @@ describe("retained-recovery-expiry-fence regression proofs", () => {
       );
       await expect(
         service.confirm(
-          { operationId: "slo_probe", revision: 2, destination: { kind: "existing", listId: "svl_probe" as never } },
+          {
+            operationId: "slo_probe",
+            revision: 2,
+            destination: { kind: "existing", listId: "svl_01K0A000000000000000000001" as never },
+          },
           probeContext,
         ),
       ).rejects.toMatchObject({ name: "SavedListAuthorizationError" });

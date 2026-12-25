@@ -559,7 +559,7 @@ describe("privacy product-truth one-variable controls", () => {
         mutant.facts.filter((fact) => fact.factFamily === "first-party-cookie").map((fact) => fact.subject),
       ).not.toContain("chase_sets_anonymous_saved_lists");
       expect(mutant.indeterminate.map((entry) => entry.reason)).toEqual([
-        "cookie write at bounded-contexts/collections/features/saved-lists/api/anonymous-cookie.ts:17-20 resolved to an empty cookie name",
+        "cookie write at bounded-contexts/collections/features/saved-lists/api/anonymous-cookie.ts:18-21 resolved to an empty cookie name",
       ]);
     },
     LONG_DERIVATION_MS,

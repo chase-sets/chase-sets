@@ -31,12 +31,28 @@ export const operatorOutcomes = [
   "invalid-response",
 ] as const;
 export type OperatorOutcome = (typeof operatorOutcomes)[number];
+// What the background's last failed poll or dispatch was. A closed code and a time, never provider or server text.
+export const operatorFailureStages = ["poll", "dispatch"] as const;
+export type OperatorFailureStage = (typeof operatorFailureStages)[number];
+export const operatorFailureCodes = [
+  "poll-unavailable",
+  "poll-refused",
+  "poll-invalid-response",
+  "poll-exception",
+  "dispatch-unavailable",
+  "dispatch-refused",
+  "dispatch-expired",
+  "dispatch-exception",
+] as const;
+export type OperatorFailureCode = (typeof operatorFailureCodes)[number];
+export type OperatorFailure = { code: OperatorFailureCode; at: string };
 export type OperatorStatus = {
   paired: boolean;
   state: OperatorState;
   lastOutcome: OperatorOutcome | null;
   lastPushedAt: string | null;
   serverRevision: number;
+  failures: readonly OperatorFailure[];
 };
 export type OperatorCommand =
   | { action: "pair"; environment: OperatorEnvironment; grant: string }
@@ -139,14 +155,31 @@ export function isCommand(value: unknown): value is OperatorCommand {
       value.action === "poll-now")
   );
 }
+export const isFailureOf = (stage: OperatorFailureStage, failure: OperatorFailure) =>
+  failure.code.startsWith(`${stage}-`);
+/** At most one failure per stage, each a known code and an instant. */
+export function isOperatorFailures(value: unknown): value is OperatorFailure[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (failure) =>
+        closed(failure, ["code", "at"]) &&
+        operatorFailureCodes.some((code) => code === failure.code) &&
+        isInstant(failure.at),
+    ) &&
+    operatorFailureStages.every(
+      (stage) => value.filter((failure: OperatorFailure) => isFailureOf(stage, failure)).length <= 1,
+    )
+  );
+}
 export function isStatus(value: unknown): value is OperatorStatus {
   return (
-    closed(value, ["paired", "state", "lastOutcome", "lastPushedAt", "serverRevision"]) &&
+    closed(value, ["paired", "state", "lastOutcome", "lastPushedAt", "serverRevision", "failures"]) &&
     typeof value.paired === "boolean" &&
     operatorStates.some((state) => state === value.state) &&
     (value.lastOutcome === null || operatorOutcomes.some((outcome) => outcome === value.lastOutcome)) &&
     (value.lastPushedAt === null || isInstant(value.lastPushedAt)) &&
     safeInteger(value.serverRevision) &&
-    true
+    isOperatorFailures(value.failures)
   );
 }

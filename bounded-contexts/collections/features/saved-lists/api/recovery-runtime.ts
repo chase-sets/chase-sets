@@ -11,7 +11,7 @@ import {
   adoptSamePoolClient,
   samePoolReentryGuardActive,
 } from "@chase-sets/event-core-postgres/same-pool-reentry-guard";
-import { createId, type AccountId } from "@chase-sets/primitives/typed-ids";
+import { createId, parseStrictTypedUlid, type AccountId } from "@chase-sets/primitives/typed-ids";
 import type {
   SavedListCommandResult,
   SavedListProductCatalog,
@@ -389,11 +389,12 @@ export function createSavedListRecoveryRuntime(
     async confirm(input: ConfirmSavedListOperation, context: EventStoreContext) {
       context = { ...context, audit: { ...context.audit } };
       const owner = await account(context);
+      const destination = requestedDestination(input.destination);
       return withPgTransaction(deps.pool, async (db) => {
         const row = await readRow(db, input.operationId, owner, true);
         if (!row) throw new SavedListRecoveryError("not-found");
         if (row.revision !== input.revision) throw new SavedListRecoveryError("conflict");
-        return output(await confirmRow(db, row, input.destination, context));
+        return output(await confirmRow(db, row, destination, context));
       });
     },
     async beginSend(input: SavedListOperationReference, context: EventStoreContext) {
@@ -528,6 +529,7 @@ export function createSavedListRecoveryRuntime(
             !Array.isArray(parsed) ||
             parsed.length !== 2 ||
             typeof parsed[0] !== "string" ||
+            !/^[1-9]\d{3}-/.test(parsed[0]) ||
             new Date(parsed[0]).toISOString() !== parsed[0] ||
             typeof parsed[1] !== "string"
           )
@@ -566,6 +568,7 @@ export function createSavedListRecoveryRuntime(
     ) {
       context = { ...context, audit: { ...context.audit } };
       const owner = await account(context);
+      const target = requestedDestination(input.destination);
       const raw = savedListCanonicalIdentifier(input.anonymousOwnerId);
       if (!raw.startsWith("anon_")) throw new SavedListRecoveryError("invalid-request");
       const hash = savedListFingerprint(["collections.anonymous-owner.v1", raw]);
@@ -612,7 +615,7 @@ export function createSavedListRecoveryRuntime(
           const row = existing.rows[0];
           if (row.account_id !== owner || JSON.stringify(canonicalDraft(row.draft)) !== JSON.stringify(draft))
             throw new SavedListRecoveryError("conflict");
-          return output(await confirmRow(db, row, input.destination, context));
+          return output(await confirmRow(db, row, target, context));
         }
         const intent = await load(db, true);
         if (
@@ -621,7 +624,6 @@ export function createSavedListRecoveryRuntime(
           new Date(intent.expires_at).getTime() <= now().getTime()
         )
           throw new SavedListRecoveryError("conflict");
-        const target = canonicalDestination(input.destination);
         const reserved = await db.query<{ owner_revision: number }>(
           `UPDATE collections_anonymous_saved_list_intents
           SET anonymous_owner_fingerprint = $3, status = 'claiming', claimed_account_id = $4, claimed_list_id = $5,
@@ -672,6 +674,16 @@ function canonicalDraft(input: PrepareSavedListOperation): PrepareSavedListOpera
       trackedQuantity: input.trackedQuantity,
       sourceSurface: input.sourceSurface,
     };
+  } catch {
+    throw new SavedListRecoveryError("invalid-request");
+  }
+}
+/** A destination a caller names. Stored operations are read with `canonicalDestination`. */
+function requestedDestination(target: SavedListDestination): SavedListDestination {
+  try {
+    const destination = canonicalDestination(target);
+    parseStrictTypedUlid(destination.listId, "svl");
+    return destination;
   } catch {
     throw new SavedListRecoveryError("invalid-request");
   }

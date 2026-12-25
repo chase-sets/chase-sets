@@ -722,7 +722,8 @@ async function seedInventoryItem(db: PgTransactionalPool) {
   await createPostgresEventStore({ pool: db }).appendToStream({
     streamId: "inventory.item-item-repairable",
     expectedVersion: "no_stream",
-    context: accountScopedWorkerContext("account-1"),
+    // The seller's own session added this item, so it is not stored under the Channels worker.
+    context: { ...accountScopedWorkerContext("account-1"), tenantId: systemContext.tenantId },
     events: [
       {
         eventType: "inventory.item.created",

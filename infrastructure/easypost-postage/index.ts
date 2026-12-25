@@ -139,14 +139,40 @@ function getEasyPostErrorMessage(body: unknown) {
   return "EasyPost request failed.";
 }
 
-async function parseEasyPostResponse<T>(response: Response, providerMode: PostageProviderMode): Promise<T> {
+/**
+ * What `/buy` answers when a condition of buying is not met, as the Errors Guide describes these codes
+ * (https://docs.easypost.com/guides/errors-guide). Codes for a purchase that itself went wrong, timed out or is
+ * still running are not here, nor is a status without a code: a label may exist after any of those.
+ */
+const refusedBuyCodes: ReadonlySet<string> = new Set([
+  "PAYMENT_REQUIRED",
+  "UNAUTHORIZED",
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "MODE.UNAUTHORIZED",
+  "MODE.CONFLICT",
+  "SHIPMENT.MISSING_RATE",
+  "SHIPMENT.MISSING_INFORMATION",
+  "SHIPMENT.RATE.CARRIER_ACCOUNT_INVALID",
+]);
+
+async function parseEasyPostResponse<T>(
+  response: Response,
+  providerMode: PostageProviderMode,
+  unboughtCodes?: ReadonlySet<string>,
+): Promise<T> {
   const body = await response.json().catch(() => null);
   if (!response.ok) {
+    const code = easyPostErrorCode(body);
     throw new PostageLabelProviderError({
       kind: "provider",
       message: getEasyPostErrorMessage(body),
       providerName: "easypost",
       providerMode,
+      nothingBought: response.status < 500 && code !== null && unboughtCodes?.has(code) === true,
+      // A code is one word. Anything else in its place could be text, which must not pass for one.
+      providerCode: code !== null && /^[\w.]{1,80}$/.test(code) ? code : null,
+      httpStatus: response.status,
     });
   }
   return body as T;
@@ -462,7 +488,7 @@ export function createEasyPostPostageLabelProvider(
   const authorization = `Basic ${globalThis.btoa(`${options.apiKey}:`)}`;
   const providerMode = options.mode ?? "test";
 
-  async function easyPostRequest<T>(path: string, init: RequestInit = {}) {
+  async function easyPostRequest<T>(path: string, init: RequestInit = {}, unboughtCodes?: ReadonlySet<string>) {
     const response = await fetchImpl(`${apiBaseUrl}${path}`, {
       ...init,
       headers: {
@@ -471,7 +497,7 @@ export function createEasyPostPostageLabelProvider(
         ...init.headers,
       },
     });
-    return parseEasyPostResponse<T>(response, providerMode);
+    return parseEasyPostResponse<T>(response, providerMode, unboughtCodes);
   }
 
   /** Runs a step that buys nothing, so whatever stops it leaves nothing bought. */
@@ -588,16 +614,22 @@ export function createEasyPostPostageLabelProvider(
       );
 
       // Ends inside the caller's one-minute claim. Whether it bought is then for the recovery to find
-      // out. A return label is looked up only once, straight away, so its purchase waits for the answer.
-      const signal = request.subjectKind === "return-shipment" ? undefined : AbortSignal.timeout(40_000);
-      const purchased = await easyPostRequest<EasyPostShipment>(`/shipments/${shipment.id}/buy`, {
-        method: "POST",
-        signal,
-        body: JSON.stringify({
-          rate: { id: selectedRate.id },
-          ...(request.insuranceAmount ? { insurance: request.insuranceAmount } : {}),
-        }),
-      });
+      // out. A return label's caller holds no such claim, so its purchase waits for the answer.
+      const forReturn = request.subjectKind === "return-shipment";
+      const purchased = await easyPostRequest<EasyPostShipment>(
+        `/shipments/${shipment.id}/buy`,
+        {
+          method: "POST",
+          signal: forReturn ? undefined : AbortSignal.timeout(40_000),
+          body: JSON.stringify({
+            rate: { id: selectedRate.id },
+            ...(request.insuranceAmount ? { insurance: request.insuranceAmount } : {}),
+          }),
+        },
+        // Return labels only: they carry no insurance, which EasyPost could refuse after buying the postage, and
+        // no seller is shown the refusal, which may be about our own EasyPost account.
+        forReturn && !request.insuranceAmount ? refusedBuyCodes : undefined,
+      );
 
       validateProviderInsurance(request.insuranceAmount, purchased.insurance, providerMode);
       return mapPurchasedShipment(purchased, selectedRate, providerMode);
@@ -699,9 +731,11 @@ export function createEasyPostPostageLabelProvider(
     async retrieveUspsShipment(request) {
       const shipment = await easyPostRequest<EasyPostShipment>(
         `/shipments/${encodeURIComponent(request.providerShipmentId)}`,
-        { method: "GET" },
+        { method: "GET", signal: recoveryTimeout() },
       );
-      return shipment.postage_label ? mapBoughtShipment(shipment, providerMode) : null;
+      if (!shipment.postage_label) return null;
+      const refund = shipmentRefund(shipment)?.status;
+      return { ...mapBoughtShipment(shipment, providerMode), ...(refund ? { refund } : {}) };
     },
     async refundUspsShipment(request) {
       const path = `/shipments/${encodeURIComponent(request.providerShipmentId)}`;

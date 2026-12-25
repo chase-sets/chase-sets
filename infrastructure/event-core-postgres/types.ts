@@ -32,6 +32,12 @@ export type PgTransactionalPool = PgQueryable &
      * accept it.
      */
     deferUntilBackendReleased?: (key: string, work: (retrying: boolean) => Promise<void>) => boolean;
+    /**
+     * Offered by a transaction-scoped adapter for work that may be lost but must never affect the transaction. Inside
+     * one, returns true and runs the latest `work` per `key` once the transaction has committed and released its
+     * backend; nobody waits for it. A rollback, also to a savepoint, drops it. Returns false outside a transaction.
+     */
+    runAfterCommit?: (key: string, work: () => Promise<void>) => boolean;
     idleInTransactionSessionTimeoutMillis?: number;
   }>;
 

@@ -28,6 +28,7 @@ import {
   findActivePostagePurchases,
   findPostageOperationsByDigests,
   listOpenChannelLabelVoids,
+  listUnfinishedChannelLabelPurchases,
   lockShippableChannelLabel,
   lockUnshippedChannelLabel,
   recordChannelLabelVoided,
@@ -61,6 +62,7 @@ function postgresPostageOperations(pool: PgTransactionalPool): PostageOperations
     startVoid: (input) => withPgTransaction(pool, (db) => startChannelLabelVoid(db, input)),
     recordVoided: (input) => withPgTransaction(pool, (db) => recordChannelLabelVoided(db, input)),
     openVoids: (input) => listOpenChannelLabelVoids(pool, input),
+    unfinishedPurchases: (input) => listUnfinishedChannelLabelPurchases(pool, input),
   };
 }
 

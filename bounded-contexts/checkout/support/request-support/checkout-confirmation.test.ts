@@ -635,6 +635,29 @@ describe("checkout confirmation request support", () => {
     expect(mockCreateCheckoutReservation).not.toHaveBeenCalled();
   });
 
+  it("holds an item once for all its units when their fees split it over several lines", async () => {
+    mockCreateCheckoutReservation.mockResolvedValue({ holdId: "hld_both" });
+    const split = checkoutReservationPreviewLine("cli_1");
+    const result = await createCheckoutInventoryReservations(
+      new Request("https://checkout.test"),
+      checkoutSessionForReservationTests({
+        fulfillment_preview_snapshot: checkoutReservationPreview([
+          split,
+          checkoutReservationPreviewLine("cli_2", { inventoryItemId: "inv_2" }),
+          split,
+        ]),
+      }),
+    );
+
+    expect(result.reservations).toHaveLength(2);
+    expect(
+      mockCreateCheckoutReservation.mock.calls.map(([input]) => [input.lineKey, input.inventoryItemId, input.quantity]),
+    ).toEqual([
+      ["cli_1", "inv_1", 2],
+      ["cli_2", "inv_2", 1],
+    ]);
+  });
+
   it("collects unavailable checkout reservation lines without dropping successful holds", async () => {
     const reservation = {
       holdId: "hld_created",

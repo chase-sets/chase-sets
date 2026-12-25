@@ -4069,6 +4069,15 @@ jobs:
             --out artifacts/release-health/pre-deploy-restore-point-cleanup.json \
             --apply
 
+      # Configured before the restore point, whose state key includes the live Helm revision.
+      - name: Configure production marker recovery context
+        if: env.SHOULD_DEPLOY != 'false'
+        uses: ./.github/actions/production-marker-recovery-context
+        with:
+          digitalocean-token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+          spaces-access-id: ${{ secrets.SPACES_ACCESS_ID }}
+          spaces-secret-key: ${{ secrets.SPACES_SECRET_KEY }}
+
       - name: Create production database restore point
         if: env.SHOULD_DEPLOY != 'false'
         id: production_restore_point
@@ -4088,15 +4097,15 @@ jobs:
         run: |
           set -euo pipefail
           pre_migrate_state_key="${PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY:-}"
+          production_marker_commit=""
           if [ -z "$pre_migrate_state_key" ]; then
             git fetch origin production || true
             production_marker_commit="$(git rev-parse --verify origin/production 2>/dev/null || true)"
             if [ -n "$production_marker_commit" ]; then
-              pre_migrate_state_key="production-marker:${production_marker_commit}"
-              echo "Using production marker commit as restore-point pre-migrate state key."
+              echo "Using production marker commit and Helm revision as restore-point pre-migrate state key."
             fi
           fi
-          if [ -z "$pre_migrate_state_key" ] && [ "$PRODUCTION_DB_RESTORE_POINT_BYPASS" != "true" ] && [ "$PRODUCTION_DB_RESTORE_POINT_SKIP" != "true" ]; then
+          if [ -z "$pre_migrate_state_key" ] && [ -z "$production_marker_commit" ] && [ "$PRODUCTION_DB_RESTORE_POINT_BYPASS" != "true" ] && [ "$PRODUCTION_DB_RESTORE_POINT_SKIP" != "true" ]; then
             echo "Production marker did not resolve; refusing to continue without a pre-migrate restore-point state key." >&2
             exit 1
           fi
@@ -4132,19 +4141,24 @@ jobs:
           fi
 
           cd ../../..
+          # The release can be older than the options below, so the script comes from the workflow's commit.
+          restore_point_tool="$RUNNER_TEMP/production-db-restore-point"
+          mkdir -p "$restore_point_tool"
+          git archive "$GITHUB_SHA" \
+            scripts/production-db-restore-point.mjs \
+            scripts/production-db-restore-point-cleanup.mjs \
+            scripts/lib/cli-options.mjs \
+            scripts/lib/output-file.mjs \
+            | tar -x -C "$restore_point_tool"
+          cd "$restore_point_tool"
           node ./scripts/production-db-restore-point.mjs \
             --source-cluster-id "$source_cluster_id" \
             --pre-migrate-state-key "$pre_migrate_state_key" \
-            --out artifacts/release-health/production-db-restore-point.json \
+            --production-marker-commit "$production_marker_commit" \
+            --helm-release "$CHASE_SETS_HELM_RELEASE" \
+            --helm-namespace "$CHASE_SETS_KUBERNETES_NAMESPACE" \
+            --out "$GITHUB_WORKSPACE/artifacts/release-health/production-db-restore-point.json" \
             --github-output "$GITHUB_OUTPUT"
-
-      - name: Configure production marker recovery context
-        if: env.SHOULD_DEPLOY != 'false'
-        uses: ./.github/actions/production-marker-recovery-context
-        with:
-          digitalocean-token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          spaces-access-id: ${{ secrets.SPACES_ACCESS_ID }}
-          spaces-secret-key: ${{ secrets.SPACES_SECRET_KEY }}
 
       - name: Install Argo Rollouts kubectl plugin for production
         env:
@@ -4194,6 +4208,13 @@ jobs:
               crd/scaledobjects.keda.sh crd/scaledjobs.keda.sh crd/triggerauthentications.keda.sh
             kubectl -n keda rollout status deployment/keda-operator --timeout=300s
           fi
+
+      # Support step: the restore-point wait can outlast the one-hour registry login that reconcile reads with. If this
+      # login fails, the earlier one still applies, and reconcile refuses if that has expired.
+      - name: Renew registry login for retry marker reconcile
+        if: env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'true'
+        continue-on-error: true
+        run: doctl registry login --expiry-seconds 3600
 
       # Support step: a failed mint leaves reconcile without push authority, which the marker refuses before any
       # push, so the capture step stays the attempt's only failure for later retry admission.

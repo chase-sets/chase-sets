@@ -523,17 +523,29 @@ describe("native scheduled jobs", () => {
   });
 
   it("asks a frequent job's own question before it takes the host", () => {
-    const runner = readFileSync(
-      new URL(
-        "../../../bounded-contexts/marketplace/features/reviews/integrations/opportunity-publication/review-opportunity-publication-runner/src/postgres.rs",
-        import.meta.url,
-      ),
-      "utf8",
-    );
     const flat = (text: string | undefined) => text?.replace(/\s+/gu, " ");
-    const pending = flat(/const PENDING: &str = "([^"]+)";/u.exec(runner)?.[1]);
+    const statement = (runner: string, name: string) =>
+      flat(
+        new RegExp(`const ${name}: &str = "([^"]+)";`, "u").exec(
+          readFileSync(
+            new URL(`../../../bounded-contexts/marketplace/features/${runner}/src/postgres.rs`, import.meta.url),
+            "utf8",
+          ),
+        )?.[1],
+      );
+    const pending = statement(
+      "reviews/integrations/opportunity-publication/review-opportunity-publication-runner",
+      "PENDING",
+    );
     expect(pending).toMatch(/ LIMIT \$1$/u);
     expect(NATIVE_JOBS[PUBLICATION].pendingSql).toBe(pending?.replace(/\$1$/u, "1"));
+    const candidate = statement("offers/integrations/managed-work-runner", "CANDIDATE");
+    expect(NATIVE_JOBS["marketplace.managed-offer-work"].pendingSql).toBe(
+      candidate
+        ?.replace(/^SELECT .* FROM /u, "SELECT 1 FROM ")
+        .replace("$1::text::timestamptz", "now()")
+        .replace(/ ORDER BY .* LIMIT /u, " LIMIT "),
+    );
     const claim = flat(
       readFileSync(
         new URL(

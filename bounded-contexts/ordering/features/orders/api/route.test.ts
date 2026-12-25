@@ -756,6 +756,9 @@ describe("ordering purchase routes", () => {
             country: "US",
           },
           lines: [],
+          checkoutReservations: [
+            { holdId: "hld_1", sellerAccountId: "acc_seller", inventoryItemId: "inv_1", quantity: 1 },
+          ],
         }),
       }),
     );

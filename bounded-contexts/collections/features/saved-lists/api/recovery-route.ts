@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { CollectionsApiEnv } from "../../../api";
+import { isSavedListRequestError } from "./request-errors";
 import type { SavedListRecoveryServices } from "./recovery-runtime";
 import { SavedListRecoveryError } from "./recovery-runtime";
 import type {
@@ -22,6 +23,8 @@ export function createSavedListRecoveryRoutes(services: SavedListRecoveryService
     await next();
   });
   app.onError((error, c) => {
+    // The host answers a server failure; only refusals of this request are named here.
+    if (!(error instanceof SavedListRecoveryError) && !isSavedListRequestError(error)) throw error;
     const code = error instanceof SavedListRecoveryError ? error.code : "invalid-request";
     const status =
       code === "disabled" || code === "catalog-unavailable"
@@ -40,11 +43,11 @@ export function createSavedListRecoveryRoutes(services: SavedListRecoveryService
   );
   app.get("/account/list-operations/:id", async (c) => c.json(await services.get(c.req.param("id"), c.get("context"))));
   app.post("/account/list-operations", async (c) => {
-    const input: PrepareSavedListOperation = await c.req.json();
+    const input = await readBody<PrepareSavedListOperation>(c);
     return c.json(await services.prepare(input, c.get("context")), 201);
   });
   app.post("/account/list-operations/:id/confirm", async (c) => {
-    const input: Omit<ConfirmSavedListOperation, "operationId"> = await c.req.json();
+    const input = await readBody<Omit<ConfirmSavedListOperation, "operationId">>(c);
     return c.json(
       await services.confirm(
         { operationId: c.req.param("id"), revision: input.revision, destination: input.destination },
@@ -53,18 +56,18 @@ export function createSavedListRecoveryRoutes(services: SavedListRecoveryService
     );
   });
   app.post("/account/list-operations/:id/begin-send", async (c) => {
-    const input: Pick<SavedListOperationReference, "revision"> = await c.req.json();
+    const input = await readBody<Pick<SavedListOperationReference, "revision">>(c);
     return c.json(
       await services.beginSend({ operationId: c.req.param("id"), revision: input.revision }, c.get("context")),
     );
   });
   app.post("/account/list-operations/:id/apply", async (c) => {
-    const input: Pick<SavedListOperationReference, "revision"> = await c.req.json();
+    const input = await readBody<Pick<SavedListOperationReference, "revision">>(c);
     return c.json(await services.apply({ operationId: c.req.param("id"), revision: input.revision }, c.get("context")));
   });
   app.post("/account/list-operations/anonymous", async (c) => {
-    const input: Omit<Parameters<SavedListRecoveryServices["reserveAnonymous"]>[0], "anonymousOwnerId"> =
-      await c.req.json();
+    const input =
+      await readBody<Omit<Parameters<SavedListRecoveryServices["reserveAnonymous"]>[0], "anonymousOwnerId">>(c);
     return c.json(
       await services.reserveAnonymous(
         {
@@ -79,4 +82,10 @@ export function createSavedListRecoveryRoutes(services: SavedListRecoveryService
     );
   });
   return app;
+}
+
+async function readBody<T>(c: { req: { json(): Promise<unknown> } }): Promise<T> {
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new SavedListRecoveryError("invalid-request");
+  return body as T;
 }
