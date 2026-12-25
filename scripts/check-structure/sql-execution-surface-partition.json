@@ -456,6 +456,7 @@
     "bounded-contexts/ordering/features/orders/api/runtime.ts",
     "bounded-contexts/ordering/features/orders/integrations/fulfillment/fulfillment-projection.ts",
     "bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-projection.ts",
+    "bounded-contexts/ordering/features/orders/integrations/offer-acceptance/unfinished-offer-batch.ts",
     "bounded-contexts/ordering/features/orders/integrations/reputation/reputation-projection.ts",
     "bounded-contexts/ordering/features/orders/integrations/reputation/reputation-queries.ts",
     "bounded-contexts/ordering/features/orders/integrations/supply/supply-projection.ts",
