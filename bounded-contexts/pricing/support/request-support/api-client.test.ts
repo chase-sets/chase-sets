@@ -113,8 +113,16 @@ describe("Pricing feature requests", () => {
     await expectRequest("POST", "/account/recommendations/refresh", {});
 
     fetch.mockResolvedValueOnce(Response.json(job, { status: 202 }));
-    expect(await api.applyRecommendations(recommendationIds)).toEqual(job);
-    await expectRequest("POST", "/account/recommendations/apply", { recommendationIds });
+    const approvedPrices = [
+      {
+        recommendationId: recommendation.id,
+        priceAmount: "17.99",
+        priceCurrencyCode: "USD",
+        currentPriceAmount: "20.00",
+      },
+    ];
+    expect(await api.applyRecommendations(approvedPrices)).toEqual(job);
+    await expectRequest("POST", "/account/recommendations/apply", { recommendationIds, approvedPrices });
 
     fetch.mockResolvedValueOnce(Response.json(job, { status: 202 }));
     expect(await api.dismissRecommendations(recommendationIds)).toEqual(job);

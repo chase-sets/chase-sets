@@ -424,6 +424,90 @@ describe("support operations queue read-model query", () => {
     expect(sellerDetail?.return_shipping?.label_document_url).toBeNull();
     expect(buyerDetail?.return_shipping?.label_document_url).toBe("https://labels.test/private");
   });
+
+  const unusedLabel = ["unused-label-refund-refused", "unused-label-account-changed", "label-purchase-unconfirmed"];
+  it.each(unusedLabel)("tells only support about a label a closed return never used: %s", async (failureReason) => {
+    const row = {
+      support_request_id: "sup_1",
+      flow_type: "return-request",
+      status: "closed",
+      buyer_account_id: "acc_buyer",
+      seller_account_id: "acc_seller",
+      evidence: [],
+      responses: [],
+      offers: [],
+      return_shipping: {
+        return_shipment_id: "rsh_1",
+        status: "cancelled",
+        label_status: "failed",
+        label_document_url: null,
+        failure_reason: failureReason,
+      },
+    };
+    const read = [
+      (await listBuyerSupportRequests(buildDb([], "1", [row]), { buyerAccountId: "acc_buyer" })).items[0],
+      (await listSellerSupportRequests(buildDb([], "1", [row]), { sellerAccountId: "acc_seller" })).items[0],
+      await getAccountSupportRequest(buildDb([], "0", [row]), "sup_1", "acc_buyer"),
+      await getAccountSupportRequest(buildDb([], "0", [row]), "sup_1", "acc_seller"),
+    ];
+    for (const customer of read) {
+      expect(customer?.return_shipping).toMatchObject({ status: "cancelled", label_status: "pending" });
+      expect(customer?.return_shipping).not.toHaveProperty("failure_reason");
+    }
+    const support = await getSupportOperationsRequest(buildDb([], "0", [row]), "sup_1");
+    expect(support?.return_shipping).toMatchObject({
+      label_status: "failed",
+      failure_reason: failureReason,
+    });
+  });
+
+  it("tells both sides that an open return's label failed when support has to check its purchase", async () => {
+    const row = {
+      support_request_id: "sup_1",
+      buyer_account_id: "acc_buyer",
+      seller_account_id: "acc_seller",
+      evidence: [],
+      responses: [],
+      offers: [],
+      return_shipping: { status: "requested", label_status: "failed", failure_reason: "label-purchase-unconfirmed" },
+    };
+    for (const account of ["acc_buyer", "acc_seller"]) {
+      const detail = await getAccountSupportRequest(buildDb([], "0", [row]), "sup_1", account);
+      expect(detail?.return_shipping).toMatchObject({ status: "requested", label_status: "failed" });
+      expect(detail?.return_shipping).not.toHaveProperty("failure_reason");
+    }
+  });
+
+  it("returns only what the buyer needs about a return label", async () => {
+    const row = (costPayer: string) => ({
+      support_request_id: "sup_1",
+      buyer_account_id: "acc_buyer",
+      seller_account_id: "acc_seller",
+      evidence: [],
+      responses: [],
+      offers: [],
+      return_shipping: {
+        label_status: "ready",
+        cost_payer: costPayer,
+        postage_amount_cents: 451,
+        postage_currency: "USD",
+        failure_reason: "provider-timeout",
+      },
+    });
+    const read = async (costPayer: string) => {
+      const list = await listBuyerSupportRequests(buildDb([], "1", [row(costPayer)]), { buyerAccountId: "acc_buyer" });
+      const detail = await getAccountSupportRequest(buildDb([], "0", [row(costPayer)]), "sup_1", "acc_buyer");
+      expect(list.items[0]?.return_shipping).toEqual(detail?.return_shipping);
+      expect(detail?.return_shipping).not.toHaveProperty("failure_reason");
+      return detail?.return_shipping;
+    };
+
+    expect(await read("seller")).toMatchObject({ postage_amount_cents: null, postage_currency: null });
+    expect(await read("buyer")).toMatchObject({ postage_amount_cents: 451, postage_currency: "USD" });
+
+    const seller = await getAccountSupportRequest(buildDb([], "0", [row("seller")]), "sup_1", "acc_seller");
+    expect(seller?.return_shipping).toMatchObject({ postage_amount_cents: 451, postage_currency: "USD" });
+  });
 });
 
 describe("what each party reads of a support case", () => {

@@ -32,7 +32,9 @@ body {
   color: var(--color-text);
   font: 400 1rem/1.5 var(--font-body);
 }
+/* As wide as its column: an auto margin alone would shrink a grid item to its content. */
 main {
+  width: 100%;
   max-width: 72rem;
   margin: 0 auto;
   padding: var(--space-6);
@@ -67,6 +69,7 @@ a {
 input[type="text"],
 input[type="search"],
 input[type="number"],
+:where(input:not([type]), input[type="email"], input[type="password"], input[type="tel"], input[type="url"], textarea),
 select {
   width: 100%;
   min-height: var(--control-height);
@@ -76,6 +79,7 @@ select {
   background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
+  font-weight: 400;
 }
 input[aria-invalid="true"] {
   border-color: var(--color-danger);

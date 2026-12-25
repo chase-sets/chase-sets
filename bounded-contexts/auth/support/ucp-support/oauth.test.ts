@@ -874,6 +874,156 @@ describe("UCP OAuth routes", () => {
     expect(registration.status).toBe(400);
   });
 
+  it.each([
+    "https://10.0.0.8/hooks",
+    "https://169.254.169.254/hooks",
+    "https://[::ffff:10.0.0.1]/hooks",
+    "https://user:secret@agent.example/hooks",
+    "http://localhost:4000/hooks",
+  ])("refuses to register the webhook callback %s", async (callbackUrl) => {
+    const options = createOAuthOptions({ allowLoopbackWebhookCallbacks: false });
+    const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
+
+    const registration = await app.request("/ucp/oauth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        redirect_uris: ["https://agent.example/callback"],
+        client_uri: "https://agent.example/.well-known/ucp",
+        webhook_callback_url: callbackUrl,
+      }),
+      headers: { "Content-Type": "application/json" },
+    });
+
+    expect(registration.status).toBe(400);
+    await expect(registration.json()).resolves.toEqual({
+      error: "invalid_client_metadata",
+      error_description: "webhook callback URL must be a public HTTPS address, without credentials or a fragment.",
+    });
+  });
+
+  it("keeps a stored callback when a replacement is refused, and reports a stored callback that is not accepted", async () => {
+    const options = createOAuthOptions();
+    const localDevelopment = new Hono().route(
+      "/ucp/oauth",
+      createUcpOAuthRoutes({ ...options, allowLoopbackWebhookCallbacks: true }),
+    );
+    const deployed = new Hono().route(
+      "/ucp/oauth",
+      createUcpOAuthRoutes({ ...options, allowLoopbackWebhookCallbacks: false }),
+    );
+    const registration = await localDevelopment.request("/ucp/oauth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        redirect_uris: ["https://agent.example/callback"],
+        client_uri: "https://agent.example/.well-known/ucp",
+        scope: "dev.ucp.shopping.order:read",
+        webhook_callback_url: "http://localhost:4000/hooks",
+      }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(registration.status).toBe(201);
+    const clientId = ((await registration.json()) as { client_id: string }).client_id;
+    await options.linkedPlatformAuthorizations.grant({
+      authorizationId: "lpa_stored_callback",
+      platformProfileUrl: "https://agent.example/.well-known/ucp",
+      clientId,
+      userId: actor.userId,
+      accountId: actor.accountId,
+      scopes: ["dev.ucp.shopping.order:read"],
+      accessTokenHash: "hash:access",
+      accessTokenExpiresAt: "2026-07-13T00:00:00.000Z",
+      grantedAt: "2026-07-12T00:00:00.000Z",
+    });
+    const webhookPath = "/ucp/oauth/authorizations/lpa_stored_callback/webhook";
+
+    await expect((await localDevelopment.request(webhookPath)).json()).resolves.toMatchObject({
+      webhook: { callback_url: "http://localhost:4000/hooks", callback_url_accepted: true },
+    });
+    await expect((await deployed.request(webhookPath)).json()).resolves.toMatchObject({
+      webhook: { callback_url: "http://localhost:4000/hooks", callback_url_accepted: false },
+    });
+
+    const refused = await deployed.request(webhookPath, {
+      method: "PUT",
+      body: JSON.stringify({ callback_url: "https://10.0.0.8/hooks" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toMatchObject({ error: "invalid_request" });
+    await expect((await deployed.request(webhookPath)).json()).resolves.toMatchObject({
+      webhook: { callback_url: "http://localhost:4000/hooks", callback_url_accepted: false },
+    });
+
+    const replaced = await deployed.request(webhookPath, {
+      method: "PUT",
+      body: JSON.stringify({ callback_url: "https://agent.example/hooks" }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(replaced.status).toBe(200);
+    await expect((await deployed.request(webhookPath)).json()).resolves.toMatchObject({
+      webhook: { callback_url: "https://agent.example/hooks", callback_url_accepted: true },
+    });
+  });
+
+  it("applies the loopback switch when a grant's callback is replaced", async () => {
+    const options = createOAuthOptions();
+    const localDevelopment = new Hono().route(
+      "/ucp/oauth",
+      createUcpOAuthRoutes({ ...options, allowLoopbackWebhookCallbacks: true }),
+    );
+    const deployed = new Hono().route(
+      "/ucp/oauth",
+      createUcpOAuthRoutes({ ...options, allowLoopbackWebhookCallbacks: false }),
+    );
+    const registration = await deployed.request("/ucp/oauth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        redirect_uris: ["https://agent.example/callback"],
+        client_uri: "https://agent.example/.well-known/ucp",
+        scope: "dev.ucp.shopping.order:read",
+        webhook_callback_url: "https://agent.example/hooks",
+      }),
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(registration.status).toBe(201);
+    const clientId = ((await registration.json()) as { client_id: string }).client_id;
+    await options.linkedPlatformAuthorizations.grant({
+      authorizationId: "lpa_loopback_switch",
+      platformProfileUrl: "https://agent.example/.well-known/ucp",
+      clientId,
+      userId: actor.userId,
+      accountId: actor.accountId,
+      scopes: ["dev.ucp.shopping.order:read"],
+      accessTokenHash: "hash:access",
+      accessTokenExpiresAt: "2026-07-13T00:00:00.000Z",
+      grantedAt: "2026-07-12T00:00:00.000Z",
+    });
+    const webhookPath = "/ucp/oauth/authorizations/lpa_loopback_switch/webhook";
+    const put = (app: Hono, callbackUrl: string) =>
+      app.request(webhookPath, {
+        method: "PUT",
+        body: JSON.stringify({ callback_url: callbackUrl }),
+        headers: { "Content-Type": "application/json" },
+      });
+
+    for (const callbackUrl of ["http://localhost:4000/hooks", "https://127.0.0.1/hooks", "https://[::1]/hooks"]) {
+      const refused = await put(deployed, callbackUrl);
+      expect(refused.status, callbackUrl).toBe(400);
+      await expect(refused.json()).resolves.toEqual({
+        error: "invalid_request",
+        error_description: "webhook callback URL must be a public HTTPS address, without credentials or a fragment.",
+      });
+    }
+    await expect((await deployed.request(webhookPath)).json()).resolves.toMatchObject({
+      webhook: { callback_url: "https://agent.example/hooks", callback_url_accepted: true },
+    });
+
+    expect((await put(localDevelopment, "http://localhost:4000/hooks")).status).toBe(200);
+    await expect((await deployed.request(webhookPath)).json()).resolves.toMatchObject({
+      webhook: { callback_url: "http://localhost:4000/hooks", callback_url_accepted: false },
+    });
+  });
+
   it("omits the webhook block when no callback is registered", async () => {
     const options = createOAuthOptions();
     const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
@@ -946,6 +1096,69 @@ describe("UCP OAuth routes", () => {
 
     const afterDisable = await app.request("/ucp/oauth/authorizations/lpa_webhook/webhook");
     await expect(afterDisable.json()).resolves.toEqual({ webhook: null });
+  });
+
+  it("tells the owner why the saved callback's last delivery failed, until one arrives or it is saved again", async () => {
+    const callbackUrl = "https://agent.example/hooks";
+    const delivery = (updatedAt: string, result: Readonly<Record<string, unknown>>) => ({
+      accountId: actor.accountId,
+      callbackUrl,
+      status: "pending",
+      lastError: null,
+      lastResponseStatus: null,
+      updatedAt,
+      ...result,
+    });
+    let deliveries: readonly ReturnType<typeof delivery>[] = [];
+    const listForClient = vi.fn(async () => deliveries);
+    const options = createOAuthOptions({
+      agentWebhookOutbox: { excludeRevokedGrant: async () => true, listForClient } as never,
+    });
+    const app = new Hono().route("/ucp/oauth", createUcpOAuthRoutes(options));
+    const registration = await registerClient(app, {
+      redirect_uris: ["https://agent.example/callback"],
+      scope: "dev.ucp.shopping.order:read",
+      webhook_callback_url: callbackUrl,
+    });
+    const clientId = ((await registration.json()) as { client_id: string }).client_id;
+    await options.linkedPlatformAuthorizations.grant({
+      authorizationId: "lpa_problem",
+      platformProfileUrl: "https://agent.example/.well-known/ucp",
+      clientId,
+      userId: actor.userId,
+      accountId: actor.accountId,
+      scopes: ["dev.ucp.shopping.order:read"],
+      accessTokenHash: "hash:access",
+      accessTokenExpiresAt: "2026-07-13T00:00:00.000Z",
+      grantedAt: "2026-07-12T00:00:00.000Z",
+    });
+    const problem = async () => {
+      const response = await app.request("/ucp/oauth/authorizations/lpa_problem/webhook");
+      expect(response.status).toBe(200);
+      const { webhook } = (await response.json()) as { webhook: { delivery_problem?: unknown } };
+      return webhook.delivery_problem;
+    };
+
+    await expect(problem()).resolves.toBeNull();
+    expect(listForClient).toHaveBeenLastCalledWith(clientId, 50, actor.accountId);
+
+    const failed = delivery("2099-01-01T00:00:00.000Z", {
+      lastError: "callback responded 308",
+      lastResponseStatus: 308,
+    });
+    deliveries = [failed];
+    await expect(problem()).resolves.toEqual({
+      reason: "redirected",
+      response_status: 308,
+      at: "2099-01-01T00:00:00.000Z",
+    });
+
+    deliveries = [failed, delivery("2099-01-02T00:00:00.000Z", { status: "sent", lastResponseStatus: 204 })];
+    await expect(problem()).resolves.toBeNull();
+
+    // The same address saved again: what was recorded before that says nothing about it now.
+    deliveries = [{ ...failed, updatedAt: "2000-01-01T00:00:00.000Z" }];
+    await expect(problem()).resolves.toBeNull();
   });
 
   it("exposes only account-owned webhook delivery summaries, including dead letters", async () => {
@@ -1363,6 +1576,12 @@ describe("UCP OAuth routes", () => {
     ["https://unspecified-v6.example/oauth-client.json", [{ address: "::", family: 6 }]],
     ["https://mapped-private-v6.example/oauth-client.json", [{ address: "::ffff:10.0.0.1", family: 6 }]],
     ["https://nat64-private-v6.example/oauth-client.json", [{ address: "64:ff9b::a00:1", family: 6 }]],
+    ["https://relay-anycast.example/oauth-client.json", [{ address: "192.88.99.1", family: 4 }]],
+    ["https://six-to-four-v6.example/oauth-client.json", [{ address: "2002:a00:1::1", family: 6 }]],
+    ["https://teredo-v6.example/oauth-client.json", [{ address: "2001:0:4136:e378:8000:63bf:3fff:fdd2", family: 6 }]],
+    ["https://documentation-v6.example/oauth-client.json", [{ address: "2001:db8::1", family: 6 }]],
+    ["https://192.88.99.1/oauth-client.json", undefined],
+    ["https://[2002:a00:1::1]/oauth-client.json", undefined],
     [
       "https://mixed-answers.example/oauth-client.json",
       [
@@ -2492,7 +2711,7 @@ function createOAuthOptions(overrides: Partial<Parameters<typeof createUcpOAuthR
     },
     linkedPlatformAuthorizations,
     agentGrantRevocations,
-    agentWebhookOutbox: { excludeRevokedGrant: async () => true },
+    agentWebhookOutbox: { excludeRevokedGrant: async () => true, listForClient: async () => [] },
     resolveActor: async () => actor,
     ...overrides,
   } as unknown as Parameters<typeof createUcpOAuthRoutes>[0];

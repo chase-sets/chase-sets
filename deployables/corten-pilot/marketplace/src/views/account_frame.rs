@@ -123,17 +123,33 @@ pub fn Fact<'a>(name: &'a str, value: &'a str) -> impl Render {
     }
 }
 
+/// A fact whose value is long (an email address, a list of names): it takes the list's whole row, so it
+/// is not broken in the middle to fit a column.
+#[component(css = AccountHeader)]
+pub fn WideFact<'a>(name: &'a str, value: &'a str) -> impl Render {
+    html! {
+        <div class={(FactRow, FactWide)}>
+            <dt>{name}</dt>
+            <dd>{value}</dd>
+        </div>
+    }
+}
+
 /// What can be done with a record, side by side where it fits.
 #[component(css = AccountHeader)]
 pub fn RecordActions<C: Render>(children: C) -> impl Render {
     html! { <div class={Actions}>{children}</div> }
 }
 
-/// The button that asks first: it opens the `ConfirmDialog` with the same `id`.
+/// The button that asks first: it opens the `ConfirmDialog` with the same `id`. One that `removes`
+/// access or a record is the last of its record's actions, in the color of what cannot be undone,
+/// quieter than the dialog's own button.
 #[component(css = AccountHeader)]
-pub fn AskFirst<'a>(id: &'a str, label: &'a str) -> impl Render {
+pub fn AskFirst<'a>(id: &'a str, label: &'a str, removes: bool) -> impl Render {
     html! {
-        <button class={outline()} type="button" command="show-modal" commandfor={id}>{label}</button>
+        <button class={(outline(), removes.then_some(Removes))} type="button" command="show-modal" commandfor={id}>
+            {label}
+        </button>
     }
 }
 

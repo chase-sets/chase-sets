@@ -6,6 +6,8 @@
 //! `GET /api/public-presence/policy-values`); without it the cell points to the fees page and the
 //! calculator is not drawn. The schedule is kept in the process a minute (`SCHEDULE_LIFE`), so
 //! calculations do not read the API. The competitors' fees are public-web's dated constants.
+//! What a seller keeps here is after the sales fee and after Order Protection, as Ordering takes
+//! it from an order ([`protection`]), and before shipping.
 //!
 //! The calculator is a GET form (`price`, `cards`), so it works without a script and a share
 //! link (`?price=&cards=`) opens the same comparison. With a script the form is sent as the
@@ -48,6 +50,9 @@ const EBAY_ABOVE_TIER_BPS: i64 = 235;
 const EBAY_SMALL_ORDER: i64 = 1_000;
 const EBAY_SMALL_ORDER_FEE: i64 = 30;
 const EBAY_ORDER_FEE: i64 = 40;
+
+/// Order Protection's share of an order's items (Ordering's `ORDER_PROTECTION_PERCENTAGE_BPS`).
+const ORDER_PROTECTION_BPS: i64 = 100;
 
 const MIN_PRICE: i64 = 1;
 const MAX_PRICE: i64 = 999_999;
@@ -132,12 +137,14 @@ pub fn percent(bps: i64) -> String {
 }
 
 /// The standard sales fee schedule (`toPublicMarketplaceFeeSchedule`): the rate, the fixed
-/// amount and the cap an item, in cents.
+/// amount and the cap an item, in cents, and the share of an order's items the seller puts
+/// toward Order Protection and shipping, in basis points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Schedule {
     pub bps: i64,
     pub fixed: i64,
     pub cap: i64,
+    pub allowance: i64,
 }
 
 impl Schedule {
@@ -145,13 +152,15 @@ impl Schedule {
         let value = |key: &str| {
             values.values.get(key).map(|v| &v.value).ok_or_else(|| format!("public policy value '{key}' is unavailable"))
         };
-        let bps = match value("marketplace-sales-fee.standard.bps")? {
-            Value::Number(n) => n.as_i64(),
-            Value::String(s) => s.trim().parse::<i64>().ok(),
-            _ => None,
-        }
-        .filter(|bps| (0..=10_000).contains(bps))
-        .ok_or("the public marketplace sales fee percentage is not a valid basis-point value")?;
+        let rate = |key: &str| -> Result<i64, String> {
+            match value(key)? {
+                Value::Number(n) => n.as_i64(),
+                Value::String(s) => s.trim().parse::<i64>().ok(),
+                _ => None,
+            }
+            .filter(|bps| (0..=10_000).contains(bps))
+            .ok_or_else(|| format!("public policy value '{key}' is not a valid basis-point value"))
+        };
         let money = |key: &str| -> Result<i64, String> {
             let text = match value(key)? {
                 Value::String(s) => s.clone(),
@@ -161,10 +170,21 @@ impl Schedule {
             cents(&text).ok_or_else(|| format!("public policy value '{key}' is not a money amount"))
         };
         Ok(Schedule {
-            bps,
+            bps: rate("marketplace-sales-fee.standard.bps")?,
             fixed: money("marketplace-sales-fee.standard.fixed")?,
             cap: money("marketplace-sales-fee.standard.cap")?,
+            allowance: rate("marketplace-sales-fee.shipping-allowance.bps")?,
         })
+    }
+
+    /// What Order Protection takes from the seller on an order of `total` in items
+    /// (Ordering's `calculateOrderFulfillmentEconomics`): 1% of the items, rounded up to the cent
+    /// on the order and not on each card. It is paid first from the seller's share for Order
+    /// Protection and shipping, which is that rate of the items rounded down, so a share smaller
+    /// than the 1% pays only itself. What is left of the share can go toward shipping.
+    pub fn protection(self, total: i64) -> i64 {
+        let owed = (total * ORDER_PROTECTION_BPS + 9_999) / 10_000;
+        owed.min(total * self.allowance / 10_000)
     }
 
     /// The fee on one item before the cap: the rate rounded up, as Commercial Terms quotes it.
@@ -207,11 +227,13 @@ pub fn parse_cards(input: &str) -> Option<u32> {
     text.parse().ok().filter(|n| (1..=MAX_CARDS).contains(n))
 }
 
-/// What a seller pays and keeps on one marketplace, in cents (`MarketplaceFeeOutcome`).
+/// What a seller pays and keeps on one marketplace, in cents (`MarketplaceFeeOutcome`), before
+/// shipping. Only Chase Sets takes Order Protection as its own amount.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Outcome {
     pub fee: i64,
     pub processing: i64,
+    pub protection: i64,
     pub kept: i64,
     pub capped: bool,
 }
@@ -221,11 +243,14 @@ fn floor_bps(amount: i64, bps: i64) -> i64 {
     amount * bps / 10_000
 }
 
-/// `computeChaseSetsOutcome`: no seller processing; the fee rounds up and stops at the cap.
+/// `computeChaseSetsOutcome`: no seller processing; the fee rounds up and stops at the cap, and
+/// Order Protection comes off the order.
 pub fn chase_sets(price: i64, cards: i64, schedule: Schedule) -> Outcome {
+    let total = price * cards;
     let uncapped = schedule.uncapped(price);
     let fee = uncapped.min(schedule.cap) * cards;
-    Outcome { fee, processing: 0, kept: price * cards - fee, capped: uncapped > schedule.cap }
+    let protection = schedule.protection(total);
+    Outcome { fee, processing: 0, protection, kept: total - fee - protection, capped: uncapped > schedule.cap }
 }
 
 /// `computeTcgplayerOutcome`.
@@ -234,7 +259,7 @@ pub fn tcgplayer(price: i64, cards: i64) -> Outcome {
     let uncapped = floor_bps(price, TCGPLAYER_COMMISSION_BPS);
     let fee = uncapped.min(TCGPLAYER_COMMISSION_CAP) * cards;
     let processing = floor_bps(total, TCGPLAYER_PROCESSING_BPS) + TCGPLAYER_ORDER_FEE;
-    Outcome { fee, processing, kept: total - fee - processing, capped: uncapped > TCGPLAYER_COMMISSION_CAP }
+    Outcome { fee, processing, protection: 0, kept: total - fee - processing, capped: uncapped > TCGPLAYER_COMMISSION_CAP }
 }
 
 /// `computeEbayOutcome`.
@@ -243,7 +268,7 @@ pub fn ebay(price: i64, cards: i64) -> Outcome {
     let above = (total - EBAY_TIER).max(0);
     let fee = floor_bps(total - above, EBAY_FVF_BPS) + floor_bps(above, EBAY_ABOVE_TIER_BPS);
     let processing = if total > EBAY_SMALL_ORDER { EBAY_ORDER_FEE } else { EBAY_SMALL_ORDER_FEE };
-    Outcome { fee, processing, kept: total - fee - processing, capped: false }
+    Outcome { fee, processing, protection: 0, kept: total - fee - processing, capped: false }
 }
 
 /// The calculator's two fields as the address has them (a share link's), each as typed, and a
@@ -460,7 +485,7 @@ pub(crate) async fn contact(req: Req, State(config): State<Shared>) -> HtmlResul
 mod tests {
     use super::*;
 
-    const SCHEDULE: Schedule = Schedule { bps: 800, fixed: 30, cap: 5_000 };
+    const SCHEDULE: Schedule = Schedule { bps: 800, fixed: 30, cap: 5_000, allowance: 500 };
 
     #[test]
     fn prices_and_counts_parse_as_public_web_parses_them() {
@@ -479,14 +504,15 @@ mod tests {
 
     #[test]
     fn the_outcomes_round_as_public_webs_do() {
-        // Chase Sets rounds up: 8% of $10.01 is 80.08 cents, so 81 + 30.
-        assert_eq!(chase_sets(1_001, 1, SCHEDULE), Outcome { fee: 111, processing: 0, kept: 890, capped: false });
+        // Chase Sets rounds up: 8% of $10.01 is 80.08 cents, so 81 + 30. Order Protection rounds
+        // up too: 1% of $10.01 is 10.01 cents, so 11.
+        assert_eq!(chase_sets(1_001, 1, SCHEDULE), Outcome { fee: 111, processing: 0, protection: 11, kept: 879, capped: false });
         // The cap: 8% of $1,000 + $0.30 is $80.30, capped at $50 an item.
         let capped = chase_sets(100_000, 2, SCHEDULE);
         assert_eq!((capped.fee, capped.capped), (10_000, true));
         // TCGplayer rounds down: 10.75% of $10.01 is 107.6 cents, so 107; processing 2.5% of
         // $10.01 is 25.025 cents, so 25 + 30.
-        assert_eq!(tcgplayer(1_001, 1), Outcome { fee: 107, processing: 55, kept: 839, capped: false });
+        assert_eq!(tcgplayer(1_001, 1), Outcome { fee: 107, processing: 55, protection: 0, kept: 839, capped: false });
         assert!(tcgplayer(800_000, 1).capped);
         // eBay: $10 is a small order; above $7,500 the rest is 2.35%.
         assert_eq!(ebay(1_000, 1).processing, 30);
@@ -494,6 +520,36 @@ mod tests {
         assert_eq!(ebay(400_000, 2).fee, 750_000 * 1325 / 10_000 + 50_000 * 235 / 10_000);
         // A cent's sale keeps less than nothing on TCGplayer.
         assert!(tcgplayer(1, 1).kept < 0);
+    }
+
+    #[test]
+    fn order_protection_comes_off_the_order_before_shipping() {
+        // A 5% sales fee with nothing fixed, and 5% of the items toward Order Protection and shipping.
+        let five = Schedule { bps: 500, fixed: 0, cap: 5_000, allowance: 500 };
+        // $10: a $0.50 sales fee and $0.10 Order Protection leave $9.40.
+        let ten = chase_sets(1_000, 1, five);
+        assert_eq!((ten.fee, ten.protection, ten.kept), (50, 10, 940));
+        // $50: $2.50 and $0.50 leave $47.00.
+        let fifty = chase_sets(5_000, 1, five);
+        assert_eq!((fifty.fee, fifty.protection, fifty.kept), (250, 50, 4_700));
+        // Rounded up once on the order, not on each card: three $0.99 cards are $2.97, and 1% of
+        // that is 2.97 cents, so 3. A cent a card would also be 3, so seven $0.15 cards tell the
+        // two apart: 1% of $1.05 is 1.05 cents, so 2, where a cent a card would be 7.
+        assert_eq!(five.protection(297), 3);
+        let seven = chase_sets(15, 7, five);
+        assert_eq!((seven.protection, seven.kept), (2, 105 - 7 - 2));
+        // An exact cent is not rounded further.
+        assert_eq!(five.protection(1_000), 10);
+        // The seller's share is the most the order takes: 5% of $0.19 rounds down to nothing,
+        // and a share under 1% pays only itself.
+        assert_eq!(five.protection(19), 0);
+        assert_eq!(five.protection(20), 1);
+        let thin = Schedule { allowance: 50, ..five };
+        assert_eq!(thin.protection(1_000), 5);
+        assert_eq!(chase_sets(1_000, 1, thin).kept, 1_000 - 50 - 5);
+        assert_eq!(Schedule { allowance: 0, ..five }.protection(1_000), 0);
+        // The competitors publish no separate amount for it.
+        assert_eq!((tcgplayer(1_000, 1).protection, ebay(1_000, 1).protection), (0, 0));
     }
 
     #[test]
@@ -506,9 +562,12 @@ mod tests {
             ("marketplace-sales-fee.standard.bps", json!(800)),
             ("marketplace-sales-fee.standard.fixed", json!("0.30")),
             ("marketplace-sales-fee.standard.cap", json!("50.00")),
+            ("marketplace-sales-fee.shipping-allowance.bps", json!(500)),
         ];
         assert_eq!(Schedule::read(&values(&full)), Ok(SCHEDULE));
         assert!(Schedule::read(&values(&full[..2])).is_err());
+        // Without the seller's share the calculator cannot say what Order Protection takes.
+        assert!(Schedule::read(&values(&full[..3])).is_err());
         let mut over = full.clone();
         over[0].1 = json!(10_001);
         assert!(Schedule::read(&values(&over)).is_err());

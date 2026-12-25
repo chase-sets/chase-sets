@@ -228,7 +228,7 @@ export function serviceChoices(
 }
 
 /** Ship-to as a label prints it: case, spacing and Unicode form never make two addresses differ. */
-function normalized(value: string | null | undefined) {
+export function normalized(value: string | null | undefined) {
   return (value ?? "").normalize("NFKC").trim().replace(/\s+/g, " ").toUpperCase();
 }
 
