@@ -479,7 +479,10 @@ function sumFeeAmounts(
     seller_payout_amount: string;
   }>[],
   fieldName:
-    "marketplace_sales_fee_amount" | "marketplace_checkout_fee_amount" | "seller_net_amount" | "seller_payout_amount",
+    | "marketplace_sales_fee_amount"
+    | "marketplace_checkout_fee_amount"
+    | "seller_net_amount"
+    | "seller_payout_amount",
 ) {
   return sumMoneyAmounts(
     orders.map((order) =>
@@ -818,7 +821,8 @@ type SavedCheckoutInstrumentAttemptStarted = Readonly<{
 }> &
   SavedCheckoutInstrumentAttemptTarget;
 type SavedCheckoutInstrumentAttemptReceipt =
-  Readonly<{ setupReferenceId: string }> | Readonly<{ instrumentId: string; auditId: string | null }>;
+  | Readonly<{ setupReferenceId: string }>
+  | Readonly<{ instrumentId: string; auditId: string | null }>;
 type SavedCheckoutInstrumentAttemptHistory =
   | Readonly<{ state: "absent" }>
   | Readonly<{ state: "fresh" | "started"; started: SavedCheckoutInstrumentAttemptStarted }>
