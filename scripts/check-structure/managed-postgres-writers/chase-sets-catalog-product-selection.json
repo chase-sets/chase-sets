@@ -1,0 +1,11 @@
+{
+  "dir": "bounded-contexts/catalog/support/request-support/product-selection",
+  "holds": "Catalog's product selection reads an item, its Blueprint and its Options.",
+  "manifest": "b716938f2d8b40b29d1437de3438c619b058c1a19403026619fa457f822573a3",
+  "through": ["chase-sets-event-store"],
+  "consumers": {
+    "src/incumbent_tests.rs": "2409c06d9fa4f33366bab92e9cc31c5bfc48378fd6adc975dfedc641978b1df6",
+    "src/lib.rs": "2da58e90480eff0e20aca73431c24e152da4cfecf241fb100b73d14efa99e5a1",
+    "src/rules.rs": "462b1285b9d5539e482a8e9349558ee18013b92141979593d5be20238a58b2a7"
+  }
+}

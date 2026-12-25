@@ -1,0 +1,179 @@
+//! What a write tells its caller about the events it stored, so that a later read can wait for
+//! them. `writeConsistencyHeaders` in api-mounts.ts, and the encodings of contracts/http.
+
+use chase_sets_event_store::Stored;
+use chase_sets_projection_runner::js;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fmt::Write as _,
+    sync::{Arc, Mutex, PoisonError},
+};
+
+/// A receipt becomes part of a redirect and then a request header, and nginx refuses an answer
+/// whose headers pass 4 KB.
+const LONGEST_RECEIPT: usize = 2_000;
+const LONGEST_IDS: usize = 1_000;
+
+#[derive(Debug)]
+struct Commit {
+    context: &'static str,
+    position: i64,
+    event: String,
+}
+
+/// Every event a request has committed, in order. Only what is committed belongs here: an event of
+/// a transaction that rolls back never happened.
+#[derive(Clone, Debug, Default)]
+pub struct Commits(Arc<Mutex<Vec<Commit>>>);
+
+impl Commits {
+    pub fn record(&self, context: &'static str, stored: &[Stored]) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(stored.iter().map(|event| Commit {
+                context,
+                position: event.position,
+                event: event.id.clone(),
+            }));
+    }
+
+    /// The answer's headers. None for a request that stored nothing. They go on an error answer
+    /// too, since what it committed first has happened.
+    pub fn headers(&self) -> Vec<(&'static str, String)> {
+        let commits = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(highest) = commits.iter().map(|commit| commit.position).max() else {
+            return Vec::new();
+        };
+        let mut sources: BTreeMap<&str, (i64, Vec<&str>)> = BTreeMap::new();
+        let mut ids: Vec<&str> = Vec::new();
+        for commit in commits.iter() {
+            let (position, events) = sources.entry(commit.context).or_default();
+            *position = commit.position.max(*position);
+            for list in [events, &mut ids] {
+                if !list.contains(&commit.event.as_str()) {
+                    list.push(&commit.event);
+                }
+            }
+        }
+        let mut headers = vec![
+            ("chase-sets-consistency", "eventual".to_owned()),
+            ("chase-sets-commit-position", highest.to_string()),
+            ("chase-sets-commit-receipt", receipt(sources)),
+        ];
+        let ids = ids.join(",");
+        if ids.len() <= LONGEST_IDS {
+            headers.push(("chase-sets-commit-event-ids", ids));
+        }
+        headers
+    }
+}
+
+/// `encodeCommitReceipt`: while it is too long, the sources with the most events leave their ids
+/// out and are waited for by position alone.
+fn receipt(mut sources: BTreeMap<&str, (i64, Vec<&str>)>) -> String {
+    loop {
+        let listed: Vec<Value> = sources
+            .iter()
+            .map(|(context, (position, events))| {
+                json!({
+                    "sourceContextName": context,
+                    "maxGlobalPosition": position.to_string(),
+                    "eventIds": events,
+                })
+            })
+            .collect();
+        let encoded = encode(&js::stringify(&Value::Array(listed)));
+        let most = sources
+            .values()
+            .map(|(_, events)| events.len())
+            .max()
+            .unwrap_or(0);
+        if encoded.len() <= LONGEST_RECEIPT || most == 0 {
+            return encoded;
+        }
+        for (_, events) in sources.values_mut() {
+            if events.len() == most {
+                events.clear();
+            }
+        }
+    }
+}
+
+/// `encodeURIComponent`.
+fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 2);
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stored(position: i64, id: String) -> Stored {
+        Stored {
+            id,
+            version: 1,
+            position,
+            kind: "a.b".into(),
+            payload: json!({}),
+            metadata: json!({}),
+            performed_by_user_id: "usr_1".into(),
+            for_account_id: "acc_1".into(),
+        }
+    }
+
+    fn header(commits: &Commits, name: &str) -> Option<String> {
+        let found = commits.headers().into_iter().find(|(key, _)| *key == name);
+        found.map(|(_, value)| value)
+    }
+
+    #[test]
+    fn a_request_that_stored_nothing_says_nothing() {
+        assert!(Commits::default().headers().is_empty());
+    }
+
+    /// The expected receipt is `encodeCommitReceipt`'s for the same sources.
+    #[test]
+    fn a_write_names_every_source_once_with_its_highest_position() {
+        let commits = Commits::default();
+        commits.record(
+            "collections",
+            &[stored(7, "evt_1".into()), stored(8, "evt_2".into())],
+        );
+        commits.clone().record("auth", &[stored(3, "evt_3".into())]);
+        assert_eq!(
+            commits.headers(),
+            [
+                ("chase-sets-consistency", "eventual".to_owned()),
+                ("chase-sets-commit-position", "8".to_owned()),
+                (
+                    "chase-sets-commit-receipt",
+                    "%5B%7B%22sourceContextName%22%3A%22auth%22%2C%22maxGlobalPosition%22%3A%223%22%2C%22eventIds%22%3A%5B%22evt_3%22%5D%7D%2C%7B%22sourceContextName%22%3A%22collections%22%2C%22maxGlobalPosition%22%3A%228%22%2C%22eventIds%22%3A%5B%22evt_1%22%2C%22evt_2%22%5D%7D%5D".to_owned()
+                ),
+                ("chase-sets-commit-event-ids", "evt_1,evt_2,evt_3".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_long_receipt_keeps_positions_and_drops_the_longest_list_of_ids() {
+        let commits = Commits::default();
+        let many: Vec<_> = (0..60).map(|n| stored(n, format!("evt_{n:026}"))).collect();
+        commits.record("collections", &many);
+        commits.record("auth", &[stored(99, "evt_a".into())]);
+        let receipt = header(&commits, "chase-sets-commit-receipt").unwrap();
+        assert!(receipt.len() <= LONGEST_RECEIPT);
+        assert!(receipt.contains("evt_a") && !receipt.contains("evt_0"));
+        assert!(receipt.contains("%2259%22"), "{receipt}");
+        assert_eq!(header(&commits, "chase-sets-commit-event-ids"), None);
+    }
+}

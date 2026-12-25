@@ -1,0 +1,209 @@
+//! JavaScript's conversions of a value from a body or a header, so that both hosts read the same
+//! text and the same number.
+
+use chase_sets_projection_runner::js;
+use serde_json::Value;
+
+/// `JSON.parse` of a body's text: decoded as a `Response` does, with bad bytes replaced and a byte
+/// order mark dropped. Refused too: half of a surrogate pair, a number no double holds, and more
+/// than 128 levels of nesting.
+pub fn parse(bytes: &[u8]) -> Option<Value> {
+    let text = String::from_utf8_lossy(bytes);
+    serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).ok()
+}
+
+/// `decodeURIComponent`. None where it throws.
+pub fn decode_uri_component(text: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut run = Vec::new();
+    let mut rest = text;
+    while let Some(next) = rest.chars().next() {
+        if next == '%' {
+            let digits = rest.get(1..3)?;
+            if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return None;
+            }
+            run.push(u8::from_str_radix(digits, 16).ok()?);
+            rest = &rest[3..];
+            continue;
+        }
+        out.push_str(std::str::from_utf8(&run).ok()?);
+        run.clear();
+        out.push(next);
+        rest = &rest[next.len_utf8()..];
+    }
+    out.push_str(std::str::from_utf8(&run).ok()?);
+    Some(out)
+}
+
+/// `String(value)`. None where it throws: an object with a `toString` of its own, at any depth
+/// of an array.
+pub fn string(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Array(items) => {
+            let items = items.iter().map(|item| match item {
+                Value::Null => Some(String::new()),
+                item => string(item),
+            });
+            Some(items.collect::<Option<Vec<_>>>()?.join(","))
+        }
+        Value::Object(fields) => {
+            (!fields.contains_key("toString")).then(|| "[object Object]".to_owned())
+        }
+        Value::Number(number) if number.as_f64() == Some(0.0) => Some("0".to_owned()),
+        value => Some(js::stringify(value)),
+    }
+}
+
+/// `String(value ?? "")`.
+pub fn text(value: Option<&Value>) -> Option<String> {
+    match value {
+        None | Some(Value::Null) => Some(String::new()),
+        Some(value) => string(value),
+    }
+}
+
+/// `Number(value)`, which is NaN for what is no number. None where it throws, as `string` does.
+pub fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Null => Some(0.0),
+        Value::Bool(value) => Some(f64::from(u8::from(*value))),
+        Value::Number(number) => number.as_f64(),
+        value => string(value).map(|text| number_of(&text)),
+    }
+}
+
+/// `Number(text)`.
+pub fn number_of(text: &str) -> f64 {
+    let text = js::trim(text);
+    if text.is_empty() {
+        return 0.0;
+    }
+    for (radix, prefixes) in [(16, ["0x", "0X"]), (8, ["0o", "0O"]), (2, ["0b", "0B"])] {
+        if let Some(digits) = prefixes.iter().find_map(|prefix| text.strip_prefix(prefix)) {
+            if digits.is_empty() || !digits.chars().all(|digit| digit.is_digit(radix)) {
+                return f64::NAN;
+            }
+            return u128::from_str_radix(digits, radix).map_or(f64::INFINITY, |whole| whole as f64);
+        }
+    }
+    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    // Rust also reads `inf`, `nan` and every other casing of `Infinity`.
+    if unsigned != "Infinity" && !unsigned.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+        return f64::NAN;
+    }
+    text.parse().unwrap_or(f64::NAN)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn same(left: f64, right: f64) -> bool {
+        left == right || (left.is_nan() && right.is_nan())
+    }
+
+    /// The expected values are Node 24's.
+    #[test]
+    fn a_value_becomes_the_text_and_the_number_it_is_in_javascript() {
+        for (given, text, value) in [
+            ("null", "null", 0.0),
+            ("true", "true", 1.0),
+            ("1.50", "1.5", 1.5),
+            ("1e21", "1e+21", 1e21),
+            ("-0", "0", 0.0),
+            (r#""a""#, "a", f64::NAN),
+            ("[]", "", 0.0),
+            (r#"[1,[2,null],"x"]"#, "1,2,,x", f64::NAN),
+            ("[7]", "7", 7.0),
+            ("{}", "[object Object]", f64::NAN),
+            (r#"{"valueOf":1}"#, "[object Object]", f64::NAN),
+        ] {
+            let given: Value = serde_json::from_str(given).unwrap();
+            assert_eq!(string(&given).as_deref(), Some(text));
+            assert!(same(number(&given).unwrap(), value), "{given}");
+        }
+        for throws in [r#"{"toString":1}"#, r#"[{"toString":1}]"#] {
+            let throws: Value = serde_json::from_str(throws).unwrap();
+            assert_eq!((string(&throws), number(&throws)), (None, None));
+        }
+        assert_eq!(text(None).as_deref(), Some(""));
+        assert_eq!(text(Some(&Value::Null)).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_text_becomes_the_number_it_is_in_javascript() {
+        let nan = f64::NAN;
+        for (text, value) in [
+            ("", 0.0),
+            ("  ", 0.0),
+            (" 12 ", 12.0),
+            ("+5", 5.0),
+            ("-5", -5.0),
+            ("1_000", nan),
+            ("0x1F", 31.0),
+            ("-0x1", nan),
+            ("0b11", 3.0),
+            ("0o17", 15.0),
+            ("0x", nan),
+            ("0x+1", nan),
+            ("0b2", nan),
+            ("0x1FFFFFFFFFFFFFF", 144_115_188_075_855_870.0),
+            ("Infinity", f64::INFINITY),
+            ("-Infinity", f64::NEG_INFINITY),
+            ("infinity", nan),
+            ("inf", nan),
+            ("nan", nan),
+            ("1e3", 1000.0),
+            (".5", 0.5),
+            ("5.", 5.0),
+            (".", nan),
+            ("1e", nan),
+            ("\u{feff}7", 7.0),
+            ("1 2", nan),
+            ("1e999", f64::INFINITY),
+        ] {
+            assert!(same(number_of(text), value), "{text:?} {}", number_of(text));
+        }
+    }
+
+    #[test]
+    fn a_body_is_read_as_its_text() {
+        assert_eq!(
+            parse(b"\xef\xbb\xbf{\"a\":\"\xff\"}").unwrap()["a"],
+            "\u{fffd}"
+        );
+        for refused in [
+            "",
+            "{",
+            "{'a':1}",
+            "[1,]",
+            "1 2",
+            r#"{"a":"\ud800"}"#,
+            "1e999",
+        ] {
+            assert_eq!(parse(refused.as_bytes()), None, "{refused}");
+        }
+        assert_eq!(parse(b" 1 "), Some(serde_json::json!(1)));
+    }
+
+    #[test]
+    fn an_escape_is_decoded_or_refused() {
+        for (text, decoded) in [
+            ("a%20b", Some("a b")),
+            ("%E2%82%AC\u{e9}", Some("\u{20ac}\u{e9}")),
+            ("a+b", Some("a+b")),
+            ("%", None),
+            ("%4", None),
+            ("%4\u{e9}", None),
+            ("%zz", None),
+            ("%+1", None),
+            ("%E2%82", None),
+            ("%E2x%82%AC", None),
+            ("%ED%A0%80", None),
+        ] {
+            assert_eq!(decode_uri_component(text).as_deref(), decoded, "{text}");
+        }
+    }
+}

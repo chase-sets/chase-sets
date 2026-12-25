@@ -1,0 +1,110 @@
+# Platform API native host
+
+The Rust host for `deployables/platform-api`. It answers the bounded contexts it is told to and
+relays every other request to the TypeScript API, unchanged apart from per-connection headers. No
+image, chart or environment names it, and without `PLATFORM_API_NATIVE_CONTEXTS` it only relays.
+
+## What a request passes
+
+In the TypeScript API, in order (`src/app.ts`, `buildPlatformApiApp`):
+
+1. The error handler around everything: a `*DomainError` is 400 `validation_failed`, a concurrency
+   conflict 409 `concurrency_conflict`, anything else 500 `internal_error`. The shape is
+   `{"error":{"code","message"}}`.
+2. Request logging, metrics and the trace context.
+3. Routes with rules of their own: the receipt lookup actor on `/api/channels/staff/*`, the
+   connector audit on `/api/channels/*`, health, `/internal/*`, the platform actor on projections,
+   `/mcp` and `/ucp/*`, and `/api/realtime`, which resolves its own actor and leases a stream.
+4. Two fixed answers: a landing deployment refuses `POST /api/auth/register`, and
+   `/api/catalog/operator-session` is `no-store`.
+5. The actor, on every mount that requires one. An agent's bearer token is tried first, otherwise the
+   session cookie, then a bearer session token, then the guest checkout cookie. A connector's token
+   names nobody. The session or grant is looked up by the token's hash, and then the user, account
+   and membership. The permissions are those of the role, cut down to the scopes of a grant. Without
+   an actor the request goes on, and the context's routes refuse it.
+6. The closed checkout on `/api/marketplace`, Catalog's permissions, and the evidence window's
+   admission of a purchase.
+7. Write consistency, which sets the `Chase-Sets-Commit-*` headers, and read consistency, which
+   makes a `GET` wait for the projections it names if the caller sent them back.
+8. The context's own routes: permission, rate limits, body and schema, idempotency.
+
+Here, for a route this host owns (`src/native.rs`):
+
+1. The relay layer matches method and path. A path written with an escape, a backslash, a dot
+   segment, an empty segment or a trailing slash is never native.
+2. Logging, metrics and the trace context.
+3. Corten: a host name that is not in `HOSTS`, `localhost` or an IP address is refused (421), so is
+   a write from another site (403), and an answer takes at most 30 seconds.
+4. The caller (`chase-sets-auth-request-actor`), then the route's permission. Any failure to look
+   the caller up is 500, never a caller without a session. A route open to everyone looks up nobody.
+5. The wait for the projections a read names, for `HEAD` as for `GET`.
+6. The handler: its own limits, then the body, up to 1 MiB (413 beyond that), then the command. Each
+   context recognizes a repeated command itself. A write runs to its end when its caller leaves.
+7. The commit headers, on an error too if something was committed before it.
+
+## How a route moves
+
+The host stands in front of the TypeScript API and relays what it does not own.
+
+The other candidate was to let the ingress send path prefixes to the native host. It cannot
+divide this API. Of 991 routes, eight contexts share `/api/marketplace` (352 routes) and 36 routes
+lie under another context's parameter prefix, so a prefix would move several contexts at once or
+need a list of regular expressions beside the code. An ingress does not see the method either, so
+a context could not move its reads before its writes. The Corten apps and the workers call the API
+inside the cluster (`CHASE_SETS_INTERNAL_API_ORIGIN`) and never pass the ingress. The price of the
+relay is one more process every request depends on, and one more hop. Relaying the other way, from
+TypeScript to native, was not chosen: it adds the same hop and leaves the old host in front until
+the end.
+
+Per context:
+
+1. Its crate exports a `Context` and is listed in `CONTEXTS` in `src/lib.rs`. Its parity spec has
+   passed. A browser extension that calls the context needs its origin among the allowed ones.
+   Nothing changes yet.
+2. The host is deployed as a relay only, and the callers of the TypeScript API are pointed at it.
+   This happens once, and undoing it is pointing them back.
+3. `PLATFORM_API_NATIVE_CONTEXTS` names the context, in staging first. Both servers read and append
+   to the same tables under the same locks, so requests may be split between them during a rollout.
+4. When nothing has been handed back for long enough, the TypeScript routes are removed.
+
+Handing back is configuration: take the context out of `PLATFORM_API_NATIVE_CONTEXTS`, or name
+single routes in `PLATFORM_API_NATIVE_EXCEPT` (`POST /api/collections/account/list-additions`).
+There is no data to convert. A name that is not known stops the process at its start, so a
+misspelled hand-back cannot pass for one.
+
+## Configuration
+
+1. `PLATFORM_API_UPSTREAM`: the TypeScript API, `http://host:port`. Required.
+2. `PLATFORM_API_NATIVE_CONTEXTS` and `PLATFORM_API_NATIVE_EXCEPT`: comma-separated. Empty by default.
+3. `HOSTS`: every name the API is called by, the internal service name too. Required with a context.
+4. `DATABASE_URL_<CONTEXT>`, or `DATABASE_URL`: for each enabled context, the contexts it reads,
+   and always Auth, Identity and Platform Operations (sessions, permissions, rate limits).
+5. `DATABASE_POOL_*` and `READ_CONSISTENCY_*`: the TypeScript API's settings of the same names. A
+   value that is not a positive number stops the start.
+6. `PORT`: 6182 by default.
+
+`/health/live` and `/health/ready` are about this process only. `/api/health` is the TypeScript
+API's and is relayed.
+
+## Database access
+
+What the host's login needs whichever context it answers. A context's own README adds to it.
+
+1. In Auth, `SELECT` on `auth_identity_accounts`, `auth_identity_memberships`,
+   `auth_identity_user_memberships`, `auth_identity_users`, `event_store_events`,
+   `identity_guest_checkout_tokens` and `identity_session_tokens`.
+2. In Identity, `SELECT` on `identity_linked_platform_authorizations`.
+3. In Platform Operations, `SELECT` on `platform_policy_documents`.
+
+## What a caller sees
+
+For the routes this host owns:
+
+1. Answers carry `Cache-Control: private, no-cache` and Corten's security headers.
+2. A request over 30 seconds is ended with 408 or 503.
+3. The keys of a JSON object may come in another order than from the TypeScript API.
+4. Events hold the ids of the request's trace only where `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+
+For relayed requests: the status, headers and bytes are the TypeScript API's. If it does not
+answer, the caller gets 502 `upstream_unavailable`, and a write that was already sent may have
+taken effect.
