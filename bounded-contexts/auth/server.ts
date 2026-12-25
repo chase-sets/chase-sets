@@ -88,7 +88,7 @@ export {
   agentWebhookRegistrationSchemaSql,
   buildAgentOrderWebhookProjectionHandlers,
   createAgentWebhookDispatcher,
-  createFetchAgentWebhookSender,
+  createPinnedAgentWebhookSender,
   createPostgresAgentWebhookOutbox,
   generateAgentWebhookSigningSecret,
   mapOrderLifecycleEventToOrderUpdate,
