@@ -7615,6 +7615,11 @@ export const mcpToolCatalog = [
               type: "string",
               description: "Available balance amount.",
             },
+            prepaid_balance_amount: {
+              type: "string",
+              description:
+                "Money added by card and not yet spent. It pays for purchases and labels before available balance, is never paid out to a bank, and can only go back to the card it came from.",
+            },
           },
         },
       },
@@ -7707,7 +7712,12 @@ export const mcpToolCatalog = [
               },
               funds_status: {
                 type: "string",
-                description: "Funds status.",
+                description:
+                  "Funds status: pending, available, or prepaid for an entry that moved only money added by card.",
+              },
+              prepaid_amount: {
+                type: "string",
+                description: "The part of the amount that moved money added by card.",
               },
             },
           },

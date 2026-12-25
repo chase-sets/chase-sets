@@ -61,18 +61,21 @@ const migrationIds = [
 
 // Fixed Settlement lifecycle evidence at abb4857e, plus the Settlement hold projection wiring in index.ts and the
 // unlogged projection migration without the dropped velocity source table, and the policy document stream version
-// column with its ledger, which index.ts spreads last.
+// column with its ledger, which index.ts spreads last. Prepaid Balance adds the wallet funding source handlers and
+// their kept-fact store to index.ts, three additive wallet read-model columns with boot expansions and a migration,
+// the prepaid items and kept funding facts tables, a retention exemption for the items, and Prepaid Balance in the
+// liability sum.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
-  "bounded-contexts/settlement/index.ts": "c5c8f0fec3c66f4c69372e88b89eb49af2f1eef54e6a046c63d07bd54b41fcf1",
+  "bounded-contexts/settlement/index.ts": "8e844bfed878ab95e3fa36dcc6595ec80a3920f30088f24fa874cb84f04c47d8",
   "bounded-contexts/settlement/support/runtime-support/schema.ts":
     "2274e4327827a68c647aa383821fe93b6157dadfceba961918ebbe3fe88ca7be",
   "bounded-contexts/settlement/support/runtime-support/unlogged-projection-migrations.ts":
     "56108e18c26ef81dd582536493c83cdbec04befc41751cddb08e88d64f9f155b",
   "bounded-contexts/settlement/support/runtime-support/retention-policy.ts":
-    "26eeeb90a1a35cc56857dc8f2ab5bcc7cfdf9fd5a080b3e27ed9a861023e9380",
+    "f8679678c0d30f3e0502ba52e4e96b8cd9df8044b73e88ad87f48e877aa9f27d",
   "bounded-contexts/settlement/features/wallets/read-model/schema.ts":
-    "92ebd2e79e8db4eab53b591782abbd6b53ce1648fffda74b4e8b781650e01ef6",
+    "5251150d6199d43716684ab3190ccd826e3354d467c6a28c52be0a37f3f1354c",
   "bounded-contexts/settlement/features/wallets/read-model/wallet-adjustment-schema.ts":
     "824578ded8157062918cab45d3d456f61f819ec6337df52979ce647f6311eb7d",
   "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-schema.ts":
@@ -88,7 +91,7 @@ const composedSources = {
   "bounded-contexts/settlement/features/liability-allocation/read-model/liability-allocation-schema.ts":
     "cefa38d290c93a4f58fe0f998eb0a07b0010d1d80623ee7b69283836923150d2",
   "bounded-contexts/settlement/features/liability-reconciliation/read-model/liability-reconciliation.ts":
-    "a26c692a86936b80f95347e6039a7ca7ebece7433ba3fe10a54bdb35a2946658",
+    "d0c343e60f54121d430df50768199f30d6d26848595b24e4b7671e77cfd34489",
   "bounded-contexts/settlement/features/payout-readiness/read-model/schema.ts":
     "18c137e6be5fcd9492b53deb24631ad64542e1126e96acbc1e7a928ff8b2ddc2",
   "infrastructure/event-core-postgres/index.ts": "f573ef2f50ac4717ea37bf8098b92a3e4ece6c8405a4c794af0592a2c9111924",

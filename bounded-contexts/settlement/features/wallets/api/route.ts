@@ -1,3 +1,4 @@
+import { parseTypedIdBoundary, TypedIdBoundaryDomainError } from "@chase-sets/http/typed-id";
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { SettlementApiEnv } from "../../../api";
@@ -56,7 +57,50 @@ export function createWalletRoutes(services: WalletServices) {
     }
 
     const wallet = await services.getWallet(access.actor.accountId);
-    return c.json(wallet);
+    // One figure a page can offer for a purchase, so it never adds balances up itself.
+    return c.json({ ...wallet, spendable_balance_amount: await services.getSpendableBalanceAmount(wallet) });
+  });
+
+  /**
+   * Operator view of Prepaid Balance work across accounts: refund reservations that have not ended,
+   * paid refunds the wallet did not debit, lost disputes not yet taken back, how many Wallet
+   * Funding facts are still kept from a time Prepaid Balance was off, and which of them are held
+   * for an operator instead of being applied.
+   */
+  app.get("/wallet/prepaid/attention", async (c) => {
+    const access = requireWalletAccess(c, "payouts.reconcile");
+    if (access.response) {
+      return access.response;
+    }
+    const result = await services.listOpenPrepaidItems({
+      limit: Number(c.req.query("limit") ?? 50),
+      offset: Number(c.req.query("offset") ?? 0),
+    });
+    return c.json({
+      prepaid_balance_enabled: services.prepaidBalanceEnabled(),
+      kept_funding_fact_count: result.kept_funding_fact_count,
+      held_funding_fact_count: result.held_funding_fact_count,
+      held_funding_facts: result.held_funding_facts,
+      items: result.items,
+      total: result.total,
+      count: result.items.length,
+    });
+  });
+
+  /** Operator view of one account's Prepaid Balance, read from its wallet stream. */
+  app.get("/wallet/prepaid/accounts/:accountId", async (c) => {
+    const access = requireWalletAccess(c, "payouts.reconcile");
+    if (access.response) {
+      return access.response;
+    }
+    try {
+      return c.json(
+        await services.getPrepaidBalance(parseTypedIdBoundary(c.req.param("accountId"), "acc", "accountId")),
+      );
+    } catch (error) {
+      if (error instanceof TypedIdBoundaryDomainError) return c.json(error.body, 400);
+      throw error;
+    }
   });
 
   app.get("/wallet/entries", async (c) => {

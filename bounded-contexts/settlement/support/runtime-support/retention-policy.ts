@@ -24,6 +24,12 @@ export const settlementRetentionSweeps: readonly BcRetentionSweep[] = [
 
 export const settlementRetentionExemptions: readonly BcRetentionExemption[] = [
   {
+    tableName: "settlement_wallet_prepaid_items",
+    owner: "settlement",
+    reason:
+      "Refund reservations, refund exceptions and lost disputes on added funds are an operator's accounting record and require archive policy.",
+  },
+  {
     tableName: "settlement_provider_operations",
     owner: "settlement",
     reason: "Payout provider operation history is accounting evidence and requires archive policy.",

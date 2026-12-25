@@ -169,6 +169,19 @@
       "projectionHandlerSetNames": ["settlement-liability-allocation-reserve-projection"]
     },
     {
+      "sourceContextName": "payments",
+      "projectionName": "settlement-wallet-funding-source-projection",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": [
+        "payments.wallet-funding-captured",
+        "payments.wallet-funding-refunded",
+        "payments.wallet-funding-dispute-recorded"
+      ],
+      "order": 14,
+      "projectionHandlerSetNames": ["settlement-wallet-funding-source-projection"]
+    },
+    {
       "sourceContextName": "platform-operations",
       "projectionName": "settlement-support-hold-lifecycle-projection",
       "subscriptionVersion": 1,
@@ -330,6 +343,14 @@
     {
       "projectionName": "settlement-liability-allocation-reserve-projection",
       "sourceContextNames": ["platform-operations"],
+      "ownedTables": [],
+      "sideEffectOnly": true,
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "settlement-wallet-funding-source-projection",
+      "sourceContextNames": ["payments"],
       "ownedTables": [],
       "sideEffectOnly": true,
       "requiredDuringBootstrap": false,

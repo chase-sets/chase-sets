@@ -22413,10 +22413,18 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
                 "provider_failure_code": null, "provider_payout_reference": if status == "completed" { Some("po_1") } else { None } })
     };
     Some(match (method.as_str(), uri.path()) {
-        ("GET", "/api/settlement/wallet") => Json(json!({
-            "account_id": "acc_seller", "currency_code": "usd", "available_balance_amount": "26.83", "pending_balance_amount": "106.96",
-        }))
-        .into_response(),
+        ("GET", "/api/settlement/wallet") => {
+            let mut wallet = json!({
+                "account_id": "acc_seller", "currency_code": "usd", "available_balance_amount": "26.83", "pending_balance_amount": "106.96",
+                "prepaid_balance_amount": "0.00", "spendable_balance_amount": "26.83",
+            });
+            // `busy_banker` also added $40.00 by card.
+            if session == "busy_banker" {
+                wallet["prepaid_balance_amount"] = json!("40.00");
+                wallet["spendable_balance_amount"] = json!("66.83");
+            }
+            Json(wallet).into_response()
+        }
         ("GET", "/api/settlement/wallet/entries") => {
             let entry = |id: &str, kind: &str, direction: &str, amount: &str, more: Value| {
                 let mut entry = json!({ "ledger_entry_id": id, "kind": kind, "direction": direction, "amount": amount,
@@ -22426,7 +22434,11 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
                 entry.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
                 entry
             };
-            Json(json!({ "items": [
+            let added = (session == "busy_banker").then(|| {
+                entry("led_wallet_funding_wfp_1", "wallet-funding", "credit", "40.00", json!({ "funds_status": "prepaid" }))
+            });
+            let count = 9 + added.iter().count();
+            let items: Vec<Value> = added.into_iter().chain([
                 entry("led_purchase", "platform-purchase", "debit", "10.00", json!({ "payment_id": "pay_1" })),
                 entry("led_moving", "payout", "debit", "10.00", json!({ "payout_id": "pyo_moving" })),
                 entry("led_paid", "payout", "debit", "10.00", json!({ "payout_id": "pyo_paid" })),
@@ -22437,8 +22449,8 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
                 entry("led_adj", "adjustment", "credit", "30.00",
                     json!({ "funds_status": "pending", "adjustment_display_reference": "WADJ-1", "posted_at": "2026-10-21T15:00:00.000Z" })),
                 entry("led_sale", "sale", "credit", "56.83", json!({ "order_id": "ord_sold", "posted_at": "2026-10-20T15:00:00.000Z" })),
-            ], "total": 9, "count": 9 }))
-            .into_response()
+            ]).collect();
+            Json(json!({ "items": items, "total": count, "count": count })).into_response()
         }
         ("GET", "/api/settlement/payouts") => {
             let complete = session != "busy_banker";
@@ -22879,6 +22891,16 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
     assert!(shown.contains("Payment dispute Oct 23, 2026 −$12.00 See sale"), "a dispute names the sale it is about: {shown}");
     assert!(html.contains(r#"href="/account/sales/ord_sold""#), "{html}");
     assert!(!shown.contains("Estimated by") && !shown.contains("Next payout") && !html.contains("data-blocked-payout"), "{html}");
+    // Money this account added by card is its own figure beside the available balance, with its activity.
+    assert!(shown.contains("Available balance $26.83"), "added money is not part of what can be paid out: {shown}");
+    assert!(
+        shown.contains("Prepaid balance $40.00 Money you added by card. It pays for purchases and shipping labels first. It isn’t paid out to your bank."),
+        "{shown}"
+    );
+    assert!(shown.contains("Money added by card Oct 23, 2026 +$40.00"), "{shown}");
+    // An account that never added money sees no such line.
+    let (_, _, html) = pilot.send(get(MONEY, Some("banker"))).await;
+    assert!(!text(&html).contains("Prepaid balance"), "{html}");
 
     let (status, _, _) = pilot.send(get(MONEY, Some("buyer"))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "without payouts.view");
@@ -22887,6 +22909,37 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
     assert!(
         headers[header::LOCATION].to_str().unwrap().starts_with("/sign-in?returnTo=%2Faccount%2Fdesk%2Fmoney"),
         "{headers:?}"
+    );
+}
+
+#[test]
+fn a_wallet_offers_one_balance_to_spend_and_names_added_money_only_when_there_is_some() {
+    let read = |body: Value| serde_json::from_value::<crate::api::Wallet>(body).unwrap();
+    // An answer from before added money: the available balance is what a purchase can use.
+    let earlier = read(json!({ "available_balance_amount": "25.00", "currency_code": "usd" }));
+    assert_eq!((earlier.balance(), earlier.added_funds()), ("25.00", None));
+    // Added money and available balance are offered as one amount, Settlement's own figure.
+    let funded = read(json!({
+        "available_balance_amount": "5.00", "currency_code": "usd", "prepaid_balance_amount": "10.00",
+        "spendable_balance_amount": "15.00",
+    }));
+    assert_eq!((funded.balance(), funded.added_funds()), ("15.00", Some("10.00")));
+    // Money owed comes off what added money can buy; the page never adds the two up itself.
+    let owing = read(json!({
+        "available_balance_amount": "-4.00", "currency_code": "usd", "prepaid_balance_amount": "10.00",
+        "spendable_balance_amount": "6.00",
+    }));
+    assert_eq!(owing.balance(), "6.00");
+    // No added money is no line, and an amount that is not money falls back to the available balance.
+    let none = read(json!({
+        "available_balance_amount": "25.00", "currency_code": "usd", "prepaid_balance_amount": "0.00",
+        "spendable_balance_amount": "not money",
+    }));
+    assert_eq!((none.balance(), none.added_funds()), ("25.00", None));
+    // The screen's JSON for an account without added money is what it was.
+    assert_eq!(
+        serde_json::to_value(&earlier).unwrap(),
+        json!({ "available_balance_amount": "25.00", "currency_code": "usd", "pending_balance_amount": "" })
     );
 }
 

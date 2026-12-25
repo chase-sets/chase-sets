@@ -122,6 +122,7 @@ import {
   createPaymentsUcpPublicHandoff,
   preflightPaymentStart,
   type PaymentsServices,
+  type PrepaidRefundAuthority,
   type WalletFundingEligibilityResolver,
 } from "@chase-sets/payments/server";
 import { getLockedFeeListingCohortSummary, createMarketplacePolicyConsoleSource } from "@chase-sets/marketplace/server";
@@ -158,6 +159,7 @@ import {
   createSellerCheckoutRiskReader,
   createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
+  createSettlementPrepaidRefundAuthority,
   createMountedSettlementPayoutReviewHoldPort,
   createSettlementPublicPolicySources,
   getProtectionReserveSummary,
@@ -578,6 +580,13 @@ export function createPlatformApiHost(
         ? ({
             channelLabelFunding: createSettlementChannelLabelFunding(settlementPool),
           } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding }>)
+        : {}),
+      // Settlement's wallet stream is the only authority for refunding added funds to a card. Without
+      // a Settlement database Payments keeps its own default, which refuses every refund.
+      ...(settlementPool
+        ? ({
+            prepaidRefundAuthority: createSettlementPrepaidRefundAuthority(settlementPool),
+          } satisfies Readonly<{ prepaidRefundAuthority: PrepaidRefundAuthority }>)
         : {}),
       ...(walletFundingEligibilityResolver ? { walletFundingEligibilityResolver } : {}),
       ...(checkoutProcessingFeePolicyResolver ? { checkoutProcessingFeePolicyResolver } : {}),

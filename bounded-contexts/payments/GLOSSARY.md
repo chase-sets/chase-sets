@@ -270,3 +270,7 @@ Notes:
 
 - The record is loaded once per process by the API host; the observation endpoint reports it with one request-time `observedAt` instant.
 - `observedAt` carries no uniqueness guarantee: two requests served while the clock has not advanced legitimately report the same instant.
+
+## Wallet Funding Dispute
+
+A **Wallet Funding Dispute** is a card dispute on a Wallet Funding Payment. Payments records it as opened, won or lost, with the disputed amount and the processor's dispute fee. Only a lost dispute moves money: Settlement takes the disputed amount and the fee back from the account.
