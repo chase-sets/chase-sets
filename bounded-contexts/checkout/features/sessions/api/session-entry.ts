@@ -17,6 +17,7 @@ import {
   CheckoutDomainError,
   createCheckoutProductDescriptor,
   normalizeShippingOption,
+  summarizeCheckoutProductSelection,
   type CheckoutVersionSchema,
   type ShippingOption,
 } from "../../../support/runtime-support/common";
@@ -128,16 +129,26 @@ function replayedEntry(replay: CheckoutEntryAttemptReplay): CheckoutSessionCreat
 
 export function createCheckoutSessionEntryServices(
   deps: SessionEntryDeps,
-): Pick<CheckoutSessionServices, "createFromCart" | "createBuyNow" | "createOfferIntent" | "resolveEntryAttempt"> {
-  async function validateCatalogSelection(
+): Pick<
+  CheckoutSessionServices,
+  "createFromCart" | "createBuyNow" | "createOfferIntent" | "describeCatalogLine" | "resolveEntryAttempt"
+> {
+  /** Checks the product against Checkout's catalog copy and returns the words that copy gives it. */
+  async function resolveCatalogLine(
     params: Readonly<{
       catalogItemId: string;
       productId: string;
       selectedOptions: readonly { dimensionId: string; optionId: string }[];
     }>,
   ) {
-    const result = await deps.db.query<{ catalog_item_id: string; status: string; product_schema: unknown }>(
-      `SELECT catalog_item_id, status, product_schema
+    const result = await deps.db.query<{
+      catalog_item_id: string;
+      title: string;
+      subtitle: string | null;
+      status: string;
+      product_schema: unknown;
+    }>(
+      `SELECT catalog_item_id, title, subtitle, status, product_schema
        FROM checkout_catalog_items
        WHERE catalog_item_id = $1`,
       [params.catalogItemId],
@@ -146,17 +157,25 @@ export function createCheckoutSessionEntryServices(
     if (!catalogItem) throw new CheckoutDomainError("Catalog item not found.");
     if (catalogItem.status !== "active")
       throw new CheckoutDomainError("Checkout lines may only reference active catalog items.");
+    const productSchema =
+      typeof catalogItem.product_schema === "object" && catalogItem.product_schema !== null
+        ? (catalogItem.product_schema as CheckoutVersionSchema)
+        : null;
     const descriptor = createCheckoutProductDescriptor({
       catalogItemId: params.catalogItemId,
-      productSchema:
-        typeof catalogItem.product_schema === "object" && catalogItem.product_schema !== null
-          ? (catalogItem.product_schema as CheckoutVersionSchema)
-          : null,
+      productSchema,
       selection: params.selectedOptions,
     });
     if (params.productId.trim() !== descriptor.productId)
       throw new CheckoutDomainError("Checkout line product id does not match the selected options.");
-    return descriptor;
+    return {
+      descriptor,
+      words: {
+        itemTitle: catalogItem.title,
+        itemSubtitle: catalogItem.subtitle ?? null,
+        productSummary: summarizeCheckoutProductSelection(productSchema, descriptor.selection),
+      },
+    };
   }
 
   async function startSession(
@@ -286,6 +305,7 @@ export function createCheckoutSessionEntryServices(
   }
 
   return {
+    describeCatalogLine: async (params) => (await resolveCatalogLine(params)).words,
     resolveEntryAttempt: async ({ accountId, entryAttempt }) => {
       const replay = await resolveCheckoutEntryAttempt(deps.eventStore, accountId, entryAttempt);
       return replay ? replayedEntry(replay) : null;
@@ -348,7 +368,7 @@ export function createCheckoutSessionEntryServices(
         lockedListingId,
         fulfillmentPreviewRevision: params.fulfillmentPreviewRevision,
       });
-      const descriptor = await validateCatalogSelection(params);
+      const { descriptor, words } = await resolveCatalogLine(params);
       return startSession(
         {
           accountId: params.accountId,
@@ -367,10 +387,8 @@ export function createCheckoutSessionEntryServices(
               cartLineId: null,
               catalogItemId: params.catalogItemId,
               productId: descriptor.productId,
-              itemTitle: params.itemTitle,
-              itemSubtitle: params.itemSubtitle,
+              ...words,
               selectedOptions: descriptor.selection,
-              productSummary: params.productSummary,
               quantity: params.quantity,
               fulfillmentMode:
                 params.fulfillmentMode === "locked-listing" || lockedListingId ? "locked-listing" : "optimize",
@@ -384,7 +402,7 @@ export function createCheckoutSessionEntryServices(
       );
     },
     createOfferIntent: async (params, context) => {
-      const descriptor = await validateCatalogSelection(params);
+      const { descriptor, words } = await resolveCatalogLine(params);
       return startSession(
         {
           accountId: params.accountId,
@@ -399,10 +417,8 @@ export function createCheckoutSessionEntryServices(
               cartLineId: null,
               catalogItemId: params.catalogItemId,
               productId: descriptor.productId,
-              itemTitle: params.itemTitle,
-              itemSubtitle: params.itemSubtitle,
+              ...words,
               selectedOptions: descriptor.selection,
-              productSummary: params.productSummary,
               offerPriceAmount: params.offerPriceAmount,
               offerPriceCurrencyCode: params.offerPriceCurrencyCode,
               quantity: params.quantity,

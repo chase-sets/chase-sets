@@ -2661,6 +2661,11 @@ describe("platform api app wiring", () => {
             createBuyNow,
             resolveEntryAttempt: vi.fn(async () => null),
             firstPreviewShippingAddress: vi.fn(async () => null),
+            describeCatalogLine: vi.fn(async () => ({
+              itemTitle: "Charizard",
+              itemSubtitle: null,
+              productSummary: null,
+            })),
             createOfferIntent: vi.fn(),
             selectShippingOption: vi.fn(),
             selectOptimizationGoal: vi.fn(),

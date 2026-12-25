@@ -107,7 +107,7 @@
       },
       {
         "key": "submitted-offers",
-        "label": "Submitted Offers",
+        "label": "Your offers",
         "href": "/account/offers/submitted",
         "order": 240,
         "visibility": "signed-in",

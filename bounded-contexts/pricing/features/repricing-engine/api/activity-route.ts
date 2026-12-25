@@ -5,16 +5,25 @@ import type { PricingApiEnv } from "../../../api";
 import { getAccountRepricingPolicy } from "../../repricing-policies/read-model/queries";
 import { repricingManagementPolicy } from "../domain/management-policy";
 import { getRepricingAttentionSummary, listRepricingActivity, repricingActivityFilters } from "./activity";
+import { withListingNames, type SellerListingNamesReader } from "./activity-listings";
 import { withShippingBenefit, withShippingThreshold } from "./shipping-benefit";
 
 export function createRepricingActivityServices({
   db,
   policies,
-}: Readonly<{ db: PgQueryable; policies: Pick<PolicyRuntime, "resolvePolicy"> }>) {
+  sellerListingNames,
+}: Readonly<{
+  db: PgQueryable;
+  policies: Pick<PolicyRuntime, "resolvePolicy">;
+  sellerListingNames?: SellerListingNamesReader | undefined;
+}>) {
   return {
     getAccountRepricingPolicy: (accountId: string, policyId: string) =>
       getAccountRepricingPolicy(db, { accountId, policyId }),
-    activity: (input: Parameters<typeof listRepricingActivity>[1]) => listRepricingActivity(db, input),
+    activity: async (input: Parameters<typeof listRepricingActivity>[1]) => {
+      const page = await listRepricingActivity(db, input);
+      return { ...page, rows: await withListingNames(input.accountId, page.rows, sellerListingNames) };
+    },
     attention: async (accountId: string, now: string) =>
       getRepricingAttentionSummary(db, {
         accountId,

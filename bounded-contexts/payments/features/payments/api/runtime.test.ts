@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
@@ -26,6 +26,7 @@ import {
 } from "@chase-sets/event-core-postgres";
 import {
   ProviderAdapterError,
+  ProviderTimeoutError,
   ProviderWebhookError,
   type ProviderWebhookTelemetryEvent,
 } from "@chase-sets/http/provider-errors";
@@ -36,6 +37,7 @@ import type {
   ProcessorPaymentReconciliationResult,
 } from "@chase-sets/payment-processing";
 import { createStripePaymentProcessorGateway } from "@chase-sets/stripe-payments";
+import { STRIPE_REQUEST_TIMEOUT_MS } from "@chase-sets/stripe-config";
 import { PaymentCreateRejected } from "@chase-sets/platform-runtime/evidence-window-provider-write-executor";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -1602,6 +1604,16 @@ describe("payment runtime", () => {
     await deliver();
     expect(await state()).toMatchObject({ refundedAmount: "3.00", refundRequests: [] });
     expect(facts()).toEqual(["payments.refund-issued", "payments.payment-refunded"]);
+  });
+
+  it("asks for redelivery of a refund whose request is not recorded yet", async () => {
+    const { deliver, state, facts } = await refundWebhookFixture(false);
+    const refundId = "rfd_synthetic_webhook" as RefundId;
+
+    await expect(deliver({ refundId })).rejects.toMatchObject({ failureClass: "handler-failure", retryable: true });
+
+    expect(facts()).toEqual([]);
+    expect((await state()).refundedAmount).toBe("0.00");
   });
 
   it("commits the early fraud refund reservation before submitting and ignores redelivery", async () => {
@@ -5013,5 +5025,126 @@ describe("payment runtime", () => {
         }),
       ],
     });
+  });
+});
+
+describe("reading many Stripe objects while one gets no answer", () => {
+  const answers = new Map<string, unknown>();
+  const requested: string[] = [];
+  const stripe = createStripePaymentProcessorGateway({
+    secretKey: "sk_test_synthetic",
+    publishableKey: "pk_test_synthetic",
+    webhookSecret: "whsec_synthetic",
+    apiBaseUrl: "https://stripe.synthetic.test",
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    answers.clear();
+    requested.length = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>((url, init) => {
+        const reference = new URL(String(url)).pathname.split("/").at(-1)!;
+        requested.push(reference);
+        if (answers.has(reference)) return Promise.resolve(Response.json(answers.get(reference)));
+        return new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+        });
+      }),
+    );
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  async function afterTimeout(work: Promise<unknown>) {
+    let outcome: unknown = "still waiting";
+    void work.then(
+      (value) => (outcome = value),
+      (error: unknown) => (outcome = error),
+    );
+    await vi.advanceTimersByTimeAsync(STRIPE_REQUEST_TIMEOUT_MS);
+    return outcome;
+  }
+
+  it("goes on to the next payment and leaves the unanswered one for the next run", async () => {
+    const payment = (id: string) => ({
+      ...existingPaymentRow(),
+      payment_id: `pay_${id}`,
+      processor_payment_reference: `pi_${id}`,
+    });
+    const { db, reconciliationSummaries } = createReconciliationDb({
+      paymentsNeedingReconciliation: () => [payment("silent"), payment("answers")],
+    });
+    answers.set("pi_answers", {
+      id: "pi_answers",
+      status: "requires_payment_method",
+      metadata: { payment_id: "pay_answers" },
+    });
+    const services = createPaymentRuntime({
+      eventStore: createUnusedEventStore(),
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      processorGateway: stripe,
+    });
+
+    const outcome = await afterTimeout(services.scanPaymentsNeedingReconciliation({ limit: 10 }, context));
+
+    expect(outcome).toMatchObject({ checked: 2, repaired: 0 });
+    expect(requested).toEqual(["pi_silent", "pi_answers"]);
+    expect(reconciliationSummaries.at(-1)).toMatchObject({
+      attention_items: [
+        { payment_id: "pay_silent", reason: "Provider payment lookup failed." },
+        { payment_id: "pay_answers", reason: expect.not.stringContaining("lookup failed") },
+      ],
+    });
+  });
+
+  it("refreshes the other saved payment methods, then says the refresh was not complete", async () => {
+    const instrument = (id: string) => ({
+      instrument_id: `sci_${id}`,
+      account_id: "acc_buyer",
+      payment_method_category: "card",
+      provider: "stripe",
+      provider_customer_reference: "cus_buyer",
+      provider_reference: `pm_${id}`,
+      display_label: "Saved card",
+      confirmation_experience: "off-session-token",
+      readiness: "ready",
+      allow_redisplay: "always",
+      consent_id: "consent_1",
+      consent_text: "Save for future checkout.",
+      removed_at: null,
+      is_default: false,
+      created_at: "2026-04-29T00:00:00.000Z",
+      updated_at: "2026-04-29T00:00:00.000Z",
+    });
+    const db = createOrderInputDb({ savedCheckoutInstrumentRows: [instrument("a_silent"), instrument("b_answers")] });
+    answers.set("pm_b_answers", {
+      id: "pm_b_answers",
+      type: "card",
+      customer: "cus_buyer",
+      allow_redisplay: "always",
+      card: { brand: "visa", last4: "4242" },
+    });
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    const services = createPaymentRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      processorGateway: stripe,
+    });
+
+    const outcome = await afterTimeout(
+      services.reconcileSavedCheckoutInstruments({ accountId: "acc_buyer" as never }, context),
+    );
+
+    expect(outcome).toBeInstanceOf(ProviderTimeoutError);
+    const rows = new Map(db.readSavedCheckoutInstruments().map((row) => [row.instrument_id, row]));
+    expect(rows.get("sci_a_silent")).toMatchObject({ readiness: "ready", display_label: "Saved card" });
+    expect(rows.get("sci_b_answers")?.display_label).not.toBe("Saved card");
+    expect(readAllEvents().map((event) => event.eventType)).toEqual(["payments.checkout-affordances-published"]);
   });
 });

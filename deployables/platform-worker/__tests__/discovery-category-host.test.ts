@@ -4154,8 +4154,8 @@ describe("platform-worker category host wiring", () => {
     );
     // Every dispatcher takes the startup admission, so category, search, picker and shared group passes share it.
     expect(host.split("control: input.control, admission, logger: input.logger, }")).toHaveLength(5);
-    // So does each job, but for the notification dispatchers, which share one of their own.
-    expect(host).toContain("admission: nativeJobWaits(name) ? dispatchAdmission : admission,");
+    // So does each job, but for those that can take a minute, which share one of their own.
+    expect(host).toContain("admission: nativeJobRunsApart(name) ? dispatchAdmission : admission,");
   });
 
   it("never accepts an unversioned host in deployed wiring", () => {

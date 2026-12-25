@@ -29,6 +29,7 @@ export const catalogWakeRegistryEntry = registryEntry({
     "channels:channel-catalog-publication-facts",
     "channels:channel-listing-desired-state-reaction",
     "checkout:checkout-catalog-item-projection",
+    "checkout:checkout-catalog-picture-projection",
     "checkout:checkout-marketplace-listing-options-projection",
     "collections:collections-catalog-product-projection",
     "discovery:discovery-category-projection",
