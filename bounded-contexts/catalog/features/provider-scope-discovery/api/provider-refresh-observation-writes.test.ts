@@ -105,6 +105,25 @@ describe("what a provider refresh keeps when it fails part way", () => {
   });
 });
 
+describe("a provider refresh whose outcome cannot be recorded", () => {
+  it("ends as failed instead of stopping the providers after it", async () => {
+    const harness = refreshHarness(2);
+    const query = harness.store.db.query.bind(harness.store.db);
+    Object.assign(harness.store.db, {
+      query: async (sql: string, params?: readonly unknown[]) => {
+        if (sql.includes("SET last_run_completed_at")) throw new Error("connection lost");
+        return query(sql, params);
+      },
+    });
+
+    await expect(harness.refresh()).resolves.toMatchObject({
+      status: "failed",
+      observationCount: 2,
+      errorMessage: "The refresh could not be recorded: connection lost",
+    });
+  });
+});
+
 describe("a provider refresh that meets another writer", () => {
   const deadlock = Object.assign(new Error("deadlock detected"), { code: "40P01" });
   const refusedAppend = createEventStoreError("concurrency_conflict", "Retryable Postgres conflict.", {

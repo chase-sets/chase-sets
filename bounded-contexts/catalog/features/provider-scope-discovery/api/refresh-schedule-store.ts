@@ -159,13 +159,13 @@ export async function claimDueProviderRefreshes(
   return result.rows.map(toScheduleRecord);
 }
 
-// A scheduled run names the turn it was claimed for. When another run has started since, that
-// one's outcome is the newer, and the older run leaves it alone.
+// A run names the turn it took. When another run has taken one since, that run's outcome is
+// the newer, and the older run leaves it alone.
 export async function recordProviderRefreshRun(
   db: PgQueryable,
   input: Readonly<{
     providerKey: string;
-    scheduledTurn?: Date | null;
+    turn?: Date;
     status: ProviderRefreshRunStatus;
     observationCount: number;
     errorMessage?: string | null;
@@ -190,7 +190,7 @@ export async function recordProviderRefreshRun(
       input.observationCount,
       input.errorMessage?.trim() || null,
       input.triggeredBy,
-      input.scheduledTurn?.toISOString() ?? null,
+      input.turn?.toISOString() ?? null,
     ],
   );
 }

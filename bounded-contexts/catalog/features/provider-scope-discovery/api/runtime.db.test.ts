@@ -838,43 +838,35 @@ INSERT INTO catalog_provider_scope_observations (
     expect(schedule).toMatchObject({ lastRunStatus: "succeeded", lastRunError: null, lastRunTriggeredBy: "user:test" });
   });
 
-  it("records a scheduled run that started while an older manual run was still going", async () => {
+  it("gives a manual run the provider's turn while it runs, until a newer run takes it", async () => {
     let released = () => {};
     const waiting = new Promise<void>((resolve) => (released = resolve));
     let asked = () => {};
     const askedOnce = new Promise<void>((resolve) => (asked = resolve));
-    const { runtime } = buildRuntime({
+    const older = buildRuntime({
       optionPagesByQueryKind: {},
       queryIntegrationOptions: async () => {
         asked();
         await waiting;
-        return optionPage([]);
+        throw new Error("the older run failed");
       },
-    });
-    let scheduledReleased = () => {};
-    const scheduledWaiting = new Promise<void>((resolve) => (scheduledReleased = resolve));
-    let scheduledAsked = () => {};
-    const scheduledAskedOnce = new Promise<void>((resolve) => (scheduledAsked = resolve));
-    const later = buildRuntime({
-      optionPagesByQueryKind: {},
-      queryIntegrationOptions: async () => {
-        scheduledAsked();
-        await scheduledWaiting;
-        throw new Error("the newer run failed");
-      },
-    }).runtime;
-
-    const manual = runtime.runProviderRefreshNow({ providerKey: "tcgdex", context: TEST_CONTEXT });
+    }).runtime.runProviderRefreshNow({ providerKey: "tcgdex", context: TEST_CONTEXT, triggeredBy: "user:older" });
     await askedOnce;
-    const scheduled = later.processScheduledRefresh({ context: TEST_CONTEXT, now: new Date(Date.now() + 1_000) });
-    await scheduledAskedOnce;
+
+    const { runtime } = buildRuntime({ optionPagesByQueryKind: {} });
+    await expect(runtime.processScheduledRefresh({ context: TEST_CONTEXT })).resolves.toMatchObject({
+      providersDue: 0,
+    });
+    await runtime.runProviderRefreshNow({ providerKey: "tcgdex", context: TEST_CONTEXT, triggeredBy: "user:newer" });
     released();
-    await expect(manual).resolves.toMatchObject({ status: "succeeded" });
-    scheduledReleased();
-    await expect(scheduled).resolves.toMatchObject({ failures: 1 });
+    await expect(older).resolves.toMatchObject({ status: "failed" });
 
     const schedule = (await runtime.listRefreshSchedules()).find((entry) => entry.providerKey === "tcgdex");
-    expect(schedule).toMatchObject({ lastRunStatus: "failed", lastRunError: "the newer run failed" });
+    expect(schedule).toMatchObject({
+      lastRunStatus: "succeeded",
+      lastRunError: null,
+      lastRunTriggeredBy: "user:newer",
+    });
   });
 
   it("keeps nothing of a set whose mapping could not be written, and proposes it on the next run", async () => {

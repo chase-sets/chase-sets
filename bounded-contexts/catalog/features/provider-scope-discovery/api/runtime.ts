@@ -219,7 +219,6 @@ export function createProviderScopeDiscoveryRuntime(
     context: EventStoreContext;
     triggeredBy: string;
     now: Date;
-    scheduledTurn: Date | null;
   }): Promise<ProviderScopeRefreshProviderResult> {
     let observationCount = 0;
     let newObservationCount = 0;
@@ -230,16 +229,16 @@ export function createProviderScopeDiscoveryRuntime(
       status: ProviderScopeRefreshProviderResult["status"],
       errorMessage: string | null = null,
     ): Promise<ProviderScopeRefreshProviderResult> {
-      const { providerKey, triggeredBy, scheduledTurn } = input;
-      await recordProviderRefreshRun(db, {
-        providerKey,
-        status,
-        observationCount,
-        errorMessage,
-        triggeredBy,
-        scheduledTurn,
-      });
-      return { providerKey, status, observationCount, newObservationCount, mappingsProposed, errorMessage };
+      const { providerKey, triggeredBy, now: turn } = input;
+      const result = { providerKey, status, observationCount, newObservationCount, mappingsProposed, errorMessage };
+      try {
+        await recordProviderRefreshRun(db, { providerKey, status, observationCount, errorMessage, triggeredBy, turn });
+        return result;
+      } catch (error) {
+        // The other providers' turns are taken too, so their runs still go on.
+        const reason = error instanceof Error ? error.message : "unknown reason";
+        return { ...result, status: "failed", errorMessage: `The refresh could not be recorded: ${reason}` };
+      }
     }
 
     // Read one provider at a time, so a profile that cannot be read fails its own provider only.
@@ -479,7 +478,6 @@ export function createProviderScopeDiscoveryRuntime(
             context: input.context,
             triggeredBy,
             now,
-            scheduledTurn: now,
           }),
         );
       }
@@ -499,30 +497,28 @@ export function createProviderScopeDiscoveryRuntime(
       const now = new Date();
       const scanId = createId("job");
       await reconcileProviderRefreshSchedules(db, cadenceConfig);
+      const profileVersions = await ports.listProfileVersions();
 
-      const result = await refreshProvider({
-        providerKey,
-        profileVersions: await ports.listProfileVersions(),
-        scanId,
-        context: input.context,
-        triggeredBy: input.triggeredBy ?? "manual",
-        now,
-        scheduledTurn: null,
-      });
-
-      // A manual run also settles the next scheduled slot so an operator
-      // kicking a provider does not cause a double pull moments later.
+      // A manual run takes the provider's turn, so an operator kicking a provider
+      // does not cause a double pull while it runs or moments later.
       const cadence = getProviderRefreshCadence(providerKey, cadenceConfig);
       await db.query(
         `UPDATE catalog_provider_refresh_schedule
          SET next_run_at = $2::timestamptz + make_interval(secs => $3 / 1000.0),
-             last_run_started_at = GREATEST(last_run_started_at, $2::timestamptz),
+             last_run_started_at = $2::timestamptz,
              updated_at = now()
          WHERE provider_key = $1`,
         [providerKey, now.toISOString(), cadence.intervalMs],
       );
 
-      return result;
+      return refreshProvider({
+        providerKey,
+        profileVersions,
+        scanId,
+        context: input.context,
+        triggeredBy: input.triggeredBy ?? "manual",
+        now,
+      });
     },
 
     listRefreshSchedules: async () => {
