@@ -1158,6 +1158,10 @@
   flex: none;
   margin: 0;
 }
+/* The amount we lead with is as large as the ones it is compared with. */
+.kept {
+  font-size: inherit;
+}
 .draft .note {
   flex: 1 1 16rem;
 }

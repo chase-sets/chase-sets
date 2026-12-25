@@ -321,7 +321,9 @@ fn SampleOrder(t: HomeMsg) -> impl Render {
                         <th scope="row">{t.home_collection_total()}</th>
                         <td>{&split}</td>
                         <td>
-                            <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Solid }}>{&together}</span>
+                            <span class={(Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Solid }, Kept)}>
+                                {&together}
+                            </span>
                         </td>
                     </tr>
                 </tbody>
@@ -662,7 +664,7 @@ fn Fees(t: HomeMsg) -> impl Render {
                         <tr>
                             <th scope="row">{t.home_seller_economics_comparison_row_you_keep_label()}</th>
                             <td>
-                                <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Solid }}>
+                                <span class={(Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Solid }, Kept)}>
                                     {t.home_seller_economics_comparison_row_you_keep_chase_sets()}
                                 </span>
                             </td>

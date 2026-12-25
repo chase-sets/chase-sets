@@ -172,6 +172,10 @@
 .table tbody th {
   font-weight: 600;
 }
+/* The amount we lead with is as large as the two it is compared with. */
+.kept {
+  font-size: inherit;
+}
 .calculator {
   display: grid;
   gap: var(--space-3);
@@ -228,6 +232,9 @@
   }
   .results .table thead th:first-child {
     white-space: normal;
+  }
+  .results .kept {
+    padding-inline: var(--space-1);
   }
 }
 .group {
