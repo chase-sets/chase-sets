@@ -550,8 +550,8 @@ describe("owning hosted job identity", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(fetchImpl.mock.calls[0][0]).toContain("/runs/123/attempts/1/jobs?per_page=100");
   });
-  it("resolves the exact E2E matrix owner without borrowing a sibling or Static job", async () => {
-    const jobName = "E2E Tests (marketplace_browse,marketplace_seller)";
+  it("resolves the exact named owner without borrowing a sibling, and refuses any other job", async () => {
+    const jobName = "Synthetic browser installer timeout";
     const fetchImpl = vi.fn(async () => ({
       ok: true,
       json: async () => ({ total_count: 2, jobs: [job, { ...job, id: 789, name: jobName }] }),
@@ -561,7 +561,7 @@ describe("owning hosted job identity", () => {
       jobId: "789",
     });
     await expect(
-      resolveInstallerIdentity(authority, fetchImpl, { jobName: "E2E Tests (PRIVATE INPUT)", write: () => {} }),
+      resolveInstallerIdentity(authority, fetchImpl, { jobName: "E2E Tests (marketplace_browse)", write: () => {} }),
     ).rejects.toThrow("invalid-environment");
   });
   it.each([
@@ -906,7 +906,7 @@ describe("owning hosted job identity", () => {
     expect(seed.on.push.branches).toEqual(["main"]);
     expect(seed.on.push.paths).toContain(path);
     expect(seed.on.push.paths).toContain("pnpm-lock.yaml");
-    expect(seed.permissions).toEqual({ actions: "read", contents: "read" });
+    expect(seed.permissions).toEqual({ contents: "read" });
     const seedJob = seed.jobs.seed;
     expect(seedJob.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
     expect(seedJob.steps[0].with).toEqual({ ref: "${{ github.sha }}", "persist-credentials": false });
@@ -925,20 +925,9 @@ describe("owning hosted job identity", () => {
     expect(install.if).toBe("steps.cache.outputs.cache-hit != 'true'");
     expect(install.run).toBe(step(e2eJob, install.name).run);
     expect(install["timeout-minutes"]).toBe(step(e2eJob, install.name)["timeout-minutes"]);
-    expect(install.env.PLAYWRIGHT_INSTALL_POLICY).toBe("e2e-acquisition");
-    expect(install.env.PLAYWRIGHT_INSTALL_JOB_NAME).toBe(seedJob.name);
-
-    const readOwner = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ total_count: 1, jobs: [{ ...job, name: seedJob.name }] }),
-    }));
-    const write = () => {};
-    await expect(resolveInstallerIdentity(authority, readOwner, { jobName: seedJob.name, write })).resolves.toEqual(
-      identity,
-    );
-    await expect(
-      resolveInstallerIdentity(authority, readOwner, { jobName: `${seedJob.name} lookalike`, write }),
-    ).rejects.toThrow("invalid-environment");
-    expect(readOwner).toHaveBeenCalledTimes(1);
+    expect(install.env).toEqual({
+      ...step(e2eJob, install.name).env,
+      PLAYWRIGHT_INSTALL_SITE: "platform-e2e-browser-cache",
+    });
   });
 });

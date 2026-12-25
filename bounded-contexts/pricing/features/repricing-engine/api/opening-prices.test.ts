@@ -125,6 +125,23 @@ describe("opening prices for unlisted stock", () => {
     expect(prices.map((price) => price.amount)).toEqual(["15.00", "900.00"]);
   });
 
+  it("prices every item when one floor asks for more than double its cost", async () => {
+    const { priceUnlistedStock } = services({
+      policies: [
+        {
+          id: "rpp_all",
+          rules: [
+            rule({ floor: { mode: "cost-basis-plus-margin", marginPercent: 150, absoluteFallbackAmount: "1.00" } }),
+          ],
+        },
+      ],
+      costs: { inv_cheap: "2.00" },
+      estimates: { cheap: "3.00", other: "9.00" },
+    });
+    const prices = await priceUnlistedStock({ sellerAccountId: "acc_1", items: [stock("cheap"), stock("other")] });
+    expect(prices.map((price) => price.amount)).toEqual(["5.00", "9.00"]);
+  });
+
   it("keeps to the seller's rules while a halt stops their price changes", async () => {
     const { priceUnlistedStock, statements } = services({
       policies: [{ id: "rpp_all", rules: [rule({ floor: { mode: "absolute", amount: "8.00" } })] }],

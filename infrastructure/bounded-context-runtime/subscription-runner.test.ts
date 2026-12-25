@@ -2800,7 +2800,7 @@ describe("bounded context subscription runner", () => {
     expect(getCheckpointStore(targetPool).get(runner.checkpointKey)).toBe("0");
   });
 
-  it("keeps a markerless zero checkpoint initialized without rewriting it while idle", async () => {
+  it("restores a missing zero marker without rewriting the idle checkpoint", async () => {
     const sourcePool = createMockPool();
     const targetPool = createMockPool();
     const runner = createSubscriptionRunner("target", targetPool as never, sourcePool as never, {
@@ -2814,9 +2814,15 @@ describe("bounded context subscription runner", () => {
     await runner.runOnce();
     expect(runner.getStatus().initialized).toBe(true);
     const query = targetPool.query.bind(targetPool);
-    vi.spyOn(targetPool, "query").mockImplementation(async (sql, params) => {
+    let marker: "0" | null = null;
+    const querySpy = vi.spyOn(targetPool, "query").mockImplementation(async (sql, params) => {
       if (String(sql).includes("recovery_global_position")) {
-        return { rows: [{ last_global_position: "0", recovery_global_position: null }] };
+        return { rows: [{ last_global_position: "0", recovery_global_position: marker }] };
+      }
+      if (String(sql).startsWith("INSERT INTO event_projection_recovery_markers")) {
+        expect(params).toEqual([runner.checkpointKey]);
+        marker = "0";
+        return { rows: [] };
       }
       return query(sql, params);
     });
@@ -2827,6 +2833,11 @@ describe("bounded context subscription runner", () => {
     });
     expect(runner.getStatus()).toMatchObject({ initialized: true, recoveryRequired: false });
     expect(getCheckpointWriteCountStore(targetPool).get(runner.checkpointKey)).toBe(1);
+    expect(marker).toBe("0");
+    await runner.runOnce();
+    expect(
+      querySpy.mock.calls.filter(([sql]) => String(sql).startsWith("INSERT INTO event_projection_recovery_markers")),
+    ).toHaveLength(1);
   });
 
   it.each([1, 2])("first partial cascade stays uninitialized and pinned (batch=%s)", async (eventCount) => {

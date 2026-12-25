@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PostageLabelProviderError, labelDocumentType } from ".";
+import { PostageLabelProviderError, PostageLiveModeError, PostageRateChangedError, labelDocumentType } from ".";
 import type { PostageLabelProvider } from ".";
 
 describe("postage label provider contract", () => {
@@ -42,6 +42,13 @@ describe("postage label provider contract", () => {
     } satisfies PostageLabelProvider;
 
     expect(provider.providerName).toBe("contract-test");
+  });
+
+  it("says nothing was bought only when that is certain", () => {
+    const rate = { message: "The price changed.", quotedAmountCents: 499, currentAmountCents: 525 };
+    expect(new PostageLabelProviderError({ kind: "provider", message: "No answer." }).nothingBought).toBe(false);
+    expect(new PostageRateChangedError(rate).nothingBought).toBe(true);
+    expect(new PostageLiveModeError({ message: "Live postage is off." }).nothingBought).toBe(true);
   });
 
   it("classifies provider capability failures without provider-specific payloads", () => {

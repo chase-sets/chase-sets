@@ -583,7 +583,96 @@ describe("EasyPost postage adapter", () => {
       fetch: fetch as typeof globalThis.fetch,
     });
 
-    await expect(provider.purchaseUspsLabel(sampleRequest)).rejects.toThrow("Invalid address.");
+    await expect(provider.purchaseUspsLabel(sampleRequest)).rejects.toMatchObject({
+      message: "Invalid address.",
+      kind: "provider",
+      nothingBought: true,
+    });
+  });
+
+  it("says nothing was bought only when it failed before the buy", async () => {
+    const failing = (buys: boolean) =>
+      createEasyPostPostageLabelProvider({
+        apiKey: "EZTK_test",
+        fetch: (async (input: RequestInfo | URL) => {
+          if (!buys || String(input).endsWith("/buy")) throw new TypeError("fetch failed");
+          return Response.json({
+            id: "shp_provider_1",
+            mode: "test",
+            rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" }],
+          });
+        }) as typeof globalThis.fetch,
+      });
+    await expect(failing(false).purchaseUspsLabel(sampleRequest)).rejects.toMatchObject({
+      message: "EasyPost did not answer. Nothing was bought.",
+      nothingBought: true,
+    });
+    await expect(
+      failing(true).purchaseUspsLabel({ ...sampleRequest, sender: { ...sampleRequest.sender, city: " " } }),
+    ).rejects.toMatchObject({ message: "City is required.", nothingBought: true });
+    await expect(failing(true).purchaseUspsLabel(sampleRequest)).rejects.not.toHaveProperty("nothingBought", true);
+  });
+
+  it("never waits for a purchase or its lookup without an end", async () => {
+    const waits: [string, boolean][] = [];
+    const provider = createEasyPostPostageLabelProvider({
+      apiKey: "EZTK_test",
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input).split("/").at(-1)!;
+        waits.push([path, init?.signal instanceof AbortSignal]);
+        if (path === "cs_ful_1") return new Response("{}", { status: 404 });
+        return Response.json({
+          shipments: [],
+          id: "shp_provider_1",
+          mode: "test",
+          rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" }],
+          postage_label: { id: "pl_1", label_pdf_url: "https://l.test/1.pdf" },
+          tracking_code: "9400",
+        });
+      }) as typeof globalThis.fetch,
+    });
+    await provider.purchaseUspsLabel(sampleRequest);
+    await provider.recoverPurchasedUspsLabel!({ idempotencyKey: "cs_ful_1" });
+    // A return label is looked up only once, so its purchase is never cut short.
+    await provider.purchaseUspsLabel({ ...sampleRequest, subjectKind: "return-shipment" });
+    expect(waits).toEqual([
+      ["shipments", true],
+      ["buy", true],
+      ["cs_ful_1", true],
+      ["shipments?page_size=100", true],
+      ["shipments", true],
+      ["buy", false],
+    ]);
+  });
+
+  it("finds no label only when the account can be read", async () => {
+    const recover = (list: Response, shipment = new Response("{}", { status: 404 })) =>
+      createEasyPostPostageLabelProvider({
+        apiKey: "EZTK_test",
+        fetch: (async (input: RequestInfo | URL) =>
+          String(input).endsWith("/shipments?page_size=100") ? list : shipment) as typeof globalThis.fetch,
+      }).recoverPurchasedUspsLabel!({ idempotencyKey: "cs_ful_1" });
+    await expect(recover(Response.json({ shipments: [] }))).resolves.toBeNull();
+    await expect(recover(new Response("{}", { status: 404 }))).rejects.toThrow("EasyPost request failed.");
+    await expect(recover(Response.json({}))).rejects.toThrow();
+    const label = { id: "pl_1", label_pdf_url: "https://l.test/1.pdf" };
+    const listed = { id: "shp_1", mode: "test", reference: "cs_ful_1", postage_label: label, tracking_code: "9400" };
+    const others = { ...listed, id: "shp_2", reference: "cs_ful_2" };
+    await expect(recover(Response.json({ shipments: [others] }))).resolves.toBeNull();
+    await expect(recover(Response.json({ shipments: [others, listed] }))).resolves.toMatchObject({
+      providerShipmentId: "shp_1",
+    });
+    const unread = new Response("{}", { status: 500 });
+    await expect(
+      recover(unread, Response.json({ id: "shp_1", mode: "test", postage_label: null })),
+    ).resolves.toBeNull();
+    // An answer that is cut off or is no shipment says nothing about the label.
+    for (const unreadable of [new Response('{"id":"shp_1","postage_'), Response.json(null), Response.json({})]) {
+      await expect(recover(unread, unreadable)).rejects.toThrow("could not be read");
+    }
+    // Bought, though its tracking number is not back yet.
+    const bought = { id: "shp_1", mode: "test", postage_label: label };
+    await expect(recover(unread, Response.json(bought))).rejects.toMatchObject({ capability: "tracking" });
   });
 
   it("fails closed when EasyPost cannot provide the requested USPS service level", async () => {

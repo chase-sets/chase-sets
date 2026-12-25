@@ -683,7 +683,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ac4-playwright
           PLAYWRIGHT_INSTALL_SITE: platform-pr-synthetic-capture
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
         run: |
           set -euo pipefail
           test -n "$AC4_SOURCE_SHA"
@@ -747,7 +746,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/catalog-uat-playwright
           PLAYWRIGHT_INSTALL_SITE: platform-pr-catalog-uat-synthetic
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run the spec's synthetic tests
@@ -850,7 +848,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
           PLAYWRIGHT_INSTALL_SITE: platform-pr-corten-marketplace-browser
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run the kept marketplace specs against the Corten marketplace
@@ -975,7 +972,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
           PLAYWRIGHT_INSTALL_SITE: platform-pr-corten-admin-browser
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run the kept admin specs against the Corten admin
@@ -1108,7 +1104,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
           PLAYWRIGHT_INSTALL_SITE: platform-pr-corten-public-browser
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run the kept public specs against the Corten public app
@@ -1174,7 +1169,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      actions: read
     timeout-minutes: 25
     needs: change-scope
     if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true'
@@ -1230,10 +1224,7 @@ jobs:
         timeout-minutes: 10
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.e2e-browser-cache.outputs.path }}
-          PLAYWRIGHT_INSTALL_POLICY: e2e-acquisition
-          PLAYWRIGHT_INSTALL_JOB_NAME: E2E Tests (${{ matrix.suite_batch }})
-          GH_TOKEN: ${{ github.token }}
-          BOUNDARY_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PLAYWRIGHT_INSTALL_SITE: platform-pr-e2e
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run marketplace e2e suites
