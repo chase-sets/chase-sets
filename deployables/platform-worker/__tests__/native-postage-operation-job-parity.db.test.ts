@@ -966,7 +966,8 @@ it.skipIf(!config)(
           ...stands("unsettled", "submitted"),
         });
         await again("l-unused");
-        await ageUnused("outage", "cut-off");
+        await ageUnused("outage");
+        await ageUnused("cut-off");
         easypost.says({ ...stands("outage", "submitted"), ...stands("cut-off", "refunded") });
         await again("l-again");
         for (const { db } of sides)
