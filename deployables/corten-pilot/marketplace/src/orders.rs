@@ -31,6 +31,7 @@ use crate::{
     app::{CHANNELS_VIEW, Config, ORDERS_MANAGE, PAYOUTS_VIEW, Shared, VIEW as INVENTORY_VIEW, read_failed, sign_in, url},
     auth::{OrderBuyer, OrderSeller, Viewer},
     cart::AfterWrite,
+    clock::Clock,
     email_verification::{self, Purpose},
     text::{OrdersMsg, Pilot},
     views::{self, Layout},
@@ -239,6 +240,7 @@ pub(crate) async fn cancel_sale(
 }
 
 async fn list(req: &Req, viewer: &Viewer, config: &Config, headers: &HeaderMap, side: Side, paging: &Paging) -> HtmlResult {
+    let clock = Clock::of(req);
     let caller = config.platform.caller(headers, config.proto, None);
     // A slow or unavailable Channels read must not hide the seller's orders.
     let (orders, holds) = tokio::join!(caller.orders(side, paging.limit(), paging.offset()), async {
@@ -274,7 +276,7 @@ async fn list(req: &Req, viewer: &Viewer, config: &Config, headers: &HeaderMap, 
         Side::Seller => (t.sales_sales_marketplace(), t.sales_review_sales_created_by_checkout_and()),
     };
     let head = html! { <meta name="description" content={description}> };
-    let view = html! { <views::OrderList t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::OrderList t={t} p={req.t()} clock={clock} screen={&screen} /> };
     req.screen(&screen, html! { <Layout req={req} viewer={Some(viewer)} title={title} head={head}>{view}</Layout> })
 }
 
@@ -385,6 +387,7 @@ async fn cancel(req: &Req, viewer: &Viewer, config: &Config, headers: &HeaderMap
 }
 
 fn render(req: &Req, viewer: &Viewer, screen: OrderScreen, status: StatusCode) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: OrdersMsg = req.t();
     let (title, description) = match screen.side {
         Side::Buyer => (t.purchase_purchase_marketplace(), t.purchase_inspect_a_purchase_cancel_it_while()),
@@ -397,7 +400,7 @@ fn render(req: &Req, viewer: &Viewer, screen: OrderScreen, status: StatusCode) -
             <ReadAgain after={Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::OrderPage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::OrderPage t={t} p={req.t()} clock={clock} screen={&screen} /> };
     let page = html! { <Layout req={req} viewer={Some(viewer)} title={title} head={head}>{view}</Layout> };
     if status == StatusCode::OK { req.screen(&screen, page) } else { req.page_with_status(status, page) }
 }

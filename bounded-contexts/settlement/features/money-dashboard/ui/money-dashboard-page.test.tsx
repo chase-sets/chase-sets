@@ -75,14 +75,14 @@ function payout(overrides: Partial<SettlementPayoutRow> = {}): SettlementPayoutR
     provider_transfer_reference: "provider-transfer-secret",
     provider_payout_reference: "provider-payout-secret",
     provider_status: "failed",
-    provider_failure_code: "recent-payout-failure",
+    provider_failure_code: "account_closed",
     provider_failure_message: "The payout destination needs attention.",
     requested_at: "2026-07-14T09:00:00.000Z",
     updated_at: "2026-07-14T10:00:00.000Z",
     sent_at: null,
     completed_at: null,
     failed_at: "2026-07-14T10:00:00.000Z",
-    failure_reason: "recent-payout-failure",
+    failure_reason: "The payout destination needs attention.",
     last_provider_event_at: null,
     last_reconciled_at: null,
     retry_count: 0,
@@ -144,7 +144,8 @@ describe("SettlementMoneyDashboardPage", () => {
     expect(html).toContain("$44.00");
     expect(html).toContain("Jul 20, 2026");
     expect(html).toContain("1 payout needs attention");
-    expect(html).toContain("A payout failed recently.");
+    expect(html).toContain("The bank account is closed.");
+    expect(html).not.toContain("The payout destination needs attention.");
     expect(html).toContain("Retry payout");
     expect(html).toContain('href="/payments-terms#payout-fee"');
     expect(html).toContain('href="/seller-agreement#fees-and-deductions"');

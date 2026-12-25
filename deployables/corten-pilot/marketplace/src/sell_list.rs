@@ -47,6 +47,7 @@ use crate::{
     app::{Config, Shared, read_failed, sign_in_back_to, url},
     auth::{DeskSeller, Session},
     cart_attempt::{self, State as Attempted},
+    clock::Clock,
     items::Raw,
     listing_new::{LIMITS, first},
     selling::{ANONYMOUS_SELL_LIST_COOKIE, SellListLine, account_sell_list},
@@ -762,6 +763,7 @@ async fn render(
     place: &Place,
     notice: Option<Notice>,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     if matches!(session, Some(Session::Unavailable)) {
         return Err(corten::Error::status(StatusCode::BAD_GATEWAY));
     }
@@ -909,7 +911,7 @@ async fn render(
         status,
         html! {
             <Layout req={req} viewer={viewer} title={t.route_sell_list_chase_sets()} head={head}>
-                <views::SellListPage t={t} p={req.t()} screen={&screen} />
+                <views::SellListPage t={t} p={req.t()} clock={clock} screen={&screen} />
             </Layout>
         },
     )?;

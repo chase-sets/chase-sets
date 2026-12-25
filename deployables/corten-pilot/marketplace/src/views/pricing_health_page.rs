@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use corten::{
-    i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
+    i18n::{Currency, Decimal},
     prelude::*,
 };
 use platform::{
@@ -35,6 +35,7 @@ use crate::{
         HealthPolicy, HealthSummary, PricingHealth, RepricingFloor,
     },
     app::url,
+    clock::Clock,
     pricing_health::{HealthForm, HealthScreen, Place, Problem},
     text::{Pilot, RepricingMsg, pilot},
 };
@@ -62,6 +63,7 @@ fn decimal(value: f64, digits: usize) -> Option<Decimal> {
 struct Words {
     t: RepricingMsg,
     p: Pilot,
+    clock: Clock,
 }
 
 impl Words {
@@ -100,17 +102,6 @@ impl Words {
         } else {
             self.p.health_days(&self.number(tenth, 1)).to_string()
         }
-    }
-
-    fn when(self, at: &str) -> String {
-        parse_timestamp(at)
-            .map_or_else(|| at.to_owned(), |at| self.t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
-    }
-
-    /// A calendar day (`2026-10-01`): noon, so no zone moves it to the day before.
-    fn day(self, day: &str) -> String {
-        parse_timestamp(&format!("{day}T12:00:00.000Z"))
-            .map_or_else(|| day.to_owned(), |at| self.t.date(at, DateStyle::Medium).to_string())
     }
 
     /// Why a listing, or a figure, is left out.
@@ -256,8 +247,8 @@ fn button(variant: ButtonVariant) -> impl ClassList {
 }
 
 #[component(css)]
-pub fn PricingHealthPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a HealthScreen) -> impl Render {
-    let w = Words { t, p };
+pub fn PricingHealthPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'a HealthScreen) -> impl Render {
+    let w = Words { t, p, clock };
     html! {
         <div class={Page}>
             <header class={Header}>
@@ -418,7 +409,7 @@ fn Policy<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> im
                 <div class={Tight}>
                     <h2 id="pricing-health-verdict" class={PartTitle}>{&target.name}</h2>
                     if let Some(health) = &data.health {
-                        <p class={Muted}>{p.health_checked(&w.when(&health.captured_at))}</p>
+                        <p class={Muted}>{p.health_checked(&w.clock.moment(&health.captured_at))}</p>
                     }
                 </div>
                 if data.can_compute {
@@ -768,7 +759,7 @@ fn Workings<'a>(w: Words, data: &'a PricingHealth, health: &'a HealthSummary, ta
                 <dl class={Pairs}>
                     <Fact label={p.health_policy_version()} value={w.count(target.version)} />
                     if let Some(run) = &data.run {
-                        <Fact label={p.health_finished()} value={w.when(&run.completed_at)} />
+                        <Fact label={p.health_finished()} value={w.clock.moment(&run.completed_at)} />
                         <Fact label={p.health_check_id()} value={html! { <span class={Code}>{&run.dry_run_id}</span> }} />
                         <Fact label={p.health_fingerprint()} value={html! { <span class={Code}>{&run.body_hash}</span> }} />
                     }
@@ -942,7 +933,7 @@ fn Comparison<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -
                             if let Some(held) = w.counted(&c.held_reasons, |r| w.held(r)) {
                                 <Fact label={p.health_comparison_held()} value={held} />
                             }
-                            <Fact label={p.health_comparison_checked()} value={w.when(&c.requested_at)} />
+                            <Fact label={p.health_comparison_checked()} value={w.clock.moment(&c.requested_at)} />
                             <Fact label={p.health_comparison_version()} value={w.count(c.goal_version)} />
                             <Fact
                                 label={p.health_comparison_fingerprint()}
@@ -1181,7 +1172,7 @@ fn Grade<'a>(w: Words, goals: &'a [HealthGoal], grade: &'a HealthGrade) -> impl 
             <td>
                 <CellLabel>{p.health_grade_period()}</CellLabel>
                 <span>
-                    {p.health_grade_period_value(pilot::HealthGradePeriodValue { days: &w.days(grade.horizon_days), date: &w.day(&grade.closed_on) })}
+                    {p.health_grade_period_value(pilot::HealthGradePeriodValue { days: &w.days(grade.horizon_days), date: &w.clock.calendar_day(&grade.closed_on) })}
                 </span>
             </td>
             match values {
