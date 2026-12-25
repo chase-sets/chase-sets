@@ -53,6 +53,7 @@
     "inventory.commit-import-batch",
     "inventory.adjust-item",
     "inventory.list-intake-cards",
+    "inventory.preview-stock-cost",
     "inventory.add-stock",
     "inventory.get-mutation-attempt",
     "channels.get-sale-earnings",

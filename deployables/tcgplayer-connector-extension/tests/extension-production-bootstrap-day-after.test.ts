@@ -7,6 +7,7 @@ import {
   profileKey,
   retained,
 } from "./chrome-test-support";
+import { lastFailureMessages } from "../src/last-failure";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -32,7 +33,11 @@ describe("extension-production-bootstrap-day-after", () => {
     expect((await background.status()).state).toBe(expected);
     expect(fixture.calls.slice(0, 2)).toEqual(["local:trusted", "session:trusted"]);
     expect(fixture.chrome.runtime.onMessage.addListener).not.toHaveBeenCalled();
-    expect(fixture.chrome.action.setTitle).toHaveBeenLastCalledWith({ title: expected });
+    // The synthetic platform answers every claim 503, which only a paired browser asks for and says.
+    expect(fixture.chrome.action.setTitle).toHaveBeenLastCalledWith({
+      title:
+        state === "paired-idle" ? expect.stringContaining(lastFailureMessages["chase-sets-unavailable"]) : expected,
+    });
     expect(fixture.chrome.action.onClicked.listeners).toHaveLength(1);
     expect(fixture.chrome.alarms.onAlarm.listeners).toHaveLength(1);
     if (state === "unpairing") expect(fixture.alarmRows.has("connector-revocation-retry")).toBe(true);
@@ -55,8 +60,18 @@ describe("extension-production-bootstrap-day-after", () => {
       await entry();
       expect(fixture.local.rows).toEqual(initial);
       expect((await background.status()).state).toBe(state);
-      expect(fixture.calls.filter((call) => /:(set|remove)$/.test(call))).toEqual([]);
-      expect(fixture.request).toHaveBeenCalledTimes(state === "paired-idle" && index < 4 ? 1 : 0);
+      // An unanswered claim keeps only its kind and time for this browser session.
+      const claimed = state === "paired-idle" && index < 4;
+      expect(fixture.calls.filter((call) => /:(set|remove)$/.test(call))).toEqual(claimed ? ["session:set"] : []);
+      if (claimed)
+        expect(await fixture.session.get(["channel-connector-last-failure"])).toEqual({
+          "channel-connector-last-failure": {
+            connectionId: "connection_A",
+            kind: "chase-sets-unavailable",
+            at: expect.any(String),
+          },
+        });
+      expect(fixture.request).toHaveBeenCalledTimes(claimed ? 1 : 0);
       for (const [request] of fixture.request.mock.calls) {
         expect(request.url).toBe(`${platformOrigin}/channel-connector/oauth/connections/connection_A/claim`);
         expect(await request.clone().json()).toEqual({
