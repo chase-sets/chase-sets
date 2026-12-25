@@ -485,9 +485,13 @@ pub struct ReturnShipping {
 }
 
 impl ReturnShipping {
-    /// The return closed without a label that was bought for it, and the carrier would not refund it.
-    pub fn unused_label_refund_refused(&self) -> bool {
-        self.failure_reason.as_deref() == Some("unused-label-refund-refused")
+    /// Why a label that was bought for the return, which closed without it, was not refunded here.
+    pub fn unused_label(&self, t: Sup) -> Option<&'static str> {
+        match self.failure_reason.as_deref()? {
+            "unused-label-refund-refused" => Some(t.ops_return_label_refund_refused()),
+            "unused-label-account-changed" => Some(t.ops_return_label_account_changed()),
+            _ => None,
+        }
     }
 }
 

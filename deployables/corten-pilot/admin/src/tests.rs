@@ -1058,6 +1058,7 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             let more = json!({
                 "buyer_account_id": "acc_buyer", "seller_account_id": "acc_seller",
                 "resolution": { "summary": "Refunded twelve.", "refundAmount": "12.00", "resolvedAt": "2026-05-08T09:00:00.000Z" },
+                "return_shipping": { "failure_reason": "unused-label-account-changed" },
                 "flow": { "allowedResolutions": ["partial-refund"] },
             });
             detail.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
@@ -7429,6 +7430,8 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Refunded five.") && html.contains("Refund still settling"), "{html}");
     assert!(html.contains("<dt>Return label</dt>") && html.contains("refund a label that was bought for this return"), "{html}");
+    let (_, _, other) = pilot.send(get("/support/requests?requestId=req_remedy", Some("support-agent"))).await;
+    assert!(other.contains("came from another postage account. Check its refund in that account."), "{other}");
     assert!(html.contains(r#"value="close""#) && !html.contains(r#"value="cancel""#), "a resolved request: {html}");
     let origin = crate::app::admin_web_origin();
     assert!(html.contains(r#"value="preview-remedy""#), "a refund decision offers a remedy: {html}");

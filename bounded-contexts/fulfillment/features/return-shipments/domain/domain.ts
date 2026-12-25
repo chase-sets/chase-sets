@@ -38,6 +38,7 @@ import {
   normalizeReturnShipmentLabelFailureReason,
   returnShipmentDeliveryStageRank,
   type ReturnShipmentCostPayer,
+  type UnusedReturnLabelReason,
   type ReturnShipmentExceptionType,
   type ReturnShipmentLabelFailureReason,
   type ReturnShipmentLabelStatus,
@@ -237,13 +238,14 @@ export type VoidReturnShipmentLabelCommand = Readonly<{
   voidedAt: string;
 }>;
 
-export type RecordReturnShipmentUnusedLabelRefundRefusedCommand = Readonly<{
-  type: "RecordReturnShipmentUnusedLabelRefundRefused";
+export type RecordReturnShipmentUnusedLabelNotRefundedCommand = Readonly<{
+  type: "RecordReturnShipmentUnusedLabelNotRefunded";
+  reason: UnusedReturnLabelReason;
   failureDetail: string | null;
   postageProviderName: string;
   postageProviderMode: string;
   metadata: ReturnShipmentFactMetadata;
-  refusedAt: string;
+  recordedAt: string;
 }>;
 
 export type RecordReturnShipmentCarrierAcceptedCommand = Readonly<{
@@ -305,7 +307,7 @@ export type ReturnShipmentCommand =
   | RequestReturnShipmentCommand
   | MarkReturnShipmentLabelReadyCommand
   | RecordReturnShipmentLabelPurchaseFailedCommand
-  | RecordReturnShipmentUnusedLabelRefundRefusedCommand
+  | RecordReturnShipmentUnusedLabelNotRefundedCommand
   | VoidReturnShipmentLabelCommand
   | RecordReturnShipmentCarrierAcceptedCommand
   | RecordReturnShipmentInTransitCommand
@@ -731,14 +733,14 @@ export const decideReturnShipment: AggregateDecider<ReturnShipmentState, ReturnS
         },
       ];
     }
-    case "RecordReturnShipmentUnusedLabelRefundRefused": {
+    case "RecordReturnShipmentUnusedLabelNotRefunded": {
       assert(state.returnShipmentId !== null, "Return shipment must be requested first.");
       assert(state.status !== "requested", "A return shipment that awaits a label can still use this one.");
       // The return's own label, bought or given back, says more about it than one it never used.
       if (
         state.labelStatus === "ready" ||
         state.labelStatus === "voided" ||
-        state.labelFailureReason === "unused-label-refund-refused"
+        state.labelFailureReason === command.reason
       ) {
         return [];
       }
@@ -747,12 +749,12 @@ export const decideReturnShipment: AggregateDecider<ReturnShipmentState, ReturnS
           type: "fulfillment.return-shipment.label-purchase-failed.v1",
           data: {
             returnShipmentId: state.returnShipmentId,
-            failureReason: "unused-label-refund-refused",
+            failureReason: command.reason,
             failureDetail: normalizeOptionalText(command.failureDetail),
             postageProviderName: normalizeOptionalText(command.postageProviderName),
             postageProviderMode: normalizeOptionalText(command.postageProviderMode),
             metadata: normalizeMetadata(state.remedyId!, command.metadata),
-            failedAt: ensureIsoTimestamp(command.refusedAt, "A refused label refund must record a timestamp."),
+            failedAt: ensureIsoTimestamp(command.recordedAt, "An unused label must record a timestamp."),
           },
         },
       ];

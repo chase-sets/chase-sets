@@ -696,12 +696,13 @@ describe("ReturnShipment aggregate", () => {
 
   it("records once that the carrier would not refund a label the return never used", () => {
     const refused = {
-      type: "RecordReturnShipmentUnusedLabelRefundRefused",
+      type: "RecordReturnShipmentUnusedLabelNotRefunded",
+      reason: "unused-label-refund-refused",
       failureDetail: "The carrier would not refund it.",
       postageProviderName: "sandbox-usps",
       postageProviderMode: "test",
       metadata: milestoneMeta,
-      refusedAt: "2026-06-04T00:00:00.000Z",
+      recordedAt: "2026-06-04T00:00:00.000Z",
     } as const;
     const cancel = {
       type: "CancelReturnShipment",
@@ -719,6 +720,9 @@ describe("ReturnShipment aggregate", () => {
       labelFailureDetail: "The carrier would not refund it.",
     });
     expect(decideReturnShipment(state, refused)).toEqual([]);
+    expect(
+      apply(state, { ...refused, reason: "unused-label-account-changed", failureDetail: null }).labelFailureReason,
+    ).toBe("unused-label-account-changed");
 
     // The return's own label keeps its status.
     expect(decideReturnShipment(readyState(), refused)).toEqual([]);

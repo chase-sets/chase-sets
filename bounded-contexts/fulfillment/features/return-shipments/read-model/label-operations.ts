@@ -333,12 +333,17 @@ export async function openUnusedReturnLabelVoid(
   return result.rows[0] ?? null;
 }
 
-/** Takes the void that has waited longest, if one is due, so that no other worker asks for it too. */
+/**
+ * Takes the void that has waited longest, if one is due, so that no other worker asks for it too. One that
+ * another account bought is due like the rest, because this account has to close it.
+ */
 export async function claimUnusedReturnLabelVoid(
   db: PgQueryable,
   params: Readonly<{
     providerName: string;
     providerMode: string;
+    /** Whether this account can ask for refunds. */
+    canRefund: boolean;
     claimedAt: string;
     /** The carrier has not answered since. */
     unansweredBefore: string;
@@ -353,8 +358,7 @@ export async function claimUnusedReturnLabelVoid(
        SELECT due.operation_key
        FROM fulfillment_return_shipment_label_operations AS due
        WHERE due.operation_kind = 'orphan-label-void'
-         AND due.provider_name = $2
-         AND due.provider_mode = $3
+         AND ($6::boolean OR due.provider_name <> $2 OR due.provider_mode <> $3)
          AND (
            (due.status = 'pending' AND due.updated_at <= $4)
            OR (due.status = 'provider-succeeded' AND due.updated_at <= $5)
@@ -364,7 +368,14 @@ export async function claimUnusedReturnLabelVoid(
        FOR UPDATE SKIP LOCKED
      )
      RETURNING ${operationColumns}`,
-    [params.claimedAt, params.providerName, params.providerMode, params.unansweredBefore, params.undecidedBefore],
+    [
+      params.claimedAt,
+      params.providerName,
+      params.providerMode,
+      params.unansweredBefore,
+      params.undecidedBefore,
+      params.canRefund,
+    ],
   );
   return result.rows[0] ?? null;
 }

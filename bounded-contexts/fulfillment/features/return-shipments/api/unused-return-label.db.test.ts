@@ -371,14 +371,41 @@ describeDb("a return label found after its return moved on", () => {
     ]);
   });
 
-  it("waits for the account that bought it", async () => {
+  it.each([
+    ["has not answered", "pending", "6 minutes"],
+    ["has not decided", "provider-succeeded", "1 day"],
+  ])("tells support when its postage account is replaced while the carrier %s", async (_, status, due) => {
     await cancel();
-    const other = provider({ providerMode: "production" });
-    expect(await reconcile(other)).toMatchObject({ checked: 1, voided: 0, problems: [] });
-    await wait("2 days");
+    if (status === "pending") refundUspsShipment.mockRejectedValueOnce(new Error("connection lost"));
+    await reconcile();
+    expect((await operations())[1]).toBe(`orphan-label-void shp_found ${status}`);
+    refundUspsShipment.mockClear();
+
+    // The worker that holds it may still be asking.
+    const other = provider({ providerMode: "production", refundUspsShipment: undefined });
     expect((await reconcile(other)).checked).toBe(0);
-    expect((await reconcile(provider({ refundUspsShipment: undefined }))).checked).toBe(0);
-    expect(requests).toEqual([]);
+    await wait(due);
+    expect(await reconcile(other)).toMatchObject({ checked: 1, voided: 0, refused: 1, problems: [] });
+    expect((await operations())[1]).toBe("orphan-label-void shp_found failed");
+    expect(refundUspsShipment).not.toHaveBeenCalled();
+    const facts = await recorded();
+    expect(facts.map(({ event_type }) => event_type)).toEqual([refusal]);
+    // The account that bought it, which is where its refund can be checked.
+    expect(facts[0]!.payload).toMatchObject({
+      failureReason: "unused-label-account-changed",
+      postageProviderName: "carrier",
+      postageProviderMode: "test",
+    });
+    await wait("2 days");
+    expect((await reconcile()).checked).toBe(0);
+  });
+
+  it("waits while its own account cannot refund labels", async () => {
+    await cancel();
+    const unable = provider({ refundUspsShipment: undefined });
+    expect(await reconcile(unable)).toMatchObject({ checked: 1, voided: 0, refused: 0, problems: [] });
+    await wait("2 days");
+    expect((await reconcile(unable)).checked).toBe(0);
     expect(await reconcile()).toMatchObject({ checked: 1, voided: 1 });
   });
 });

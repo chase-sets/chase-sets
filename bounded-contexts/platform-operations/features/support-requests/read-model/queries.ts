@@ -25,7 +25,7 @@ export type CustomerSupportRequestListRow = SupportRequestListRow &
 
 function customerListRow(row: SupportRequestListRow, role: "buyer" | "seller"): CustomerSupportRequestListRow {
   return {
-    ...withoutUnusedLabelRefusal(row),
+    ...withoutUnusedLabel(row),
     customerRemedyStatus: projectCustomerRemedyStatus(row, role),
     nextDeadline: row.seller_response_due_at ?? row.support_review_due_at ?? row.seller_condition_attestation_due_at,
   };
@@ -369,12 +369,14 @@ function withoutBuyerReturnLabel<T extends SupportRequestListRow>(row: T): T {
   };
 }
 
+const unusedLabelReasons: readonly unknown[] = ["unused-label-refund-refused", "unused-label-account-changed"];
+
 /**
- * The carrier's refusal to refund a label the return never used is between it and the platform. To the
- * buyer and the seller the return closed without a label, and neither waits for another one.
+ * The refund of a label the return never used is between the carrier and the platform. To the buyer and
+ * the seller the return closed without a label, and neither waits for another one.
  */
-function withoutUnusedLabelRefusal<T extends SupportRequestListRow>(row: T): T {
-  if (row.return_shipping?.failure_reason !== "unused-label-refund-refused") return row;
+function withoutUnusedLabel<T extends SupportRequestListRow>(row: T): T {
+  if (!row.return_shipping || !unusedLabelReasons.includes(row.return_shipping.failure_reason)) return row;
   return {
     ...row,
     return_shipping: { ...row.return_shipping, label_status: "pending", failure_reason: null },
@@ -637,7 +639,7 @@ export async function getAccountSupportRequest(
 
   const row = result.rows[0];
   if (!row) return null;
-  const compatible = withoutUnusedLabelRefusal(withCompatibleResolution(row));
+  const compatible = withoutUnusedLabel(withCompatibleResolution(row));
   return compatible.seller_account_id === accountId && compatible.buyer_account_id !== accountId
     ? withoutBuyerReturnLabel(compatible)
     : compatible;

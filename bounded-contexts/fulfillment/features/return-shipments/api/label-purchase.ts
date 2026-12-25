@@ -20,7 +20,11 @@ import type {
   ShipmentId,
   SupportRequestId,
 } from "@chase-sets/primitives/typed-ids";
-import { FulfillmentDomainError, type ReturnShipmentLabelFailureReason } from "../domain/common";
+import {
+  FulfillmentDomainError,
+  type ReturnShipmentLabelFailureReason,
+  type UnusedReturnLabelReason,
+} from "../domain/common";
 import {
   decideReturnShipment,
   evolveReturnShipment,
@@ -216,14 +220,18 @@ export type ReturnLabelPurchaseReconciliation = Readonly<{
   failed: number;
   /** Unused labels the carrier newly took back, or agreed to look at. */
   voided: number;
-  /** Unused labels the carrier would not refund. */
+  /** Unused labels that stay as they are: the carrier refused the refund, or another postage account bought them. */
   refused: number;
   problems: readonly ReturnShipmentPassProblem[];
 }>;
 
 /** A carrier can take weeks to decide a refund, and no webhook says so for a return. */
 const undecidedRefundWaitMs = 24 * 60 * 60 * 1000;
-const unusedLabelRefundRefused = "The carrier would not refund a label this return never used.";
+const unusedLabelDetails: Readonly<Record<UnusedReturnLabelReason, string>> = {
+  "unused-label-refund-refused": "The carrier would not refund a label this return never used.",
+  "unused-label-account-changed":
+    "A label this return never used was bought with another postage account, so its refund has to be checked there.",
+};
 
 /** Whether the return has this label, or had it and gave it up itself. */
 function returnKnowsLabel(state: ReturnShipmentState, label: PurchasedPostageLabel): boolean {
@@ -796,56 +804,58 @@ export function createReturnShipmentLabelPurchaseService(
     return { outcome: "voided", returnShipmentId, version: result.version, refundStatus: voided.refundStatus };
   }
 
-  function canRefund(operation: ReturnShipmentLabelOperationRecord): boolean {
-    return (
-      Boolean(provider.refundUspsShipment) &&
-      // Another account cannot refund it.
-      operation.provider_name === provider.providerName &&
-      operation.provider_mode === provider.providerMode
-    );
-  }
-
   /**
    * Asks the carrier to take back a label its return never used, and records the answer. The provider
    * reads how the refund stands before it asks, so a repeat after a crash asks nothing twice.
+   * Another account can do neither, so a label it did not buy is left to support.
    */
   async function settleUnusedLabelVoid(
     operation: ReturnShipmentLabelOperationRecord,
     context: EventStoreContext,
   ): Promise<"voided" | "refused" | null> {
-    const refund = await provider.refundUspsShipment!({ providerShipmentId: operation.provider_shipment_id! });
+    let refunded = false;
+    let reason: UnusedReturnLabelReason | null = null;
+    if (operation.provider_name !== provider.providerName || operation.provider_mode !== provider.providerMode) {
+      reason = "unused-label-account-changed";
+    } else if (!provider.refundUspsShipment) {
+      return null;
+    } else {
+      const { status } = await provider.refundUspsShipment({ providerShipmentId: operation.provider_shipment_id! });
+      if (status === "rejected") reason = "unused-label-refund-refused";
+      refunded = status === "refunded";
+    }
     const answeredAt = now();
-    const refused = refund.status === "rejected";
-    if (refused) {
+    if (reason) {
       // Support is told first: a crash before the void closes only repeats this, which records nothing twice.
       const streamId = returnShipmentStreamId(operation.return_shipment_id);
       const { state } = await repository.load(streamId);
       await commandHandler({
         streamId,
         command: {
-          type: "RecordReturnShipmentUnusedLabelRefundRefused",
-          failureDetail: unusedLabelRefundRefused,
+          type: "RecordReturnShipmentUnusedLabelNotRefunded",
+          reason,
+          failureDetail: unusedLabelDetails[reason],
           postageProviderName: operation.provider_name,
           postageProviderMode: operation.provider_mode,
           metadata: {
             correlationRemedyId: state.remedyId!,
-            causationId: `${operation.operation_key}:refused`,
+            causationId: `${operation.operation_key}:${reason}`,
             idempotencyKey: operation.idempotency_key,
             policyVersion: state.policyVersion!,
           },
-          refusedAt: answeredAt,
+          recordedAt: answeredAt,
         },
         context,
       });
     }
     const recorded = await recordUnusedReturnLabelVoidAnswer(deps.db, {
       operation,
-      status: refused ? "failed" : refund.status === "refunded" ? "succeeded" : "provider-succeeded",
-      errorMessage: refused ? unusedLabelRefundRefused : null,
+      status: reason ? "failed" : refunded ? "succeeded" : "provider-succeeded",
+      errorMessage: reason && unusedLabelDetails[reason],
       answeredAt,
     });
     if (!recorded) return null;
-    if (refused) return "refused";
+    if (reason) return "refused";
     return operation.status === "pending" ? "voided" : null;
   }
 
@@ -872,7 +882,7 @@ export function createReturnShipmentLabelPurchaseService(
           trackingIdentifier: recovered.trackingIdentifier,
           openedAt: now(),
         });
-        return unused && canRefund(unused) ? settleUnusedLabelVoid(unused, context) : null;
+        return unused && settleUnusedLabelVoid(unused, context);
       }
       await recordReturnShipmentLabelOperationSucceeded(deps.db, {
         operationKey: operation.operation_key,
@@ -946,11 +956,12 @@ export function createReturnShipmentLabelPurchaseService(
     }
     for (const operation of operations) await settle(operation, reconcileStaleReturnLabelPurchase);
     let voids = 0;
-    while (provider.refundUspsShipment && voids < limit) {
+    while (voids < limit) {
       // One at a time, so that a slow carrier does not outlast the claim on the ones that wait.
       const unused = await claimUnusedReturnLabelVoid(deps.db, {
         providerName: provider.providerName,
         providerMode: provider.providerMode,
+        canRefund: Boolean(provider.refundUspsShipment),
         claimedAt: now(),
         unansweredBefore: staleBefore,
         undecidedBefore: new Date(Date.now() - undecidedRefundWaitMs).toISOString(),

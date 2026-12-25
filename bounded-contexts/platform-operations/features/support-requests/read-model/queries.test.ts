@@ -422,7 +422,8 @@ describe("support operations queue read-model query", () => {
     expect(buyerDetail?.return_shipping?.label_document_url).toBe("https://labels.test/private");
   });
 
-  it("tells only support that the carrier would not refund a label the return never used", async () => {
+  const unusedLabel = ["unused-label-refund-refused", "unused-label-account-changed"];
+  it.each(unusedLabel)("tells only support about a label the return never used: %s", async (failureReason) => {
     const row = {
       support_request_id: "sup_1",
       flow_type: "return-request",
@@ -434,7 +435,7 @@ describe("support operations queue read-model query", () => {
         status: "cancelled",
         label_status: "failed",
         label_document_url: null,
-        failure_reason: "unused-label-refund-refused",
+        failure_reason: failureReason,
       },
     };
     const read = [
@@ -449,7 +450,7 @@ describe("support operations queue read-model query", () => {
     const support = await getSupportOperationsRequest(buildDb([], "0", [row]), "sup_1");
     expect(support?.return_shipping).toMatchObject({
       label_status: "failed",
-      failure_reason: "unused-label-refund-refused",
+      failure_reason: failureReason,
     });
   });
 });
