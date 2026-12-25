@@ -92,9 +92,9 @@ describe("createRepricingPolicyRuntime", () => {
   describe("listCategories", () => {
     const singles = (id: string) => ({ id, name: "Singles", status: "active", listingCount: 1 });
     const db = queryStub([singles("p"), singles("m")]);
-    const numbered = [
-      { ...singles("m"), path: [], label: "Singles #1" },
-      { ...singles("p"), path: [], label: "Singles #2" },
+    const unplaced = [
+      { ...singles("m"), path: null, label: "Singles" },
+      { ...singles("p"), path: null, label: "Singles" },
     ];
 
     it("asks Catalog once for the categories it lists and labels each with its game", async () => {
@@ -111,20 +111,42 @@ describe("createRepricingPolicyRuntime", () => {
       expect(ancestry).toHaveBeenCalledExactlyOnceWith(["p", "m"]);
     });
 
-    it("still lists them, numbered, when Catalog cannot be read, and logs no message", async () => {
+    it("still lists them by bare name when Catalog cannot be read, and logs no message", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
       const failing = async () => {
         throw Object.assign(new Error("connection to catalog.internal refused"), { code: "ECONNREFUSED" });
       };
-      await expect(createRuntime(db, failing).services.listCategories("acc_seller")).resolves.toEqual(numbered);
+      await expect(createRuntime(db, failing).services.listCategories("acc_seller")).resolves.toEqual(unplaced);
       expect(warn.mock.calls).toEqual([
-        ["pricing.repricing-categories.ancestry-read-failed", { name: "Error", code: "ECONNREFUSED" }],
+        [
+          "pricing.repricing-categories.ancestry-read-failed",
+          { status: "failed", name: "Error", code: "ECONNREFUSED" },
+        ],
       ]);
       warn.mockRestore();
     });
 
-    it("numbers them where the host supplies no Catalog read", async () => {
-      await expect(createRuntime(db).services.listCategories("acc_seller")).resolves.toEqual(numbered);
+    it("does not wait on a Catalog read that never answers", async () => {
+      vi.useFakeTimers();
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      try {
+        const listed = createRuntime(db, () => new Promise(() => undefined)).services.listCategories("acc_seller");
+        await vi.advanceTimersByTimeAsync(2_000);
+        await expect(listed).resolves.toEqual(unplaced);
+        expect(warn.mock.calls).toEqual([
+          [
+            "pricing.repricing-categories.ancestry-read-failed",
+            { status: "timeout", name: undefined, code: undefined },
+          ],
+        ]);
+      } finally {
+        warn.mockRestore();
+        vi.useRealTimers();
+      }
+    });
+
+    it("lists them by bare name where the host supplies no Catalog read", async () => {
+      await expect(createRuntime(db).services.listCategories("acc_seller")).resolves.toEqual(unplaced);
     });
   });
 

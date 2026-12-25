@@ -173,7 +173,7 @@ describeDb("Pricing Catalog v5-to-v6 historical bootstrap", () => {
       await bootstrapContextDatabase(pricingModule, pools.pricing);
       while ((await v8.runOnce()).processed > 0) {}
       expect(await (await app.request("/account/repricing-policies/categories")).json()).toEqual([
-        { id: categoryId, name: "Renamed", status: "active", listingCount: 1, path: [], label: "Renamed" },
+        { id: categoryId, name: "Renamed", status: "active", listingCount: 1, path: null, label: "Renamed" },
       ]);
       expect(
         await (
@@ -181,11 +181,11 @@ describeDb("Pricing Catalog v5-to-v6 historical bootstrap", () => {
             headers: { "x-synthetic-account": "acc_foreign" },
           })
         ).json(),
-      ).toEqual([{ id: categoryId, name: "Renamed", status: "active", listingCount: 0, path: [], label: "Renamed" }]);
+      ).toEqual([{ id: categoryId, name: "Renamed", status: "active", listingCount: 0, path: null, label: "Renamed" }]);
       const old = (await createPostgresEventStore({ pool: pools.catalog }).readStream({ streamId }))[0]!;
       await buildPricingCatalogInputProjectionHandlers(pools.pricing)[old.eventType]!(toTransportEvent(old));
       expect(await (await app.request("/account/repricing-policies/categories")).json()).toEqual([
-        { id: categoryId, name: "Renamed", status: "active", listingCount: 1, path: [], label: "Renamed" },
+        { id: categoryId, name: "Renamed", status: "active", listingCount: 1, path: null, label: "Renamed" },
       ]);
       await v8.reset();
     }

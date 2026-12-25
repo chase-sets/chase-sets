@@ -687,7 +687,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "review_reader" => actor(&["reputation.view"]),
             // The Seller Desk's repricing: `pricer` may change policies, `price_reader` may only
             // read them (and its halt is engaged).
-            "pricer" | "pricer_empty" => actor(&["pricing.view", "pricing.manage"]),
+            // `pricer_unplaced` is one whose categories Pricing could not read the games of.
+            "pricer" | "pricer_empty" | "pricer_unplaced" => actor(&["pricing.view", "pricing.manage"]),
             "price_reader" => actor(&["pricing.view"]),
             // The channel screens: `channeler` may connect and change connections, `channel_reader`
             // may only see them.
@@ -18139,6 +18140,12 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         .into_response(),
         ("POST", "/presets/compile") => Json(compiled_stand(&serde_json::from_str(body).unwrap())).into_response(),
         ("GET", "/categories") if session == "price_reader" => refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable", "Try later."),
+        ("GET", "/categories") if session == "pricer_unplaced" => Json(json!([
+            { "id": "cat-3", "name": "Binders", "label": "Binders", "path": null },
+            { "id": "cat-1", "name": "Singles", "label": "Singles", "path": null },
+            { "id": "cat-2", "name": "Singles", "label": "Singles", "path": null },
+        ]))
+        .into_response(),
         ("GET", "/categories") => Json(json!([
             { "id": "cat-2", "name": "Singles", "label": "Magic: The Gathering Singles", "path": ["Magic: The Gathering"] },
             { "id": "cat-1", "name": "Singles", "label": "Pokemon TCG Singles", "path": ["Pokemon TCG"] },
@@ -19458,6 +19465,7 @@ async fn a_policys_page_names_the_categories_its_rules_are_for_and_reads_them_on
 
 #[tokio::test]
 async fn a_policys_editor_opens_up_only_a_complete_preset_and_keeps_choices_its_lists_do_not_offer() {
+    const GAMES_UNREAD: &str = "We couldn't load which game each category is in. Reload this page before you choose between categories with the same name.";
     let pilot = Pilot::new().await;
     let page = "/account/desk/repricing/pol_4";
     let (_, _, html) = pilot.send(get(&format!("{page}?edit=open"), Some("pricer"))).await;
@@ -19508,6 +19516,20 @@ async fn a_policys_editor_opens_up_only_a_complete_preset_and_keeps_choices_its_
         assert_eq!(words.matches(label).count(), 1, "{label}: {words}");
     }
     assert!(!words.contains("cat-"), "no id is shown: {words}");
+    assert!(!words.contains(GAMES_UNREAD), "{words}");
+
+    // Without their games they share a name again: the page says so once, and the saved one stays checked.
+    let mut fields = preset("apply", "USD", "5.00");
+    fields.extend([("scope", "catalog-filter"), ("categories", "cat-1"), ("body", body.as_str())]);
+    let (status, _, html) = pilot.send(post(page, "pricer_unplaced", &encoded(&fields), false)).await;
+    let words = text(&html).replace("&#39;", "'");
+    assert_eq!((status, words.matches(GAMES_UNREAD).count()), (StatusCode::OK, 1), "{words}");
+    assert!(!words.contains("Singles #"), "{words}");
+    assert!(html.contains(r#"value="cat-1" checked>"#) && !html.contains(r#"value="cat-2" checked>"#), "{html}");
+    let mut fields = preset("apply", "USD", "5.00");
+    fields.extend([("scope", "all-listings"), ("body", body.as_str())]);
+    let (_, _, html) = pilot.send(post(page, "pricer_unplaced", &encoded(&fields), false)).await;
+    assert!(!text(&html).replace("&#39;", "'").contains(GAMES_UNREAD), "no category is offered: {html}");
 
     // In the advanced editor too: a condition's category and the scope's, drawn and posted back.
     let mut fields = preset("open-up", "USD", "5.00");
@@ -19529,6 +19551,9 @@ async fn a_policys_editor_opens_up_only_a_complete_preset_and_keeps_choices_its_
     assert!(!text(&html).contains("cat-"), "no id is shown: {html}");
     assert!(html.contains(r#"value="cat-9" checked>"#), "{html}");
     let drawn = drawn_body(&html).to_string();
+    let (_, _, unread) = pilot.send(post(page, "pricer_unplaced", &encoded(&fields), false)).await;
+    assert_eq!(text(&unread).replace("&#39;", "'").matches(GAMES_UNREAD).count(), 1, "{unread}");
+    assert_eq!(drawn_body(&unread), drawn_body(&html), "what is posted does not change");
     let fields = [
         ("intent", "apply"),
         ("tier", "advanced"),

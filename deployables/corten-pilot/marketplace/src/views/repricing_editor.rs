@@ -215,6 +215,9 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
                                 data-repricing-name="true"
                             >
                         </label>
+                        if RepricingCategory::indistinct(&screen.categories) && names_category(body) {
+                            <p class={Hint} data-repricing-categories-unread="true">{p.repricing_category_games_unread()}</p>
+                        }
                         <ScopeFields t={t} p={p} scope={&body["scope"]} categories={&screen.categories} />
                         if tier == Tier::Goal {
                             <GoalFields t={t} body={body} />
@@ -251,6 +254,13 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
             </div>
         </div>
     }
+}
+
+/// Whether the body's controls show the category list: its scope or a rule's condition is one.
+fn names_category(body: &Value) -> bool {
+    let conditions = |rule: &Value| rule["conditions"].as_array().cloned().unwrap_or_default();
+    mode(&body["scope"], "kind") == "catalog-filter"
+        || body["rules"].as_array().into_iter().flatten().flat_map(conditions).any(|condition| condition["type"] == "category")
 }
 
 /// The scope's controls over the body's scope (`PolicyScopeFields`).

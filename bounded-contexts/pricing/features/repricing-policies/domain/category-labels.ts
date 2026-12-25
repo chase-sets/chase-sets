@@ -7,9 +7,9 @@ export type CatalogCategoryNode = Readonly<{ id: string; name: string; parentId:
 export type CatalogCategoryAncestryReader = (categoryIds: readonly string[]) => Promise<readonly CatalogCategoryNode[]>;
 
 export type CategoryLabel = Readonly<{
-  /** The names of the categories above it, its game first. */
-  path: readonly string[];
-  /** What a seller reads: no two categories of one list have the same. */
+  /** The names of the categories above it, its game first; null when Catalog could not be read. */
+  path: readonly string[] | null;
+  /** What a seller reads: no two categories of one list have the same, unless `path` is null. */
   label: string;
 }>;
 
@@ -45,11 +45,15 @@ function countBy(keys: readonly string[]): ReadonlyMap<string, number> {
  * Tells categories with the same name apart, in the marketplace's words: the name alone when no
  * other category has it, "Pokemon TCG Singles" when its game is enough, and otherwise the whole path,
  * "Pokemon TCG / English / Booster Boxes". Labels that still read the same are numbered in id order.
+ * Without Catalog's answer (null) each keeps its bare name: a number would look like an identity and
+ * stand for another category than the label read a moment before.
  */
 export function labelCategories<T extends Readonly<{ id: string; name: string }>>(
   categories: readonly T[],
-  ancestry: readonly CatalogCategoryNode[],
+  ancestry: readonly CatalogCategoryNode[] | null,
 ): (T & CategoryLabel)[] {
+  if (!ancestry)
+    return categories.map((category) => ({ ...category, path: null, label: category.name })).sort(byLabelThenId);
   const nodes = new Map(ancestry.map((node) => [node.id, node]));
   const placed = categories.map((category) => {
     const path = namesAbove(category.id, nodes);
@@ -62,8 +66,8 @@ export function labelCategories<T extends Readonly<{ id: string; name: string }>
     const beside = byName.get(name) === 1 ? [] : byGame.get(inGame) === 1 ? path.slice(0, 1) : path;
     return { ...category, path, label: [...beside, category.name].join(beside.length > 1 ? " / " : " ") };
   });
-  const byLabel = countBy(labelled.map(({ label }) => words(label)));
-  const isShared = ({ label }: CategoryLabel) => byLabel.get(words(label)) !== 1;
+  const labelCounts = countBy(labelled.map(({ label }) => words(label)));
+  const isShared = ({ label }: CategoryLabel) => labelCounts.get(words(label)) !== 1;
   const taken = new Set(labelled.map(({ label }) => words(label)));
   const numbered = new Map<string, string>();
   for (const { id, label } of labelled.filter(isShared).sort((a, b) => (a.id < b.id ? -1 : 1))) {
@@ -74,5 +78,11 @@ export function labelCategories<T extends Readonly<{ id: string; name: string }>
   }
   return labelled
     .map((category) => ({ ...category, label: numbered.get(category.id) ?? category.label }))
-    .sort((a, b) => a.label.localeCompare(b.label, "en") || (a.id < b.id ? -1 : 1));
+    .sort(byLabelThenId);
+}
+
+type Labelled = Readonly<{ id: string; label: string }>;
+
+function byLabelThenId(a: Labelled, b: Labelled): number {
+  return a.label.localeCompare(b.label, "en") || (a.id < b.id ? -1 : 1);
 }

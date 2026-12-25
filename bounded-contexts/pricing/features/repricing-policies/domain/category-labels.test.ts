@@ -58,7 +58,7 @@ describe("labelCategories", () => {
     });
   });
 
-  it("names an archived parent the policy cannot use itself, and does without a missing one", () => {
+  it("names a parent that is archived, and does without a missing one", () => {
     const listed = [node("p", "Singles", "old"), node("m", "Singles", "magic"), node("lost", "Singles", "gone")];
     expect(labels([...listed, node("old", "Old Game", null, "archived"), magic], listed)).toEqual({
       p: "Old Game Singles",
@@ -117,6 +117,15 @@ describe("labelCategories", () => {
       "Magic: The Gathering Singles",
       "Pokemon TCG",
       "Pokemon TCG Singles",
+    ]);
+  });
+
+  it("keeps bare names, unnumbered and marked as unplaced, without Catalog's answer", () => {
+    const listed = [node("p", "Singles"), node("m", "Singles"), node("b", "Binders")];
+    expect(labelCategories(listed, null)).toEqual([
+      { ...node("b", "Binders"), path: null, label: "Binders" },
+      { ...node("m", "Singles"), path: null, label: "Singles" },
+      { ...node("p", "Singles"), path: null, label: "Singles" },
     ]);
   });
 });

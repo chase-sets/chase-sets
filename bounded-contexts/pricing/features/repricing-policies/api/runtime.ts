@@ -8,6 +8,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { LoadedAggregate } from "@chase-sets/event-core/aggregate-repository";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { PgPoolClient, PgQueryable, PostgresEventStore } from "@chase-sets/event-core-postgres";
+import { runWithRuntimeLifecycleTimeout } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import type { RepricingConfigurationWriter } from "./configuration";
 import {
   RepricingConfigurationConflict,
@@ -75,6 +76,9 @@ type RepricingPolicyRuntimeDeps = Readonly<{
 }>;
 
 export class PolicyControlValidationError extends Error {}
+
+/** How long the category list waits for Catalog to say where each category is. */
+const CATEGORY_ANCESTRY_TIMEOUT_MS = 2_000;
 
 export type RepricingPolicyServices = Readonly<{
   commandHandler: CommandHandler<RepricingPolicyCommand, RepricingPolicyState, RepricingPolicyEvent>;
@@ -171,16 +175,22 @@ export function createRepricingPolicyRuntime(deps: RepricingPolicyRuntimeDeps): 
     key: repricingHaltConfigurationKey(accountId),
     allowsInstallation: async (client: PgPoolClient) => !(await loadHalt(accountId, client)).state.engaged,
   });
-  // Only the labels need Catalog, so the list still answers, numbered where names repeat, without it.
-  const readCategoryAncestry = async (categoryIds: readonly string[]): Promise<readonly CatalogCategoryNode[]> => {
-    if (!deps.catalogCategoryAncestry || categoryIds.length === 0) return [];
-    try {
-      return await deps.catalogCategoryAncestry(categoryIds);
-    } catch (error) {
-      const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown };
-      console.warn("pricing.repricing-categories.ancestry-read-failed", { name, code });
-      return [];
-    }
+  // Only the labels need Catalog, so the list still answers, with bare names, when Catalog does not in time.
+  const readCategoryAncestry = async (
+    categoryIds: readonly string[],
+  ): Promise<readonly CatalogCategoryNode[] | null> => {
+    const read = deps.catalogCategoryAncestry;
+    if (!read) return null;
+    if (categoryIds.length === 0) return [];
+    const result = await runWithRuntimeLifecycleTimeout(
+      "pricing.repricing-categories.ancestry-read",
+      () => read(categoryIds),
+      { timeoutMs: CATEGORY_ANCESTRY_TIMEOUT_MS },
+    );
+    if (result.status === "stopped" && result.value) return result.value;
+    const { name, code } = ((result.status === "failed" && result.error) || {}) as { name?: unknown; code?: unknown };
+    console.warn("pricing.repricing-categories.ancestry-read-failed", { status: result.status, name, code });
+    return null;
   };
 
   return {

@@ -1230,7 +1230,8 @@
     "unknown_setting": "A setting this page can't show yet",
     "category_unlisted": "A category that's no longer listed",
     "category_unlisted_of": "A category that's no longer listed ({number} of {total})",
-    "category_unread": "A category we can't name right now"
+    "category_unread": "A category we can't name right now",
+    "category_games_unread": "We couldn't load which game each category is in. Reload this page before you choose between categories with the same name."
   },
   "recommendations": {
     "pages": "Recommendation pages"

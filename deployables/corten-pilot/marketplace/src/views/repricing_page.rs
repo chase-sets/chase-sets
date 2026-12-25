@@ -933,6 +933,9 @@ pub fn PresetFields<'a>(
             if scope_kind == "catalog-filter" {
                 <fieldset class={Checks}>
                     <legend class={Label}>{t.editor_scope_categories()}</legend>
+                    if RepricingCategory::indistinct(categories) {
+                        <p class={Hint} data-repricing-categories-unread="true">{p.repricing_category_games_unread()}</p>
+                    }
                     for category in categories {
                         <label class={Check}>
                             <input

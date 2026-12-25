@@ -59,7 +59,7 @@ export type PricingHostPorts = Readonly<{
   sellerMarketEvidenceSubjects?: SellerMarketEvidenceSubjectResolver;
   /** Inventory's names for a seller's own TCGplayer SKUs, so their evidence prices cards no shared sale names. */
   sellerMarketNames?: OwnMarketNamesReader;
-  /** Catalog's category tree, so categories with one name read apart; without it they are numbered. */
+  /** Catalog's category tree, so categories with one name read apart; without it they keep bare names. */
   catalogCategoryAncestry?: CatalogCategoryAncestryReader;
   /** Marketplace's names for a seller's listings, so repricing activity says which item each row is about. */
   sellerListingNames?: SellerListingNamesReader;
