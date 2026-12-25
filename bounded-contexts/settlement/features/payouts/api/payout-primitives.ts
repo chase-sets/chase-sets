@@ -15,6 +15,7 @@ import {
   normalizeCurrencyCode,
   normalizeMoneyAmount,
   SettlementDomainError,
+  type CurrencyCode,
 } from "../../../support/runtime-support/common";
 import {
   isDefiniteProviderRefusal,
@@ -352,6 +353,24 @@ export function createPayoutPrimitives(
         idempotencyKey: review.operationKey,
         request: { reason: review.reason },
       });
+    }
+  }
+
+  /**
+   * What the platform can pay out right now. A seller waits on this read, so when it fails they get our sentence and
+   * operators get a fixed name for the failure; the provider's own words reach neither.
+   */
+  async function readPlatformBalance(params: Readonly<{ accountId: AccountId; currencyCode: CurrencyCode }>) {
+    try {
+      return await deps.moneyMovementGateway.retrievePlatformBalance({ currencyCode: params.currencyCode });
+    } catch (error) {
+      await recordOperation({
+        kind: "platform-balance-unavailable",
+        accountId: params.accountId,
+        currencyCode: params.currencyCode,
+        safeCategory: payoutReconciliationErrorCode(error),
+      });
+      throw new SettlementDomainError("Payouts are temporarily unavailable. Try again later.");
     }
   }
 
@@ -918,6 +937,7 @@ export function createPayoutPrimitives(
   return {
     ...aggregates,
     recordOperation,
+    readPlatformBalance,
     claimProviderAttempt,
     recordPayoutProviderReferences,
     completePayoutFromProvider,
