@@ -131,7 +131,8 @@ export function recoverInventoryReductions(
     ...raw,
     reduceItem: (params, context) =>
       params.offlineSale
-        ? raw.reduceItem(params, context)
+        ? // Its own idempotency key is the receipt: the claim, the sale and the result commit together or not at all.
+          mutations.transaction(context, () => raw.reduceItem(params, context))
         : mutations.execute("item-adjust", params.itemId, params.accountId, params, context, () =>
             raw.reduceItem(params, context),
           ),

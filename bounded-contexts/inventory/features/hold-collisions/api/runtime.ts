@@ -449,11 +449,16 @@ export function createInventoryHoldCollisionRuntime(deps: InventoryRuntimeDeps):
         throw new InventoryDomainError("Inventory stock changed while resolving the hold collision.");
       } catch (error) {
         if (claimOwned && offlineSale) {
-          await releaseInventoryAdjustmentIdempotency(deps.db, {
-            idempotencyKey: offlineSale.idempotencyKey,
-            commandFingerprint: commandFingerprint!,
-            claimGeneration,
-          });
+          try {
+            await releaseInventoryAdjustmentIdempotency(deps.db, {
+              idempotencyKey: offlineSale.idempotencyKey,
+              commandFingerprint: commandFingerprint!,
+              claimGeneration,
+            });
+          } catch {
+            // A failed statement aborts the caller's transaction, which then discards the claim itself.
+            // The release error must not replace the error that caused it.
+          }
         }
         throw error;
       }

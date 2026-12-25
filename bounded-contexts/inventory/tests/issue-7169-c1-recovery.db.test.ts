@@ -17,6 +17,10 @@ import {
   withInventoryMutationAttempt,
   withInventoryMutationChildAttempt,
 } from "../support/runtime-support/mutation-attempt";
+import {
+  claimInventoryAdjustmentIdempotency,
+  readInventoryAdjustmentIdempotency,
+} from "../support/runtime-support/inventory-adjustment-idempotency";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI)
@@ -564,6 +568,119 @@ describeDb("issue-7169-ac3-stock-invariants: PostgreSQL authority", () => {
       if (order === "release-last") await expect(hold()).resolves.toMatchObject({ version: 1 });
     },
   );
+
+  describe("offline sale retries", () => {
+    const sell = (idempotencyKey: string) =>
+      services.holdCollisions.reduceItem(
+        {
+          accountId: context.audit.forAccountId,
+          itemId: "inv_c1_synthetic",
+          requestedQuantity: 1,
+          reason: "Offline sale",
+          reasonCode: "sold-offline",
+          offlineSale: { idempotencyKey, salePriceAmount: "12.50", channel: "card-show" },
+        },
+        context,
+      );
+
+    async function saleFacts() {
+      return (await counts()).filter((row) =>
+        ["inventory.item.adjusted", "inventory.item.offline-sale-recorded"].includes(row.event_type),
+      );
+    }
+    const oneSale = [
+      { event_type: "inventory.item.adjusted", total: "1" },
+      { event_type: "inventory.item.offline-sale-recorded", total: "1" },
+    ];
+
+    it.each([
+      ["claim", "INSERT INTO inventory_item_adjustment_idempotency"],
+      ["sale", "INSERT INTO event_store_events"],
+      ["completion", "UPDATE inventory_item_adjustment_idempotency"],
+    ])(
+      "records one sale when the process stops after the %s write and the seller retries",
+      async (_phase, statement) => {
+        let stopped = false;
+        // A stopped process sends nothing more: every later statement fails and its connections close.
+        const run = async <Row>(
+          query: PgTransactionalPool["query"],
+          sql: string,
+          values: readonly unknown[] | undefined,
+        ) => {
+          if (stopped) throw new Error("Synthetic process stop");
+          const result = await query<Row>(sql, values);
+          if (sql.includes(statement)) {
+            stopped = true;
+            throw new Error("Synthetic process stop");
+          }
+          return result;
+        };
+        const stoppingPool: PgTransactionalPool = {
+          query: <Row>(sql: string, values?: readonly unknown[]) => run<Row>(pool.query.bind(pool), sql, values),
+          connect: async () => {
+            if (stopped) throw new Error("Synthetic process stop");
+            const client = await pool.connect();
+            return {
+              release: client.release.bind(client),
+              query: <Row>(sql: string, values?: readonly unknown[]) =>
+                run<Row>(client.query.bind(client), sql, values),
+            };
+          },
+        };
+        const restarted = services;
+        services = inventoryModule.createServices(stoppingPool, {});
+        const idempotencyKey = randomUUID();
+        await expect(sell(idempotencyKey)).rejects.toThrow();
+        expect(stopped).toBe(true);
+
+        services = restarted;
+        const sale = await sell(idempotencyKey);
+        expect(sale).toMatchObject({ itemId: "inv_c1_synthetic", appliedQuantity: 1, refusedQuantity: 0 });
+        expect(await sell(idempotencyKey)).toEqual(sale);
+        expect(await saleFacts()).toEqual(oneSale);
+      },
+    );
+
+    it("gives two simultaneous submissions of one sale the same result", async () => {
+      const idempotencyKey = randomUUID();
+      const [first, second] = await Promise.all([sell(idempotencyKey), sell(idempotencyKey)]);
+      expect(second).toEqual(first);
+      expect(await saleFacts()).toEqual(oneSale);
+    });
+
+    it("does not hand out a claim that another submission commits while it waits", async () => {
+      const claim = {
+        idempotencyKey: randomUUID(),
+        accountId: context.audit.forAccountId,
+        itemId: "inv_c1_synthetic",
+        commandFingerprint: "synthetic-fingerprint",
+      };
+      const owner = await pool.connect();
+      try {
+        await owner.query("BEGIN");
+        expect(await claimInventoryAdjustmentIdempotency(owner, { ...claim, claimGeneration: "owner" })).toBeNull();
+        const waiting = claimInventoryAdjustmentIdempotency(pool, { ...claim, claimGeneration: "waiting" });
+        await vi.waitFor(
+          async () => {
+            const blocked = await pool.query(
+              `SELECT pid FROM pg_stat_activity
+               WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0`,
+            );
+            expect(blocked.rows).toHaveLength(1);
+          },
+          { timeout: 10_000, interval: 25 },
+        );
+        await owner.query("COMMIT");
+        expect(await waiting).toMatchObject({ claim_generation: "owner", status: "in_progress" });
+      } finally {
+        await owner.query("ROLLBACK");
+        owner.release();
+      }
+      expect(await readInventoryAdjustmentIdempotency(pool, claim.idempotencyKey)).toMatchObject({
+        claim_generation: "owner",
+      });
+    });
+  });
 
   describe("issue-7169-ac2-single-target-replay", () => {
     const location = {
