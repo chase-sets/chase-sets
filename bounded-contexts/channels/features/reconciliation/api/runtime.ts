@@ -965,10 +965,11 @@ function warnReconciliationFailure(
   subject: Readonly<{ connectionId: string; sourceWorkId?: string }>,
   error: unknown,
 ): void {
+  const code = (error as Readonly<{ code?: unknown }> | null)?.code;
   console.warn(`[channels] ${what}`, {
     ...subject,
     errorName: error instanceof Error ? error.name : "unknown",
-    errorCode: (error as Readonly<{ code?: unknown }> | null)?.code ?? null,
+    errorCode: typeof code === "string" && /^[\w-]{1,64}$/.test(code) ? code : null,
   });
 }
 
