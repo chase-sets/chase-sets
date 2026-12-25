@@ -144,6 +144,66 @@ describeDb("tcgplayer-run-order-and-lease", () => {
     expect(result?.composition.batch?.rows.map((row) => row["TCGplayer Id"]).sort()).toEqual(["99009198", "99009199"]);
   });
 
+  it("tcgplayer-compose-link-identity loads only the batch's rows and still proves the whole snapshot", async () => {
+    const near = operationListing();
+    const played = { ...xactLockListing("synthetic-played", "product:99009199"), conditionText: "Lightly Played" };
+    await seedProductionCompositionFacts([near, played]);
+    const rowsRead: string[] = [];
+    const recording = new Proxy(pools.channels, {
+      get(pool, property) {
+        if (property !== "connect") return bound(pool, property);
+        return async () =>
+          new Proxy(await pool.connect(), {
+            get(client, name) {
+              if (name !== "query") return bound(client, name);
+              return async (sql: string, values?: readonly unknown[]) => {
+                const result = await client.query<{ external_key?: string }>(sql, values);
+                if (/FROM channel_inventory_snapshot_rows/.test(sql))
+                  rowsRead.push(...result.rows.flatMap((row) => row.external_key ?? []));
+                return result;
+              };
+            },
+          });
+      },
+    });
+    const services = createOwnedRuntime(undefined, { db: recording });
+    await ingestStaged(
+      services,
+      "synthetic-many-rows",
+      [
+        ...Array.from({ length: 300 }, (_, index) => [String(98_000_000 + index), "Near Mint", "9", "0", "0.26"]),
+        ["99009199", "Near Mint", "4", "0", "0.26"],
+        ["99009199", "Lightly Played", "5", "0", "0.26"],
+        ["99009198", "Near Mint", "2", "0", "0.26"],
+      ],
+      1,
+    );
+    for (const listing of [near, played]) await appendAndEnqueueDesiredState(services, listing);
+
+    // A row missing anywhere in the snapshot refuses the batch, even though no listing in it uses that row.
+    await pools.channels.query("UPDATE channel_inventory_snapshots SET parsed_row_count=parsed_row_count+1");
+    await expect(
+      services.tcgplayerCsv.composeTcgplayerSyncRun(
+        composeInput("synthetic-short-run", "connector", "synthetic-connector"),
+        testContext,
+      ),
+    ).rejects.toMatchObject({ code: "staged-basis-unavailable" });
+    await pools.channels.query("UPDATE channel_inventory_snapshots SET parsed_row_count=parsed_row_count-1");
+    expect(rowsRead).toEqual([]);
+
+    const result = await services.tcgplayerCsv.composeTcgplayerSyncRun(
+      composeInput("synthetic-many-run", "connector", "synthetic-connector"),
+      testContext,
+    );
+    expect(result?.composition.members.map((member) => [member.memberKind, member.basisTotalQuantity])).toEqual(
+      expect.arrayContaining([
+        ["composed", 2],
+        ["composed", 5],
+      ]),
+    );
+    expect(rowsRead).toEqual(["product:99009199", "product:99009199", "product:99009198"]);
+  });
+
   it("tcgplayer-compose-link-identity reads only this connection's links", async () => {
     const listing = operationListing();
     await seedProductionCompositionFacts([listing]);
@@ -1902,6 +1962,11 @@ type ProductionListingFixture = Readonly<{
   /** The linked row's condition; Near Mint when left out. */
   conditionText?: string;
 }>;
+
+function bound(target: object, property: string | symbol): unknown {
+  const value: unknown = Reflect.get(target, property);
+  return typeof value === "function" ? value.bind(target) : value;
+}
 
 function createOwnedRuntime(
   now?: string,
