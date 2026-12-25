@@ -7302,7 +7302,10 @@ async fn a_guest_sees_what_an_offer_pays_and_saves_it_or_its_product_to_a_sell_l
     // 380.00 x 2: a 5% fee, the rest paid out, and 5% of the offer's value for shipping.
     assert!(page.contains("$760.00 offer"), "{page}");
     assert!(page.contains("Requested 2 requested"), "{page}");
-    assert!(page.contains("You get (estimated) $722.00 after the $38.00 sales fee, before shipping and order protection"), "{page}");
+    assert!(
+        page.contains("You get (estimated) $722.00 after the $38.00 sales fee, before shipping and order protection"),
+        "{page}"
+    );
     assert!(page.contains("Shipping allowance $38.00 (5%)"), "{page}");
     let calls = sell_calls(&pilot);
     assert_eq!(calls.len(), 1, "the terms for the offer shown, once");
