@@ -17,6 +17,12 @@ import { remedyEffectWaivable, type RemedyEffectKind, type RemedyExecution } fro
  */
 export type RemedyActionOffer = Readonly<{ idempotencyKey: string; allowed: boolean }>;
 
+/**
+ * The longest key the retry and waive routes take. The keys offered for them are built around the
+ * key of the effect's last fact, so they can be longer than a key an operator's client makes up.
+ */
+export const REMEDY_EFFECT_ACTION_KEY_MAX_LENGTH = 512;
+
 export type RemedyEffectOffer = Readonly<{
   effect: RemedyEffectKind;
   retry: RemedyActionOffer | null;

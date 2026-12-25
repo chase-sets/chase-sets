@@ -320,6 +320,23 @@ describe("Category MCP", () => {
     expect(h.jobs.get).toHaveBeenCalledExactlyOnceWith(job.jobId, expect.objectContaining({ audit: auditContext }));
   });
 
+  it("refuses an idempotency key over 200 characters before it runs or queues anything", async () => {
+    const h = harness();
+    const [slug, title, args] = writeCases[0];
+    for (const result of [
+      await h.call(slug, { ...args, ...writeControls(title, "k".repeat(201)) }),
+      await h.call("confirm-bulk-category-lifecycle", {
+        ...explicitBulk,
+        ...writeControls(bulkTitle, "k".repeat(201)),
+      }),
+    ]) {
+      expect(result.isError).toBe(true);
+      expect(result.content[0]?.text).toBe("The idempotency key must be 200 characters or fewer.");
+    }
+    expect(h.services.commandHandler).not.toHaveBeenCalled();
+    expect(h.jobs.enqueue).not.toHaveBeenCalled();
+  });
+
   it("requires replacement metadata in the revise descriptor but not in the create descriptor", () => {
     const create = findMcpTool("catalog.create-category")!.inputSchema;
     const revise = findMcpTool("catalog.revise-category")!.inputSchema;

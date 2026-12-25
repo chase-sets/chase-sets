@@ -130,11 +130,19 @@
 /* An item's name opens it. It is a link that reads as the name: the text colour, underlined when
    pointed at or focused. */
 .name {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
+  position: relative;
+  display: inline-block;
   color: var(--color-text);
   text-decoration: none;
+}
+/* A full touch target over the card's own padding, so it takes no room and the focus ring stays
+   around the words. */
+@media (width < 48rem) {
+  .name::after {
+    position: absolute;
+    inset: -0.625rem 0;
+    content: "";
+  }
 }
 .name:focus-visible {
   text-decoration: underline;
@@ -204,6 +212,7 @@
 .table td {
   display: flex;
   gap: var(--space-3);
+  align-items: baseline;
   justify-content: space-between;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -328,6 +337,8 @@
   /* A cell again, not the phone's grid, so its rule under the row lines up with the others. */
   .table td.item {
     display: table-cell;
+    /* Room for an item's condition tags side by side; the actions wrap instead. */
+    min-width: 11rem;
   }
   .table td.item > :not(:last-child) {
     margin-block-end: var(--space-1);
@@ -335,9 +346,6 @@
   .table td.item > :not(.chips) {
     display: block;
     width: fit-content;
-  }
-  .table td.item > .name {
-    min-height: 0;
   }
   .table th {
     color: var(--color-text-secondary);
