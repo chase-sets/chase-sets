@@ -22,6 +22,8 @@ import {
   summarizeSelectedOptions,
   type InventoryProductSchema,
 } from "../../inventory-items/integrations/catalog/versioning";
+import { classifyInventoryGradedSelection } from "../../inventory-items/integrations/catalog/graded-selection";
+import type { StockEntry } from "../domain/stock-plan";
 
 export type InventoryImportBatchStatus =
   | "uploaded"
@@ -461,17 +463,22 @@ function normalizeRow(row: RawImportBatchRow, sourceKey: InventoryImportSourceKe
  * The chosen options in words. A stored product schema that is not the shape it should be leaves this row without
  * them, rather than the whole batch without an answer.
  */
+/** What a stored product schema says about a selection; null when the schema can't be read. */
+function readStoredSchema<T>(read: () => T): T | null {
+  try {
+    return read();
+  } catch (error) {
+    // These reads only use the two stored values, so a wrong shape is the one way they raise a TypeError.
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+}
+
 function chosenOptionsInWords(
   schema: InventoryProductSchema | null,
   selection: InventoryImportBatchRow["selected_options"],
 ): string | null {
-  try {
-    return summarizeSelectedOptions(schema, selection) || null;
-  } catch (error) {
-    // The summary only reads the two stored values, so a wrong shape is the one way it raises a TypeError.
-    if (error instanceof TypeError) return null;
-    throw error;
-  }
+  return readStoredSchema(() => summarizeSelectedOptions(schema, selection)) || null;
 }
 
 /**
@@ -647,7 +654,8 @@ export type InventoryImportStockTarget = Readonly<{
 
 /**
  * The Replace rows whose stock takes more than their own quantity to decide, and only those: a file can hold
- * thousands. Either another row of the file sets the same stock, or the seller has several entries of it.
+ * thousands. Either another row of the file sets the same stock, the seller has several entries of it, or the
+ * row is one graded card that sold out.
  */
 export async function listSharedStockRows(db: PgQueryable, batchId: string, accountId: string) {
   const result = await db.query<
@@ -676,10 +684,38 @@ export async function listSharedStockRows(db: PgQueryable, batchId: string, acco
        AND several.storage_location_id = replacing.storage_location_id
      JOIN inventory_import_batch_rows AS import_row ON import_row.row_id = replacing.row_id
      WHERE replacing.rows_for_stock > 1 OR several.product_id IS NOT NULL
+       OR (import_row.set_quantity = 0 AND import_row.raw_row->>'namesOneCard' = 'true')
      ORDER BY import_row.row_number`,
     [batchId, accountId],
   );
   return result.rows;
+}
+
+/** Which of these rows are graded cards of an eBay file, the only kind with a place for their certificates. */
+export async function findGradedEbayRows(
+  db: PgQueryable,
+  batchId: string,
+  rowIds: readonly string[],
+): Promise<ReadonlySet<string>> {
+  const graded = new Set<string>();
+  for (let start = 0; start < rowIds.length; start += IMPORT_ITEM_NAMES_PAGE_SIZE) {
+    const page = await db.query<
+      Pick<InventoryImportBatchRow, "row_id" | "selected_options"> &
+        Readonly<{ product_schema: InventoryProductSchema | null }>
+    >(
+      `SELECT import_row.row_id, import_row.selected_options, item.product_schema
+       FROM inventory_import_batches AS batch
+       JOIN inventory_import_batch_rows AS import_row ON import_row.batch_id = batch.batch_id
+       JOIN inventory_catalog_items AS item ON item.catalog_item_id = import_row.catalog_item_id
+       WHERE batch.batch_id = $1 AND batch.source_key = 'ebay-csv' AND import_row.row_id = ANY($2::text[])`,
+      [batchId, rowIds.slice(start, start + IMPORT_ITEM_NAMES_PAGE_SIZE)],
+    );
+    for (const { row_id, selected_options, product_schema } of page.rows) {
+      const kind = readStoredSchema(() => classifyInventoryGradedSelection(product_schema, selected_options).kind);
+      if (kind === "graded") graded.add(row_id);
+    }
+  }
+  return graded;
 }
 
 /** Every inventory item the seller has for these targets, oldest first. */
@@ -688,16 +724,15 @@ export async function listStockEntries(
   accountId: string,
   targets: readonly InventoryImportStockTarget[],
 ) {
-  const result = await db.query<
-    InventoryImportStockTarget & Readonly<{ item_id: string; total_quantity: number; held_quantity: number }>
-  >(
+  const result = await db.query<InventoryImportStockTarget & StockEntry>(
     `SELECT
        item.item_id,
        item.catalog_catalog_item_id AS catalog_item_id,
        item.product_id,
        item.storage_location_id,
        item.total_quantity,
-       COALESCE(active_holds.held_quantity, 0)::integer AS held_quantity
+       COALESCE(active_holds.held_quantity, 0)::integer AS held_quantity,
+       item.graded_card->>'certificationNumber' IS NOT NULL AS names_card
      FROM jsonb_to_recordset($2::jsonb) AS target(catalog_item_id text, product_id text, storage_location_id text)
      JOIN inventory_items AS item
        ON item.account_id = $1

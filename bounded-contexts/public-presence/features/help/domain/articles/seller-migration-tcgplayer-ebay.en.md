@@ -87,7 +87,7 @@ An unedited TCGplayer inventory and pricing export, with columns such as `TCGpla
 3. Review the rows. The eBay profile tries listing and variation references, then seller SKU, catalog identifiers, and GTIN candidates. Condition is used for selected-option inference when available. Rows that do not match stay in review for correction.
 4. Choose **Import ready rows**, then review any resulting drafts in [your listings](/account/listings). The import does not silently publish an eBay row as a Chase Sets listing.
 
-Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. Two graded cards of the same item, each with its own certificate number, each get their own stock entry. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like `1.23E+11`. Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The price and currency rules are the same as for TCGplayer files.
+Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. With **Replace stock**, two new graded cards of the same item each get their own stock entry when both rows have a grader and a certificate number. With **Add stock**, a graded card joins the stock entry you already have for that item, if there is one. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like `1.23E+11`. Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The price and currency rules are the same as for TCGplayer files.
 
 ## Rows that have sold out
 
@@ -97,7 +97,7 @@ If an order or hold is using some of the stock, that row is not imported and the
 
 ## Items with more than one stock entry
 
-You can have several stock entries for the same item at one location, such as two graded cards. **Replace stock** compares the file with all of them together. If the totals match, the stock stays as it is. If the file says 0, every entry is set to 0. If the totals differ, those rows are not imported, and you change each entry from its stock page.
+You can have several stock entries for the same item at one location, such as two graded cards. **Replace stock** compares the file with all of them together. If the totals match, the stock stays as it is. If the file says 0, every entry is set to 0. If every entry is already at 0, one row with the new total restocks the item. If the totals differ in any other way, those rows are not imported, and you change each entry from its stock page.
 
 If only one of several graded cards of the same item sold, the file can't tell us which entry that was. Change that card from its stock page.
 

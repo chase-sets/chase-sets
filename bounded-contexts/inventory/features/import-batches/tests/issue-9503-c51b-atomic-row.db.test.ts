@@ -691,7 +691,7 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
     );
 
     const reason =
-      "Row 2 already set the stock of this item at this location, so this row was not imported. If the stock is wrong, upload one row with the total.";
+      "Row 2 already set the stock of this item at this location, so this row was not imported. If the stock is wrong, change it from the item's stock page.";
     await expect(commitRows(inventory, batchId)).rejects.toThrow(reason);
     expect((await inventory.importBatches.getBatch(batchId, accountId))!.rows).toMatchObject([
       { status: "committed" },
@@ -739,7 +739,17 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
       ].join("\n");
 
     async function stockCopies(inventory: Inventory, totals: readonly number[]) {
-      for (const [index, total] of totals.entries()) await stockItem(inventory, `inv_c51b_copy_${index}`, card, total);
+      for (const [index, total] of totals.entries()) {
+        const itemId = `inv_c51b_copy_${index}`;
+        await stockItem(inventory, itemId, card, Math.max(total, 1));
+        // An entry can only become empty; it can't start that way.
+        if (total > 0) continue;
+        await inventory.items.adjustItem(
+          { accountId, itemId, quantityDelta: -1, reason: "Sold", reasonCode: "correction" },
+          withInventoryMutationAttempt(context, randomUUID()),
+        );
+        await drainInventory(inventory);
+      }
     }
 
     const totals = async () =>
@@ -954,6 +964,132 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
         "inv_c51b_copy_0",
       ]);
       expect(await totals()).toEqual([2, 1]);
+    });
+
+    it.each([
+      { name: "one row", file: ["native-csv", `catalogItemId,totalQuantity\n${card},2`], after: [0, 2, 0] },
+      { name: "one graded card", file: ["ebay-csv", slabs([[1, 1, "11111111"]])], after: [0, 0, 0, 1] },
+      {
+        name: "two graded cards",
+        file: [
+          "ebay-csv",
+          slabs([
+            [1, 1, "11111111"],
+            [2, 1, "22222222"],
+          ]),
+        ],
+        after: [0, 0, 0, 1, 1],
+      },
+    ] as const)("restocks an item whose entries are all empty from $name, once", async ({ file, after }) => {
+      const inventory = createInventoryServices(pools.inventory);
+      await stockCopies(inventory, [0, 0, 0]);
+      await pools.inventory.query(
+        `UPDATE inventory_items SET graded_card = '{"gradingCompany":"PSA","grade":"10","certificationNumber":"33333333"}'
+         WHERE item_id = 'inv_c51b_copy_2'`,
+      );
+      for (const upload of ["first", "second"]) {
+        const checked = await checkFile(inventory, file[0], file[1]);
+        expect(
+          checked.rows.map((row) => row.validation_errors),
+          upload,
+        ).toEqual(checked.rows.map(() => []));
+        await importChecked(inventory, checked.batch_id);
+        expect(await totals(), upload).toEqual(after);
+      }
+    });
+
+    it("refuses one graded card that would empty an entry of several, before the import starts", async () => {
+      const inventory = createInventoryServices(pools.inventory);
+      await stockCopies(inventory, [3]);
+      const checked = await checkFile(inventory, "ebay-csv", slabs([[1, 0, "11111111"]]));
+      expect(checked.rows).toMatchObject([
+        {
+          status: "rejected",
+          validation_errors: [
+            "This row is one graded card, but your stock entry holds more than one. This row was not imported. Change the stock from the item's stock page.",
+          ],
+        },
+      ]);
+      expect(await totals()).toEqual([3]);
+    });
+
+    describe("that is graded", () => {
+      const advice =
+        "Rows 2 and 3 are for the same graded item at the same location, so they can't be imported as they are. Check that each row has a grader and a certificate number, then upload these rows again.";
+      const oneRow =
+        "Rows 2 and 3 set the stock of the same item at the same location, so they can't be imported as they are. Put the total in one row, then upload that row again.";
+      const selection = JSON.stringify([{ dimensionId: "form", optionId: "graded" }]);
+
+      beforeEach(async () => {
+        await pools.inventory.query(
+          "UPDATE inventory_catalog_items SET product_schema = $2::jsonb WHERE catalog_item_id = $1",
+          [
+            card,
+            JSON.stringify({
+              canonicalDimensionOrder: [{ dimensionId: "form", dimensionName: "Form" }],
+              dimensions: [
+                {
+                  dimensionId: "form",
+                  dimensionName: "Form",
+                  required: true,
+                  appliesWhen: [],
+                  allowedOptions: [{ optionId: "graded", code: "graded", label: "Graded" }],
+                },
+              ],
+            }),
+          ],
+        );
+        await pools.inventory.query(
+          "UPDATE inventory_catalog_external_product_references SET selected_options = $1::jsonb",
+          [selection],
+        );
+      });
+
+      it("asks an eBay file for the certificates instead of one row with the total", async () => {
+        const inventory = createInventoryServices(pools.inventory);
+        const checked = await checkFile(
+          inventory,
+          "ebay-csv",
+          slabs([
+            [1, 1, ""],
+            [2, 1, ""],
+          ]),
+        );
+        expect(checked.rows.map((row) => row.validation_errors)).toEqual([[advice], [advice]]);
+      });
+
+      it("asks the same when an earlier release checked the file", async () => {
+        const inventory = createInventoryServices(pools.inventory);
+        const checked = await checkFile(
+          inventory,
+          "ebay-csv",
+          slabs([
+            [1, 1, "11111111"],
+            [2, 1, "22222222"],
+          ]),
+        );
+        expect(checked.accepted_count).toBe(2);
+        await pools.inventory.query(
+          "UPDATE inventory_import_batch_rows SET raw_row = raw_row - 'namesOneCard' WHERE batch_id = $1",
+          [checked.batch_id],
+        );
+        await expect(commitRows(inventory, checked.batch_id)).rejects.toThrow(advice);
+        expect((await inventory.importBatches.getBatch(checked.batch_id, accountId))!.rows).toMatchObject([
+          { status: "accepted", committed_at: null },
+          { status: "accepted", committed_at: null },
+        ]);
+        expect(await totals()).toEqual([]);
+      });
+
+      it("still asks for one row when the file has no place for a certificate", async () => {
+        const inventory = createInventoryServices(pools.inventory);
+        const checked = await checkFile(
+          inventory,
+          "native-csv",
+          `catalogItemId,totalQuantity,option:form\n${card},1,graded\n${card},2,graded`,
+        );
+        expect(checked.rows.map((row) => row.validation_errors)).toEqual([[oneRow], [oneRow]]);
+      });
     });
   });
 

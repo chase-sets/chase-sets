@@ -12,7 +12,13 @@ const row = (rowNumber: number, quantity: number, more: Partial<ReplaceStockRow>
 });
 const card = (rowNumber: number, quantity: number, more: Partial<ReplaceStockRow> = {}) =>
   row(rowNumber, quantity, { one_card: true, ...more });
-const entry = (id: string, total: number): StockEntry => ({ item_id: id, total_quantity: total, held_quantity: 0 });
+const entry = (id: string, total: number, more: Partial<StockEntry> = {}): StockEntry => ({
+  item_id: id,
+  total_quantity: total,
+  held_quantity: 0,
+  names_card: false,
+  ...more,
+});
 
 /** Each row's plan in short: what it does, and to which entries or in which words. */
 function plan(rows: readonly ReplaceStockRow[], entries: readonly StockEntry[]) {
@@ -92,6 +98,53 @@ describe("Replace rows for one item, printing and location", () => {
     );
   });
 
+  describe("when every entry is empty", () => {
+    const empty = [entry("a", 0), entry("b", 0), entry("c", 0, { names_card: true })];
+
+    it("restocks the newest entry that isn't one named card's", () => {
+      expect(plan([row(2, 3)], empty)).toEqual(["set b"]);
+      expect(plan([row(2, 3)], [entry("b", 3), empty[0]!, empty[2]!])).toEqual(["keep b"]);
+    });
+
+    it("starts a new entry when each of them is one named card's", () => {
+      const named = empty.map((each) => ({ ...each, names_card: true }));
+      expect(plan([row(2, 3)], named)).toEqual(["create"]);
+    });
+
+    it("gives each card its own entry, also after the first one is imported", () => {
+      expect(plan([card(2, 1)], empty)).toEqual(["create"]);
+      expect(plan([card(2, 1), card(3, 1)], empty)).toEqual(["create", "create"]);
+      for (const before of [empty, empty.slice(0, 1)]) {
+        expect(plan([card(2, 1), card(3, 1)], before)).toEqual(["create", "create"]);
+        expect(plan([card(2, 1, { imported: true }), card(3, 1)], [...before, entry("inv_2", 1)])).toEqual([
+          "set inv_2",
+          "create",
+        ]);
+      }
+    });
+
+    it("asks for one row, as that can be imported", () => {
+      const oneRow = expect.stringMatching(/Put the total in one row/);
+      expect(plan([row(2, 1), row(3, 2)], empty)).toEqual([oneRow, oneRow]);
+    });
+
+    it("asks for the certificates that are missing", () => {
+      const certificates = expect.stringMatching(/not every row has a grader and a certificate number/);
+      expect(plan([card(2, 1), row(3, 1)], empty)).toEqual([certificates, certificates]);
+    });
+  });
+
+  it("tells graded cards without a certificate how each can be its own", () => {
+    const graded = (entries: readonly StockEntry[]) =>
+      [...planReplaceStock([row(2, 1), row(3, 1)], entries).values()].map((each) =>
+        each.kind === "refuse" ? each.graded_message : each.kind,
+      );
+    const certificates = expect.stringMatching(/Check that each row has a grader and a certificate number/);
+    expect(graded([])).toEqual([certificates, certificates]);
+    const stockPage = expect.stringMatching(/Change the stock from the item's stock page/);
+    expect(graded([entry("a", 1)])).toEqual([stockPage, stockPage]);
+  });
+
   describe("that each name one card", () => {
     it("gives each new card its own entry, also after the first one is imported", () => {
       expect(plan([card(2, 1), card(3, 1)], [])).toEqual(["create", "create"]);
@@ -106,6 +159,15 @@ describe("Replace rows for one item, printing and location", () => {
       const entries = [entry("a", 1), entry("b", 1)];
       expect(plan([card(2, 0)], entries)).toEqual([several]);
       expect(plan([card(2, 0), card(3, 0)], entries)).toEqual(["set a b", "set a b"]);
+    });
+
+    it("doesn't clear one entry that holds more cards than the file names", () => {
+      expect(plan([card(2, 0)], [entry("a", 3)])).toEqual([
+        expect.stringMatching(/^This row is one graded card, but your stock entry holds more than one/),
+      ]);
+      const cards = expect.stringMatching(/^Rows 2 and 3 are graded cards .* they don't add up to the stock you have/);
+      expect(plan([card(2, 0), card(3, 0)], [entry("a", 3)])).toEqual([cards, cards]);
+      expect(plan([card(2, 0)], [entry("a", 1)])).toEqual(["set a"]);
     });
   });
 });

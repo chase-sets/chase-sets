@@ -64,6 +64,7 @@ import { getInventoryImportSourceProfile } from "../domain/import-source-profile
 import {
   censusImportCommitParent,
   type InventoryImportCommitCensusRow,
+  findGradedEbayRows,
   getImportBatch,
   listImportBatches,
   listSharedStockRows,
@@ -88,7 +89,7 @@ import {
   type InventorySavedListImportBatchHandoff,
 } from "./saved-list-import";
 import { validateImportProduct } from "../domain/product-validation";
-import { planReplaceStock, type ReplaceStockRow, type StockEntry } from "../domain/stock-plan";
+import { planReplaceStock, type ReplaceStockPlan, type ReplaceStockRow, type StockEntry } from "../domain/stock-plan";
 import {
   ImportRowStockRefused,
   insufficientStockMessage,
@@ -973,13 +974,28 @@ async function refuseUnclearStockRows(
   const targets = [...new Map(rows.map((row) => [stockTargetKey(row)!, row])).values()];
   const entries = await readStockEntries(db, accountId, targets);
   const accepted = new Set(rows.filter((row) => row.status === "accepted").map((row) => row.row_id));
-  const refusals = [...byStock].flatMap(([key, sameStock]) =>
+  const refused = [...byStock].flatMap(([key, sameStock]) =>
     [...planReplaceStock(sameStock, entries.get(key) ?? [])].flatMap(([row_id, plan]) =>
-      plan.kind === "refuse" && accepted.has(row_id) ? [{ row_id, message: plan.message }] : [],
+      plan.kind === "refuse" && accepted.has(row_id) ? [{ row_id, plan }] : [],
     ),
   );
+  const messages = await planRefusalMessages(db, batchId, refused);
+  const refusals = refused.map(({ row_id }) => ({ row_id, message: messages.get(row_id)! }));
   if (refusals.length > 0) await refuseAcceptedRows(db, batchId, refusals);
   return refusals;
+}
+
+/** What the seller reads on each row its plan refuses. */
+async function planRefusalMessages(
+  db: PgQueryable,
+  batchId: string,
+  refused: readonly Readonly<{ row_id: string; plan: Extract<ReplaceStockPlan, { kind: "refuse" }> }>[],
+): Promise<ReadonlyMap<string, string>> {
+  const mayBeGraded = refused.filter(({ plan }) => plan.graded_message).map(({ row_id }) => row_id);
+  const graded = await findGradedEbayRows(db, batchId, mayBeGraded);
+  return new Map(
+    refused.map(({ row_id, plan }) => [row_id, (graded.has(row_id) && plan.graded_message) || plan.message]),
+  );
 }
 
 /** Refuses a row before it writes anything when its entries can't give up the stock the row takes away. */
@@ -1545,7 +1561,12 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         ]).get(key)!;
         const entries = (await readStockEntries(deps.db, params.accountId, [target])).get(key) ?? [];
         const plan = planReplaceStock(sameStock, entries).get(row.row_id)!;
-        if (plan.kind === "refuse") throw new InventoryDomainError(plan.message);
+        if (plan.kind === "refuse") {
+          // The fix isn't saved yet, so another row of the same product says whether it is graded.
+          const { row_id } = sameStock.find((other) => other.row_id !== row.row_id) ?? row;
+          const messages = await planRefusalMessages(deps.db, params.batchId, [{ row_id, plan }]);
+          throw new InventoryDomainError(messages.get(row_id)!);
+        }
       }
 
       const updated = await deps.db.query<{ row_id: string }>(
@@ -1812,7 +1833,9 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     if (!plan) throw new InventoryDomainError("Import row is missing from the rows being imported.");
     switch (plan.kind) {
       case "refuse":
-        throw new ImportRowStockRefused(plan.message);
+        throw new ImportRowStockRefused(
+          (await planRefusalMessages(deps.db, params.batchId, [{ row_id: row.row_id, plan }])).get(row.row_id)!,
+        );
       case "create":
         return create(quantity);
       case "keep":
