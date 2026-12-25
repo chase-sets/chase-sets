@@ -7932,7 +7932,7 @@ export const mcpToolCatalog = [
           type: "object",
           description: "Settlement payout availability.",
           additionalProperties: false,
-          required: ["can_request", "unavailable_reasons", "unavailable_reason_details"],
+          required: ["can_request", "unavailable_reasons", "unavailable_reason_details", "paused_until"],
           properties: {
             can_request: {
               type: "boolean",
@@ -7965,6 +7965,10 @@ export const mcpToolCatalog = [
                   },
                 },
               },
+            },
+            paused_until: {
+              type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+              description: "When the pause after a failed payout ends, or null.",
             },
           },
         },
