@@ -91,6 +91,8 @@ Production currently has emission and relay on; staging has emission off and rel
 
 `READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED` is `false` in every hosted environment. Before turning it on, show that the control pool can carry the enqueues. Each one runs in a transaction on the pooled control connection, and if another transaction holds that intent's row it waits up to 2 s (`DEFAULT_WAKE_ENQUEUE_LOCK_TIMEOUT_MS` in `infrastructure/platform-runtime/work-signal-store.ts`) with the connection held. Production has 3 control connections, which worker leases and API readiness also use, so a few blocked enqueues can hold up both.
 
+READ_CONSISTENCY_READINESS_NOTIFICATIONS_ENABLED is also off. Before turning it on, make the API stop the checkpoint-readiness listener at shutdown. Today nothing stops it, so its connection stays checked out and shutdown waits for the 30 s lifecycle limit. While the direct connection is unavailable, each wait can also take the 5 s connect timeout before it falls back to polling.
+
 ### Disable api-wait wakes
 
 1. Set `READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED=false` in the base API env in `infrastructure/helm/platform/runtime-values.json` (already `false` everywhere), re-render with `node scripts/render-platform-helm-values.mjs`, check with `--check`, and ship through a Platform Deploy.
