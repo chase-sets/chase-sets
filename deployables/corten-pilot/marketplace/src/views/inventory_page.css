@@ -330,6 +330,8 @@
   /* A cell again, not the phone's grid, so its rule under the row lines up with the others. */
   .table td.item {
     display: table-cell;
+    /* Room for an item's condition tags side by side; the actions wrap instead. */
+    min-width: 11rem;
   }
   .table td.item > :not(:last-child) {
     margin-block-end: var(--space-1);
