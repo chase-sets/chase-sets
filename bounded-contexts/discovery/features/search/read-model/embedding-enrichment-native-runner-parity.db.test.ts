@@ -158,14 +158,16 @@ async function startVoyage() {
   const times: number[] = [];
   let script: Answer[] = [];
   let next = 0;
-  const server = createServer(async (request, response) => {
+  const server = createServer((request, response) => {
     const parts: Buffer[] = [];
-    for await (const part of request) parts.push(part as Buffer);
-    const body = Buffer.concat(parts).toString("utf8");
-    const { authorization, "content-type": type, "content-length": length } = request.headers;
-    asked.push({ method: request.method, url: request.url, authorization, type, length, body });
-    times.push(performance.now());
-    await script[Math.min(next++, script.length - 1)]!(response, (JSON.parse(body) as { input: string[] }).input);
+    request.on("data", (part: Buffer) => parts.push(part));
+    request.on("end", () => {
+      const body = Buffer.concat(parts).toString("utf8");
+      const { authorization, "content-type": type, "content-length": length } = request.headers;
+      asked.push({ method: request.method, url: request.url, authorization, type, length, body });
+      times.push(performance.now());
+      void script[Math.min(next++, script.length - 1)]!(response, (JSON.parse(body) as { input: string[] }).input);
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
