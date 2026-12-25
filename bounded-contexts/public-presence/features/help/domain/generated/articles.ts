@@ -5596,7 +5596,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ", a graded card joins the stock entry you already have for that item, if there is one. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like ",
+              ", every graded card gets its own stock entry when its row has a grader and a certificate number. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like ",
           },
           {
             type: "code",
