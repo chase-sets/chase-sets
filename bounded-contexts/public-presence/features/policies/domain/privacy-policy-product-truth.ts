@@ -200,8 +200,8 @@ const pilotAdmin = "deployables/corten-pilot/admin/src";
 const channelAddressUse: PrivacyPilotEvidence = {
   ref: `${channelFulfillment}/api/postage.ts#address-use`,
   token: "async function addressed(",
-  before: 6,
-  after: 23,
+  before: 23,
+  after: 125,
 };
 // The TypeScript inventory still derives Identity's writer. The Rust writers for
 // the same subject supplement those mandatory refs; they do not replace them.
@@ -575,7 +575,7 @@ export const privacyPilotEvidencedFacts: readonly PrivacyPilotEvidencedFact[] = 
         ref: `${fulfillmentObservations}/read-model/ship-to.ts#address-read`,
         token: "export async function readKeptShipTo(",
         before: 5,
-        after: 30,
+        after: 35,
       },
       channelAddressUse,
     ],
@@ -607,8 +607,8 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "cookie-session",
     "chase_sets_session",
     [
-      "bounded-contexts/auth/support/auth-support/http.ts:63-66",
-      "bounded-contexts/auth/support/auth-support/http.ts:70-73",
+      "bounded-contexts/auth/support/auth-support/http.ts:42-45",
+      "bounded-contexts/auth/support/auth-support/http.ts:49-52",
       "bounded-contexts/auth/support/request-support/cookies.ts:1",
       "contracts/auth-context/index.ts:3",
     ],
@@ -618,8 +618,8 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "cookie-account-selection",
     "chase_sets_account_selection",
     [
-      "bounded-contexts/auth/support/auth-support/http.ts:82-85",
-      "bounded-contexts/auth/support/auth-support/http.ts:89-92",
+      "bounded-contexts/auth/support/auth-support/http.ts:61-64",
+      "bounded-contexts/auth/support/auth-support/http.ts:68-71",
       "bounded-contexts/auth/support/request-support/cookies.ts:2",
     ],
     "Auth sets and clears a first-party cookie named chase_sets_account_selection that carries the selected-account token.",
@@ -628,8 +628,8 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "cookie-guest-checkout",
     "chase_sets_guest_checkout",
     [
-      "bounded-contexts/auth/support/auth-support/http.ts:96-99",
-      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:80-83",
+      "bounded-contexts/auth/support/auth-support/http.ts:75-78",
+      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:63-66",
       "contracts/auth-context/index.ts:4",
     ],
     "Checkout sets and Auth clears a first-party cookie named chase_sets_guest_checkout carrying the guest-checkout token, with its Max-Age tracking the token's expiry. One Auth contract constant declares the shipped name.",
@@ -638,9 +638,9 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "cookie-anonymous-cart",
     "chase_sets_anonymous_cart",
     [
-      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:5",
-      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:50-56",
-      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:87",
+      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:9",
+      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:33-39",
+      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:70",
     ],
     "Checkout sets and clears a first-party cookie named chase_sets_anonymous_cart that identifies a signed-out visitor's cart.",
   ),
@@ -649,8 +649,8 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "chase_sets_anonymous_sell_list",
     [
       "contracts/auth-context/index.ts:5",
-      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:60-66",
-      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:91-94",
+      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:43-49",
+      "bounded-contexts/checkout/support/request-support/guest-checkout.ts:74-77",
     ],
     "Checkout sets and clears a first-party cookie named chase_sets_anonymous_sell_list that identifies a signed-out visitor's sell list.",
   ),
@@ -658,8 +658,8 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "cookie-anonymous-saved-lists",
     "chase_sets_anonymous_saved_lists",
     [
-      "bounded-contexts/collections/features/saved-lists/api/anonymous-cookie.ts:17-20",
-      "bounded-contexts/collections/features/saved-lists/api/anonymous-cookie.ts:3",
+      "bounded-contexts/collections/features/saved-lists/api/anonymous-cookie.ts:18-21",
+      "bounded-contexts/collections/features/saved-lists/api/anonymous-cookie.ts:4",
     ],
     "Collections sets a first-party cookie named chase_sets_anonymous_saved_lists that identifies a signed-out visitor's saved lists.",
   ),
@@ -667,8 +667,8 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "cookie-anonymous-product-alerts",
     "chase_sets_anonymous_product_alerts",
     [
-      "bounded-contexts/discovery/support/request-support/anonymous-product-alert.ts:39-45",
-      "bounded-contexts/discovery/support/request-support/anonymous-product-alert.ts:4",
+      "bounded-contexts/discovery/support/request-support/anonymous-product-alert.ts:19-25",
+      "bounded-contexts/discovery/support/request-support/anonymous-product-alert.ts:5",
     ],
     "Discovery sets a first-party cookie named chase_sets_anonymous_product_alerts that identifies a signed-out visitor's product alerts.",
   ),
@@ -676,8 +676,8 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "cookie-anonymous-listing-drafts",
     "chase_sets_anonymous_listing_drafts",
     [
-      "bounded-contexts/marketplace/support/request-support/anonymous-listing-draft.ts:4",
-      "bounded-contexts/marketplace/support/request-support/anonymous-listing-draft.ts:40-46",
+      "bounded-contexts/marketplace/support/request-support/anonymous-listing-draft.ts:5",
+      "bounded-contexts/marketplace/support/request-support/anonymous-listing-draft.ts:20-26",
     ],
     "Marketplace sets a first-party cookie named chase_sets_anonymous_listing_drafts that identifies a signed-out visitor's listing drafts.",
   ),
@@ -685,8 +685,8 @@ export const privacyProductTruthBindings: readonly PrivacyProductTruthBinding[] 
     "cookie-anonymous-reports",
     "chase_sets_anonymous_reports",
     [
-      "bounded-contexts/marketplace/support/request-support/anonymous-listing-draft.ts:5",
-      "bounded-contexts/marketplace/support/request-support/anonymous-listing-draft.ts:59-65",
+      "bounded-contexts/marketplace/support/request-support/anonymous-listing-draft.ts:6",
+      "bounded-contexts/marketplace/support/request-support/anonymous-listing-draft.ts:39-45",
     ],
     "Marketplace sets a first-party cookie named chase_sets_anonymous_reports that identifies a signed-out visitor's listing reports.",
   ),
