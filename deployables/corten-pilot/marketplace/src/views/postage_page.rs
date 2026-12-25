@@ -1,7 +1,8 @@
 //! Buy labels (Fulfillment's channel postage). Choose ready orders, with any unfinished batch first,
 //! then one review: the package count and total first, the funding line, each service's subtotal,
 //! why each parcel is not a letter, what cannot get a label and why, and one button that buys them
-//! all. Each package's service and price fold under the total.
+//! all. Each package's service and price fold under the total, and so do the links to each order's
+//! ship-to address, where the seller corrects it before buying.
 //! A review of many packages first gets its rates, a few hundred at a time: it says how many have
 //! one so far and continues by itself, or with Continue, until it can show the total.
 //! Then the batch's progress: how many are bought, how many are waiting, buying, being checked or
@@ -31,7 +32,7 @@ use platform::ui::{
 use crate::{
     app::url,
     picks::Ready,
-    postage::{Abilities, Batch, BatchPackage, Choice, Package, PostageInput, Preview, Quoting, Screen},
+    postage::{Abilities, Batch, BatchPackage, Choice, OrderRef, Package, PostageInput, Preview, Quoting, Screen},
     text::{Pilot, pilot},
 };
 
@@ -306,6 +307,13 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
         ("wallet", Some(after)) if after >= 0 => Some(t.postage_balance_after(&dollars(t, after)).to_string()),
         _ => None,
     };
+    // Every order whose address the seller can check or correct before buying.
+    let addressed: Vec<&OrderRef> = preview
+        .packages
+        .iter()
+        .flat_map(|package| package.orders.iter())
+        .filter(|order| order.can_correct_address && !order.record_id.is_empty())
+        .collect();
     let weighed = preview.packages.iter().filter(|package| package.weighed).count() as u64;
     let weights = if weighed > 0 {
         t.postage_weighed(pilot::PostageWeighed { weighed, total: preview.package_count }).to_string()
@@ -416,6 +424,24 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
                     </ul>
                 </details>
             }
+            if !addressed.is_empty() {
+                <details class={Packages}>
+                    <summary>{t.postage_address_orders()}</summary>
+                    <ul class={Lines}>
+                        for order in &addressed {
+                            <li>
+                                <a href={url::PostageAddress{order:Some(&order.record_id),saved:None}}>
+                                    if order.address_corrected {
+                                        {t.postage_address_order_corrected(&order.external_order_reference)}
+                                    } else {
+                                        {t.postage_order(&order.external_order_reference)}
+                                    }
+                                </a>
+                            </li>
+                        }
+                    </ul>
+                </details>
+            }
             for id in &preview.record_ids { <input type="hidden" name={f.order} value={id}> }
             for id in &preview.separate { <input type="hidden" name={f.separate} value={id}> }
             <input type="hidden" name={f.batch} value={&preview.attempt}>
@@ -442,6 +468,15 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
                     <div class={Warning}>
                         <strong>{t.postage_order(&exclusion.external_order_reference)}</strong>
                         <p>{recovery(t,&exclusion.reason,&exclusion.next_action)}</p>
+                        if exclusion.can_correct_address && !exclusion.record_id.is_empty() {
+                            <a href={url::PostageAddress{order:Some(&exclusion.record_id),saved:None}}>
+                                if exclusion.code == "address-changed" {
+                                    {t.postage_address_choose()}
+                                } else {
+                                    {t.postage_address_fix()}
+                                }
+                            </a>
+                        }
                     </div>
                 }
             </section>

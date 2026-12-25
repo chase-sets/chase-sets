@@ -47,8 +47,14 @@ import {
   type LabelVoid,
   type NotBoughtReason,
 } from "../domain/postage";
+import { changedShipToFields, sameShipTo, shipToBasis, shipToCorrectable } from "../domain/ship-to";
 import type { ChannelPackagePlanPorts } from "./package-plan-ports";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
+import {
+  shipToCorrectionStamp,
+  type ShipToCorrection,
+  type ShipToCorrections,
+} from "../read-model/ship-to-corrections";
 import type { ChannelPackagePage } from "../read-model/package-projection";
 import type { PickAccess } from "../read-model/pick-queue";
 import { t } from "../ui/localization/translator";
@@ -63,6 +69,7 @@ import {
 import type {
   ChannelAddressPort,
   ChannelLabelFunding,
+  ChannelShipToView,
   DocumentAddress,
   LabelFundingHold,
   PackageSlip,
@@ -75,6 +82,8 @@ import type {
   PostagePackageView,
   PostagePreview,
   LabelSheetSummary,
+  ShipToBlock,
+  ShipToChange,
   SlipOrderChannel,
   UnfinishedPostageBatch,
 } from "./postage-contract";
@@ -120,6 +129,11 @@ type Deps = Readonly<{
   funding: ChannelLabelFunding;
   /** Reads the addresses a channel keeps. Without it, those orders get no label here. */
   shipTo?: ChannelAddressPort["channelShipToResolver"];
+  /**
+   * The seller's corrections of where their orders ship. Without it none can be made, and every
+   * order ships to the marketplace's address.
+   */
+  corrections?: ShipToCorrections;
   /** Reads a stock location's address as it is now. Without it, orders keep the one they arrived with. */
   shipFrom: ChannelPackagePlanPorts["storageLocationShipFromResolver"] | undefined;
   /**
@@ -419,6 +433,10 @@ const exclusionText: Record<ExclusionCode, readonly [string, string]> = {
     "fulfillment.features.channelFulfillment.postage.address",
     "fulfillment.features.channelFulfillment.postage.addressAction",
   ],
+  "address-changed": [
+    "fulfillment.features.channelFulfillment.postage.addressChanged",
+    "fulfillment.features.channelFulfillment.postage.addressChangedAction",
+  ],
   "on-hold": [
     "fulfillment.features.channelFulfillment.postage.onHold",
     "fulfillment.features.channelFulfillment.postage.onHoldAction",
@@ -469,6 +487,29 @@ const reasonText: Record<NotBoughtReason, readonly [string, string]> = {
   voided: [
     "fulfillment.features.channelFulfillment.postage.voided",
     "fulfillment.features.channelFulfillment.postage.voidedAction",
+  ],
+};
+
+const shipToBlockText: Record<ShipToBlock, readonly [string, string]> = {
+  labeled: [
+    "fulfillment.features.channelFulfillment.shipTo.labeled",
+    "fulfillment.features.channelFulfillment.shipTo.labeledAction",
+  ],
+  busy: [
+    "fulfillment.features.channelFulfillment.shipTo.busy",
+    "fulfillment.features.channelFulfillment.shipTo.busyAction",
+  ],
+  "on-hold": [
+    "fulfillment.features.channelFulfillment.postage.onHold",
+    "fulfillment.features.channelFulfillment.postage.onHoldAction",
+  ],
+  "channel-address": [
+    "fulfillment.features.channelFulfillment.shipTo.channelAddress",
+    "fulfillment.features.channelFulfillment.shipTo.channelAddressAction",
+  ],
+  "channel-label": [
+    "fulfillment.features.channelFulfillment.shipTo.channelLabel",
+    "fulfillment.features.channelFulfillment.shipTo.channelLabelAction",
   ],
 };
 
@@ -534,21 +575,35 @@ function view(pkg: FrozenBatchPackage): PostagePackageView {
   };
 }
 
-function exclusion(entry: ChannelRecordEntry, code: ExclusionCode): PostageExclusion {
-  const order = entry.record.externalOrderReference;
+/** The order and its channel, as the seller reads them in a sentence. */
+function words(record: ChannelFulfillmentRecordSnapshot) {
   const channel = t(
-    entry.record.providerKey === "ebay"
+    record.providerKey === "ebay"
       ? "fulfillment.features.channelFulfillment.postage.channelEbay"
       : "fulfillment.features.channelFulfillment.postage.channelTcgplayer",
   );
+  return { order: record.externalOrderReference, channel };
+}
+
+/**
+ * Why an order gets no label in this review. When a different address could change that, and the
+ * order's address can be corrected here (`correctable`), it says the seller can open it.
+ */
+function exclusion(entry: ChannelRecordEntry, code: ExclusionCode, correctable = false): PostageExclusion {
   const [reason, nextAction] = exclusionText[code];
   return {
     recordId: entry.record.channelFulfillmentRecordId,
-    externalOrderReference: order,
+    externalOrderReference: entry.record.externalOrderReference,
     code,
-    reason: t(reason, { order, channel }),
-    nextAction: t(nextAction, { order, channel }),
+    reason: t(reason, words(entry.record)),
+    nextAction: t(nextAction, words(entry.record)),
+    ...(correctable && (code === "rate" || code === "address-changed") ? { canCorrectAddress: true as const } : {}),
   };
+}
+
+function blocked(entry: ChannelRecordEntry, code: ShipToBlock) {
+  const [reason, nextAction] = shipToBlockText[code];
+  return { code, reason: t(reason, words(entry.record)), nextAction: t(nextAction, words(entry.record)) };
 }
 
 function storedRequest(batch: string, pkg: FrozenBatchPackage, plan: ChannelLabelPlan) {
@@ -695,6 +750,14 @@ export function createChannelPostage(deps: Deps) {
    * An order whose address could not be read is left without one, and never holds up the orders of
    * another connection. `sendersRead` is false when the stock locations could not be read: the
    * orders then keep the addresses they arrived with, which nothing may be reviewed or bought with.
+   *
+   * An order the seller corrected ships to their correction for as long as the marketplace still
+   * gives the address they corrected (`corrected`). Once the marketplace gives another, neither is
+   * used: the order is left without an address and named in `marketChanged`, for the seller to
+   * choose. `market` holds each order's marketplace address when it could be read, null for an order
+   * on hold. `stamps` names the correction each order was read with. `correctionsRead` is false when
+   * the corrections could not be read: those orders are then left without an address, so nothing is
+   * reviewed or bought to an address the seller replaced.
    */
   async function addressed(access: PickAccess, entries: readonly ChannelRecordEntry[]) {
     const locations = new Set(
@@ -727,10 +790,38 @@ export function createChannelPostage(deps: Deps) {
       }),
     );
     for (const [{ record }, shipTo] of addresses) if (!shipTo) onHold.add(record.channelFulfillmentRecordId);
+    const correctable = deps.corrections
+      ? entries.filter(({ record }) => shipToCorrectable(record)).map(({ record }) => record.channelFulfillmentRecordId)
+      : [];
+    const corrections = correctable.length
+      ? await deps.corrections!.read({ sellerAccountId: access.accountId, recordIds: correctable }).catch(() => null)
+      : new Map<string, ShipToCorrection>();
+    const market = new Map<string, ChannelFulfillmentRecordSnapshot["shipTo"]>();
+    const stamps = new Map<string, string>();
+    const corrected = new Set<string>();
+    const marketChanged = new Set<string>();
     return {
       entries: entries.map((entry) => {
         const { record } = entry;
-        const shipTo = addresses.get(entry) ?? record.shipTo;
+        const id = record.channelFulfillmentRecordId;
+        const given = addresses.get(entry) ?? record.shipTo;
+        if (given || addresses.has(entry)) market.set(id, given);
+        let shipTo = given;
+        if (correctable.includes(id)) {
+          const correction = corrections?.get(id);
+          stamps.set(id, shipToCorrectionStamp(correction));
+          if (!corrections) shipTo = null;
+          else if (correction?.shipTo && given) {
+            if (shipToBasis(given) === correction.basis) {
+              // The buyer's phone number is the marketplace's: a correction never holds one.
+              shipTo = { ...correction.shipTo, ...(given.phone ? { phone: given.phone } : {}) };
+              corrected.add(id);
+            } else {
+              shipTo = null;
+              marketChanged.add(id);
+            }
+          }
+        }
         const origins = record.origins.map((origin) => {
           const shipFrom = senders.get(origin.storageLocationId);
           return shipFrom === undefined ? origin : { ...origin, shipFrom };
@@ -739,7 +830,69 @@ export function createChannelPostage(deps: Deps) {
       }),
       onHold,
       sendersRead: read !== null,
+      correctionsRead: corrections !== null,
+      corrections: corrections ?? new Map<string, ShipToCorrection>(),
+      correctable: new Set(correctable),
+      market,
+      stamps,
+      corrected,
+      marketChanged,
     };
+  }
+
+  /**
+   * Where one ready order ships now and whether the seller may correct it. An address is only ever
+   * corrected before its label is bought: an order with a label, or one being bought or not yet
+   * known, is not correctable.
+   */
+  async function shipToOf(access: PickAccess, recordId: string) {
+    const recorded = await deps.records(access, [recordId]);
+    if (!recorded) return { error: "sources_unavailable" } as const;
+    const entry = recorded[0];
+    if (!entry) return { error: "selection_unavailable" } as const;
+    const { record } = entry;
+    const base = { recordId, externalOrderReference: record.externalOrderReference, providerKey: record.providerKey };
+    if (!shipToCorrectable(record)) {
+      const view: ChannelShipToView = {
+        ...base,
+        state: "marketplace",
+        marketplace: null,
+        revision: 0,
+        canCorrect: false,
+        blocked: blocked(entry, record.label === "channel" ? "channel-label" : "channel-address"),
+      };
+      return { entry, view };
+    }
+    if (!deps.corrections) return { error: "sources_unavailable" } as const;
+    const read = await addressed(access, [entry]);
+    if (!read.correctionsRead || !read.market.has(recordId)) return { error: "sources_unavailable" } as const;
+    const market = read.market.get(recordId) ?? null;
+    const correction = read.corrections.get(recordId);
+    const held = (await holding(access.accountId, [recordId])).get(recordId);
+    const block: ShipToBlock | null =
+      entry.labeled || held?.status === "effect-applied" ? "labeled" : held ? "busy" : market ? null : "on-hold";
+    const view: ChannelShipToView = {
+      ...base,
+      state: read.marketChanged.has(recordId)
+        ? "marketplace-changed"
+        : read.corrected.has(recordId)
+          ? "corrected"
+          : "marketplace",
+      marketplace: market && printed(market),
+      ...(correction?.shipTo
+        ? {
+            correction: {
+              shipTo: printed(correction.shipTo),
+              correctedAt: correction.correctedAt,
+              correctedByUserId: correction.correctedByUserId,
+            },
+          }
+        : {}),
+      revision: correction?.revision ?? 0,
+      canCorrect: !block,
+      ...(block ? { blocked: blocked(entry, block) } : {}),
+    };
+    return { entry, view, market, correction };
   }
 
   /**
@@ -869,8 +1022,11 @@ export function createChannelPostage(deps: Deps) {
     )
       return { error: "rates_unavailable" } as const;
     const quote = provider.quoteUspsLabel.bind(provider);
-    const { entries, onHold, sendersRead } = await addressed(access, recorded);
-    if (!sendersRead) return { error: "sources_unavailable" } as const;
+    const { entries, onHold, sendersRead, correctionsRead, correctable, corrected, marketChanged } = await addressed(
+      access,
+      recorded,
+    );
+    if (!sendersRead || !correctionsRead) return { error: "sources_unavailable" } as const;
     const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
     const ordered = recordIds.map((id) => byId.get(id)!);
     const held = await holding(access.accountId, recordIds);
@@ -882,7 +1038,11 @@ export function createChannelPostage(deps: Deps) {
       else if (operation) excluded.push(exclusion(entry, "busy"));
       else {
         const plan = channelLabelPlan(entry.record);
-        if (onHold.has(entry.record.channelFulfillmentRecordId)) excluded.push(exclusion(entry, "on-hold"));
+        const id = entry.record.channelFulfillmentRecordId;
+        if (onHold.has(id)) excluded.push(exclusion(entry, "on-hold"));
+        // The seller corrected this address and the marketplace has since given another: no label
+        // is offered to either until they choose.
+        else if (marketChanged.has(id)) excluded.push(exclusion(entry, "address-changed", true));
         else if ("excluded" in plan) excluded.push(exclusion(entry, plan.excluded));
         else candidates.push({ entry, plan });
       }
@@ -964,7 +1124,11 @@ export function createChannelPostage(deps: Deps) {
         const amountCents = known.get(keys[index]!);
         const lead = members[0]!;
         if (amountCents === null || amountCents === undefined)
-          return void excluded.push(...members.map((entry) => exclusion(entry, "rate")));
+          return void excluded.push(
+            ...members.map((entry) =>
+              exclusion(entry, "rate", correctable.has(entry.record.channelFulfillmentRecordId)),
+            ),
+          );
         frozen.push({
           recordId: lead.record.channelFulfillmentRecordId,
           externalOrderReference: lead.record.externalOrderReference,
@@ -1039,7 +1203,19 @@ export function createChannelPostage(deps: Deps) {
         frozen.slice(0, coveredCount).map((pkg) => pkg.recordId),
       ),
       recordIds: [...recordIds],
-      packages: frozen.map(view),
+      // Which orders ship to a corrected address, and which can be corrected, is told with the
+      // review only: a confirmation keeps neither.
+      packages: frozen.map((pkg) => {
+        const shown = view(pkg);
+        return {
+          ...shown,
+          orders: shown.orders.map((order) => ({
+            ...order,
+            ...(corrected.has(order.recordId) ? { addressCorrected: true as const } : {}),
+            ...(correctable.has(order.recordId) ? { canCorrectAddress: true as const } : {}),
+          })),
+        };
+      }),
       excluded,
       packageCount: frozen.length,
       totalCents,
@@ -1274,16 +1450,24 @@ export function createChannelPostage(deps: Deps) {
 
   /**
    * The package's label as its orders stand now, or why it cannot be bought as reviewed. Any change
-   * to an order since the seller confirmed voids that confirmation for its package.
+   * to an order since the seller confirmed voids that confirmation for its package: a corrected
+   * address too, since the label is bought only with the addresses reviewed. `stamps` names the
+   * correction each order was read with, for the purchase to check again once it holds the orders.
    */
   async function current(pkg: FrozenBatchPackage, ready: readonly ChannelRecordEntry[], access: PickAccess) {
     const byId = new Map(ready.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
     const recorded = pkg.orders.map((order) => byId.get(order.recordId));
     if (recorded.some((entry) => !entry || entry.labeled)) return "order-unavailable" as const;
     if (recorded.some((entry, index) => entry!.version !== pkg.orders[index]!.version)) return "order-changed" as const;
-    const { entries, onHold, sendersRead } = await addressed(access, recorded as ChannelRecordEntry[]);
+    const { entries, onHold, sendersRead, correctionsRead, marketChanged, stamps } = await addressed(
+      access,
+      recorded as ChannelRecordEntry[],
+    );
     if (onHold.size) return "order-unavailable" as const;
-    if (!sendersRead || entries.some(({ record }) => !record.shipTo)) return "unavailable" as const;
+    if (!sendersRead || !correctionsRead) return "unavailable" as const;
+    // The marketplace's address changed under the seller's correction: the seller has seen neither.
+    if (marketChanged.size) return "order-changed" as const;
+    if (entries.some(({ record }) => !record.shipTo)) return "unavailable" as const;
     // The package has one address, so it is only right while every order in it still ships there.
     if (new Set(entries.map(({ record }) => addressKey(record))).size > 1) return "order-changed" as const;
     const planned = entries.length === 1 ? channelLabelPlan(entries[0]!.record) : await combinedPlan(entries);
@@ -1294,7 +1478,7 @@ export function createChannelPostage(deps: Deps) {
     // The label is bought only with exactly the addresses, parcel and service reviewed. A change
     // that does not move an order's version, such as a new ship-from address, still voids it.
     if (!pkg.inputs || shipmentInputs(plan.request) !== pkg.inputs) return "order-changed" as const;
-    return plan;
+    return { plan, stamps };
   }
 
   /**
@@ -1346,10 +1530,10 @@ export function createChannelPostage(deps: Deps) {
     // checked again after every wait below, because another worker may have halted it meanwhile.
     if (halted()) return;
     const provider = deps.provider!;
-    const plan = await current(pkg, ready, access);
+    const found = await current(pkg, ready, access);
     // A package that cannot be planned or addressed right now keeps waiting; nothing is reserved.
-    if (plan === "unavailable" || halted()) return;
-    const usable = typeof plan === "object" ? plan : null;
+    if (found === "unavailable" || halted()) return;
+    const usable = typeof found === "object" ? found.plan : null;
     let operation = existing;
     if (!operation) {
       const stored = usable ? storedRequest(batch.batch, pkg, usable) : { batch: batch.batch, subjectId: pkg.recordId };
@@ -1383,7 +1567,7 @@ export function createChannelPostage(deps: Deps) {
     const funds = hold(access, claim.operation_id, pkg);
     const close = (closedReason: string) => closeUnbought(claim, pkg, access, closedReason);
     if (claim.closed_reason) return close(claim.closed_reason);
-    if (!usable) return close(plan as "order-unavailable" | "order-changed");
+    if (typeof found !== "object" || !usable) return close(found as "order-unavailable" | "order-changed");
     // Every other order in the package is fenced before anything is bought: while the package's
     // purchase holds, no other label can be bought for any of its orders, here or in another batch.
     for (const order of pkg.orders.slice(1)) {
@@ -1406,6 +1590,21 @@ export function createChannelPostage(deps: Deps) {
       });
       if (fence.targetConflict) return close("active-target-conflict");
       if (fence.operation.status !== "reserved") return close("order-unavailable");
+    }
+    // The plan was read before this purchase held its orders, so a seller may have corrected an
+    // address since. From here they cannot: a correction is refused while a purchase holds the
+    // order. So the corrections are read once more, under each order's lock, and a package whose
+    // address changed is not bought. If they cannot be read, nothing is bought now.
+    if (deps.corrections && found.stamps.size) {
+      let unchanged: boolean;
+      try {
+        unchanged = await deps.corrections.unchanged({ sellerAccountId: access.accountId, stamps: found.stamps });
+      } catch (error) {
+        await yieldClaim();
+        throw error;
+      }
+      if (!unchanged) return close("order-changed");
+      if (halted()) return yieldClaim();
     }
     const funded = await funding.reserve(funds).catch(() => "unavailable" as const);
     if (funded !== "held") return close(funded === "insufficient" ? "funding-insufficient" : "funding-unavailable");
@@ -1864,6 +2063,49 @@ export function createChannelPostage(deps: Deps) {
       return progress(frozen, access);
     },
 
+    /** Where one ready order ships, and whether the seller may correct it before its label is bought. */
+    async shipTo(access: PickAccess, recordId: string) {
+      const found = await shipToOf(access, recordId);
+      return "error" in found ? found : found.view;
+    },
+
+    /**
+     * Corrects where one order ships, or goes back to the marketplace's address, before its label
+     * is bought. The marketplace's address is never changed: the correction is kept beside it, with
+     * who made it and when. It is refused once the order has a label, or while one is being bought
+     * or not yet known. Any review or confirmation made with the old address no longer buys: its
+     * package's inputs differ, and an order no longer shares a package with orders going elsewhere.
+     * Sending the same change again, by its `attempt`, changes nothing more. An address the same as
+     * the marketplace's is not a correction: it takes one back, or does nothing.
+     */
+    async correctShipTo(access: PickAccess, context: EventStoreContext, input: ShipToChange) {
+      if (context.audit.forAccountId !== access.accountId) return { error: "selection_unavailable" } as const;
+      const found = await shipToOf(access, input.recordId);
+      if ("error" in found) return found;
+      const { view, market, correction } = found;
+      if (correction?.attempt === input.attempt) return view;
+      if (!view.canCorrect || !market || !deps.corrections) return { error: "address_locked", shipTo: view } as const;
+      const shipTo = input.shipTo && !sameShipTo(input.shipTo, market) ? input.shipTo : null;
+      if (!shipTo && !correction?.shipTo) return view;
+      const { outcome } = await deps.corrections.change({
+        context,
+        tenantId: context.tenantId,
+        sellerAccountId: access.accountId,
+        recordId: input.recordId,
+        targetKey: purchaseTarget(input.recordId, mode()),
+        attempt: input.attempt,
+        expectedRevision: input.revision,
+        basis: shipToBasis(market),
+        shipTo,
+        changed: shipTo ? changedShipToFields(market, shipTo) : [],
+        now: now().toISOString(),
+      });
+      const after = await shipToOf(access, input.recordId);
+      if ("error" in after) return after;
+      if (outcome === "saved") return after.view;
+      return { error: outcome === "busy" ? "address_locked" : "address_stale", shipTo: after.view } as const;
+    },
+
     async batch(access: PickAccess, context: EventStoreContext, attempt: string) {
       const frozen = await readBatch(postageBatchId(access.accountId, attempt), access, context);
       if (!frozen || frozen === "foreign") return null;
@@ -1963,18 +2205,27 @@ export function createChannelPostage(deps: Deps) {
         frozen.packages.flatMap((pkg) => pkg.orders.map((order) => order.recordId)),
         true,
       );
-      const { entries } = await addressed(access, recorded);
+      const { entries, corrections, marketChanged } = await addressed(access, recorded);
       const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
       const origins = new Map(recorded.map(({ record }) => [record.channelFulfillmentRecordId, record.origins]));
       const packageStates = deps.packageState
         ? await deps.packageState(frozen.packages.map((pkg) => pkg.recordId))
         : new Map<string, ChannelPackagePage>();
       const slips = await mapLimit([...frozen.packages.entries()], concurrency * 2, async ([index, pkg]) => {
-        const members = pkg.orders.map((order) => byId.get(order.recordId));
+        const bought = state.packages[index]!;
+        // A correction cannot change while its order's label stands. So when the marketplace gives
+        // another address after the label was bought, the label still went to the correction, and
+        // its slip says so.
+        const members = pkg.orders
+          .map((order) => byId.get(order.recordId))
+          .map((member) => {
+            const id = member?.record.channelFulfillmentRecordId;
+            const kept = id && bought.state === "bought" && marketChanged.has(id) ? corrections.get(id)?.shipTo : null;
+            return member && kept ? { ...member, record: { ...member.record, shipTo: kept } } : member;
+          });
         if (members.some((member) => !member)) return null;
         const records = members.map((member) => member!.record);
         const lead = records[0]!;
-        const bought = state.packages[index]!;
         const stored = packageStates.get(pkg.recordId);
         // Packing done under another label of this order says nothing about this package.
         const page = stored && (stored.batchId === frozen.batch || stored.dispatchedAt) ? stored : undefined;

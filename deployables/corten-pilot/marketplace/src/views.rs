@@ -96,6 +96,7 @@ mod seller_listing_page;
 mod seller_listings_page;
 mod sessions_page;
 mod set_page;
+mod ship_to_page;
 mod shipment_page;
 mod shipping_setup_page;
 mod sign_in_page;
@@ -189,6 +190,7 @@ pub use seller_listing_page::{ListingPreparing, SellerListingPage};
 pub use seller_listings_page::{SellerListingsPage, seller_listings_live_parts};
 pub use sessions_page::{SessionPage, SessionsPage};
 pub use set_page::SetPage;
+pub use ship_to_page::ShipToPage;
 pub use shipment_page::{ShipmentList, ShipmentPage};
 pub use shipping_setup_page::ShippingSetupPage;
 pub use sign_in_page::{AccountSelectPage, InvitePage, MagicLinkFailed, RegisterPage, SignInPage};
@@ -506,6 +508,7 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     CommandCenterPage,
     PickPage,
     PostagePage,
+    ShipToPage,
     BatchDocumentsPage,
     platform::ui::table::Table,
     ShipmentPage,

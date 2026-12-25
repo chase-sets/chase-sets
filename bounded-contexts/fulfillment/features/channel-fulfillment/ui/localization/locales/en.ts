@@ -58,6 +58,10 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.address":
     "We couldn't get the address for order {order} from {channel}.",
   "fulfillment.features.channelFulfillment.postage.addressAction": "Review again in a moment.",
+  "fulfillment.features.channelFulfillment.postage.addressChanged":
+    "The address for order {order} changed on {channel} after you corrected it.",
+  "fulfillment.features.channelFulfillment.postage.addressChangedAction":
+    "Open the order's address and choose which one to ship to.",
   "fulfillment.features.channelFulfillment.postage.onHold": "Order {order} is no longer ready to ship on {channel}.",
   "fulfillment.features.channelFulfillment.postage.onHoldAction": "Check the order on {channel}.",
   "fulfillment.features.channelFulfillment.postage.channelLabel": "Order {order} needs a label from {channel}.",
@@ -160,4 +164,26 @@ export const channelFulfillmentEnglishTranslations = {
     "One or more selected orders are no longer ready for labels.",
   "fulfillment.features.channelFulfillment.postage.tooMany": "Buy labels for at most 500 orders at a time.",
   "fulfillment.features.channelFulfillment.postage.tooManyAction": "Select fewer orders.",
+  "fulfillment.features.channelFulfillment.shipTo.labeled":
+    "Order {order} already has a label, so its address can't be changed.",
+  "fulfillment.features.channelFulfillment.shipTo.labeledAction":
+    "Void the label first if the order should ship somewhere else.",
+  "fulfillment.features.channelFulfillment.shipTo.busy":
+    "A label for order {order} is being bought, so its address can't be changed right now.",
+  "fulfillment.features.channelFulfillment.shipTo.busyAction": "Wait for that purchase to finish, then try again.",
+  "fulfillment.features.channelFulfillment.shipTo.channelAddress":
+    "{channel} keeps the address for order {order}, so it can't be changed here.",
+  "fulfillment.features.channelFulfillment.shipTo.channelAddressAction":
+    "Change it on {channel}, then review your labels again.",
+  "fulfillment.features.channelFulfillment.shipTo.channelLabel": "Order {order} gets its label from {channel}.",
+  "fulfillment.features.channelFulfillment.shipTo.channelLabelAction": "Change its address on {channel}.",
+  "fulfillment.features.channelFulfillment.shipTo.invalid":
+    "That address is missing something, or has a part that can't be printed on a label. Nothing was saved.",
+  "fulfillment.features.channelFulfillment.shipTo.invalidAction":
+    "Check the name, street, city, two-letter state and ZIP code.",
+  "fulfillment.features.channelFulfillment.shipTo.stale":
+    "This address was changed somewhere else while you had it open. Nothing was saved.",
+  "fulfillment.features.channelFulfillment.shipTo.staleAction": "Check the address shown now, then save again.",
+  "fulfillment.features.channelFulfillment.shipTo.unavailable": "We couldn't read this order's address right now.",
+  "fulfillment.features.channelFulfillment.shipTo.unavailableAction": "Try again in a moment.",
 } as const;

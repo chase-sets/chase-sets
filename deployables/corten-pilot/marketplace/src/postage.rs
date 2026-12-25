@@ -116,6 +116,12 @@ pub struct OrderRef {
     #[serde(default)]
     pub record_id: String,
     pub external_order_reference: String,
+    /// It ships to the address the seller corrected, not the marketplace's.
+    #[serde(default)]
+    pub address_corrected: bool,
+    /// The seller can correct where it ships before its label is bought.
+    #[serde(default)]
+    pub can_correct_address: bool,
 }
 
 #[derive(Deserialize)]
@@ -142,9 +148,16 @@ pub struct Package {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Exclusion {
+    #[serde(default)]
+    pub record_id: String,
     pub external_order_reference: String,
+    #[serde(default)]
+    pub code: String,
     pub reason: String,
     pub next_action: String,
+    /// The seller can open its address to correct it, or to choose which address to use.
+    #[serde(default)]
+    pub can_correct_address: bool,
 }
 
 #[derive(Deserialize)]
@@ -514,7 +527,7 @@ pub(crate) fn unreadable() -> ApiError {
     ApiError::Status { status: StatusCode::BAD_GATEWAY, code: None, message: String::new() }
 }
 
-fn record_id(id: &str) -> bool {
+pub(crate) fn record_id(id: &str) -> bool {
     id.len() == 68 && id.starts_with("cfr_") && id[4..].bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 

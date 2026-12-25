@@ -16,6 +16,17 @@ A **Channel Pick List** groups the exact products needed for a selection of read
 
 A **Channel Package** is the seller's physical package for one or more Channel Fulfillment Records sharing a destination. Packing, the packing slip, the bought label and dispatch belong to the package, while each member record retains its own external reference and shipment write-back history.
 
+## Corrected Ship-To Address
+
+A **Corrected Ship-To Address** is where a seller says a channel order really ships, kept beside the marketplace's address and never in place of it. It exists only for an order whose address Chase Sets holds from the seller's own read and whose label is bought here, and only until that label is bought: a label that is bought, being bought or not yet known keeps the address it was reviewed with.
+
+Notes:
+
+- The marketplace's address is the original. It is read again each time and is never changed or copied; the correction keeps a hash of the address it corrects.
+- A correction applies only while the marketplace still gives the address that was corrected. When the marketplace gives another one, the order gets no label until the seller chooses the marketplace's new address or keeps their own.
+- Saving, changing or taking back a correction voids any review that held the order, and an order whose address no longer matches the others leaves their combined package.
+- Each change records who made it, when and which parts changed. The address itself is never put in an event, and the row is deleted 90 days after the seller gave it.
+
 ## Shipment
 
 A **Shipment** is the physical delivery workflow that fulfills an order.
