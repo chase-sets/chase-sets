@@ -35,10 +35,6 @@
     "deployables/corten-pilot/admin/src/catalog/views/catalog_dialog.css": 2,
     "deployables/corten-pilot/admin/src/commerce/views/wallet_page.css": 1,
     "deployables/corten-pilot/admin/src/growth/views/promo_page.css": 3,
-    "deployables/corten-pilot/public/src/views/compare_page.css": 1,
-    "deployables/corten-pilot/public/src/views/home_page.css": 5,
-    "deployables/corten-pilot/public/src/views/market_page.css": 1,
-    "deployables/corten-pilot/public/src/views/policy_page.css": 1,
-    "deployables/corten-pilot/public/src/views/welcome_page.css": 1
+    "deployables/corten-pilot/public/src/views/home_page.css": 3
   }
 }
