@@ -2883,6 +2883,12 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
         if let Some(i) = jobs::GOOGLE_SHOPPING.iter().position(|name| *name == s) {
             return Some(QUEUES[i].into());
         }
+        if s == jobs::MERCHANT_REACH {
+            return Some("dry-run".into());
+        }
+        if let Some(i) = jobs::MERCHANT.iter().position(|name| *name == s) {
+            return Some(MERCHANT[i].into());
+        }
         if s == jobs::EMAIL_PROVIDER {
             return Some("amazon-ses".into());
         }
@@ -2933,6 +2939,32 @@ const EMBEDS: [&str; 7] = [
 /// The settings `jobs::GOOGLE_SHOPPING` names, in its order.
 const QUEUES: [&str; 4] = ["dry-run", "100", "25", "200"];
 
+/// The settings `jobs::MERCHANT` names, in its order.
+const MERCHANT: [&str; 6] = ["123456", "7890", "US", "en", "US", "FIXTURE_CREDENTIAL"];
+
+/// The key of a service account that does not exist, made for these tests: PKCS#8, without
+/// its PEM lines.
+const SIGNING: &str = "\
+    MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDUb8LNjk5GxWiirJnFdQqzSAnU9qMp48K6/G/y\
+    Co+2iX4lr86p/T2gFOsuniJ3Ok+4Aj1MWGVDOdzrMW36FMGOzvanx3xgdZawPJobhtWhNp3tVVwJb7iGkfAjPAXA\
+    XXAqQVnWUI6K0oyWHkXDHLYVZzWEPlVcjbGRiWCS9b1Iakn/ztbTHaHacgVSuyIXMPvigddPVYiBXAgFTjXE/Whd\
+    +ET4oL0KXrNqb8KPsCX3mjtwOHdtmsN97aE40eKifw7i1vRzN41Q/7EF1ET4Ovoi7n5toBIoaSxFe5QCiI7SGMug\
+    sChIlla5OBoB84DYSFjdEjW1jwbAK3WLqeUT5kfvAgMBAAECggEAB+6QWHp6w7u1N3W4XB4NozoKW/BFkVfWuoKY\
+    b3IjgY5Krn+M+N3iwiplyZzP7qG3vkgfH82hIkxzyjhTQeYqf/mMTiFtrHBXiwcIPgTfzyAp72WjhRqtyiCC1d30\
+    3QTgHkPIZe8mE1rfMu+4bRuSVORApEprh4Qm4Cc/+tzAD4cPB4UthsZZYzrgV5MCCQN5qjpgObe7gJDvOUmcSH0q\
+    9TsXfs9NbUBCdaLwXvtwatG6NCatJ7xTATReq2c4Qs6CyweYTi8Cbaupn0SCorMBKE5Smdw42ksJBBRuopFuoi7M\
+    AA1GTUOpiuwOfvW0kop85hchhbkY0txuX1p5QH64UQKBgQDs7UQZ8GGVXawW4Ysbg4d6/voqPyAmcAWWlMbdrmvu\
+    OfUlTEcid0Nxd7evajQnBlYWw2K/pju93jvmeihat3w/icS01x0NJtptQDOfj7upth1YClEcvXFeykzLcK7QS1Bc\
+    6zZDtV6kLTJV9I9QVtlDHh++EOHiFx8YQCtYQWOhtwKBgQDlicjgQGFuxINwb19alS2QnM3TwxwK48h/pPWoAX4u\
+    QED7RsmFLLfmoKgsDcGGZUW1yvoyjp49BBaYI9bdmOjoFfh6OA5NCjpDJs2/H01tKZohc6W3iOaCJO5DmbCbuqDe\
+    JI01zoooE4tsfEPpVvPnVvQuh9d0zVL1A22/de0riQKBgQCsbcEyX4+ldRbZUCw9Sew/x3GpbWeokb5/aKeSjm5e\
+    Yi/XhTwACWw8GDTGpTRvcl0VE/26HPE9rY9KnXzhCMiUNV/DfQrXl39AI4luhty9Fp0khd2iXP01T2W0ab3QOf+y\
+    oDxN6qGGOp53kBT9EzfrcPEJEqBSOyGWNJ1XDb/E4QKBgEAi58YBNzhEIJXiCLq+xCSMK9bnxYYlb3h7F0kCYcd6\
+    nK2ZceWMQTZn3ZWxoklzMq9BL/fAceaKpeWM3hS9DRcMTImZ8CUGnpD03rhwfqnp3e9K6RsHXaEvwIOTBg39b8Wi\
+    YPKP63qXO3Xsou0oJq6VVVVLD6DLXkqn0pqU0NhBAoGBAOjEBItASX7IY0L/JzissN1nEolmJwhvArPLmn+hpNzN\
+    cA9XC53W+/pMNy0BBuZVJRUwa9xOcxfbujVs/3v3Jbapfa34wzL7DjzcJrJ1XIRWVVl3OdlGfk0IHKjRK4Ak/GtI\
+    SEkxKw/5NNUgsdP17W7TC32x+O9bjxYbQAbuy735";
+
 /// A private endpoint beside the category's.
 fn job_socket(index: usize) -> String {
     CATEGORY_SOCKET.replace("test", &format!("job-{index}"))
@@ -2945,7 +2977,9 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
     use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
     use chase_sets_discovery_embedding_enrichment_runner::postgres as search_embeddings;
-    use chase_sets_discovery_google_shopping_sync_runner::postgres as google_shopping;
+    use chase_sets_discovery_google_shopping_sync_runner::postgres::{
+        self as google_shopping, lanes as google_lanes,
+    };
     use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
     use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
     use chase_sets_inventory_channel_sku_rematch_runner::postgres as sku_rematch;
@@ -2960,7 +2994,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_pricing_market_rollups_runner::postgres as market_rollups;
     use chase_sets_pricing_repricing_evaluation_runner::postgres as evaluations;
     use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
-    use chase_sets_projection_runner::postgres::job::Job;
+    use chase_sets_projection_runner::postgres::{job::Job, lane::Lane};
     use chase_sets_settlement_liability_runner::postgres as liability;
     use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
     use chase_sets_support_request_page_runner::postgres::deadlines as support;
@@ -3096,6 +3130,18 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "discovery.google-shopping-diagnostics.run"
             ),
             (
+                <google_lanes::FullSync as Lane>::SCHEDULE.name,
+                "job:discovery.google-shopping-full-sync-jobs.lane-1.run"
+            ),
+            (
+                <google_lanes::IncrementalSync as Lane>::SCHEDULE.name,
+                "job:discovery.google-shopping-incremental-sync-jobs.lane-1.run"
+            ),
+            (
+                <google_lanes::DiagnosticsRefresh as Lane>::SCHEDULE.name,
+                "job:discovery.google-shopping-diagnostics-jobs.lane-1.run"
+            ),
+            (
                 <order_observations::OrderObservations as Job>::SCHEDULE.name,
                 "channels-order-fulfillment-observations.run"
             ),
@@ -3167,6 +3213,11 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     assert_eq!(
         socket,
         "NATIVE_JOB_MARKETPLACE_SELLER_AVAILABILITY_RESTORE_SWEEP_SOCKET"
+    );
+    // A lane of durable work is named as its incumbent runner is.
+    assert_eq!(
+        jobs::variable("job:pricing.recommendation-jobs.lane-1", "SOCKET"),
+        "NATIVE_JOB_JOB_PRICING_RECOMMENDATION_JOBS_LANE_1_SOCKET"
     );
 
     let on = job_config(&[]).unwrap();
@@ -3379,6 +3430,16 @@ fn only_the_job_that_asks_voyage_comes_with_its_account() {
         assert!(job_config(&[(name, Some(most))]).is_some(), "{name}");
         assert!(job_config(&[(name, Some(more))]).is_none(), "{name}");
     }
+    // Its key goes to Voyage, or to a stand-in on this machine.
+    let base = |text| job_config(&[(jobs::VOYAGE_BASE, Some(text))]);
+    assert!(base("http://127.0.0.1:1/v1/embeddings").is_some());
+    for bad in [
+        "",
+        "http://voyage.example.test",
+        "https://voyage.example.test",
+    ] {
+        assert!(base(bad).is_none(), "{bad}");
+    }
     // None of it comes without the job.
     let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(jobs::EMBEDDING, s));
     let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
@@ -3390,6 +3451,8 @@ fn only_the_job_that_asks_voyage_comes_with_its_account() {
         edits.retain(|(name, _)| *name != kept);
         assert!(job_config(&edits).is_none(), "{kept}");
     }
+    edits.push((jobs::VOYAGE_BASE, Some("http://127.0.0.1:1/v1/embeddings")));
+    assert!(job_config(&edits).is_none());
 }
 
 #[test]
@@ -3447,6 +3510,139 @@ fn only_the_jobs_that_queue_work_for_google_come_with_what_they_queue() {
         let mut edits = edits.clone();
         edits.retain(|(name, _)| *name != kept);
         assert!(job_config(&edits).is_none(), "{kept}");
+    }
+}
+
+/// One right and one wrong value, at least, of each setting the incumbent's `config.ts`
+/// checks. What a live sync may be sent with is above all approved, and a dry run is given
+/// nothing to send with.
+#[test]
+fn only_the_lanes_that_ask_google_come_with_a_merchant_account_the_incumbent_takes() {
+    use chase_sets_google_merchant::Mode;
+    type Edits<'a> = Vec<(&'a str, Option<&'a str>)>;
+    let lanes = jobs::JOBS.iter().filter(|job| job.schedule.is_lane());
+    let asking = lanes.filter(|job| job.name().starts_with("job:discovery.google-shopping-"));
+    assert_eq!(
+        asking.map(|job| job.name()).collect::<Vec<_>>(),
+        jobs::MERCHANDISING
+    );
+    let (reach, approval) = (jobs::MERCHANT_REACH, jobs::MERCHANT_APPROVAL);
+    let (key, base) = (jobs::MERCHANT_CREDENTIAL, jobs::MERCHANT_BASE);
+    let account = |private: &str| {
+        format!(
+            r#"{{"client_email":"sync@fixture.test","private_key":"-----BEGIN PRIVATE KEY-----\n{private}\n-----END PRIVATE KEY-----\n"}}"#
+        )
+    };
+    let credential = account(SIGNING);
+    let dry: Edits = vec![(reach, Some("dry-run"))];
+    let live: Edits = vec![
+        (reach, Some("live")),
+        (approval, Some("OPS-41")),
+        (key, Some(&credential)),
+    ];
+    let mut off: Edits = jobs::MERCHANT.map(|name| (name, None)).to_vec();
+    off.push((reach, Some("off")));
+    // The first setting of a name counts.
+    let read = |asked, edits: &[(&str, Option<&str>)], reach: &Edits| {
+        let edits = [edits, reach].concat();
+        config::merchant_account(asked, |name| {
+            if let Some((_, value)) = edits.iter().find(|(key, _)| *key == name) {
+                return value.map(String::from);
+            }
+            let known = jobs::MERCHANT.iter().position(|known| *known == name)?;
+            Some(MERCHANT[known].into())
+        })
+    };
+    let with = |edits: &[(&str, Option<&str>)], reach: &Edits| {
+        read(true, edits, reach).map(|merchant| merchant.expect("a merchant for its lanes"))
+    };
+
+    // Whether a live job gets something to ask with, and whether the lanes queue one.
+    let far = |reach: &Edits| {
+        let merchant = with(&[], reach).unwrap();
+        (merchant.client(Mode::Live).is_some(), merchant.mode())
+    };
+    assert_eq!(far(&off), (true, Mode::DryRun));
+    assert_eq!(far(&dry), (false, Mode::DryRun));
+    assert_eq!(far(&live), (true, Mode::Live));
+    for bad in [None, Some(""), Some("Live"), Some("on")] {
+        assert!(with(&[(reach, bad)], &live).is_none(), "{bad:?}");
+    }
+
+    let [id, source, country, language, feed_label, secret_name] = jobs::MERCHANT;
+    let checks: [(&str, &[&str], &[&str]); 6] = [
+        (id, &["9"], &["", "12/34"]),
+        (source, &["a_1-b"], &["", "a b"]),
+        (country, &["CA"], &["", "us", "USA"]),
+        (language, &["de", "en-US"], &["", "EN", "eng", "en-us"]),
+        (feed_label, &["US-2"], &["", "U S"]),
+        (secret_name, &["ANOTHER_CREDENTIAL"], &[""]),
+    ];
+    for reach in [&dry, &live] {
+        for (name, right, wrong) in checks {
+            for right in right {
+                assert!(with(&[(name, Some(right))], reach).is_some(), "{right}");
+            }
+            assert!(with(&[(name, None)], reach).is_none(), "{name}");
+            for wrong in wrong {
+                assert!(with(&[(name, Some(wrong))], reach).is_none(), "{wrong:?}");
+            }
+        }
+        // A reference that is given has to name a record, in a dry run too.
+        assert!(with(&[(approval, Some(" LAUNCH-2026 "))], reach).is_some());
+        for wrong in ["", " ", "OPS-4", "tbd", "Placeholder", " launch-000 "] {
+            let refused = with(&[(approval, Some(wrong))], reach);
+            assert!(refused.is_none(), "{wrong:?}");
+        }
+    }
+    // Only a dry run goes without one.
+    assert!(with(&[(approval, None)], &dry).is_some());
+    assert!(with(&[(approval, None)], &live).is_none());
+    // A live sync has a key to sign in with, and a dry run may not even be given one.
+    let malformed = account("AQIDBA==");
+    for bad in [None, Some(""), Some("{}"), Some(malformed.as_str())] {
+        assert!(with(&[(key, bad)], &live).is_none(), "{bad:?}");
+    }
+    assert!(with(&[(key, Some(&credential))], &dry).is_none());
+    // It goes to Google, or to a stand-in on this machine.
+    let here = Some("http://127.0.0.1:1");
+    assert!(with(&[(base, here)], &live).is_some());
+    assert!(with(&[(base, here)], &dry).is_none());
+    for bad in [
+        "",
+        "http://google.example.test",
+        "https://google.example.test",
+    ] {
+        assert!(with(&[(base, Some(bad))], &live).is_none(), "{bad}");
+    }
+    // A sync that is off has no account.
+    let given = [("7", id), ("OPS-41", approval), (&*credential, key)];
+    for (value, name) in given.into_iter().chain([("http://127.0.0.1:1", base)]) {
+        assert!(with(&[(name, Some(value))], &off).is_none(), "{name}");
+    }
+
+    // They come with any of the lanes, and not without all of them.
+    let none: Edits = [vec![(reach, None)], off.clone()].concat();
+    let switches: Vec<[String; 3]> = jobs::MERCHANDISING
+        .iter()
+        .map(|lane| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(lane, s)))
+        .collect();
+    let without = |lanes: &[[String; 3]], edits: &Edits| {
+        let names = lanes.iter().flatten();
+        let off: Edits = names.map(|name| (name.as_str(), None)).collect();
+        job_config(&[off, edits.clone()].concat())
+    };
+    for kept in 0..switches.len() {
+        let mut others = switches.clone();
+        others.remove(kept);
+        assert!(without(&others, &live).unwrap().merchant.is_some());
+    }
+    assert!(without(&switches, &off).is_none());
+    assert!(without(&switches, &none).unwrap().merchant.is_none());
+    assert!(read(false, &[], &none).unwrap().is_none());
+    for (value, name) in given.into_iter().chain([("dry-run", reach)]) {
+        let left = read(false, &[(name, Some(value))], &none);
+        assert!(left.is_none(), "{name}");
     }
 }
 

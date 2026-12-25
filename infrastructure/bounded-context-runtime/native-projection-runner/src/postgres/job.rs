@@ -26,7 +26,8 @@ const COMPLETE: &str = "UPDATE platform_scheduled_runners SET last_completed_at 
 /// What a job is called and how long it may take.
 #[derive(Debug, Clone, Copy)]
 pub struct Schedule {
-    /// The incumbent's runner name. Its lease is `job:<name>`.
+    /// The incumbent's runner name. Its lease is `job:<name>`. A lane's name
+    /// starts with `job:` itself (`job:<workflow>.lane-<n>`).
     pub name: &'static str,
     /// The context whose tables it reads and whose streams it appends to.
     pub target: &'static str,
@@ -43,11 +44,19 @@ impl Schedule {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
         };
-        name(self.name) && name(self.target) && !self.pass_timeout.is_zero()
+        name(self.name.strip_prefix("job:").unwrap_or(self.name))
+            && name(self.target)
+            && !self.pass_timeout.is_zero()
     }
 
     pub fn lease(&self) -> String {
         format!("job:{}", self.name)
+    }
+
+    /// Whether it is a lane's, whose passes may leave a claim for the next one
+    /// (`lane::worker_stopping`).
+    pub fn is_lane(&self) -> bool {
+        self.name.starts_with("job:")
     }
 
     fn begin_sql(&self) -> String {
@@ -202,7 +211,7 @@ pub enum JobPass {
 ///
 /// An append that meets an open reservation on its owner keys is
 /// `Error::Unsettled` and is not settled here, so a job that writes listings
-/// or stock needs that added first.
+/// or stock needs that added first, or `Steps::on_settling`.
 pub async fn run_job_fenced<J: Job>(
     job: &J,
     interval_ms: i32,
@@ -303,6 +312,16 @@ impl<'a> Transactions<'a> {
         &self,
         work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
+        self.run_keeping(&mut Vec::new(), work).await
+    }
+
+    /// `run` that leaves in `unsettled` the owner keys an `Error::Unsettled`
+    /// waits on.
+    pub(super) async fn run_keeping<T>(
+        &self,
+        unsettled: &mut Vec<String>,
+        work: impl AsyncFnOnce(&mut Handler<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         if !(self.active)() {
             return Err(Error::Lease);
         }
@@ -312,6 +331,7 @@ impl<'a> Transactions<'a> {
         if let (Ok(_), Err(lost)) = (&result, handler.guard()) {
             result = Err(lost);
         }
+        *unsettled = handler.take_unsettled();
         let end = if result.is_ok() { "COMMIT" } else { "ROLLBACK" };
         self.batch(end).await?;
         result
@@ -341,6 +361,13 @@ mod tests {
     fn a_schedule_is_leased_as_the_incumbent_job_and_refuses_other_names() {
         assert!(SCHEDULE.valid());
         assert_eq!(SCHEDULE.lease(), "job:marketplace.some-sweep");
+        let lane = Schedule {
+            name: "job:pricing.some-jobs.lane-1",
+            ..SCHEDULE
+        };
+        assert!(lane.valid());
+        assert_eq!(lane.lease(), "job:job:pricing.some-jobs.lane-1");
+        assert!(lane.is_lane() && !SCHEDULE.is_lane());
         assert_eq!(
             SCHEDULE.begin_sql(),
             "BEGIN; SET LOCAL statement_timeout='5s'; SET LOCAL idle_in_transaction_session_timeout='8s'"
@@ -352,6 +379,14 @@ mod tests {
             },
             Schedule {
                 name: "a b",
+                ..SCHEDULE
+            },
+            Schedule {
+                name: "job:",
+                ..SCHEDULE
+            },
+            Schedule {
+                name: "job:job:a",
                 ..SCHEDULE
             },
             Schedule {

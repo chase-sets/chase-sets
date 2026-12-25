@@ -130,9 +130,11 @@ name = "chase-sets-discovery-google-shopping-sync-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-google-merchant",
+ "chase-sets-platform-runtime",
  "chase-sets-projection-runner",
  "serde_json",
  "tokio",
+ "tokio-postgres",
  "url",
 ]
 
