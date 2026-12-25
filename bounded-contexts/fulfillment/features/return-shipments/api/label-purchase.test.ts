@@ -683,6 +683,62 @@ describe("return-shipment label purchase", () => {
     });
   });
 
+  const useAccount = (provider: PostageLabelProvider, providerMode: PostageLabelProvider["providerMode"]) =>
+    Object.assign(provider, { providerMode });
+
+  it("looks a bought label up only with the account that bought it", async () => {
+    let sold = false;
+    const recover = vi.fn(async (request: { idempotencyKey: string }) =>
+      sold ? purchasedLabel(request.idempotencyKey) : null,
+    );
+    const { service, provider, operation } = unansweredPurchase(recover);
+    await service.issueReturnLabel(directive(), context);
+    // A worker that stopped after the purchase leaves the label on its row, and not on the return.
+    Object.assign(operation()!, {
+      status: "provider-succeeded",
+      provider_shipment_id: "ps_1",
+      provider_label_id: "pl_1",
+      tracking_identifier: "9400",
+    });
+    recover.mockClear();
+    sold = true;
+
+    useAccount(provider, "production");
+    expect(await service.issueReturnLabel(directive(), context)).toEqual(waiting);
+    expect(recover).not.toHaveBeenCalled();
+    expect(operation()?.status).toBe("provider-succeeded");
+
+    useAccount(provider, "test");
+    expect(await service.issueReturnLabel(directive(), context)).toMatchObject({ outcome: "label-ready" });
+    expect(provider.purchaseUspsLabel).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks only the account that bought the label to take it back", async () => {
+    const refundUspsShipment = vi.fn(async () => ({ status: "submitted" as const, refundReference: "refund_1" }));
+    const provider = createRecordingProvider({ refundUspsShipment });
+    const { service, db, readAllEvents } = buildService({ provider });
+    await service.issueReturnLabel(directive(), context);
+
+    const elsewhere =
+      "This return label was bought with another postage account, so its refund has to be requested there.";
+    useAccount(provider, "production");
+    await expect(service.voidReturnLabel({ returnShipmentId: "rsh_1" }, context)).rejects.toThrow(elsewhere);
+    expect(refundUspsShipment).not.toHaveBeenCalled();
+    expect(provider.voidLabel).not.toHaveBeenCalled();
+    // The try is kept, so the deadline sweep gets to the other returns first next time.
+    expect(db.peek("return-shipment:rsh_1:void-label")).toMatchObject({
+      status: "failed",
+      provider_name: "sandbox-usps",
+      provider_mode: "test",
+      error_message: elsewhere,
+    });
+    expect(eventTypes(readAllEvents)).not.toContain("fulfillment.return-shipment.label-voided.v1");
+
+    useAccount(provider, "test");
+    expect(await service.voidReturnLabel({ returnShipmentId: "rsh_1" }, context)).toMatchObject({ outcome: "voided" });
+    expect(refundUspsShipment).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps reconciling the other purchases when one cannot be read, always as the system", async () => {
     let failing = true;
     const provider = createRecordingProvider({

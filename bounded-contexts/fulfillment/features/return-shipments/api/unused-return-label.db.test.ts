@@ -423,13 +423,29 @@ describeDb("a return label found after its return moved on", () => {
     expect(await operations()).toHaveLength(1);
   });
 
-  it("leaves the return's own label standing when another one is refused", async () => {
-    answer = "rejected";
-    await attach("own");
-    expect(await reconcile()).toMatchObject({ checked: 1, attached: 0, refused: 1 });
-    expect(requests).toEqual(["shp_found"]);
-    expect(await recorded()).toEqual([]);
-  });
+  it.each(["at once", "after a while"])(
+    "leaves the return's own label standing when another one is refused %s, and is named by the pass",
+    async (refused) => {
+      await attach("own");
+      if (refused === "after a while") {
+        expect(await reconcile()).toMatchObject({ checked: 1, voided: 1, refused: 0, problems: [] });
+        refunds.set("shp_found", "rejected");
+        await wait("1 day");
+      }
+      answer = "rejected";
+      expect(await reconcile()).toMatchObject({
+        checked: 1,
+        attached: 0,
+        failed: 0,
+        refused: 1,
+        problems: [{ returnShipmentId: "rsh_1", detail: "unused-label-refund-refused carrier test" }],
+      });
+      expect(requests).toEqual(["shp_found"]);
+      expect((await operations())[1]).toBe("orphan-label-void shp_found failed");
+      expect(await recorded()).toEqual([]);
+      expect((await reconcile()).checked).toBe(0);
+    },
+  );
 
   it("is attached when the return still waits for it", async () => {
     expect(await reconcile()).toEqual({ checked: 1, attached: 1, failed: 0, voided: 0, refused: 0, problems: [] });
