@@ -12,6 +12,7 @@ use chase_sets_discovery_google_shopping_sync_runner::postgres as google_shoppin
 use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
 use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
 use chase_sets_inventory_channel_sku_rematch_runner::postgres as sku_rematch;
+use chase_sets_marketplace_managed_offer_work_runner::postgres as managed_offers;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
@@ -89,6 +90,8 @@ jobs! {
     "marketplace.review-opportunity-reminder-sweep" => reviews::run_reminders, Reminders;
     "marketplace.review-opportunity-publication" => opportunities::run_publication, Publication;
     "marketplace.review-opportunity-backfill" => opportunities::run_backfill, Backfill;
+    "marketplace.managed-offer-work" => managed_offers::run_work, ManagedOfferWork, FURTHER;
+    "marketplace.managed-offer-recovery" => managed_offers::run_recovery, ManagedOfferRecovery;
     "settlement.spend-hold-sweep" => wallets::run_spend_holds, SpendHolds;
     "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds;
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;

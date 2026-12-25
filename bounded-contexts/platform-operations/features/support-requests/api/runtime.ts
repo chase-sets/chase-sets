@@ -123,6 +123,7 @@ import {
 } from "../domain/attachment-operation";
 import {
   findOpenSupportRequestForOrder,
+  findAccountSupportRequestRecord,
   getAccountSupportRequest,
   getSupportOperationsRequest,
   listSupportOperationsQueue,
@@ -618,7 +619,7 @@ function selectAffectedLineItems(
 }
 
 async function requireAccountSupportRequest(db: PgQueryable, supportRequestId: string, accountId: string) {
-  const supportRequest = await getAccountSupportRequest(db, supportRequestId, accountId);
+  const supportRequest = await findAccountSupportRequestRecord(db, supportRequestId, accountId);
   if (!supportRequest) {
     throw new SupportDomainError("Support request not found.");
   }
@@ -673,7 +674,7 @@ function fractionalPointIso(fromIso: string, toIso: string, fraction: number): s
 }
 
 export function accountRoleForSupportRequest(
-  supportRequest: Awaited<ReturnType<typeof getAccountSupportRequest>>,
+  supportRequest: Readonly<{ buyer_account_id: string; seller_account_id: string }> | null,
   accountId: string,
 ): Exclude<SupportRequesterRole, "support"> {
   if (!supportRequest) {
@@ -1198,7 +1199,11 @@ export function createSupportRequestRuntime(deps: SupportRequestRuntimeDeps): Su
     },
     isReflected: async (facts) => {
       const first = facts[0];
-      const row = await getAccountSupportRequest(deps.db, String(first.payload.supportRequestId), first.forAccountId);
+      const row = await findAccountSupportRequestRecord(
+        deps.db,
+        String(first.payload.supportRequestId),
+        first.forAccountId,
+      );
       if (!row) return false;
       return facts.every((fact) => {
         const event = createPassthroughDomainEventCodec<SupportRequestEvent>().decode(fact);

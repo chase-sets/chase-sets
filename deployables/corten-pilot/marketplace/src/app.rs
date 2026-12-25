@@ -261,7 +261,7 @@ pub mod url {
     pub use sale_reviews::SaleReview;
     pub use sale_shipments::{
         Pack, Packing, PackingLine, PackingScan, PackingSlips, PackingStart, PickList, Postage, PostageDocumentAction,
-        PostageDocuments, PostageLabels, SaleShipment, SaleShipments,
+        PostageDocuments, PostageLabels, PostageSettings, SaleShipment, SaleShipments,
     };
     pub use sales::{OrderHistory, Sale, SaleCancel, SaleEarnings, Sales};
     pub use search::{Search, SearchCart, SearchLive, SearchSuggest};
@@ -463,9 +463,12 @@ pub mod url {
 
         /// The account's parts on each change to it (`<corten-live>`); `id` is the account's id,
         /// which names its realtime topic and which the account's read takes as well as its slug.
+        /// The query is the page the parts are drawn on.
         #[route("/accounts/{id}/live", get = crate::accounts::live)]
         pub struct AccountLive<'a> {
             pub id: &'a str,
+            #[route(query)]
+            pub query: crate::accounts::AccountLiveQuery,
         }
 
         /// Report a review, from the page with its role and page.
@@ -1824,6 +1827,16 @@ pub mod url {
         #[route("/account/sales/shipments/postage", get = crate::postage::page, post = crate::postage::act)]
         pub struct Postage<'a> {
             pub batch: Option<&'a str>,
+        }
+
+        /// How the seller packs and sends every channel order (`saved` once a save returns here).
+        #[route(
+            "/account/sales/shipments/postage/settings",
+            get = crate::postage_settings::page,
+            post = crate::postage_settings::save
+        )]
+        pub struct PostageSettings<'a> {
+            pub saved: Option<&'a str>,
         }
 
         /// A label batch's labels and packing slips in package order, to print (`batch` names it,
