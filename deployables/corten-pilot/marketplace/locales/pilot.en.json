@@ -1334,7 +1334,9 @@
     "category_games_unread": "We couldn't load which game each category is in. Reload this page before you choose between categories with the same name."
   },
   "recommendations": {
-    "pages": "Recommendation pages"
+    "pages": "Recommendation pages",
+    "prices_needed": "Check the prices below, then choose again.",
+    "unconfirmed": "We couldn't confirm this one. Check your listing, then try again."
   },
   "health": {
     "intro": "See what a repricing policy does for your listings, then compare it with other pricing goals.",
@@ -1866,7 +1868,13 @@
     "webhook_saved": "The webhook endpoint was saved.",
     "webhook_disabled": "The webhook was disabled.",
     "amount_invalid": "Enter an amount such as 12.50, or leave it empty for no cap.",
-    "webhook_invalid": "Enter an HTTPS callback URL.",
+    "webhook_invalid": "Enter a public HTTPS address.",
+    "webhook_paused": "Updates are paused. This address isn’t a public HTTPS address. Save a new one.",
+    "webhook_redirected": "The last order update didn’t arrive. This address redirects to another one. Save the final address instead.",
+    "webhook_unreachable": "The last order update wasn’t sent. We couldn’t find this host name, or it doesn’t lead to a public server. Check the host name, or save a different address.",
+    "webhook_no_answer": "We got no answer to the last order update. Check that the server at this address is online and its HTTPS certificate is valid.",
+    "webhook_error_status": "The last order update wasn’t accepted. The server at this address answered with error {status}. Check that server.",
+    "webhook_tried": "Last tried {when}",
     "grant_revoked": "This connection is revoked, so it cannot be changed.",
     "spent_today": "Today: {spent}",
     "spent_this_month": "This month: {spent}",
