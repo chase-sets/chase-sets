@@ -235,7 +235,7 @@ async function newLists(same: Same) {
     ...addition({ destination: newList(4) }),
     product: { ...plain(1), catalogItemId: items.archived, productId: `${items.archived}::` },
   });
-  for (const createCommandId of [undefined, "", ` ${id("slc", 505)}`, "slc_\u0000", 505])
+  for (const createCommandId of [undefined, "", "slc_505", id("sll", 505), ` ${id("slc", 505)}`, "slc_\u0000", 505])
     await same(
       `a new list with the command ${JSON.stringify(createCommandId)}`,
       400,
@@ -322,7 +322,7 @@ async function bodies(same: Same) {
   await same("body with a byte that is not UTF-8", 200, broken);
   for (const type of ["text/plain", "application/x-www-form-urlencoded", "nonsense"])
     await same(`body as ${type}`, 200, text(), { headers: { "content-type": type } });
-  for (const addCommandId of [undefined, "", ` ${id("slc", 9_000)}`, "slc_\u0000", 9_000])
+  for (const addCommandId of [undefined, "", "slc_9000", id("sll", 9_000), ` ${id("slc", 9_000)}`, "slc_\u0000", 9_000])
     await same(`the command ${JSON.stringify(addCommandId)}`, 400, addition({ addCommandId, product: plain(34) }));
   await same("no surface", 400, addition({ sourceSurface: undefined }));
   await same("another surface", 400, addition({ sourceSurface: "Search" }));

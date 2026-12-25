@@ -73,6 +73,17 @@ describe("Saved List query API", () => {
     expect(await cursorResponse.json()).toEqual({ error: { code: "invalid_cursor" } });
   });
 
+  it("refuses a search the database cannot hold before it reads", async () => {
+    const loadMyCollectionModule = vi.fn();
+    const app = appWithActor({ loadMyCollectionModule, loadDetail: vi.fn() });
+
+    const response = await app.request("/saved-lists?search=a%00b");
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: { code: "invalid_query" } });
+    expect(loadMyCollectionModule).not.toHaveBeenCalled();
+  });
+
   it("requires the host to provide an authenticated actor", async () => {
     const app = buildCollectionsApi({
       savedListReadModels: { loadMyCollectionModule: vi.fn(), loadDetail: vi.fn() },
