@@ -1717,6 +1717,7 @@ async function focusStaysInSight(js) {
     [320, 568],
   ];
   const opened = {
+    packing: () => capture(page, `packing-bar-${page.viewportSize().width}`, "light", js),
     "pick list": async () => {
       await main.getByRole("button", { name: "Start picking", exact: true }).tap();
       await expect(main.locator("progress")).toBeVisible();
