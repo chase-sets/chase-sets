@@ -362,6 +362,40 @@ describe("one cost for all the cards", () => {
     );
   });
 
+  it("gives new stock no cost of its own when its share is zero, and keeps a typed cost of zero", async () => {
+    const one = { ...singles, quantity: 1 };
+    const none = { acquisitionCostAmount: null, acquisitionCostCurrencyCode: null };
+    const fifty = { ...total, totalAmount: "50.00" };
+    const large = { ...rate, deductionCents: 100 };
+    for (const [params, expected] of [
+      [
+        request(
+          [
+            { ...box, marketUnitAmount: "1000.00" },
+            { ...one, marketUnitAmount: "0.04" },
+          ],
+          { cost: fifty },
+        ),
+        { ...none, receiptCost: { ...fifty, totalAmount: "0.00" } },
+      ],
+      [
+        request([{ ...one, marketUnitAmount: "1.00" }], { cost: large }),
+        { ...none, receiptCost: { ...rate, deductionCents: 70, marketUnitAmount: "1.00" } },
+      ],
+      [
+        request([one], { acquisitionCostAmount: "0.00", acquisitionCostCurrencyCode: "USD" }),
+        { acquisitionCostAmount: "0.00", acquisitionCostCurrencyCode: "USD" },
+      ],
+    ] as const) {
+      const { services, createItem } = setup();
+      await services.intakeStock(params, context);
+      expect(createItem).toHaveBeenLastCalledWith(
+        expect.objectContaining({ catalogItemId: "cat_single", ...expected }),
+        context,
+      );
+    }
+  });
+
   it("records each card's share of a total", async () => {
     const { services, createItem, adjustItem } = setup([{ product_id: boxProduct, item_id: "inv_box" }]);
     await services.intakeStock(request([box, singles], { cost: total }), context);

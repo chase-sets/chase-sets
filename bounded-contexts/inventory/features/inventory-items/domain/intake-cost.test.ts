@@ -101,7 +101,12 @@ describe("a rate of market value", () => {
       { quantity: 1, marketUnitAmount: "10.00" },
     ];
     expect(facts(lines, { kind: "market-rate-v2", rateBps: 7000, deductionCents: 100 })).toMatchObject([
-      { status: "estimated", totalCents: "0", allocation: [{ quantity: 3, unitCents: "0" }] },
+      {
+        status: "estimated",
+        totalCents: "0",
+        allocation: [{ quantity: 3, unitCents: "0" }],
+        estimate: { rateBps: 7000, deductionCents: 70 },
+      },
       { status: "estimated", totalCents: "600", estimate: { rateBps: 7000, deductionCents: 100 } },
     ]);
   });
