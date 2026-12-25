@@ -4562,13 +4562,14 @@ describe("payout relocation preserves ordered effects and transaction rollback",
           }),
         );
 
-        await expect(reconcile(harness)).resolves.toMatchObject({
-          reconciled: 0,
-          ignored: 0,
-          errors: [{ payoutId, message: "The provider is unavailable." }],
-        });
+        // The payout was requested long ago, so a person is asked to look instead of the pass failing again.
+        await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
 
-        expect(created(harness.takeEffects(payoutId))).toEqual([]);
+        const effects = harness.takeEffects(payoutId);
+        expect(created(effects)).toEqual([]);
+        expect(effects.filter((effect) => effect.startsWith("operation payout-review-required"))).toEqual([
+          "operation payout-review-required: A payout has not been sent after repeated attempts.",
+        ]);
         expect(walletEntries(harness, payoutId)).toEqual(["debit 12.21", "debit 0.29"]);
       },
     );
@@ -5622,6 +5623,93 @@ describe("payout relocation preserves ordered effects and transaction rollback",
         "The provider has no payout by this reference on the seller's provider account, and the account it was sent from is not on record.",
       ]);
       expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    it.each([401, 403])(
+      "sends a payout the provider refuses to report on (%s) to review and returns no money",
+      async (status) => {
+        const { harness, payoutId } = await requested("in transit", {
+          retrieveConnectedAccountPayout: async () => {
+            throw new ProviderAdapterError("authentication", "No access to this account.", status);
+          },
+        });
+
+        for (let run = 0; run < 2; run += 1) {
+          await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+        }
+
+        expect(reviews(harness.takeEffects(payoutId))).toEqual([
+          "The provider refused to report on this payout on the account it was sent from.",
+        ]);
+        expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
+        expect(walletEntries(harness, payoutId)).toEqual(debited);
+      },
+    );
+
+    it.each([
+      ["is down", () => new ProviderAdapterError("provider_unavailable", "The provider is down.", 503)],
+      ["is busy", () => new ProviderAdapterError("provider_unavailable", "The provider is down.", 429)],
+      ["does not answer", () => new ProviderAdapterError("provider_unavailable", "The provider is down.")],
+    ])("keeps a payout in transit out of review while the provider %s", async (_, failure) => {
+      const { harness, payoutId } = await requested("in transit", {
+        retrieveConnectedAccountPayout: async () => {
+          throw failure();
+        },
+      });
+
+      await expect(reconcile(harness)).resolves.toMatchObject({
+        reconciled: 0,
+        errors: [{ payoutId, message: "The provider is down." }],
+      });
+
+      expect(reviews(harness.takeEffects(payoutId))).toEqual([]);
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
+    const earlierAttemptLookups = [
+      ["transfer unanswered", "findPlatformTransferForPayout", 403],
+      ["transfer unanswered", "findPlatformTransferForPayout", 404],
+      ["payout unanswered", "findConnectedAccountPayoutForPayout", 401],
+      ["payout unanswered", "findConnectedAccountPayoutForPayout", 404],
+      ["payout unanswered", "findConnectedAccountPayoutForPayout", undefined],
+    ] as const;
+
+    it.each(earlierAttemptLookups)(
+      "sends a payout left with its %s to review when %s keeps failing (%s), and creates nothing",
+      async (left, lookup, status) => {
+        const { harness, payoutId } = await requested(left, {
+          [lookup]: async () => {
+            throw new ProviderAdapterError("unknown", "The provider cannot be asked.", status);
+          },
+        });
+
+        for (let run = 0; run < 2; run += 1) {
+          await expect(reconcile(harness)).resolves.toMatchObject({ reconciled: 0, ignored: 1, errors: [] });
+        }
+
+        const effects = harness.takeEffects(payoutId);
+        expect(providerCalls(effects)).toEqual([`${lookup} acct_test`, `${lookup} acct_test`]);
+        expect(reviews(effects)).toEqual(["A payout has not been sent after repeated attempts."]);
+        expect(payoutEvents(harness, payoutId)).not.toContain("settlement.payout.failed");
+        expect(walletEntries(harness, payoutId)).toEqual(debited);
+      },
+    );
+
+    it("reports an earlier attempt that cannot be looked up as an error of the pass during the payout's first hour", async () => {
+      const { harness, payoutId, setRequestedAt } = await requested("payout unanswered", {
+        findConnectedAccountPayoutForPayout: async () => {
+          throw new ProviderAdapterError("authentication", "The provider cannot be asked.", 403);
+        },
+      });
+      setRequestedAt(new Date(Date.now() - 59 * 60 * 1000).toISOString());
+
+      await expect(reconcile(harness)).resolves.toMatchObject({
+        reconciled: 0,
+        errors: [{ payoutId, message: "The provider cannot be asked." }],
+      });
+
+      expect(reviews(harness.takeEffects(payoutId))).toEqual([]);
       expect(walletEntries(harness, payoutId)).toEqual(debited);
     });
   });

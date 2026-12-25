@@ -6,7 +6,7 @@ import {
 } from "@chase-sets/platform-runtime/durable-job-store";
 import { sumMoneyAmounts } from "@chase-sets/primitives/money";
 import { createId } from "@chase-sets/primitives/typed-ids";
-import { ProviderAdapterError } from "@chase-sets/http/provider-errors";
+import { isProviderRefusal, ProviderAdapterError } from "@chase-sets/http/provider-errors";
 import type { AccountId, PayoutId } from "@chase-sets/primitives/typed-ids";
 import type { CreatedProviderPayout, CreatedProviderTransfer } from "@chase-sets/money-movement";
 import {
@@ -194,16 +194,22 @@ export function createPayoutReconciliation(
         options,
       );
     } catch (error) {
-      const longMissing = Date.now() - Date.parse(payout.requested_at) > RETRY_REVIEW_AFTER_MS;
-      if (!isNotFoundAtProvider(error) || !longMissing) {
+      const requestedLongAgo = Date.now() - Date.parse(payout.requested_at) > RETRY_REVIEW_AFTER_MS;
+      if (!isProviderRefusal(error) || !requestedLongAgo) {
         throw error;
       }
-      // The provider does not have this payout where it should be. A person looks at it; no money moves by itself.
-      await requireReview(
-        sentFrom
-          ? "The provider has no payout by this reference on the account it was sent from."
-          : "The provider has no payout by this reference on the seller's provider account, and the account it was sent from is not on record.",
-      );
+      // The provider will not report on this payout where it should be, and asking again does not change that. A
+      // person looks at it; no money moves by itself. A paid payout that is only being asked about again is left.
+      if (payout.status !== "completed") {
+        const where = sentFrom
+          ? "on the account it was sent from"
+          : "on the seller's provider account, and the account it was sent from is not on record";
+        await requireReview(
+          isNotFoundAtProvider(error)
+            ? `The provider has no payout by this reference ${where}.`
+            : `The provider refused to report on this payout ${where}.`,
+        );
+      }
       return { received: true, ignored: true };
     }
 
@@ -412,6 +418,23 @@ export function createPayoutReconciliation(
       return { received: true, ignored: true };
     };
 
+    /**
+     * Asks the provider what an earlier attempt left. When the provider cannot be asked, nothing is created and a
+     * later pass asks again: null then. In the payout's first hour that is an error of the pass; after it the payout
+     * is reviewed, as one that could not be sent is.
+     */
+    const earlierAttempt = async <Found>(ask: () => Promise<Found>): Promise<Found | null> => {
+      try {
+        return await ask();
+      } catch (error) {
+        if (Date.now() - Date.parse(payout.requested_at) <= RETRY_REVIEW_AFTER_MS) {
+          throw error;
+        }
+        await tryAgainLater();
+        return null;
+      }
+    };
+
     if (!providerTransferReference) {
       const transferOperationKey = transferOperation?.operation_key ?? `payout:${payout.payout_id}:transfer`;
       const transferIdempotencyKey =
@@ -444,14 +467,19 @@ export function createPayoutReconciliation(
 
       // An earlier attempt left no answer. The provider says whether it made the transfer, so it is never made twice.
       const earlierTransfer = transferOperation
-        ? await deps.moneyMovementGateway.findPlatformTransferForPayout({
-            payoutId: request.payoutId as PayoutId,
-            accountId: request.accountId as AccountId,
-            providerReference: request.providerReference,
-            amount: request.amount,
-            currencyCode: request.currencyCode,
-          })
+        ? await earlierAttempt(() =>
+            deps.moneyMovementGateway.findPlatformTransferForPayout({
+              payoutId: request.payoutId as PayoutId,
+              accountId: request.accountId as AccountId,
+              providerReference: request.providerReference,
+              amount: request.amount,
+              currencyCode: request.currencyCode,
+            }),
+          )
         : NO_EARLIER_ATTEMPT;
+      if (!earlierTransfer) {
+        return { received: true, ignored: true };
+      }
       if (earlierTransfer.outcome === "unclear") {
         return requireReview(`An earlier transfer attempt could not be confirmed. ${earlierTransfer.reason}`);
       }
@@ -575,15 +603,20 @@ export function createPayoutReconciliation(
 
     // As for the transfer: an earlier attempt without an answer is looked up before anything is created again.
     const earlierPayout = payoutOperation
-      ? await deps.moneyMovementGateway.findConnectedAccountPayoutForPayout({
-          payoutId: request.payoutId as PayoutId,
-          accountId: request.accountId as AccountId,
-          providerReference: request.providerReference,
-          amount: request.amount,
-          currencyCode: request.currencyCode,
-          createdSince: new Date(Date.parse(payout.requested_at) - PROVIDER_CLOCK_ALLOWANCE_MS).toISOString(),
-        })
+      ? await earlierAttempt(() =>
+          deps.moneyMovementGateway.findConnectedAccountPayoutForPayout({
+            payoutId: request.payoutId as PayoutId,
+            accountId: request.accountId as AccountId,
+            providerReference: request.providerReference,
+            amount: request.amount,
+            currencyCode: request.currencyCode,
+            createdSince: new Date(Date.parse(payout.requested_at) - PROVIDER_CLOCK_ALLOWANCE_MS).toISOString(),
+          }),
+        )
       : NO_EARLIER_ATTEMPT;
+    if (!earlierPayout) {
+      return { received: true, ignored: true };
+    }
     if (earlierPayout.outcome === "unclear") {
       return requireReview(`An earlier payout attempt could not be confirmed. ${earlierPayout.reason}`);
     }
