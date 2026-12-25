@@ -25442,7 +25442,13 @@ fn support_list_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
         .into_response(),
         ("GET", "purchases" | "sales") if session == "case_unread" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         ("GET", "purchases") if session == "case_buyer" => Json(json!({ "items": [support_row("buyer")], "total": 1, "count": 1 })).into_response(),
-        ("GET", "sales") if session == "case_seller" => Json(json!({ "items": [support_row("seller")], "total": 1, "count": 1 })).into_response(),
+        ("GET", "sales") if session == "case_seller" => {
+            // Its return ended before it had a label.
+            let mut closed = support_row("seller");
+            closed["support_request_id"] = json!("sup_3");
+            closed["return_shipping"] = json!({ "status": "cancelled", "label_status": "pending", "cost_payer": "seller" });
+            Json(json!({ "items": [support_row("seller"), closed], "total": 2, "count": 2 })).into_response()
+        }
         ("GET", "purchases" | "sales") => Json(json!({ "items": [], "total": 0, "count": 0 })).into_response(),
         ("GET", "orders/ord_two") => order("ord_two", json!([line("ln_1", "Charizard", "25.00"), line("ln_2", "Pikachu", "15.00")]), Value::Null),
         ("GET", "orders/ord_one") => order("ord_one", json!([line("ln_1", "Charizard", "25.00")]), Value::Null),
@@ -25587,6 +25593,8 @@ async fn the_support_page_lists_each_sides_cases_with_their_remedy_and_the_flows
         html.contains("No action is needed right now.") && !html.contains("Open return label"),
         "the label is the buyer's: {html}"
     );
+    assert!(html.contains("No return label") && !html.contains("Creating label"), "none is on its way: {html}");
+    assert_eq!(html.matches("Return postage will be deducted").count(), 1, "nobody pays for a label never made: {html}");
     let (status, _, html) = pilot.send(get(SUPPORT_LIST, Some("case_stranger"))).await;
     assert_eq!(status, StatusCode::OK, "anyone with support.view has a page, if no cases");
     assert_eq!(html.matches(">No support cases<").count(), 1, "said once, not for each side: {html}");

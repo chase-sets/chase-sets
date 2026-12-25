@@ -425,6 +425,59 @@ describe("support operations queue read-model query", () => {
     expect(buyerDetail?.return_shipping?.label_document_url).toBe("https://labels.test/private");
   });
 
+  const unusedLabel = ["unused-label-refund-refused", "unused-label-account-changed", "label-purchase-unconfirmed"];
+  it.each(unusedLabel)("tells only support about a label a closed return never used: %s", async (failureReason) => {
+    const row = {
+      support_request_id: "sup_1",
+      flow_type: "return-request",
+      status: "closed",
+      buyer_account_id: "acc_buyer",
+      seller_account_id: "acc_seller",
+      evidence: [],
+      responses: [],
+      offers: [],
+      return_shipping: {
+        return_shipment_id: "rsh_1",
+        status: "cancelled",
+        label_status: "failed",
+        label_document_url: null,
+        failure_reason: failureReason,
+      },
+    };
+    const read = [
+      (await listBuyerSupportRequests(buildDb([], "1", [row]), { buyerAccountId: "acc_buyer" })).items[0],
+      (await listSellerSupportRequests(buildDb([], "1", [row]), { sellerAccountId: "acc_seller" })).items[0],
+      await getAccountSupportRequest(buildDb([], "0", [row]), "sup_1", "acc_buyer"),
+      await getAccountSupportRequest(buildDb([], "0", [row]), "sup_1", "acc_seller"),
+    ];
+    for (const customer of read) {
+      expect(customer?.return_shipping).toMatchObject({ status: "cancelled", label_status: "pending" });
+      expect(customer?.return_shipping).not.toHaveProperty("failure_reason");
+    }
+    const support = await getSupportOperationsRequest(buildDb([], "0", [row]), "sup_1");
+    expect(support?.return_shipping).toMatchObject({
+      label_status: "failed",
+      failure_reason: failureReason,
+    });
+  });
+
+  it("tells both sides that an open return's label failed when support has to check its purchase", async () => {
+    const row = {
+      support_request_id: "sup_1",
+      buyer_account_id: "acc_buyer",
+      seller_account_id: "acc_seller",
+      evidence: [],
+      responses: [],
+      offers: [],
+      return_shipping: { status: "requested", label_status: "failed", failure_reason: "label-purchase-unconfirmed" },
+    };
+    for (const account of ["acc_buyer", "acc_seller"]) {
+      const detail = await getAccountSupportRequest(buildDb([], "0", [row]), "sup_1", account);
+      expect(detail?.return_shipping).toMatchObject({ status: "requested", label_status: "failed" });
+      expect(detail?.return_shipping).not.toHaveProperty("failure_reason");
+    }
+  });
+
   it("returns only what the buyer needs about a return label", async () => {
     const row = (costPayer: string) => ({
       support_request_id: "sup_1",

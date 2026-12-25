@@ -360,6 +360,9 @@ describe("realtime outbox Postgres integration", () => {
         "prune refused by test",
       );
 
+      // PostgreSQL reports the error before it aborts the transaction and frees the lock. The next answer
+      // on this connection comes after that.
+      await failing.query("SELECT 1");
       // The failed connection stays open, as a pooled one does, while another one prunes.
       await expect(pruneExpiredRealtimePatchesWithAdvisoryLock(other, "434")).resolves.toBe(1);
     } finally {

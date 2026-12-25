@@ -477,6 +477,12 @@ fn RequestSheet<'a>(
                     <dt>{t.ops_accounts()}</dt>
                     <dd class={Words}>{format!("{} / {}", detail.buyer_account_id, detail.seller_account_id)}</dd>
                 </div>
+                if let Some(words) = detail.return_shipping.as_ref().and_then(|r| r.unsettled_label(t)) {
+                    <div>
+                        <dt>{t.ops_return_label()}</dt>
+                        <dd>{words}</dd>
+                    </div>
+                }
             </dl>
             if detail.adjudicating() {
                 <Adjudication t={t} detail={detail} />
