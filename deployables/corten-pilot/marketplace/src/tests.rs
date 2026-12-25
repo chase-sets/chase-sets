@@ -10062,7 +10062,7 @@ async fn an_accounts_listings_are_read_a_page_at_a_time_with_links_to_the_next_a
 async fn a_change_to_an_account_keeps_the_page_of_listings_and_the_count_it_was_drawn_with() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get(&format!("/accounts/stocked?listings={STOCKED_NEXT}"), None)).await;
-    let live = format!("/accounts/acc_stocked/live?listings={STOCKED_NEXT}&count=1500");
+    let live = format!("/accounts/acc_stocked/live?listings={STOCKED_NEXT}&count=1500&clock=UTC");
     assert!(html.contains(&format!(r#"<corten-live src="{}"></corten-live>"#, live.replace('&', "&amp;"))), "{html}");
     let events = pilot.events(get(&live, None), 1).await;
     let data = &events[0].2;
