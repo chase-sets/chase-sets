@@ -148,6 +148,7 @@ import {
   getSellerCohortWeeklyGmv,
   createPricingPolicyConsoleSource,
   createRepricingAttentionSourceFromReadModel,
+  loadCurrentMarketAmounts,
   readListingPricingAuthority,
 } from "@chase-sets/pricing/server";
 import {
@@ -555,6 +556,12 @@ export function createPlatformApiHost(
         },
       }),
       ...(pricingPool ? { managedOfferPricing: createBuyerOfferPricing(pricingPool) } : {}),
+      ...(pricingPool
+        ? {
+            readStockMarketPrices: (products: Parameters<typeof loadCurrentMarketAmounts>[1]) =>
+              loadCurrentMarketAmounts(pricingPool, products),
+          }
+        : {}),
       ...(commercialTermsResolver ? { commercialTermsResolver } : {}),
       ...(fulfillmentPool && settlementPool
         ? {

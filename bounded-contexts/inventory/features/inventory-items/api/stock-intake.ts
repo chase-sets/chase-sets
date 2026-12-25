@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { centsToSignedMoneyAmount } from "@chase-sets/primitives/money";
 import type { AccountId, InventoryItemId } from "@chase-sets/primitives/typed-ids";
 import { assert, InventoryDomainError } from "../../../support/runtime-support/common";
 import { getStorageLocation } from "../../storage-locations/read-model/queries";
@@ -15,7 +16,14 @@ import {
   type InventorySelectedOptionEntry,
 } from "../integrations/catalog/versioning";
 import { findStockItemsByProduct, readIntakeCatalogItems, sumStockByProduct } from "../read-model/stock-intake-queries";
-import { parseReceiptCost, type ReceiptCost } from "../domain/receipt-cost";
+import {
+  parseMarketUnitAmount,
+  parseStockIntakeCost,
+  stockIntakeCostBasis,
+  stockIntakeReceiptCosts,
+  type StockIntakeCost,
+} from "../domain/intake-cost";
+import { parseReceiptCost, receiptFact, type ReceiptCost } from "../domain/receipt-cost";
 import type { InventoryItemServices } from "./runtime";
 
 /** The most cards one request may read or count in. */
@@ -45,14 +53,41 @@ export type StockIntakeLine = Readonly<{
   quantity: number;
 }>;
 
+/** A line to add, with the market value its cost was worked out from. */
+export type StockIntakeAddedLine = StockIntakeLine & Readonly<{ marketUnitAmount?: string | null }>;
+
 export type StockIntakeRequest = Readonly<{
   accountId: AccountId;
   storageLocationId: string;
-  lines: readonly StockIntakeLine[];
+  lines: readonly StockIntakeAddedLine[];
   /** What each copy cost, recorded on every receipt; both or neither. */
   acquisitionCostAmount?: string | null;
   acquisitionCostCurrencyCode?: string | null;
+  /** One cost for all the lines instead: a total, or a rate of each line's `marketUnitAmount`. */
+  cost?: StockIntakeCost;
 }>;
+
+/** What one cost comes to for each line, before anything is added. */
+export type StockIntakeCostPreview = Readonly<{
+  /** How a total is shared out; null for a rate of market value. */
+  splitBy: "market-value" | "quantity" | null;
+  currencyCode: string;
+  lines: readonly Readonly<{
+    catalogItemId: string;
+    quantity: number;
+    /** What the cost was worked out from. Send it back with the line, so the cost added is the one shown. */
+    marketUnitAmount: string | null;
+    status: "actual" | "estimated" | "unknown";
+    totalAmount: string | null;
+    /** What each copy costs. Copies differ by a cent when the line's total does not divide evenly. */
+    units: readonly Readonly<{ quantity: number; amount: string }>[];
+  }>[];
+}>;
+
+/** The current market price of each Product in US dollars, in order; null when it has none to go by. */
+export type StockMarketPriceReader = (
+  products: readonly Readonly<{ catalogItemId: string; productId: string }>[],
+) => Promise<readonly (string | null)[]>;
 
 export type StockIntakeResult = Readonly<{
   storageLocationId: string;
@@ -62,6 +97,10 @@ export type StockIntakeResult = Readonly<{
 
 export type StockIntakeServices = Readonly<{
   readIntakeCards: (accountId: string, catalogItemIds: readonly string[]) => Promise<readonly StockIntakeCard[]>;
+  /** Works a cost out for each line at today's market prices, and adds nothing. */
+  previewIntakeCost: (
+    params: Readonly<{ lines: readonly StockIntakeLine[]; cost: StockIntakeCost }>,
+  ) => Promise<StockIntakeCostPreview>;
   intakeStock: (params: StockIntakeRequest, context: EventStoreContext) => Promise<StockIntakeResult>;
 }>;
 
@@ -136,8 +175,42 @@ export function createStockIntakeServices(
     createItem: InventoryItemServices["createItem"];
     adjustItem: InventoryItemServices["adjustItem"];
     itemExists: (itemId: string) => Promise<boolean>;
+    readStockMarketPrices?: StockMarketPriceReader | undefined;
   }>,
 ): StockIntakeServices {
+  /** Every line is checked before anything is worked out or written; the first bad one is named. */
+  async function checkLines<Line extends StockIntakeLine>(lines: readonly Line[]) {
+    assert(lines.length > 0, "Count in at least one card.");
+    assert(lines.length <= MAX_STOCK_INTAKE_LINES, `Count in at most ${MAX_STOCK_INTAKE_LINES} cards at a time.`);
+    const items = await readIntakeCatalogItems(
+      deps.db,
+      lines.map((line) => line.catalogItemId),
+    );
+    return lines.map((line, index) => {
+      try {
+        const item = items.get(line.catalogItemId);
+        assert(item, "Catalog item not found.");
+        assert(item.status === "active", "Inventory items may only reference active catalog items.");
+        assert(
+          Number.isInteger(line.quantity) && line.quantity > 0 && line.quantity <= MAX_STOCK_INTAKE_QUANTITY,
+          `Count between 1 and ${MAX_STOCK_INTAKE_QUANTITY} copies.`,
+        );
+        const product = createInventoryProductDescriptor({
+          catalogItemId: line.catalogItemId,
+          productSchema: item.product_schema,
+          selection: parseSelectedOptionsInput(line.selectedOptions),
+        });
+        assert(
+          classifyInventoryGradedSelection(item.product_schema, product.selection).kind === "raw",
+          "Add a graded card on its own, so its certification number is kept.",
+        );
+        return { ...line, ...product };
+      } catch (error) {
+        throw lineError(error, index, line.catalogItemId);
+      }
+    });
+  }
+
   return {
     readIntakeCards: async (accountId, catalogItemIds) => {
       const ids = [...new Set(catalogItemIds)];
@@ -172,53 +245,67 @@ export function createStockIntakeServices(
         choices: choices.map(({ productId, ...choice }) => ({ ...choice, onHand: stock.get(productId) ?? 0 })),
       }));
     },
+    previewIntakeCost: async (params) => {
+      const cost = parseStockIntakeCost(params.cost);
+      const checked = await checkLines(params.lines);
+      const prices = await deps.readStockMarketPrices?.(
+        checked.map(({ catalogItemId, productId }) => ({ catalogItemId, productId })),
+      );
+      const lines = checked.map((line, index) => ({ ...line, marketUnitAmount: prices?.[index] ?? null }));
+      const receiptCosts = stockIntakeReceiptCosts(lines, cost);
+      return {
+        splitBy: cost.kind === "market-rate-v2" ? null : stockIntakeCostBasis(lines),
+        currencyCode: cost.kind === "market-rate-v2" ? "USD" : cost.currencyCode,
+        lines: lines.map(({ catalogItemId, quantity, marketUnitAmount }, index) => {
+          const { status, totalCents, allocation } = receiptFact(quantity, receiptCosts[index]);
+          return {
+            catalogItemId,
+            quantity,
+            marketUnitAmount,
+            status,
+            totalAmount: totalCents === null ? null : centsToSignedMoneyAmount(BigInt(totalCents)),
+            units: allocation.map((run) => ({
+              quantity: run.quantity,
+              amount: centsToSignedMoneyAmount(BigInt(run.unitCents)),
+            })),
+          };
+        }),
+      };
+    },
     intakeStock: async (params, context) => {
       const { accountId, storageLocationId, lines } = params;
       const costAmount = params.acquisitionCostAmount ?? null;
       const costCurrencyCode = params.acquisitionCostCurrencyCode ?? null;
-      assert(lines.length > 0, "Count in at least one card.");
-      assert(lines.length <= MAX_STOCK_INTAKE_LINES, `Count in at most ${MAX_STOCK_INTAKE_LINES} cards at a time.`);
+      const cost = params.cost === undefined ? undefined : parseStockIntakeCost(params.cost);
       assert(
         (costAmount === null) === (costCurrencyCode === null),
         "Acquisition cost amount and currency must be supplied together.",
       );
       // Checked on its own, so a bad cost is not blamed on the first card.
-      const receiptCost: ReceiptCost | undefined =
+      const unitCost: ReceiptCost | undefined =
         costAmount !== null && costCurrencyCode !== null
           ? parseReceiptCost({ kind: "actual", unitAmount: costAmount, currencyCode: costCurrencyCode })
           : undefined;
+      assert(!cost || !unitCost, "Send one cost for the cards: per copy, a total or a rate of market value.");
       const location = await getStorageLocation(deps.db, storageLocationId, accountId);
       assert(location, "Storage location not found.");
       assert(!location.is_archived, "Archived storage locations cannot receive new inventory items.");
 
-      // Every line is checked before the first one is written.
-      const items = await readIntakeCatalogItems(
-        deps.db,
-        lines.map((line) => line.catalogItemId),
-      );
-      const checked = lines.map((line, index) => {
+      const checked = await checkLines(lines);
+      // Market values only ever come from the request, so the cost is the one the seller was shown.
+      for (const [index, { catalogItemId, marketUnitAmount }] of checked.entries()) {
         try {
-          const item = items.get(line.catalogItemId);
-          assert(item, "Catalog item not found.");
-          assert(item.status === "active", "Inventory items may only reference active catalog items.");
+          assert(cost || marketUnitAmount === undefined, "A market value is only sent with a cost for all the cards.");
           assert(
-            Number.isInteger(line.quantity) && line.quantity > 0 && line.quantity <= MAX_STOCK_INTAKE_QUANTITY,
-            `Count between 1 and ${MAX_STOCK_INTAKE_QUANTITY} copies.`,
+            cost?.kind !== "market-rate-v2" || marketUnitAmount !== undefined,
+            "Send the market value the cost was worked out from, or null when the card has none.",
           );
-          const product = createInventoryProductDescriptor({
-            catalogItemId: line.catalogItemId,
-            productSchema: item.product_schema,
-            selection: parseSelectedOptionsInput(line.selectedOptions),
-          });
-          assert(
-            classifyInventoryGradedSelection(item.product_schema, product.selection).kind === "raw",
-            "Add a graded card on its own, so its certification number is kept.",
-          );
-          return { ...line, ...product };
+          if (marketUnitAmount !== undefined) parseMarketUnitAmount(marketUnitAmount);
         } catch (error) {
-          throw lineError(error, index, line.catalogItemId);
+          throw lineError(error, index, catalogItemId);
         }
-      });
+      }
+      const receiptCosts = cost && stockIntakeReceiptCosts(checked, cost);
 
       const existing = await findStockItemsByProduct(
         deps.db,
@@ -230,6 +317,7 @@ export function createStockIntakeServices(
       for (const [index, line] of checked.entries()) {
         const itemId = existing.get(line.productId) ?? stockIntakeItemId(accountId, line.productId, storageLocationId);
         const held = existing.has(line.productId) || (await deps.itemExists(itemId));
+        const receiptCost = receiptCosts?.[index];
         try {
           if (held) {
             await deps.adjustItem(
@@ -239,7 +327,7 @@ export function createStockIntakeServices(
                 quantityDelta: line.quantity,
                 reason: "Counted in",
                 reasonCode: "intake",
-                ...(receiptCost ? { receiptCost } : {}),
+                ...((receiptCost ?? unitCost) ? { receiptCost: receiptCost ?? unitCost } : {}),
               },
               context,
             );
@@ -254,6 +342,7 @@ export function createStockIntakeServices(
                 totalQuantity: line.quantity,
                 acquisitionCostAmount: costAmount,
                 acquisitionCostCurrencyCode: costCurrencyCode,
+                ...(receiptCost ? { receiptCost } : {}),
               },
               context,
             );

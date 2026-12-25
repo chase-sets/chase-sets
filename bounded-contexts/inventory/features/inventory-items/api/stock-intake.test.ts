@@ -71,7 +71,11 @@ describe("ways to count a card in", () => {
   });
 });
 
-function setup(held: readonly { product_id: string; item_id: string }[] = [], streams: readonly string[] = []) {
+function setup(
+  held: readonly { product_id: string; item_id: string }[] = [],
+  streams: readonly string[] = [],
+  prices: Readonly<Record<string, string>> = {},
+) {
   const query = vi.fn(async (sql: string, values: readonly unknown[] = []) => {
     if (sql.includes("FROM inventory_catalog_items")) {
       return {
@@ -96,13 +100,17 @@ function setup(held: readonly { product_id: string; item_id: string }[] = [], st
     return { itemId: itemIdOverride!, version: 1 };
   });
   const adjustItem = vi.fn(async ({ itemId }: { itemId: string }) => ({ itemId, version: 2 }));
+  const readStockMarketPrices = vi.fn(async (products: readonly { catalogItemId: string }[]) =>
+    products.map(({ catalogItemId }) => prices[catalogItemId] ?? null),
+  );
   const services = createStockIntakeServices({
+    readStockMarketPrices,
     db: { query } as never,
     createItem: createItem as never,
     adjustItem: adjustItem as never,
     itemExists: async (itemId) => known.has(itemId),
   });
-  return { services, query, createItem, adjustItem };
+  return { services, query, createItem, adjustItem, readStockMarketPrices };
 }
 const boxProduct = "cat_box::";
 const context = {} as never;
@@ -235,6 +243,139 @@ describe("counting cards in", () => {
   });
 });
 
+describe("one cost for all the cards", () => {
+  const singles = { catalogItemId: "cat_single", selectedOptions: nearMint, quantity: 3 };
+  const total = { kind: "actual", currencyCode: "USD", totalAmount: "10.00" } as const;
+  const rate = { kind: "market-rate-v2", rateBps: 7000, deductionCents: 0 } as const;
+
+  it("shares a total by market value when every card has one, and adds nothing", async () => {
+    const { services, createItem, adjustItem, readStockMarketPrices } = setup([], [], {
+      cat_box: "20.00",
+      cat_single: "3.00",
+    });
+    expect(await services.previewIntakeCost({ lines: [box, singles], cost: total })).toEqual({
+      splitBy: "market-value",
+      currencyCode: "USD",
+      lines: [
+        {
+          catalogItemId: "cat_box",
+          quantity: 2,
+          marketUnitAmount: "20.00",
+          status: "actual",
+          totalAmount: "8.16",
+          units: [{ quantity: 2, amount: "4.08" }],
+        },
+        {
+          catalogItemId: "cat_single",
+          quantity: 3,
+          marketUnitAmount: "3.00",
+          status: "actual",
+          totalAmount: "1.84",
+          units: [
+            { quantity: 1, amount: "0.62" },
+            { quantity: 2, amount: "0.61" },
+          ],
+        },
+      ],
+    });
+    expect(readStockMarketPrices).toHaveBeenCalledExactlyOnceWith([
+      { catalogItemId: "cat_box", productId: boxProduct },
+      { catalogItemId: "cat_single", productId: expect.stringContaining("Near Mint") },
+    ]);
+    expect(createItem).not.toHaveBeenCalled();
+    expect(adjustItem).not.toHaveBeenCalled();
+  });
+
+  it("shares a total evenly when a card has no market value", async () => {
+    const { services } = setup([], [], { cat_box: "20.00" });
+    expect(await services.previewIntakeCost({ lines: [box, singles], cost: total })).toMatchObject({
+      splitBy: "quantity",
+      lines: [
+        { marketUnitAmount: "20.00", totalAmount: "4.00" },
+        { marketUnitAmount: null, totalAmount: "6.00" },
+      ],
+    });
+  });
+
+  it("says which cards a rate of market value says nothing about", async () => {
+    const { services } = setup([], [], { cat_box: "20.00" });
+    expect(await services.previewIntakeCost({ lines: [box, singles], cost: rate })).toMatchObject({
+      splitBy: null,
+      currencyCode: "USD",
+      lines: [
+        { status: "estimated", totalAmount: "28.00", units: [{ quantity: 2, amount: "14.00" }] },
+        { status: "unknown", marketUnitAmount: null, totalAmount: null, units: [] },
+      ],
+    });
+  });
+
+  it("names a card a cost cannot be worked out for", async () => {
+    const { services, readStockMarketPrices } = setup();
+    await expect(
+      services.previewIntakeCost({ lines: [box, { ...box, catalogItemId: "cat_draft" }], cost: total }),
+    ).rejects.toMatchObject({ lineIndex: 1, catalogItemId: "cat_draft" });
+    expect(readStockMarketPrices).not.toHaveBeenCalled();
+  });
+
+  it("records the cost the seller was shown, whatever the market does since", async () => {
+    const { services, createItem, adjustItem, readStockMarketPrices } = setup(
+      [{ product_id: boxProduct, item_id: "inv_box" }],
+      [],
+      { cat_box: "999.00", cat_single: "999.00" },
+    );
+    const lines = [
+      { ...box, marketUnitAmount: "20.00" },
+      { ...singles, marketUnitAmount: null },
+    ];
+    await services.intakeStock(request(lines, { cost: rate }), context);
+    expect(readStockMarketPrices).not.toHaveBeenCalled();
+    expect(adjustItem).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ itemId: "inv_box", receiptCost: { ...rate, marketUnitAmount: "20.00" } }),
+      context,
+    );
+    expect(createItem).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ acquisitionCostAmount: null, receiptCost: { kind: "unknown" } }),
+      context,
+    );
+  });
+
+  it("records each card's share of a total", async () => {
+    const { services, createItem, adjustItem } = setup([{ product_id: boxProduct, item_id: "inv_box" }]);
+    await services.intakeStock(request([box, singles], { cost: total }), context);
+    expect(adjustItem).toHaveBeenCalledWith(
+      expect.objectContaining({ receiptCost: { ...total, totalAmount: "4.00" } }),
+      context,
+    );
+    expect(createItem).toHaveBeenCalledWith(
+      expect.objectContaining({ acquisitionCostAmount: null, receiptCost: { ...total, totalAmount: "6.00" } }),
+      context,
+    );
+  });
+
+  it.each([
+    ["a rate without the market value it is of", [box], { cost: rate }, "market value the cost was worked out from"],
+    ["a market value of nothing", [{ ...box, marketUnitAmount: "0.00" }], { cost: rate }, "above zero"],
+    ["a market value with no cost", [{ ...box, marketUnitAmount: "1.00" }], {}, "only sent with a cost"],
+  ])("names the line for %s", async (_name, lines, more, message) => {
+    const { services, createItem } = setup();
+    await expect(services.intakeStock(request(lines, more), context)).rejects.toMatchObject({
+      lineIndex: 0,
+      message: expect.stringContaining(message),
+    });
+    expect(createItem).not.toHaveBeenCalled();
+  });
+
+  it("refuses two costs at once", async () => {
+    const { services } = setup();
+    await expect(
+      services.intakeStock(
+        request([box], { cost: total, acquisitionCostAmount: "1.00", acquisitionCostCurrencyCode: "USD" }),
+        context,
+      ),
+    ).rejects.toThrow("Send one cost");
+  });
+});
+
 describe("the stock intake API", () => {
   function app(services: StockIntakeServices) {
     const router = new Hono<InventoryApiEnv>();
@@ -272,6 +413,29 @@ describe("the stock intake API", () => {
     expect(await refused.json()).toMatchObject({
       error: { code: "stock_intake_line_refused", line: { index: 1, catalogItemId: "cat_draft" } },
     });
+  });
+});
+
+describe("the stock intake cost API", () => {
+  const router = new Hono<InventoryApiEnv>();
+  const { services, createItem } = setup([], [], { cat_box: "20.00" });
+  router.route("/stock-intake", inventoryStockIntakeRoutes(services));
+  const preview = (body: unknown) =>
+    router.request("/stock-intake/cost-preview", { method: "POST", body: JSON.stringify(body) });
+  const cost = { kind: "market-rate-v2", rateBps: 5000, deductionCents: 0 };
+
+  it("answers with each card's cost, and names a card it refuses", async () => {
+    const answer = await preview({ lines: [box], cost });
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({ lines: [{ units: [{ quantity: 2, amount: "10.00" }] }] });
+    const refused = await preview({ lines: [{ ...box, catalogItemId: "cat_draft" }], cost });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ error: { line: { index: 0, catalogItemId: "cat_draft" } } });
+    expect(createItem).not.toHaveBeenCalled();
+  });
+
+  it("refuses a request without a cost", async () => {
+    expect((await preview({ lines: [box] })).ok).toBe(false);
   });
 });
 
@@ -314,6 +478,26 @@ describe("the stock intake tools", () => {
     await expect(
       call(setup().services, "inventory.add-stock", { ...addition, accountId: "acc_other" }),
     ).rejects.toThrow();
+  });
+
+  it("previews a cost and adds stock with it", async () => {
+    const { services, createItem } = setup([], [], { cat_box: "20.00" });
+    const cost = { kind: "market-rate-v2", rateBps: 5000, deductionCents: 0 };
+    const preview = await call(services, "inventory.preview-stock-cost", { lines: [box], cost });
+    expect(preview).toMatchObject({
+      accountId: "acc_seller",
+      lines: [{ marketUnitAmount: "20.00", totalAmount: "20.00" }],
+    });
+    expect(createItem).not.toHaveBeenCalled();
+    await call(services, "inventory.add-stock", { ...addition, lines: [{ ...box, marketUnitAmount: "20.00" }], cost });
+    expect(createItem).toHaveBeenCalledWith(
+      expect.objectContaining({ receiptCost: { ...cost, marketUnitAmount: "20.00" } }),
+      expect.anything(),
+    );
+    await expect(call(services, "inventory.preview-stock-cost", { lines: [box] })).rejects.toThrow();
+    await expect(
+      call(services, "inventory.preview-stock-cost", { lines: [{ ...box, catalogItemId: "cat_draft" }], cost }),
+    ).rejects.toThrow(/Line 1 \(cat_draft\)/);
   });
 
   it("refuses a dry run, an unknown field and a refused line in words", async () => {

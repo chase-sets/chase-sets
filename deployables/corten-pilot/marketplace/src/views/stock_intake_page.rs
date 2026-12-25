@@ -1,7 +1,7 @@
 //! Add to inventory (see `stock_intake`): find a set or a card, type how many copies there are beside
 //! each, and count them all in. Everything is one form that posts to the page, so it works without
 //! JavaScript; its search and page buttons keep the counts typed. With a script, Enter in a count
-//! moves to the next one.
+//! moves to the next one. One cost for all the cards is checked on a page of its own before they are added.
 use corten::prelude::*;
 use platform::{
     glyphs,
@@ -15,7 +15,7 @@ use super::item_detail::similar_image;
 use crate::{
     api::segment,
     app::url,
-    stock_intake::{CARDS, Card, Counted, IntakeForm, IntakeScreen, Notice, Pick},
+    stock_intake::{AllCost, CARDS, Card, CostBy, Counted, IntakeForm, IntakeScreen, Notice, Pick, ReviewScreen},
     text::{Pilot, pilot},
 };
 
@@ -26,19 +26,22 @@ pub struct StockIntakeId;
 const WRONG: &str = "count-wrong";
 
 /// What the page says about the last form. An add with no answer says so until it has one.
-fn said(p: Pilot, screen: &IntakeScreen) -> Option<String> {
-    Some(match &screen.notice {
+fn said(p: Pilot, notice: Option<&Notice>, unsure: &str) -> Option<String> {
+    Some(match notice {
         Some(Notice::Count) => p.stock_intake_wrong_count().to_owned(),
         Some(Notice::Nothing) => p.stock_intake_nothing().to_owned(),
         Some(Notice::TooMany) => p.stock_intake_over_limit().to_owned(),
-        Some(Notice::Cost) => p.stock_intake_wrong_cost().to_owned(),
+        Some(Notice::Cost(CostBy::Each)) => p.stock_intake_wrong_cost().to_owned(),
+        Some(Notice::Cost(CostBy::Total)) => p.stock_intake_wrong_total().to_owned(),
+        Some(Notice::Cost(CostBy::Market)) => p.stock_intake_wrong_percent().to_owned(),
+        Some(Notice::Unpriced) => p.stock_intake_unpriced().to_owned(),
         Some(Notice::Location) => p.stock_intake_choose_location().to_owned(),
         Some(Notice::Refused { card: Some(card), message }) => {
             p.stock_intake_refused_card(pilot::StockIntakeRefusedCard { card, message }).to_string()
         }
         Some(Notice::Refused { card: None, message }) => p.stock_intake_refused(message).to_string(),
         Some(Notice::Unconfirmed) => p.stock_intake_unconfirmed().to_owned(),
-        None if !screen.unsure.is_empty() => p.stock_intake_unconfirmed().to_owned(),
+        None if !unsure.is_empty() => p.stock_intake_unconfirmed().to_owned(),
         None => return None,
     })
 }
@@ -56,7 +59,7 @@ pub fn StockIntakePage<'a>(p: Pilot, screen: &'a IntakeScreen) -> impl Patch {
                 <p class={Muted}>{p.stock_intake_hint()}</p>
             </header>
             <div role="status">
-                if let Some(said) = said(p, screen) { <p class={Warning}>{said}</p> }
+                if let Some(said) = said(p, screen.notice.as_ref(), &screen.unsure) { <p class={Warning}>{said}</p> }
             </div>
             if screen.sell {
                 <p>
@@ -84,6 +87,93 @@ pub fn StockIntakePage<'a>(p: Pilot, screen: &'a IntakeScreen) -> impl Patch {
                 <Intake p={p} screen={screen} />
             }
         </section>
+    }
+}
+
+/// What each card costs, before anything is added. Its form is the counts, the cost and the market values
+/// shown, so adding records exactly this; going back keeps everything typed.
+#[component(css = StockIntakePage)]
+pub fn StockIntakeReview<'a>(p: Pilot, screen: &'a ReviewScreen) -> impl Patch {
+    let f = IntakeForm::FIELDS;
+    let place = &screen.place;
+    let words = place.q.as_deref().unwrap_or_default();
+    let set = place.set.as_deref().unwrap_or_default();
+    let unvalued = screen.rows.iter().filter(|row| row.market.is_none()).count() as u64;
+    let (by, how) = match &screen.said {
+        AllCost::Total(total) if unvalued == 0 => (CostBy::Total, p.stock_intake_by_value(total).to_string()),
+        AllCost::Total(total) => (CostBy::Total, p.stock_intake_by_copy(total).to_string()),
+        AllCost::Market(percent) => (CostBy::Market, p.stock_intake_by_market(percent).to_string()),
+    };
+    html! {
+        <section id={StockIntakeId} class={Page}>
+            <header class={Intro}>
+                <h1 class={Title} tabindex="-1" autofocus>{p.stock_intake_review()}</h1>
+                <p>{how}</p>
+                if by == CostBy::Market && unvalued > 0 { <p>{p.stock_intake_unvalued(unvalued)}</p> }
+                if screen.unsure.is_empty() { <p class={Muted}>{p.stock_intake_not_yet()}</p> }
+            </header>
+            <div role="status">
+                if let Some(said) = said(p, screen.notice.as_ref(), &screen.unsure) { <p class={Warning}>{said}</p> }
+            </div>
+            <form class={Form} method="post" action={url::AddStock::default()} data-patch>
+                {SubmitKey::field(f.key)}
+                <input type="hidden" name={f.unsure} value={&screen.unsure}>
+                <input type="hidden" name={f.q} value={words}>
+                <input type="hidden" name={f.asked} value={words}>
+                <input type="hidden" name={f.set} value={set}>
+                <input type="hidden" name={f.asked_set} value={set}>
+                <input type="hidden" name={f.offset} value={place.offset.as_deref().unwrap_or("0")}>
+                <input type="hidden" name={f.condition} value={place.condition.as_deref().unwrap_or_default()}>
+                <input type="hidden" name={f.location} value={place.location.as_deref().unwrap_or_default()}>
+                <input type="hidden" name={f.cost_by} value={by.value()}>
+                <input type="hidden" name={f.cost} value={&screen.cost}>
+                <ul class={List}>
+                    for row in &screen.rows {
+                        <li class={Costed}>
+                            <input type="hidden" name={f.card} value={&row.counted.card}>
+                            <input type="hidden" name={f.name} value={&row.counted.name}>
+                            <input type="hidden" name={f.count} value={&row.counted.text}>
+                            <input type="hidden" name={f.market} value={row.market.as_deref().unwrap_or_default()}>
+                            <input type="hidden" name={f.shown} value={row.cost.as_deref().unwrap_or_default()}>
+                            <div class={About}>
+                                <p class={Name}>{&row.counted.name}</p>
+                                <p class={Muted}>{p.stock_intake_copies(row.counted.copies.unwrap_or_default())}</p>
+                            </div>
+                            <p class={Stock}>
+                                if let Some(cost) = &row.cost { {cost} } else { {p.stock_intake_no_value()} }
+                            </p>
+                        </li>
+                    }
+                </ul>
+                <div class={Bar}>
+                    <button
+                        type="submit"
+                        name={f.intent}
+                        value="find"
+                        class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }}
+                    >
+                        {p.stock_intake_change()}
+                    </button>
+                    <button
+                        type="submit"
+                        name={f.intent}
+                        value="add"
+                        class={Button { variant: ButtonVariant::Primary, size: ButtonSize::Md }}
+                    >
+                        {p.stock_intake_add()}
+                    </button>
+                </div>
+            </form>
+        </section>
+    }
+}
+
+/// What a cost can be.
+fn cost_by(p: Pilot, by: CostBy) -> &'static str {
+    match by {
+        CostBy::Each => p.stock_intake_cost_each(),
+        CostBy::Total => p.stock_intake_cost_total(),
+        CostBy::Market => p.stock_intake_cost_market(),
     }
 }
 
@@ -156,19 +246,30 @@ fn Intake<'a>(p: Pilot, screen: &'a IntakeScreen) -> impl Render {
                         }
                     }
                 </div>
-                <details class={Cost} open={!screen.cost.is_empty()}>
+                <details class={Cost} open={!screen.cost.is_empty() || screen.by != CostBy::Each}>
                     <summary>{p.stock_intake_cost()}</summary>
-                    <label class={Field}>
-                        {p.stock_intake_cost_each()}
-                        <input
-                            type="text"
-                            name={f.cost}
-                            value={&screen.cost}
-                            inputmode="decimal"
-                            autocomplete="off"
-                            aria-invalid={(screen.notice == Some(Notice::Cost)).then_some("true")}
-                        >
-                    </label>
+                    <div class={How}>
+                        <label class={Field}>
+                            {p.stock_intake_cost_by()}
+                            <select name={f.cost_by}>
+                                for by in CostBy::ALL {
+                                    <option value={by.value()} selected={by == screen.by}>{cost_by(p, by)}</option>
+                                }
+                            </select>
+                        </label>
+                        <label class={Field}>
+                            {p.stock_intake_cost_amount()}
+                            <input
+                                type="text"
+                                name={f.cost}
+                                value={&screen.cost}
+                                inputmode="decimal"
+                                autocomplete="off"
+                                aria-invalid={matches!(screen.notice, Some(Notice::Cost(_))).then_some("true")}
+                            >
+                        </label>
+                    </div>
+                    <p class={Muted}>{p.stock_intake_cost_hint()}</p>
                 </details>
             }
             if !elsewhere.is_empty() {

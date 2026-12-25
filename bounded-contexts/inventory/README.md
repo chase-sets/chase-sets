@@ -116,6 +116,8 @@ On item creation or a positive adjustment, omit `receiptCost` for unknown cost o
 
 The existing per-unit acquisition amount and currency on creation and frozen import rows remain actual costs. They cannot be combined with another receipt cost. Adding inventory never changes the item's original acquisition fields.
 
+Cards counted in together can share one cost: a purchase total, or a rate of each card's market value. `intake-cost.ts` turns it into one receipt cost per line, in the terms above. A total is shared by market value when every line has one, and otherwise evenly between all copies; the shares add up to it to the cent. A card without a market value gets an `unknown` cost from a rate, never zero. The market values come with the request, from the cost preview the seller was shown, so a price that moves in between changes nothing.
+
 To replace a cost, post an adjustment with `quantityDelta: 0`, `reasonCode: "correction"`, a reason, the current `correctsEntryId` and a new `receiptCost`. This appends only a cost correction, not stock. Use the same `Inventory-Mutation-Attempt` header when retrying the same request.
 
 ## Offline Sales

@@ -9,9 +9,13 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { InventoryReceiptFact } from "@chase-sets/event-core/public-event-payloads";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { module as inventoryModule } from "../../../index";
 import { withInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
+import type { StockIntakeRequest } from "../api/stock-intake";
+import type { StockIntakeCost } from "../domain/intake-cost";
+import { soldStockCosts } from "../domain/sold-stock-cost";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI)
@@ -64,6 +68,83 @@ describeDb("counting many cards in at once", () => {
       "inventory.item.created",
       "inventory.item.created",
     ]);
+  });
+
+  describe("one cost for all the cards", () => {
+    const add = (cost: StockIntakeCost, lines: StockIntakeRequest["lines"], attempt: string = randomUUID()) =>
+      services.items.intakeStock(
+        { accountId, storageLocationId: "loc_intake", lines, cost },
+        withInventoryMutationAttempt(context, attempt),
+      );
+    const receipts = async () =>
+      (
+        await pools.inventory.query<{ receipt: InventoryReceiptFact }>(
+          `SELECT payload -> 'receipt' AS receipt FROM event_store_events
+           WHERE payload ? 'receipt' ORDER BY global_position`,
+        )
+      ).rows.map((row) => row.receipt);
+
+    it("records every cent of a total once, however often it is sent", async () => {
+      const attempt = randomUUID();
+      const total = { kind: "actual", currencyCode: "USD", totalAmount: "10.00" } as const;
+      const lines = [line("cat_one", 3), line("cat_two", 4)];
+      const added = await add(total, lines, attempt);
+      expect(await add(total, lines, attempt)).toEqual(added);
+      await expect(add({ ...total, totalAmount: "11.00" }, lines, attempt)).rejects.toThrow("conflicts");
+      const recorded = await receipts();
+      expect(recorded).toMatchObject([
+        { quantity: 3, status: "actual", totalCents: "429" },
+        { quantity: 4, status: "actual", totalCents: "571" },
+      ]);
+      expect(
+        recorded
+          .flatMap((receipt) => receipt.allocation)
+          .reduce((cents, run) => cents + run.quantity * Number(run.unitCents), 0),
+      ).toBe(1000);
+    });
+
+    it("records a rate of the market value sent as an estimate, and nothing for a card without one", async () => {
+      services = inventoryModule.createServices(pools.inventory, {
+        readStockMarketPrices: async (products) =>
+          products.map(({ catalogItemId }) => (catalogItemId === "cat_one" ? "2.00" : null)),
+      });
+      const cost = { kind: "market-rate-v2", rateBps: 7000, deductionCents: 0 } as const;
+      const lines = [line("cat_one", 2), line("cat_two", 1)];
+      const preview = await services.items.previewIntakeCost({ lines, cost });
+      expect(preview.lines.map(({ totalAmount }) => totalAmount)).toEqual(["2.80", null]);
+      expect(await written()).toEqual([]);
+      // The market moves before the seller adds the cards.
+      services = inventoryModule.createServices(pools.inventory, {
+        readStockMarketPrices: async (products) => products.map(() => "50.00"),
+      });
+      await add(
+        cost,
+        lines.map((entry, index) => ({ ...entry, marketUnitAmount: preview.lines[index]!.marketUnitAmount })),
+      );
+      expect(await receipts()).toMatchObject([
+        { status: "estimated", totalCents: "280", estimate: { marketUnitAmount: "2.00", rateBps: 7000 } },
+        { status: "unknown", totalCents: null },
+      ]);
+    });
+
+    it("costs stock sold oldest first across a held item's receipts", async () => {
+      const first = await add({ kind: "actual", currencyCode: "USD", totalAmount: "1.00" }, [line("cat_one", 3)]);
+      await add({ kind: "market-rate-v2", rateBps: 5000, deductionCents: 0 }, [
+        { ...line("cat_one", 2), marketUnitAmount: "9.00" },
+      ]);
+      expect(first.lines).toHaveLength(1);
+      const movements = (await receipts()).map((receipt, index) => ({
+        eventId: `receipt_${index}`,
+        quantity: receipt.quantity,
+        receipt,
+      }));
+      const sale = (eventId: string, quantity: number) => ({ eventId, quantity: -quantity, receipt: null });
+      expect(
+        Object.fromEntries(
+          soldStockCosts([...movements, sale("early", 3), sale("late", 2)], new Set(["early", "late"])),
+        ),
+      ).toEqual({ early: { cents: "100", estimated: false }, late: { cents: "900", estimated: true } });
+    });
   });
 
   it("adds to the same item before and after the read model has it", async () => {
