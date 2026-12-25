@@ -73,17 +73,6 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface);
 }
-.details {
-  display: grid;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-.details summary {
-  cursor: pointer;
-  font-weight: 600;
-}
 .facts {
   display: grid;
   gap: var(--space-2);
@@ -100,23 +89,10 @@
 .facts dt {
   color: var(--color-text-secondary);
 }
+/* An amount that does not fit beside its name goes below it, still at the end of the line. */
 .facts dd {
-  margin: 0;
+  margin: 0 0 0 auto;
   font-weight: 600;
   text-align: end;
   overflow-wrap: anywhere;
-}
-.list {
-  display: grid;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.list li {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
 }

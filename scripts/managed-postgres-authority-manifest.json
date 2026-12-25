@@ -5807,7 +5807,7 @@
     {
       "file": ".github/workflows/platform-production.yml",
       "jobId": "build-image",
-      "stepAnchor": "name:Push release image#8",
+      "stepAnchor": "name:Push release image#7",
       "secretName": "DIGITALOCEAN_ACCESS_TOKEN",
       "purpose": "terraform-infra"
     },
