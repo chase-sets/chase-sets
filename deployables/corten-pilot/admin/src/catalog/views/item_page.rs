@@ -11,7 +11,10 @@ use corten::{
     prelude::*,
     view::{AttrValue, Id},
 };
-use platform::ui::table::TableLayout;
+use platform::{
+    buttons::{outline, primary},
+    ui::table::{CellLabel, TableLayout},
+};
 use serde_json::Value;
 
 use super::{
@@ -32,7 +35,7 @@ use crate::{
         url::{self, item as at},
     },
     text::{Cat, Pilot},
-    views::link_to,
+    views::{link_to, small},
 };
 
 const DASH: &str = "\u{2014}";
@@ -319,7 +322,7 @@ pub fn item_page<'a>(
         (t.item_description(), item.description.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| DASH.into())),
         (t.item_blueprint(), item.blueprint.as_ref().map_or_else(|| t.item_none().to_owned(), |b| b.name.clone())),
         (t.item_status(), item.status.clone()),
-        (t.item_updated(), item.updated_at.clone()),
+        (t.item_updated(), super::when(t, &item.updated_at)),
     ];
     let origin = origins(item);
     let rows = detail_rows(&item.field_values);
@@ -612,7 +615,7 @@ pub fn RowForm<'a>(
             for (name, value) in hidden {
                 <input type="hidden" name={*name} value={*value}>
             }
-            <button type="submit" class={(Small, Danger)}>{label}</button>
+            <button type="submit" class={small::destructive()}>{label}</button>
             {errors.form_message()}
         </form>
     }
@@ -651,17 +654,21 @@ fn FieldValues<'a>(
         <ItemPage title={t.item_field_values()}>
             if editable {
                 <form class={Opener} method="get" action={&open} data-patch>
-                    <button type="submit" class={Small}>{t.item_set_field_value()}</button>
+                    <button type="submit" class={small::primary()}>{t.item_set_field_value()}</button>
                 </form>
             }
             if rows.is_empty() {
                 <Empty title={t.item_no_field_values()} description="" />
             } else {
-                <Table label={t.item_field_values()} head={&head} all={None} layout={TableLayout::Scroll}>
+                <Table label={t.item_field_values()} head={&head} all={None} layout={TableLayout::Stack}>
                     for row in rows {
                         <tr>
-                            <td>{&row.label}</td>
                             <td>
+                                <CellLabel>{t.item_field()}</CellLabel>
+                                {&row.label}
+                            </td>
+                            <td>
+                                <CellLabel>{t.item_value()}</CellLabel>
                                 if let Some(reference) = row.reference {
                                     let label = t.item_reference_value_aria(crate::text::cat::ItemReferenceValueAria { label: &row.label, value: &reference.name }).to_string();
                                     <button
@@ -771,10 +778,13 @@ fn Categories<'a>(
             if item.categories.is_empty() {
                 <p class={Muted}>{t.item_no_categories_assigned()}</p>
             } else {
-                <Table label={t.item_categories()} head={&head} all={None} layout={TableLayout::Scroll}>
+                <Table label={t.item_categories()} head={&head} all={None} layout={TableLayout::Stack}>
                     for category in &item.categories {
                         <tr>
-                            <td>{&category.name}</td>
+                            <td>
+                                <CellLabel>{t.item_category()}</CellLabel>
+                                {&category.name}
+                            </td>
                             <td>
                                 if editable {
                                     let form = ids::row("category", &category.category_id);
@@ -839,7 +849,7 @@ pub fn ContentsPart<'a>(
                     if editable && screen.contents.is_some() {
                         <form class={Opener} method="get" action={&add} data-patch>
                             <input type="hidden" name={VersionInput::FIELDS.expected_version} value={&version}>
-                            <button type="submit" class={Small}>{t.item_add_content_line()}</button>
+                            <button type="submit" class={small::primary()}>{t.item_add_content_line()}</button>
                         </form>
                     }
                     <LineTable
@@ -876,13 +886,25 @@ pub fn ContentsPart<'a>(
                         <p class={Muted}>{t.item_no_product_containers()}</p>
                     } else {
                         let head = [t.item_container_catalog_item(), t.item_content_type(), t.item_quantity(), t.item_selected_options()];
-                        <Table label={t.item_included_in()} head={&head} all={None} layout={TableLayout::Scroll}>
+                        <Table label={t.item_included_in()} head={&head} all={None} layout={TableLayout::Stack}>
                             for line in containers {
                                 <tr>
-                                    <td>{screen.labels.item(&line.container_catalog_item_id)}</td>
-                                    <td>{screen.labels.content_type(&line.content_type_id)}</td>
-                                    <td>{quantity(t, line.quantity)}</td>
-                                    <td>{options_label(t, line.container_selected_options.as_ref())}</td>
+                                    <td>
+                                        <CellLabel>{t.item_container_catalog_item()}</CellLabel>
+                                        {screen.labels.item(&line.container_catalog_item_id)}
+                                    </td>
+                                    <td>
+                                        <CellLabel>{t.item_content_type()}</CellLabel>
+                                        {screen.labels.content_type(&line.content_type_id)}
+                                    </td>
+                                    <td>
+                                        <CellLabel>{t.item_quantity()}</CellLabel>
+                                        {quantity(t, line.quantity)}
+                                    </td>
+                                    <td>
+                                        <CellLabel>{t.item_selected_options()}</CellLabel>
+                                        {options_label(t, line.container_selected_options.as_ref())}
+                                    </td>
                                 </tr>
                             }
                         </Table>
@@ -917,19 +939,30 @@ fn LineTable<'a>(
         if lines.is_empty() {
             <p class={Muted}>{empty}</p>
         } else {
-            <Table label={t.item_contents()} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={t.item_contents()} head={&head} all={None} layout={TableLayout::Stack}>
                 for line in lines {
                     <tr>
                         <td>
+                            <CellLabel>{t.item_contained_catalog_item()}</CellLabel>
                             match &line.contained_catalog_item_id {
                                 Some(contained) => { {screen.labels.item(contained)} }
                                 None => { {t.item_unresolved_provider_evidence()} }
                             }
                         </td>
-                        <td>{screen.labels.content_type(&line.content_type_id)}</td>
-                        <td>{quantity(t, line.quantity)}</td>
-                        <td>{options_label(t, line.contained_selected_options.as_ref())}</td>
                         <td>
+                            <CellLabel>{t.item_content_type()}</CellLabel>
+                            {screen.labels.content_type(&line.content_type_id)}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_quantity()}</CellLabel>
+                            {quantity(t, line.quantity)}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_selected_options()}</CellLabel>
+                            {options_label(t, line.contained_selected_options.as_ref())}
+                        </td>
+                        <td>
+                            <CellLabel>{t.item_inclusion_policy()}</CellLabel>
                             {line.inclusion_policy_id.as_deref().map_or(t.item_none(), |policy| screen.labels.policy(policy))}
                         </td>
                         <td>
@@ -1091,13 +1124,20 @@ fn References<'a>(
                 if refs.is_empty() {
                     <p class={Muted}>{none}</p>
                 } else {
-                    <Table label={title} head={&head} all={None} layout={TableLayout::Scroll}>
+                    <Table label={title} head={&head} all={None} layout={TableLayout::Stack}>
                         for r in refs {
                             <tr>
-                                <td>{&r.provider_key}</td>
-                                <td>{&r.external_key}</td>
+                                <td>
+                                    <CellLabel>{t.item_provider()}</CellLabel>
+                                    {&r.provider_key}
+                                </td>
+                                <td>
+                                    <CellLabel>{t.item_external_key()}</CellLabel>
+                                    {&r.external_key}
+                                </td>
                                 if product {
                                     <td>
+                                        <CellLabel>{t.item_selected_options()}</CellLabel>
                                         if r.selected_options.is_empty() {
                                             {t.item_none()}
                                         } else {
@@ -1171,11 +1211,11 @@ pub fn PublishForm<'a>(t: Cat, id: &'a str, form: &'a Draft<PublishInput>, readi
             }
             <div class={Footer}>
                 if readiness.retryable || !form.errors.is_empty() {
-                    <button type="submit" class={Secondary} formmethod="get" formnovalidate>
+                    <button type="submit" class={outline()} formmethod="get" formnovalidate>
                         {t.item_recheck_display_identity()}
                     </button>
                 }
-                <button type="submit">{t.item_publish_2()}</button>
+                <button type="submit" class={primary()}>{t.item_publish_2()}</button>
             </div>
         </form>
     }
@@ -1196,7 +1236,7 @@ pub fn IdForm<'a, I: Id + AttrValue + Copy>(
         <form class={Form} id={id} method="post" action={action} data-patch>
             {form.errors.form_message()}
             <Input label={label} name={f.id} value={&form.input.id} errors={&e} />
-            <div class={Footer}><button type="submit">{submit}</button></div>
+            <div class={Footer}><button type="submit" class={primary()}>{submit}</button></div>
         </form>
     }
 }
@@ -1285,7 +1325,7 @@ pub fn FieldValueForm<'a>(t: Cat, id: &'a str, form: &'a Draft<FieldValueInput>,
                 <span class={Muted}>{t.item_value_description()}</span>
                 {e.message(f.value)}
             </div>
-            <div class={Footer}><button type="submit">{t.item_set()}</button></div>
+            <div class={Footer}><button type="submit" class={primary()}>{t.item_set()}</button></div>
         </form>
     }
 }
@@ -1300,7 +1340,7 @@ pub fn MetadataForm<'a>(t: Cat, id: &'a str, form: &'a Draft<MetadataInput>) -> 
             {form.errors.form_message()}
             <Input label={t.item_language_code()} name={f.language_code} value={&i.language_code} errors={&e} />
             <Input label={t.item_description()} name={f.description} value={&i.description} errors={&e} />
-            <div class={Footer}><button type="submit">{t.item_save()}</button></div>
+            <div class={Footer}><button type="submit" class={primary()}>{t.item_save()}</button></div>
         </form>
     }
 }
@@ -1331,7 +1371,7 @@ pub fn ListForm<'a, I: Id + AttrValue + Copy>(
             } else {
                 <Input label={label} name={f.text} value={&i.text} errors={&e} />
             }
-            <div class={Footer}><button type="submit">{submit}</button></div>
+            <div class={Footer}><button type="submit" class={primary()}>{submit}</button></div>
         </form>
     }
 }
@@ -1360,7 +1400,7 @@ pub fn FallbackForm<'a>(t: Cat, id: &'a str, form: &'a Draft<FallbackInput>) -> 
                 </label>
                 {e.message(f.variants)}
             </div>
-            <div class={Footer}><button type="submit">{t.item_save_4()}</button></div>
+            <div class={Footer}><button type="submit" class={primary()}>{t.item_save_4()}</button></div>
         </form>
     }
 }
@@ -1393,7 +1433,7 @@ pub fn ReferenceForm<'a, I: Id + AttrValue + Copy>(
                     >
                 </label>
             }
-            <div class={Footer}><button type="submit">{t.item_link()}</button></div>
+            <div class={Footer}><button type="submit" class={primary()}>{t.item_link()}</button></div>
         </form>
     }
 }
@@ -1483,7 +1523,7 @@ pub fn ContentForm<'a>(t: Cat, id: &'a str, form: &'a Draft<ContentLineInput>, c
             </label>
             <Input label={t.item_quantity()} name={f.quantity} value={&i.quantity} errors={&e} />
             <input type="hidden" name={f.expected_version} value={&i.expected_version}>
-            <div class={Footer}><button type="submit">{t.item_add_content_line()}</button></div>
+            <div class={Footer}><button type="submit" class={primary()}>{t.item_add_content_line()}</button></div>
         </form>
     }
 }

@@ -23,6 +23,7 @@ import {
   assertNever,
   ensureInteger,
   ensurePositiveInteger,
+  InsufficientStockError,
   normalizeLabel,
 } from "../../../support/runtime-support/common";
 
@@ -239,11 +240,20 @@ export const decideInventoryItem: AggregateDecider<InventoryItemState, Inventory
         command.reasonCode !== "sold-external-channel",
         "External channel sale adjustments require the Inventory-owned external sale command.",
       );
-      assert(state.totalQuantity + command.quantityDelta >= 0, "Inventory quantity cannot fall below zero.");
-      assert(
-        state.totalQuantity + command.quantityDelta >= command.heldQuantity,
-        `${command.heldQuantity} units are committed to open orders.`,
-      );
+      if (state.totalQuantity + command.quantityDelta < 0) {
+        throw new InsufficientStockError(
+          "Inventory quantity cannot fall below zero.",
+          "below-zero",
+          command.heldQuantity,
+        );
+      }
+      if (state.totalQuantity + command.quantityDelta < command.heldQuantity) {
+        throw new InsufficientStockError(
+          `${command.heldQuantity} units are committed to open orders.`,
+          "held",
+          command.heldQuantity,
+        );
+      }
       const adjustmentAcquisitionOccurrence =
         command.quantityDelta > 0
           ? normalizeAcquisitionOccurrence(command.acquisitionOccurrence, command.commandOccurredAt)

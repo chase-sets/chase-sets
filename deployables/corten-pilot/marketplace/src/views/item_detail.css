@@ -3,7 +3,8 @@
 .crumbs ol {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  /* Each crumb's own padding keeps wrapped rows apart. */
+  gap: 0 var(--space-2);
   margin: 0 0 var(--space-4);
   padding: 0;
   list-style: none;
@@ -18,7 +19,7 @@
   margin-right: var(--space-2);
   color: var(--color-text-muted);
 }
-.crumbs a {
+.crumbs :is(a, span) {
   display: inline-block;
   padding: 0.625rem 0;
 }
@@ -69,14 +70,7 @@
   gap: var(--space-1);
   min-width: 0;
 }
-.summary .save .button {
-  border-radius: var(--radius-full);
-  color: var(--color-primary);
-  background: var(--color-primary-soft);
-  border-color: transparent;
-  font-size: 0.875rem;
-}
-.summary .banner,
+.added,
 .summary .save:has(.error) {
   grid-column: 1/-1;
 }
@@ -139,13 +133,25 @@
     max-width: 19.25rem;
   }
 }
+/* A desktop has the room, and the column beside it is taller, so the picture can lead. */
+@media (min-width: 80rem) {
+  .detail {
+    grid-template-columns: 25rem minmax(0, 1fr);
+  }
+  .media img {
+    max-width: 25rem;
+  }
+  .media > img {
+    height: clamp(20rem, 60dvh, 34rem);
+  }
+}
 /* The gallery: the thumbnails in a column on the left, one row each, and the picture after the
    checked one beside them, across every row. The last row is 1fr, so the picture's height goes to
    it and the thumbnails' rows stay their own height (an item that spans a flexible row grows that
    row only). 31 rows of thumbnails, more than an item has pictures. */
 .gallery {
   display: grid;
-  grid-template-columns: 4rem minmax(0, 19.25rem);
+  grid-template-columns: 4rem minmax(0, 20.25rem);
   grid-template-rows: repeat(31, auto) 1fr;
   column-gap: var(--space-3);
   justify-content: center;
@@ -206,9 +212,6 @@
   }
   .title {
     font-size: clamp(1.5rem, 7vw, 2rem);
-  }
-  .summary .save .button {
-    padding-inline: var(--space-3);
   }
   .detail {
     gap: var(--space-4);
@@ -274,10 +277,11 @@
     color: var(--foreground);
   }
 }
+/* The others keep a 1px border here, so the chosen one needs more than the kit's 1px outline. */
 @media (forced-colors: active) {
-  .market-col > .intent-links > a[aria-current="page"] {
-    outline: 1px solid CanvasText;
-    outline-offset: -1px;
+  .market-col > .intent-links > a[aria-current="page"]:not(:focus-visible) {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
   }
 }
 .market-col {
@@ -341,14 +345,9 @@
   flex-shrink: 0;
   gap: var(--space-1);
 }
-.dock-actions .button {
+.dock-actions a {
   border-radius: var(--radius-full);
   padding-inline: var(--space-3);
-}
-.dock-actions .button:not(.primary) {
-  background: none;
-  border-color: transparent;
-  color: var(--color-text-secondary);
 }
 @media (max-width: 23rem) {
   .dock-bar {
@@ -363,7 +362,7 @@
     width: 100%;
     flex-wrap: wrap;
   }
-  .dock-actions .button {
+  .dock-actions a {
     flex: 1;
     min-width: 0;
     padding-inline: var(--space-1);
@@ -394,15 +393,6 @@
   margin: 0;
   font-size: 0.875rem;
   font-weight: 600;
-}
-.banner {
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-warning);
-  border-radius: var(--radius-md);
-  background: var(--color-warning-soft);
-}
-.banner p {
-  margin: 0;
 }
 .card {
   display: grid;
@@ -667,9 +657,11 @@
   border: 1px solid var(--color-primary);
   color: var(--color-primary);
 }
+/* The one chosen is a state, not something to press to buy: the option tiles' soft fill, not the
+   buy button's solid one. */
 .select-link.on {
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
+  border-color: transparent;
+  background: var(--color-primary-soft);
 }
 .pairs {
   display: grid;
@@ -732,48 +724,11 @@
     grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   }
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: inherit;
-  font-weight: 600;
-  text-align: center;
-  text-decoration: none;
-  cursor: pointer;
-}
-.button:disabled,
-.buy-actions:disabled .button {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.primary {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-@media (hover: hover) {
-  .primary:hover:not(:disabled) {
-    background: var(--color-primary-hover);
-  }
-}
 .error {
   margin: 0;
   color: var(--color-danger);
   font-weight: 600;
   overflow-wrap: anywhere;
-}
-.added {
-  display: grid;
-  gap: var(--space-2);
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
 }
 .resend {
   display: flex;
@@ -917,7 +872,7 @@
   line-height: 1.25rem;
   overflow-wrap: anywhere;
 }
-.similar-text .button {
+.similar-text > a {
   justify-self: start;
   margin-top: var(--space-1);
 }

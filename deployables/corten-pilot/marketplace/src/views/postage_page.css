@@ -18,8 +18,7 @@
   background: var(--color-surface);
 }
 .panel h2,
-.panel p,
-.warning p {
+.panel p {
   margin: 0;
 }
 .panel h2 {
@@ -52,12 +51,6 @@
   font-size: 0.875rem;
   margin: 0;
 }
-.warning {
-  border-radius: var(--radius-md);
-  background: var(--color-warning-soft);
-  padding: var(--space-3);
-  max-width: 36rem;
-}
 .lines {
   display: grid;
   gap: var(--space-2);
@@ -74,19 +67,16 @@
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--color-border);
 }
+.row:last-child {
+  padding-block-end: 0;
+  border-bottom: 0;
+}
 .lines li.together {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
   align-items: center;
   justify-content: space-between;
-}
-.packages summary {
-  cursor: pointer;
-  display: list-item;
-  min-height: 2.75rem;
-  line-height: 2.75rem;
-  font-weight: 600;
 }
 .confirm {
   display: flex;
@@ -97,6 +87,9 @@
 .weigh {
   display: grid;
   gap: var(--space-3);
+}
+.weigh > button {
+  justify-self: start;
 }
 .actions {
   display: flex;
@@ -111,6 +104,9 @@
   gap: var(--space-1) var(--space-3);
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--color-border);
+}
+.weight-row:has(+ .confirm) {
+  border-bottom: 0;
 }
 .weight-row .muted {
   grid-column: 1 / -1;
@@ -129,6 +125,11 @@
   }
   .confirm button {
     flex: 1;
+  }
+  /* Only Buy stays in reach. Update total is beside the weights it reads. */
+  .weigh .confirm {
+    position: static;
+    padding: 0;
   }
 }
 .counts {

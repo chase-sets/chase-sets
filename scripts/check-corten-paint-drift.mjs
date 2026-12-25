@@ -48,9 +48,9 @@ export async function collectCortenPaintCounts({ rootDir = repoRoot } = {}) {
 
 function loadBaseline(rootDir) {
   const absolutePath = path.join(rootDir, baselineRelativePath);
-  if (!existsSync(absolutePath)) return { files: {}, buttons: {} };
+  if (!existsSync(absolutePath)) return { files: {}, buttons: {}, notices: {} };
   const parsed = JSON.parse(readFileSync(absolutePath, "utf8"));
-  for (const key of ["files", "buttons"]) {
+  for (const key of ["files", "buttons", "notices"]) {
     if (!parsed?.[key] || typeof parsed[key] !== "object") {
       throw new Error(`${baselineRelativePath} must contain a ${key} object`);
     }
@@ -143,6 +143,8 @@ export function checkTouchHover(sources) {
   return violations;
 }
 
+/** The apps whose statuses and tags are all the kit's. */
+const badgeApps = [`${governedPrefix}admin/`, `${governedPrefix}marketplace/`];
 /** The count on a navigation entry sits over its icon, so it is not one of the page's badges. */
 const ownBadgeFiles = new Set([`${governedPrefix}marketplace/src/views/market_nav.css`]);
 
@@ -153,7 +155,7 @@ const ownBadgeFiles = new Set([`${governedPrefix}marketplace/src/views/market_na
 export function checkLocalBadges(sources) {
   const violations = [];
   for (const [file, source] of Object.entries(sources)) {
-    if (!file.startsWith(`${governedPrefix}marketplace/`) || ownBadgeFiles.has(file)) continue;
+    if (!badgeApps.some((app) => file.startsWith(app)) || ownBadgeFiles.has(file)) continue;
     const rules = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
     for (const rule of rules.matchAll(/\.(badge|pill|tag)(?![\w-])/g)) {
       const line = rules.slice(0, rule.index).split("\n").length;
@@ -186,36 +188,52 @@ export function countLocalButtons(source) {
   ).length;
 }
 
-export function collectLocalButtonCounts(sources) {
+/** Counts the rules in which a page fills a box of its own with a status color. */
+export function countLocalNotices(source) {
+  const rules = source.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...rules.matchAll(/\{([^{}]*)\}/g)].filter(([, styles]) =>
+    /(?:^|[;\s])background(?:-color)?\s*:[^;]*var\(--color-(?:info|success|warning|danger)-soft\b/.test(styles),
+  ).length;
+}
+
+function collectLocalCounts(sources, count) {
   return Object.fromEntries(
     Object.entries(sources)
       .filter(([file]) => /^deployables\/corten-pilot\/(?:admin|marketplace|public)\//.test(file))
-      .map(([file, source]) => [file, countLocalButtons(source)])
-      .filter(([, count]) => count > 0)
+      .map(([file, source]) => [file, count(source)])
+      .filter(([, rules]) => rules > 0)
       .sort(([left], [right]) => left.localeCompare(right, "en")),
   );
 }
 
+export const collectLocalButtonCounts = (sources) => collectLocalCounts(sources, countLocalButtons);
+export const collectLocalNoticeCounts = (sources) => collectLocalCounts(sources, countLocalNotices);
+
 /**
- * A button is the kit's Button. The pages' own copies differ in size, focus and hover, and a fix to
- * the kit's never reaches them, so their number may only go down. A page that drew fewer also has to
- * lower its budget, or the next change could use up what this one saved.
+ * What the platform draws, a page does not draw again: its copy differs from the other pages', and a
+ * fix to the shared one never reaches it. The copies there still are may only go down. A page that
+ * drew fewer also has to lower its budget, or the next change could use up what this one saved.
  */
-export function compareLocalButtonCounts(current, baseline) {
+function compareLocalCounts(current, baseline, what, shared) {
   return [...new Set([...Object.keys(current), ...Object.keys(baseline)])].flatMap((file) => {
     const count = current[file] ?? 0;
     const allowed = baseline[file] ?? 0;
     if (count > allowed) {
-      return [`${file}: ${count} button rules, ${allowed} allowed; use platform::ui::button::Button.`];
+      return [`${file}: ${count} ${what} rules, ${allowed} allowed; use ${shared}.`];
     }
     if (count < allowed) {
       return [
-        `${file}: ${count} button rules, ${allowed} budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
+        `${file}: ${count} ${what} rules, ${allowed} budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
       ];
     }
     return [];
   });
 }
+
+export const compareLocalButtonCounts = (current, baseline) =>
+  compareLocalCounts(current, baseline, "button", "platform::ui::button::Button");
+export const compareLocalNoticeCounts = (current, baseline) =>
+  compareLocalCounts(current, baseline, "notice", "platform::callout::Callout");
 
 async function readCortenStyles(rootDir) {
   const files = await collectFiles(path.join(rootDir, "deployables", "corten-pilot"), {
@@ -253,9 +271,11 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
   const baseline = loadBaseline(rootDir);
   const styles = await readCortenStyles(rootDir);
   const buttons = collectLocalButtonCounts(styles);
+  const notices = collectLocalNoticeCounts({ ...styles, ...readAppStyles(rootDir) });
   const violations = [
     ...compareCortenPaintCounts(current, baseline.files),
     ...compareLocalButtonCounts(buttons, baseline.buttons),
+    ...compareLocalNoticeCounts(notices, baseline.notices),
     ...checkSemanticPaintFiles(current),
     ...checkSpotlightTheme(await collectCortenViews(rootDir)),
     ...checkSharedHoverFill(readAppStyles(rootDir)),
@@ -267,6 +287,7 @@ export async function checkCortenPaintDrift({ rootDir = repoRoot } = {}) {
     passed: violations.length === 0,
     current,
     buttons,
+    notices,
     baseline,
     violations,
   };
@@ -276,12 +297,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const rootDir = repoRoot;
   if (process.argv.includes("--write")) {
     const current = await collectCortenPaintCounts({ rootDir });
-    const buttons = collectLocalButtonCounts(await readCortenStyles(rootDir));
+    const styles = await readCortenStyles(rootDir);
+    const buttons = collectLocalButtonCounts(styles);
+    const notices = collectLocalNoticeCounts({ ...styles, ...readAppStyles(rootDir) });
     const description =
-      "Counts that may only go down. files: raw paint literals; move a file to semantic tokens. buttons: rules that draw a page's own button; use platform::ui::button::Button.";
+      "Counts that may only go down. files: raw paint literals; move a file to semantic tokens. buttons: rules that draw a page's own button; use platform::ui::button::Button. notices: rules that fill a page's own box with a status color; use platform::callout::Callout.";
     writeFileSync(
       path.join(rootDir, baselineRelativePath),
-      `${JSON.stringify({ version: 1, description, files: current, buttons }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, description, files: current, buttons, notices }, null, 2)}\n`,
       "utf8",
     );
     console.log(`Wrote ${baselineRelativePath} (${Object.keys(current).length} files).`);

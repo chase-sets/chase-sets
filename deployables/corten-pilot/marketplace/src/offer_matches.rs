@@ -39,6 +39,7 @@ use crate::{
     app::{Shared, read_failed, sign_in, url},
     auth::{OfferReviewer, Viewer},
     cart_attempt::{self, State as Attempted},
+    clock::Clock,
     selling::{SellListLine, sell_list_href},
     text::{OfferMatchesMsg, Pilot, SellListMsg},
     views::{self, Layout},
@@ -91,6 +92,7 @@ pub(crate) async fn list(
     headers: HeaderMap,
     Params(route): Params<crate::app::url::offer_matches::OfferMatches>,
 ) -> HtmlResult {
+    let clock = Clock::of(&req);
     let place = route.place;
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let caller = config.platform.caller(&headers, config.proto, receipt.as_ref());
@@ -110,7 +112,7 @@ pub(crate) async fn list(
     let t: OfferMatchesMsg = req.t();
     req.page(html! {
         <Layout req={req} viewer={Some(&viewer)} title={t.routes_offer_matches_marketplace()} head={()}>
-            <views::OfferMatchesPage t={t} p={req.t()} matches={&matches} />
+            <views::OfferMatchesPage t={t} p={req.t()} clock={clock} matches={&matches} />
         </Layout>
     })
 }
@@ -123,6 +125,7 @@ pub(crate) async fn live(
     headers: HeaderMap,
     since: corten::LiveSince,
 ) -> LiveResponse {
+    let clock = Clock::of_stream(&req);
     let (t, p): (OfferMatchesMsg, Pilot) = (req.t(), req.t());
     let topic = format!("account:{}:offer-matches", viewer.actor.account_id);
     let changes = config.platform.caller(&headers, config.proto, None).changes(&[&topic], since.0);
@@ -144,7 +147,7 @@ pub(crate) async fn live(
                         return None;
                     }
                 };
-                let html = views::offer_matches_live_parts(t, p, &matches).to_html();
+                let html = views::offer_matches_live_parts(clock, t, p, &matches).to_html();
                 Some(match cursor {
                     Some(cursor) => corten::Fragment::new(html).cursor(cursor),
                     None => corten::Fragment::new(html),
@@ -166,6 +169,7 @@ async fn render(
     refusal: Option<String>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let caller = config.platform.caller(headers, config.proto, None);
     let read = caller.offer_match(id).await;
     // The page reads after no write of its own: Decline goes to the list.
@@ -189,7 +193,7 @@ async fn render(
     let screen = OfferScreen { offer, terms, refusal };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_offer_match_marketplace()} head={()}>
-            <views::OfferMatchPage t={t} p={req.t()} screen={&screen} />
+            <views::OfferMatchPage t={t} p={req.t()} clock={clock} screen={&screen} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }

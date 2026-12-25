@@ -66,44 +66,6 @@
   box-shadow: var(--shadow-sm);
 }
 
-.primary,
-.secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
-  min-height: 2.75rem;
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font: 600 0.875rem/1.2 var(--font-body);
-  text-align: center;
-  text-decoration: none;
-  cursor: pointer;
-}
-.primary {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-@media (hover: hover) {
-  .primary:hover {
-    background: var(--color-primary-hover);
-  }
-  .secondary:hover {
-    background: var(--color-surface-2);
-  }
-}
-.controls:disabled .primary,
-.controls:disabled .secondary {
-  border-color: var(--color-border);
-  background: var(--color-surface-2);
-  color: var(--color-text-secondary);
-  cursor: not-allowed;
-}
-
 /* More actions: the summary is a button; the actions open below it. */
 .more {
   display: grid;
@@ -115,6 +77,14 @@
 }
 .more > summary::-webkit-details-marker {
   display: none;
+}
+/* The arrow says this one opens more, where the buttons beside it act or leave the page. */
+.more > summary svg {
+  flex: none;
+  width: 1rem;
+}
+.more[open] > summary svg {
+  rotate: 180deg;
 }
 .more-actions {
   display: grid;
@@ -160,30 +130,6 @@
   font-weight: 600;
 }
 
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-.banner:focus {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-}
-.info {
-  border-color: transparent;
-  background: var(--color-info-soft);
-}
-.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
-.warning {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
 .status {
   display: grid;
   gap: var(--space-3);

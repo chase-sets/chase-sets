@@ -1,11 +1,9 @@
 //! The notification center: the updates (each one's title, words, where it came from and when, with
 //! Open and Mark read) or the settings (how we reach the account, then the items it watches, each with
-//! Pause or Resume, Delete and View item). Every action is a form; a channel's switch is its form's
-//! button (`role="switch"`), so it works without a script.
-use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-};
+//! Pause or Resume, View item and Delete, which asks first in a dialog that opens with
+//! `command="show-modal"`). Every action is a form; a channel's switch is its form's button
+//! (`role="switch"`), so it works without a script.
+use corten::prelude::*;
 use platform::{
     buttons::{ghost, outline},
     ui::{
@@ -17,7 +15,7 @@ use platform::{
 };
 
 use super::{
-    account_frame::{AccountHeader, RecordActions, to_account},
+    account_frame::{AccountHeader, AskFirst, ConfirmDialog, RecordActions, to_account},
     product_options::options_text,
     record_card::{RecordCard, RecordCards},
 };
@@ -25,6 +23,7 @@ use crate::{
     api::{Feed, FeedItem, Preference, ProductAlert},
     app::url,
     auth::Viewer,
+    clock::Clock,
     items::Address,
     notifications::{AlertInput, Alerts, CHANNELS, Notice, Place, PreferenceInput, ReadInput, Screen, Section, open_href},
     text::Pilot,
@@ -47,7 +46,13 @@ struct NotificationTabId<'a>(&'a str);
 
 /// The page.
 #[component(css)]
-pub fn NotificationPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a Screen, notice: Option<&'a Notice>) -> impl Render {
+pub fn NotificationPage<'a>(
+    p: Pilot,
+    clock: Clock,
+    viewer: &'a Viewer,
+    screen: &'a Screen,
+    notice: Option<&'a Notice>,
+) -> impl Render {
     let feed = matches!(screen, Screen::Feed(_));
     let feed_href = url::Notifications::default().href();
     let settings_href = url::Notifications { place: Place::settings(Section::Preferences, None) }.href();
@@ -76,7 +81,7 @@ pub fn NotificationPage<'a>(p: Pilot, viewer: &'a Viewer, screen: &'a Screen, no
                 </a>
             </nav>
             match screen {
-                Screen::Feed(Some(feed)) => { <FeedSection p={p} feed={feed} notice={feed_notice} /> }
+                Screen::Feed(Some(feed)) => { <FeedSection p={p} clock={clock} feed={feed} notice={feed_notice} /> }
                 Screen::Settings(Some(settings), section) => {
                     <section class={Part} aria-labelledby="preferences-heading">
                         <h2 id="preferences-heading" class={PartTitle}>{p.notifications_reach()}</h2>
@@ -127,7 +132,7 @@ fn Refused<'a>(message: &'a str) -> impl Render {
 /// The updates: how many are unread and Mark all read, then each of them. A failed write says so above
 /// them and leaves them as they were.
 #[component(css = NotificationPage)]
-pub fn FeedSection<'a>(p: Pilot, feed: &'a Feed, notice: Option<&'a str>) -> impl Patch {
+pub fn FeedSection<'a>(p: Pilot, clock: Clock, feed: &'a Feed, notice: Option<&'a str>) -> impl Patch {
     html! {
         <section id={FeedId} class={Part} aria-labelledby="feed-heading">
             if let Some(message) = notice {
@@ -157,7 +162,7 @@ pub fn FeedSection<'a>(p: Pilot, feed: &'a Feed, notice: Option<&'a str>) -> imp
             } else {
                 <ul class={Updates}>
                     for item in &feed.items {
-                        <UpdateCard p={p} item={item} />
+                        <UpdateCard p={p} clock={clock} item={item} />
                     }
                 </ul>
             }
@@ -193,9 +198,9 @@ fn source(p: Pilot, message_type: &str) -> &'static str {
 
 /// An update: its title and words, whether it is new, where it came from and when, Open and Mark read.
 #[component(css = NotificationPage)]
-fn UpdateCard<'a>(p: Pilot, item: &'a FeedItem) -> impl Render {
+fn UpdateCard<'a>(p: Pilot, clock: Clock, item: &'a FeedItem) -> impl Render {
     let read = item.read_at.is_some();
-    let when = parse_timestamp(&item.created_at).map(|at| p.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string());
+    let when = clock.known_moment(&item.created_at);
     let open = item.action_href.as_deref().and_then(open_href);
     let f = ReadInput::FIELDS;
     let badges = html! {
@@ -335,14 +340,21 @@ fn detail(p: Pilot, alert: &ProductAlert) -> String {
     }
 }
 
-/// An alert: the item, what it waits for, whether it is on, Pause or Resume, Delete and View item.
+/// An alert: the item, what it waits for, whether it is on, Pause or Resume, View item, and last
+/// Delete, which asks first.
 #[component(css = NotificationPage)]
 fn AlertCard<'a>(p: Pilot, alert: &'a ProductAlert) -> impl Render {
     let active = alert.status == "active";
     let action = url::ProductAlertChange { id: &alert.alert_id }.href();
     let product = url::Item { slug: &alert.catalog_catalog_item_id, state: Address::default(), after: Default::default() }.href();
-    let name = options_text(alert.product_summary.as_deref()).unwrap_or_else(|| p.notifications_unnamed_item().to_owned());
+    let named = options_text(alert.product_summary.as_deref());
+    let title = match &named {
+        Some(name) => p.notifications_delete_title(name).to_string(),
+        None => p.notifications_delete_title_unnamed().to_owned(),
+    };
+    let name = named.unwrap_or_else(|| p.notifications_unnamed_item().to_owned());
     let f = AlertInput::FIELDS;
+    let dialog = format!("delete-alert-dialog-{}", alert.alert_id);
     let badges = html! {
         <span class={Badge { tone: if active { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}>
             {if active { p.notifications_on() } else { p.notifications_paused() }}
@@ -358,12 +370,20 @@ fn AlertCard<'a>(p: Pilot, alert: &'a ProductAlert) -> impl Render {
                         {if active { p.notifications_pause() } else { p.notifications_resume() }}
                     </button>
                 </form>
-                <form method="post" action={&action} data-patch>
-                    <input type="hidden" name={f.action} value="delete">
-                    <button type="submit" class={ghost()}>{p.notifications_delete()}</button>
-                </form>
                 <a class={ghost()} href={&product}>{p.notifications_view_item()}</a>
+                <AskFirst id={&dialog} label={p.notifications_delete()} removes={true} />
             </RecordActions>
+            <ConfirmDialog
+                p={p}
+                id={&dialog}
+                title={&title}
+                text={p.notifications_delete_text()}
+                action={&action}
+                confirm={p.notifications_delete()}
+                held={false}
+            >
+                <input type="hidden" name={f.action} value="delete">
+            </ConfirmDialog>
         </RecordCard>
     }
 }

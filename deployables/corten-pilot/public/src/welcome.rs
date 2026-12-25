@@ -4,7 +4,8 @@
 //!
 //! public-web reads the referral summary from the browser after the page renders; here it is read
 //! with the page (two seconds at most, then the page says the place is updating), so nothing
-//! moves in. The page is about one signup, so it is private and kept out of search.
+//! moves in. The page is about one signup, so it is private and kept out of search; for a signup
+//! Public Presence never recorded it is not found.
 //!
 //! The wave-placement questions save to Public Presence one field at a time, as public-web's do:
 //! with a script, a changed field submits the form with the button that names it, and the answer
@@ -98,7 +99,8 @@ impl Screen {
     }
 }
 
-/// The welcome page: a 404 without a signup's id, as public-web's.
+/// The welcome page: a 404 without a signup's id, or for one that was never recorded. Any other
+/// failed read still welcomes the person, whose signup may only just have been saved.
 pub(crate) async fn page(
     req: Req,
     State(config): State<Shared>,
@@ -113,6 +115,9 @@ pub(crate) async fn page(
     let read = tokio::time::timeout(READ_WAIT, config.api().referrals(&signup, client.as_deref())).await;
     let referrals = match read {
         Ok(Ok(referrals)) => referrals,
+        Ok(Err(error)) if error.status() == Some(StatusCode::NOT_FOUND) => {
+            return Err(corten::Error::status(StatusCode::NOT_FOUND));
+        }
         Ok(Err(error)) => {
             tracing::warn!("the referral summary's read failed: {error}");
             Referrals::default()

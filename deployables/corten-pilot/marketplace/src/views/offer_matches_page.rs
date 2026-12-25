@@ -10,10 +10,11 @@
 //! on a phone, where a match's actions sit at the bottom of the screen on its page; a match's
 //! facts sit beside it from 64rem.
 use corten::{
-    i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
+    i18n::{Currency, Decimal},
     prelude::*,
 };
 use platform::{
+    callout::Callout,
     theme::gap_3,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -29,6 +30,7 @@ use super::product_options::options;
 use crate::{
     api::{AcceptanceTerms, OfferMatch, OfferMatches, segment},
     app::url,
+    clock::Clock,
     offer_matches::{OfferForm, OfferScreen},
     text::{OfferMatchesMsg, Pilot},
 };
@@ -138,7 +140,7 @@ fn InventoryAction<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch) -> impl Render
 
 /// The list.
 #[component(css)]
-pub fn OfferMatchesPage<'a>(t: OfferMatchesMsg, p: Pilot, matches: &'a OfferMatches) -> impl Render {
+pub fn OfferMatchesPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, matches: &'a OfferMatches) -> impl Render {
     html! {
         <header class={Header}>
             <div class={Heading}>
@@ -161,19 +163,19 @@ pub fn OfferMatchesPage<'a>(t: OfferMatchesMsg, p: Pilot, matches: &'a OfferMatc
         <Snapshot t={t} matches={matches} />
         <section class={Section} aria-labelledby="matches-title">
             <h2 id="matches-title" class={PartTitle}>{t.list_best_offer_matches()}</h2>
-            <Rows t={t} p={p} matches={matches} />
+            <Rows t={t} p={p} clock={clock} matches={matches} />
         </section>
         // The snapshot and the rows again on each change to the account's offers
         // (`offer_matches::live`).
-        <corten-live src={url::OfferMatchesLive}></corten-live>
+        <corten-live src={&clock.keep(url::OfferMatchesLive.href())}></corten-live>
     }
 }
 
 /// The parts of the list `<corten-live>` draws again.
-pub fn offer_matches_live_parts<'a>(t: OfferMatchesMsg, p: Pilot, matches: &'a OfferMatches) -> impl Render + 'a {
+pub fn offer_matches_live_parts<'a>(clock: Clock, t: OfferMatchesMsg, p: Pilot, matches: &'a OfferMatches) -> impl Render + 'a {
     html! {
         <Snapshot t={t} matches={matches} />
-        <Rows t={t} p={p} matches={matches} />
+        <Rows t={t} p={p} clock={clock} matches={matches} />
     }
 }
 
@@ -210,7 +212,7 @@ fn Snapshot<'a>(t: OfferMatchesMsg, matches: &'a OfferMatches) -> impl Patch {
 
 /// The matches, or that there are none.
 #[component(css = OfferMatchesPage)]
-fn Rows<'a>(t: OfferMatchesMsg, p: Pilot, matches: &'a OfferMatches) -> impl Patch {
+fn Rows<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, matches: &'a OfferMatches) -> impl Patch {
     html! {
         <div id={OfferRowsId} class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
             if matches.items.is_empty() {
@@ -220,7 +222,7 @@ fn Rows<'a>(t: OfferMatchesMsg, p: Pilot, matches: &'a OfferMatches) -> impl Pat
             } else {
                 <ul class={Matches}>
                     for offer in &matches.items {
-                        <li class={Match}><MatchRow t={t} p={p} offer={offer} /></li>
+                        <li class={Match}><MatchRow t={t} p={p} clock={clock} offer={offer} /></li>
                     }
                 </ul>
             }
@@ -232,7 +234,7 @@ fn Rows<'a>(t: OfferMatchesMsg, p: Pilot, matches: &'a OfferMatches) -> impl Pat
 /// how it compares with a listing's price, the quantities and the actions, each labelled, since a
 /// phone shows them one under another. The status shows only once the offer is no longer open.
 #[component(css = OfferMatchesPage)]
-fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Render {
+fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, offer: &'a OfferMatch) -> impl Render {
     let open = url::OfferMatch { id: &offer.offer_id };
     let submitted = offer.status == "submitted";
     let inventory = offer.is_from_inventory();
@@ -315,7 +317,7 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Ren
             </div>
             <div>
                 <dt>{t.list_updated()}</dt>
-                <dd>{date(t, &offer.updated_at)}</dd>
+                <dd>{clock.day(&offer.updated_at)}</dd>
             </div>
         </dl>
         if inventory {
@@ -367,10 +369,6 @@ fn MatchRow<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Ren
     }
 }
 
-fn date(t: OfferMatchesMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date(at, DateStyle::Medium).to_string())
-}
-
 /// The buyer's name and rating (`AccountReputationSummary`): "New" with no reviews.
 #[component(css = OfferMatchesPage)]
 fn Buyer<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Render {
@@ -396,12 +394,12 @@ fn Buyer<'a>(t: OfferMatchesMsg, p: Pilot, offer: &'a OfferMatch) -> impl Render
 
 /// An offer match's page: a listing's, or one from inventory, which the seller lists first.
 #[component(css = OfferMatchesPage)]
-pub fn OfferMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen) -> impl Render {
+pub fn OfferMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a OfferScreen) -> impl Render {
     html! {
         if screen.offer.is_from_inventory() {
             <InventoryMatchPage t={t} p={p} screen={screen} />
         } else {
-            <ListingMatchPage t={t} p={p} screen={screen} />
+            <ListingMatchPage t={t} p={p} clock={clock} screen={screen} />
         }
     }
 }
@@ -428,7 +426,7 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
         </header>
         <div class={Notes} role="status" aria-live="polite">
             if let Some(refusal) = &screen.refusal {
-                <div class={Banner} data-tone="danger" tabindex="-1">
+                <div class={Callout::DANGER} tabindex="-1">
                     <p>{refusal}</p>
                 </div>
             }
@@ -482,7 +480,7 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
 
 /// A listing's match's page.
 #[component(css = OfferMatchesPage)]
-fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen) -> impl Render {
+fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a OfferScreen) -> impl Render {
     let offer = &screen.offer;
     let submitted = offer.status == "submitted";
     let (ready, tone) = readiness(t, offer);
@@ -503,7 +501,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen) -
         </header>
         <div class={Notes} role="status" aria-live="polite">
             if let Some(refusal) = &screen.refusal {
-                <div class={Banner} data-tone="danger" tabindex="-1">
+                <div class={Callout::DANGER} tabindex="-1">
                     <p>{refusal}</p>
                 </div>
             }
@@ -563,7 +561,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen) -
                     </dl>
                 </div>
                 if let Some(terms) = &screen.terms {
-                    <Terms t={t} p={p} terms={terms} offer_price={&offer_price} />
+                    <Terms t={t} p={p} clock={clock} terms={terms} offer_price={&offer_price} />
                 }
                 if let Some(rate) = screen.terms.as_ref().and_then(|terms| terms.shipping_allowance_percentage_bps) {
                     <div class={Card}>
@@ -616,7 +614,7 @@ fn OfferActions<'a>(t: OfferMatchesMsg, offer: &'a OfferMatch, price: &'a str, r
 
 /// What accepting it would be priced with (`PriceBreakdown`).
 #[component(css = OfferMatchesPage)]
-fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, terms: &'a AcceptanceTerms, offer_price: &'a str) -> impl Render {
+fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, terms: &'a AcceptanceTerms, offer_price: &'a str) -> impl Render {
     let usd = |amount: Option<&str>| amount.map(|a| money(a, Some("USD"), t)).unwrap_or_default();
     let label = |text: &'a str| text.trim_end_matches([':', ' ']);
     html! {
@@ -643,10 +641,8 @@ fn Terms<'a>(t: OfferMatchesMsg, p: Pilot, terms: &'a AcceptanceTerms, offer_pri
                 </div>
             </dl>
             <p class={Hint}>{t.detail_payout_basis()}</p>
-            if let Some(at) = terms.resolved_at.as_deref().and_then(parse_timestamp) {
-                <p class={Hint}>
-                    {t.detail_quote_time(&t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string()).to_string()}
-                </p>
+            if let Some(at) = terms.resolved_at.as_deref().and_then(|at| clock.known_moment(at)) {
+                <p class={Hint}>{t.detail_quote_time(&at).to_string()}</p>
             }
         </div>
     }

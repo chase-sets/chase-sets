@@ -35,7 +35,11 @@ import { InventoryStockChangePending } from "../../inventory-items/api/stock-res
 import { listNativeInventoryExportItems } from "../../inventory-items/read-model/queries";
 import { acquisitionDateRefusal } from "../../inventory-items/domain/acquisition-date";
 import { getStorageLocation, listStorageLocations } from "../../storage-locations/read-model/queries";
-import { InventoryDomainError } from "../../../support/runtime-support/common";
+import {
+  InsufficientStockError,
+  InventoryDomainError,
+  StockHistoryUnreadableError,
+} from "../../../support/runtime-support/common";
 import {
   withInventoryMutationAttempt,
   withInventoryMutationChildAttempt,
@@ -61,11 +65,17 @@ import {
   type InventoryImportSourceKey,
   type NormalizedInventoryImportRow,
 } from "../domain/import-source-adapters";
+import { getInventoryImportSourceProfile } from "../domain/import-source-profiles";
 import {
   censusImportCommitParent,
   type InventoryImportCommitCensusRow,
+  findGradedEbayRows,
   getImportBatch,
   listImportBatches,
+  listItemIdsAheadOfStockList,
+  listSharedStockRows,
+  listStockEntries,
+  type InventoryImportStockTarget,
   type InventoryImportBatchRow,
   type InventoryImportBatchDetail,
   type InventoryImportBatchResolution,
@@ -85,6 +95,14 @@ import {
   type InventorySavedListImportBatchHandoff,
 } from "./saved-list-import";
 import { validateImportProduct } from "../domain/product-validation";
+import { planReplaceStock, type ReplaceStockPlan, type ReplaceStockRow, type StockEntry } from "../domain/stock-plan";
+import {
+  ImportRowStockRefused,
+  insufficientStockMessage,
+  severalEntriesToReduceMessage,
+  unreadableStockMessage,
+  type InventoryImportRowRefusal,
+} from "../domain/stock-refusals";
 import {
   CONNECTOR_SHADOW_STORED_STATUS,
   holdsConnectorShadow,
@@ -95,7 +113,6 @@ import { CutoverRefused, verifyCutoverShadow } from "../read-model/cutover";
 import { channelSkuHeldMessage } from "../../channel-sku-links/domain/seller-copy";
 import { importRowHeldReason, type InventoryImportRowHeldReason } from "../domain/row-held-reason";
 import {
-  channelSkuIdsOf,
   channelSkuImportRefusal,
   fenceChannelSkuImportGate,
   readChannelSkuImportGate,
@@ -103,6 +120,7 @@ import {
 import {
   prepareInventoryImportSnapshot,
   stageInventoryImportSnapshot,
+  INVENTORY_IMPORT_SNAPSHOT_PAGE_SIZE,
   loadInventoryImportSnapshotPage,
   type InventoryImportSnapshotHeader,
 } from "./safe-snapshot";
@@ -262,8 +280,8 @@ type InventoryImportBatchRuntimeDeps = Readonly<{
   ) => Promise<T>;
   /**
    * One Inventory transaction for work that has no mutation receipt; the stock writes inside it
-   * share its client. A batch commit of a row the seller's SKU links govern runs in one, so the
-   * links' fence holds until the row's stock is written. Without it (unit runtimes with no
+   * share its client. A batch commit runs each row in one, so the fence of the seller's SKU links
+   * holds until the row's stock is written, and a row changes all its stock or none. Without it (unit runtimes with no
    * Inventory transaction) the row commits as before.
    */
   runInTransaction?: <T>(context: EventStoreContext, work: () => Promise<T>) => Promise<T>;
@@ -295,13 +313,10 @@ type ValidatedImportRow = Readonly<{
   heldReason: InventoryImportRowHeldReason | null;
 }>;
 
-type ExistingImportTargetItem = Readonly<{
-  item_id: string;
-  total_quantity: number;
-  held_quantity: number;
-}>;
-
 const MONEY_PATTERN = /^\d+(\.\d{1,2})?$/;
+/** The largest amount and count an import row's columns hold. A larger one would fail the whole file. */
+const MAX_MONEY_AMOUNT = 9_999_999_999.99;
+const MAX_QUANTITY = 2_147_483_647;
 const IMPORT_BATCH_JOB_KIND_CREATE = INVENTORY_IMPORT_CREATE_JOB_KINDS[0];
 const IMPORT_BATCH_JOB_KIND_SNAPSHOT = INVENTORY_IMPORT_SNAPSHOT_JOB_KIND;
 const IMPORT_BATCH_JOB_KIND_CONNECTOR_SHADOW = INVENTORY_IMPORT_CONNECTOR_SHADOW_JOB_KIND;
@@ -468,6 +483,10 @@ function positiveWholeNumber(value: string | null, fieldName: string, errors: st
     errors.push(`${fieldName} must be a positive whole number.`);
     return null;
   }
+  if (Math.abs(parsed) > MAX_QUANTITY) {
+    errors.push(`${fieldName} is too large.`);
+    return null;
+  }
 
   return parsed;
 }
@@ -481,6 +500,10 @@ function moneyAmount(value: string | null, fieldName: string, errors: string[]) 
     errors.push(`${fieldName} must be a positive decimal amount.`);
     return null;
   }
+  if (Number(value) > MAX_MONEY_AMOUNT) {
+    errors.push(`${fieldName} is too large.`);
+    return null;
+  }
 
   return Number(value).toFixed(2);
 }
@@ -492,6 +515,10 @@ function optionalMoneyAmount(value: string | null, fieldName: string, errors: st
 
   if (!MONEY_PATTERN.test(value) || Number(value) < 0) {
     errors.push(`${fieldName} must be a zero-or-greater decimal amount.`);
+    return null;
+  }
+  if (Number(value) > MAX_MONEY_AMOUNT) {
+    errors.push(`${fieldName} is too large.`);
     return null;
   }
 
@@ -524,6 +551,10 @@ function wholeNumber(value: string | null, fieldName: string, errors: string[]) 
   const parsed = Number(value);
   if (!Number.isInteger(parsed)) {
     errors.push(`${fieldName} must be a whole number.`);
+    return null;
+  }
+  if (Math.abs(parsed) > MAX_QUANTITY) {
+    errors.push(`${fieldName} is too large.`);
     return null;
   }
 
@@ -695,6 +726,20 @@ function storageLocationLabelForRow(row: NormalizedInventoryImportRow): string |
   return rowValueForKey(row.values, keys) ?? rowValueForKey(row.rawRow, keys);
 }
 
+/** The same for two spellings of one name: case and spaces around it don't count, everything else does. */
+function storageLocationNameKey(name: string): string {
+  return name.trim().normalize("NFC").toLowerCase();
+}
+
+/** The words and numbers of a name, to suggest the location a seller probably meant. Never enough to use it. */
+function storageLocationNameWords(name: string): string {
+  const words = name
+    .normalize("NFKC")
+    .toLowerCase()
+    .match(/[\p{L}\p{M}]+|\p{N}+/gu);
+  return (words ?? []).join(" ");
+}
+
 async function resolveStorageLocationIdByLabel(
   db: PgQueryable,
   accountId: AccountId,
@@ -702,9 +747,8 @@ async function resolveStorageLocationIdByLabel(
   errors: string[],
 ): Promise<string | null> {
   const locations = await listStorageLocations(db, { accountId, includeArchived: false });
-  const normalizedLabel = normalizeChoiceText(label);
-  const matches = locations.filter((location) => normalizeChoiceText(location.name) === normalizedLabel);
-  const validLocationNames = locations.map((location) => location.name).join(", ");
+  const labelKey = storageLocationNameKey(label);
+  const matches = locations.filter((location) => storageLocationNameKey(location.name) === labelKey);
 
   if (matches.length === 1) {
     return matches[0].storage_location_id;
@@ -715,6 +759,15 @@ async function resolveStorageLocationIdByLabel(
     return null;
   }
 
+  const labelWords = storageLocationNameWords(label);
+  const close = locations.filter((location) => labelWords && storageLocationNameWords(location.name) === labelWords);
+  if (close.length > 0) {
+    const closeNames = close.map((location) => `'${location.name}'`).join(" or ");
+    errors.push(`Storage location '${label}' was not found. Did you mean ${closeNames}? Use the exact name.`);
+    return null;
+  }
+
+  const validLocationNames = locations.map((location) => location.name).join(", ");
   errors.push(
     validLocationNames
       ? `Storage location '${label}' was not found. Valid active storage locations: ${validLocationNames}.`
@@ -802,8 +855,9 @@ function importRowCreateItemParams(
   };
 }
 
-function importRowInventoryAdjustmentKey(rowId: string): string {
-  return `inventory-import-row:${rowId}:adjustment`;
+/** Names the item only when one row adjusts several, each of which needs a key of its own. */
+function importRowInventoryAdjustmentKey(rowId: string, itemId: string | null): string {
+  return `inventory-import-row:${rowId}:adjustment${itemId ? `:${itemId}` : ""}`;
 }
 
 function importReceiptCost(
@@ -815,46 +869,53 @@ function importReceiptCost(
   return { receiptCost: { kind: "actual" as const, unitAmount, currencyCode } };
 }
 
-async function findExistingImportTargetItem(
-  db: PgQueryable,
-  params: Readonly<{
-    accountId: string;
-    catalogItemId: string;
-    productId: string;
-    selectedOptions: readonly InventorySelectedOptionEntry[];
-    storageLocationId: string;
-  }>,
-): Promise<ExistingImportTargetItem | null> {
-  const result = await db.query<ExistingImportTargetItem>(
-    `SELECT
-       item.item_id,
-       item.total_quantity,
-       COALESCE(active_holds.held_quantity, 0)::integer AS held_quantity
-     FROM inventory_items AS item
-     LEFT JOIN LATERAL (
-       SELECT SUM(quantity)::integer AS held_quantity
-       FROM inventory_holds
-       WHERE inventory_holds.item_id = item.item_id
-         AND status = 'active'
-     ) AS active_holds
-       ON true
-     WHERE item.account_id = $1
-       AND item.catalog_catalog_item_id = $2
-       AND item.product_id = $3
-       AND item.selected_options = $4::jsonb
-       AND item.storage_location_id = $5
-     ORDER BY item.created_at ASC, item.item_id ASC
-     LIMIT 1`,
-    [
-      params.accountId,
-      params.catalogItemId,
-      params.productId,
-      JSON.stringify(params.selectedOptions),
-      params.storageLocationId,
-    ],
-  );
+type RowStockTarget = Readonly<{
+  catalog_item_id: string | null;
+  product_id: string | null;
+  storage_location_id: string | null;
+}>;
 
-  return result.rows[0] ?? null;
+function stockTargetKey(target: RowStockTarget): string | null {
+  return target.catalog_item_id && target.product_id && target.storage_location_id
+    ? JSON.stringify([target.catalog_item_id, target.product_id, target.storage_location_id])
+    : null;
+}
+
+type ReplaceRowsByStock = ReadonlyMap<string, readonly ReplaceStockRow[]>;
+
+/** The Replace rows that may set stock, together with the others that set the same stock. */
+function replaceRowsByStock(
+  rows: readonly (RowStockTarget &
+    Pick<InventoryImportBatchRow, "row_id" | "row_number" | "status" | "quantity_mode" | "raw_row" | "set_quantity">)[],
+): ReplaceRowsByStock {
+  const byStock = new Map<string, ReplaceStockRow[]>();
+  for (const row of rows) {
+    const key = stockTargetKey(row);
+    if (!key || row.quantity_mode !== "replace" || row.status === "rejected") continue;
+    const replacing: ReplaceStockRow = {
+      row_id: row.row_id,
+      row_number: row.row_number,
+      imported: row.status === "committed",
+      quantity: row.set_quantity ?? 0,
+      one_card: row.raw_row.namesOneCard === "true",
+      own_item_id: itemIdForRow(row.row_id),
+    };
+    const sameStock = byStock.get(key);
+    if (sameStock) sameStock.push(replacing);
+    else byStock.set(key, [replacing]);
+  }
+  return byStock;
+}
+
+async function readStockEntries(db: PgQueryable, accountId: string, targets: readonly InventoryImportStockTarget[]) {
+  const byStock = new Map<string, StockEntry[]>();
+  for (const entry of await listStockEntries(db, accountId, targets)) {
+    const key = stockTargetKey(entry)!;
+    const sameStock = byStock.get(key);
+    if (sameStock) sameStock.push(entry);
+    else byStock.set(key, [entry]);
+  }
+  return byStock;
 }
 
 function listingIdForRow(rowId: string): ListingId {
@@ -918,11 +979,99 @@ async function refreshBatchCounts(db: PgQueryable, batchId: string) {
   );
 }
 
+/** Refuses accepted rows with one plain reason each; a row in any other state keeps what it says. */
+async function refuseAcceptedRows(db: PgQueryable, batchId: string, refusals: readonly InventoryImportRowRefusal[]) {
+  const refused = await db.query(
+    `UPDATE inventory_import_batch_rows AS import_row
+     SET status = 'rejected', validation_errors = jsonb_build_array(refusal.message), held_reason = NULL,
+         commit_claim_token = NULL, commit_claimed_until = NULL, updated_at = clock_timestamp()
+     FROM jsonb_to_recordset($2::jsonb) AS refusal(row_id text, message text)
+     WHERE import_row.batch_id = $1 AND import_row.row_id = refusal.row_id AND import_row.status = 'accepted'`,
+    [batchId, JSON.stringify(refusals)],
+  );
+  if (Number(refused.rowCount ?? 0) !== refusals.length)
+    throw new InventoryDomainError("Import rows changed before they could be refused; reconciliation is required.");
+  await refreshBatchCounts(db, batchId);
+}
+
+/**
+ * Refuses the Replace rows that can't say how much stock to set: several rows for the same stock, or several
+ * entries of it, whose quantities don't add up. Stock that is held is left to the import, as a hold can end.
+ */
+async function refuseUnclearStockRows(
+  db: PgQueryable,
+  batchId: string,
+  accountId: string,
+): Promise<readonly InventoryImportRowRefusal[]> {
+  const rows = await listSharedStockRows(db, batchId, accountId);
+  if (rows.length === 0) return [];
+  const byStock = replaceRowsByStock(rows);
+  const targets = [...new Map(rows.map((row) => [stockTargetKey(row)!, row])).values()];
+  const entries = await readStockEntries(db, accountId, targets);
+  const accepted = new Set(rows.filter((row) => row.status === "accepted").map((row) => row.row_id));
+  const refused = [...byStock].flatMap(([key, sameStock]) =>
+    [...planReplaceStock(sameStock, entries.get(key) ?? [])].flatMap(([row_id, plan]) =>
+      plan.kind === "refuse" && accepted.has(row_id) ? [{ row_id, plan }] : [],
+    ),
+  );
+  const messages = await planRefusalMessages(db, batchId, refused);
+  const refusals = refused.map(({ row_id }) => ({ row_id, message: messages.get(row_id)! }));
+  if (refusals.length > 0) await refuseAcceptedRows(db, batchId, refusals);
+  return refusals;
+}
+
+/** What the seller reads on each row its plan refuses. */
+async function planRefusalMessages(
+  db: PgQueryable,
+  batchId: string,
+  refused: readonly Readonly<{ row_id: string; plan: Extract<ReplaceStockPlan, { kind: "refuse" }> }>[],
+): Promise<ReadonlyMap<string, string>> {
+  const mayBeGraded = refused.filter(({ plan }) => plan.graded_message).map(({ row_id }) => row_id);
+  const graded = await findGradedEbayRows(db, batchId, mayBeGraded);
+  return new Map(
+    refused.map(({ row_id, plan }) => [row_id, (graded.has(row_id) && plan.graded_message) || plan.message]),
+  );
+}
+
+/** Refuses a row before it writes anything when its entries can't give up the stock the row takes away. */
+function requireStockForRow(entries: readonly StockEntry[], quantityDelta: number) {
+  if (quantityDelta === 0) return;
+  const total = entries.reduce((sum, entry) => sum + entry.total_quantity, 0);
+  const held = entries.reduce((sum, entry) => sum + entry.held_quantity, 0);
+  if (total + quantityDelta < 0) {
+    throw new InsufficientStockError("Import cannot reduce stock that is not in inventory.", "below-zero", held);
+  }
+  if (total + quantityDelta < held) {
+    throw new InsufficientStockError("Import cannot reduce total quantity below active held quantity.", "held", held);
+  }
+}
+
+/** What the seller reads on a row whose stock can't change; null for any other failure. */
+function stockRefusalMessage(row: Pick<InventoryImportCommitInputRow, "quantity_mode">, error: unknown): string | null {
+  if (error instanceof ImportRowStockRefused) return error.message;
+  if (error instanceof StockHistoryUnreadableError) return unreadableStockMessage;
+  return error instanceof InsufficientStockError ? insufficientStockMessage(row.quantity_mode, error) : null;
+}
+
+/**
+ * Runs a row's transaction, and once more when the item's history doesn't add up: a hold placed between two of its
+ * reads looks the same as a damaged history. The first run wrote nothing.
+ */
+async function withSecondStockRead<T>(transaction: () => Promise<T>): Promise<T> {
+  try {
+    return await transaction();
+  } catch (error) {
+    if (!(error instanceof StockHistoryUnreadableError)) throw error;
+    return transaction();
+  }
+}
+
 export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatchRuntimeDeps, "db" | "catalogItems">) {
   return async function validateRow(
     accountId: AccountId,
     row: NormalizedInventoryImportRow,
     quantityMode: InventoryImportQuantityMode,
+    sourceKey: InventoryImportSourceKey | undefined,
     manualSelection?: readonly InventorySelectedOptionEntry[],
   ): Promise<ValidatedImportRow> {
     const errors: string[] = [];
@@ -1121,9 +1270,20 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
       errors.push("acquisitionCostCurrencyCode must be an uppercase three-letter ISO-4217 code.");
     }
     const acquisitionOccurredAt = optionalAcquisitionOccurredAt(clean(values.acquisitionOccurredAt), errors);
-    const listingPriceValue = clean(values.listingPriceAmount);
-    const listingCurrencyValue = clean(values.listingPriceCurrencyCode) ?? "";
-    const listingCapValue = clean(values.listingQuantityCap);
+    // Only a Chase Sets file asks for a draft with the listing fields themselves. A marketplace file always
+    // carries a currency column and gets its cap from the quantity, so there a draft needs a price and stock
+    // to sell; any other row changes stock only and keeps its price as source evidence.
+    const isMarketplaceFile = !getInventoryImportSourceProfile(sourceKey)?.nativePassthrough;
+    const givenPrice = clean(values.listingPriceAmount);
+    const hasUnusablePrice = isMarketplaceFile && givenPrice !== null && moneyAmount(givenPrice, "price", []) === null;
+    const isStockOnly = isMarketplaceFile && (!givenPrice || hasUnusablePrice || (imported.displayQuantity ?? 0) <= 0);
+    // A sold-out row needs no price, so what its price column says doesn't matter.
+    if (hasUnusablePrice && (imported.displayQuantity ?? 1) > 0) {
+      errors.push("We can't use this price. Write it as a number above 0, such as 10.50 or 1,050.00.");
+    }
+    const listingPriceValue = isStockOnly ? null : givenPrice;
+    const listingCurrencyValue = isStockOnly ? "" : (clean(values.listingPriceCurrencyCode) ?? "");
+    const listingCapValue = isStockOnly ? null : clean(values.listingQuantityCap);
     const hasListingDraftFields = Boolean(listingPriceValue || listingCurrencyValue || listingCapValue);
     const listingPriceAmount = moneyAmount(listingPriceValue, "listingPriceAmount", errors);
     const listingPriceCurrencyCode = /^[A-Za-z]{3}$/.test(listingCurrencyValue)
@@ -1132,7 +1292,12 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
     const listingQuantityCap = listingCapValue
       ? positiveWholeNumber(listingCapValue, "listingQuantityCap", errors)
       : null;
-    const sourcePriceAmount = optionalMoneyAmount(clean(values.sourcePriceAmount), "sourcePriceAmount", errors);
+    // A marketplace file's source price is a copy of the price checked above.
+    const sourcePriceAmount = optionalMoneyAmount(
+      clean(values.sourcePriceAmount),
+      "sourcePriceAmount",
+      isMarketplaceFile ? [] : errors,
+    );
 
     if (hasListingDraftFields) {
       if (!listingPriceValue) {
@@ -1142,9 +1307,17 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
         errors.push("listingQuantityCap is required when listingPriceAmount is set.");
       }
       if (!listingCurrencyValue) {
-        errors.push("listingPriceCurrencyCode is required when listingPriceAmount is set.");
+        errors.push(
+          isMarketplaceFile
+            ? "This price needs a currency. Put a code such as USD in the file's Currency column."
+            : "listingPriceCurrencyCode is required when listingPriceAmount is set.",
+        );
       } else if (!listingPriceCurrencyCode) {
-        errors.push("listingPriceCurrencyCode must be a three-letter ISO-4217 code.");
+        errors.push(
+          isMarketplaceFile
+            ? "The currency for this price isn't valid. Put a three-letter code such as USD in the file's Currency column."
+            : "listingPriceCurrencyCode must be a three-letter ISO-4217 code.",
+        );
       }
       if (
         listingQuantityCap !== null &&
@@ -1408,6 +1581,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         params.accountId,
         rowForManualResolution(detail, row, params),
         row.quantity_mode,
+        detail.source_key,
         params.selectedOptions,
       );
       if (validated.validationErrors.length > 0 || !validated.catalogItemId || !validated.productId) {
@@ -1417,6 +1591,32 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         throw new InventoryDomainError("Import row fix is incomplete: Storage location was not found.");
       }
       const catalogItemId = validated.catalogItemId;
+      if (validated.quantityMode === "replace") {
+        const target = {
+          catalog_item_id: catalogItemId,
+          product_id: validated.productId,
+          storage_location_id: validated.storageLocationId,
+        };
+        const key = stockTargetKey(target)!;
+        const sameStock = replaceRowsByStock([
+          ...detail.rows.filter((candidate) => candidate.row_id !== row.row_id && stockTargetKey(candidate) === key),
+          {
+            ...row,
+            ...target,
+            status: validated.status,
+            quantity_mode: "replace",
+            set_quantity: validated.setQuantity,
+          },
+        ]).get(key)!;
+        const entries = (await readStockEntries(deps.db, params.accountId, [target])).get(key) ?? [];
+        const plan = planReplaceStock(sameStock, entries).get(row.row_id)!;
+        if (plan.kind === "refuse") {
+          // The fix isn't saved yet, so another row of the same product says whether it is graded.
+          const { row_id } = sameStock.find((other) => other.row_id !== row.row_id) ?? row;
+          const messages = await planRefusalMessages(deps.db, params.batchId, [{ row_id, plan }]);
+          throw new InventoryDomainError(messages.get(row_id)!);
+        }
+      }
 
       const updated = await deps.db.query<{ row_id: string }>(
         `UPDATE inventory_import_batch_rows
@@ -1569,11 +1769,188 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     return sourceKey;
   }
 
+  /** Whether another of these rows was imported since the import started; the stock list can still lag behind it. */
+  async function importedMeanwhile(
+    batchId: string,
+    sameStock: readonly ReplaceStockRow[],
+    rowIds: readonly string[],
+  ): Promise<boolean> {
+    const waiting = sameStock.filter((row) => !row.imported && rowIds.includes(row.row_id)).map((row) => row.row_id);
+    const imported = await deps.db.query(
+      `SELECT 1 FROM inventory_import_batch_rows
+       WHERE batch_id = $1 AND row_id = ANY($2::text[]) AND status = 'committed'
+       LIMIT 1`,
+      [batchId, waiting],
+    );
+    return imported.rows.length > 0;
+  }
+
+  /**
+   * The seller's entries of one stock as a row about to change it must see them: those in the stock list, then
+   * those an import created that the list doesn't show yet. An entry the list is behind on gets its total from its
+   * own events. Otherwise a file imported again before the list catches up would count its stock twice. The list's
+   * holds may be old for it too, so it shows none here; adjusting it checks the real ones. The lock makes rows for
+   * one stock take turns, so it must be taken in the transaction that writes the row's stock.
+   */
+  async function lockStockEntries(
+    accountId: AccountId,
+    target: InventoryImportStockTarget,
+    items: InventoryItemServices,
+  ): Promise<readonly StockEntry[]> {
+    const key = stockTargetKey(target)!;
+    await deps.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      `inventory-import-stock/${accountId}/${key}`,
+    ]);
+    // Asked first, so an item the list catches up on in between is still read from one of the two.
+    const aheadIds = await listItemIdsAheadOfStockList(deps.db, accountId, target);
+    const inList = (await readStockEntries(deps.db, accountId, [target])).get(key) ?? [];
+    const totals = new Map<string, number>();
+    for (const itemId of aheadIds) totals.set(itemId, await items.readCurrentTotal({ accountId, itemId }));
+    const listed = inList.map((entry) => {
+      const total_quantity = totals.get(entry.item_id);
+      return total_quantity === undefined ? entry : { ...entry, total_quantity, held_quantity: 0 };
+    });
+    for (const entry of inList) totals.delete(entry.item_id);
+    // An import keeps no certificate number, so an entry it created names no card.
+    const unlisted = [...totals].map(([item_id, total_quantity]) => ({
+      item_id,
+      total_quantity,
+      held_quantity: 0,
+      names_card: false,
+    }));
+    return [...listed, ...unlisted];
+  }
+
+  /**
+   * Writes one row's stock. One row can empty several entries and the last of them can still refuse, so both
+   * commit paths call this inside the row's transaction. Returns the entry and quantity a draft starts with.
+   */
+  async function applyRowStock(
+    params: Readonly<{ batchId: string; accountId: AccountId }>,
+    row: InventoryImportCommitInputRow,
+    replaceRows: ReplaceRowsByStock,
+    write: Readonly<{
+      items: InventoryItemServices;
+      context: (child: string) => EventStoreContext;
+      /** Whether each adjustment carries its own idempotency key; a row with a mutation receipt needs none. */
+      keyed: boolean;
+    }>,
+  ): Promise<Readonly<{ inventoryItemId: string | null; listingQuantity: number }>> {
+    const { catalog_item_id, product_id, storage_location_id } = row;
+    if (!catalog_item_id || !product_id || !storage_location_id) {
+      throw new InventoryDomainError("Import row is incomplete and cannot be committed.");
+    }
+    const target = { catalog_item_id, product_id, storage_location_id };
+    const key = stockTargetKey(target)!;
+    const entries = await lockStockEntries(params.accountId, target, write.items);
+
+    const create = async (totalQuantity: number) => {
+      if (totalQuantity <= 0) return { inventoryItemId: null, listingQuantity: 0 };
+      const { itemId } = await write.items.createItem(
+        importRowCreateItemParams(params.accountId, row, {
+          catalogItemId: catalog_item_id,
+          storageLocationId: storage_location_id,
+          totalQuantity,
+        }),
+        write.context("item"),
+      );
+      return { inventoryItemId: itemId, listingQuantity: totalQuantity };
+    };
+    const adjust = async (requested: readonly Readonly<{ entry: StockEntry; quantityDelta: number }>[]) => {
+      // One order for every import, so two that empty the same entries can't wait on each other.
+      const changes = requested
+        .filter((change) => change.quantityDelta !== 0)
+        .sort((left, right) => (left.entry.item_id < right.entry.item_id ? -1 : 1));
+      for (const [index, { entry, quantityDelta }] of changes.entries()) {
+        await write.items.adjustItem(
+          {
+            accountId: params.accountId,
+            itemId: entry.item_id,
+            quantityDelta,
+            reason: importAdjustmentReasons[row.quantity_mode],
+            reasonCode: row.quantity_mode === "replace" || quantityDelta < 0 ? "correction" : "intake",
+            ...(write.keyed
+              ? {
+                  idempotencyKey: importRowInventoryAdjustmentKey(
+                    row.row_id,
+                    changes.length > 1 ? entry.item_id : null,
+                  ),
+                }
+              : {}),
+            ...(quantityDelta > 0
+              ? {
+                  ...importReceiptCost(row),
+                  acquisitionOccurrence: row.acquisition_occurred_at
+                    ? {
+                        kind: "occurred" as const,
+                        occurredAt: row.acquisition_occurred_at,
+                        source: "import-supplied" as const,
+                      }
+                    : { kind: "unknown" as const },
+                }
+              : {}),
+          },
+          write.context(index === 0 ? "item" : `item-${index + 1}`),
+        );
+      }
+    };
+
+    if (row.quantity_mode === "add") {
+      const quantityDelta = row.quantity_delta ?? 0;
+      // A row that names one card by its certificate never joins an entry, which could be another card's.
+      if (quantityDelta > 0 && row.raw_row.namesOneCard === "true") return create(quantityDelta);
+      const oldest = entries[0];
+      const available = (entry: StockEntry) => entry.total_quantity - entry.held_quantity;
+      if (
+        oldest &&
+        available(oldest) + quantityDelta < 0 &&
+        entries.reduce((sum, entry) => sum + available(entry), 0) + quantityDelta >= 0
+      ) {
+        throw new ImportRowStockRefused(severalEntriesToReduceMessage);
+      }
+      requireStockForRow(oldest ? [oldest] : [], quantityDelta);
+      if (!oldest) return create(quantityDelta);
+      await adjust([{ entry: oldest, quantityDelta }]);
+      return { inventoryItemId: oldest.item_id, listingQuantity: Math.max(quantityDelta, 0) };
+    }
+
+    const quantity = row.set_quantity ?? 0;
+    const sameStock = replaceRows.get(key) ?? [];
+    const plan = planReplaceStock(sameStock, entries).get(row.row_id);
+    if (!plan) throw new InventoryDomainError("Import row is missing from the rows being imported.");
+    switch (plan.kind) {
+      case "refuse":
+        throw new ImportRowStockRefused(
+          (await planRefusalMessages(deps.db, params.batchId, [{ row_id: row.row_id, plan }])).get(row.row_id)!,
+        );
+      case "create":
+        return create(quantity);
+      case "keep":
+        return {
+          inventoryItemId: plan.entry?.item_id ?? null,
+          listingQuantity: Math.min(quantity, plan.entry?.total_quantity ?? 0),
+        };
+      case "set": {
+        const inventoryItemId = plan.entries[0]?.item_id ?? null;
+        if (plan.rows.length > 1 && (await importedMeanwhile(params.batchId, sameStock, plan.rows))) {
+          return { inventoryItemId, listingQuantity: quantity };
+        }
+        const changes = plan.entries.map((entry) => ({ entry, quantityDelta: quantity - entry.total_quantity }));
+        requireStockForRow(
+          plan.entries,
+          changes.reduce((sum, change) => sum + change.quantityDelta, 0),
+        );
+        await adjust(changes);
+        return { inventoryItemId, listingQuantity: quantity };
+      }
+    }
+  }
+
   async function commitSingleRow(
     params: Readonly<{ batchId: string; accountId: AccountId; sourceKey: InventoryImportSourceKey }>,
     row: InventoryImportCommitInputRow,
     context: EventStoreContext,
-    claim?: Readonly<{ unitId: string; claimToken: string; claimTtlMs: number }>,
+    claim?: Readonly<{ unitId: string; claimToken: string; claimTtlMs: number; replaceRows: ReplaceRowsByStock }>,
   ): Promise<Readonly<{ status: InventoryImportRowStatus; inventoryItemId: string | null; listingId: string | null }>> {
     let activeContext = context;
     const work = async () => {
@@ -1615,68 +1992,17 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       // Inside the row's owner transaction when it holds a claim, so the fence lasts until its stock is written.
       await requireChannelSkuLinksAdmit(params.accountId, commitRowReferences(params.sourceKey, row), row);
 
-      const existingItem = await findExistingImportTargetItem(deps.db, {
-        accountId: params.accountId,
-        catalogItemId: row.catalog_item_id,
-        productId: row.product_id,
-        selectedOptions: row.selected_options,
-        storageLocationId: row.storage_location_id,
-      });
-      const quantityDelta =
-        row.quantity_mode === "replace"
-          ? (row.set_quantity ?? 0) - (existingItem?.total_quantity ?? 0)
-          : (row.quantity_delta ?? 0);
-      if (existingItem && existingItem.total_quantity + quantityDelta < existingItem.held_quantity) {
-        throw new InventoryDomainError("Import cannot reduce total quantity below active held quantity.");
-      }
-
-      const itemServices = deps.rowItems ?? deps.items;
-      const recoveredRowPath = Boolean(deps.rowItems && deps.executeMutation);
-      const itemContext = deps.executeMutation
-        ? withInventoryMutationChildAttempt(activeContext, "item")
-        : activeContext;
-      let inventoryItemId: string | null = existingItem?.item_id ?? null;
-      if (!existingItem && quantityDelta > 0) {
-        const itemResult = await itemServices.createItem(
-          importRowCreateItemParams(params.accountId, row, {
-            catalogItemId: row.catalog_item_id,
-            storageLocationId: row.storage_location_id,
-            totalQuantity: quantityDelta,
-          }),
-          itemContext,
-        );
-        inventoryItemId = itemResult.itemId;
-      } else if (existingItem && quantityDelta !== 0) {
-        await itemServices.adjustItem(
-          {
-            accountId: params.accountId,
-            itemId: existingItem.item_id,
-            quantityDelta,
-            reason: importAdjustmentReasons[row.quantity_mode],
-            reasonCode: row.quantity_mode === "replace" || quantityDelta < 0 ? "correction" : "intake",
-            ...(recoveredRowPath ? {} : { idempotencyKey: importRowInventoryAdjustmentKey(row.row_id) }),
-            ...(quantityDelta > 0
-              ? {
-                  ...importReceiptCost(row),
-                  acquisitionOccurrence: row.acquisition_occurred_at
-                    ? {
-                        kind: "occurred" as const,
-                        occurredAt: row.acquisition_occurred_at,
-                        source: "import-supplied" as const,
-                      }
-                    : { kind: "unknown" as const },
-                }
-              : {}),
-          },
-          itemContext,
-        );
-        inventoryItemId = existingItem.item_id;
-      } else if (!existingItem && quantityDelta < 0) {
-        throw new InventoryDomainError("Import cannot reduce stock that does not exist in inventory.");
-      }
-
-      const listingQuantity =
-        row.quantity_mode === "replace" ? (row.set_quantity ?? row.total_quantity ?? 0) : Math.max(quantityDelta, 0);
+      const { inventoryItemId, listingQuantity } = await applyRowStock(
+        params,
+        row,
+        claim?.replaceRows ?? replaceRowsByStock([row]),
+        {
+          items: deps.rowItems ?? deps.items,
+          context: (child) =>
+            deps.executeMutation ? withInventoryMutationChildAttempt(activeContext, child) : activeContext,
+          keyed: !(deps.rowItems && deps.executeMutation),
+        },
+      );
       const committedAt = row.committed_at ?? new Date().toISOString();
       let listingId: string | null = row.committed_listing_id;
       if (
@@ -1715,7 +2041,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
               acquisitionCostAmount: row.acquisition_cost_amount,
               priceAmount: row.listing_price_amount,
               priceCurrencyCode: row.listing_price_currency_code,
-              quantityCap: row.listing_quantity_cap,
+              quantityCap: Math.min(row.listing_quantity_cap, listingQuantity),
             },
           }),
         );
@@ -1773,7 +2099,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     if (deps.importProductRollout?.stockProgressionEnabled === false) {
       throw new InventoryDomainError("Import stock progression is disabled; Product review remains available.");
     }
-    const detail = await getImportBatch(deps.db, params.batchId, params.accountId, undefined, { itemNames: false });
+    let detail = await getImportBatch(deps.db, params.batchId, params.accountId, undefined, { itemNames: false });
     if (!detail) {
       throw new InventoryDomainError("Import batch not found.");
     }
@@ -1783,10 +2109,15 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     if (["validating", "failed-safe", "ambiguous"].includes(detail.status)) {
       throw new InventoryDomainError("Import validation must finish before committing rows.");
     }
+    if ((await refuseUnclearStockRows(deps.db, params.batchId, params.accountId)).length > 0) {
+      detail = await getImportBatch(deps.db, params.batchId, params.accountId, undefined, { itemNames: false });
+      if (!detail) throw new InventoryDomainError("Import batch not found.");
+    }
+    const { rows: detailRows, source_key: sourceKey } = detail;
 
     const rowsToCommit = commitInputRows
       ? commitInputRows.map((row) => {
-          const current = detail.rows.find((candidate) => candidate.row_id === row.row_id);
+          const current = detailRows.find((candidate) => candidate.row_id === row.row_id);
           return current?.status === "committed"
             ? {
                 ...row,
@@ -1797,7 +2128,8 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
               }
             : row;
         })
-      : detail.rows.filter((row) => row.status === "accepted" || row.status === "committed");
+      : detailRows.filter((row) => row.status === "accepted" || row.status === "committed");
+    const replaceRows = replaceRowsByStock(rowsToCommit);
     let completed = rowsToCommit.filter((row) => row.status === "committed").length;
     await onProgress?.(importBatchJobProgress("processing", completed, rowsToCommit.length, null, "Committing rows."));
     if (detail.status === "committed" && rowsToCommit.every((row) => row.status === "committed")) {
@@ -1819,7 +2151,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         );
         continue;
       }
-      const references = commitRowReferences(detail.source_key, row);
+      const references = commitRowReferences(sourceKey, row);
       const commitRow = async () => {
         await refuseConnectorShadowCommit(deps.db, params.batchId);
         if (!row.catalog_item_id || !row.storage_location_id || !row.product_id) {
@@ -1827,64 +2159,11 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         }
         await requireChannelSkuLinksAdmit(params.accountId, references, row);
 
-        const existingItem = await findExistingImportTargetItem(deps.db, {
-          accountId: params.accountId,
-          catalogItemId: row.catalog_item_id,
-          productId: row.product_id,
-          selectedOptions: row.selected_options,
-          storageLocationId: row.storage_location_id,
+        const { inventoryItemId, listingQuantity } = await applyRowStock(params, row, replaceRows, {
+          items: deps.items,
+          context: () => context,
+          keyed: true,
         });
-        const quantityDelta =
-          row.quantity_mode === "replace"
-            ? (row.set_quantity ?? 0) - (existingItem?.total_quantity ?? 0)
-            : (row.quantity_delta ?? 0);
-
-        if (existingItem && existingItem.total_quantity + quantityDelta < existingItem.held_quantity) {
-          throw new InventoryDomainError("Import cannot reduce total quantity below active held quantity.");
-        }
-
-        let inventoryItemId: string | null = existingItem?.item_id ?? null;
-        if (!existingItem && quantityDelta > 0) {
-          const itemResult = await deps.items.createItem(
-            importRowCreateItemParams(params.accountId, row, {
-              catalogItemId: row.catalog_item_id,
-              storageLocationId: row.storage_location_id,
-              totalQuantity: quantityDelta,
-            }),
-            context,
-          );
-          inventoryItemId = itemResult.itemId;
-        } else if (existingItem && quantityDelta !== 0) {
-          await deps.items.adjustItem(
-            {
-              accountId: params.accountId,
-              itemId: existingItem.item_id,
-              quantityDelta,
-              reason: importAdjustmentReasons[row.quantity_mode],
-              reasonCode: row.quantity_mode === "replace" || quantityDelta < 0 ? "correction" : "intake",
-              idempotencyKey: importRowInventoryAdjustmentKey(row.row_id),
-              ...(quantityDelta > 0
-                ? {
-                    ...importReceiptCost(row),
-                    acquisitionOccurrence: row.acquisition_occurred_at
-                      ? {
-                          kind: "occurred" as const,
-                          occurredAt: row.acquisition_occurred_at,
-                          source: "import-supplied" as const,
-                        }
-                      : { kind: "unknown" as const },
-                  }
-                : {}),
-            },
-            context,
-          );
-          inventoryItemId = existingItem.item_id;
-        } else if (!existingItem && quantityDelta < 0) {
-          throw new InventoryDomainError("Import cannot reduce stock that does not exist in inventory.");
-        }
-
-        const listingQuantity =
-          row.quantity_mode === "replace" ? (row.set_quantity ?? row.total_quantity ?? 0) : Math.max(quantityDelta, 0);
         const committedAt = row.committed_at ?? new Date().toISOString();
 
         let listingId: string | null = row.committed_listing_id;
@@ -1925,7 +2204,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
               acquisitionCostAmount: row.acquisition_cost_amount,
               priceAmount: row.listing_price_amount,
               priceCurrencyCode: row.listing_price_currency_code,
-              quantityCap: row.listing_quantity_cap,
+              quantityCap: Math.min(row.listing_quantity_cap, listingQuantity),
             },
           });
           await enqueueInventoryDraftListingMessage(deps.db, draftListingMessage);
@@ -1942,17 +2221,24 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
           [row.row_id, inventoryItemId, listingId, committedAt],
         );
       };
-      // A row the seller's SKU links govern commits in one transaction holding their fence.
-      if (channelSkuIdsOf(references).length > 0 && deps.runInTransaction) {
-        await deps.runInTransaction(context, commitRow);
-      } else {
-        await commitRow();
+      let outcome = "Committed row.";
+      try {
+        // One transaction holds the fence of the seller's SKU links and all the stock the row changes.
+        if (deps.runInTransaction) {
+          const { runInTransaction } = deps;
+          await withSecondStockRead(() => runInTransaction(context, commitRow));
+        } else {
+          await commitRow();
+        }
+      } catch (error) {
+        const message = stockRefusalMessage(row, error);
+        if (message === null) throw error;
+        await refuseAcceptedRows(deps.db, params.batchId, [{ row_id: row.row_id, message }]);
+        outcome = "Refused row.";
       }
 
       completed += 1;
-      await onProgress?.(
-        importBatchJobProgress("processing", completed, rowsToCommit.length, row.row_id, "Committed row."),
-      );
+      await onProgress?.(importBatchJobProgress("processing", completed, rowsToCommit.length, row.row_id, outcome));
     }
 
     await refreshBatchCounts(deps.db, params.batchId);
@@ -2258,6 +2544,9 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       count.outcomes === total &&
       count.failed === 0,
     );
+    if (completeJob && !(await holdsConnectorShadow(queryable, batchId))) {
+      await refuseUnclearStockRows(queryable, batchId, job.payload.accountId);
+    }
     const batch = await getImportBatch(queryable, batchId, job.payload.accountId, { limit: 0 });
     return {
       parentProgress: importBatchJobProgress(
@@ -2289,9 +2578,10 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     }
   }
 
+  /** One statement, so a worker that stops on the way leaves either every row's unit or none. */
   function enqueueCreateWorkUnits(
     jobId: string,
-    rows: readonly NormalizedInventoryImportRow[],
+    rows: readonly Pick<NormalizedInventoryImportRow, "rowNumber">[],
     unitKind = IMPORT_BATCH_JOB_KIND_SNAPSHOT,
   ) {
     return workUnitStore.enqueue({
@@ -2426,7 +2716,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       };
     },
     enqueueCommitBatchJob: async (params, context) => {
-      const detail = await readBatch(params.batchId, params.accountId, undefined, { itemNames: false });
+      let detail = await readBatch(params.batchId, params.accountId, undefined, { itemNames: false });
       if (!detail) {
         throw new InventoryDomainError("Import batch not found.");
       }
@@ -2447,6 +2737,12 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       }
       if (!detail.can_commit) {
         throw new InventoryDomainError("Import batch has no accepted rows waiting to commit.");
+      }
+      // The check already refuses these; stock can change after it, and an earlier release didn't refuse them.
+      const [unclear] = await refuseUnclearStockRows(deps.db, params.batchId, params.accountId);
+      if (unclear) {
+        detail = await readBatch(params.batchId, params.accountId, undefined, { itemNames: false });
+        if (!detail?.can_commit) throw new InventoryDomainError(unclear.message);
       }
 
       const acceptedRows = detail.rows
@@ -2622,18 +2918,15 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
             )
           : null;
         if (stagedInput) {
-          let rows = stagedInput.normalizedRows ?? [];
-          while (rows.length > 0) {
-            await enqueueCreateWorkUnits(claimed.jobId, rows);
-            if (!stagedInput.snapshot || rows.length < 100) break;
-            const page = await loadInventoryImportSnapshotPage(
-              deps.db,
-              stagedInput.inputId,
-              stagedInput.accountId,
-              rows[rows.length - 1].rowNumber,
-            );
-            rows = page.rows;
+          let page = stagedInput.normalizedRows ?? [];
+          const rows = page.map(({ rowNumber }) => ({ rowNumber }));
+          while (stagedInput.snapshot && page.length === INVENTORY_IMPORT_SNAPSHOT_PAGE_SIZE) {
+            const after = page[page.length - 1].rowNumber;
+            page = (await loadInventoryImportSnapshotPage(deps.db, stagedInput.inputId, stagedInput.accountId, after))
+              .rows;
+            for (const { rowNumber } of page) rows.push({ rowNumber });
           }
+          await enqueueCreateWorkUnits(claimed.jobId, rows);
           await workUnitStore.reconcileTerminalParent({
             jobId: claimed.jobId,
             parentProgress: claimed.progress,
@@ -2751,6 +3044,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     jobId?: string;
     commitInput?: InventoryImportCommitInput;
     commitRowsById?: ReadonlyMap<string, InventoryImportCommitInputRow>;
+    replaceRows?: ReplaceRowsByStock;
     censusAcceptedRows?: readonly InventoryImportCommitCensusRow[];
   }): Promise<number> {
     const claimResult = await workUnitStore.claimNext({
@@ -2797,22 +3091,34 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       const row = commitRowsById.get(claim.unit.unitId);
       if (!row) throw new InventoryDomainError("Import commit row is unavailable; reconciliation is required.");
       const sourceKey = await importBatchSourceKey(batchId, accountId);
-      await commitSingleRow({ batchId, accountId, sourceKey }, row, context, {
-        unitId: claim.unit.unitId,
-        claimToken: claim.claimToken,
-        claimTtlMs: input.claimTtlMs,
-      });
+      const replaceRows = input.replaceRows ?? replaceRowsByStock(commitInput.rows);
+      let refusal: InventoryImportRowRefusal | null = null;
+      try {
+        const rowClaim = {
+          unitId: claim.unit.unitId,
+          claimToken: claim.claimToken,
+          claimTtlMs: input.claimTtlMs,
+          replaceRows,
+        };
+        await withSecondStockRead(() => commitSingleRow({ batchId, accountId, sourceKey }, row, context, rowClaim));
+      } catch (error) {
+        // Only this row can't be done, and it wrote nothing. The rest of the file still imports.
+        const message = stockRefusalMessage(row, error);
+        if (message === null) throw error;
+        refusal = { row_id: row.row_id, message };
+      }
       const outcome = await workUnitStore.recordTerminal({
         ...fence,
-        state: "completed",
-        unitResult: { rowId: row.row_id, status: "committed" },
+        state: refusal ? "skipped" : "completed",
+        unitResult: { rowId: row.row_id, status: refusal ? "rejected" : "committed" },
         parentProgress: {
           ...claim.job.progress,
           phase: "processing",
           currentRowId: row.row_id,
-          message: "Committed import row.",
+          message: refusal ? "Refused import row." : "Committed import row.",
         },
         resolveParentUpdate: async (db) => {
+          if (refusal) await refuseAcceptedRows(db, batchId, [refusal]);
           const pendingResult = await db.query<{ pending: number | string }>(
             `SELECT count(*)::integer AS pending
              FROM inventory_import_batch_work_units
@@ -2876,6 +3182,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
           jobId: claim.job.jobId,
           commitInput,
           commitRowsById,
+          replaceRows,
           censusAcceptedRows,
         }))
       );
@@ -2956,7 +3263,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       const previous = retained.rows[0];
       const validated = previous
         ? null
-        : await validateRow(stagedInput.accountId, row, stagedInput.quantityMode ?? "add");
+        : await validateRow(stagedInput.accountId, row, stagedInput.quantityMode ?? "add", stagedInput.sourceKey);
       throwIfImportBatchJobCancelled(input);
       const batch = await finishCreateBatchWorkUnit({
         jobId: claim.job.jobId,

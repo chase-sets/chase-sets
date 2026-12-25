@@ -10,7 +10,10 @@
 //! the form again rather than choosing a match or writing. With JavaScript the parts that change
 //! (`NewListingParts`) are patched, and the photo input, outside them, keeps its files.
 use corten::{i18n::Currency, prelude::*};
-use platform::buttons::{ghost, outline, primary};
+use platform::{
+    buttons::{ghost, outline, primary},
+    callout::Callout,
+};
 
 use super::{fold::Fold, on_marketplace, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
 use crate::{
@@ -143,10 +146,11 @@ pub fn NewListingPage<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScre
                     <a href={&on_marketplace("/contact")}>{t.guidance_contact_support()}</a>
                 </p>
             </div>
-            <ActionsPart t={t} screen={screen} />
-            <div role="status">
+            // What the price pays is read before the buttons that create the listing, not under them.
+            <div class={FeesRegion} role="status">
                 <FeesPart t={t} p={p} screen={screen} />
             </div>
+            <ActionsPart t={t} screen={screen} />
         </form>
     }
 }
@@ -196,7 +200,7 @@ fn FormRefusalPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen)
     html! {
         <div id={ListingFormRefusalId} class={FormRefusal}>
             if !screen.errors.is_empty() {
-                <div class={Banner} data-tone="danger" tabindex="-1">
+                <div class={Callout::DANGER} tabindex="-1">
                     <p class={Strong}>
                         {if draft.is_some() { p.listing_new_draft_title() } else { p.listing_new_check_title() }}
                     </p>
@@ -221,20 +225,20 @@ fn NoticePart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -> i
     html! {
         <div id={NoticeMessageId} class={NoticeMessage}>
             if let Some(notice) = &screen.notice {
-                <div class={Banner} data-tone="danger">
+                <div class={Callout::DANGER}>
                     <p class={Strong}>{p.listing_new_check_title()}</p>
                     <p>{notice}</p>
                 </div>
             }
             if let Some(item) = selected {
-                <div class={Banner} data-tone="info">
+                <div class={Callout::INFO}>
                     <p class={Strong}>{t.page_advanced_inventory_selected()}</p>
                     <p>{inventory_label(t, item)}</p>
                     <p>{t.page_the_listing_will_use_this_inventory()}</p>
                 </div>
             }
             if screen.blocks_creation() {
-                <div class={Banner} data-tone="warning">
+                <div class={Callout::WARNING}>
                     <p class={Strong}>{t.page_shipping_measure_missing()}</p>
                     <p>{t.error_shipping_measure_missing()}</p>
                 </div>
@@ -431,7 +435,7 @@ fn CatalogPicker<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
                     </button>
                 </div>
                 if *reset {
-                    <div class={Banner} data-tone="warning"><p>{t.page_product_options_changed()}</p></div>
+                    <div class={Callout::WARNING}><p>{t.page_product_options_changed()}</p></div>
                 }
                 if let Some(schema) = &item.product_schema {
                     <div class={Grid}>
@@ -536,7 +540,7 @@ fn ReadinessPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
     html! {
         <div id={ReadinessId} class={Column}>
             if let Some(readiness) = &screen.readiness {
-                <div class={Banner} data-tone={if readiness.ready { "success" } else { "warning" }}>
+                <div class={if readiness.ready { Callout::SUCCESS } else { Callout::WARNING }}>
                     if readiness.ready {
                         <p class={Strong}>{t.evidence_ready_title()}</p>
                         <p>{t.evidence_ready_description()}</p>
@@ -551,7 +555,7 @@ fn ReadinessPart<'a>(t: ListingNewMsg, p: Pilot, screen: &'a NewListingScreen) -
                 </div>
                 <PhotoChecks p={p} coverage={&readiness.coverage} requirements={&readiness.requirements} />
             } else {
-                <div class={Banner} data-tone="info">
+                <div class={Callout::INFO}>
                     if screen.draft.inventory_item_id.is_empty() {
                         <p class={Strong}>{t.evidence_readiness_pending_title()}</p>
                         <p>{t.evidence_readiness_select_inventory()}</p>

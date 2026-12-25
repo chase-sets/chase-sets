@@ -8,7 +8,12 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import { createPostgresEventStore, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import {
+  createPostgresEventStore,
+  EVENT_STORE_MAX_PAYLOAD_BYTES,
+  type PgQueryable,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import type { EventRecordToStore, EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PaymentProcessorGateway } from "@chase-sets/payment-processing";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
@@ -1226,5 +1231,395 @@ describe("saved-instrument-attempt (synthetic DB proof)", () => {
         expect(calls.detach).toBe(kind === "remove" && timing === "before" ? 1 : 0);
       },
     );
+  });
+
+  describe("saved method changes run one after another on the account's lock", () => {
+    const A = "sci_SYNTHETIC_A";
+    const B = "sci_SYNTHETIC_B";
+    const grant = "grant_SYNTHETIC";
+    const revokedAt = "2026-11-01T00:00:00.000Z";
+    beforeEach(async () => {
+      await seedInstrument(A, "ready", true);
+      await seedInstrument(B);
+      await pools.payments.query(
+        "UPDATE payments_saved_checkout_instruments SET agent_grant_id = $1 WHERE instrument_id = $2",
+        [grant, B],
+      );
+    });
+
+    /** A runtime whose processor still knows every method, as it does until a detach is processed. */
+    const refresher = () =>
+      harness({
+        async retrieveSavedPaymentMethod(providerReference) {
+          return {
+            processorName: "stripe",
+            providerCustomerReference: "cus_SYNTHETIC",
+            providerReference,
+            paymentMethodCategory: "card",
+            displayLabel: "Visa ending in 4242",
+            readiness: "ready",
+            allowRedisplay: "always",
+            removed: false,
+          } as Awaited<ReturnType<PaymentProcessorGateway["retrieveSavedPaymentMethod"]>>;
+        },
+      }).services;
+    const refresh = (services: ReturnType<typeof refresher>) =>
+      services.reconcileSavedCheckoutInstruments({ accountId }, context);
+    const isRefreshWrite = (statement: Statement, instrumentId: string) =>
+      /INSERT INTO payments_saved_checkout_instruments\b/.test(statement.sql) && statement.params[0] === instrumentId;
+
+    async function saved(instrumentId: string) {
+      const { rows } = await pools.payments.query<{ readiness: string; removed: boolean }>(
+        `SELECT readiness, removed_at IS NOT NULL AS removed
+         FROM payments_saved_checkout_instruments WHERE instrument_id = $1`,
+        [instrumentId],
+      );
+      return rows[0];
+    }
+    async function lastPublished() {
+      const events = await createPostgresEventStore({ pool: pools.payments }).readStream({
+        streamId: `payments.checkout-affordances-${accountId}`,
+        limit: 500,
+      });
+      return (
+        events.at(-1)!.payload as unknown as {
+          savedCheckoutInstruments: readonly { instrumentId: string; readiness: string; isDefault: boolean }[];
+        }
+      ).savedCheckoutInstruments;
+    }
+    const publishedB = async () => (await lastPublished()).find((entry) => entry.instrumentId === B);
+
+    /**
+     * Starts `first` and holds it at the statement `at` picks, then starts `second` and goes on once
+     * `second` has finished or waits on another backend.
+     */
+    async function overlap(
+      at: Readonly<{ runtime: Runtime; when: "before" | "after"; matches: (statement: Statement) => boolean }>,
+      first: () => Promise<unknown>,
+      second: () => Promise<unknown>,
+    ) {
+      const reached = deferred();
+      const release = deferred();
+      let held = false;
+      intercept = async (statement, run) => {
+        if (held || statement.runtime !== at.runtime || !at.matches(statement)) return run();
+        held = true;
+        const result = at.when === "after" ? await run() : undefined;
+        reached.resolve();
+        await bounded(release.promise);
+        return at.when === "after" ? result : run();
+      };
+      const running = first();
+      expect(await bounded(reached.promise)).toBe(true);
+      let settled = false;
+      const following = second().finally(() => {
+        settled = true;
+      });
+      try {
+        await parkedActivity(() => settled);
+      } finally {
+        release.resolve();
+        await Promise.allSettled([running, following]);
+      }
+      await running;
+      await following;
+    }
+
+    const changes = {
+      "a person's removal": {
+        run: (services: ReturnType<typeof harness>["services"]) =>
+          services.removeSavedCheckoutInstrument({ accountId, instrumentId: B, attemptId: freshAttemptId() }, context),
+        write: /SET readiness = 'removed'/,
+      },
+      "a grant revocation": {
+        run: (services: ReturnType<typeof harness>["services"]) =>
+          services.revokeSavedCheckoutInstrumentsForAgentGrant(
+            {
+              accountId,
+              agentGrantId: grant,
+              revokedAt,
+              operationId: "9dd29df4-7442-4f0b-9270-d3b1fd66ce32",
+            },
+            context,
+          ),
+        write: /WITH removed AS/,
+      },
+      "an earlier release's grant revocation": {
+        run: (services: ReturnType<typeof harness>["services"]) =>
+          services.revokeSavedCheckoutInstrumentsForAgentGrant({ accountId, agentGrantId: grant, revokedAt }, context),
+        write: /SET readiness = 'removed'/,
+      },
+    };
+    const names = Object.keys(changes) as (keyof typeof changes)[];
+
+    it.each(names)("keeps a method removed when %s starts after a refresh has read it", async (name) => {
+      const refreshing = refresher();
+      const changing = harness({}, "replica").services;
+      await overlap(
+        { runtime: "primary", when: "before", matches: (statement) => isRefreshWrite(statement, B) },
+        () => refresh(refreshing),
+        () => changes[name].run(changing),
+      );
+      expect(await saved(B)).toEqual({ readiness: "removed", removed: true });
+      expect(await publishedB()).toMatchObject({ readiness: "removed" });
+      expect(await saved(A)).toMatchObject({ readiness: "ready" });
+    });
+
+    it.each(names)("keeps a method removed when a refresh starts during %s", async (name) => {
+      const refreshing = refresher();
+      const changing = harness({}, "replica").services;
+      await overlap(
+        { runtime: "replica", when: "after", matches: (statement) => changes[name].write.test(statement.sql) },
+        () => changes[name].run(changing),
+        () => refresh(refreshing),
+      );
+      expect(await saved(B)).toEqual({ readiness: "removed", removed: true });
+      expect(await publishedB()).toMatchObject({ readiness: "removed" });
+    });
+
+    it.each(["a grant revocation", "an earlier release's grant revocation"] as const)(
+      "keeps a method removed when a refresh reads it after %s is recorded and before the method is removed",
+      async (name) => {
+        const refreshing = refresher();
+        const changing = harness({}, "replica").services;
+        const recorded = deferred();
+        const removalMayStart = deferred();
+        const refreshRead = deferred();
+        const refreshMayWrite = deferred();
+        let recordingClient: number | undefined;
+        let writeHeld = false;
+        intercept = async (statement, run) => {
+          if (statement.runtime === "replica") {
+            if (/INSERT INTO payments_revoked_agent_grants/.test(statement.sql)) recordingClient = statement.client;
+            if (statement.client !== recordingClient || statement.sql !== "COMMIT") return run();
+            recordingClient = undefined;
+            const result = await run();
+            recorded.resolve();
+            await bounded(removalMayStart.promise);
+            return result;
+          }
+          if (!writeHeld && isRefreshWrite(statement, B)) {
+            writeHeld = true;
+            refreshRead.resolve();
+            await bounded(refreshMayWrite.promise);
+          }
+          return run();
+        };
+
+        let revoked = false;
+        const revoking = changes[name].run(changing).finally(() => {
+          revoked = true;
+        });
+        const running: Promise<unknown>[] = [revoking];
+        try {
+          expect(await bounded(recorded.promise)).toBe(true);
+          expect(await saved(B)).toEqual({ readiness: "ready", removed: false });
+          running.push(refresh(refreshing));
+          expect(await bounded(refreshRead.promise)).toBe(true);
+          removalMayStart.resolve();
+          await parkedActivity(() => revoked);
+        } finally {
+          removalMayStart.resolve();
+          refreshMayWrite.resolve();
+          await Promise.allSettled(running);
+        }
+        await Promise.all(running);
+
+        expect(await saved(B)).toEqual({ readiness: "removed", removed: true });
+        expect(await publishedB()).toMatchObject({ readiness: "removed" });
+        expect(await saved(A)).toMatchObject({ readiness: "ready" });
+      },
+    );
+
+    it.each(["refresh", "default"] as const)("keeps one default when a %s started first", async (started) => {
+      const refreshing = refresher();
+      const changing = harness({}, "replica").services;
+      const setDefault = () =>
+        changing.setSavedCheckoutInstrumentDefault(
+          { accountId, instrumentId: B, attemptId: freshAttemptId() },
+          context,
+        );
+      if (started === "refresh") {
+        await overlap(
+          { runtime: "primary", when: "before", matches: (statement) => isRefreshWrite(statement, A) },
+          () => refresh(refreshing),
+          setDefault,
+        );
+      } else {
+        await overlap(
+          { runtime: "replica", when: "after", matches: (statement) => isDefaultWrite(statement.sql) },
+          setDefault,
+          () => refresh(refreshing),
+        );
+      }
+      expect(await defaults()).toEqual([B]);
+      expect((await lastPublished()).filter((entry) => entry.isDefault).map((entry) => entry.instrumentId)).toEqual([
+        B,
+      ]);
+    });
+
+    it("never publishes an older list after a newer one", async () => {
+      const refreshing = refresher();
+      const changing = harness({}, "replica").services;
+      // The refresh has read its list and is about to publish it when the person removes a method.
+      await overlap(
+        {
+          runtime: "primary",
+          when: "before",
+          matches: (statement) => streamUpsert(statement, `payments.checkout-affordances-${accountId}`),
+        },
+        () => refresh(refreshing),
+        () => changes["a person's removal"].run(changing),
+      );
+      expect(await saved(B)).toEqual({ readiness: "removed", removed: true });
+      expect(await publishedB()).toMatchObject({ readiness: "removed" });
+      expect(await publications()).toBe(2);
+    });
+  });
+
+  describe("an account whose saved methods do not fit in one event", () => {
+    const grant = "grant_SYNTHETIC";
+    const affordances = `payments.checkout-affordances-${accountId}`;
+    type Published = Readonly<{
+      savedCheckoutInstruments: readonly Readonly<{ instrumentId: string; readiness: string; isDefault: boolean }>[];
+      publishedAt: string;
+    }>;
+
+    /** `count` methods named `sci_SYNTHETIC_<kind>_0001` and on, the first one the default if asked. */
+    async function seedMany(kind: string, count: number, options: { removed?: boolean; default?: boolean } = {}) {
+      await pools.payments.query(
+        `INSERT INTO payments_saved_checkout_instruments (
+           instrument_id, account_id, agent_grant_id, payment_method_category, provider, provider_customer_reference,
+           provider_reference, display_label, confirmation_experience, readiness, allow_redisplay, is_default,
+           removed_at, created_at, updated_at
+         )
+         SELECT 'sci_SYNTHETIC_' || $2::text || '_' || lpad(n::text, 4, '0'), $1, CASE WHEN $2 = 'GRANT' THEN $3 END,
+                'card', 'stripe', 'cus_SYNTHETIC', 'pm_SYNTHETIC_' || $2 || '_' || n, 'Visa ending in 4242',
+                'off-session-token', CASE WHEN $5 THEN 'removed' ELSE 'ready' END, 'always', $6 AND n = 1,
+                CASE WHEN $5 THEN '2026-10-01T00:00:00Z'::timestamptz END, '2026-09-01T00:00:00Z', '2026-09-01T00:00:00Z'
+         FROM generate_series(1, $4::int) AS n`,
+        [accountId, kind, grant, count, options.removed ?? false, options.default ?? false],
+      );
+    }
+    const published = async () =>
+      (await createPostgresEventStore({ pool: pools.payments }).readStream({ streamId: affordances, limit: 500 })).map(
+        (event) => event.payload as unknown as Published,
+      );
+    const removedIds = async () =>
+      (
+        await pools.payments.query<{ instrument_id: string }>(
+          "SELECT instrument_id FROM payments_saved_checkout_instruments WHERE account_id = $1 AND readiness = 'removed'",
+          [accountId],
+        )
+      ).rows.map((row) => row.instrument_id);
+
+    /** One publication: every event is within the limit, has every active method, and shares the time. */
+    async function expectPublication(events: readonly Published[], active: number) {
+      expect(events.length).toBeGreaterThan(1);
+      expect(new Set(events.map((event) => event.publishedAt)).size).toBe(1);
+      const removed: string[] = [];
+      for (const event of events) {
+        expect(Buffer.byteLength(JSON.stringify(event), "utf8")).toBeLessThanOrEqual(EVENT_STORE_MAX_PAYLOAD_BYTES);
+        const kept = event.savedCheckoutInstruments.slice(0, active);
+        expect(kept).toEqual(events[0].savedCheckoutInstruments.slice(0, active));
+        expect(kept.every((entry) => entry.readiness === "ready")).toBe(true);
+        expect(kept.map((entry) => entry.isDefault)).toEqual(kept.map((_entry, index) => index === 0));
+        const others = event.savedCheckoutInstruments.slice(active);
+        expect(others.every((entry) => entry.readiness === "removed")).toBe(true);
+        removed.push(...others.map((entry) => entry.instrumentId));
+      }
+      // Each removed method is published once.
+      expect(removed.sort()).toEqual((await removedIds()).sort());
+    }
+
+    it("completes a grant revocation that was interrupted twice, and repeats nothing", async () => {
+      await seedMany("KEPT", 12, { default: true });
+      await seedMany("GRANT", 620);
+      const { services, eventStore } = harness();
+      const revoke = () =>
+        services.revokeSavedCheckoutInstrumentsForAgentGrant(
+          {
+            accountId,
+            agentGrantId: grant,
+            revokedAt: "2026-11-01T00:00:00.000Z",
+            operationId: "9dd29df4-7442-4f0b-9270-d3b1fd66ce32",
+          },
+          context,
+        );
+      const completions = async () =>
+        (
+          await eventStore.readStream({
+            streamId: `payments.agent-grant-cleanup-${sha256(JSON.stringify([accountId, grant]))}`,
+            limit: 500,
+          })
+        ).length;
+      let interruptions = 0;
+      const interruptAt = (matches: (statement: Statement) => boolean) => {
+        intercept = async (statement, run) => {
+          if (!matches(statement)) return run();
+          interruptions += 1;
+          throw new Error("SYNTHETIC_INTERRUPTION");
+        };
+      };
+
+      // The first page of 500 has committed when the second one is read.
+      interruptAt(({ sql, params }) => /agent_grant_id = \$2[\s\S]*LIMIT 500/.test(sql) && params[3] !== "");
+      await expect(revoke()).rejects.toThrow("SYNTHETIC_INTERRUPTION");
+      expect(await removedIds()).toHaveLength(500);
+      // Every method is removed and part of the publication is written, but not committed.
+      interruptAt(
+        (statement) => /INSERT INTO event_store_streams/.test(statement.sql) && statement.params[0] !== affordances,
+      );
+      // The event store reports its own error for a statement that failed.
+      await expect(revoke()).rejects.toThrow("Failed to append events");
+      expect(interruptions).toBe(2);
+      expect(await removedIds()).toHaveLength(620);
+      expect(await published()).toEqual([]);
+      expect(await completions()).toBe(0);
+
+      intercept = passThrough;
+      const result = await revoke();
+      expect(new Set(result.instrumentIds).size).toBe(620);
+      expect(result).toMatchObject({ detached: 0, alreadyRemoved: 620 });
+      const events = await published();
+      await expectPublication(events, 12);
+      expect(await completions()).toBe(1);
+      const { rows: audits } = await pools.payments.query<{ instrument_id: string }>(
+        "SELECT instrument_id FROM payments_saved_checkout_instrument_audit WHERE action = 'agent-grant-revoked'",
+      );
+      expect(audits.map((row) => row.instrument_id).sort()).toEqual([...result.instrumentIds].sort());
+
+      await expect(revoke()).resolves.toEqual({ detached: 0, alreadyRemoved: 0, instrumentIds: [] });
+      expect(await published()).toEqual(events);
+    });
+
+    it.each(["default", "remove", "refresh"] as const)("publishes after a %s", async (change) => {
+      await seedMany("GONE", 200, { removed: true });
+      await seedMany("KEPT", 12, { default: true });
+      const { services } = harness({
+        async retrieveSavedPaymentMethod(providerReference) {
+          return {
+            processorName: "stripe",
+            providerCustomerReference: "cus_SYNTHETIC",
+            providerReference,
+            paymentMethodCategory: "card",
+            displayLabel: "Visa ending in 4242",
+            readiness: "ready",
+            allowRedisplay: "always",
+            removed: false,
+          } as Awaited<ReturnType<PaymentProcessorGateway["retrieveSavedPaymentMethod"]>>;
+        },
+      });
+      const command = { accountId, instrumentId: "sci_SYNTHETIC_KEPT_0007", attemptId: freshAttemptId() };
+      if (change === "default") await services.setSavedCheckoutInstrumentDefault(command, context);
+      else if (change === "remove") await services.removeSavedCheckoutInstrument(command, context);
+      else await services.reconcileSavedCheckoutInstruments({ accountId }, context);
+
+      const events = await published();
+      await expectPublication(events, change === "remove" ? 11 : 12);
+      expect(events[0].savedCheckoutInstruments[0].instrumentId).toBe(
+        change === "default" ? "sci_SYNTHETIC_KEPT_0007" : "sci_SYNTHETIC_KEPT_0001",
+      );
+    });
   });
 });

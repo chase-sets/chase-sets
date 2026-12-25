@@ -9,12 +9,16 @@
 //! (todd-skelton/corten#272); without it, Continue with no item draws the items step again and
 //! says so, as the server always checks. A table is a list of cards on a phone, each cell with its
 //! column's name, and a table from 48rem.
+use std::time::SystemTime;
+
 use corten::{
-    i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
+    i18n::{Currency, parse_timestamp},
     prelude::*,
 };
 use corten_ui::CheckboxGroup;
 use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
     theme::gap_2,
     ui::{
         accordion::Accordion,
@@ -29,7 +33,8 @@ use super::{on_marketplace, order_page::display_reference, product_options::opti
 use crate::{
     api::{CustomerRemedyStatus, RemedyState, ReturnShipping, SupportCaseRow, SupportFlowSummary},
     app::url,
-    support::{Role, terminal},
+    clock::Clock,
+    support::{Role, countdown, terminal},
     support_list::{Intake, OpenInput, PICTURES, Step, SupportListScreen, checklist},
     text::SupportMsg,
 };
@@ -47,21 +52,16 @@ fn money(t: SupportMsg, amount: &str, currency: &str) -> String {
     }
 }
 
-/// A deadline, or that there is none.
-fn when(t: SupportMsg, at: Option<&str>) -> String {
-    match at.and_then(|at| parse_timestamp(at).map(|m| (at, m))) {
-        Some((_, moment)) => t.date_time(moment, DateStyle::Medium, TimeStyle::Short).to_string(),
-        None => at.map_or_else(|| t.list_not_applicable().to_owned(), str::to_owned),
-    }
+/// Whether a case with `status` waits on `role`.
+fn waits_on(status: &str, role: Role) -> bool {
+    matches!((status, role), ("waiting-on-buyer", Role::Buyer) | ("waiting-on-seller", Role::Seller))
 }
 
 /// A case's status as `role` reads it, and its badge's tone: the one that waits on them stands out.
 pub(super) fn case_status(t: SupportMsg, status: &str, role: Role) -> (&'static str, BadgeTone) {
-    match (status, role) {
-        ("waiting-on-buyer", Role::Buyer) | ("waiting-on-seller", Role::Seller) => {
-            (t.list_status_waiting_on_you(), BadgeTone::Warning)
-        }
-        ("resolved" | "closed", _) => (support_page::status(t, status), BadgeTone::Success),
+    match status {
+        _ if waits_on(status, role) => (t.list_status_waiting_on_you(), BadgeTone::Warning),
+        "resolved" | "closed" => (support_page::status(t, status), BadgeTone::Success),
         _ => (support_page::status(t, status), BadgeTone::Neutral),
     }
 }
@@ -113,7 +113,7 @@ fn window(t: SupportMsg, flow: &SupportFlowSummary) -> String {
 
 /// The page.
 #[component(css)]
-pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl Render {
+pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListScreen) -> impl Render {
     let said = &screen.said;
     let opened = screen.ask.opened.as_deref().filter(|o| !o.is_empty());
     let none = screen.buyer.is_empty() && screen.seller.is_empty();
@@ -124,23 +124,23 @@ pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl
         </header>
         <div class={Notices} role="status" aria-live="polite">
             if let Some(opened) = opened {
-                <div class={Banner} data-tone="success">
+                <div class={Callout::SUCCESS}>
                     <p class={Strong}>{t.list_open_success(&display_reference(opened))}</p>
                 </div>
             }
             if let Some(error) = &said.error {
-                <div class={Banner} data-tone="danger" tabindex="-1" autofocus>
+                <div class={Callout::DANGER} tabindex="-1" autofocus>
                     <p class={Strong}>{error}</p>
                     <p>{t.list_photos_retry()}</p>
                 </div>
             }
             if let Some(error) = &screen.lookup_error {
-                <div class={Banner} data-tone="danger">
+                <div class={Callout::DANGER}>
                     <p class={Strong}>{error}</p>
                 </div>
             }
             if let Some(recovery) = &said.open {
-                <div class={Banner} data-tone="warning">
+                <div class={Callout::WARNING}>
                     <h2 class={PartTitle} tabindex="-1" autofocus={said.error.is_none()}>{t.attempt_check_before_retry()}</h2>
                     <p>{t.attempt_ambiguous()}</p>
                     <form
@@ -152,7 +152,7 @@ pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl
                         <input type="hidden" name={OpenInput::FIELDS.account} value={&screen.account}>
                         <input type="hidden" name={OpenInput::FIELDS.check_attempt} value={&recovery.attempt}>
                         <input type="hidden" name={OpenInput::FIELDS.check_hash} value={&recovery.hash}>
-                        <button type="submit" class={Button}>{t.attempt_check_status()}</button>
+                        <button type="submit" class={primary()}>{t.attempt_check_status()}</button>
                     </form>
                 </div>
             }
@@ -160,7 +160,10 @@ pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl
         <section class={Section} aria-labelledby="support-open-title">
             <div class={Tight}>
                 <h2 id="support-open-title" class={PartTitle}>{t.list_open_title()}</h2>
-                <p class={Muted}>{t.list_open_description()}</p>
+                // Where to start one is for who has not: with an order chosen, the steps say what is next.
+                if screen.intake.is_none() {
+                    <p class={Muted}>{t.list_open_description()}</p>
+                }
             </div>
             match &screen.intake {
                 Some(intake) => { <IntakePanel t={t} screen={screen} intake={intake} /> }
@@ -168,8 +171,8 @@ pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl
                     <div class={Card}>
                         <p>{t.list_intake_from_order()}</p>
                         <p class={Row}>
-                            <a class={Button} href={url::Purchases::default()}>{t.list_intake_purchases()}</a>
-                            <a class={(Button, Secondary)} href={url::Sales::default()}>{t.list_intake_sales()}</a>
+                            <a class={primary()} href={url::Purchases::default()}>{t.list_intake_purchases()}</a>
+                            <a class={outline()} href={url::Sales::default()}>{t.list_intake_sales()}</a>
                         </p>
                     </div>
                 }
@@ -191,13 +194,13 @@ pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl
         if !screen.buyer.is_empty() {
             <section class={Section} aria-labelledby="support-buyer-title">
                 <h2 id="support-buyer-title" class={PartTitle}>{t.list_buyer_requests()}</h2>
-                <CaseTable t={t} rows={&screen.buyer} flows={&screen.flows} role={Role::Buyer} />
+                <CaseTable t={t} clock={clock} rows={&screen.buyer} flows={&screen.flows} role={Role::Buyer} now={screen.now} />
             </section>
         }
         if !screen.seller.is_empty() {
             <section class={Section} aria-labelledby="support-seller-title">
                 <h2 id="support-seller-title" class={PartTitle}>{t.list_seller_requests()}</h2>
-                <CaseTable t={t} rows={&screen.seller} flows={&screen.flows} role={Role::Seller} />
+                <CaseTable t={t} clock={clock} rows={&screen.seller} flows={&screen.flows} role={Role::Seller} now={screen.now} />
             </section>
         }
         <section class={Section} aria-labelledby="support-flows-title">
@@ -232,7 +235,14 @@ pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl
 
 /// The buyer's or the seller's cases (`SupportRequestTable`), at least one.
 #[component(css = SupportListPage)]
-fn CaseTable<'a>(t: SupportMsg, rows: &'a [SupportCaseRow], flows: &'a [SupportFlowSummary], role: Role) -> impl Render {
+fn CaseTable<'a>(
+    t: SupportMsg,
+    clock: Clock,
+    rows: &'a [SupportCaseRow],
+    flows: &'a [SupportFlowSummary],
+    role: Role,
+    now: SystemTime,
+) -> impl Render {
     html! {
         <table class={(Table, Cases)}>
             <thead>
@@ -245,19 +255,30 @@ fn CaseTable<'a>(t: SupportMsg, rows: &'a [SupportCaseRow], flows: &'a [SupportF
             </thead>
             <tbody>
                 for row in rows {
-                    <CaseRow t={t} row={row} flows={flows} role={role} />
+                    <CaseRow t={t} clock={clock} row={row} flows={flows} role={role} now={now} />
                 }
             </tbody>
         </table>
     }
 }
 
+/// A case in a side's list. Urgent is said to the one the case waits on, the checklist while
+/// something on it is left to do, and the deadline as how long is left before its date.
 #[component(css = SupportListPage)]
-fn CaseRow<'a>(t: SupportMsg, row: &'a SupportCaseRow, flows: &'a [SupportFlowSummary], role: Role) -> impl Render {
+fn CaseRow<'a>(
+    t: SupportMsg,
+    clock: Clock,
+    row: &'a SupportCaseRow,
+    flows: &'a [SupportFlowSummary],
+    role: Role,
+    now: SystemTime,
+) -> impl Render {
     let reference = if row.display_reference.is_empty() { &row.support_request_id } else { &row.display_reference };
     let (done, required) = checklist(row);
     let (status, tone) = case_status(t, &row.status, role);
     let over = terminal(&row.status);
+    let urgent = row.priority == "urgent" && !over && waits_on(&row.status, role);
+    let left = row.next_deadline.as_deref().and_then(parse_timestamp).filter(|_| !over).map(|due| countdown(due, now));
     html! {
         <tr>
             <td>
@@ -272,20 +293,40 @@ fn CaseRow<'a>(t: SupportMsg, row: &'a SupportCaseRow, flows: &'a [SupportFlowSu
                 <div class={Tight}>
                     <p class={Row}>
                         <span class={Badge { tone, emphasis: BadgeEmphasis::Soft }}>{status}</span>
-                        if row.priority == "urgent" && !over {
+                        if urgent {
                             <span class={Badge { tone: BadgeTone::Destructive, emphasis: BadgeEmphasis::Soft }}>
                                 {t.list_urgent()}
                             </span>
                         }
                     </p>
-                    if required > 0 && !over {
+                    if done < required && !over {
                         <span class={(Small, Muted)}>
                             {t.list_checklist_summary(crate::text::support_msg::ListChecklistSummary { satisfied: done, required })}
                         </span>
                     }
                 </div>
             </td>
-            <td data-label={t.list_next_deadline()}>{when(t, row.next_deadline.as_deref())}</td>
+            <td data-label={t.list_next_deadline()}>
+                match left {
+                    Some(c) => {
+                        <div class={Tight}>
+                            <span class={Strong}>
+                                if c.overdue {
+                                    {t.deadline_overdue(crate::text::support_msg::DeadlineOverdue { value: c.value, unit: c.unit })}
+                                } else {
+                                    {t.deadline_due(crate::text::support_msg::DeadlineDue { value: c.value, unit: c.unit })}
+                                }
+                            </span>
+                            <span class={(Small, Muted)}>
+                                {row.next_deadline.as_deref().map_or_else(|| t.list_not_applicable().to_owned(), |at| clock.moment(at))}
+                            </span>
+                        </div>
+                    }
+                    None => {
+                        {row.next_deadline.as_deref().map_or_else(|| t.list_not_applicable().to_owned(), |at| clock.moment(at))}
+                    }
+                }
+            </td>
             <td data-label={t.list_resolution()}>
                 if row.customer_remedy_status.is_none() && row.return_shipping.is_none() {
                     <span class={Muted}>{if over { t.list_resolution_in_case() } else { t.list_resolution_none() }}</span>
@@ -431,11 +472,14 @@ fn RemedyStatus<'a>(t: SupportMsg, status: &'a CustomerRemedyStatus, role: Role)
 /// A case's return shipment (`ReturnShippingStatus`).
 #[component(css = SupportListPage)]
 fn ReturnShippingStatus<'a>(t: SupportMsg, shipping: &'a ReturnShipping, role: Role) -> impl Render {
+    // It ended before it had a label, so none is on its way and nobody pays for one.
+    let closed = shipping.label_status == "pending" && matches!(shipping.status.as_str(), "cancelled" | "expired");
     let (tone, label) = match shipping.label_status.as_str() {
         "failed" => (BadgeTone::Destructive, t.shipping_failed()),
         "voided" => (BadgeTone::Neutral, t.shipping_voided()),
         "ready" if shipping.status == "delivered" => (BadgeTone::Success, t.shipping_delivered()),
         "ready" => (BadgeTone::Info, t.shipping_ready()),
+        _ if closed => (BadgeTone::Neutral, t.shipping_closed()),
         _ => (BadgeTone::Neutral, t.shipping_pending()),
     };
     let amount = shipping
@@ -462,13 +506,15 @@ fn ReturnShippingStatus<'a>(t: SupportMsg, shipping: &'a ReturnShipping, role: R
             if let Some(tracking) = &shipping.tracking_identifier {
                 <p class={Small}>{t.shipping_tracking(tracking)}</p>
             }
-            <p class={(Small, Muted)}>
-                if shipping.cost_payer == "buyer" {
-                    {t.shipping_buyer_pays(&amount)}
-                } else {
-                    {t.shipping_seller_pays()}
-                }
-            </p>
+            if !closed {
+                <p class={(Small, Muted)}>
+                    if shipping.cost_payer == "buyer" {
+                        {t.shipping_buyer_pays(&amount)}
+                    } else {
+                        {t.shipping_seller_pays()}
+                    }
+                </p>
+            }
         </div>
     }
 }
@@ -483,10 +529,10 @@ fn IntakePanel<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Int
     let role = if order.opened_by_role == "seller" { Role::Seller } else { Role::Buyer };
     html! {
         if let Some(existing) = order.existing_open_request.as_ref().filter(|_| intake.duplicate) {
-            <div class={Banner} data-tone="warning">
+            <div class={Callout::WARNING}>
                 <p class={Strong}>{t.list_duplicate_title()}</p>
                 <p>{t.list_duplicate_description()}</p>
-                <p><a class={(Button, Secondary)} href={ExistingCaseId.fragment()}>{t.list_duplicate_view()}</a></p>
+                <p><a class={outline()} href={ExistingCaseId.fragment()}>{t.list_duplicate_view()}</a></p>
             </div>
             <div class={Card} id={ExistingCaseId}>
                 <p class={Row}>
@@ -567,7 +613,7 @@ fn ItemsStep<'a>(t: SupportMsg, intake: &'a Intake) -> impl Render {
             <Kept intake={intake} flow={true} lines={false} />
             <h3 class={PartTitle}>{t.list_intake_items()}</h3>
             if lines.is_empty() {
-                <div class={Banner} data-tone="info"><p>{t.list_intake_whole_order()}</p></div>
+                <div class={Callout::INFO}><p>{t.list_intake_whole_order()}</p></div>
             } else {
                 <Checkboxes>
                     <CheckboxGroup legend={t.list_intake_items_label()} missing={t.list_intake_items_description()}>
@@ -600,7 +646,7 @@ fn ItemsStep<'a>(t: SupportMsg, intake: &'a Intake) -> impl Render {
                 </Checkboxes>
             }
             <div class={End}>
-                <button type="submit" class={Button} name="step" value="issue">{t.list_intake_continue()}</button>
+                <button type="submit" class={primary()} name="step" value="issue">{t.list_intake_continue()}</button>
             </div>
         </form>
     }
@@ -633,10 +679,10 @@ fn IssueStep<'a>(t: SupportMsg, intake: &'a Intake) -> impl Render {
                 }
             </fieldset>
             <div class={End}>
-                <button type="submit" class={(Button, Secondary)} name="step" value="items" formnovalidate>
+                <button type="submit" class={outline()} name="step" value="items" formnovalidate>
                     {t.list_intake_back()}
                 </button>
-                <button type="submit" class={Button} name="step" value="review">{t.list_intake_continue()}</button>
+                <button type="submit" class={primary()} name="step" value="review">{t.list_intake_continue()}</button>
             </div>
         </form>
     }
@@ -703,10 +749,10 @@ fn ReviewStep<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Inta
                         </label>
                     }
                     <div class={End}>
-                        <a class={(Button, Secondary)} href={url::SupportList { ask: screen.ask.at(Step::Issue) }}>
+                        <a class={outline()} href={url::SupportList { ask: screen.ask.at(Step::Issue) }}>
                             {t.list_intake_back()}
                         </a>
-                        <button type="submit" class={Button}>{t.list_intake_submit()}</button>
+                        <button type="submit" class={primary()}>{t.list_intake_submit()}</button>
                     </div>
                 </fieldset>
             </form>
@@ -714,7 +760,7 @@ fn ReviewStep<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Inta
                 <form method="post" action={here} enctype="multipart/form-data">
                     <input type="hidden" name={f.intent} value="new-batch">
                     <input type="hidden" name={f.account} value={&screen.account}>
-                    <button type="submit" class={(Button, Secondary)}>{t.list_photos_new_batch()}</button>
+                    <button type="submit" class={outline()}>{t.list_photos_new_batch()}</button>
                 </form>
             }
         }
