@@ -25,6 +25,15 @@ export type CurrentEbayEnvelope = <T>(
 
 class RefreshHealthRefused extends Error {}
 
+const seedPage = 100;
+type UnscheduledCredential = Readonly<{
+  account_id: string;
+  connection_id: string;
+  token_generation: string;
+  tenant_id: EventStoreContext["tenantId"];
+  for_account_id: EventStoreContext["audit"]["forAccountId"];
+}>;
+
 // No executable eBay response has terminal authority. The injected classifier permits labeled synthetic controls.
 export function createEbayCredentialRefresh(deps: {
   db: PgTransactionalPool;
@@ -110,14 +119,54 @@ export function createEbayCredentialRefresh(deps: {
         false,
       );
   }
+  /** OAuth connections that predate the schedule, or whose first health report was refused. */
+  async function unscheduled(after: string) {
+    const missing = await deps.db.query<UnscheduledCredential>(
+      `SELECT c.account_id,c.connection_id,c.token_generation,e.tenant_id,e.for_account_id
+      FROM channels_connection_credentials c
+      JOIN channels_ebay_seller_bindings b ON b.current_connection_id=c.connection_id AND b.credential_reference=c.row_id
+      JOIN event_store_events e ON e.stream_id='channels.connection-' || c.connection_id AND e.stream_version=1
+      WHERE c.provider_key='ebay' AND c.environment=$1 AND c.connection_id>$2
+        AND NOT EXISTS (SELECT 1 FROM channels_ebay_credential_refresh r WHERE r.connection_id=c.connection_id)
+      ORDER BY c.connection_id LIMIT ${seedPage}`,
+      [deps.environment, after],
+    );
+    return missing.rows;
+  }
+  /** Schedules one from encrypted custody, under the physical seller-binding fence, without resetting a retained cycle. */
+  async function seed(row: UnscheduledCredential) {
+    try {
+      await withPgTransaction(deps.db, (db) =>
+        deps.current(
+          { accountId: row.account_id, connectionId: row.connection_id },
+          Number(row.token_generation),
+          async (db, envelope, tokens) => {
+            const existing = await db.query("SELECT 1 FROM channels_ebay_credential_refresh WHERE connection_id=$1", [
+              row.connection_id,
+            ]);
+            if (!existing.rows.length)
+              await initialize(db, envelope, tokens, {
+                tenantId: row.tenant_id,
+                audit: { performedByUserId: "usr_channels_worker", forAccountId: row.for_account_id },
+              });
+          },
+          db,
+        ),
+      );
+    } catch (error) {
+      // Refused seed admission has rolled back. Leave it missing for a later sweep/resume.
+      if (error instanceof RefreshHealthRefused) return;
+      if (!(error instanceof EbayConnectionError) || error.code !== "stale-authorization") throw error;
+    }
+  }
   return {
     initialize,
     claim: schedule.claim,
     async process(claim: RefreshClaim) {
       if (!deps.provider) return false;
-      let result: { tokens: ChannelOAuthTokenSet } | { terminal: boolean };
+      let retained: ChannelOAuthTokenSet | null;
       try {
-        const retained = await deps.current(
+        retained = await deps.current(
           { accountId: claim.account_id, connectionId: claim.connection_id },
           Number(claim.token_generation),
           async (db, _envelope, tokens) => {
@@ -129,11 +178,16 @@ export function createEbayCredentialRefresh(deps: {
             return snapshot.connection.status === "paused" ? null : tokens;
           },
         );
-        if (!retained) return false;
-        const tokens = await deps.provider.refresh(retained, AbortSignal.timeout(20000));
-        result = { tokens };
       } catch (error) {
         if (error instanceof EbayConnectionError && error.code === "stale-authorization") return false;
+        // eBay was not asked, so this says nothing about the seller's grant. The claim keeps its attempt.
+        throw error;
+      }
+      if (!retained) return false;
+      let result: { tokens: ChannelOAuthTokenSet } | { terminal: boolean };
+      try {
+        result = { tokens: await deps.provider.refresh(retained, AbortSignal.timeout(20000)) };
+      } catch (error) {
         result = { terminal: deps.classifyFailure?.(error) === "terminal" };
       }
       try {
@@ -164,58 +218,37 @@ export function createEbayCredentialRefresh(deps: {
         throw error;
       }
     },
+    /** Every connection has its turn, whatever happens to another one. Then the job reports the first failure. */
     async sweep() {
       if (!deps.provider) return 0;
-      // Existing OAuth connections predate this slice. Seed missing rows from encrypted custody,
-      // under the physical seller-binding fence, without resetting retained cycles.
-      const missing = await deps.db.query<{
-        account_id: string;
-        connection_id: string;
-        token_generation: string;
-        tenant_id: EventStoreContext["tenantId"];
-        for_account_id: EventStoreContext["audit"]["forAccountId"];
-      }>(
-        `SELECT c.account_id,c.connection_id,c.token_generation,e.tenant_id,e.for_account_id
-        FROM channels_connection_credentials c
-        JOIN channels_ebay_seller_bindings b ON b.current_connection_id=c.connection_id AND b.credential_reference=c.row_id
-        JOIN event_store_events e ON e.stream_id='channels.connection-' || c.connection_id AND e.stream_version=1
-        WHERE c.provider_key='ebay' AND c.environment=$1
-          AND NOT EXISTS (SELECT 1 FROM channels_ebay_credential_refresh r WHERE r.connection_id=c.connection_id)
-        ORDER BY c.connection_id LIMIT 100`,
-        [deps.environment],
-      );
-      for (const row of missing.rows) {
-        try {
-          await withPgTransaction(deps.db, (db) =>
-            deps.current(
-              { accountId: row.account_id, connectionId: row.connection_id },
-              Number(row.token_generation),
-              async (db, envelope, tokens) => {
-                const existing = await db.query(
-                  "SELECT 1 FROM channels_ebay_credential_refresh WHERE connection_id=$1",
-                  [row.connection_id],
-                );
-                if (!existing.rows.length)
-                  await initialize(db, envelope, tokens, {
-                    tenantId: row.tenant_id,
-                    audit: { performedByUserId: "usr_channels_worker", forAccountId: row.for_account_id },
-                  });
-              },
-              db,
-            ),
-          );
-        } catch (error) {
-          // Refused seed admission has rolled back. Leave it missing for a later sweep/resume.
-          if (error instanceof RefreshHealthRefused) continue;
-          if (!(error instanceof EbayConnectionError) || error.code !== "stale-authorization") throw error;
-        }
+      const failures: unknown[] = [];
+      const failed = (connectionId: string, error: unknown) => {
+        // An error's message may hold provider text, so only its name and code are logged.
+        const code = error instanceof Error && "code" in error ? error.code : undefined;
+        console.warn("[channels] an eBay credential could not be renewed", {
+          connectionId,
+          error: error instanceof Error ? error.name : "unknown",
+          ...(typeof code === "string" ? { code } : {}),
+        });
+        failures.push(error);
+      };
+      let after: string | null = "";
+      while (after !== null) {
+        const missing = await unscheduled(after);
+        for (const row of missing) await seed(row).catch((error: unknown) => failed(row.connection_id, error));
+        after = missing.length === seedPage ? missing.at(-1)!.connection_id : null;
       }
       let processed = 0;
       for (let count = 0; count < 100; count++) {
         const claim = await schedule.claim();
         if (!claim) break;
-        if (await this.process(claim)) processed++;
+        try {
+          if (await this.process(claim)) processed++;
+        } catch (error) {
+          failed(claim.connection_id, error);
+        }
       }
+      if (failures.length) throw failures[0];
       return processed;
     },
     async replay(connectionId: string) {
