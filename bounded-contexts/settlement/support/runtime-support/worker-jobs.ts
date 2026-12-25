@@ -4,6 +4,7 @@ import { createScheduledJobRunner, type WorkerJobInput } from "@chase-sets/platf
 import {
   applyKeptWalletFundingFacts,
   createKeptWalletFundingFactStore,
+  walletFundingRefundHoldOption,
 } from "../../features/wallets/integrations/wallet-funding-source/wallet-funding-source-projection";
 import type { SettlementServices } from "./services";
 
@@ -179,6 +180,7 @@ async function applyKeptFundingFactsOnSchedule(
       createKeptWalletFundingFactStore(settlement.db),
       {
         limit: KEPT_FUNDING_ACCOUNTS_PER_PASS,
+        ...walletFundingRefundHoldOption(settlement.walletFundingRefundAttention),
         onFailure: (accountId, error) =>
           logger.warn("Could not apply an account's kept wallet funding facts; they stay kept.", {
             type: "settlement.prepaid_balance.kept_facts_account_failed",

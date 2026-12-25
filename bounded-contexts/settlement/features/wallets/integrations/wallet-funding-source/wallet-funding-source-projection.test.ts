@@ -102,7 +102,7 @@ function createKeptFacts() {
     listHeldFundingIds: async (accountId) => [
       ...new Set(
         rows
-          .filter((row) => row.heldReason !== null && row.fact.accountId === accountId)
+          .filter((row) => row.heldReason === "refund-without-reservation" && row.fact.accountId === accountId)
           .map((row) => row.fact.fundingId),
       ),
     ],
@@ -145,14 +145,21 @@ function compose(options: { enabled?: boolean } = {}) {
   const kept = createKeptFacts();
   const clock = { at: Date.parse(OCCURRED_AT) };
   const now = () => new Date(clock.at);
-  const handlers = buildSettlementWalletFundingSourceHandlers(wallets, kept.store, { now });
+  /** What Payments says of a failed refund: nothing stands against it unless a test says otherwise. */
+  const payments: { hold: "contradicted" | "unverified" | null | Error; asked: string[] } = { hold: null, asked: [] };
+  const refundHold = async (fundingId: string, refundId: string) => {
+    payments.asked.push(`${fundingId}:${refundId}`);
+    if (payments.hold instanceof Error) throw payments.hold;
+    return payments.hold;
+  };
+  const handlers = buildSettlementWalletFundingSourceHandlers(wallets, kept.store, { now, refundHold });
   const deliver = (event: ReturnType<typeof fact>) => handlers[event.type]!(event);
   /** One catch-up pass at the clock's time. */
-  const catchUp = (limit = 100) => applyKeptWalletFundingFacts(wallets, kept.store, { limit, now });
+  const catchUp = (limit = 100) => applyKeptWalletFundingFacts(wallets, kept.store, { limit, now, refundHold });
   const wait = (minutes: number) => {
     clock.at += minutes * 60_000;
   };
-  return { wallets, handlers, deliver, setting, kept, eventStore, catchUp, wait };
+  return { wallets, handlers, deliver, setting, kept, eventStore, catchUp, wait, payments, now };
 }
 
 function fakeWallets() {
@@ -222,7 +229,7 @@ describe("settlement wallet funding source projection", () => {
     });
 
     it("keeps the fact in order while turned off and applies it after the refund's own fact", async () => {
-      const { wallets, deliver, setting, kept } = compose();
+      const { wallets, deliver, setting, kept, catchUp } = compose();
       await deliver(captured());
       await reserve(wallets);
       setting.enabled = false;
@@ -235,11 +242,7 @@ describe("settlement wallet funding source projection", () => {
       expect((await wallets.loadWalletState(SELLER)).prepaidBalanceAmount).toBe("25.00");
       expect((await wallets.loadWalletState(SELLER)).prepaidRefundReservations[0]!.status).toBe("active");
       setting.enabled = true;
-      expect(await applyKeptWalletFundingFacts(wallets, kept.store, { limit: 10 })).toEqual({
-        applied: 2,
-        held: 0,
-        failed: 0,
-      });
+      expect(await catchUp(10)).toEqual({ applied: 2, held: 0, failed: 0 });
       const state = await wallets.loadWalletState(SELLER);
       expect(state.prepaidBalanceAmount).toBe("25.00");
       expect(state.prepaidRefundReservations[0]!.status).toBe("credited");
@@ -247,13 +250,105 @@ describe("settlement wallet funding source projection", () => {
       expect(kept.facts).toEqual([]);
     });
 
+    const paidRefund = async (h: ReturnType<typeof compose>) => {
+      await h.deliver(captured());
+      await reserve(h.wallets);
+      await h.deliver(refunded());
+      expect((await h.wallets.loadWalletState(SELLER)).prepaidBalanceAmount).toBe("15.00");
+    };
+    const notCredited = async (h: ReturnType<typeof compose>) => {
+      const state = await h.wallets.loadWalletState(SELLER);
+      expect(state.prepaidBalanceAmount).toBe("15.00");
+      expect(state.prepaidRefundReservations[0]!.status).toBe("committed");
+    };
+
+    it("holds the failure for an operator, and credits nothing, while a report that the refund was paid is on record", async () => {
+      const h = compose();
+      await paidRefund(h);
+      h.payments.hold = "contradicted";
+      const event = refundFailed();
+      await h.deliver(event);
+      await h.deliver(event);
+      expect(h.payments.asked).toEqual(["wfp_1:wfr_1", "wfp_1:wfr_1"]);
+      expect(h.kept.held.map((row) => [row.fact.eventType, row.heldReason])).toEqual([
+        ["payments.wallet-funding-refund-failed", "refund-failure-contradicted"],
+      ]);
+      await notCredited(h);
+      // A held fact is never applied by itself, even when Payments later answers otherwise.
+      h.payments.hold = null;
+      h.wait(120);
+      expect(await h.catchUp()).toEqual({ applied: 0, held: 0, failed: 0 });
+      await notCredited(h);
+      // Only that fact is held: the funding's later facts still apply.
+      await h.deliver(dispute("lost"));
+      expect((await h.wallets.getPrepaidBalance(SELLER)).disputes).toEqual([
+        expect.objectContaining({ disputeId: "dp_1" }),
+      ]);
+      expect(h.kept.held).toHaveLength(1);
+      expect(h.kept.facts).toEqual([]);
+    });
+
+    it.each([
+      ["a report that it was paid has not been checked yet", "unverified" as const],
+      ["Payments cannot be asked", new Error("Payments read failed")],
+    ])("keeps the failure waiting, and credits nothing, while %s", async (_name, answer) => {
+      const h = compose();
+      await paidRefund(h);
+      h.payments.hold = answer;
+      await h.deliver(refundFailed());
+      expect(h.kept.facts.map((kept) => kept.eventType)).toEqual(["payments.wallet-funding-refund-failed"]);
+      expect(h.kept.attempts.map(([, attempts]) => attempts)).toEqual([1]);
+      await notCredited(h);
+      // It is tried again after the wait, and still credits nothing while the answer stands.
+      h.wait(2);
+      expect(await h.catchUp()).toEqual({ applied: 0, held: 0, failed: 1 });
+      await notCredited(h);
+      // Once Payments says nothing stands against the failure, the kept fact is applied once.
+      h.payments.hold = null;
+      h.wait(10);
+      expect(await h.catchUp()).toEqual({ applied: 1, held: 0, failed: 0 });
+      const state = await h.wallets.loadWalletState(SELLER);
+      expect(state.prepaidBalanceAmount).toBe("25.00");
+      expect(state.prepaidRefundReservations[0]!.status).toBe("credited");
+    });
+
+    it("holds a failure kept while turned off when the contradiction was recorded meanwhile", async () => {
+      const h = compose();
+      await h.deliver(captured());
+      await reserve(h.wallets);
+      h.setting.enabled = false;
+      await h.deliver(refunded());
+      await h.deliver(refundFailed());
+      h.payments.hold = "contradicted";
+      h.setting.enabled = true;
+      expect(await h.catchUp()).toEqual({ applied: 1, held: 1, failed: 0 });
+      await notCredited(h);
+      expect(h.kept.held.map((row) => row.heldReason)).toEqual(["refund-failure-contradicted"]);
+    });
+
+    it("does not return a failed refund to the balance where Payments is not bound", async () => {
+      const h = compose();
+      await paidRefund(h);
+      const unbound = buildSettlementWalletFundingSourceHandlers(h.wallets, h.kept.store, { now: h.now });
+      await unbound["payments.wallet-funding-refund-failed"]!(refundFailed());
+      expect(h.kept.facts.map((kept) => kept.eventType)).toEqual(["payments.wallet-funding-refund-failed"]);
+      await notCredited(h);
+      h.wait(120);
+      expect(await applyKeptWalletFundingFacts(h.wallets, h.kept.store, { limit: 10, now: h.now })).toEqual({
+        applied: 0,
+        held: 0,
+        failed: 1,
+      });
+      await notCredited(h);
+    });
+
     it("holds the fact with its funding when that funding was never credited here", async () => {
-      const { wallets, deliver, setting, kept } = compose({ enabled: false });
+      const { wallets, deliver, setting, kept, catchUp } = compose({ enabled: false });
       await deliver(captured());
       await deliver(refunded());
       await deliver(refundFailed());
       setting.enabled = true;
-      await applyKeptWalletFundingFacts(wallets, kept.store, { limit: 10 });
+      await catchUp(10);
       expect(kept.held.map((row) => row.fact.eventType)).toEqual([
         "payments.wallet-funding-captured",
         "payments.wallet-funding-refunded",
@@ -380,7 +475,9 @@ describe("settlement wallet funding source projection", () => {
 
   it("passes the fact's own figures and time to the wallet", async () => {
     const wallets = fakeWallets();
-    const handlers = buildSettlementWalletFundingSourceHandlers(wallets, createKeptFacts().store);
+    const handlers = buildSettlementWalletFundingSourceHandlers(wallets, createKeptFacts().store, {
+      refundHold: async () => null,
+    });
     await handlers["payments.wallet-funding-captured"]!(captured());
     await handlers["payments.wallet-funding-refunded"]!(refunded());
     await handlers["payments.wallet-funding-refund-failed"]!(refundFailed());

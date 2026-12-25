@@ -53,7 +53,11 @@ export type SettlementHostPorts = Readonly<{
   webhookTelemetry?: ProviderWebhookTelemetry;
   marketplaceLabelPostageActivation?: MarketplaceLabelPostageActivation;
   readCommittedManualPayoutReviewBadge?: CommittedManualPayoutReviewBadgeReader;
-  /** Payments' Wallet Funding Refunds that wait for a person, for the operator view of Prepaid Balance. */
+  /**
+   * Payments' Wallet Funding Refunds that wait for a person, for the operator view of Prepaid
+   * Balance, and Payments' answer to whether a failed refund may be returned to the balance.
+   * Unbound, a refund failure fact waits and credits nothing.
+   */
   walletFundingRefundAttention?: WalletFundingRefundAttentionPort;
 }>;
 

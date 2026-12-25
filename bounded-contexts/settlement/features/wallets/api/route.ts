@@ -2,7 +2,7 @@ import { parseTypedIdBoundary, TypedIdBoundaryDomainError } from "@chase-sets/ht
 import { t } from "@chase-sets/localization";
 import { Hono } from "hono";
 import type { SettlementApiEnv } from "../../../api";
-import type { WalletFundingRefundAttentionPort } from "./funding-refund-attention-port";
+import type { WalletFundingForeignRefundItem, WalletFundingRefundAttentionPort } from "./funding-refund-attention-port";
 import type { WalletServices } from "./runtime";
 
 function requireWalletAccess(
@@ -48,6 +48,35 @@ function requireWalletAccess(
   return { actor, response: null };
 }
 
+/** An operator's stated reason, bounded. Empty when the body gives none that can be kept. */
+async function operatorReason(request: { json(): Promise<unknown> }): Promise<string> {
+  const body = (await request.json().catch(() => ({}))) as { reason?: unknown } | null;
+  const reason = typeof body?.reason === "string" ? body.reason.trim() : "";
+  return reason.length <= 500 ? reason : "";
+}
+
+function foreignRefund(refund: WalletFundingForeignRefundItem) {
+  return {
+    processor_refund_reference: refund.processorRefundReference,
+    amount: refund.amount,
+    currency_code: refund.currencyCode,
+    status: refund.status,
+  };
+}
+
+/** Payments' refusals of an operator's request, as answers. Anything else is thrown on. */
+function fundingRefundRefusal(error: unknown): Readonly<{ body: object; status: 400 | 404 | 409 }> {
+  if (error instanceof TypedIdBoundaryDomainError) return { body: error.body, status: 400 };
+  const code = error && typeof error === "object" && "code" in error ? error.code : null;
+  if (code === "refund_not_found" || code === "refund_attention_not_found")
+    return { body: { error: { code } }, status: 404 };
+  if (code === "refund_recheck_reason_required" || code === "refund_attention_acknowledgement_invalid")
+    return { body: { error: { code } }, status: 400 };
+  // The refund is not one a recheck applies to, or something else moved it on while this ran.
+  if (typeof code === "string" && code.startsWith("refund_")) return { body: { error: { code } }, status: 409 };
+  throw error;
+}
+
 export function createWalletRoutes(services: WalletServices, fundingRefunds?: WalletFundingRefundAttentionPort) {
   const app = new Hono<SettlementApiEnv>();
 
@@ -68,7 +97,10 @@ export function createWalletRoutes(services: WalletServices, fundingRefunds?: Wa
    * Funding facts are still kept from a time Prepaid Balance was off, which of them are held for
    * an operator instead of being applied, and which keep failing and when they are tried again.
    * `wallet_funding_refund_attention` adds the Wallet Funding Refunds that wait for a person in
-   * Payments; it is null on a host where Payments is not bound.
+   * Payments. It is null when that read is not there, and `wallet_funding_refund_attention_status`
+   * says why: `unbound` on a host without Payments, `unavailable` when the read failed. Settlement's
+   * own items are returned either way. Matters an operator has acknowledged are left out unless
+   * `include_acknowledged=true` is asked for; the counts are the same either way.
    */
   app.get("/wallet/prepaid/attention", async (c) => {
     const access = requireWalletAccess(c, "payouts.reconcile");
@@ -80,7 +112,19 @@ export function createWalletRoutes(services: WalletServices, fundingRefunds?: Wa
       offset: Number(c.req.query("offset") ?? 0),
     };
     const result = await services.listOpenPrepaidItems(page);
-    const refunds = fundingRefunds ? await fundingRefunds.listAttention(page) : null;
+    let refunds: Awaited<ReturnType<WalletFundingRefundAttentionPort["listAttention"]>> | null = null;
+    let refundsStatus: "ok" | "unbound" | "unavailable" = fundingRefunds ? "ok" : "unbound";
+    if (fundingRefunds) {
+      try {
+        refunds = await fundingRefunds.listAttention({
+          ...page,
+          includeAcknowledged: c.req.query("include_acknowledged") === "true",
+        });
+      } catch {
+        // Settlement's own items are still shown when the Payments read fails.
+        refundsStatus = "unavailable";
+      }
+    }
     return c.json({
       prepaid_balance_enabled: services.prepaidBalanceEnabled(),
       kept_funding_fact_count: result.kept_funding_fact_count,
@@ -91,9 +135,11 @@ export function createWalletRoutes(services: WalletServices, fundingRefunds?: Wa
       items: result.items,
       total: result.total,
       count: result.items.length,
+      wallet_funding_refund_attention_status: refundsStatus,
       wallet_funding_refund_attention: refunds && {
         total: refunds.total,
         recorded_count: refunds.recordedTotal,
+        acknowledged_count: refunds.acknowledgedTotal,
         count: refunds.items.length,
         items: refunds.items.map((item) => ({
           kind: item.kind,
@@ -103,17 +149,23 @@ export function createWalletRoutes(services: WalletServices, fundingRefunds?: Wa
           reason: item.reason,
           processor_refund_reference: item.processorRefundReference,
           status: item.status,
+          operation_status: item.operationStatus,
           at: item.at,
+          attention_index: item.attentionIndex,
+          acknowledgement: item.acknowledgement,
+          foreign_refunds: item.foreignRefunds && item.foreignRefunds.map(foreignRefund),
+          live_refund_total: item.liveRefundTotal,
         })),
       },
     });
   });
 
   /**
-   * Has a refused Wallet Funding Refund creation looked at again when it is held because its payment
-   * has refunds the funding did not make. The operator names those refunds and says why they are
-   * not this refund. Payments then reads the processor again and settles only on what it says; the
-   * operator cannot choose the outcome. The reason and the named refunds are kept with the refund.
+   * Has a refused Wallet Funding Refund creation looked at again, now. Payments reads the processor
+   * again and settles only on what it says, by the same rules as its scheduled pass; the operator
+   * cannot choose the outcome or set a listed refund aside. Who asked and why is kept with the
+   * refund whether or not it stays held, and the answer shows the payment's other refunds that keep
+   * it held. Asked again for a refund that has moved on, it answers with where the refund stands.
    */
   app.post("/wallet/prepaid/funding-refunds/:fundingId/:refundId/recheck", async (c) => {
     const access = requireWalletAccess(c, "payouts.reconcile");
@@ -133,23 +185,15 @@ export function createWalletRoutes(services: WalletServices, fundingRefunds?: Wa
       );
     }
     if (!fundingRefunds) return c.json({ error: { code: "wallet_funding_refunds_unavailable" } }, 503);
-    const body = await c.req.json().catch(() => ({}));
-    const reason = typeof body.reason === "string" ? body.reason.trim() : "";
-    const references: unknown = body.acknowledged_refund_references ?? [];
-    if (
-      !reason ||
-      !Array.isArray(references) ||
-      references.length > 50 ||
-      !references.every((reference) => typeof reference === "string" && reference.trim())
-    )
-      return c.json({ error: { code: "validation_failed" } }, 400);
+    const reason = await operatorReason(c.req);
+    if (!reason) return c.json({ error: { code: "validation_failed" } }, 400);
     try {
       const refund = await fundingRefunds.recheckRejectedRefund(
         {
           fundingId: parseTypedIdBoundary(c.req.param("fundingId"), "wfp", "fundingId"),
           refundId: parseTypedIdBoundary(c.req.param("refundId"), "wfr", "refundId"),
           reason,
-          acknowledgedRefundReferences: references as readonly string[],
+          by: access.actor.userId,
         },
         context,
       );
@@ -158,14 +202,61 @@ export function createWalletRoutes(services: WalletServices, fundingRefunds?: Wa
         status: refund.status,
         exception: refund.exception ?? null,
         processor_refund_reference: refund.processorRefundReference,
+        foreign_refunds: (refund.otherRefunds?.foreignRefunds ?? []).map(foreignRefund),
+        live_refund_total: refund.otherRefunds?.liveRefundTotal ?? null,
+        recheck: refund.recheck ?? null,
       });
     } catch (error) {
-      if (error instanceof TypedIdBoundaryDomainError) return c.json(error.body, 400);
-      const code = error && typeof error === "object" && "code" in error ? error.code : null;
-      if (code === "refund_not_found") return c.json({ error: { code } }, 404);
-      if (code === "refund_recheck_not_applicable" || code === "refund_acknowledgement_reason_required")
-        return c.json({ error: { code } }, 409);
-      throw error;
+      const refusal = fundingRefundRefusal(error);
+      return c.json(refusal.body, refusal.status);
+    }
+  });
+
+  /**
+   * Records that an operator has taken on one recorded Wallet Funding Refund matter, named by its
+   * funding and its `attention_index`. The matter stays on record and still holds what it held; it
+   * is no longer counted as waiting. The first acknowledgement stands.
+   */
+  app.post("/wallet/prepaid/funding-refund-attention/:fundingId/:index/acknowledge", async (c) => {
+    const access = requireWalletAccess(c, "payouts.reconcile");
+    if (access.response) {
+      return access.response;
+    }
+    const context = c.get("context");
+    if (!context) {
+      return c.json(
+        {
+          error: {
+            code: "authentication_required",
+            message: t("settlement.features.wallets.api.route.authentication.context.missing"),
+          },
+        },
+        401,
+      );
+    }
+    if (!fundingRefunds) return c.json({ error: { code: "wallet_funding_refunds_unavailable" } }, 503);
+    const reason = await operatorReason(c.req);
+    const index = /^\d{1,6}$/.test(c.req.param("index")) ? Number(c.req.param("index")) : null;
+    if (!reason || index === null) return c.json({ error: { code: "validation_failed" } }, 400);
+    try {
+      const acknowledged = await fundingRefunds.acknowledgeAttention(
+        {
+          fundingId: parseTypedIdBoundary(c.req.param("fundingId"), "wfp", "fundingId"),
+          index,
+          reason,
+          by: access.actor.userId,
+        },
+        context,
+      );
+      return c.json({
+        funding_id: acknowledged.fundingId,
+        attention_index: acknowledged.index,
+        reason: acknowledged.reason,
+        acknowledgement: acknowledged.acknowledgement,
+      });
+    } catch (error) {
+      const refusal = fundingRefundRefusal(error);
+      return c.json(refusal.body, refusal.status);
     }
   });
 

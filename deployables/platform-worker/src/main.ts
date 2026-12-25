@@ -55,6 +55,7 @@ import {
   activateMarketplaceLabelPostage,
   applyKeptSettlementWalletFundingFacts,
   createMoneyMovementGateway,
+  createMountedWalletFundingRefundAttentionPort,
   createSettlementOperationsRecorder,
   createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
@@ -344,6 +345,7 @@ const readCommittedManualPayoutReviewBadge: SettlementServices["readCommittedMan
   ? createCommittedManualPayoutReviewBadgeReader(pools.identity)
   : undefined;
 const supportEvidenceCleanupHostPort = createSupportEvidenceCleanupHostPort(config, logger);
+const walletFundingRefundAttention = createMountedWalletFundingRefundAttentionPort(() => runtime?.services.payments);
 // Accepted offers become orders here, so the worker refuses an untaxed order the way the API does.
 const taxQuoteHostPort = createTaxQuoteHostPort(config);
 const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceLabelPostageActivation) =>
@@ -399,6 +401,9 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
             prepaidRefundAuthority: createSettlementPrepaidRefundAuthority(pools.settlement),
           } satisfies Readonly<{ prepaidRefundAuthority: PrepaidRefundAuthority }>)
         : {}),
+      // Before Settlement returns a failed refund to the balance from its fact, it asks Payments
+      // whether a report that the refund was paid stands against the failure.
+      ...(pools.settlement && pools.payments ? { walletFundingRefundAttention } : {}),
       ...({
         postagePolicyResolver: () => getActivePolicy(pools.ordering),
         productMeasureResolver: (ids) => listResolvedProductMeasuresByProductIds(pools.catalog, ids),
@@ -579,7 +584,7 @@ const discoveryCategory = await startDiscoveryCategoryNative({
 // on; with it off this reads nothing. A failure leaves them kept and does not stop the worker:
 // Settlement's payout reconciliation schedule and arriving facts apply them again.
 if (config.runtimeProfile !== "landing") {
-  await applyKeptSettlementWalletFundingFacts(pools.settlement)
+  await applyKeptSettlementWalletFundingFacts(pools.settlement, walletFundingRefundAttention)
     .then((result) => {
       if (result.applied > 0 || result.held > 0 || result.failed > 0) {
         logger.info("Applied wallet funding facts kept while Prepaid Balance was off.", {

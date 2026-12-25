@@ -461,7 +461,7 @@
     {
       "portName": "walletFundingRefundAttention",
       "providedBy": "payments",
-      "purpose": "List the Wallet Funding Refunds that wait for a person and have a held refused creation looked at again, for the operator view of Prepaid Balance."
+      "purpose": "List the Wallet Funding Refunds that wait for a person, have a held refused creation looked at again and acknowledge a recorded matter for the operator view of Prepaid Balance, and ask whether a failed refund may be returned to the balance before a refund failure fact is applied."
     },
     {
       "portName": "termsAcceptanceResolver",
@@ -1033,6 +1033,23 @@
       },
       "proof": {
         "authoritativeResponse": "evaluateNegativeBalanceCollections returns the command-owned escalated and skipped count snapshot.",
+        "tests": ["bounded-contexts/settlement/features/wallets/api/route.test.ts"]
+      }
+    },
+    {
+      "id": "settlement.wallet-funding-refund-operator-snapshots",
+      "owner": "settlement",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/settlement/features/wallets/api/route.ts:POST /wallet/prepaid/funding-refunds/:fundingId/:refundId/recheck",
+        "api-route:bounded-contexts/settlement/features/wallets/api/route.ts:POST /wallet/prepaid/funding-refund-attention/:fundingId/:index/acknowledge"
+      ],
+      "visibleDestination": {
+        "description": "An operator's recheck of a refused Wallet Funding Refund creation and an operator's acknowledgement of a recorded refund matter return what Payments holds for that refund or matter after the command, without waiting for a read model."
+      },
+      "proof": {
+        "authoritativeResponse": "recheckRejectedRefund returns the refund operation read from its funding stream after the processor was read and the recheck was recorded, and acknowledgeAttention returns the acknowledged matter read from the same stream.",
         "tests": ["bounded-contexts/settlement/features/wallets/api/route.test.ts"]
       }
     },

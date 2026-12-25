@@ -507,9 +507,12 @@ describeDb("Prepaid Balance on real Postgres", () => {
       disputeAmount: addMoney(requestedAmount, "0.89"),
       disputeFeeAmount: "15.00",
     });
+  /** What Payments says of a failed refund in these tests: nothing stands against it, unless set. */
+  const refundHold = { answer: null as "contradicted" | "unverified" | null };
+  const readRefundHold = async () => refundHold.answer;
   const reaction = () => {
     const kept = createKeptWalletFundingFactStore(pool);
-    const handlers = buildSettlementWalletFundingSourceHandlers(wallets(), kept);
+    const handlers = buildSettlementWalletFundingSourceHandlers(wallets(), kept, { refundHold: readRefundHold });
     return { kept, deliver: (event: ReturnType<typeof fundingFact>) => handlers[event.type]!(event) };
   };
   const prepaidEventTypes = async (accountId: AccountId = SELLER) =>
@@ -684,14 +687,58 @@ describeDb("Prepaid Balance on real Postgres", () => {
       });
       expect(await kept.count()).toBe(1);
       expect((await wallets().loadWalletState(SELLER)).prepaidBalanceAmount).toBe("15.00");
-      expect(await applyKeptWalletFundingFacts(wallets(), kept, { limit: 10 })).toEqual({
-        applied: 1,
-        held: 0,
-        failed: 0,
-      });
-      expect(await applyKeptWalletFundingFacts(wallets(), kept, { limit: 10 })).toMatchObject({ applied: 0 });
+      const options = { limit: 10, refundHold: readRefundHold };
+      expect(await applyKeptWalletFundingFacts(wallets(), kept, options)).toEqual({ applied: 1, held: 0, failed: 0 });
+      expect(await applyKeptWalletFundingFacts(wallets(), kept, options)).toMatchObject({ applied: 0 });
       expect((await wallets().loadWalletState(SELLER)).prepaidBalanceAmount).toBe("25.00");
       expect(await kept.count()).toBe(0);
+    });
+
+    it("holds a kept failure fact for an operator, apart from its funding, when its refund is contradicted", async () => {
+      await fund("wfp_1", "25.00");
+      const authority = await reserveBoth();
+      await authority.commit(paid("wfr_1", "10.00"));
+      const { kept, deliver } = reaction();
+      await turnedOff(async () => {
+        await deliver(refundFailedFact("wfp_1", "25.00", "wfr_1", "10.00"));
+      });
+      refundHold.answer = "contradicted";
+      try {
+        const options = { limit: 10, refundHold: readRefundHold };
+        expect(await applyKeptWalletFundingFacts(wallets(), kept, options)).toEqual({ applied: 0, held: 1, failed: 0 });
+        expect((await wallets().loadWalletState(SELLER)).prepaidBalanceAmount).toBe("15.00");
+        const open = await wallets().listOpenPrepaidItems({ limit: 10, offset: 0 });
+        expect(open.held_funding_facts.map((held) => [held.event_type, held.funding_id, held.held_reason])).toEqual([
+          ["payments.wallet-funding-refund-failed", "wfp_1", "refund-failure-contradicted"],
+        ]);
+        // The funding itself is not held: another refund of it is still committed from its fact.
+        await deliver(refundedFact("wfp_1", "25.00", "wfr_2", "5.00"));
+        const state = await wallets().loadWalletState(SELLER);
+        expect(state.prepaidBalanceAmount).toBe("10.00");
+        expect(
+          state.prepaidRefundReservations.map((reservation) => [reservation.refundId, reservation.status]),
+        ).toEqual([
+          ["wfr_1", "committed"],
+          ["wfr_2", "committed"],
+        ]);
+        // Without the reader the fact waits: nothing is credited by a host that cannot ask Payments.
+        await kept.keep({
+          eventId: "evt_unbound",
+          eventType: "payments.wallet-funding-refund-failed",
+          accountId: SELLER,
+          fundingId: "wfp_1",
+          data: refundFailedFact("wfp_1", "25.00", "wfr_2", "5.00").data as never,
+          context,
+        });
+        expect(await applyKeptWalletFundingFacts(wallets(), kept, { limit: 10 })).toEqual({
+          applied: 0,
+          held: 0,
+          failed: 1,
+        });
+        expect((await wallets().loadWalletState(SELLER)).prepaidBalanceAmount).toBe("10.00");
+      } finally {
+        refundHold.answer = null;
+      }
     });
   });
 

@@ -46,6 +46,23 @@ export type WalletFundingFact = {
 export const KEPT_FACT_HOLD_REASON = "refund-without-reservation";
 
 /**
+ * Why a refund's failure fact is set aside: Payments has a report on record that the refund was
+ * paid after all, so returning its money to the balance could leave it in two places. Only that
+ * fact is held. The funding's other facts still apply.
+ */
+export const REFUND_FAILURE_CONTRADICTED_HOLD_REASON = "refund-failure-contradicted";
+
+/**
+ * Asks Payments whether a failed refund's money may be returned to the balance now. `contradicted`:
+ * a report that the refund was paid is on record against the failure. `unverified`: such a report
+ * has arrived and the processor has not been read for it yet. Null: nothing stands against it.
+ */
+export type WalletFundingRefundHoldReader = (
+  fundingId: string,
+  refundId: string,
+) => Promise<"contradicted" | "unverified" | null>;
+
+/**
  * Facts that arrived while Prepaid Balance was turned off, or behind a fact of their account that
  * could not be applied yet. They are kept in arrival order and applied, oldest first, once it is
  * turned on. A fact is removed only after it has been applied. A held fact stays until an operator
@@ -70,7 +87,7 @@ export type KeptWalletFundingFactStore = Readonly<{
   waitsAfterFailure(accountId: string, now: string): Promise<boolean>;
   /** Records that this account's oldest waiting fact could not be applied at `now`. */
   recordFailure(accountId: string, now: string): Promise<void>;
-  /** The fundings of this account that have a held fact. */
+  /** The fundings of this account that are held as a whole (see `KEPT_FACT_HOLD_REASON`). */
   listHeldFundingIds(accountId: string): Promise<readonly string[]>;
   hold(eventId: string, heldReason: string): Promise<void>;
   remove(eventId: string): Promise<void>;
@@ -164,8 +181,8 @@ export function createKeptWalletFundingFactStore(db: PgQueryable): KeptWalletFun
     async listHeldFundingIds(accountId) {
       const result = await db.query<{ funding_id: string }>(
         `SELECT DISTINCT funding_id FROM settlement_wallet_funding_kept_facts
-         WHERE account_id = $1 AND held_reason IS NOT NULL`,
-        [accountId],
+         WHERE account_id = $1 AND held_reason = $2`,
+        [accountId, KEPT_FACT_HOLD_REASON],
       );
       return result.rows.map((row) => row.funding_id);
     },
@@ -291,13 +308,32 @@ export type KeptWalletFundingFactsResult = Readonly<{ applied: number; held: num
  * (see `KEPT_FACT_HOLD_REASON`). That funding is not credited. Its facts, and any later fact about
  * it, are held for an operator instead, and the account's other fundings still apply.
  *
- * A failure while the waiting facts are applied is thrown as `WaitingFactsFailed`, so a caller can
- * tell it from a failure of `arriving` itself.
+ * A refund's failure fact is applied only when Payments says nothing stands against it (see
+ * `WalletFundingRefundHoldReader`). With a contradiction on record that one fact is held for an
+ * operator. While a report is unchecked, or Payments cannot be asked, the fact waits: it is kept
+ * and tried again, with the account's later facts behind it, and credits nothing meanwhile.
+ *
+ * A failure while the waiting facts are applied, and a failure fact that has to wait, are thrown as
+ * `WaitingFactsFailed`, so a caller can tell them from a failure of `arriving` itself.
  */
 class WaitingFactsFailed extends Error {
   constructor(readonly reason: unknown) {
     super("An account's kept wallet funding facts could not be applied.");
   }
+}
+
+/** Whether a fact may be applied now, must be held for an operator, or (thrown) has to wait. */
+async function refundFailureGate(
+  fact: WalletFundingFact,
+  refundHold: WalletFundingRefundHoldReader | undefined,
+): Promise<"apply" | "hold"> {
+  if (fact.eventType !== "payments.wallet-funding-refund-failed") return "apply";
+  if (!refundHold) throw new Error("A failed refund is not returned to the balance while Payments cannot be asked.");
+  const hold = await refundHold(fact.fundingId, fact.data.refundId);
+  if (hold === "contradicted") return "hold";
+  if (hold !== null)
+    throw new Error("A failed refund is not returned to the balance while a report that it was paid is unchecked.");
+  return "apply";
 }
 
 async function applyAccountFacts(
@@ -306,6 +342,7 @@ async function applyAccountFacts(
   accountId: string,
   arriving: WalletFundingFact | null,
   tally: { applied: number; held: number },
+  refundHold: WalletFundingRefundHoldReader | undefined,
 ): Promise<void> {
   const waiting = await kept.listForAccount(accountId);
   const heldFundingIds = new Set(await kept.listHeldFundingIds(accountId));
@@ -330,6 +367,11 @@ async function applyAccountFacts(
         tally.held += 1;
         continue;
       }
+      if ((await refundFailureGate(fact, refundHold)) === "hold") {
+        await kept.hold(fact.eventId, REFUND_FAILURE_CONTRADICTED_HOLD_REASON);
+        tally.held += 1;
+        continue;
+      }
       await applyWalletFundingFact(wallets, fact);
       await kept.remove(fact.eventId);
       tally.applied += 1;
@@ -341,6 +383,18 @@ async function applyAccountFacts(
   if (!arriving) return;
   if (heldFundingIds.has(arriving.fundingId)) {
     await kept.keep(arriving, KEPT_FACT_HOLD_REASON);
+    tally.held += 1;
+    return;
+  }
+  let gate: "apply" | "hold";
+  try {
+    gate = await refundFailureGate(arriving, refundHold);
+  } catch (error) {
+    // Kept and tried again, like a fact behind one that failed. It is not a fault of the event.
+    throw new WaitingFactsFailed(error);
+  }
+  if (gate === "hold") {
+    await kept.keep(arriving, REFUND_FAILURE_CONTRADICTED_HOLD_REASON);
     tally.held += 1;
     return;
   }
@@ -367,6 +421,8 @@ export async function applyKeptWalletFundingFacts(
     limit: number;
     onFailure?: (accountId: string, error: unknown) => void;
     now?: () => Date;
+    /** Without it a refund's failure fact waits and credits nothing. */
+    refundHold?: WalletFundingRefundHoldReader;
   }>,
 ): Promise<KeptWalletFundingFactsResult> {
   if (!wallets.prepaidBalanceEnabled()) return { applied: 0, held: 0, failed: 0 };
@@ -375,7 +431,7 @@ export async function applyKeptWalletFundingFacts(
   let failed = 0;
   for (const accountId of await kept.listDueAccounts(options.limit, now())) {
     try {
-      await applyAccountFacts(wallets, kept, accountId, null, tally);
+      await applyAccountFacts(wallets, kept, accountId, null, tally, options.refundHold);
     } catch (error) {
       failed += 1;
       await kept.recordFailure(accountId, now());
@@ -397,7 +453,8 @@ export async function applyKeptWalletFundingFacts(
  * - refund failed: returns a committed refund's money to its lot through the same command the refund
  *   authority uses. Payments reports it after the refund's own fact, so the commit is decided first.
  *   A report that matches no exact committed reservation is recorded as an exception and credits
- *   nothing.
+ *   nothing. Before any credit Payments is asked whether a report that the refund was paid stands
+ *   against the failure (`options.refundHold`); see `applyAccountFacts` for what follows.
  * - dispute lost: records the disputed amount and the processor's dispute fee to be taken back.
  *   An opened or won dispute moves no money and is not kept.
  *
@@ -416,7 +473,7 @@ export async function applyKeptWalletFundingFacts(
 export function buildSettlementWalletFundingSourceHandlers(
   wallets: WalletFundingSourcePort,
   kept: KeptWalletFundingFactStore,
-  options: Readonly<{ now?: () => Date }> = {},
+  options: Readonly<{ now?: () => Date; refundHold?: WalletFundingRefundHoldReader }> = {},
 ): ProjectorHandlerMap {
   const now = () => (options.now?.() ?? new Date()).toISOString();
   const handle = async (fact: WalletFundingFact) => {
@@ -428,7 +485,7 @@ export function buildSettlementWalletFundingSourceHandlers(
       await kept.keep(fact);
     } else {
       try {
-        await applyAccountFacts(wallets, kept, fact.accountId, fact, { applied: 0, held: 0 });
+        await applyAccountFacts(wallets, kept, fact.accountId, fact, { applied: 0, held: 0 }, options.refundHold);
       } catch (error) {
         if (!(error instanceof WaitingFactsFailed)) throw error;
         await kept.keep(fact);
@@ -438,6 +495,7 @@ export function buildSettlementWalletFundingSourceHandlers(
     await applyKeptWalletFundingFacts(wallets, kept, {
       limit: KEPT_ACCOUNTS_PER_ARRIVAL,
       ...(options.now ? { now: options.now } : {}),
+      ...(options.refundHold ? { refundHold: options.refundHold } : {}),
     });
   };
   const identity = (
@@ -463,6 +521,13 @@ export function buildSettlementWalletFundingSourceHandlers(
   });
 }
 
+/** The hold reader as an option, from the port a host binds. Without the port there is none. */
+export function walletFundingRefundHoldOption(
+  port: Readonly<{ refundSettlementHold: WalletFundingRefundHoldReader }> | undefined,
+): Readonly<{ refundHold?: WalletFundingRefundHoldReader }> {
+  return port ? { refundHold: (fundingId, refundId) => port.refundSettlementHold(fundingId, refundId) } : {};
+}
+
 /** Accounts with kept facts one worker start catches up. More follow on the schedule. */
 const KEPT_ACCOUNTS_PER_START = 500;
 
@@ -471,8 +536,13 @@ const KEPT_ACCOUNTS_PER_START = 500;
  * changed by a deployment, which restarts every worker, so this picks up the captured fundings that
  * arrived while it was off without waiting for the schedule.
  */
-export function applyKeptWalletFundingFactsAtStart(wallets: WalletFundingSourcePort, db: PgQueryable) {
+export function applyKeptWalletFundingFactsAtStart(
+  wallets: WalletFundingSourcePort,
+  db: PgQueryable,
+  refundHold?: WalletFundingRefundHoldReader,
+) {
   return applyKeptWalletFundingFacts(wallets, createKeptWalletFundingFactStore(db), {
     limit: KEPT_ACCOUNTS_PER_START,
+    ...(refundHold ? { refundHold } : {}),
   });
 }
