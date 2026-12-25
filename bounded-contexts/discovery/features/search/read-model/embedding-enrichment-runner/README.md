@@ -6,7 +6,8 @@ that have no vector for the text they have now, or one of another model, sends t
 texts to Voyage in one request and stores the vectors it answers with.
 
 This crate selects nothing. A host runs the job by naming it, and names the Voyage
-account with `chase_sets_discovery_voyage::keep` before the first pass.
+account with `chase_sets_discovery_voyage::keep` before the first pass. The worker's
+native host does both when `WORKER_NATIVE_JOBS` lists the job, which is empty by default.
 
 ## Sharing the table
 
@@ -45,6 +46,10 @@ A pass counts the items it read, those Voyage answered for and the vectors it st
 
 A pass can take most of its minute when Voyage is slow. Until it ends it holds back the
 other native jobs that wait on another service, and no projection.
+
+The worker asks Discovery whether a text waits before it takes the host, and while none
+does it asks again at each poll (`WORKER_POLL_INTERVAL_MS`). That reads the active items
+as the incumbent's select does: no index narrows either.
 
 ## Evidence and cutover
 

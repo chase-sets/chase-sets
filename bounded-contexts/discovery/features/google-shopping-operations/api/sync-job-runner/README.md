@@ -10,8 +10,9 @@ do.
   row Google was sent and still has.
 
 This crate selects nothing. A host runs a job by naming it, and gives both their settings
-with `keep` before the first pass. The mode is part of what a job is queued with, so a
-host in dry-run mode queues dry runs only.
+with `keep` before the first pass. The worker's native host does both when
+`WORKER_NATIVE_JOBS` lists a job, which is empty by default. The mode is part of what a
+job is queued with, so a host in dry-run mode queues dry runs only.
 
 The crate also holds what a lane decides about one feed row: what to ask Google, what the
 row then keeps and what the job counts (`rows`, `issues` and `progress`). No lane runs

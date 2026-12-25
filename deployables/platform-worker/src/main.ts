@@ -553,6 +553,18 @@ const discoveryCategory = await startDiscoveryCategoryNative({
         },
       }
     : {}),
+  // The account this worker embeds search texts with, likewise only with the job that
+  // asks Voyage. Without a key this worker embeds none.
+  ...(config.discoverySearchEmbeddings.apiKey === null
+    ? {}
+    : { voyage: { ...config.discoverySearchEmbeddings, apiKey: config.discoverySearchEmbeddings.apiKey } }),
+  // What this worker's Google Shopping schedules queue, only with a job that queues it.
+  googleShopping: {
+    mode: config.googleMerchant.dryRun ? "dry-run" : "live",
+    maintenanceBatchSize: config.googleShoppingMaintenanceBatchSize,
+    refreshWindowDays: config.googleShoppingRefreshWindowDays,
+    diagnosticsBatchSize: config.googleShoppingDiagnosticsBatchSize,
+  },
   // How this worker sends email; the host is told only with a job that sends
   // notifications. Without it such a job stays here.
   ...(nativeJobEmail ? { email: nativeJobEmail } : {}),
