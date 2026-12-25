@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
 import { looseFolds } from "./closed-folds.mjs";
+import { coveredStops } from "./covered-stops.mjs";
 import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { readerZone, timesAreTheReaders, zoneIsKnown } from "./reader-zone.mjs";
@@ -1705,6 +1706,50 @@ async function foldedSummaries(js, theme, forcedColors = "none") {
   await page.context().close();
 }
 
+/** Every page that keeps a bar on a phone's screen: tabbing down it, no bar covers the control with focus. */
+async function focusStaysInSight(js) {
+  const page = await open(js, "reduce", "light");
+  const shipping = "/account/sales/shipments";
+  const covered = [];
+  for (const [name, session, path] of [
+    ["cart", "collector", "/account/cart"],
+    ["checkout", "payer", "/checkout/buy/session/chk_1"],
+    ["payment", "payer", "/account/payments/pay_1"],
+    ["payment start", "payer", "/account/payments/new?orderIds=ord_pay"],
+    ["Sell List", "trader", "/account/sell-list"],
+    [
+      "seller checkout",
+      "trader",
+      "/checkout/sell/session/chk_one?readinessSnapshotId=srs_1&readinessSourceRevision=rev_7",
+    ],
+    ["offer match", "trader", "/account/offers/matches/off_ready"],
+    ["packing", "shipper", shipping + "/shp_full/packing"],
+    ["pick list", "shipper", shipping + "/pick-list"],
+    ["buying labels", "shipper", shipping + "/postage"],
+    ["adding stock", "intake_two", "/account/inventory/add"],
+  ]) {
+    await page.context().addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
+    // A phone's screen with the browser's own bars on it.
+    for (const [width, height] of [
+      [390, 664],
+      [320, 568],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await visit(page, path);
+      if (name === "adding stock") {
+        await page.locator("main").getByRole("searchbox").fill("time");
+        await page.keyboard.press("Enter");
+        await expect(page.getByRole("textbox", { name: /^Copies of / })).toHaveCount(49);
+      }
+      const found = await coveredStops(page);
+      assert(found.stops > 2, `${name} was tabbed through at ${width}: ${found.stops} controls`);
+      covered.push(...found.covered.map((stop) => `${name} at ${width}: ${stop}`));
+    }
+  }
+  assert.deepEqual(covered, [], "a focused control is under a bar");
+  await page.context().close();
+}
+
 /** A payment's status redraws its page. A summary the buyer had open stays open. */
 async function foldedSummaryOutlivesARedraw(theme) {
   const page = await open(true, "reduce", theme);
@@ -2277,6 +2322,8 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
 }
 
 try {
+  await focusStaysInSight(true);
+  await focusStaysInSight(false);
   await reviewsAndSignIn(true, "light");
   await reviewsAndSignIn(false, "dark");
   await reviewsAndSignIn(true, "dark", "active");
