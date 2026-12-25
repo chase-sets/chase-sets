@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { parseProcessorSetupSessionCancellationResult, type PaymentProcessorGateway } from ".";
+import {
+  parseProcessorSetupSessionCancellationResult,
+  processorRefundUpdate,
+  type PaymentProcessorGateway,
+  type PaymentProcessorWebhookEvent,
+} from ".";
 
 describe("payment processing contract", () => {
   it("keeps the processor port provider-neutral", () => {
@@ -108,5 +113,77 @@ describe("payment processing contract", () => {
     { outcome: "refused", reason: "unexpected-status", httpStatus: 200, error: { message: "raw" } },
   ])("refuses non-contract setup-session cancellation value %#", (value) => {
     expect(parseProcessorSetupSessionCancellationResult(value)).toBeNull();
+  });
+});
+
+describe("refund updates from the processor", () => {
+  const refundEvent = (patch: Partial<PaymentProcessorWebhookEvent> = {}): PaymentProcessorWebhookEvent => ({
+    eventId: "evt_synthetic",
+    kind: "payment-refunded",
+    processorName: "stripe",
+    processorPaymentKind: "payment-intent",
+    processorPaymentReference: "pi_synthetic",
+    providerObjectReference: "re_synthetic",
+    processorRefundReference: "re_synthetic",
+    refundId: "rfd_synthetic",
+    amount: "4.00",
+    currencyCode: "usd",
+    internalPaymentId: "pay_synthetic" as never,
+    processorStatus: "succeeded",
+    failureCode: null,
+    failureMessage: null,
+    occurredAt: "2026-06-01T00:00:00.000Z",
+    ...patch,
+  });
+
+  it("reads one refund with its own ids, amount and status", () => {
+    expect(processorRefundUpdate(refundEvent())).toStrictEqual({
+      eventId: "evt_synthetic",
+      processorName: "stripe",
+      refundId: "rfd_synthetic",
+      processorRefundReference: "re_synthetic",
+      processorPaymentReference: "pi_synthetic",
+      internalPaymentId: "pay_synthetic",
+      amount: "4.00",
+      currencyCode: "usd",
+      status: "succeeded",
+      failureReason: null,
+      occurredAt: "2026-06-01T00:00:00.000Z",
+    });
+  });
+
+  it.each([
+    ["failed", "failed"],
+    ["canceled", "cancelled"],
+    ["cancelled", "cancelled"],
+  ] as const)("carries the processor's reason for a %s refund", (processorStatus, status) => {
+    expect(processorRefundUpdate(refundEvent({ processorStatus, failureCode: "insufficient_funds" }))).toMatchObject({
+      status,
+      failureReason: "insufficient_funds",
+    });
+  });
+
+  it.each([
+    ["pending", "pending"],
+    ["requires_action", "unknown"],
+    ["something_new", "unknown"],
+  ] as const)("reads a %s refund as %s, with no failure reason", (processorStatus, status) => {
+    expect(processorRefundUpdate(refundEvent({ processorStatus, failureCode: "insufficient_funds" }))).toMatchObject({
+      status,
+      failureReason: null,
+    });
+  });
+
+  it("falls back to the provider object when the refund reference is not set apart", () => {
+    expect(
+      processorRefundUpdate(refundEvent({ processorRefundReference: null, refundId: null, internalPaymentId: null })),
+    ).toMatchObject({ processorRefundReference: "re_synthetic", refundId: null, internalPaymentId: null });
+  });
+
+  it("reads nothing from another kind of event or from a refund without a reference", () => {
+    expect(processorRefundUpdate(refundEvent({ kind: "payment-captured" }))).toBeNull();
+    expect(
+      processorRefundUpdate(refundEvent({ processorRefundReference: null, providerObjectReference: null })),
+    ).toBeNull();
   });
 });

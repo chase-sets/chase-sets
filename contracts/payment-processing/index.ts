@@ -317,6 +317,26 @@ export type ProcessorRefundResult = Readonly<{
   status: "succeeded" | "failed" | "cancelled" | "pending" | "unknown";
 }>;
 
+/**
+ * One refund as the processor last reported it: its own ids, its amount and where it stands. A
+ * refund the processor failed or cancelled did not reach the buyer, and carries the processor's
+ * reason when it gave one.
+ */
+export type ProcessorRefundUpdate = Readonly<{
+  eventId: string;
+  processorName: PaymentProcessorName;
+  /** The refund id its request carried, when the processor still reports it. */
+  refundId: string | null;
+  processorRefundReference: string;
+  processorPaymentReference: string;
+  internalPaymentId: ProcessorPaymentId | null;
+  amount: string | null;
+  currencyCode: PaymentCurrencyCode | null;
+  status: ProcessorRefundResult["status"];
+  failureReason: string | null;
+  occurredAt: string;
+}>;
+
 export type ProcessorDisputeEvidence = Readonly<{
   customerEmailAddress?: string | null;
   customerName?: string | null;
@@ -395,6 +415,45 @@ export type PaymentProcessorWebhookEvent = Readonly<{
   processorSetupReference?: string | null;
   setupIntentReference?: string | null;
 }>;
+
+/**
+ * Reads a refund update out of a processor event. Null when the event is not about a refund or
+ * names no refund. A status this contract does not know reads as `unknown`, never as a success or
+ * a failure.
+ */
+export function processorRefundUpdate(event: PaymentProcessorWebhookEvent): ProcessorRefundUpdate | null {
+  if (event.kind !== "payment-refunded") return null;
+  const processorRefundReference = event.processorRefundReference ?? event.providerObjectReference ?? null;
+  if (!processorRefundReference) return null;
+  const status = processorRefundStatus(event.processorStatus);
+  return {
+    eventId: event.eventId,
+    processorName: event.processorName,
+    refundId: event.refundId ?? null,
+    processorRefundReference,
+    processorPaymentReference: event.processorPaymentReference,
+    internalPaymentId: event.internalPaymentId ?? null,
+    amount: event.amount ?? null,
+    currencyCode: event.currencyCode ?? null,
+    status,
+    failureReason: status === "failed" || status === "cancelled" ? event.failureCode : null,
+    occurredAt: event.occurredAt,
+  };
+}
+
+function processorRefundStatus(processorStatus: string): ProcessorRefundUpdate["status"] {
+  switch (processorStatus) {
+    case "succeeded":
+    case "failed":
+    case "pending":
+      return processorStatus;
+    case "canceled":
+    case "cancelled":
+      return "cancelled";
+    default:
+      return "unknown";
+  }
+}
 
 export interface PaymentProcessorGateway {
   getPublicConfiguration(): PaymentProcessorPublicConfig;

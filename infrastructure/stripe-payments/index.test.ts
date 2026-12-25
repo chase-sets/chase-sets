@@ -2419,6 +2419,67 @@ describe("Stripe payment processor gateway", () => {
         vi.unstubAllGlobals();
       }
     });
+
+    const refundEvent = (type: string, status: string, patch: Record<string, unknown> = {}) => {
+      const timestamp = Math.floor(Date.now() / 1000);
+      const rawBody = JSON.stringify({
+        id: "evt_synthetic",
+        type,
+        created: timestamp,
+        data: {
+          object: {
+            ...refund("re_synthetic", 400, status, { ...own, order_ids: "ord_synthetic" }),
+            ...patch,
+          },
+        },
+      });
+      return { rawBody, signatureHeader: signature(rawBody, "whsec_test", timestamp) };
+    };
+    const webhookGateway = () =>
+      createStripePaymentProcessorGateway({
+        secretKey: "sk_test",
+        publishableKey: "pk_test",
+        webhookSecret: "whsec_test",
+        apiBaseUrl: "https://stripe.test",
+        webhookToleranceSeconds: 1_000,
+      });
+
+    it.each([
+      ["refund.updated", "failed", "insufficient_funds"],
+      ["refund.failed", "failed", "lost_or_stolen_card"],
+      ["refund.updated", "canceled", "merchant_request"],
+    ])(
+      "reports a refund of an order payment that ended as %s %s, with its own ids and the processor's reason",
+      async (type, status, reason) => {
+        const event = await webhookGateway().parseWebhook(refundEvent(type, status, { failure_reason: reason }));
+
+        expect(event).toMatchObject({
+          eventId: "evt_synthetic",
+          kind: "payment-refunded",
+          processorPaymentReference: "pi_synthetic",
+          processorRefundReference: "re_synthetic",
+          refundId: "rfd_synthetic",
+          internalPaymentId: "pay_synthetic",
+          amount: "4.00",
+          processorStatus: status,
+          failureCode: reason,
+          failureMessage: null,
+        });
+      },
+    );
+
+    it("carries no reason for a refund that has not failed, or a reason that is not a plain code", async () => {
+      await expect(
+        webhookGateway().parseWebhook(refundEvent("refund.updated", "succeeded", { failure_reason: "declined" })),
+      ).resolves.toMatchObject({ processorStatus: "succeeded", failureCode: null });
+      await expect(
+        webhookGateway().parseWebhook(refundEvent("refund.failed", "failed", { failure_reason: "Card was closed." })),
+      ).resolves.toMatchObject({ processorStatus: "failed", failureCode: null });
+      await expect(webhookGateway().parseWebhook(refundEvent("refund.failed", "failed"))).resolves.toMatchObject({
+        processorStatus: "failed",
+        failureCode: null,
+      });
+    });
   });
 
   it("captures synchronous paid Checkout Session completion webhooks", async () => {

@@ -1248,13 +1248,13 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
     case "charge.refunded":
       return null;
     case "refund.created":
+    case "refund.failed":
     case "refund.updated": {
-      if (
-        (processorStatus === "failed" || processorStatus === "canceled" || processorStatus === "cancelled") &&
-        !internalPaymentId?.startsWith("wfp_")
-      ) {
-        return null;
-      }
+      // Every refund update is reported, whatever its status and whichever payment it refunds. A
+      // refund Stripe failed or cancelled keeps that status, and `failureCode` carries Stripe's
+      // reason for it. Stripe can report one failure twice, as an update and as a failure, so a
+      // consumer must take the same update more than once. Only a consumer that knows the refund
+      // may decide what its status means.
       const refundPaymentReference =
         stripeObjectReference(paymentObject.payment_intent) ??
         stripeObjectReference(paymentObject.charge) ??
@@ -1274,7 +1274,7 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
         currencyCode: paymentObject.currency?.toLowerCase() === "usd" ? "usd" : null,
         internalPaymentId,
         processorStatus,
-        failureCode: null,
+        failureCode: refundFailureReason(paymentObject, processorStatus),
         failureMessage: null,
         occurredAt,
       };
@@ -2682,6 +2682,16 @@ export function createStripePaymentProcessorGateway(
       return mapped;
     },
   };
+}
+
+/**
+ * Stripe's reason for a refund it failed or cancelled, such as `insufficient_funds`. A refund in
+ * any other status has none, and neither does a reason that is not a plain code.
+ */
+function refundFailureReason(refund: unknown, status: string): string | null {
+  if (status !== "failed" && status !== "canceled" && status !== "cancelled") return null;
+  const reason = (refund as { failure_reason?: unknown } | null)?.failure_reason;
+  return typeof reason === "string" && /^[a-z][a-z0-9_]{0,127}$/.test(reason) ? reason : null;
 }
 
 type SetupCancellationWriteObservation =
