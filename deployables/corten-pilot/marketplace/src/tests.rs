@@ -10002,7 +10002,9 @@ async fn a_change_to_an_account_draws_its_standing_and_listings_again_and_not_it
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/accounts/chase-sets?role=seller&page=2", None)).await;
     assert!(
-        html.contains(r#"<corten-live src="/accounts/acc_chase/live?role=seller&amp;page=2&amp;count=2&amp;clock=UTC"></corten-live>"#),
+        html.contains(
+            r#"<corten-live src="/accounts/acc_chase/live?role=seller&amp;page=2&amp;count=2&amp;clock=UTC"></corten-live>"#
+        ),
         "{html}"
     );
     let events = pilot.events(get("/accounts/acc_chase/live?role=seller&page=2&count=2", None), 1).await;

@@ -350,7 +350,7 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScree
                 }
                 match &said.confirmation {
                     Some(confirmation) => { <Confirm t={t} p={p} currency={currency} confirmation={confirmation} /> }
-                    None => { <Request t={t} p={p} screen={screen} /> }
+                    None => { <Request t={t} p={p} clock={clock} screen={screen} /> }
                 }
                 <section class={Part} aria-labelledby="money-payouts-title">
                     <h2 id="money-payouts-title" class={PartTitle}>{p.money_payouts_title()}</h2>
@@ -387,7 +387,7 @@ const PAUSED: &str = "recent-payout-failure";
 /// Request a payout: the form, or why there is none to fill in and where to fix it. After a failed
 /// payout there is none until the time Settlement gives.
 #[component(css = MoneyPage)]
-fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
+fn Request<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScreen) -> impl Render {
     let f = MoneyInput::FIELDS;
     let e = Within::none(PayoutFormId);
     let currency = screen.wallet.currency_code.as_str();
@@ -475,7 +475,7 @@ fn Request<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Render {
                         <p data-payout-pause>
                             {p.money_look_wait()}
                             if let Some(until) = until {
-                                " "{p.money_request_paused_until(&date_time(t, until))}
+                                " "{p.money_request_paused_until(&clock.moment(until))}
                             }
                         </p>
                     }

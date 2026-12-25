@@ -387,7 +387,7 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScre
             }
         </section>
         <MandateForm t={t} p={p} screen={screen} />
-        <WebhookForm t={t} p={p} screen={screen} />
+        <WebhookForm t={t} p={p} clock={clock} screen={screen} />
         <section class={Part} aria-labelledby="activity-title">
             <h2 id="activity-title" class={PartTitle}>{t.detail_activity()}</h2>
             match &screen.activity {
@@ -529,7 +529,7 @@ fn MandateForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Rend
 
 /// The webhook's form, its secret's preview, and a new secret once.
 #[component(css = AgentsPage)]
-fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Render {
+fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScreen) -> impl Render {
     let id = screen.detail.authorization.id.as_str();
     let f = WebhookInput::FIELDS;
     let posted = match &screen.posted {
@@ -543,7 +543,12 @@ fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Rend
     let problem = current
         .filter(|_| !paused && screen.detail.authorization.status == "active")
         .and_then(|w| w.delivery_problem.as_ref())
-        .and_then(|problem| Some((problem_words(p, problem)?, when(t, &problem.at))));
+        .and_then(|problem| {
+            Some((
+                problem_words(p, problem)?,
+                clock.known_moment(&problem.at).unwrap_or_else(|| t.value_date_unavailable().to_owned()),
+            ))
+        });
     html! {
         <section class={Part} aria-labelledby="webhook-title">
             <h2 id="webhook-title" class={PartTitle}>{t.detail_webhook()}</h2>
