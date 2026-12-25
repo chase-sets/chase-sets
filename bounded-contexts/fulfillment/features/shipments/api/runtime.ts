@@ -122,6 +122,7 @@ const unknownPurchaseWaitMs = 30 * 60 * 1000;
 
 const refusedBeforeBuying = "refused-before-buying";
 const providerNotPurchased = "provider-not-purchased";
+const postageAccountChanged = "postage-account-changed";
 const unboughtReasons: ReadonlySet<string> = new Set([refusedBeforeBuying, providerNotPurchased]);
 const labelNotNeeded = "This shipment no longer needs the label from this purchase. You were not charged for it.";
 
@@ -579,6 +580,8 @@ async function findSubjectForPostageProviderEvent(
         AND authority.seller_account_id = operation.seller_account_id
        WHERE $3::boolean
          AND operation.operation_kind IN ('void-label', 'orphan-label-void')
+         -- The shipment used this label after all, so its refund is the shipment's.
+         AND operation.closed_reason IS DISTINCT FROM 'label-in-use'
          AND operation.provider_name = $4
          AND operation.provider_mode = $5
          AND (
@@ -1368,17 +1371,20 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     }
   }
 
+  /** Whether another provider or mode made this operation, so this one can neither finish nor look it up. */
+  function fromAnotherPostageAccount(operation: PostageOperationAuthority) {
+    return (
+      operation.provider_name !== postageLabelProvider.providerName ||
+      operation.provider_mode !== postageLabelProvider.providerMode
+    );
+  }
+
   /**
    * Why a reservation nobody took to the carrier must not go there any more, or null when it still may. Its caller
    * checked the Shipment when it reserved, but the Shipment may have been cancelled or dispatched since.
    */
   function staleReservationRefusal(operation: PostageOperationAuthority, state: FulfillmentShipmentState) {
-    if (
-      operation.provider_name !== postageLabelProvider.providerName ||
-      operation.provider_mode !== postageLabelProvider.providerMode
-    ) {
-      return "postage-account-changed";
-    }
+    if (fromAnotherPostageAccount(operation)) return postageAccountChanged;
     try {
       if (operation.operation_kind === "purchase-usps-label") {
         assertShipmentAcceptsLabelPurchase(state);
@@ -1627,30 +1633,29 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
   /**
    * Asks the carrier to take back a label its shipment never used, and records the answer. The
    * provider reads how the refund stands before it asks, so a repeat after a crash asks nothing twice.
+   * That settles an `ambiguous` one too, which a worker from before these voids can leave behind.
    */
   async function settleUnusedLabelVoid(operation: PostageOperationAuthority) {
-    if (
-      !postageLabelProvider.refundUspsShipment ||
-      // Another account cannot refund it.
-      operation.provider_name !== postageLabelProvider.providerName ||
-      operation.provider_mode !== postageLabelProvider.providerMode
-    ) {
-      return "pending";
-    }
-    const claim = await claimReservedPostageOperation(deps.db, operation);
+    const accountChanged = fromAnotherPostageAccount(operation);
+    if (!accountChanged && !postageLabelProvider.refundUspsShipment) return "pending";
+    const from = operation.status === "ambiguous" ? "ambiguous" : "reserved";
+    const claimOperation = from === "ambiguous" ? claimAmbiguousPostageOperation : claimReservedPostageOperation;
+    const claim = await claimOperation(deps.db, operation);
     if (!claim) return "pending";
-    const request = postageOperationRequestRecord(claim) as UnusedLabelVoidRequest;
-    const { state } = await repository.load(`fulfillment.shipment-${claim.subject_id}`);
-    if (shipmentKnowsLabel(state, request)) {
-      const kept = await transitionPostageOperation(deps.db, {
+    const closeUnasked = async (closedReason: string) => {
+      const closed = await transitionPostageOperation(deps.db, {
         claim,
-        from: "reserved",
+        from,
         to: "failed-safe",
-        closedReason: "label-in-use",
+        closedReason,
         completedAt: new Date().toISOString(),
       });
-      return kept ? "closed" : "pending";
-    }
+      return closed ? "closed" : "pending";
+    };
+    const request = postageOperationRequestRecord(claim) as UnusedLabelVoidRequest;
+    const { state } = await repository.load(`fulfillment.shipment-${claim.subject_id}`);
+    if (shipmentKnowsLabel(state, request)) return closeUnasked("label-in-use");
+    if (accountChanged || !postageLabelProvider.refundUspsShipment) return closeUnasked(postageAccountChanged);
     let refund: UspsShipmentRefund;
     try {
       refund = await postageLabelProvider.refundUspsShipment({ providerShipmentId: request.providerShipmentId });
@@ -1662,7 +1667,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     const refused = refund.status === "rejected";
     const settled = await transitionPostageOperation(deps.db, {
       claim,
-      from: "reserved",
+      from,
       to: refused ? "failed-safe" : "effect-applied",
       providerInvoked: true,
       providerResult: { refundStatus: refund.status, refundReference: refund.refundReference, voidedAt },
@@ -1846,8 +1851,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       !operation.provider_idempotency_key ||
       !postageLabelProvider.recoverPurchasedUspsLabel ||
       // Another account knows nothing of it.
-      operation.provider_name !== postageLabelProvider.providerName ||
-      operation.provider_mode !== postageLabelProvider.providerMode
+      fromAnotherPostageAccount(operation)
     ) {
       return "ambiguous";
     }
@@ -2918,7 +2922,10 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           const expired = await expireInvokingPostageOperation(deps.db, operation.operation_id, operation.tenant_id);
           return { outcome: expired ? "ambiguous" : "pending" };
         }
-        if (operation.status === "reserved" && operation.operation_kind === "orphan-label-void") {
+        if (
+          operation.operation_kind === "orphan-label-void" &&
+          (operation.status === "reserved" || operation.status === "ambiguous")
+        ) {
           return { outcome: await settleUnusedLabelVoid(operation) };
         }
         if (operation.status === "reserved") {

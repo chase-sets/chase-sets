@@ -62,7 +62,7 @@ describe("fulfillment shipment read model queries", () => {
     expect(result.items[0]?.shipping_origin_snapshot).toBeNull();
   });
 
-  it("redacts the conflict set and origin snapshot from the buyer detail query", async () => {
+  it("keeps the conflict set, origin snapshot and postage operations from the buyer detail query", async () => {
     const db = {
       query: vi.fn(async (sql: string) =>
         sql.includes("FROM fulfillment_shipment_pages AS page")
@@ -76,7 +76,7 @@ describe("fulfillment shipment read model queries", () => {
                 },
               ],
             }
-          : { rows: [] },
+          : { rows: sql.includes("fulfillment_postage_label_operations") ? [{ operation_key: "purchase-1" }] : [] },
       ),
     };
 
@@ -86,6 +86,7 @@ describe("fulfillment shipment read model queries", () => {
     expect(detail?.conflicts).toEqual([]);
     expect(detail?.shipping_origin_snapshot).toBeNull();
     expect(detail?.lines).toEqual([]);
+    expect(detail?.postage_label_operations).toEqual([]);
   });
 
   it("keeps the ordered conflict set on the seller list query without row fanout", async () => {

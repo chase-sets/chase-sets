@@ -504,8 +504,8 @@ fn LabelNews<'a>(p: Pilot, s: &'a ShipmentDetail) -> impl Render {
     }
 }
 
-/// What becomes of a label that was bought but never given to the shipment, which had been cancelled
-/// or had another label by then. None for any other operation, and for a label it turned out to use.
+/// What becomes of a label that was bought for the shipment but never used, because it had been
+/// cancelled or had another label by then. None for any other operation, and for a label it did use.
 fn unused_label(p: Pilot, operation: &PostageOperation) -> Option<&'static str> {
     if operation.operation_kind != "orphan-label-void" {
         return None;
@@ -514,6 +514,9 @@ fn unused_label(p: Pilot, operation: &PostageOperation) -> Option<&'static str> 
         Some("submitted") => Some(p.shipment_unused_label_submitted()),
         Some("refunded") => Some(p.shipment_unused_label_refunded()),
         Some("rejected") => Some(p.shipment_unused_label_rejected()),
+        _ if operation.closed_reason.as_deref() == Some("postage-account-changed") => {
+            Some(p.shipment_unused_label_account_changed())
+        }
         _ if operation.status == "failed-safe" => None,
         _ => Some(p.shipment_unused_label_asking()),
     }

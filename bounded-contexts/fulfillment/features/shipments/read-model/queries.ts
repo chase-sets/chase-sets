@@ -58,6 +58,7 @@ export type FulfillmentPostageLabelOperationDiagnosticRow = Readonly<{
   provider_label_id: string | null;
   tracking_identifier: string | null;
   refund_status: string | null;
+  closed_reason: string | null;
   error_message: string | null;
   created_at: string;
   updated_at: string;
@@ -530,7 +531,12 @@ export async function listBuyerShipments(
   };
 }
 
-async function loadShipmentDetailCollections(db: PgQueryable, shipmentId: string) {
+/** A buyer gets no postage operations: they hold the provider's ids, the seller's choices and its errors. */
+async function loadShipmentDetailCollections(
+  db: PgQueryable,
+  shipmentId: string,
+  viewer: "buyer" | "seller" = "seller",
+) {
   const [
     linesResult,
     exceptionsResult,
@@ -580,8 +586,10 @@ async function loadShipmentDetailCollections(db: PgQueryable, shipmentId: string
        ORDER BY recorded_at DESC`,
       [shipmentId],
     ),
-    db.query<FulfillmentPostageLabelOperationDiagnosticRow>(
-      `SELECT
+    viewer === "buyer"
+      ? { rows: [] }
+      : db.query<FulfillmentPostageLabelOperationDiagnosticRow>(
+          `SELECT
          operation_key,
          operation_kind,
          provider_name,
@@ -605,6 +613,7 @@ async function loadShipmentDetailCollections(db: PgQueryable, shipmentId: string
          provider_label_id,
          tracking_identifier,
          provider_result_json #>> '{refundStatus}' AS refund_status,
+         closed_reason,
          error_message,
          created_at,
          updated_at,
@@ -614,8 +623,8 @@ async function loadShipmentDetailCollections(db: PgQueryable, shipmentId: string
          AND subject_id = $1
        ORDER BY created_at DESC, operation_key DESC
        LIMIT 25`,
-      [shipmentId],
-    ),
+          [shipmentId],
+        ),
     db.query<FulfillmentPostageProviderEventDiagnosticRow>(
       `SELECT
          provider_event_id,
@@ -663,7 +672,7 @@ export async function getBuyerShipment(
     return null;
   }
 
-  const detailCollections = await loadShipmentDetailCollections(db, shipmentId);
+  const detailCollections = await loadShipmentDetailCollections(db, shipmentId, "buyer");
 
   return {
     ...row,

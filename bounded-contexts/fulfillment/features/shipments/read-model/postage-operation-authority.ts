@@ -166,7 +166,7 @@ export async function findActivePostagePurchases(
   return result.rows;
 }
 
-/** Operations the reconciliation has to finish, and purchases whose outcome it has to find out. */
+/** Operations the reconciliation has to finish, and those whose outcome it can find out without repeating them. */
 export async function listStalePostageOperationLocators(
   db: PgQueryable,
   input: Readonly<{
@@ -191,7 +191,8 @@ export async function listStalePostageOperationLocators(
             operation.updated_at
      FROM fulfillment_postage_label_operations AS operation
      WHERE (operation.status IN ('reserved', 'invoking', 'provider-succeeded')
-         OR (operation.status = 'ambiguous' AND operation.operation_kind = 'purchase-usps-label'))
+         OR (operation.status = 'ambiguous'
+             AND operation.operation_kind IN ('purchase-usps-label', 'orphan-label-void')))
        AND operation.subject_kind = 'shipment'
        AND ${resolvedSubjectAuthoritySql("operation")}
        AND operation.updated_at <= $1::timestamptz
