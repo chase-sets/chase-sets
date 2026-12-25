@@ -14665,6 +14665,8 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
         }))
         .into_response(),
         ("GET", "/sales/order-capacity") if session == "lookout" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        // A shop with an empty queue has no order waiting to be sent.
+        ("GET", "/sales/order-capacity") if session == "empty_shop" => Json(json!({ "open_order_count": 0 })).into_response(),
         ("GET", "/sales/order-capacity") => Json(json!({ "open_order_count": 3 })).into_response(),
         ("GET", "/seller-attention-queue") if session == "lookout" => StatusCode::SERVICE_UNAVAILABLE.into_response(),
         ("GET", "/seller-attention-queue") => Json(attention_queue(session)).into_response(),
@@ -18206,7 +18208,7 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         ("POST", "/presets/compile") => Json(compiled_stand(&serde_json::from_str(body).unwrap())).into_response(),
         ("GET", "/categories") => Json(json!([{ "id": "cat-1", "name": "Pokemon" }, { "id": "cat-2", "name": "Magic" }])).into_response(),
         ("POST", "/scope-preview") => {
-            Json(json!({ "matching": 12, "governed": 12, "shadowedBy": [{ "name": "Track", "count": 3 }], "takenFrom": [] })).into_response()
+            Json(json!({ "matching": 12, "governed": 9, "shadowedBy": [{ "name": "Track", "count": 3 }], "takenFrom": [] })).into_response()
         }
         ("POST", "/dry-runs") => {
             let mut sent: Value = serde_json::from_str(body).unwrap();

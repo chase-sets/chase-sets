@@ -735,6 +735,8 @@ async function panels(width, theme) {
     ["payout-account-held", "restricted_setter", "/account/desk/settings"],
     ["payout-account-ready", "banker", "/account/desk/settings"],
     ["pricing-verdict", "pricer", "/account/desk/pricing-health"],
+    ["pricing-goals", "pricer", "/account/desk/pricing-health", "Compare pricing goals"],
+    ["pricing-grades", "pricer", "/account/desk/pricing-health", "How accurate the forecasts are"],
     ["inventory", "seller", "/account/inventory"],
     ["inventory-item", "seller", item],
     ["sell-list", "trader", "/account/sell-list"],
@@ -826,7 +828,9 @@ async function afterSale(width, theme) {
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
   );
   const page = await context.newPage();
+  const review = "/checkout/sell/session/chk_one?readinessSnapshotId=srs_1&readinessSourceRevision=rev_7";
   for (const [name, session, path, checked] of [
+    ["sale-review", "trader", review, true],
     ["sale-confirmed", "trader", "/checkout/sell/session/chk_done/confirmation", true],
     ["sale-confirmed-listed", "trader", "/checkout/sell/session/chk_listed/confirmation", true],
     ["sale-confirmed-kept", "trader", "/checkout/sell/session/chk_kept/confirmation", true],
