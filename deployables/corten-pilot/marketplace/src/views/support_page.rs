@@ -249,7 +249,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
                 match ending_next(t, clock, ending, &request.order_id) {
                     (next, Some((href, words))) => {
                         <p class={Strong}>{next}</p>
-                        <p><a class={(Button, Secondary)} href={&href}>{words}</a></p>
+                        <p><a class={outline()} href={&href}>{words}</a></p>
                     }
                     (next, None) => { <p class={Strong}>{next}</p> }
                 }

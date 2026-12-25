@@ -495,12 +495,7 @@ pub(super) fn ending_reason(t: SupportMsg, clock: Clock, ending: &ReturnEnding, 
 }
 
 /// What its reader does next, and the link that does it (its address and words).
-pub(super) fn ending_next(
-    t: SupportMsg,
-    clock: Clock,
-    ending: &ReturnEnding,
-    order: &str,
-) -> (String, Option<(String, String)>) {
+pub(super) fn ending_next(t: SupportMsg, clock: Clock, ending: &ReturnEnding, order: &str) -> (String, Option<(String, String)>) {
     let report = |flow: &str| {
         let ask =
             crate::support_list::Ask { order_id: Some(order.to_owned()), flow: Some(flow.to_owned()), ..Default::default() };
@@ -528,13 +523,7 @@ pub(super) fn ending_next(
 
 /// A return that ended without the item (`ReturnEndingStatus`), in place of its label and postage.
 #[component(css = SupportListPage)]
-fn EndedReturn<'a>(
-    t: SupportMsg,
-    clock: Clock,
-    ending: &'a ReturnEnding,
-    order: &'a str,
-    role: Role,
-) -> impl Render {
+fn EndedReturn<'a>(t: SupportMsg, clock: Clock, ending: &'a ReturnEnding, order: &'a str, role: Role) -> impl Render {
     let (next, link) = ending_next(t, clock, ending, order);
     html! {
         <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
