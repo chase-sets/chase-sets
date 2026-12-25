@@ -20,7 +20,7 @@ use platform::{
 use crate::{
     api::{Recommendation, RecommendationJob},
     app::url,
-    recommendations::{RecommendationsForm, RecommendationsScreen},
+    recommendations::{RecommendationsForm, RecommendationsScreen, shown_price},
     text::{Pilot, RepricingMsg},
 };
 
@@ -242,7 +242,16 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
                             </thead>
                             <tbody>
                                 for row in items {
-                                    <Row t={t} row={row} manage={screen.manage} busy={busy} field={f.recommendation_id} />
+                                    <Row
+                                        t={t}
+                                        row={row}
+                                        unconfirmed={screen.unconfirmed(row).then(|| p.recommendations_unconfirmed())}
+                                        refusal={screen.refusal(row)}
+                                        manage={screen.manage}
+                                        busy={busy}
+                                        field={f.recommendation_id}
+                                        price={f.approved_price}
+                                    />
                                 }
                             </tbody>
                         </table>
@@ -255,10 +264,19 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
 
 /// A recommendation's row.
 #[component(css = RecommendationsPage)]
-fn Row<'a>(t: RepricingMsg, row: &'a Recommendation, manage: bool, busy: bool, field: FieldName<String>) -> impl Render {
+fn Row<'a>(
+    t: RepricingMsg,
+    row: &'a Recommendation,
+    unconfirmed: Option<&'a str>,
+    refusal: Option<&'a str>,
+    manage: bool,
+    busy: bool,
+    field: FieldName<String>,
+    price: FieldName<String>,
+) -> impl Render {
     let title = row.catalog_item_title.as_deref().unwrap_or(&row.catalog_catalog_item_id);
     let cur = row.market_currency.as_str();
-    let done = matches!(row.status.as_str(), "applied" | "dismissed");
+    let done = row.settled();
     let gone = row.catalog_item_status.as_deref().is_some_and(|status| status != "active");
     html! {
         <tr data-recommendation={&row.recommendation_id}>
@@ -271,6 +289,10 @@ fn Row<'a>(t: RepricingMsg, row: &'a Recommendation, manage: bool, busy: bool, f
                         aria-label={t.recs_select_recommendation(title).to_string()}
                         disabled={busy || done}
                     >
+                    // Pricing applies the suggested price the seller saw here, over the listing price beside it.
+                    if let Some(shown) = shown_price(row).filter(|_| !done) {
+                        <input type="hidden" name={price} value={shown}>
+                    }
                 </td>
             }
             <th scope="row" data-label={t.recs_item()}>
@@ -314,8 +336,10 @@ fn Row<'a>(t: RepricingMsg, row: &'a Recommendation, manage: bool, busy: bool, f
                 <span class={Hint}>
                     {t.recs_fulfillment_signal(crate::text::repricing_msg::RecsFulfillmentSignal { delivered: &row.delivered_quantity.to_string(), returned: &row.returned_quantity.to_string() }).to_string()}
                 </span>
-                if let Some(error) = &row.last_error {
-                    <span class={Hint} data-tone="danger">{error}</span>
+                if let Some(unconfirmed) = unconfirmed {
+                    <span class={Hint} data-tone="danger" data-recommendation-unconfirmed>{unconfirmed}</span>
+                } else if let Some(refusal) = refusal {
+                    <span class={Hint} data-tone="danger">{refusal}</span>
                 }
             </td>
         </tr>
