@@ -48,6 +48,12 @@ pub const INPUT_WAIT_MS: i64 = 15 * 60 * 1000;
 pub const BATCH_LOCK_SQL: &str = "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))";
 /// The lock's key, followed by the batch id.
 pub const BATCH_LOCK_KEY: &str = "ordering.accepted-offer-batch:";
+/// `findEndedOfferBatchSize`: how many offers a batch whose sale ended early is
+/// ordered with. No row while its sale has not ended early. Read under the
+/// batch's lock.
+pub const ENDED_SQL: &str = "SELECT offer_count
+     FROM ordering_ended_offer_batches
+     WHERE acceptance_batch_id = $1";
 
 pub const REPLAY: Replay = Replay {
     subscription: SUBSCRIPTION,
@@ -279,6 +285,32 @@ pub struct Alone {
     pub id: String,
     pub recorded_ms: i64,
     pub supply: Supply,
+}
+
+/// What a batch fact does once it holds its batch: `onOfferAccepted`'s rule
+/// over the rows of the batch here, the count an early end of its sale
+/// recorded, and the fact's own size.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Turn {
+    /// The sale ended early with fewer offers than are here: the offer is
+    /// ordered alone.
+    Alone,
+    /// Fewer offers are here than the batch is ordered with.
+    Wait,
+    /// The batch is ordered, unless the order pages already show it.
+    Order,
+}
+
+pub fn turn(rows: usize, ended: Option<i32>, size: Option<f64>) -> Turn {
+    let count = rows as f64;
+    if ended.is_some_and(|ended| count > f64::from(ended)) {
+        return Turn::Alone;
+    }
+    if count < ended.map(f64::from).or(size).unwrap_or(count) {
+        Turn::Wait
+    } else {
+        Turn::Order
+    }
 }
 
 /// What follows a row that was written.

@@ -198,13 +198,19 @@ fn the_rules_are_the_incumbent_text() {
             index,
             "\"marketplace.ordering-marketplace-offer-acceptance\": () =>",
             "params.context,\n                );\n",
-            0xc192_79aa_c905_3456,
+            0x4d5a_af09_5974_3f60,
         ),
         (
             unfinished,
             "export async function lockAcceptedOfferBatch",
             "\n}\n",
             0xe0ab_52c2_2ac4_2938,
+        ),
+        (
+            unfinished,
+            "export async function findEndedOfferBatchSize",
+            "\n}\n",
+            0x1378_1bef_e0ec_6f2c,
         ),
         (
             include_str!("../../../supply/supply-projection.ts"),
@@ -364,6 +370,9 @@ fn the_rules_are_the_incumbent_text() {
     let lock =
         format!("db.query(\"{BATCH_LOCK_SQL}\", [\n    `{BATCH_LOCK_KEY}${{acceptanceBatchId}}`,");
     assert!(unfinished.replace('\r', "").contains(&lock));
+    // And both read the same count of an ended batch.
+    let ended = format!("db.query<{{ offer_count: number }}>(\n    `{ENDED_SQL}`,\n    [acceptanceBatchId],");
+    assert!(unfinished.replace('\r', "").contains(&ended));
 }
 
 #[test]
@@ -398,6 +407,25 @@ fn the_row_binds_what_the_incumbent_binds() {
     let null = json!({"listingEvidenceSnapshot": null, "selectedOptions": null});
     assert_eq!(bind(with(accepted(), null.clone()), 29), text("null"));
     assert_eq!(bind(with(accepted(), null), 11), text("[]"));
+}
+
+#[test]
+fn whichever_of_the_end_and_the_last_acceptance_comes_last_orders_the_batch() {
+    // A batch whose sale has not ended waits for its size, or for nothing.
+    assert_eq!(turn(1, None, Some(2.0)), Turn::Wait);
+    assert_eq!(turn(2, None, Some(2.0)), Turn::Order);
+    assert_eq!(turn(3, None, Some(2.0)), Turn::Order);
+    assert_eq!(turn(1, None, None), Turn::Order);
+    // An ended batch is ordered with the count its end recorded, whatever the
+    // fact's own size, and an offer beyond the count alone.
+    assert_eq!(turn(1, Some(2), Some(3.0)), Turn::Wait);
+    assert_eq!(turn(2, Some(2), Some(3.0)), Turn::Order);
+    assert_eq!(turn(2, Some(2), Some(1.0)), Turn::Order);
+    assert_eq!(turn(2, Some(2), None), Turn::Order);
+    assert_eq!(turn(3, Some(2), Some(3.0)), Turn::Alone);
+    // An end that counted no offer in dollars leaves every offer alone.
+    assert_eq!(turn(1, Some(0), Some(2.0)), Turn::Alone);
+    assert_eq!(turn(0, Some(0), Some(2.0)), Turn::Order);
 }
 
 #[test]

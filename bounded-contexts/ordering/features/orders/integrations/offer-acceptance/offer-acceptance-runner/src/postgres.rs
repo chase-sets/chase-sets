@@ -1,11 +1,11 @@
 use crate::{
-    AMOUNTS, BATCH_LOCK_KEY, BATCH_LOCK_SQL, CREATED, INPUT_WAIT_MS, Next, REPLAY, SOURCE_TYPE,
-    Stop, Supply, accept,
+    AMOUNTS, BATCH_LOCK_KEY, BATCH_LOCK_SQL, CREATED, ENDED_SQL, INPUT_WAIT_MS, Next, REPLAY, SOURCE_TYPE,
+    Stop, Supply, Turn, accept,
     order::{Group, Ids, Terms, events, groups},
     plan::{Listing, Offer, Usage, price, trimmed},
     present,
     rates::{self, Rates},
-    text,
+    text, turn,
 };
 use chase_sets_ordering_order_page_runner::{
     COUNT_CLAIMS_SQL, LOCK_CAPACITY_SQL, SEED_CAPACITY_SQL, Statement,
@@ -34,7 +34,6 @@ const ORDERED_SQL: &str = "SELECT EXISTS (SELECT FROM ordering_order_pages
 
 /// `listAcceptedOfferBatchInputs`, each row under the fact's member names.
 const BATCH_SQL: &str = "SELECT jsonb_build_object(
-       'acceptanceBatchSize', acceptance_batch_size,
        'buyerAccountId', buyer_account_id,
        'sellerAccountId', seller_account_id,
        'listingId', listing_id,
@@ -252,8 +251,8 @@ impl Projection for OfferAcceptance {
 enum Batch {
     /// Not every offer is here, or the order pages already show the batch.
     Waiting,
-    /// Checkout ended the sale without this offer and the rest was ordered, so
-    /// it is ordered alone.
+    /// Checkout ended the sale early with fewer offers than are here now, so
+    /// this one is ordered alone.
     Ended,
     /// Every offer, each with its inputs, to be ordered together.
     Whole(Vec<Offer>),
@@ -305,28 +304,23 @@ fn missing(recorded_ms: i64) -> Result<Error, Error> {
     }
 }
 
-/// The batch's offers once all of them are here and none is ordered.
+/// The batch's offers once all of them are here and none is ordered: as many
+/// as an early end of its sale recorded, else as the fact's size says.
 async fn batch(handler: &mut Handler<'_>, id: &str, size: Option<f64>) -> Result<Batch, Error> {
     // Under READ COMMITTED each later statement sees what the holder before
-    // this pass committed, the sizes an ended batch lowered among it.
+    // this pass committed, an ended batch's row among it.
     let lock = format!("{BATCH_LOCK_KEY}{id}");
     run(handler, &statement(BATCH_LOCK_SQL, &[&lock])).await?;
     let rows = objects(&run(handler, &statement(BATCH_SQL, &[id])).await?)?;
     for row in &rows {
         trimmed(row.get("selectedOptions").unwrap_or(&Value::Null)).map_err(stopped)?;
     }
-    let expected = size.unwrap_or(rows.len() as f64);
-    for row in &rows {
-        let recorded = match present(row.get("acceptanceBatchSize")) {
-            Some(size) => size.as_f64().ok_or(Error::State)?,
-            None => expected,
-        };
-        if recorded < expected {
-            return Ok(Batch::Ended);
-        }
-    }
-    if (rows.len() as f64) < expected || ordered(handler, id).await? {
-        return Ok(Batch::Waiting);
+    let ended: Option<i32> = first(&run(handler, &statement(ENDED_SQL, &[id])).await?)?;
+    match turn(rows.len(), ended, size) {
+        Turn::Alone => return Ok(Batch::Ended),
+        Turn::Wait => return Ok(Batch::Waiting),
+        Turn::Order if ordered(handler, id).await? => return Ok(Batch::Waiting),
+        Turn::Order => {}
     }
     // One offer whose inputs will not come fails the batch at once. One whose
     // inputs may still come makes it wait, after every other was checked.
