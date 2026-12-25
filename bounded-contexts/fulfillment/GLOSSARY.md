@@ -42,6 +42,13 @@ Notes:
 - Another label ships as a Channel Package of its own. The order's first label keeps the package the order names. Each package sends its own tracking number to the sales channel when it is marked shipped. The order is marked shipped once, and the buyer's shipped message is sent once.
 - A label that a later, standing label replaced does not ship, so its tracking number is never sent. It stays bought until the seller voids it. A void is always a separate action on one label.
 - Each label is one purchase in the postage ledger, so its charge, its refund and the order's postage cost count it once.
+## Channel Shipping Preferences
+
+**Channel Shipping Preferences** are one seller account's choice of how its channel orders are packed and sent: the most cards in a letter, what an envelope and a parcel's packing weigh, and the service for expedited orders. Until a seller saves their own, the active postage policy decides. They never change a carrier or value rule: a package too thick, heavy or valuable for a letter ships as a parcel. A postage review pins the preferences it used, and a confirmed batch keeps them whatever is saved later.
+
+## Service Choice
+
+A **Service Choice** is the USPS service a seller picks for one Channel Package in its postage review, from those its size, value and the buyer's shipping choice allow. It belongs to that review and its purchase, not to later packages.
 
 ## Shipment
 
