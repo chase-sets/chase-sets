@@ -369,10 +369,6 @@ function retainedCartLine(lineId: string): CartLine {
 const syntheticCartLine = {
   catalogItemId: "cat_synthetic",
   productId: "cat_synthetic::",
-  itemTitle: "Synthetic item",
-  itemSubtitle: null,
-  itemImageUrl: null,
-  productSummary: null,
   quantity: 1,
   selectedOptions: [],
   fulfillmentMode: "locked-listing",

@@ -31,7 +31,7 @@ An explicit opt-out (`projectionPushOptOuts` in `projection-push-migration.ts`) 
 
 The validator also rejects opt-outs naming unknown projection groups and duplicates. **Current opt-out count: 0.** Every projection group on the platform is push-first eligible or enabled.
 
-## Projection Groups (205)
+## Projection Groups (206)
 
 Bold source contexts are staging-enabled in the registry. `Enabled` counts sources with relay fan-out enabled.
 
@@ -71,6 +71,7 @@ Bold source contexts are staging-enabled in the registry. `Enabled` counts sourc
 | `channels:platform-policy-document-projection` | Channels | channels | push-eligible | 0/1 |
 | `channels:tcgplayer-csv-projection` | Channels | channels | push-eligible | 0/1 |
 | `checkout:checkout-catalog-item-projection` | Checkout | **catalog** | push-enabled | 1/1 |
+| `checkout:checkout-catalog-picture-projection` | Checkout | **catalog** | push-enabled | 1/1 |
 | `checkout:checkout-marketplace-listing-options-projection` | Checkout | **catalog**, **marketplace**, **ordering** | push-enabled | 3/3 |
 | `checkout:checkout-inventory-supply-projection` | Checkout | **inventory** | push-enabled | 1/1 |
 | `checkout:checkout-seller-accounts-projection` | Checkout | **identity**, **marketplace** | push-enabled | 2/2 |

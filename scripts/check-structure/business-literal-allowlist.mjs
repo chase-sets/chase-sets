@@ -81,7 +81,7 @@ export const businessLiteralAllowlist = [
     file: "bounded-contexts/channels/features/ebay-orders/read-model/schema.ts",
     pattern: "interval '180 days'",
     reason:
-      "How long Channels keeps a settled eBay order line after its sale, in one retention sweep. Inventory holds the sale itself, the line only has to outlast the 30-day cancellation re-read, and the privacy policy states this period, so an operator must not tune it apart from that text.",
+      "How long Channels keeps a settled eBay order line after its sale, in one retention sweep. Inventory holds the sale itself, the line only has to outlast the 90 days in which a changed order is still read again, and the privacy policy states this period, so an operator must not tune it apart from that text.",
     owner: "channels",
     ref: "#9324",
   },

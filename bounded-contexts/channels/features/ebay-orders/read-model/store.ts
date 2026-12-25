@@ -9,7 +9,6 @@ import {
   ebayOrderRetryMs,
   nextEbayOrderWindow,
   planEbayOrderLine,
-  type EbayOrderLine,
   type EbayOrderLineDetail,
   type EbayOrderLineState,
   type EbayOrderProgress,
@@ -17,6 +16,7 @@ import {
   type EbaySaleLink,
   type StoredEbayOrderLine,
 } from "../domain/orders";
+import type { EbayReadOrder } from "../domain/totals";
 import { ebayOrderCheckReasonSql, type EbayOrderCheckReason } from "./check-reason";
 
 type Connection = Readonly<{ accountId: string; connectionId: string }>;
@@ -221,9 +221,10 @@ type LineRow = {
 const lineKey = (line: Readonly<{ orderId: string; lineItemId: string }>) =>
   JSON.stringify([line.orderId, line.lineItemId]);
 
-/** Applies what eBay reported. Only lines that sold managed stock are kept. */
-export async function saveEbayOrderLines(db: PgQueryable, job: EbayOrderReadJob, observed: readonly EbayOrderLine[]) {
+/** Applies what eBay reported. Only lines that sold managed stock are kept, with what their whole order came to. */
+export async function saveEbayOrders(db: PgQueryable, job: EbayOrderReadJob, orders: readonly EbayReadOrder[]) {
   await holdEbayOrderRead(db, job);
+  const observed = orders.flatMap((order) => order.lines);
   const links = (
     await db.query<{ listing_id: string; variation: string; counted_from: Date; sales_from: Date }>(
       `SELECT external_listing_id AS listing_id,variation,counted_from,sales_from FROM channels_ebay_sale_links
@@ -295,6 +296,20 @@ export async function saveEbayOrderLines(db: PgQueryable, job: EbayOrderReadJob,
         ],
       );
   }
+  const kept = new Set([...lines.values()].map((line) => line.orderId));
+  await db.query(
+    `UPDATE channels_ebay_order_lines line SET order_totals=read.value
+     FROM jsonb_each($2::jsonb) read WHERE line.connection_id=$1 AND line.order_id=read.key
+       AND line.order_totals IS DISTINCT FROM read.value`,
+    [
+      job.connectionId,
+      JSON.stringify(
+        Object.fromEntries(
+          orders.filter(({ orderId }) => kept.has(orderId)).map((order) => [order.orderId, order.totals]),
+        ),
+      ),
+    ],
+  );
   await reconcileOrders(db, job, changed, job.now.toISOString());
 }
 

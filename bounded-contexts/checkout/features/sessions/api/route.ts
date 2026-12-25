@@ -723,10 +723,8 @@ export function createAccountCheckoutSessionRoutes(
         }
       }
 
-      const source =
-        body.source && typeof body.source === "object"
-          ? (body.source as Record<string, unknown>)
-          : (body as Record<string, unknown>);
+      // Older callers still send a title and summary with the source. They are not read: the services
+      // below take a line's words from Checkout's catalog copy.
       if (entry.source.type === "offer-intent") {
         const { catalogItemId, productId, selectedOptions, offerPriceAmount, offerPriceCurrencyCode, quantity } =
           entry.source;
@@ -735,14 +733,7 @@ export function createAccountCheckoutSessionRoutes(
             accountId: access.actor.accountId as AccountId,
             catalogItemId,
             productId,
-            itemTitle: String(source.itemTitle ?? ""),
-            itemSubtitle:
-              source.itemSubtitle === null || source.itemSubtitle === undefined ? null : String(source.itemSubtitle),
             selectedOptions,
-            productSummary:
-              source.productSummary === null || source.productSummary === undefined
-                ? null
-                : String(source.productSummary),
             offerPriceAmount,
             offerPriceCurrencyCode,
             quantity,
@@ -771,13 +762,6 @@ export function createAccountCheckoutSessionRoutes(
           listingId,
           catalogItemId,
           productId,
-          itemTitle: String(source.itemTitle ?? ""),
-          itemSubtitle:
-            source.itemSubtitle === null || source.itemSubtitle === undefined ? null : String(source.itemSubtitle),
-          productSummary:
-            source.productSummary === null || source.productSummary === undefined
-              ? null
-              : String(source.productSummary),
           selectedOptions,
         },
         quantity,

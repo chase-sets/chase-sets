@@ -181,7 +181,7 @@ export function assertCompleteJournal(journal: OperationJournal): void {
   }
 }
 
-export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDBKeyRange) {
+export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDBKeyRange, limit = receiptLimit) {
   const connectionRange = (connectionId: string) => ranges.bound([connectionId], [connectionId, []]);
   const without = (state: OperationJournal, reservationIds: ReadonlySet<string>): OperationJournal => ({
     members: state.members.filter((row) => !reservationIds.has(row.reservationId)),
@@ -218,7 +218,7 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
         const count = receipts.index("operation").count(connectionRange(connectionId));
         tx.onabort = tx.onerror = () => reject(new OperationProtocolError("incomplete-authority"));
         tx.oncomplete = () =>
-          resolve(Math.max(0, Math.min(journalLimit - active.result, receiptLimit - count.result - active.result)));
+          resolve(Math.max(0, Math.min(journalLimit - active.result, limit - count.result - active.result)));
       });
     } finally {
       db.close();
@@ -278,7 +278,7 @@ export function createOperationJournal(indexedDB: IDBFactory, ranges: typeof IDB
             if (replacement.members.length > result.members.length) {
               const count = receipts.index("operation").count(connectionRange(connectionId));
               count.onsuccess = () => {
-                if (count.result + replacement.members.length > receiptLimit)
+                if (count.result + replacement.members.length > limit)
                   abort(new OperationProtocolError("incomplete-authority"));
               };
             }

@@ -41,7 +41,7 @@ pub use shipments::{ShipmentsMsg, shipments_msg};
 pub use shipping_setup::ShippingSetupMsg;
 pub use sign_in::{SignInMsg, sign_in_msg};
 pub use site::SiteMsg;
-pub use submitted_offers::{SubmittedOffersMsg, submitted_offers_msg};
+pub use submitted_offers::SubmittedOffersMsg;
 pub use support::{SupportMsg, support_msg};
 pub use team::TeamMsg;
 pub use turnaround::{TurnaroundMsg, turnaround_msg};

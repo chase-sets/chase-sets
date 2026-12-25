@@ -482,6 +482,26 @@ describe("checkout sell list routes", () => {
     );
   });
 
+  it("tells an omitted Sell List quantity from a posted zero", async () => {
+    const services = createServices();
+    const app = buildApp({ actor: sellerActor(), services });
+    const post = (body: Readonly<Record<string, unknown>>) =>
+      app.fetch(
+        new Request("http://checkout.test/account/sell-list", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lineType: "selected-offer", offerId: "off_1", listingId: "lst_1", ...body }),
+        }),
+      );
+
+    await post({});
+    await post({ quantity: null });
+    await post({ quantity: 0 });
+    await post({ quantity: "2" });
+
+    expect(vi.mocked(services.addLine).mock.calls.map(([line]) => line.quantity)).toEqual([null, null, 0, 2]);
+  });
+
   it("creates a signed-in Sell List readiness snapshot with pre-checkout sale action decisions", async () => {
     const services = createServices();
     const app = buildApp({ actor: sellerActor(), services });

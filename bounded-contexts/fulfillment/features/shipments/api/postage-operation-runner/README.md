@@ -26,7 +26,7 @@ account (`chase_sets_easypost::keep`) and Settlement's database before the first
 - Voids are followed one at a time. The incumbent follows four at once.
 - A pass starts no void after its first ten seconds. What it did not reach is first at
   the next interval. Until it ends, a pass holds back the other native jobs that wait on
-  another service, and no projection.
+  another service and Pricing's long jobs, and no projection.
 - A stored request that lacks something the incumbent always writes is refused before
   the carrier is asked, and goes behind the others. The incumbent asks first and may
   fail later.

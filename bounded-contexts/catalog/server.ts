@@ -107,6 +107,7 @@ export { buildCatalogPrimaryWorkbenchReadModelForSurface } from "./features/sour
 
 export {
   createCatalogProviderScopeRefreshRunners,
+  createCatalogDisplayIdentityRecomputeRunners,
   createCatalogBulkJobRunners,
 } from "./support/runtime-support/worker-jobs";
 export {

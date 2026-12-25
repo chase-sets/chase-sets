@@ -10,6 +10,20 @@
     "purpose": "Own catalog-items feature behavior, read models, and UI contracts for the catalog context.",
     "expectedConsumers": ["Internal catalog module composition"]
   },
+  "scheduledJobs": [
+    {
+      "id": "catalog.display-identity-recompute",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 60000
+      },
+      "runnerExport": "createCatalogDisplayIdentityRecomputeRunners",
+      "group": "scheduled",
+      "order": 117,
+      "runtimeProfiles": ["proof", "public"],
+      "lockScope": "job:catalog.display-identity-recompute"
+    }
+  ],
   "readFreshnessRoutes": [
     {
       "routePath": "/items/:id",
