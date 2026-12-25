@@ -16,6 +16,21 @@
       "lockScope": "job:catalog.provider-scope-refresh"
     },
     {
+      "id": "catalog.display-identity-recompute",
+      "schedule": {
+        "kind": "interval",
+        "intervalMs": 60000
+      },
+      "runnerExport": "createCatalogDisplayIdentityRecomputeRunners",
+      "group": "scheduled",
+      "order": 117,
+      "runtimeProfiles": [
+        "proof",
+        "public"
+      ],
+      "lockScope": "job:catalog.display-identity-recompute"
+    },
+    {
       "id": "catalog.source-observation-bulk-jobs",
       "schedule": {
         "kind": "durable",
