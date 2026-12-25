@@ -14,6 +14,7 @@ use platform::{
     },
 };
 
+use super::Fold;
 use crate::{
     api::{ChannelSkuAction as Action, ChannelSkuItem as Item, ChannelSkuItemPage as ItemPage},
     app::url,
@@ -38,6 +39,7 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
     let waiting = counts.needs_you + counts.awaiting_form;
     let assertion = review.form.assertion.as_deref();
     let raw_default = matches!(assertion, Some("all-raw" | "raw-except-marked"));
+    let answered = if assertion == Some("all-raw") { t.sku_review_raw_all() } else { t.sku_review_raw_except() };
     let place = &screen.place;
     let at = |place: Place| url::SkuReview { place };
     let held_open = at(Place { show: Some("held".to_owned()), held: None, ..place.clone() });
@@ -169,14 +171,14 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                 </section>
             }
             if raw_default {
-                <details class={Answered}>
-                    <summary>
-                        if assertion == Some("all-raw") { {t.sku_review_raw_all()} } else { {t.sku_review_raw_except()} }
-                    </summary>
-                    if screen.can_manage {
+                // Changing the answer asks the question again, so it is one step away; a reader has no step.
+                if screen.can_manage {
+                    <Fold title={answered} note={None} open={false}>
                         <FormAnswer screen={screen} assertion="" primary={false} label={t.sku_review_change()} />
-                    }
-                </details>
+                    </Fold>
+                } else {
+                    <p class={Muted}>{answered}</p>
+                }
             }
         </section>
     }

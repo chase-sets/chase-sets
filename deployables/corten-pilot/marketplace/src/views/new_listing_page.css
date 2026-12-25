@@ -73,7 +73,8 @@
   display: none;
 }
 .notices:not(:has(.banner)),
-.notice-region:not(:has(.banner)) {
+.notice-region:not(:has(.banner)),
+.fees-region:not(:has(.fees)) {
   /* Keep an empty status in the accessibility tree without a gap in the form. */
   position: absolute;
   width: 1px;

@@ -7,6 +7,15 @@
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
+/* The kit fills an outline button, a dialog and a selected tab with its page color, and so its menus,
+   checks, switches, sliders, steps and pager. Here they stand on cards and panels, where that reads as
+   a hole, so inside the page they all take a card's own color. A
+   part with its own `data-theme` sets the name again, so it is told again; there `--color-background`
+   is read from it and becomes the card's color too, so such a part must not paint that name. */
+:where(.canvas main),
+:where(.canvas main) [data-theme] {
+  --background: var(--color-surface);
+}
 /* The saved Reduce setting also applies on a device that allows motion. */
 .canvas[data-reduced-motion="true"],
 .canvas[data-reduced-motion="true"] *,
