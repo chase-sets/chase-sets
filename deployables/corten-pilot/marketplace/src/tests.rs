@@ -19424,8 +19424,7 @@ async fn shipping_costs_show_the_sellers_coverage_and_do_not_post_estimates_as_o
 /// is worked out.
 #[tokio::test]
 async fn a_last_sold_price_shows_its_sales_and_the_editor_says_how_it_is_worked_out() {
-    const SALES: &str =
-        "Middle of the last 3 sales $90.00 on Oct 28, 2026 $21.50 on Oct 20, 2026 $19.00 on Oct 11, 2026";
+    const SALES: &str = "Middle of the last 3 sales $90.00 on Oct 28, 2026 $21.50 on Oct 20, 2026 $19.00 on Oct 11, 2026";
     const HELP: &str = "The middle price of the last 3 sales, each to a different buyer. Your own sales and purchases don't count. With fewer than 3 recent sales, we skip this starting price.";
     let words = |html: &str| text(html).split_whitespace().collect::<Vec<_>>().join(" ").replace("&#39;", "'");
     let pilot = Pilot::new().await;
