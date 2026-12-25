@@ -248,6 +248,7 @@ import {
   readMarketplaceChannelInboundClampSource,
   readMarketplaceInventoryDraftListingConsumer,
   readMarketplaceOfferAcceptanceTerms,
+  readSellerListingNames,
   readSellerListingPhotos,
   type ListingPhotoDelivery,
 } from "@chase-sets/marketplace/server";
@@ -626,6 +627,8 @@ export function createPlatformApiHost(
         ? {
             sellerListingPhotos: (accountId: string) =>
               readSellerListingPhotos(marketplacePool, options.hostPorts?.listingPhotoDelivery, accountId),
+            sellerListingNames: (accountId: string, listingIds: readonly string[]) =>
+              readSellerListingNames(marketplacePool, accountId, listingIds),
           }
         : {}),
       storageLocationAuthority: createStorageLocationAuthorityBinding(inventoryPool),
