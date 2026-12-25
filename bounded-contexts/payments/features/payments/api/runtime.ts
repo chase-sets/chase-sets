@@ -40,6 +40,7 @@ import {
   normalizeCurrencyCode,
   normalizeMoneyAmount,
   normalizeOrderIds,
+  normalizeOptionalText,
   normalizeRequiredText,
   PaymentsDomainError,
   subtractMoney,
@@ -530,6 +531,18 @@ function buildSellerPayoutComponents(
       },
     ];
   });
+}
+
+function isSameLiabilityShift(
+  recorded: PaymentState["liabilityShiftOutcomes"][number],
+  reported: NonNullable<ProcessorPaymentReconciliationResult["liabilityShiftOutcome"]>,
+) {
+  return (
+    recorded.status === reported.status &&
+    recorded.authenticationResult === normalizeOptionalText(reported.authenticationResult) &&
+    recorded.radarRiskLevel === normalizeOptionalText(reported.radarRiskLevel) &&
+    recorded.threeDSecureRequested === (reported.threeDSecureRequested ?? null)
+  );
 }
 
 function fraudRefundId(providerEventId: string): RefundId {
@@ -1708,7 +1721,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             });
           }
           let repaired = outcome.newEvents.length > 0;
-          if (result.liabilityShiftOutcome) {
+          const lastLiability = outcome.state.liabilityShiftOutcomes.at(-1);
+          if (
+            result.liabilityShiftOutcome &&
+            !(lastLiability && isSameLiabilityShift(lastLiability, result.liabilityShiftOutcome))
+          ) {
             const liabilityOutcome = await commandHandler({
               streamId: `payments.payment-${payment.payment_id}`,
               command: {

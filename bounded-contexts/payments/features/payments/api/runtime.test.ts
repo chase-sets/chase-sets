@@ -4551,6 +4551,64 @@ describe("payment runtime", () => {
     expect(webhookEvents).toHaveLength(1);
   });
 
+  it("records who bears a dispute again only when the processor's answer changes", async () => {
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    const processorGateway = createProcessorGateway();
+    const payments: Record<string, unknown>[] = [];
+    const { db } = createReconciliationDb({
+      paymentsNeedingReconciliation: () => payments,
+      paymentById: () => payments[0] ?? null,
+    });
+    const services = createPaymentRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      processorGateway,
+    });
+    const input = {
+      accountId: "acc_buyer" as never,
+      orderIds: ["ord_1" as never],
+      paymentMethodCategory: "card" as const,
+    };
+    const status = await services.getCheckoutStatus(input);
+    const payment = await services.createAccountPayment(
+      { ...input, marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint },
+      context,
+    );
+    payments.push(payment);
+    const pass = (minute: string, authenticationResult: string) => {
+      processorGateway.retrievePaymentResult.mockResolvedValue({
+        processorName: "stripe",
+        processorPaymentKind: payment.processor_payment_kind,
+        processorPaymentReference: payment.processor_payment_reference,
+        processorStatus: "requires_payment_method",
+        outcome: "failed",
+        failureCode: "payment_intent_authentication_failure",
+        occurredAt: `2026-04-29T00:${minute}:00.000Z`,
+        internalPaymentId: payment.payment_id,
+        liabilityShiftOutcome: {
+          threeDSecureRequested: "any",
+          status: "authentication-failed",
+          authenticationResult,
+          radarRiskLevel: null,
+        },
+      } as never);
+      return services.scanPaymentsNeedingReconciliation({ limit: 10 }, context);
+    };
+    const recorded = () =>
+      readAllEvents()
+        .filter((event) => event.eventType === "payments.payment-liability-shift-recorded")
+        .map((event) => (event.payload as { authenticationResult: string }).authenticationResult);
+
+    await expect(pass("10", "failed")).resolves.toMatchObject({ repaired: 1, attention: 0 });
+    expect(recorded()).toEqual(["failed"]);
+    await expect(pass("20", "failed")).resolves.toMatchObject({ repaired: 0, attention: 0 });
+    expect(recorded()).toEqual(["failed"]);
+    await expect(pass("30", "rejected")).resolves.toMatchObject({ repaired: 1, attention: 0 });
+    await expect(pass("40", "failed")).resolves.toMatchObject({ repaired: 1, attention: 0 });
+    expect(recorded()).toEqual(["failed", "rejected", "failed"]);
+  });
+
   it.each([
     ["a smaller amount", { amount: "0.01", currencyCode: "usd" }],
     ["another currency", { currencyCode: "cad" }],

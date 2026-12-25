@@ -67,17 +67,17 @@ export const canonicalClaimRegistry: Readonly<Record<CanonicalClaimId, Canonical
       "establish capture. The Stripe adapter distinguishes setup and authorization from capture outcomes, " +
       "and Payments records capture from mapped webhook or reconciliation results.",
     productTruthRefs: [
-      "bounded-contexts/payments/features/payments/api/runtime.ts:2685-2730",
+      "bounded-contexts/payments/features/payments/api/runtime.ts:2702-2747",
       "infrastructure/stripe-payments/index.ts:1509-1538",
       "infrastructure/stripe-payments/index.ts:1538-1602",
       "infrastructure/stripe-payments/index.ts:1996-2045",
       "bounded-contexts/payments/features/payments/domain/domain.ts:1602-1616",
       "infrastructure/stripe-payments/index.ts:1031-1096",
       "infrastructure/stripe-payments/index.ts:1158-1185",
-      "bounded-contexts/payments/features/payments/api/runtime.ts:3352-3405",
+      "bounded-contexts/payments/features/payments/api/runtime.ts:3369-3422",
       "infrastructure/stripe-payments/index.ts:445-545",
-      "bounded-contexts/payments/features/payments/api/runtime.ts:327-360",
-      "bounded-contexts/payments/features/payments/api/runtime.ts:1644-1694",
+      "bounded-contexts/payments/features/payments/api/runtime.ts:328-361",
+      "bounded-contexts/payments/features/payments/api/runtime.ts:1657-1707",
       "bounded-contexts/payments/features/payments/domain/domain.ts:1091-1128",
     ],
     requiredEvidenceKeywords: [
