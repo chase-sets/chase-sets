@@ -7063,7 +7063,10 @@ cat "$GITHUB_OUTPUT"`,
     );
   });
 
-  it("bounds production stale pending-upgrade recovery to the exact #7504 main workflow", () => {
+  it("bounds production stale Helm recovery to the incident reviewed on main", () => {
+    const { jobs } = parse(platformProductionStaleHelmRecoveryWorkflow);
+    const admission = jobs["refuse-unconfirmed"];
+    const recovery = jobs["recover-production-stale-helm-upgrade"];
     const recoveryJob = workflowJob(
       platformProductionStaleHelmRecoveryWorkflow,
       "recover-production-stale-helm-upgrade",
@@ -7078,11 +7081,27 @@ cat "$GITHUB_OUTPUT"`,
     expect(platformProductionStaleHelmRecoveryWorkflow).toContain("group: platform-registry-mutation");
     expect(platformProductionStaleHelmRecoveryWorkflow).toContain("cancel-in-progress: false");
     expect(platformProductionStaleHelmRecoveryWorkflow).toContain("actions: read");
-    expect(platformProductionStaleHelmRecoveryWorkflow).toContain("recover issue 7504 stale pending upgrade");
-    expect(platformProductionStaleHelmRecoveryWorkflow).toContain(
-      "https://github.com/chase-sets/chase-sets/issues/7504",
+    // The recovery job runs only after the reviewed incident admits the dispatch, and takes every pinned
+    // value from it. No dispatch input reaches that job.
+    expect(admission.if).toBeUndefined();
+    expect(admission.environment).toBeUndefined();
+    expect(admission.steps.at(-1)).toMatchObject({
+      id: "incident",
+      run: "node ./scripts/production-stale-helm-recovery-incident.mjs",
+    });
+    expect(admission.steps.some((step) => step["continue-on-error"])).toBe(false);
+    expect(recovery.needs).toBe("refuse-unconfirmed");
+    expect(recovery.if).toBeUndefined();
+    expect(recoveryJob).not.toMatch(/inputs\./);
+    const pinned = Object.entries(recovery.env).filter(([name]) => name.startsWith("RECOVERY_"));
+    expect(pinned.map(([, value]) => value).sort()).toEqual(
+      Object.keys(admission.outputs)
+        .map((name) => `\${{ needs.refuse-unconfirmed.outputs.${name} }}`)
+        .sort(),
     );
-    expect(platformProductionStaleHelmRecoveryWorkflow).toContain("github.ref != 'refs/heads/main'");
+    for (const [name, value] of pinned) {
+      expect(value).toContain(`.outputs.${name.replace("RECOVERY_", "").toLowerCase()} `);
+    }
     expect(recoveryJob).toContain("environment: production");
     expect(recoveryJob).not.toMatch(/branches\/main\/protection|deployment-branch-policies|can_admins_bypass/);
     expect(recoveryJob).not.toMatch(/recovery-authority|recovery-retry|prevent_self_review|required_reviewers/);
@@ -7103,6 +7122,8 @@ cat "$GITHUB_OUTPUT"`,
     expect(recoverStep).toContain("recover-stale-pending-upgrade");
     expect(recoverStep).toContain('--revision "$RECOVERY_SOURCE_REVISION"');
     expect(recoverStep).toContain('--pending-revision "$RECOVERY_PENDING_REVISION"');
+    expect(recoverStep).toContain('--pending-status "$RECOVERY_PENDING_STATUS"');
+    expect(recoverStep).toContain('--platform-digest "$RECOVERY_PLATFORM_DIGEST"');
     expect(recoverStep).toContain('--source-description "$RECOVERY_SOURCE_DESCRIPTION"');
     expect(recoverStep).toContain('--pending-description "$RECOVERY_PENDING_DESCRIPTION"');
     expect(recoverStep).toContain('--admission-out "$evidence_dir/admission.json"');
