@@ -8,6 +8,7 @@ use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
 use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
 use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
 use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
+use chase_sets_inventory_channel_sku_rematch_runner::postgres as sku_rematch;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
@@ -106,6 +107,7 @@ jobs! {
     "fulfillment.postage-operation-reconciliation" => postage::run_postage_operations, PostageOperations;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
     "channels.ebay-account-deletion-receipt-expiry" => ebay_receipts::run_receipt_expiry, ReceiptExpiry;
+    "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
     "work-signals.cleanup" => work_signals::run_work_signals, WorkSignals;

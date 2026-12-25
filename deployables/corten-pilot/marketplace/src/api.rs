@@ -6154,7 +6154,8 @@ pub struct GrantDetail {
     pub revocation_active: bool,
 }
 
-/// One call an agent made with its grant (`AgentGrantActivityRecord`).
+/// One call an agent made with its grant (`AgentGrantActivityRecord`). `reason_code` is one of Auth's
+/// closed set.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct GrantActivity {
@@ -6164,7 +6165,7 @@ pub struct GrantActivity {
     pub method: String,
     pub tool_name: Option<String>,
     pub resource_uri: Option<String>,
-    pub reason: Option<String>,
+    pub reason_code: Option<String>,
 }
 
 impl GrantActivity {
@@ -8818,6 +8819,9 @@ pub struct BlockedPayout {
 pub struct PayoutAvailability {
     pub can_request: bool,
     pub unavailable_reasons: Vec<String>,
+    /// When the pause after a failed payout ends (ISO 8601, UTC), while `recent-payout-failure` is
+    /// among the reasons.
+    pub paused_until: Option<String>,
 }
 
 /// Whether the account can be paid out (`SettlementPayoutReadinessRow`), the fields the money and
@@ -9350,7 +9354,7 @@ pub struct PaymentMethod {
     /// `ready`, `setup-required` or `removed`.
     pub readiness: String,
     pub is_default: bool,
-    pub updated_at: String,
+    pub created_at: String,
 }
 
 /// A setup session for a new payment method (`savedCheckoutSetupSessionSnapshot`): Stripe's

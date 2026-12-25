@@ -4624,7 +4624,8 @@ export const mcpToolCatalog = [
   {
     name: "marketplace.get-seller-attention-queue",
     title: "Get Seller Attention Queue",
-    description: "Read the same aggregated, work-ordered attention queue used by the Seller Desk home.",
+    description:
+      "Read the seller's attention queue in the Seller Desk's order. Work the caller has no permission to view is left out, and its source is reported as unavailable.",
     availability: "available",
     serviceId: "marketplace",
     risk: "read",
@@ -4646,7 +4647,7 @@ export const mcpToolCatalog = [
       properties: {
         items: {
           type: "array",
-          description: "Seller Desk work ordered by the canonical attention policy.",
+          description: "Seller Desk work ordered by the canonical attention policy. At most the first 100 items.",
           items: {
             type: "object",
             description: "One account-owned item that needs seller attention.",
@@ -4712,7 +4713,8 @@ export const mcpToolCatalog = [
         },
         rollup: {
           type: "object",
-          description: "Counts derived from the returned items.",
+          description:
+            "Counts of the work that could be read, including items past the first 100. An unavailable source counts as 0.",
           additionalProperties: true,
           required: ["total", "bySeverity", "bySource"],
           properties: {
@@ -4752,7 +4754,17 @@ export const mcpToolCatalog = [
               },
               itemCount: {
                 type: "integer",
-                description: "Items contributed by the source.",
+                description: "Items the source has.",
+              },
+              reason: {
+                type: "string",
+                description: "Why the source is unavailable.",
+              },
+              reasonCode: {
+                type: "string",
+                description:
+                  "Present when the source is unavailable: the caller has no permission to view it, or reading it failed and can be tried again.",
+                enum: ["permission-required", "read-failed"],
               },
             },
           },
@@ -7920,7 +7932,7 @@ export const mcpToolCatalog = [
           type: "object",
           description: "Settlement payout availability.",
           additionalProperties: false,
-          required: ["can_request", "unavailable_reasons", "unavailable_reason_details"],
+          required: ["can_request", "unavailable_reasons", "unavailable_reason_details", "paused_until"],
           properties: {
             can_request: {
               type: "boolean",
@@ -7953,6 +7965,10 @@ export const mcpToolCatalog = [
                   },
                 },
               },
+            },
+            paused_until: {
+              type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+              description: "When the pause after a failed payout ends, or null.",
             },
           },
         },

@@ -1,0 +1,97 @@
+//! Marked loopback fixture only. Never return SKU facts or diagnostics.
+use chase_sets_inventory_channel_sku_rematch_runner::postgres::*;
+use serde_json::Value;
+use std::io::{self, Read, Write};
+use url::Url;
+
+const DB: &str = "inventory_channel_sku_rematch_parity";
+const OWNER: &str = "inventory-channel-sku-rematch-native";
+
+fn endpoint<'a>(
+    v: &'a Value,
+    key: &str,
+    schema: &'a str,
+    role: &'a str,
+    comment: &'a str,
+) -> Option<Endpoint<'a>> {
+    let login = v.get(key)?.as_str()?;
+    let parsed = Url::parse(login).ok()?;
+    if parsed.host_str() != Some("localhost")
+        || !matches!(parsed.port(), Some(p) if p > 0 && p != 5432)
+        || parsed.path() != "/inventory_channel_sku_rematch_parity"
+        || parsed.username() != role
+    {
+        return None;
+    }
+    Some(Endpoint {
+        url: login,
+        database: DB,
+        role,
+        schema,
+        database_comment: Some(comment),
+    })
+}
+
+async fn probe(data: Value) -> Option<String> {
+    let marker = data.get("marker")?.as_str()?;
+    if marker.len() != 64 || !marker.bytes().all(|v| v.is_ascii_hexdigit()) {
+        return None;
+    }
+    let comment = format!("inventory-channel-sku-rematch-parity:{marker}");
+    let target = endpoint(
+        &data,
+        "target",
+        "channel_sku_rematch_native",
+        "channel_sku_rematch_target_writer",
+        &comment,
+    )?;
+    let control = endpoint(
+        &data,
+        "control",
+        "channel_sku_rematch_control",
+        "channel_sku_rematch_lease_writer",
+        &comment,
+    )?;
+    let interval = i32::try_from(data.get("interval")?.as_i64()?).ok()?;
+    let done = match run_channel_sku_rematch(interval, target, control, OWNER).await {
+        Ok(done) => done,
+        Err(error) => {
+            return Some(
+                match error {
+                    Error::Identity => "identity refused",
+                    Error::Lease => "lease lost",
+                    Error::Handler => "item refused",
+                    Error::Database => "database refused",
+                    Error::Drain => "drain unconfirmed",
+                    _ => "pass refused",
+                }
+                .into(),
+            );
+        }
+    };
+    let mut receipt = match done.pass {
+        JobPass::Contended => "contended".to_owned(),
+        JobPass::NotDue => "not due".to_owned(),
+        JobPass::Ran { due, ran, acted } => format!("ran {due} {ran} {acted}"),
+    };
+    for failed in done.failed {
+        let code = failed.code.as_deref().unwrap_or("none");
+        receipt += &format!(" {}:{code}", failed.item);
+    }
+    Some(receipt)
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> io::Result<()> {
+    let mut input = Vec::new();
+    io::stdin().take(16385).read_to_end(&mut input)?;
+    let receipt = if input.len() <= 16384
+        && let Ok(v) = serde_json::from_slice(&input)
+    {
+        probe(v).await.unwrap_or_else(|| "fixture refused".into())
+    } else {
+        "fixture refused".into()
+    };
+    serde_json::to_writer(io::stdout().lock(), &receipt)?;
+    io::stdout().lock().write_all(b"\n")
+}

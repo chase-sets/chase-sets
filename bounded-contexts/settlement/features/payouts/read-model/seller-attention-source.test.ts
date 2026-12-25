@@ -147,7 +147,7 @@ describe("createBlockedPayoutAttentionSourceFromReadModel", () => {
     const items = await createBlockedPayoutAttentionSourceFromReadModel(readModel as never).load(CONTEXT);
 
     expect(items.map((item) => [item.id, item.summary.params])).toEqual([
-      ["settlement-blocked-payout:code-and-message", { reference: "PYO-CM", reason: CLOSED_MESSAGE }],
+      ["settlement-blocked-payout:code-and-message", { reference: "PYO-CM", reason: "Payout failed" }],
       ["settlement-blocked-payout:code-only", { reference: "PYO-C", reason: "Payout failed" }],
       ["settlement-blocked-payout:no-detail", { reference: "PYO-N", reason: "Payout failed" }],
     ]);
@@ -285,6 +285,21 @@ describe("selectBlockedPayoutAttentionRows", () => {
     ]);
   });
 
+  it("drops a failed payout once its money is back and its pause is over, and keeps one that is not there yet", () => {
+    const failed = (id: string, overrides: Partial<SettlementPayoutRow>) =>
+      payout({ payout_id: id, status: "failed", failed_at: "2026-07-01T10:00:00.000Z", ...overrides });
+    const rows = selectBlockedPayoutAttentionRows(
+      [
+        failed("settled", { money_returned: true, request_pause_ends_at: "2026-07-08T10:00:00.000Z" }),
+        failed("pausing", { money_returned: true, request_pause_ends_at: "2026-07-15T10:00:00.000Z" }),
+        failed("holding", { money_returned: false, request_pause_ends_at: "2026-07-08T10:00:00.000Z" }),
+      ],
+      CONTEXT,
+    );
+
+    expect(rows.map((candidate) => candidate.payoutId)).toEqual(["pausing", "holding"]);
+  });
+
   it("feeds the shared queue mapper from the same selected rows", () => {
     const rows = selectBlockedPayoutAttentionRows(
       [
@@ -330,7 +345,7 @@ describe("selectBlockedPayoutAttentionRows", () => {
         provider_failure_code: "account_closed",
         provider_failure_message: CLOSED_MESSAGE,
       },
-      CLOSED_MESSAGE,
+      "Payout failed",
     ],
     [
       "a provider code only",
@@ -345,7 +360,7 @@ describe("selectBlockedPayoutAttentionRows", () => {
     [
       "a provider message only",
       { status: "failed", failure_reason: null, provider_failure_code: null, provider_failure_message: CLOSED_MESSAGE },
-      CLOSED_MESSAGE,
+      "Payout failed",
     ],
     [
       "no failure detail",

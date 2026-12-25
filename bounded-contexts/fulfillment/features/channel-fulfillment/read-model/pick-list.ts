@@ -7,6 +7,7 @@ import type {
   PickCount,
   PickDetails,
   PickedCard,
+  PickSort,
   ReadyPickOrder,
 } from "../api/pick-contract";
 
@@ -28,16 +29,23 @@ export function productKey(product: Pick<PickedCard, "providerKey" | "sku" | "ca
 
 const natural = new Intl.Collator("en", { numeric: true });
 
-function compare(left: ChannelPickRow, right: ChannelPickRow) {
+/** Cards with no known set or number come after the ones a picker can find by it. */
+const known = (left: string | null, right: string | null) =>
+  left && right ? natural.compare(left, right) : Number(!left) - Number(!right);
+
+/** Always one location at a time, and within it the order the picker chose. */
+const compare = (sort: PickSort) => (left: ChannelPickRow, right: ChannelPickRow) => {
+  const name = natural.compare(left.itemTitle, right.itemTitle);
+  const card = known(left.setName, right.setName) || known(left.number, right.number);
   return (
     natural.compare(left.locationCode, right.locationCode) ||
     natural.compare(left.bin, right.bin) ||
     natural.compare(left.storageLocationId, right.storageLocationId) ||
-    natural.compare(left.itemTitle, right.itemTitle) ||
+    (sort === "name" ? name || card : card || name) ||
     natural.compare(left.sku, right.sku) ||
     left.rowId.localeCompare(right.rowId)
   );
-}
+};
 
 export function variantBlock(product: PickDetails) {
   return product.printing !== null && product.language !== null
@@ -58,6 +66,7 @@ export function consolidatePicks(
   counts: readonly PickCount[],
   saved: readonly PickCount[] = [],
   exact = false,
+  sort: PickSort = "set",
 ): ChannelPickList | { error: "rows_changed" } | null {
   // Posted counts must each name a row of this work. Saved counts are the base the posted ones
   // change, and a saved row whose work no longer exists simply drops out. A save (`exact`) must
@@ -113,6 +122,9 @@ export function consolidatePicks(
       return null;
     rows.push({
       ...product,
+      // Not part of the row's id: naming the set of a row already counted keeps its counts.
+      setName: product.setName || null,
+      number: product.number || null,
       blocker: variantBlock(product),
       rowId,
       orderReferences: [...new Set(allocations.map((allocation) => allocation.externalOrderReference))],
@@ -168,6 +180,7 @@ export function consolidatePicks(
     pickedQuantity,
     shortageQuantity,
     readyToPack: status === "picked",
-    rows: rows.sort(compare),
+    sort,
+    rows: rows.sort(compare(sort)),
   };
 }

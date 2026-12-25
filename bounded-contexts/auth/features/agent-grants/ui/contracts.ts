@@ -1,6 +1,8 @@
 // DTO shapes returned by the UCP OAuth agent-grant routes
 // (bounded-contexts/auth/support/ucp-support/oauth.ts), matching the API JSON exactly.
 
+import type { AgentActivityReason } from "@chase-sets/platform-runtime/mcp-audit-log";
+
 export type AgentGrantSpendingMandate = Readonly<{
   max_per_order_cents: number | null;
   daily_cap_cents: number | null;
@@ -61,7 +63,7 @@ export type AgentGrantActivityRecord = Readonly<{
   resource_uri: string | null;
   audit_event_name: string | null;
   target_type: string | null;
-  reason: string | null;
+  reason_code: AgentActivityReason | null;
   limit_kind: string | null;
 }>;
 
