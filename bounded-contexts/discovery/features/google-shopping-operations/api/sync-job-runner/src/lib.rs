@@ -1,6 +1,6 @@
 //! Discovery's Google Shopping work: the scheduled jobs that look for the feed rows Google
-//! should be told about again, or asked about, and what a lane that does so makes of each
-//! row. Only a lane reaches Google, and none runs natively yet.
+//! should be told about again, or asked about, and the lanes that do so. Only a lane
+//! reaches Google.
 pub mod issues;
 #[cfg(feature = "native-postgres")]
 pub mod postgres;

@@ -8,7 +8,12 @@ import { SettlementDomainError } from "../../../support/runtime-support/common";
 import type { MoneyMovementWebhookEvent } from "@chase-sets/money-movement";
 import { providerWebhookErrorFromUnknown, type ProviderWebhookTelemetryEvent } from "@chase-sets/http/provider-errors";
 import { getPayoutByProviderOperationReference, getPayoutByProviderPayoutReference } from "../read-model/queries";
-import { payoutAmounts, requirePayoutSnapshot, type PayoutPrimitives } from "./payout-primitives";
+import {
+  PAID_FOR_A_LOCALLY_FAILED_PAYOUT,
+  payoutAmounts,
+  requirePayoutSnapshot,
+  type PayoutPrimitives,
+} from "./payout-primitives";
 import type { PayoutRuntimeDeps, PayoutServices } from "./runtime";
 
 function providerObjectReferenceFromEvent(event: MoneyMovementWebhookEvent) {
@@ -98,7 +103,7 @@ export function createPayoutProviderEvents(
             accountId: payout.account_id,
             payoutId: payout.payout_id,
             providerPayoutReference: event.providerPayoutReference,
-            reason: "Provider reports paid for a locally failed payout; operator review is required.",
+            reason: PAID_FOR_A_LOCALLY_FAILED_PAYOUT,
             occurredAt: event.occurredAt,
           });
           return { received: true, ignored: true };

@@ -162,7 +162,7 @@ describe("Privacy Policy candidate", () => {
     );
     const [capture, strategy, onboarding] = section.reviewManifest.assumptions;
     expect(capture.assertion).toContain("records capture");
-    expect(capture.evidenceRef).toContain("runtime.ts:3318-3362");
+    expect(capture.evidenceRef).toContain("runtime.ts:3419-3471");
     expect(capture.evidenceRef).toContain("domain.ts:1091-1128");
     expect(capture.evidenceRef).not.toMatch(/1485-1515|0006-stripe-connect/);
     expect(strategy.evidenceRef).toBe("docs/adr/0006-stripe-connect-custom-account-experience.md:15");
@@ -213,7 +213,7 @@ describe("Privacy Policy candidate", () => {
           fact.factId.startsWith("ebay-")
             ? /^bounded-contexts\/(?:channels\/features\/ebay-(?:connection|orders)|fulfillment\/features\/channel-fulfillment)\//
             : fact.factId.startsWith("tcgplayer-")
-              ? /^bounded-contexts\/(?:channels\/features\/(?:tcgplayer-orders|order-fulfillment-observations|connector-(?:client|feed))|fulfillment\/features\/channel-fulfillment)\//
+              ? /^bounded-contexts\/(?:channels\/features\/(?:account-closure|tcgplayer-orders|order-fulfillment-observations|connector-(?:client|feed))|fulfillment\/features\/channel-fulfillment)\//
               : /^deployables\/corten-pilot\//,
         );
         const slice = readCitedSourceSlice(repoRoot, ref);

@@ -398,25 +398,19 @@ export async function recordRealtimeProjectionPatch(
     // Wake hint only: the outbox row above is the durable replay
     // source of truth, and SSE streams keep their polling fallback. Legacy
     // listeners that cannot read the envelope treat it as a wake-all signal.
-    try {
-      await emitPostgresWorkSignalNotification(tx, {
-        channel: REALTIME_NOTIFY_CHANNEL,
-        envelope: {
-          kind: "realtime.outbox-wake",
-          source: "realtime-outbox",
-          payload: {
-            context: patch.context,
-            projection: input.projectionName,
-            topics: [...topics],
-          },
+    await emitPostgresWorkSignalNotification(tx, {
+      channel: REALTIME_NOTIFY_CHANNEL,
+      onPayloadRejected: "skip",
+      envelope: {
+        kind: "realtime.outbox-wake",
+        source: "realtime-outbox",
+        payload: {
+          context: patch.context,
+          projection: input.projectionName,
+          topics: [...topics],
         },
-      });
-    } catch {
-      // A wake hint must never abort the durable outbox write. Envelope
-      // serialization throws client-side before any SQL (size cap), so
-      // swallowing here cannot poison the transaction; SSE streams recover
-      // through their polling fallback.
-    }
+      },
+    });
   });
 }
 

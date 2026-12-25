@@ -1,0 +1,203 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer as createHttpServer } from "node:http";
+import { createServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { serve, type ServerType } from "@hono/node-server";
+import { resolveActorFromRequest } from "@chase-sets/auth/server";
+import { syncProjectionGroup } from "@chase-sets/bounded-context-runtime";
+import { createCertificates, startTlsProxy } from "@chase-sets/event-core-postgres/managed-postgres-tls.test-support";
+import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
+import { buildPlatformApiApp, createPlatformApiHost } from "../../src/app";
+import type { PlatformApiContextName } from "../../src/config";
+import { closePlatformApiPools, createPlatformApiPools } from "../../src/database-pools";
+import type { ParityConfig } from "./config";
+import type { ContextUrls, Databases } from "./databases";
+
+/** The name both hosts are called by. */
+export const publicHost = "api.test";
+
+/** How long a read waits for the projections it names, on both hosts. */
+export const patience = { timeoutMs: 600, pollIntervalMs: 25 };
+
+export type TypeScriptApi = Awaited<ReturnType<typeof startTypeScriptApi>>;
+
+/** The TypeScript API as `main.ts` composes it, on these databases, without its background work. */
+export function composeTypeScriptApi(urls: ContextUrls) {
+  const pools = createPlatformApiPools({
+    runtimeProfile: "public",
+    sharedDatabaseUrl: null,
+    contextDatabaseUrls: urls,
+    port: 6182,
+  });
+  const runtime = createPlatformApiHost({
+    pools,
+    hostPorts: {
+      capabilityAdministrationAuthority: { kind: "deny-all", diagnostic: "authority_absent" },
+      processorGateway: createFakePaymentProcessorGateway(),
+    },
+  });
+  const sync = async (context: PlatformApiContextName) => {
+    for (const group of runtime.projectionGroups)
+      if (group.targetContextName === context) await syncProjectionGroup(group);
+  };
+  return { pools, runtime, sync, close: () => closePlatformApiPools(pools) };
+}
+
+export async function startTypeScriptApi(urls: ContextUrls) {
+  const { runtime, sync, close } = composeTypeScriptApi(urls);
+  const app = buildPlatformApiApp(runtime, {
+    readConsistency: patience,
+    resolveActor: (request) =>
+      resolveActorFromRequest(runtime.services.auth as Parameters<typeof resolveActorFromRequest>[0], request, {
+        linkedPlatformAuthorizations: (
+          runtime.services.identity as Readonly<{
+            linkedPlatformAuthorizations: NonNullable<
+              Parameters<typeof resolveActorFromRequest>[2]
+            >["linkedPlatformAuthorizations"];
+          }>
+        ).linkedPlatformAuthorizations,
+      }),
+  });
+  const server = await new Promise<ServerType>((resolve) => {
+    const listening = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 }, () => resolve(listening));
+  });
+  return {
+    port: (server.address() as AddressInfo).port,
+    sync,
+    close: async () => {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        if ("closeAllConnections" in server) server.closeAllConnections();
+      });
+      await close();
+    },
+  };
+}
+
+export type NativeHost = Readonly<{
+  port: number;
+  /** Everything it has logged. */
+  log: () => string;
+  /** Ends it as a crash would, or asks it to stop. */
+  stop: (signal: "SIGKILL" | "SIGTERM") => Promise<void>;
+}>;
+
+export type NativeHosts = Readonly<{
+  start: (settings?: Readonly<Record<string, string>>) => Promise<NativeHost>;
+  /** The logs of every host started so far. */
+  logs: () => string;
+  /** The traces, logs and metrics they have sent. Texts are readable in them. */
+  exported: () => string;
+  close: () => Promise<void>;
+}>;
+
+async function freePort() {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+}
+
+/** Stands in for the collector. A native host traces, and stores the ids of traces, only with one. */
+async function startCollector() {
+  const received: Buffer[] = [];
+  const server = createHttpServer((request, response) => {
+    request.on("data", (chunk: Buffer) => received.push(chunk));
+    request.on("end", () => response.end());
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    received: () => Buffer.concat(received).toString("utf8"),
+    close: async () => {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+    },
+  };
+}
+
+/** Starts native hosts for `contexts` in front of a TypeScript API, on the native side's databases. */
+export async function nativeHosts(
+  config: ParityConfig,
+  databases: Databases,
+  upstreamPort: number,
+  contexts: string,
+): Promise<NativeHosts> {
+  const dir = await mkdtemp(join(tmpdir(), "platform-api-native-parity-"));
+  const running = new Set<NativeHost>();
+  const logs: string[] = [];
+  const certificates = await createCertificates(dir);
+  const proxy = await startTlsProxy(certificates.serverA, { host: "127.0.0.1", port: Number(config.url.port) });
+  const collector = await startCollector();
+  const start = async (settings: Readonly<Record<string, string>> = {}): Promise<NativeHost> => {
+    const port = await freePort();
+    const index = logs.push("") - 1;
+    const child = spawn(config.binary, [], {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        PATH: process.env.PATH,
+        PORT: String(port),
+        HOSTS: publicHost,
+        RUST_LOG: "info",
+        DEPLOYMENT_ENVIRONMENT: "test",
+        OTEL_EXPORTER_OTLP_ENDPOINT: collector.url,
+        CHASE_SETS_DEV_POSTGRES_CA: certificates.caA,
+        PLATFORM_API_UPSTREAM: `http://127.0.0.1:${upstreamPort}`,
+        PLATFORM_API_NATIVE_CONTEXTS: contexts,
+        READ_CONSISTENCY_TIMEOUT_MS: String(patience.timeoutMs),
+        READ_CONSISTENCY_POLL_INTERVAL_MS: String(patience.pollIntervalMs),
+        ...databases.nativeUrls(proxy.port, certificates.caA),
+        ...settings,
+      },
+    });
+    const record = (chunk: Buffer) => {
+      logs[index] += chunk.toString("utf8");
+    };
+    child.stdout.on("data", record);
+    child.stderr.on("data", record);
+    const ended = new Promise<void>((resolve) => {
+      child.once("exit", () => resolve());
+      child.once("error", (error) => {
+        record(Buffer.from(String(error)));
+        resolve();
+      });
+    });
+    const host: NativeHost = {
+      port,
+      log: () => logs[index] ?? "",
+      stop: async (signal) => {
+        running.delete(host);
+        child.kill(signal);
+        await ended;
+      },
+    };
+    running.add(host);
+    const deadline = Date.now() + 20_000;
+    for (;;) {
+      const ready = await fetch(`http://127.0.0.1:${port}/health/ready`).then(
+        ({ ok }) => ok,
+        () => false,
+      );
+      if (ready) return host;
+      if (Date.now() > deadline || child.exitCode !== null)
+        throw new Error(`the native host did not start: ${host.log().slice(-2_000)}`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  };
+  return {
+    start,
+    logs: () => logs.join("\n"),
+    exported: collector.received,
+    close: async () => {
+      for (const host of [...running]) await host.stop("SIGKILL");
+      await collector.close();
+      await proxy.close();
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}

@@ -632,10 +632,13 @@ describe("private object store: readPrivate (AC-C2)", () => {
     expect(sent[0]?.abortSignal?.aborted).toBe(true);
   });
 
-  it("maps 404 to absent but a missing bucket and other errors to bounded unavailable codes", async () => {
+  it("maps a 404 that names a missing key to absent, and every other error to bounded unavailable codes", async () => {
     const cases: ReadonlyArray<readonly [unknown, unknown]> = [
       [new NoSuchKey({ $metadata: { httpStatusCode: 404 }, message: RAW_PROVIDER_TEXT }), { status: "absent" }],
       [providerError("NoSuchBucket", 404), { status: "unavailable", code: "provider-error" }],
+      [providerError("NotFound", 404), { status: "unavailable", code: "provider-error" }],
+      [providerError("UnknownError", 404), { status: "unavailable", code: "provider-error" }],
+      [providerError("NoSuchKey", 500), { status: "unavailable", code: "provider-error" }],
       [providerError("AccessDenied", 403), { status: "unavailable", code: "access-denied" }],
       [providerError("SlowDown", 503), { status: "unavailable", code: "throttled" }],
       [transportError(), { status: "unavailable", code: "transport-failed" }],
@@ -680,6 +683,16 @@ describe("private object store: readPrivate (AC-C2)", () => {
       ],
       ["untyped", async () => ({ statusCode: 200, headers: {}, body: byteStream(new Uint8Array([5, 6])) })],
       ["missing", async () => xmlResponse(404, errorXml("NoSuchKey"))],
+      ["empty-404", async () => ({ statusCode: 404, headers: {} })],
+      [
+        "html-404",
+        async () => ({
+          statusCode: 404,
+          headers: { "content-type": "text/html" },
+          body: Readable.from([Buffer.from("<html><body><h1>404 Not Found</h1></body></html>")]),
+        }),
+      ],
+      ["other-404", async () => xmlResponse(404, errorXml("NoSuchUpload"))],
       [
         "stalled",
         async () => ({ statusCode: 200, headers: { "content-type": "image/png" }, body: new Readable({ read() {} }) }),
@@ -711,6 +724,13 @@ describe("private object store: readPrivate (AC-C2)", () => {
     await expect(
       store.readPrivate("support-evidence/missing", { maxBytes: 2, deadlineMs: DEADLINE_MS }),
     ).resolves.toEqual({ status: "absent" });
+    // A 404 proves the object is gone only when the provider names the missing key.
+    for (const name of ["empty-404", "html-404", "other-404"]) {
+      await expect(
+        store.readPrivate(`support-evidence/${name}`, { maxBytes: 2, deadlineMs: DEADLINE_MS }),
+        name,
+      ).resolves.toEqual({ status: "unavailable", code: "provider-error" });
+    }
     await expect(
       store.readPrivate("support-evidence/stalled", { maxBytes: 2, deadlineMs: SHORT_DEADLINE_MS }),
     ).resolves.toEqual({ status: "unavailable", code: "deadline-exceeded" });

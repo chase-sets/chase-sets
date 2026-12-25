@@ -199,7 +199,8 @@
     "connection-attention",
     "manual-sync",
     "reconciliation",
-    "sale-earnings"
+    "sale-earnings",
+    "account-closure"
   ],
   "allowedSupportDirectories": ["request-support", "runtime-support", "seed-support"],
   "publicExports": [".", "./client", "./context", "./server", "./test-support", "./seed-support/*"],
@@ -235,6 +236,11 @@
       "portName": "connectorOAuth",
       "providedBy": "platform-api",
       "purpose": "Use Auth's separate connection-bound connector grant mechanism without resolving agent authority."
+    },
+    {
+      "portName": "connectorPairingRevocation",
+      "providedBy": "platform-worker",
+      "purpose": "End a disconnected connection's connector grant in Auth. It cannot issue, read or resolve one."
     },
     {
       "portName": "marketplaceChannelInboundClamp",
@@ -510,6 +516,15 @@
       "eventTypes": ["identity.account.closed"],
       "order": 66,
       "reactionHandlerSetNames": ["channel-seller-market-evidence-erasure"]
+    },
+    {
+      "sourceContextName": "identity",
+      "reactionName": "channel-account-closure",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["identity.account.closed"],
+      "order": 67,
+      "reactionHandlerSetNames": ["channel-account-closure"]
     }
   ],
   "projectionGroups": [
@@ -524,6 +539,15 @@
     },
     {
       "projectionName": "channel-seller-market-evidence-erasure",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["identity"],
+      "ownedTables": [],
+      "sideEffectOnly": true,
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "channel-account-closure",
       "handlerKind": "reaction",
       "sourceContextNames": ["identity"],
       "ownedTables": [],
@@ -1534,6 +1558,11 @@
       "classification": "slice",
       "purpose": "The live-export-snapshot slice persists each admitted connector export payload as one Live Channel Inventory Snapshot through the tcgplayer-csv owner.",
       "expectedConsumers": ["Channels module composition and platform worker"]
+    },
+    "account-closure": {
+      "classification": "slice",
+      "purpose": "Own what Channels does when a Chase Sets account closes: refuse new connections, end the existing ones, and delete their credentials, pairings and buyer details.",
+      "expectedConsumers": ["Channels worker composition through the channel-account-closure reaction"]
     },
     "reconciliation": {
       "classification": "slice",

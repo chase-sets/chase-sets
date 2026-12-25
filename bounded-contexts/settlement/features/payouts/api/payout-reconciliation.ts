@@ -6,6 +6,7 @@ import {
 } from "@chase-sets/platform-runtime/durable-job-store";
 import { sumMoneyAmounts } from "@chase-sets/primitives/money";
 import { createId } from "@chase-sets/primitives/typed-ids";
+import { isProviderRefusal, ProviderAdapterError } from "@chase-sets/http/provider-errors";
 import type { AccountId, PayoutId } from "@chase-sets/primitives/typed-ids";
 import type { CreatedProviderPayout, CreatedProviderTransfer } from "@chase-sets/money-movement";
 import {
@@ -16,6 +17,8 @@ import {
   subtractMoney,
 } from "../../../support/runtime-support/common";
 import {
+  FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY,
+  PAYOUT_RECONCILIATION_CLAIM_TTL_MS,
   getPayoutByProviderPayoutReference,
   listSettlementProviderOperationsForPayout,
   listSettlementProviderIdempotencyKeys,
@@ -32,13 +35,24 @@ import {
 } from "../read-model/queries";
 import {
   calculateCanonicalMoneyOrThrow,
+  CLOSED_PAYOUT_HAS_A_TRANSFER_ON_RECORD,
+  EARLIER_TRANSFER_NOT_CONFIRMED,
+  FAILED_PAYOUT_HAS_NO_ACCOUNT_TO_CHECK,
+  FAILED_PAYOUT_TRANSFER_COULD_NOT_BE_ASKED_ABOUT,
   isPayoutReconciliationJobHandoff,
   isTerminalProviderFailure,
+  PAID_FOR_A_LOCALLY_FAILED_PAYOUT,
+  PAYOUT_HAS_NO_ACCOUNT_TO_BE_CHECKED_ON,
+  PAYOUT_HAS_NO_ACCOUNT_TO_BE_SENT_TO,
+  PAYOUT_NOT_SENT_AFTER_REPEATED_ATTEMPTS,
   payoutAmounts,
+  payoutReconciliationErrorCode,
   payoutReconciliationJobProgress,
   providerErrorMessage,
   providerOperationByKind,
+  providerSilentAboutPayout,
   type PayoutPrimitives,
+  type PayoutProviderAttempt,
 } from "./payout-primitives";
 import type {
   PayoutReconciliationJobProgress,
@@ -59,12 +73,13 @@ type PayoutReconciliationMember =
 /**
  * The reconciliation members of PayoutServices. The provider payout read also
  * takes the cancellation signal that durable reconciliation work passes
- * through; the public member type does not expose that option.
+ * through, and the provider attempt a caller holds for the payout; the public
+ * member type exposes neither.
  */
 export type PayoutReconciliation = Readonly<
   Omit<Pick<PayoutServices, PayoutReconciliationMember>, "reconcileProviderPayout"> & {
     reconcileProviderPayout: (
-      params: Parameters<PayoutServices["reconcileProviderPayout"]>[0],
+      params: Parameters<PayoutServices["reconcileProviderPayout"]>[0] & Readonly<{ attemptId?: string }>,
       context: EventStoreContext,
       options?: Readonly<{ signal?: AbortSignal }>,
     ) => ReturnType<PayoutServices["reconcileProviderPayout"]>;
@@ -78,6 +93,31 @@ const PROVIDER_CLOCK_ALLOWANCE_MS = 24 * 60 * 60 * 1000;
 
 /** How long after its request a payout may keep being tried again before a person is asked to look at it. */
 const RETRY_REVIEW_AFTER_MS = 60 * 60 * 1000;
+/**
+ * How long after a transfer attempt that left no answer the provider's "no such transfer" is taken as final. It is
+ * far longer than a request to the provider or a caller's hold on a payout can last.
+ */
+const UNANSWERED_TRANSFER_SETTLES_AFTER_MS = 15 * 60 * 1000;
+
+const DIFFERENT_PROVIDER_ACCOUNTS = "A payout's transfer and provider payout name different provider accounts.";
+const NO_PROVIDER_ACCOUNT = "Payout setup must include a provider account for reconciliation.";
+
+/** The provider account a recorded transfer or provider payout request named. Null when its record does not say. */
+function recordedProviderAccount(operation: SettlementProviderOperationRow | null): string | null {
+  const request = operation?.request_json;
+  const account =
+    request && typeof request === "object" ? (request as Record<string, unknown>).providerReference : null;
+  return typeof account === "string" && account.trim() ? account : null;
+}
+
+function isNotFoundAtProvider(error: unknown) {
+  return error instanceof ProviderAdapterError && error.providerStatus === 404;
+}
+
+/** Whether a payout has been tried for so long that a person is asked to look at it. */
+function isPastRetryReview(payout: SettlementPayoutRow) {
+  return Date.now() - Date.parse(payout.requested_at) > RETRY_REVIEW_AFTER_MS;
+}
 
 function compactPayoutReconciliationJobResult(
   input: Readonly<{ checked: number; reconciled: number; ignored: number; skipped: number }>,
@@ -112,6 +152,7 @@ export function createPayoutReconciliation(
     PayoutPrimitives,
     | "commandHandler"
     | "recordOperation"
+    | "claimProviderAttempt"
     | "recordPayoutProviderReferences"
     | "completePayoutFromProvider"
     | "loadCommittedPayoutFunds"
@@ -121,6 +162,7 @@ export function createPayoutReconciliation(
   const {
     commandHandler,
     recordOperation,
+    claimProviderAttempt,
     recordPayoutProviderReferences,
     completePayoutFromProvider,
     loadCommittedPayoutFunds,
@@ -128,11 +170,16 @@ export function createPayoutReconciliation(
   } = primitives;
 
   async function reconcileProviderPayout(
-    params: Readonly<{ providerPayoutReference: string }>,
+    params: Readonly<{
+      providerPayoutReference: string;
+      attemptId?: string;
+      /** The payout the provider payout belongs to, from a caller that knows it before the payout page does. */
+      payout?: SettlementPayoutRow;
+    }>,
     context: EventStoreContext,
     options: Readonly<{ signal?: AbortSignal }> = {},
   ) {
-    const payout = await getPayoutByProviderPayoutReference(deps.db, params.providerPayoutReference);
+    const payout = params.payout ?? (await getPayoutByProviderPayoutReference(deps.db, params.providerPayoutReference));
     if (!payout) {
       await recordOperation({
         kind: "money-movement-webhook-ignored",
@@ -142,18 +189,57 @@ export function createPayoutReconciliation(
       return { received: true, ignored: true };
     }
 
-    const readiness = await deps.payoutReadiness.getPayoutReadiness(payout.account_id);
-    if (!readiness.provider_reference) {
-      throw new SettlementDomainError("Payout setup must include a provider account for reconciliation.");
+    // A provider payout stays on the account it was created on, whichever account the seller has set up since. A
+    // payout whose records name no account is read on the seller's account, as it was before accounts were kept.
+    const operations = await listSettlementProviderOperationsForPayout(deps.db, payout.payout_id);
+    const transferAccount = recordedProviderAccount(providerOperationByKind(operations, "platform-transfer-create"));
+    const payoutAccount = recordedProviderAccount(
+      providerOperationByKind(operations, "connected-account-payout-create"),
+    );
+    const requireReview = async (reason: string) => {
+      await recordOperation({
+        kind: "payout-review-required",
+        accountId: payout.account_id,
+        payoutId: payout.payout_id,
+        providerPayoutReference: params.providerPayoutReference,
+        reason,
+      });
+    };
+    if (transferAccount && payoutAccount && transferAccount !== payoutAccount) {
+      await requireReview(DIFFERENT_PROVIDER_ACCOUNTS);
+    }
+    const sentFrom = payoutAccount ?? transferAccount;
+    const providerReference =
+      sentFrom ?? (await deps.payoutReadiness.getPayoutReadiness(payout.account_id)).provider_reference;
+    if (!providerReference) {
+      if (!isPastRetryReview(payout)) {
+        throw new SettlementDomainError(NO_PROVIDER_ACCOUNT);
+      }
+      if (payout.status !== "completed") {
+        await requireReview(PAYOUT_HAS_NO_ACCOUNT_TO_BE_CHECKED_ON);
+      }
+      return { received: true, ignored: true };
     }
 
-    const providerPayout = await deps.moneyMovementGateway.retrieveConnectedAccountPayout(
-      {
-        providerReference: readiness.provider_reference,
-        providerPayoutReference: params.providerPayoutReference,
-      },
-      options,
-    );
+    let providerPayout: Awaited<ReturnType<typeof deps.moneyMovementGateway.retrieveConnectedAccountPayout>>;
+    try {
+      providerPayout = await deps.moneyMovementGateway.retrieveConnectedAccountPayout(
+        { providerReference, providerPayoutReference: params.providerPayoutReference },
+        options,
+      );
+    } catch (error) {
+      if (!isProviderRefusal(error) || !isPastRetryReview(payout)) {
+        throw error;
+      }
+      // The provider will not report on this payout where it should be, and asking again does not change that. A
+      // person looks at it; no money moves by itself. A paid payout that is only being asked about again is left.
+      if (payout.status !== "completed") {
+        await requireReview(
+          providerSilentAboutPayout(isNotFoundAtProvider(error) ? "missing" : "refused", sentFrom !== null),
+        );
+      }
+      return { received: true, ignored: true };
+    }
 
     if (["paid", "succeeded", "completed"].includes(providerPayout.providerStatus)) {
       if (payout.status === "failed") {
@@ -162,7 +248,7 @@ export function createPayoutReconciliation(
           accountId: payout.account_id,
           payoutId: payout.payout_id,
           providerPayoutReference: params.providerPayoutReference,
-          reason: "Provider reports paid for a locally failed payout; operator review is required.",
+          reason: PAID_FOR_A_LOCALLY_FAILED_PAYOUT,
         });
         return { received: true, ignored: true };
       }
@@ -194,6 +280,7 @@ export function createPayoutReconciliation(
           feeAmount: failedAmounts.feeAmount,
           currencyCode: payout.currency_code,
           cause: "payout-failed",
+          attemptId: params.attemptId,
         },
         context,
       );
@@ -205,6 +292,11 @@ export function createPayoutReconciliation(
           providerPayoutReference: params.providerPayoutReference,
           reason: providerPayout.failureMessage,
         });
+      }
+      // A pass has nothing more to return, and the wallet still holds money for this payout: a debit stored under
+      // another entry, which a pass cannot match. A person settles it, and passes stop taking it for that.
+      if (!failure.waitsForPass && (await loadCommittedPayoutFunds(payout.payout_id, payout.account_id)).heldByWallet) {
+        await requireReview(FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY);
       }
       return { received: true, ignored: !failure.changed };
     }
@@ -223,7 +315,7 @@ export function createPayoutReconciliation(
     return {
       payoutId: typeof values.payoutId === "string" ? values.payoutId : payout.payout_id,
       accountId: typeof values.accountId === "string" ? values.accountId : payout.account_id,
-      providerReference: typeof values.providerReference === "string" ? values.providerReference : providerReference,
+      providerReference: recordedProviderAccount(operation) ?? providerReference,
       amount: typeof values.amount === "string" ? values.amount : amounts.netAmount,
       currencyCode: normalizeCurrencyCode(
         typeof values.currencyCode === "string" ? values.currencyCode : payout.currency_code,
@@ -236,6 +328,7 @@ export function createPayoutReconciliation(
     payout: SettlementPayoutRow,
     funds: Awaited<ReturnType<typeof loadCommittedPayoutFunds>>,
     context: EventStoreContext,
+    attemptId: string,
   ): Promise<{ received: boolean; ignored: boolean }> {
     const requireReview = async (reason: string, providerTransferReference: string | null) => {
       await recordOperation({
@@ -253,7 +346,75 @@ export function createPayoutReconciliation(
       const providerTransferReference =
         payout.provider_transfer_reference ?? transferOperation?.provider_object_reference ?? null;
       if (providerTransferReference || transferOperation) {
-        return requireReview("A payout that must not be sent has a transfer on record.", providerTransferReference);
+        return requireReview(CLOSED_PAYOUT_HAS_A_TRANSFER_ON_RECORD, providerTransferReference);
+      }
+    }
+
+    // A failed payout whose transfer attempt left no answer: the provider says whether the transfer was made, so the
+    // money is neither left with the provider nor credited while a transfer is out.
+    let transferNotMade = false;
+    if (funds.status === "failed" && funds.heldByWallet && funds.failureCause !== "transfer-refused") {
+      const operations = await listSettlementProviderOperationsForPayout(deps.db, payout.payout_id);
+      const transferOperation = providerOperationByKind(operations, "platform-transfer-create");
+      if (
+        transferOperation &&
+        !(funds.providerTransferReference ?? transferOperation.provider_object_reference) &&
+        providerOperationByKind(operations, "platform-transfer-reversal")?.status !== "succeeded"
+      ) {
+        const account =
+          recordedProviderAccount(transferOperation) ??
+          (await deps.payoutReadiness.getPayoutReadiness(payout.account_id)).provider_reference;
+        if (!account) {
+          return requireReview(FAILED_PAYOUT_HAS_NO_ACCOUNT_TO_CHECK, null);
+        }
+        const request = providerOperationRequest(transferOperation, payout, account);
+        let earlierTransfer: Awaited<ReturnType<typeof deps.moneyMovementGateway.findPlatformTransferForPayout>>;
+        try {
+          earlierTransfer = await deps.moneyMovementGateway.findPlatformTransferForPayout({
+            payoutId: request.payoutId as PayoutId,
+            accountId: request.accountId as AccountId,
+            providerReference: request.providerReference,
+            amount: request.amount,
+            currencyCode: request.currencyCode,
+          });
+        } catch (error) {
+          if (!isPastRetryReview(payout)) {
+            throw error;
+          }
+          return requireReview(FAILED_PAYOUT_TRANSFER_COULD_NOT_BE_ASKED_ABOUT, null);
+        }
+        if (earlierTransfer.outcome === "unclear") {
+          return requireReview(`${EARLIER_TRANSFER_NOT_CONFIRMED} ${earlierTransfer.reason}`, null);
+        }
+        if (earlierTransfer.outcome === "found") {
+          // Kept on record, so closing the payout returns this transfer before the wallet is credited.
+          await recordSettlementProviderOperationSucceeded(deps.db, {
+            operationKey: transferOperation.operation_key,
+            providerObjectReference: earlierTransfer.providerTransferReference,
+          });
+          await recordSettlementProviderIdempotencyKey(deps.db, {
+            operationKey: transferOperation.operation_key,
+            providerName: deps.moneyMovementGateway.providerName,
+            operationKind: "platform-transfer-create",
+            accountId: request.accountId,
+            payoutId: request.payoutId,
+            providerObjectReference: earlierTransfer.providerTransferReference,
+            idempotencyKey: transferOperation.idempotency_key,
+            createdAt: new Date().toISOString(),
+          });
+        } else if (
+          Date.now() - new Date(transferOperation.updated_at).getTime() <=
+          UNANSWERED_TRANSFER_SETTLES_AFTER_MS
+        ) {
+          // The attempt is recent: its request may still reach the provider. A later pass asks again.
+          return { received: true, ignored: true };
+        } else {
+          await recordSettlementProviderOperationFailed(deps.db, {
+            operationKey: transferOperation.operation_key,
+            errorMessage: "The provider has no transfer for this payout.",
+          });
+          transferNotMade = true;
+        }
       }
     }
 
@@ -267,38 +428,54 @@ export function createPayoutReconciliation(
         netAmount,
         feeAmount,
         currencyCode: payout.currency_code,
+        attemptId,
+        transferNotMade,
       },
       context,
     );
-    if (!closed.needsReview && (await loadCommittedPayoutFunds(payout.payout_id, payout.account_id)).heldByWallet) {
-      return requireReview(
-        "A failed payout still holds wallet money that could not be matched to its debit.",
-        closed.payout.provider_transfer_reference,
-      );
+    if (!closed.waitsForPass && (await loadCommittedPayoutFunds(payout.payout_id, payout.account_id)).heldByWallet) {
+      return requireReview(FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY, closed.payout.provider_transfer_reference);
     }
     return { received: true, ignored: !closed.changed };
   }
 
+  /** Sends or closes a payout as the only caller doing so. A payout another caller holds waits for a later pass. */
   async function reconcilePayoutProviderState(
     payout: SettlementPayoutRow,
     context: EventStoreContext,
+  ): Promise<{ received: boolean; ignored: boolean }> {
+    const attempt = await claimProviderAttempt(payout.payout_id);
+    if (!attempt) {
+      return { received: true, ignored: true };
+    }
+    try {
+      return await sendOrClosePayout(payout, context, attempt);
+    } finally {
+      await attempt.release();
+    }
+  }
+
+  async function sendOrClosePayout(
+    payout: SettlementPayoutRow,
+    context: EventStoreContext,
+    attempt: PayoutProviderAttempt,
   ): Promise<{ received: boolean; ignored: boolean }> {
     const funds = await loadCommittedPayoutFunds(payout.payout_id, payout.account_id);
     if (funds.status === "completed") {
       return { received: true, ignored: true };
     }
     if (funds.status === "failed" || !funds.heldByWallet) {
-      return closePayoutWithoutSending(payout, funds, context);
+      return closePayoutWithoutSending(payout, funds, context, attempt.attemptId);
     }
 
     const readiness = await deps.payoutReadiness.getPayoutReadiness(payout.account_id);
-    if (!readiness.provider_reference) {
-      throw new SettlementDomainError("Payout setup must include a provider account for reconciliation.");
-    }
-
     const operations = await listSettlementProviderOperationsForPayout(deps.db, payout.payout_id);
     const transferOperation = providerOperationByKind(operations, "platform-transfer-create");
     const payoutOperation = providerOperationByKind(operations, "connected-account-payout-create");
+    // A payout stays with the provider account its transfer named. The seller's account as set up now is used only
+    // for a payout that has nothing on record yet, or whose records name no account.
+    let transferAccount = recordedProviderAccount(transferOperation);
+    const payoutAccount = recordedProviderAccount(payoutOperation);
     let providerTransferReference =
       payout.provider_transfer_reference ?? transferOperation?.provider_object_reference ?? null;
 
@@ -313,6 +490,14 @@ export function createPayoutReconciliation(
       return { received: true, ignored: true };
     };
 
+    /** There is no account to send this payout to. Runs send it by themselves once payout setup has one again. */
+    const withoutProviderAccount = async () => {
+      if (!isPastRetryReview(payout)) {
+        throw new SettlementDomainError(NO_PROVIDER_ACCOUNT);
+      }
+      return requireReview(PAYOUT_HAS_NO_ACCOUNT_TO_BE_SENT_TO);
+    };
+
     /**
      * Reads the payout again right before something is created for it, because the request or a provider event may
      * have settled it while the provider was asked. Answers how this pass ends when it has moved on.
@@ -320,24 +505,71 @@ export function createPayoutReconciliation(
     const movedOnBeforeCreating = async (created: "providerTransferReference" | "providerPayoutReference") => {
       const latest = await loadCommittedPayoutFunds(payout.payout_id, payout.account_id);
       if (latest.status === "failed" || !latest.heldByWallet) {
-        return closePayoutWithoutSending(payout, latest, context);
+        return closePayoutWithoutSending(payout, latest, context, attempt.attemptId);
       }
       return latest.status !== funds.status || latest[created] !== null ? { received: true, ignored: true } : null;
     };
 
+    /**
+     * What was just created could not be recorded because the payout was settled meanwhile, by a provider event or
+     * another path. Answers how this pass ends then: it settles the payout by what it is now, since nothing is on
+     * its way to the provider any more. Null when the payout is still open, so the failure is one of the pass.
+     */
+    const settledMeanwhile = async (createdProviderPayout: string | null) => {
+      const latest = await loadCommittedPayoutFunds(payout.payout_id, payout.account_id);
+      if (latest.status === "completed") {
+        return { received: true, ignored: true };
+      }
+      if (latest.status !== "failed") {
+        return null;
+      }
+      return createdProviderPayout
+        ? reconcileProviderPayout(
+            {
+              providerPayoutReference: createdProviderPayout,
+              attemptId: attempt.attemptId,
+              payout: { ...payout, status: "failed" },
+            },
+            context,
+          )
+        : closePayoutWithoutSending(payout, latest, context, attempt.attemptId);
+    };
+
     /** The provider did not answer for good, so a later pass tries again. A payout tried for too long is reviewed. */
     const tryAgainLater = async () => {
-      if (Date.now() - Date.parse(payout.requested_at) > RETRY_REVIEW_AFTER_MS) {
-        await requireReview("A payout has not been sent after repeated attempts.");
+      if (isPastRetryReview(payout)) {
+        await requireReview(PAYOUT_NOT_SENT_AFTER_REPEATED_ATTEMPTS);
       }
       return { received: true, ignored: true };
     };
 
+    /**
+     * Asks the provider what an earlier attempt left. When the provider cannot be asked, nothing is created and a
+     * later pass asks again: null then. In the payout's first hour that is an error of the pass; after it the payout
+     * is reviewed, as one that could not be sent is.
+     */
+    const earlierAttempt = async <Found>(ask: () => Promise<Found>): Promise<Found | null> => {
+      try {
+        return await ask();
+      } catch (error) {
+        if (!isPastRetryReview(payout)) {
+          throw error;
+        }
+        await tryAgainLater();
+        return null;
+      }
+    };
+
     if (!providerTransferReference) {
+      const account = transferAccount ?? readiness.provider_reference;
+      if (!account) {
+        return withoutProviderAccount();
+      }
       const transferOperationKey = transferOperation?.operation_key ?? `payout:${payout.payout_id}:transfer`;
       const transferIdempotencyKey =
         transferOperation?.idempotency_key ?? `settlement:payout:${payout.payout_id}:transfer`;
-      const request = providerOperationRequest(transferOperation, payout, readiness.provider_reference);
+      const request = providerOperationRequest(transferOperation, payout, account);
+      transferAccount = request.providerReference;
       const keepTransfer = async (transfer: CreatedProviderTransfer) => {
         await recordSettlementProviderOperationSucceeded(deps.db, {
           operationKey: transferOperationKey,
@@ -364,16 +596,21 @@ export function createPayoutReconciliation(
 
       // An earlier attempt left no answer. The provider says whether it made the transfer, so it is never made twice.
       const earlierTransfer = transferOperation
-        ? await deps.moneyMovementGateway.findPlatformTransferForPayout({
-            payoutId: request.payoutId as PayoutId,
-            accountId: request.accountId as AccountId,
-            providerReference: request.providerReference,
-            amount: request.amount,
-            currencyCode: request.currencyCode,
-          })
+        ? await earlierAttempt(() =>
+            deps.moneyMovementGateway.findPlatformTransferForPayout({
+              payoutId: request.payoutId as PayoutId,
+              accountId: request.accountId as AccountId,
+              providerReference: request.providerReference,
+              amount: request.amount,
+              currencyCode: request.currencyCode,
+            }),
+          )
         : NO_EARLIER_ATTEMPT;
+      if (!earlierTransfer) {
+        return { received: true, ignored: true };
+      }
       if (earlierTransfer.outcome === "unclear") {
-        return requireReview(`An earlier transfer attempt could not be confirmed. ${earlierTransfer.reason}`);
+        return requireReview(`${EARLIER_TRANSFER_NOT_CONFIRMED} ${earlierTransfer.reason}`);
       }
       let transfer: CreatedProviderTransfer | null = earlierTransfer.outcome === "found" ? earlierTransfer : null;
       if (!transfer) {
@@ -390,6 +627,11 @@ export function createPayoutReconciliation(
           idempotencyKey: transferIdempotencyKey,
           request,
         });
+        // The provider is asked only by a caller that has held the payout without a gap since before it last read
+        // it. A failure recorded in the meantime then waits for the answer before any money is returned.
+        if (!(await attempt.stillHeld())) {
+          return { received: true, ignored: true };
+        }
         try {
           transfer = await deps.moneyMovementGateway.transferPlatformBalanceToConnectedAccount({
             payoutId: request.payoutId as PayoutId,
@@ -419,6 +661,7 @@ export function createPayoutReconciliation(
                 feeAmount: failedAmounts.feeAmount,
                 currencyCode: payout.currency_code,
                 cause: "transfer-refused",
+                attemptId: attempt.attemptId,
               },
               context,
             );
@@ -428,7 +671,15 @@ export function createPayoutReconciliation(
         }
       }
       providerTransferReference = transfer.providerTransferReference;
-      await keepTransfer(transfer);
+      try {
+        await keepTransfer(transfer);
+      } catch (error) {
+        const settled = await settledMeanwhile(null);
+        if (settled) {
+          return settled;
+        }
+        throw error;
+      }
     } else if (!payout.provider_transfer_reference) {
       await recordPayoutProviderReferences(
         {
@@ -452,12 +703,19 @@ export function createPayoutReconciliation(
           context,
         );
       }
-      return reconcileProviderPayout({ providerPayoutReference }, context);
+      return reconcileProviderPayout({ providerPayoutReference, attemptId: attempt.attemptId }, context);
     }
 
+    if (transferAccount && payoutAccount && transferAccount !== payoutAccount) {
+      return requireReview(DIFFERENT_PROVIDER_ACCOUNTS);
+    }
+    const account = transferAccount ?? payoutAccount ?? readiness.provider_reference;
+    if (!account) {
+      return withoutProviderAccount();
+    }
     const payoutOperationKey = payoutOperation?.operation_key ?? `payout:${payout.payout_id}:payout`;
     const payoutIdempotencyKey = payoutOperation?.idempotency_key ?? `settlement:payout:${payout.payout_id}:payout`;
-    const request = providerOperationRequest(payoutOperation, payout, readiness.provider_reference);
+    const request = providerOperationRequest(payoutOperation, payout, account);
     const keepProviderPayout = async (providerPayout: CreatedProviderPayout) => {
       await recordSettlementProviderOperationSucceeded(deps.db, {
         operationKey: payoutOperationKey,
@@ -486,15 +744,20 @@ export function createPayoutReconciliation(
 
     // As for the transfer: an earlier attempt without an answer is looked up before anything is created again.
     const earlierPayout = payoutOperation
-      ? await deps.moneyMovementGateway.findConnectedAccountPayoutForPayout({
-          payoutId: request.payoutId as PayoutId,
-          accountId: request.accountId as AccountId,
-          providerReference: request.providerReference,
-          amount: request.amount,
-          currencyCode: request.currencyCode,
-          createdSince: new Date(Date.parse(payout.requested_at) - PROVIDER_CLOCK_ALLOWANCE_MS).toISOString(),
-        })
+      ? await earlierAttempt(() =>
+          deps.moneyMovementGateway.findConnectedAccountPayoutForPayout({
+            payoutId: request.payoutId as PayoutId,
+            accountId: request.accountId as AccountId,
+            providerReference: request.providerReference,
+            amount: request.amount,
+            currencyCode: request.currencyCode,
+            createdSince: new Date(Date.parse(payout.requested_at) - PROVIDER_CLOCK_ALLOWANCE_MS).toISOString(),
+          }),
+        )
       : NO_EARLIER_ATTEMPT;
+    if (!earlierPayout) {
+      return { received: true, ignored: true };
+    }
     if (earlierPayout.outcome === "unclear") {
       return requireReview(`An earlier payout attempt could not be confirmed. ${earlierPayout.reason}`);
     }
@@ -513,6 +776,9 @@ export function createPayoutReconciliation(
         idempotencyKey: payoutIdempotencyKey,
         request,
       });
+      if (!(await attempt.stillHeld())) {
+        return { received: true, ignored: true };
+      }
       try {
         providerPayout = await deps.moneyMovementGateway.createConnectedAccountPayout({
           payoutId: request.payoutId as PayoutId,
@@ -545,42 +811,51 @@ export function createPayoutReconciliation(
             feeAmount: failedAmounts.feeAmount,
             currencyCode: payout.currency_code,
             cause: "payout-refused",
+            attemptId: attempt.attemptId,
           },
           context,
         );
         return { received: true, ignored: !closed.changed };
       }
     }
-    await keepProviderPayout(providerPayout);
+    try {
+      await keepProviderPayout(providerPayout);
 
-    if (["paid", "succeeded", "completed"].includes(providerPayout.providerStatus)) {
-      const completion = await completePayoutFromProvider(
-        {
-          payoutId: payout.payout_id,
-          accountId: payout.account_id,
+      if (["paid", "succeeded", "completed"].includes(providerPayout.providerStatus)) {
+        const completion = await completePayoutFromProvider(
+          {
+            payoutId: payout.payout_id,
+            accountId: payout.account_id,
+            providerPayoutReference: providerPayout.providerPayoutReference,
+            providerStatus: providerPayout.providerStatus,
+            completedAt: new Date().toISOString(),
+          },
+          context,
+        );
+        return { received: true, ignored: !completion.changed };
+      }
+
+      // A payout the provider already reports failed is sent on as in transit too: the next run reads that state
+      // from the provider and settles it like any other failed payout.
+      const result = await commandHandler({
+        streamId: `settlement.payout-${payout.payout_id}`,
+        command: {
+          type: "MarkPayoutInTransit",
+          providerTransferReference,
           providerPayoutReference: providerPayout.providerPayoutReference,
           providerStatus: providerPayout.providerStatus,
-          completedAt: new Date().toISOString(),
+          sentAt: new Date().toISOString(),
         },
         context,
-      );
-      return { received: true, ignored: !completion.changed };
+      });
+      return { received: true, ignored: result.newEvents.length === 0 };
+    } catch (error) {
+      const settled = await settledMeanwhile(providerPayout.providerPayoutReference);
+      if (settled) {
+        return settled;
+      }
+      throw error;
     }
-
-    // A payout the provider already reports failed is sent on as in transit too: the next run reads that state
-    // from the provider and settles it like any other failed payout.
-    const result = await commandHandler({
-      streamId: `settlement.payout-${payout.payout_id}`,
-      command: {
-        type: "MarkPayoutInTransit",
-        providerTransferReference,
-        providerPayoutReference: providerPayout.providerPayoutReference,
-        providerStatus: providerPayout.providerStatus,
-        sentAt: new Date().toISOString(),
-      },
-      context,
-    });
-    return { received: true, ignored: result.newEvents.length === 0 };
   }
 
   const reconcilePayoutsNeedingAttention: PayoutServices["reconcilePayoutsNeedingAttention"] = async (
@@ -589,29 +864,39 @@ export function createPayoutReconciliation(
     jobContext,
   ) => {
     const startedAt = new Date().toISOString();
+    const claimTtlMs = params.claimTtlMs ?? PAYOUT_RECONCILIATION_CLAIM_TTL_MS;
     const payouts = await listPayoutsNeedingReconciliation(deps.db, {
       accountId: params.accountId,
       limit: params.limit,
       claimOwnerId: params.claimOwnerId,
-      claimTtlMs: params.claimTtlMs,
+      claimTtlMs,
     });
     const progressCheckpoint = jobContext ? createPayoutReconciliationProgressCheckpoint(jobContext) : null;
     let reconciled = 0;
     let ignored = 0;
     let skipped = 0;
-    const errors: Array<Readonly<{ payoutId: string; message: string }>> = [];
+    const errors: Array<PayoutReconciliationJobResult["errors"][number]> = [];
     let completed = 0;
 
     for (const payout of payouts) {
       jobContext?.throwIfCancelled();
-      if (params.claimOwnerId && params.claimTtlMs) {
+      if (params.claimOwnerId) {
         const claimRenewed = await renewPayoutReconciliationWorkClaim(deps.db, {
           payoutId: payout.payout_id,
           claimOwnerId: params.claimOwnerId,
-          claimTtlMs: params.claimTtlMs,
+          claimTtlMs,
         });
         if (!claimRenewed) {
-          throw new SettlementDomainError("Payout reconciliation work claim was lost before processing completed.");
+          // The claim ran out before the pass reached this payout, so another pass may have it. This pass leaves it
+          // and goes on, so the payouts after it are still reconciled and the pass is recorded. The payout keeps its
+          // place among those waiting.
+          skipped += 1;
+          completed += 1;
+          await progressCheckpoint?.checkpoint(
+            payoutReconciliationJobProgress("processing", completed, payouts.length, "Skipped payout."),
+            compactPayoutReconciliationJobResult({ checked: completed, reconciled, ignored, skipped }),
+          );
+          continue;
         }
       }
 
@@ -641,6 +926,7 @@ export function createPayoutReconciliation(
         errors.push({
           payoutId: payout.payout_id,
           message: error instanceof Error ? error.message : "Reconciliation failed.",
+          code: payoutReconciliationErrorCode(error),
         });
       }
       completed += 1;

@@ -9,6 +9,7 @@ import type {
 import { assertAdditionalOutboundHold, resolveConnectionExecutionAdmission } from "../domain/admission";
 import { readSellerHolds, sessionRecoveredDuring } from "./staged-holds";
 import { resumeUnconfirmedListings } from "./resume-listings";
+import { endWorkOfDisconnectedConnections } from "./ended-connections";
 import {
   OUTBOUND_OPERATION_BUDGET_POLICY_FALLBACK,
   resolveOutboundOperationBudget,
@@ -422,6 +423,7 @@ export function createOutboundSyncRuntime(
         }
         return rows.length;
       });
+      const endedWork = await endWorkOfDisconnectedConnections(dependencies, currentInstant);
       const expiredCanaries = await expireReadyToShipCanaries(dependencies.db, currentInstant);
       const recoveredInline = dependencies.recordOutcome
         ? await recoverExpiredInlineAttempts(dependencies, currentInstant)
@@ -434,6 +436,7 @@ export function createOutboundSyncRuntime(
           recoveredPulls +
           recoveredExports +
           expiredTracking +
+          endedWork +
           expiredCanaries +
           recoveredInline +
           (await recoverExpiredReservationsWithBoundRuns(dependencies, currentInstant))
@@ -443,6 +446,7 @@ export function createOutboundSyncRuntime(
         recoveredPulls +
         recoveredExports +
         expiredTracking +
+        endedWork +
         expiredCanaries +
         recoveredInline +
         (await withPgTransaction(dependencies.db, async (db) => {

@@ -690,7 +690,10 @@ export const marketplaceService = {
           ["accountId"],
         ),
         "listing",
-        ["Use before listing price or publication changes."],
+        [
+          "Use before listing price or publication changes.",
+          "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence.",
+        ],
       ),
       availability: "available",
     },
@@ -711,7 +714,10 @@ export const marketplaceService = {
           ["accountId"],
         ),
         "seller-insights",
-        ["Use before repricing, listing maintenance, or seller workflow recommendations."],
+        [
+          "Use before repricing, listing maintenance, or seller workflow recommendations.",
+          "catalog_picture is the catalog's reference picture of the item, never a photo of the seller's item. The seller's own photos are in evidence.",
+        ],
       ),
       availability: "available",
     },

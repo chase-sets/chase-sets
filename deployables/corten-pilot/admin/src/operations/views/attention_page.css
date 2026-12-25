@@ -152,6 +152,11 @@
   color: var(--color-danger);
   overflow-wrap: anywhere;
 }
+.code {
+  display: block;
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+}
 .empty {
   padding: var(--space-6) var(--space-4);
   border: 1px dashed var(--color-border-strong);
