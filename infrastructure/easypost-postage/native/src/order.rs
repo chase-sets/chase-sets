@@ -16,8 +16,9 @@ pub(crate) const SERVICES: [(&str, &str); 6] = [
 /// two addresses, so nothing prints it.
 pub struct Order {
     pub(crate) shipment: Value,
-    /// The USPS service by EasyPost's name, in lower case.
+    /// The USPS service by EasyPost's name, in lower case, and as it was asked for.
     pub(crate) service: String,
+    asked: String,
     pub(crate) insurance: Option<String>,
 }
 
@@ -54,28 +55,45 @@ impl Order {
                 "options": options,
             }),
             service: service(required(request, "serviceLevel")?),
+            asked: request.get("serviceLevel")?.as_str()?.to_owned(),
             insurance: given(request, "insuranceAmount")?.map(str::to_owned),
         })
     }
 
-    /// The rate for the service asked for, among those of a new shipment.
-    pub(crate) fn rate<'a>(&self, shipment: &'a Value) -> Option<&'a Value> {
+    /// The rate for the service asked for, among those of a new shipment, or what the
+    /// incumbent says when there is none.
+    pub(crate) fn rate<'a>(&self, shipment: &'a Value) -> Result<&'a Value, String> {
         let is = |rate: &Value, field, name: &str| {
             let text = rate.get(field).and_then(Value::as_str);
             text.is_some_and(|text| text.to_lowercase() == name)
         };
-        let mut rates = shipment.get("rates")?.as_array()?.iter();
-        rates.find(|rate| is(rate, "carrier", "usps") && is(rate, "service", &self.service))
+        let rates = shipment.get("rates").and_then(Value::as_array);
+        let mut own = rates
+            .into_iter()
+            .flatten()
+            .filter(|rate| is(rate, "carrier", "usps"))
+            .peekable();
+        if own.peek().is_none() {
+            return Err("No USPS rates were returned for this shipment.".into());
+        }
+        own.find(|rate| is(rate, "service", &self.service))
+            .ok_or_else(|| {
+                let asked = &self.asked;
+                format!("USPS service level {asked} is not available for this shipment.")
+            })
     }
 
-    /// Whether a bought shipment has the insurance asked for (`validateProviderInsurance`).
+    /// Whether a bought shipment has the insurance asked for.
     pub(crate) fn insured(&self, shipment: &Value) -> bool {
-        let Some(asked) = &self.insurance else {
-            return true;
-        };
-        let covered = shipment.get("insurance").and_then(Value::as_str);
-        covered.is_some_and(|covered| covers(asked, covered))
+        let asked = self.insurance.as_deref();
+        asked.is_none_or(|asked| insured(asked, shipment))
     }
+}
+
+/// Whether a bought shipment has this insurance (`validateProviderInsurance`).
+pub(crate) fn insured(asked: &str, shipment: &Value) -> bool {
+    let covered = shipment.get("insurance").and_then(Value::as_str);
+    asked.is_empty() || covered.is_some_and(|covered| covers(asked, covered))
 }
 
 /// `uspsService`

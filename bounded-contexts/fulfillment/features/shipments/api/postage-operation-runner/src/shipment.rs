@@ -9,6 +9,7 @@ use chase_sets_projection_runner::{Fact, js};
 use serde_json::{Value, json};
 
 pub const ATTACHED: &str = "fulfillment.shipment.label-attached";
+pub const UNBOUGHT: &str = "fulfillment.shipment.label-purchase-failed";
 pub const VOIDED: &str = "fulfillment.shipment.label-voided";
 pub const REFUND: &str = "fulfillment.shipment.label-refund-status-recorded";
 
@@ -129,9 +130,7 @@ impl Shipment {
                     self.labels.push(label.clone());
                 }
             }
-            "fulfillment.shipment.label-purchase-failed" => {
-                self.standing = Standing::PurchaseFailed;
-            }
+            UNBOUGHT => self.standing = Standing::PurchaseFailed,
             VOIDED => {
                 self.standing = Standing::of(refund);
                 self.refund = refund.map(str::to_owned);
@@ -217,6 +216,29 @@ impl Shipment {
             "attachedAt": iso(bought.get("purchasedAt"))?,
         });
         Ok((vec![(ATTACHED, event)], at.to_owned()))
+    }
+
+    /// What a purchase that bought nothing records (`RecordShipmentLabelPurchaseFailed`):
+    /// the provider's name and mode, and why. The seller reads the message.
+    pub fn purchase_failed(
+        &self,
+        provider: [&str; 2],
+        code: &str,
+        message: &str,
+        at: &str,
+    ) -> Result<Event, Halt> {
+        self.awaits_label()?;
+        let given = |text: &str| Some(js::trim(text).to_owned()).filter(|text| !text.is_empty());
+        let [name, mode] = provider.map(given);
+        let event = json!({
+            "shipmentId": self.id,
+            "postageProviderName": name.ok_or(Halt::Refused)?,
+            "postageProviderMode": mode.ok_or(Halt::Refused)?,
+            "errorCode": given(code),
+            "errorMessage": given(message).ok_or(Halt::Refused)?,
+            "failedAt": at,
+        });
+        Ok((UNBOUGHT, event))
     }
 
     /// The addresses a label was bought with in place of the shipment's own, or null.

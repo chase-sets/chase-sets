@@ -310,7 +310,7 @@ fn bought() -> Value {
 async fn buys(
     request: &Value,
     replies: Vec<String>,
-) -> (Result<Label, Error>, Vec<(String, Value)>) {
+) -> (Result<Label, Unsold>, Vec<(String, Value)>) {
     let (easypost, listener) = stand_in().await;
     let order = Order::read("shipment:shp:purchase:1", request).unwrap();
     let (label, requests) = tokio::join!(easypost.purchase(&order), answer(listener, replies));
@@ -390,21 +390,78 @@ async fn a_purchase_passes_on_its_options_and_checks_its_insurance() {
         json!({ "rate": { "id": "rate_1" }, "insurance": "100" })
     );
     let (label, _) = buys(&request, vec![ok(&rated()), ok(&bought())]).await;
-    assert_eq!(label, Err(Error::Unreadable));
+    assert_eq!(label, Err(Unsold::Unknown(Error::Unreadable)));
+    // The same label is no answer to a later look for it either.
+    for (shipment, asked, found) in [
+        (&insured, Some("100"), Ok(true)),
+        (&bought(), Some("100"), Err(Error::Unreadable)),
+        (&bought(), Some(""), Ok(true)),
+        (&bought(), None, Ok(true)),
+    ] {
+        let (easypost, listener) = stand_in().await;
+        let look = easypost.recovered(KEY, asked);
+        let (label, _) = tokio::join!(look, answer(listener, vec![ok(shipment)]));
+        assert_eq!(label.map(|label| label.is_some()), found, "{asked:?}");
+    }
 }
 
 #[tokio::test]
 async fn a_purchase_asks_once_and_says_when_nothing_was_bought() {
+    let nothing = |error, name, message: &str| {
+        let message = message.to_owned();
+        Err(Unsold::Nothing(Refusal {
+            error,
+            name,
+            message,
+        }))
+    };
     let mut other = order();
-    other["serviceLevel"] = "Priority".into();
-    let (label, requests) = buys(&other, vec![ok(&rated())]).await;
-    assert_eq!((label, requests.len()), (Err(Error::NoRate), 1));
-
-    let refused = |status| reply(status, r#"{"error":{"message":"1 Main St"}}"#);
-    let (label, requests) = buys(&order(), vec![refused("422 Unprocessable Entity")]).await;
-    assert_eq!((label, requests.len()), (Err(Error::Refused(422)), 1));
+    other["serviceLevel"] = " Priority".into();
+    let mut foreign = rated();
+    foreign["rates"].as_array_mut().unwrap().truncate(1);
+    for (rated, words) in [
+        (
+            rated(),
+            "USPS service level  Priority is not available for this shipment.",
+        ),
+        (foreign, "No USPS rates were returned for this shipment."),
+        (
+            json!({ "id": "shp_1" }),
+            "No USPS rates were returned for this shipment.",
+        ),
+    ] {
+        let (label, requests) = buys(&other, vec![ok(&rated)]).await;
+        let none = nothing(Error::NoRate, Refusal::CAPABILITY, words);
+        assert_eq!((label, requests.len()), (none, 1));
+    }
 
     let cut = "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n{".to_owned();
+    let unanswered = "EasyPost did not answer. Nothing was bought.";
+    let refused = |status| reply(status, r#"{"error":{"message":"1 Main St"}}"#);
+    let mut nameless = rated();
+    nameless["id"] = Value::Null;
+    for (first, error, words) in [
+        (
+            refused("422 Unprocessable Entity"),
+            Error::Refused(422),
+            "1 Main St",
+        ),
+        (
+            reply("401 Unauthorized", "<html>"),
+            Error::Refused(401),
+            "EasyPost request failed.",
+        ),
+        (cut.clone(), Error::Unreachable, unanswered),
+        (reply("200 OK", "<html>"), Error::Unreadable, unanswered),
+        (ok(&nameless), Error::Unreadable, unanswered),
+    ] {
+        let (label, requests) = buys(&order(), vec![first]).await;
+        // What EasyPost wrote is for the seller and never for a log.
+        assert!(!format!("{label:?}").contains("Main"));
+        let nothing = nothing(error, Refusal::PROVIDER, words);
+        assert_eq!((label, requests.len()), (nothing, 1));
+    }
+
     let mut unlabelled = bought();
     unlabelled["postage_label"] = Value::Null;
     for (last, error) in [
@@ -414,8 +471,27 @@ async fn a_purchase_asks_once_and_says_when_nothing_was_bought() {
         (cut, Error::Unreachable),
     ] {
         let (label, requests) = buys(&order(), vec![ok(&rated()), last]).await;
-        assert_eq!((label, requests.len()), (Err(error), 2));
+        assert_eq!(
+            (label, requests.len()),
+            (Err(Unsold::Unknown(error)), 2)
+        );
     }
+}
+
+#[test]
+fn a_refusal_is_told_in_easyposts_words() {
+    for (reply, said) in [
+        (json!({ "error": { "message": "No." } }), "No."),
+        (json!({ "error": { "message": null } }), "null"),
+        (json!({ "error": { "message": ["a", null, 2] } }), "a,,2"),
+        (json!({ "error": { "code": "X" } }), "[object Object]"),
+        (json!({ "error": "No." }), "No."),
+        (json!({}), "EasyPost request failed."),
+        (json!([]), "EasyPost request failed."),
+    ] {
+        assert_eq!(words(Some(&reply)), said);
+    }
+    assert_eq!(words(None), "EasyPost request failed.");
 }
 
 #[test]
@@ -597,11 +673,19 @@ fn the_incumbent_still_asks_this_way() {
     for kept in [
         &format!("options.apiBaseUrl ?? \"{LIVE}\""),
         "/shipments/${encodeURIComponent(request.idempotencyKey)}",
-        &format!("(\"/shipments{LATEST}\", {{"),
+        &format!("(\"{LATEST}\", {{"),
         "find((candidate) => candidate.reference === request.idempotencyKey)",
         "if (typeof shipment?.id !== \"string\") {",
         "if (!shipment?.postage_label) {",
         "AbortSignal.timeout(15_000)",
+        "createRatedShipment(request, AbortSignal.timeout(15_000)),",
+        "const { shipment, selectedRate } = await beforeBuying(() =>",
+        "message: explained?.message ?? \"EasyPost did not answer. Nothing was bought.\",",
+        "return String((error as { message?: unknown }).message);",
+        "return \"EasyPost request failed.\";",
+        "? \"No USPS rates were returned for this shipment.\"",
+        ": `USPS service level ${request.serviceLevel} is not available for this shipment.`,",
+        "validateProviderInsurance(request.insuranceAmount, shipment.insurance, providerMode);",
         "/shipments/${encodeURIComponent(request.providerShipmentId)}",
         "${apiBaseUrl}${path}/refund",
         "if (response.status === 422) return { status: \"rejected\", refundReference: null };",

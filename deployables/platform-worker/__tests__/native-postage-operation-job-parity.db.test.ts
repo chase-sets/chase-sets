@@ -283,18 +283,21 @@ const all = async (db: PgQueryable, sql: string, values: readonly unknown[] = []
   (await db.query<Record<string, unknown>>(sql, values)).rows;
 /** Who both jobs act as. */
 const BY = "performed_by_user_id='usr_fulfillment_system'";
-const TIMES = "ARRAY['attachedAt','voidedAt','resolvedAt']";
+const TIMES = "ARRAY['attachedAt','voidedAt','resolvedAt','failedAt']";
+/** The incumbent names what a request lacks, or calls it unanswered; the native job has one message for all. */
+const OWN_WORDS = "CASE WHEN stream_id='fulfillment.shipment-shp_senderless' THEN 'errorMessage' ELSE '' END";
 // Every column of the facts the job recorded but their ids, positions and times, which must be the store's own and
 // recent. The time a fact names is the one kept with its operation's answer.
 const facts = (db: PgQueryable) =>
   all(
     db,
     `SELECT to_jsonb(e)-ARRAY['event_id','global_position','occurred_at','recorded_at','payload'] AS kept,
-        payload-${TIMES} AS payload,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,
+        payload-${TIMES}-${OWN_WORDS} AS payload,event_id ~ '^evt_[0-9A-HJKMNP-TV-Z]{26}$' AS minted,
         occurred_at=recorded_at AS one_time,recorded_at BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute' AS recent,
         EXISTS (SELECT FROM fulfillment_postage_label_operations o
           WHERE COALESCE(o.provider_result_json->>'purchasedAt',o.provider_result_json->>'voidedAt')=
-            COALESCE(payload->>'attachedAt',payload->>'voidedAt',payload->>'resolvedAt')) AS timed
+            COALESCE(payload->>'attachedAt',payload->>'voidedAt',payload->>'resolvedAt')
+            OR o.completed_at=(payload->>'failedAt')::timestamptz) AS timed
         FROM event_store_events e WHERE ${BY} ORDER BY stream_id,stream_version`,
   );
 const heads = (db: PgQueryable) =>
@@ -666,20 +669,24 @@ it.skipIf(!config)(
         // Whose copy the carrier's answer finds.
         let running: Side = ours;
         // The native job and the incumbent's over the same operations: the same requests, bodies and order.
-        const both = async (tag: string, mode: Mode = "test") => {
+        const both = async (tag: string, mode: Mode = "test", inOrder = true) => {
+          // The native job looks for labels in no order, so what comes of that is compared sorted.
+          const sorted = (asked: Asked[]) =>
+            inOrder ? asked : asked.toSorted((a, b) => (a.about < b.about ? -1 : a.about > b.about ? 1 : 0));
           await news();
           running = ours;
-          const ran = await probe(mode);
-          const asked = easypost.asked();
+          let ran = await probe(mode);
+          if (!inOrder) ran = [...ran.split(" ").slice(0, 4), ...ran.split(" ").slice(4).toSorted()].join(" ");
+          const asked = sorted(easypost.asked());
           running = theirs;
           const counted = await incumbent(mode, theirs);
-          expect(easypost.asked(), tag).toEqual(asked);
+          expect(sorted(easypost.asked()), tag).toEqual(asked);
           note(tag, ran, counted, asked.map(({ about }) => about).join(", "), await news());
           await parity();
         };
-        const again = async (tag: string, mode?: Mode) => {
+        const again = async (tag: string, mode?: Mode, inOrder?: boolean) => {
           await comeDue();
-          await both(tag, mode);
+          await both(tag, mode, inOrder);
         };
 
         // One worker runs the job at a time, at most once in its interval.
@@ -746,7 +753,8 @@ it.skipIf(!config)(
         await again("b-bought");
         console.info("b: purchases");
 
-        // What the carrier did not answer, or not as expected, is left for an operator and never asked again.
+        // A purchase that ends before the label is asked for is closed, and its shipment says why. One that ends after,
+        // without an answer that can be read, may have bought a label and is never asked for again.
         for (const id of ["dear", "refused", "down", "hung", "uninsured", "untracked", "unlabelled"])
           await buys(id, id === "uninsured" ? { request: { insuranceAmount: "250" } } : {});
         await buys("senderless", { request: { sender: null } });
@@ -766,6 +774,57 @@ it.skipIf(!config)(
         await again("c-unanswered");
         await again("c-none");
         console.info("c: unknown outcomes");
+
+        // What became of those is looked for by their keys, among the account's latest shipments too.
+        const unknown = (minutes?: number): Row => ({
+          status: "ambiguous",
+          provider_invoked: true,
+          closed_reason: "invocation-outcome-unknown",
+          ...(minutes ? { minutes } : {}),
+        });
+        await age("down", "hung", "uninsured", "untracked", "unlabelled");
+        await buys("latest", unknown());
+        await buys("young", unknown(20));
+        await buys("overdue", unknown(40));
+        await buys("dropped", unknown(), cancel("dropped"));
+        await buys("dropped-bought", unknown(), cancel("dropped-bought"));
+        await buys("claimed", { ...unknown(), claimed: 5 });
+        await buys("contested", unknown());
+        await buys("silent", unknown());
+        await buys("elsewhere", { ...unknown(), provider_mode: "production" });
+        await buys("keyless", { ...unknown(), provider_idempotency_key: "" });
+        const none: Reply = { status: 404, body: { error: { message: "Not found." } } };
+        const latest = { ...(bought("latest").body as object), reference: "key_latest" };
+        easypost.says({
+          key_down: bought("down"),
+          key_hung: none,
+          key_uninsured: bought("uninsured", { insurance: "100.00" }),
+          key_untracked: bought("untracked", { tracking_code: null }),
+          key_unlabelled: bought("unlabelled", { postage_label: null }),
+          key_latest: none,
+          key_young: none,
+          key_overdue: none,
+          key_dropped: none,
+          "key_dropped-bought": bought("dropped-bought"),
+          key_claimed: bought("claimed"),
+          key_contested: {
+            ...bought("contested"),
+            // Another request claims it while the carrier is asked.
+            first: async () => {
+              await running.db.query(
+                "UPDATE fulfillment_postage_label_operations SET claim_token='another-claim',claim_expires_at=now()+interval '5 minutes' WHERE operation_id='pop_contested'",
+              );
+            },
+          },
+          key_silent: { hangsUp: true },
+          "?page_size=100": { body: { shipments: [{ id: "eps_other", reference: null }, latest], has_more: true } },
+        });
+        await again("k-looked", "test", false);
+        for (const { db } of sides)
+          await db.query(
+            "UPDATE fulfillment_postage_label_operations SET status='failed-safe' WHERE status='ambiguous' OR operation_id='pop_dropped-bought'",
+          );
+        console.info("k: purchases looked for");
 
         // Voids of labels, by what the carrier says and how each shipment stands.
         const gives = async (id: string, row?: Row, then: readonly object[] = []) => {

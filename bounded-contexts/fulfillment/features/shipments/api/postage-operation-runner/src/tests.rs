@@ -142,7 +142,7 @@ fn the_entries_and_words_are_the_incumbent_s() {
 
 mod shipment {
     use super::{AT, fact};
-    use crate::shipment::{ATTACHED, Halt, Kind, REFUND, Shipment, VOIDED};
+    use crate::shipment::{ATTACHED, Halt, Kind, REFUND, Shipment, UNBOUGHT, VOIDED};
     use chase_sets_projection_runner::Fact;
     use serde_json::{Value, json};
 
@@ -315,6 +315,27 @@ mod shipment {
     }
 
     #[test]
+    fn a_purchase_that_bought_nothing_says_why_while_a_label_is_awaited() {
+        let provider = ["easypost", "test"];
+        let failed = |history: &[Fact], message| {
+            fold(history).purchase_failed(provider, "postage_provider_error", message, AT)
+        };
+        let event = json!({
+            "shipmentId": "shp_1", "postageProviderName": "easypost",
+            "postageProviderMode": "test", "errorCode": "postage_provider_error",
+            "errorMessage": "No such address.", "failedAt": AT,
+        });
+        let said = Ok((UNBOUGHT, event));
+        assert_eq!(failed(&packed(), " No such address. "), said);
+        let again = with(packed(), UNBOUGHT, json!({}));
+        assert_eq!(failed(&again, "No such address."), said);
+        assert_eq!(failed(&packed(), " "), Err(Halt::Refused));
+        for refused in [vec![created()], labelled("pl_1")] {
+            assert_eq!(failed(&refused, "No."), Err(Halt::Refused));
+        }
+    }
+
+    #[test]
     fn a_label_bought_with_another_address_says_what_it_replaced() {
         let given = |side: &str| {
             json!({
@@ -474,7 +495,7 @@ mod sql {
         let claim = claim
             .replace("claim_token\n", "")
             .replace("RETURNING claim_token", "RETURNING");
-        for status in ["reserved", "provider-succeeded"] {
+        for status in ["reserved", "provider-succeeded", "ambiguous"] {
             let claim = claim.replace("status = $4", &format!("status = '{status}'"));
             assert!(authority.contains(&claim), "{claim}");
         }
@@ -498,9 +519,10 @@ mod sql {
             (
                 STALE,
                 &[
-                    "WHERE operation.status IN ('reserved', 'invoking', 'provider-succeeded')",
+                    "WHERE (operation.status IN ('reserved', 'invoking', 'provider-succeeded')",
+                    "OR (operation.status = 'ambiguous' AND operation.operation_kind = 'purchase-usps-label'",
                     "AND operation.subject_kind = 'shipment'",
-                    "ORDER BY operation.updated_at ASC, operation.operation_id ASC",
+                    "operation.updated_at ASC, operation.operation_id ASC",
                 ][..],
             ),
             (
@@ -536,6 +558,12 @@ mod sql {
             format!("reasonCode: \"{MISMATCH}\","),
             format!("return \"{ACCOUNT_CHANGED}\";"),
             format!("return \"{NOT_TAKEN}\";"),
+            format!("const refusedBeforeBuying = \"{BEFORE_BUYING}\";"),
+            format!("const providerNotPurchased = \"{NOT_PURCHASED}\";"),
+            format!("errorCode: \"{NOT_PURCHASED_CODE}\","),
+            format!("message: \"{NOT_PURCHASED_WORDS}\","),
+            "const unknownPurchaseWaitMs = 30 * 60 * 1000;".into(),
+            "errorCode: unbought.name, message: unbought.message },".into(),
         ] {
             assert!(runtime.contains(&text), "{text}");
         }
@@ -547,6 +575,7 @@ mod sql {
         assert!(worker.contains(&declared), "{declared}");
         assert!(worker.contains("const staleBefore = new Date(Date.now() - 5 * 60 * 1000)"));
         assert!(STALE.contains("now() - interval '5 minutes'"));
+        assert!(FIND.contains("operation.updated_at <= now() - interval '30 minutes'"));
         // An attempt to store the answer to the last purchase ends before the pass, the
         // host's limit and the claim do, when the carrier and each round trip on the way
         // take their longest. Network time comes on top of a round trip's.
@@ -559,6 +588,13 @@ mod sql {
         let stored = answered + shipments::STORING;
         assert!(stored < schedule.pass_timeout);
         assert!(shipments::STARTING < shipments::ASKING);
+        // The last look for a label ends in time as well: an operation and its shipment are
+        // read before it with nine statements at most, and after it the answer is stored,
+        // which an attempt that did not get to leaves for the next pass.
+        let looked = shipments::LOOKING
+            + statement * 9
+            + chase_sets_easypost::LIMIT * chase_sets_easypost::PURCHASED_REQUESTS;
+        assert!(looked < schedule.pass_timeout);
         // The host's own limit counts from before the pass opens its two sessions, for
         // each of which connecting alone may take five seconds.
         let connecting = Duration::from_secs(5) * 2;

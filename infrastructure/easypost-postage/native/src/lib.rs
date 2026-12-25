@@ -1,5 +1,6 @@
 //! What native jobs ask EasyPost, as `createEasyPostPostageLabelProvider` asks
-//! it. An error never carries the key, the address or anything EasyPost wrote.
+//! it. An error never carries the key, the address or anything EasyPost wrote. Only a
+//! `Refusal` has words of EasyPost's, for the seller whose label it is.
 use reqwest::{Client, Method, Url, redirect::Policy};
 use serde_json::{Value, json};
 use std::{sync::OnceLock, time::Duration};
@@ -58,6 +59,57 @@ impl Error {
             Self::Refused(status) => format!("carrier-refused-{status}"),
             Self::Unreadable => "carrier-unreadable".into(),
             Self::NoRate => "carrier-no-rate".into(),
+        }
+    }
+}
+
+/// Why a purchase gave no label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unsold {
+    /// It ended before the label was asked for, so nothing was bought.
+    Nothing(Refusal),
+    /// A label may have been bought all the same.
+    Unknown(Error),
+}
+
+/// Why nothing was bought, as the incumbent leaves it on the shipment.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub error: Error,
+    /// The incumbent's name for the error.
+    pub name: &'static str,
+    /// For the seller. It can be EasyPost's own words and quote an address, so it is
+    /// never logged.
+    pub message: String,
+}
+
+impl std::fmt::Debug for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Refusal({:?})", self.error)
+    }
+}
+
+impl Refusal {
+    /// `postage_provider_error`, the name of any error that is not of a service or rate.
+    pub const PROVIDER: &'static str = "postage_provider_error";
+    pub const CAPABILITY: &'static str = "postage_provider_capability_failure";
+
+    /// For a stored request that `Order::read` does not take. The incumbent names the
+    /// first thing it lacks.
+    pub fn unread() -> Self {
+        Self {
+            error: Error::Unreadable,
+            name: Self::PROVIDER,
+            message: "This label request is incomplete. Nothing was bought.".into(),
+        }
+    }
+
+    /// No answer, or one that cannot be read.
+    fn unanswered(error: Error) -> Self {
+        Self {
+            error,
+            name: Self::PROVIDER,
+            message: "EasyPost did not answer. Nothing was bought.".into(),
         }
     }
 }
@@ -173,28 +225,76 @@ impl EasyPost {
     /// The label an earlier purchase under this key bought, if it bought one
     /// (`recoverPurchasedUspsLabel`, for a label without insurance).
     pub async fn purchased(&self, key: &str) -> Result<Option<Label>, Error> {
-        let (status, body) = self.ask(Method::GET, key, "").await?;
-        match status {
-            404 => self.latest(key).await,
-            200..=299 => {
-                let shipment = body.ok_or(Error::Unreadable)?;
-                // An answer that is no shipment does not say that nothing was bought.
-                shipment_id(&shipment)?;
-                label(&shipment, &Value::Null, self.mode)
-            }
-            refused => Err(Error::Refused(refused)),
-        }
+        self.recovered(key, None).await
     }
 
-    /// Buys a label (`purchaseUspsLabel`). It asks once and never again: after any
-    /// error but `NoRate` a label may have been bought.
-    pub async fn purchase(&self, order: &Order) -> Result<Label, Error> {
+    /// The label an earlier purchase under this key bought, if it bought one
+    /// (`recoverPurchasedUspsLabel`). An error for one without the insurance asked for.
+    pub async fn recovered(
+        &self,
+        key: &str,
+        insurance: Option<&str>,
+    ) -> Result<Option<Label>, Error> {
+        let (status, body) = self.ask(Method::GET, key, "").await?;
+        let shipment = match status {
+            404 => match self.latest(key).await? {
+                Some(shipment) => shipment,
+                None => return Ok(None),
+            },
+            200..=299 => body.ok_or(Error::Unreadable)?,
+            refused => return Err(Error::Refused(refused)),
+        };
+        // An answer that is no shipment does not say that nothing was bought.
+        shipment_id(&shipment)?;
+        let label = label(&shipment, &Value::Null, self.mode)?;
+        let insured = insurance.is_none_or(|asked| order::insured(asked, &shipment));
+        if label.is_some() && !insured {
+            return Err(Error::Unreadable);
+        }
+        Ok(label)
+    }
+
+    /// Buys a label (`purchaseUspsLabel`). It asks once and never again.
+    pub async fn purchase(&self, order: &Order) -> Result<Label, Unsold> {
+        let (id, rate) = self.rated(order).await.map_err(Unsold::Nothing)?;
+        self.buy(order, &id, &rate).await.map_err(Unsold::Unknown)
+    }
+
+    /// A shipment for the label, by its path, and the rate it can be bought at. This
+    /// buys nothing.
+    async fn rated(&self, order: &Order) -> Result<(String, Value), Refusal> {
         let body = json!({ "shipment": order.shipment });
-        let rated = self.post("/shipments", Some(&body), LIMIT).await?;
-        let rate = order.rate(&rated).ok_or(Error::NoRate)?;
-        let id = segment(shipment_id(&rated)?).ok_or(Error::Unreadable)?;
-        let rate_id = text(rate, "id")?.ok_or(Error::Unreadable)?;
-        let mut body = json!({ "rate": { "id": rate_id } });
+        let sent = self.send(
+            Method::POST,
+            "/shipments",
+            Some(&body),
+            LIMIT,
+            LARGEST_REPLY,
+        );
+        let (status, reply) = sent.await.map_err(Refusal::unanswered)?;
+        if !(200..=299).contains(&status) {
+            return Err(Refusal {
+                error: Error::Refused(status),
+                name: Refusal::PROVIDER,
+                message: words(reply.as_ref()),
+            });
+        }
+        let unreadable = || Refusal::unanswered(Error::Unreadable);
+        let rated = reply.filter(Value::is_object).ok_or_else(unreadable)?;
+        let rate = order.rate(&rated).map_err(|message| Refusal {
+            error: Error::NoRate,
+            name: Refusal::CAPABILITY,
+            message,
+        })?;
+        let id = shipment_id(&rated).ok().and_then(segment);
+        let named = matches!(text(rate, "id"), Ok(Some(_)));
+        let id = id.filter(|_| named).ok_or_else(unreadable)?;
+        Ok((id, rate.clone()))
+    }
+
+    /// After any error a label may have been bought.
+    async fn buy(&self, order: &Order, id: &str, rate: &Value) -> Result<Label, Error> {
+        let mut body = json!({ "rate": { "id": rate["id"] } });
         if let Some(insurance) = &order.insurance {
             body["insurance"] = insurance.as_str().into();
         }
@@ -236,9 +336,9 @@ impl EasyPost {
         reply.filter(Value::is_object).ok_or(Error::Unreadable)
     }
 
-    /// The label among the account's latest shipments. A wrong address answers 404
+    /// The key's shipment among the account's latest. A wrong address answers 404
     /// as well, so "not bought" needs a page that can be read and does not hold it.
-    async fn latest(&self, key: &str) -> Result<Option<Label>, Error> {
+    async fn latest(&self, key: &str) -> Result<Option<Value>, Error> {
         let (status, body) = self
             .send(Method::GET, LATEST, None, LIMIT, LARGEST_PAGE)
             .await?;
@@ -251,7 +351,7 @@ impl EasyPost {
             let shipment = shipment.is_object().then_some(shipment);
             let shipment = shipment.ok_or(Error::Unreadable)?;
             if shipment.get("reference").and_then(Value::as_str) == Some(key) {
-                return label(shipment, &Value::Null, self.mode);
+                return Ok(Some(shipment.clone()));
             }
         }
         Ok(None)
@@ -300,7 +400,8 @@ impl EasyPost {
         self.send(method, &path, None, LIMIT, LARGEST_REPLY).await
     }
 
-    /// The status of the reply, and its body when that is JSON.
+    /// The status of the reply, and its body when that is JSON. A refusal's body is not
+    /// needed to know it is one, and may quote an address.
     async fn send(
         &self,
         method: Method,
@@ -320,18 +421,44 @@ impl EasyPost {
         }
         let mut reply = request.send().await.map_err(|_| Error::Unreachable)?;
         let status = reply.status().as_u16();
-        if !reply.status().is_success() {
-            // Nothing in a refusal is used, and it may quote an address.
-            return Ok((status, None));
-        }
+        let refused = !reply.status().is_success();
         let mut body = Vec::new();
-        while let Some(part) = reply.chunk().await.map_err(|_| Error::Unreachable)? {
-            if body.len() + part.len() > largest {
-                return Err(Error::Unreadable);
+        loop {
+            match reply.chunk().await {
+                Ok(None) => break,
+                Ok(Some(part)) if body.len() + part.len() <= largest => {
+                    body.extend_from_slice(&part);
+                }
+                _ if refused => return Ok((status, None)),
+                Ok(Some(_)) => return Err(Error::Unreadable),
+                Err(_) => return Err(Error::Unreachable),
             }
-            body.extend_from_slice(&part);
         }
         Ok((status, serde_json::from_slice(&body).ok()))
+    }
+}
+
+/// What EasyPost says of a refusal (`getEasyPostErrorMessage`).
+fn words(reply: Option<&Value>) -> String {
+    let Some(error) = reply.and_then(|reply| reply.get("error")) else {
+        return "EasyPost request failed.".into();
+    };
+    string(error.get("message").unwrap_or(error))
+}
+
+/// JavaScript's `String`.
+fn string(of: &Value) -> String {
+    match of {
+        Value::String(text) => text.clone(),
+        Value::Object(_) => "[object Object]".into(),
+        Value::Array(items) => {
+            let items = items.iter().map(|item| match item {
+                Value::Null => String::new(),
+                item => string(item),
+            });
+            items.collect::<Vec<_>>().join(",")
+        }
+        plain => plain.to_string(),
     }
 }
 
