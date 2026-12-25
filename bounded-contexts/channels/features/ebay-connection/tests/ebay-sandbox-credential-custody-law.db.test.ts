@@ -145,11 +145,25 @@ describe("ebay-sandbox-credential-custody-law", () => {
     expect((await disconnect).state.status).toBe("disconnected");
     expect(await r.service.detail(target)).toEqual(disconnected);
   });
-  it("keeps the same record when the revoke fails", async () => {
+  it.each([
+    ["eBay cannot be reached", async () => Promise.reject(new Error("synthetic-refresh in a message")), null],
+    ["eBay refuses", async () => 400, 400],
+  ] as const)("keeps the same record and logs no credential when %s", async (_case, answer, status) => {
     const r = f.runtime(),
       target = { accountId: owner, ...(await f.connect(r)) };
-    vi.mocked(r.provider.revoke).mockRejectedValue(new Error("synthetic-provider-failure"));
-    expect((await r.feed.disconnectChannelConnection(target, context())).state.status).toBe("disconnected");
+    vi.mocked(r.provider.revoke).mockImplementation(answer);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect((await r.feed.disconnectChannelConnection(target, context())).state.status).toBe("disconnected");
+      expect(warn.mock.calls).toEqual([
+        [
+          "[channels] an eBay revocation was skipped or failed",
+          { connectionId: target.connectionId, reason: "not-accepted", status },
+        ],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
     expect(await r.service.detail(target)).toEqual(disconnected);
     expect(r.provider.revoke).toHaveBeenCalledTimes(1);
   });
@@ -208,36 +222,33 @@ describe("ebay-sandbox-credential-custody-law", () => {
     await disconnect;
     expect(await f.envelopes()).toHaveLength(0);
   });
-  it("makes a new authorization wait for the old revoke to finish", async () => {
+  it("refuses a new authorization that began while the old revoke was running", async () => {
     const r = f.runtime(),
       target = { accountId: owner, ...(await f.connect(r)) },
       { entered, release } = slowRevoke(r);
     const disconnect = r.feed.disconnectChannelConnection(target, context());
     await entered.promise;
-    let settled = false;
-    const reconnect = f.connect(r).finally(() => {
-      settled = true;
-    });
+    // One callback arrives during the revoke, the other only after it. eBay may have ended both grants.
+    const late = await f.authorize(r);
     try {
-      await vi.waitFor(() => expect(r.provider.identity).toHaveBeenCalledTimes(2));
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      expect(settled).toBe(false);
-      expect(await f.envelopes()).toHaveLength(0);
+      await expect(f.connect(r)).rejects.toMatchObject({ code: "stale-authorization" });
     } finally {
       release.resolve();
     }
     await disconnect;
-    const fresh = await reconnect;
-    expect(fresh.connectionId).not.toBe(target.connectionId);
+    await expect(r.service.callback(owner, late, "code", context())).rejects.toMatchObject({
+      code: "stale-authorization",
+    });
+    expect(await f.envelopes()).toHaveLength(0);
+    const fresh = await f.connect(r);
     expect(await f.envelopes()).toMatchObject([{ connection_id: fresh.connectionId, token_generation: "1" }]);
     expect(r.provider.revoke).toHaveBeenCalledTimes(1);
   });
-  it("abandons the old revoke when a new authorization is already current", async () => {
-    const r = f.runtime(),
-      target = { accountId: owner, ...(await f.connect(r)) },
-      reconnected = signal(),
-      committed = signal();
-    const delayed = createConnectorFeedRuntime({
+  /** Holds the revocation back after the disconnect has committed. */
+  function delayedRevoke(r: ReturnType<typeof f.runtime>) {
+    const committed = signal(),
+      proceed = signal();
+    const feed = createConnectorFeedRuntime({
       db: f.db(),
       eventStore: r.eventStore,
       beforeConnectionLock: r.service.beforeConnectionLock,
@@ -245,15 +256,41 @@ describe("ebay-sandbox-credential-custody-law", () => {
         const revoke = await r.service.disconnectEffect(...input);
         return async () => {
           committed.resolve();
-          await reconnected.promise;
+          await proceed.promise;
           await revoke?.();
         };
       },
     });
-    const disconnect = delayed.disconnectChannelConnection(target, context());
+    return { feed, committed, proceed };
+  }
+  it("refuses a new authorization that eBay issued before the old revoke was sent", async () => {
+    const r = f.runtime(),
+      target = { accountId: owner, ...(await f.connect(r)) },
+      { feed, committed, proceed } = delayedRevoke(r),
+      identified = signal();
+    const disconnect = feed.disconnectChannelConnection(target, context());
+    await committed.promise;
+    vi.mocked(r.provider.identity).mockImplementationOnce(async () => {
+      await identified.promise;
+      return "synthetic-subject";
+    });
+    const reconnect = expect(f.connect(r)).rejects.toMatchObject({ code: "stale-authorization" });
+    await vi.waitFor(() => expect(r.provider.identity).toHaveBeenCalledTimes(2));
+    proceed.resolve();
+    await disconnect;
+    expect(r.provider.revoke).toHaveBeenCalledTimes(1);
+    identified.resolve();
+    await reconnect;
+    expect(await f.envelopes()).toHaveLength(0);
+  });
+  it("abandons the old revoke when a new authorization is already current", async () => {
+    const r = f.runtime(),
+      target = { accountId: owner, ...(await f.connect(r)) },
+      { feed, committed, proceed } = delayedRevoke(r);
+    const disconnect = feed.disconnectChannelConnection(target, context());
     await committed.promise;
     const fresh = await f.connect(r);
-    reconnected.resolve();
+    proceed.resolve();
     await disconnect;
     expect(r.provider.revoke).not.toHaveBeenCalled();
     expect(await f.envelopes()).toMatchObject([{ connection_id: fresh.connectionId }]);

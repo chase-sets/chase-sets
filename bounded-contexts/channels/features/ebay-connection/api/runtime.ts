@@ -36,7 +36,7 @@ import {
   scopesForCapabilities,
 } from "../domain/oauth";
 import { lockEbayConnectionBinding, type EbaySellerBinding } from "../read-model/binding";
-import { createEbayOAuthProvider, revokeCurrentGrant, type EbayOAuthProvider } from "./provider";
+import { createEbayOAuthProvider, revokeCurrentGrant, sendRevocation, type EbayOAuthProvider } from "./provider";
 import {
   createEbayCredentialRefresh,
   type CurrentEbayCredential,
@@ -66,14 +66,13 @@ type Attempt = {
 };
 // Longer than the whole bounded revocation, so a lease can only lapse once its calls are over.
 const revocationLeaseTtlMs = 15_000;
-const revocationPollMs = 250;
 const revocationLeaseKey = (bindingId: string) => `ebay-revocation:${bindingId}`;
-/** The seller's previous grant is still being revoked, so no new one may become current yet. */
-class RevocationInProgress extends EbayConnectionError {
-  constructor() {
-    super("stale-authorization");
-  }
-}
+type UnsentRevocation =
+  | "no-usable-credential"
+  | "already-revoking"
+  | "seller-binding-changed"
+  | "not-accepted"
+  | "interrupted";
 export function createEbayConnectionRuntime(deps: {
   db: PgTransactionalPool;
   eventStore: PostgresEventStore;
@@ -182,11 +181,17 @@ export function createEbayConnectionRuntime(deps: {
   /**
    * Revokes a grant whose disconnect is already committed. Never throws: the seller's connection is gone and
    * recorded as unconfirmed whatever happens here. The binding is read after the lease is held, so either this
-   * sees a newer authorization and sends nothing, or that authorization sees the lease and waits.
+   * sees a newer authorization and sends nothing, or that authorization sees the lease and is refused. eBay may
+   * end every grant of the seller, so consent given before its answer is refused too: the disconnect time moves
+   * to that answer before the lease is released.
    */
-  async function revokeDisconnectedGrant(bindingId: string, refreshToken: string) {
+  async function revokeDisconnectedGrant(connectionId: string, bindingId: string, refreshToken: string | null) {
+    // Neither the token nor an error's message may be logged.
+    const warn = (reason: UnsentRevocation, detail: Readonly<{ status?: number | null; error?: string }> = {}) =>
+      console.warn("[channels] an eBay revocation was skipped or failed", { connectionId, reason, ...detail });
+    if (!provider || !refreshToken) return warn("no-usable-credential");
     try {
-      await tryWithRowLease(
+      const attempt = await tryWithRowLease(
         deps.db,
         { table: ebayDeletionConsumerLeaseTable, key: revocationLeaseKey(bindingId), ttlMs: revocationLeaseTtlMs },
         async (lease) => {
@@ -194,32 +199,34 @@ export function createEbayConnectionRuntime(deps: {
             "SELECT current_connection_id FROM channels_ebay_seller_bindings WHERE binding_id=$1 FOR SHARE",
             [bindingId],
           );
-          if (binding.rows[0]?.current_connection_id !== null) return;
+          if (binding.rows[0]?.current_connection_id !== null) return warn("seller-binding-changed");
           await lease.confirm();
-          await revokeCurrentGrant(provider, refreshToken);
+          const status = await sendRevocation(provider, refreshToken);
+          if (status === null || status < 200 || status > 299) warn("not-accepted", { status });
+          await deps.db.query(
+            "UPDATE channels_ebay_disconnect_records SET disconnected_at=GREATEST(disconnected_at,$2) WHERE connection_id=$1",
+            [connectionId, now()],
+          );
         },
       );
-    } catch {
-      /* The recorded seller instruction covers a revocation that could not be sent. */
+      if (!attempt.acquired) warn("already-revoking");
+    } catch (error) {
+      warn("interrupted", { error: error instanceof Error ? error.name : "unknown" });
     }
   }
-  async function assertNoRevocationInProgress(db: PgQueryable, bindingId: string) {
+  /** Refuses consent that a disconnect or its revocation may have overtaken. The caller holds the binding's row. */
+  async function assertConsentFollowsDisconnect(db: PgQueryable, bindingId: string, consentedAt: Date) {
+    // The lease first: its holder moves the disconnect time before releasing it, so no revocation falls between.
     const revoking = await db.query(
       `SELECT 1 FROM ${ebayDeletionConsumerLeaseTable} WHERE lease_key=$1 AND expires_at>clock_timestamp()`,
       [revocationLeaseKey(bindingId)],
     );
-    if (revoking.rows.length) throw new RevocationInProgress();
-  }
-  async function afterRevocation<T>(install: () => Promise<T>): Promise<T> {
-    const deadline = performance.now() + revocationLeaseTtlMs + revocationPollMs;
-    while (true) {
-      try {
-        return await install();
-      } catch (error) {
-        if (!(error instanceof RevocationInProgress) || performance.now() >= deadline) throw error;
-      }
-      await new Promise<void>((resolve) => setTimeout(resolve, revocationPollMs));
-    }
+    if (revoking.rows.length) throw new EbayConnectionError("stale-authorization");
+    const disconnected = await db.query(
+      `SELECT 1 FROM channels_ebay_disconnect_records WHERE binding_id=$1 AND disconnected_at >= $2 LIMIT 1`,
+      [bindingId, consentedAt],
+    );
+    if (disconnected.rows.length) throw new EbayConnectionError("stale-authorization");
   }
   async function withSellerSetupCredential<T>(
     target: Target,
@@ -372,12 +379,7 @@ export function createEbayConnectionRuntime(deps: {
         cipher.assertAvailable({ fingerprint: binding.subject_fingerprint, keyId: binding.subject_key_id });
         if (attempt.expected_connection_id && attempt.expected_connection_id !== binding.current_connection_id)
           throw new EbayConnectionError("stale-authorization");
-        const disconnected = await db.query(
-          `SELECT 1 FROM channels_ebay_disconnect_records WHERE binding_id=$1 AND disconnected_at >= $2 LIMIT 1`,
-          [binding.binding_id, attempt.created_at],
-        );
-        if (disconnected.rows.length) throw new EbayConnectionError("stale-authorization");
-        await assertNoRevocationInProgress(db, binding.binding_id);
+        await assertConsentFollowsDisconnect(db, binding.binding_id, attempt.created_at);
         let connectionId = binding.current_connection_id;
         let envelope: ChannelCredentialEnvelope;
         if (connectionId) {
@@ -427,7 +429,7 @@ export function createEbayConnectionRuntime(deps: {
         await credentialRefresh.initialize(db, envelope, candidate, context);
         return { connectionId };
       };
-      return afterRevocation(() => connectionEpochs.transaction([creationKey], install));
+      return connectionEpochs.transaction([creationKey], install);
     },
     async beforeConnectionLock(db: PgQueryable, input: Target) {
       await lockEbayConnectionBinding(db, input.connectionId);
@@ -494,8 +496,8 @@ export function createEbayConnectionRuntime(deps: {
         "UPDATE channels_ebay_seller_bindings SET current_connection_id=NULL,credential_reference=NULL,capabilities='[]' WHERE binding_id=$1",
         [binding.binding_id],
       );
-      const grant = refreshToken;
-      return provider && grant ? () => revokeDisconnectedGrant(binding.binding_id, grant) : undefined;
+      if (remoteRevocation) return undefined;
+      return () => revokeDisconnectedGrant(target.connectionId, binding.binding_id, refreshToken);
     },
     async detail(target: Target) {
       return withPgTransaction(deps.db, async (db) => {
