@@ -962,6 +962,8 @@ infrastructure/platform-runtime/native/**/target
 infrastructure/ses-email/native/**/target
 infrastructure/stripe-connect/native/**/target
 deployables/platform-worker/native/**/target
+# No image runs the native platform API host yet.
+deployables/platform-api/native
 # The Corten pilot is built into its own images (Dockerfile.corten-*), not this one. The Privacy
 # policy compile in the build stage still reads the pilot sources its facts cite, so exactly those
 # files come back for it; the runtime stage deletes them again. A cited path this file excludes

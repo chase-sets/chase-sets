@@ -502,6 +502,7 @@ const categoryHostImagePatterns = categoryHostImageCrates.map(
 // Keep the workspace exclusions in sync with the root .dockerignore, not the Corten image contexts.
 const incumbentImageExcludedPatterns = [
   /^(?:bounded-contexts|infrastructure)\/(?:[^/]+\/)*(?:[^/]*\.rs|Cargo\.(?:toml|lock)|target)(?:\/|$)/,
+  /^deployables\/platform-api\/native\//,
 ];
 const imageAssetPatterns = [
   /^\.dockerignore$/,
