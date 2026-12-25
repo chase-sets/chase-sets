@@ -27,6 +27,7 @@ import type { createEvidenceAccessAudit } from "./evidence-access-audit";
 export const SUPPORT_EVIDENCE_CLEANUP_BINDING_STREAM = "support.evidence-cleanup-binding";
 export const SUPPORT_EVIDENCE_CLEANUP_RUNNER = "support-evidence-operation-cleanup";
 export const SUPPORT_EVIDENCE_CLEANUP_MAX_OPERATIONS = 50;
+const SUPPORT_EVIDENCE_CLEANUP_MAX_REPORTED_ERRORS = 10;
 const RECEIPT_EVENT = "support.evidence-cleanup-binding.recorded";
 const SERVICE_USER = "usr_support_evidence_cleanup";
 const SERVICE_ACCOUNT = "acc_support_evidence_cleanup";
@@ -68,6 +69,10 @@ export type SupportEvidenceCleanupRunResult = Readonly<{
   invalid: number;
   conflicts: number;
   auditUnavailable: number;
+  /** Operations this run could not examine or record; each is left as it was and tried again next run. */
+  errored: number;
+  /** The first operations counted in `errored`, by id only. */
+  erroredOperationIds: readonly string[];
 }>;
 export type SupportEvidenceCleanupRunner = (
   input?: Readonly<{ now?: Date; limit?: number }>,
@@ -437,14 +442,16 @@ export function createSupportEvidenceCleanupRunner(
       invalid: 0,
       conflicts: 0,
       auditUnavailable: 0,
+      errored: 0,
     };
+    const erroredOperationIds: string[] = [];
     let receipt: Receipt | null;
     try {
       receipt = await receipts.admitted();
     } catch {
-      return { denied: "binding_unavailable", ...counts };
+      return { denied: "binding_unavailable", ...counts, erroredOperationIds };
     }
-    if (!receipt) return { denied: "binding_receipt_stale", ...counts };
+    if (!receipt) return { denied: "binding_receipt_stale", ...counts, erroredOperationIds };
     for (const candidate of await listCandidates(deps.db, { now, limit })) {
       counts.examined++;
       try {
@@ -454,10 +461,15 @@ export function createSupportEvidenceCleanupRunner(
         if (outcome.result === "deleted" || outcome.result === "failed") counts.claimed++;
       } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "concurrency_conflict") counts.conflicts++;
-        else throw error;
+        else {
+          // One operation that cannot be read or recorded does not end the run. Only its id is reported.
+          counts.errored++;
+          if (erroredOperationIds.length < SUPPORT_EVIDENCE_CLEANUP_MAX_REPORTED_ERRORS)
+            erroredOperationIds.push(candidate.operationId);
+        }
       }
     }
-    return { denied: null, ...counts };
+    return { denied: null, ...counts, erroredOperationIds };
   };
 
   type Outcome = Readonly<{
@@ -469,7 +481,8 @@ export function createSupportEvidenceCleanupRunner(
     receipt: Receipt,
     now: Date,
   ): Promise<Outcome> {
-    // A poisoned history is retained, never repaired; database failures propagate and end the run without deletes.
+    // A poisoned history is retained, never repaired. A database failure leaves this operation as it is; the run
+    // counts it and goes on to the next one.
     const load = () =>
       loadOperation(eventStore, candidate.supportRequestId, candidate.operationId).catch((error) => {
         if (error instanceof AttachmentOperationError) return null;

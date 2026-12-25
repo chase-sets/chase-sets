@@ -287,6 +287,8 @@ describe("support-evidence-cleanup runner signals", () => {
     invalid: 0,
     conflicts: 0,
     auditUnavailable: 0,
+    errored: 0,
+    erroredOperationIds: [],
   } satisfies SupportEvidenceCleanupRunResult;
   function cleanupRunner(run: () => Promise<SupportEvidenceCleanupRunResult>) {
     const logger = { info: vi.fn(), warn: vi.fn() };
@@ -324,6 +326,7 @@ describe("support-evidence-cleanup runner signals", () => {
     ["an unavailable audit", { ...quiet, examined: 1, auditUnavailable: 1 }],
     ["a provider failure", { ...quiet, examined: 1, claimed: 1, failed: 1 }],
     ["a malformed history", { ...quiet, examined: 1, invalid: 1 }],
+    ["an operation it could not clean", { ...quiet, examined: 2, errored: 1, erroredOperationIds: ["sao_synthetic"] }],
   ] as const)("signals %s once with its counters and no binding", async (_name, result) => {
     const { runner, logger } = cleanupRunner(async () => result);
     await runner.runOnce();
