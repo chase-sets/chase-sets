@@ -26467,7 +26467,7 @@ async fn a_batch_shows_its_rows_the_rows_that_need_the_seller_and_commit() {
         assert!(shown.contains(word), "{word}: {shown}");
     }
     // A row with nothing to fix on this page says where to fix it; the one with Fix does not.
-    let in_file = "This can’t be fixed here. Correct the row in your file and import it again.";
+    let in_file = "This can’t be fixed here. Put the corrected row in a new file and import that.";
     assert_eq!(shown.matches(in_file).count(), 1, "{shown}");
     // While a row still needs the seller, importing the rest is not the page's main button.
     let commit = html[..html.find(">Import ready rows<").expect("the commit button")].rsplit('<').next().unwrap();

@@ -1197,7 +1197,7 @@
   "imports": {
     "accepted_row_ready": "1 row is ready to import.",
     "row_needs_you": "1 row needs you",
-    "row_fix_in_file": "This can’t be fixed here. Correct the row in your file and import it again.",
+    "row_fix_in_file": "This can’t be fixed here. Put the corrected row in a new file and import that.",
     "batches_unavailable": "Recent imports are temporarily unavailable. Check again in a moment.",
     "file_or_rows": "If you choose a file and paste rows, we use the file.",
     "locations_unavailable": "Storage locations are temporarily unavailable. Check again in a moment.",
