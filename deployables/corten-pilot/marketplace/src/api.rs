@@ -4763,8 +4763,12 @@ pub struct CommandCenterItem {
     pub buyer_display_name: Option<String>,
     pub current_exception_type: Option<String>,
     pub current_exception_notes: Option<String>,
+    /// The title of its first line, of `line_count`.
+    pub first_item_title: Option<String>,
     pub line_count: u64,
     pub total_quantity: u64,
+    /// When the shipment was created, which is when its order was paid.
+    pub observed_at: String,
     pub plan: ActionPlan,
 }
 
