@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decideInventoryItem, evolveInventoryItem, initialInventoryItemState } from "./domain";
+import type { ReceiptCost } from "./receipt-cost";
 
 const unknownAcquisition = {
   acquisitionOccurrence: { kind: "unknown" as const },
@@ -82,6 +83,48 @@ describe("inventory item domain", () => {
       acquisitionCostAmount: "4.25",
       acquisitionCostCurrencyCode: "CAD",
     });
+  });
+
+  it("takes an item cost beside a receipt cost only when it is what the dearest copy cost", () => {
+    const create = (receiptCost: ReceiptCost, acquisitionCostAmount: string, acquisitionCostCurrencyCode = "USD") =>
+      decideInventoryItem(initialInventoryItemState, {
+        type: "CreateInventoryItem",
+        ...unknownAcquisition,
+        itemId: "inv_cost" as never,
+        accountId: "acc_1" as never,
+        catalogItemId: "cat_1" as never,
+        productId: "cat_1::" as never,
+        storageLocationId: "loc_1",
+        totalQuantity: 3,
+        acquisitionCostAmount,
+        acquisitionCostCurrencyCode,
+        receiptCost,
+      })[0]?.data;
+    const total = { kind: "actual", currencyCode: "USD", totalAmount: "10.00" } as const;
+    expect(create(total, "3.34")).toMatchObject({
+      acquisitionCostAmount: "3.34",
+      acquisitionCostCurrencyCode: "USD",
+      receipt: {
+        status: "actual",
+        totalCents: "1000",
+        allocation: [
+          { quantity: 1, unitCents: "334" },
+          { quantity: 2, unitCents: "333" },
+        ],
+      },
+    });
+    expect(create({ kind: "market-rate-v2", marketUnitAmount: "2.00", deductionCents: 0 }, "1.50")).toMatchObject({
+      acquisitionCostAmount: "1.50",
+      receipt: { status: "estimated", totalCents: "450" },
+    });
+    for (const [receiptCost, amount, currency] of [
+      [total, "3.33", "USD"],
+      [total, "3.34", "CAD"],
+      [{ kind: "unknown" }, "3.34", "USD"],
+      [{ ...total, totalAmount: "-0.01" }, "0.01", "USD"],
+    ] as const) {
+      expect(() => create(receiptCost, amount, currency)).toThrow("dearest copy");
+    }
   });
 
   it("keeps retained amount-only events ineligible by evolving their currency as null", () => {

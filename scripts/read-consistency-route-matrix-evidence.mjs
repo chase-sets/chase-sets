@@ -233,7 +233,7 @@ export function buildReadConsistencyRouteMatrixEvidence(input) {
       queryUrl: redactPrometheusUrl(input.prometheusUrl),
       metricFamilies: [
         "chase_sets_projection_freshness_evaluations_total",
-        "chase_sets_projection_freshness_wait_duration_ms_bucket",
+        "chase_sets_projection_freshness_wait_duration_ms_milliseconds_bucket",
         "chase_sets_projection_freshness_work_signal_errors_total",
       ],
     },
@@ -344,8 +344,8 @@ export function routeMatrixPrometheusQueries(route, window) {
 
   return {
     sampleCount: `sum(increase(chase_sets_projection_freshness_evaluations_total{${receiptBackedRouteLabels},wait_mode="exact-dependency"}[${window}]))`,
-    p95Ms: `histogram_quantile(0.95, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_bucket{${receiptBackedRouteLabels},wait_mode="exact-dependency",outcome="fresh"}[${window}])))`,
-    p99Ms: `histogram_quantile(0.99, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_bucket{${receiptBackedRouteLabels},wait_mode="exact-dependency",outcome="fresh"}[${window}])))`,
+    p95Ms: `histogram_quantile(0.95, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_milliseconds_bucket{${receiptBackedRouteLabels},wait_mode="exact-dependency",outcome="fresh"}[${window}])))`,
+    p99Ms: `histogram_quantile(0.99, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_milliseconds_bucket{${receiptBackedRouteLabels},wait_mode="exact-dependency",outcome="fresh"}[${window}])))`,
     timeoutRate: `sum(increase(chase_sets_projection_freshness_evaluations_total{${receiptBackedRouteLabels},wait_mode="exact-dependency",outcome="timeout"}[${window}])) / clamp_min(sum(increase(chase_sets_projection_freshness_evaluations_total{${receiptBackedRouteLabels},wait_mode="exact-dependency"}[${window}])), 1)`,
     missingReceiptCount: `sum(increase(chase_sets_projection_freshness_evaluations_total{${routeLabels},wait_mode="exact-dependency",receipt="missing",outcome!="missing-receipt"}[${window}]))`,
     diagnosticMissingReceiptCount: `sum(increase(chase_sets_projection_freshness_evaluations_total{${routeLabels},wait_mode="exact-dependency",receipt="missing",outcome="missing-receipt"}[${window}]))`,

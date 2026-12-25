@@ -300,7 +300,9 @@ describe("Pricing authoring client", () => {
   });
   it("preserves category, budget and scope-preview reads", async () => {
     const { api, fetch, expectRequest } = createRecordingPricingClient();
-    const categories = [{ id: "cat_synthetic", name: "Synthetic", status: "active", listingCount: 1 }];
+    const categories = [
+      { id: "cat_synthetic", name: "Synthetic", status: "active", listingCount: 1, path: [], label: "Synthetic" },
+    ];
     const budget = { day: "2026-11-17", changesUsed: 0 };
     const body = { scope: dryRunBody.scope, excludedListingIds: ["listing_a"], replacingPolicyId: policy.policyId };
     const preview = { matching: 1, governed: 1, shadowedBy: [], takenFrom: [] };

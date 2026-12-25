@@ -261,6 +261,7 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
     intent: ProjectionWakeIntentRecord,
     retryAfterMs: number,
     error: Record<string, unknown>,
+    madeProgress = false,
   ): Promise<boolean> => {
     if (!intent.claimFencingToken) {
       return false;
@@ -272,6 +273,7 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
       claimFencingToken: intent.claimFencingToken,
       retryAfterMs,
       error,
+      madeProgress,
     });
   };
 
@@ -537,14 +539,19 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
           const progressed = position > initial;
           const retryAfterMs = progressed ? deferredRetryMs : computeRetryBackoffMs(intent.attemptCount);
           const failed = await guard(() =>
-            failIntent(intent, retryAfterMs, {
-              reason: progressed ? "checkpoint-progressing" : "checkpoint-not-ready",
-              checkpointPosition: String(position),
-              requiredPosition: String(requiredPosition),
-              blockedStreamCount: status.blockedStreamCount,
-              poisonEventCount: status.poisonEventCount,
-              workerId: options.workerId,
-            }),
+            failIntent(
+              intent,
+              retryAfterMs,
+              {
+                reason: progressed ? "checkpoint-progressing" : "checkpoint-not-ready",
+                checkpointPosition: String(position),
+                requiredPosition: String(requiredPosition),
+                blockedStreamCount: status.blockedStreamCount,
+                poisonEventCount: status.poisonEventCount,
+                workerId: options.workerId,
+              },
+              progressed,
+            ),
           );
           check();
           if (!failed) throw new ProjectionWakeIntentClaimLostError(intent.wakeIntentId);
@@ -713,14 +720,19 @@ export function createProjectionWakeSchedulerRunners(options: ProjectionWakeSche
 
     const madeProgress = checkpointPosition > positionBefore;
     const retryAfterMs = madeProgress ? deferredRetryMs : computeRetryBackoffMs(intent.attemptCount);
-    await failIntent(intent, retryAfterMs, {
-      reason: madeProgress ? "checkpoint-progressing" : "checkpoint-not-ready",
-      checkpointPosition: checkpointPosition.toString(),
-      requiredPosition: requiredPosition.toString(),
-      blockedStreamCount,
-      poisonEventCount,
-      workerId: options.workerId,
-    });
+    await failIntent(
+      intent,
+      retryAfterMs,
+      {
+        reason: madeProgress ? "checkpoint-progressing" : "checkpoint-not-ready",
+        checkpointPosition: checkpointPosition.toString(),
+        requiredPosition: requiredPosition.toString(),
+        blockedStreamCount,
+        poisonEventCount,
+        workerId: options.workerId,
+      },
+      madeProgress,
+    );
     options.observer?.wakeIntentNotReady?.({ ...event, retryAfterMs });
     if (!madeProgress && intent.attemptCount === maxAttempts) {
       options.observer?.wakeIntentAttemptsExhausted?.(event);

@@ -80,7 +80,7 @@ import {
   type WorkerRunner,
   type WorkerRunnerLoop,
 } from "@chase-sets/platform-runtime/worker";
-import { createWorkerObserver } from "@chase-sets/platform-runtime/worker-observer";
+import { createWorkerObserver, observeProjectionPasses } from "@chase-sets/platform-runtime/worker-observer";
 import {
   createNativeProjectionRecoveryHealth,
   type NativeRecoveryOutcome,
@@ -150,6 +150,7 @@ import {
   recordProjectionWakeIntentOutcome,
   recordProjectionWakeRelayCatchUp,
   recordProjectionWakeRelayFanOut,
+  trackProjectionPasses,
   type ProjectionWakeIntentOutcomeSignal,
 } from "@chase-sets/observability";
 import { loadConfig } from "./config";
@@ -789,9 +790,13 @@ function nativeDispatchRetry(dispatch: ProjectionDispatch) {
   });
 }
 const nativeRecoveryHealth = createNativeProjectionRecoveryHealth();
+const recordProjectionPass = trackProjectionPasses(runtime.projectionGroups);
 const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch>, host: string) => {
   const reason = recoveryFailureReason;
+  const runnerName = createProjectionGroupRunnerName(dispatch.group);
   return {
+    onPass: (step: "completed" | "failed") => recordProjectionPass(runnerName, step),
+    onStatus: recordProjectionStatus,
     recover: nativeDispatchRecovery(dispatch),
     onRecovery: (outcome: NativeRecoveryOutcome, cause?: unknown) => {
       nativeRecoveryHealth.recordRecovery(host, outcome);
@@ -917,7 +922,10 @@ const runnerLoops = runnerGroups.map((group) => ({
     pollIntervalMs: group.pollIntervalMs ?? config.pollIntervalMs,
     // These lanes finish one unit of a long job per pass.
     skipIdleWaitAfterWork: group.name === "jobs" || group.name === "inventory-jobs",
-    observer: createWorkerObserver(logger, workerKind, group.name, recordProjectionStatus),
+    observer: observeProjectionPasses(
+      createWorkerObserver(logger, workerKind, group.name, recordProjectionStatus),
+      recordProjectionPass,
+    ),
     onError: (error, runner) => {
       logger.error("Platform worker runner failed.", {
         type: "platform-worker.runner.failed",

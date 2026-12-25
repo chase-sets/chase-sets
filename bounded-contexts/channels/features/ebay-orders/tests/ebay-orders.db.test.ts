@@ -570,6 +570,53 @@ describe("eBay sales", () => {
     expect(await shop.attention()).toEqual([]);
   });
 
+  it("records new and newly placed sales while more than 500 older ones wait for a location", async () => {
+    const shop = await seller([sold("new", 30)]);
+    // Two more listings sell items kept somewhere this connection does not sell from.
+    for (const [item, listing] of [
+      ["item-b", "456"],
+      ["item-c", "789"],
+    ]) {
+      await shop.db.query(
+        `INSERT INTO channels_inventory_item_facts
+         (item_id,account_id,catalog_item_id,storage_location_id,total_quantity,updated_at,item_stream_version)
+         VALUES ($1,$2,'printing','storage-2',1,now(),1)`,
+        [item, owner],
+      );
+      await shop.db.query(
+        `INSERT INTO channels_ebay_sale_links
+         (connection_id,external_listing_id,variation,account_id,listing_id,inventory_item_id,counted_from,sales_from)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$7)`,
+        [shop.target.connectionId, listing, variation, owner, `listing-${item}`, item, minutesAgo(120)],
+      );
+    }
+    const waiting = (prefix: string, listing: string, count: number, soldAt: Date) =>
+      shop.db.query(
+        `INSERT INTO channels_ebay_order_lines
+         (connection_id,order_id,line_item_id,account_id,external_listing_id,variation,quantity,unit_price_amount,sold_at,state,detail)
+         SELECT $1,$2||n,'line',$3,$4,$5,1,'15.00',$6,'unmapped','storage-location-not-bound' FROM generate_series(1,$7::int) n`,
+        [shop.target.connectionId, prefix, owner, listing, variation, soldAt, count],
+      );
+    await waiting("waiting-", "456", 501, minutesAgo(100));
+    await waiting("placed-", "789", 1, minutesAgo(50));
+    const recorded = async () =>
+      (await shop.lines()).filter((line) => line.state !== "unmapped").map((line) => [line.order_id, line.state]);
+
+    await shop.service.readDueOrders();
+    expect(await recorded()).toEqual([["new", "recorded"]]);
+
+    await shop.db.query(
+      "UPDATE channels_inventory_item_facts SET storage_location_id='storage-1' WHERE item_id='item-c'",
+    );
+    await shop.later();
+    await shop.service.readDueOrders();
+    expect(await recorded()).toEqual([
+      ["new", "recorded"],
+      ["placed-1", "recorded"],
+    ]);
+    expect(shop.recorder.mock.calls.map(([command]) => command.inventoryItemId)).toEqual(["item-a", "item-c"]);
+  });
+
   it("records a sale once eBay names its SKU", async () => {
     const orders = [sold("unnamed", 30, { line: { sku: undefined } })];
     const shop = await seller(orders);
