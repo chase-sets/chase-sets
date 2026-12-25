@@ -33,10 +33,11 @@ use super::{
     Fold, on_marketplace,
     photo_checks::{PhotoChecks, view},
     product_options::options,
+    product_picture, srcset_on_marketplace,
     take_home_line::TakeHomeLine,
 };
 use crate::{
-    api::{FeeHistoryEntry, GalleryImage, ListingPhoto, RecoveryPhase, SellerListing},
+    api::{CatalogPicture, FeeHistoryEntry, GalleryImage, ListingPhoto, RecoveryPhase, SellerListing},
     app::url,
     listing_new::PICTURES,
     seller_listing::{ListingForm, ListingScreen, Place},
@@ -772,7 +773,7 @@ fn Limit<'a>(label: &'a str, name: FieldName<String>, value: &'a str, errors: &'
 }
 
 /// The photos: which are still needed, the ones buyers see, and, before the listing is on sale, the
-/// forms that add and change them.
+/// forms that add and change them. With none to show, the catalog's picture, which says it is not one.
 #[component(css = SellerListingPage)]
 fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) -> impl Render {
     let f = ListingForm::FIELDS;
@@ -819,7 +820,33 @@ fn Photos<'a>(p: Pilot, id: &'a str, screen: &'a ListingScreen, editable: bool) 
                     }
                 </ul>
             }
+            if let Some(picture) = l.catalog_picture.as_ref().filter(|_| photos.is_empty() && gallery.is_empty()) {
+                <Reference p={p} picture={picture} title={l.item_title.as_deref().unwrap_or(&l.catalog_catalog_item_id)} />
+            }
         </section>
+    }
+}
+
+/// The catalog's picture of the item, and that it is not a photo of the seller's.
+#[component(css = SellerListingPage)]
+fn Reference<'a>(p: Pilot, picture: &'a CatalogPicture, title: &'a str) -> impl Render {
+    html! {
+        if let Some(src) = product_picture(Some(&picture.url)) {
+            <figure class={(Shown, Reference)}>
+                <img
+                    class={Shot}
+                    src={&src}
+                    srcset={picture.srcset.as_deref().map(srcset_on_marketplace)}
+                    sizes="5.5rem"
+                    width={picture.width}
+                    height={picture.height}
+                    alt={p.listing_page_catalog_picture_alt(title)}
+                    loading="lazy"
+                    decoding="async"
+                >
+                <figcaption class={Hint}>{p.listing_page_catalog_picture()}</figcaption>
+            </figure>
+        }
     }
 }
 
