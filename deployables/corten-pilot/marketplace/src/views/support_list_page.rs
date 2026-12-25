@@ -472,11 +472,14 @@ fn RemedyStatus<'a>(t: SupportMsg, status: &'a CustomerRemedyStatus, role: Role)
 /// A case's return shipment (`ReturnShippingStatus`).
 #[component(css = SupportListPage)]
 fn ReturnShippingStatus<'a>(t: SupportMsg, shipping: &'a ReturnShipping, role: Role) -> impl Render {
+    // It ended before it had a label, so none is on its way and nobody pays for one.
+    let closed = shipping.label_status == "pending" && matches!(shipping.status.as_str(), "cancelled" | "expired");
     let (tone, label) = match shipping.label_status.as_str() {
         "failed" => (BadgeTone::Destructive, t.shipping_failed()),
         "voided" => (BadgeTone::Neutral, t.shipping_voided()),
         "ready" if shipping.status == "delivered" => (BadgeTone::Success, t.shipping_delivered()),
         "ready" => (BadgeTone::Info, t.shipping_ready()),
+        _ if closed => (BadgeTone::Neutral, t.shipping_closed()),
         _ => (BadgeTone::Neutral, t.shipping_pending()),
     };
     let amount = shipping
@@ -503,13 +506,15 @@ fn ReturnShippingStatus<'a>(t: SupportMsg, shipping: &'a ReturnShipping, role: R
             if let Some(tracking) = &shipping.tracking_identifier {
                 <p class={Small}>{t.shipping_tracking(tracking)}</p>
             }
-            <p class={(Small, Muted)}>
-                if shipping.cost_payer == "buyer" {
-                    {t.shipping_buyer_pays(&amount)}
-                } else {
-                    {t.shipping_seller_pays()}
-                }
-            </p>
+            if !closed {
+                <p class={(Small, Muted)}>
+                    if shipping.cost_payer == "buyer" {
+                        {t.shipping_buyer_pays(&amount)}
+                    } else {
+                        {t.shipping_seller_pays()}
+                    }
+                </p>
+            }
         </div>
     }
 }

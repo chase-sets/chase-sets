@@ -39,4 +39,13 @@ describe("ReturnShippingStatus", () => {
     expect(screen.getByText(/couldn't create the label automatically/i)).not.toBeNull();
     expect(screen.getByText("Return postage will be deducted from the seller balance.")).not.toBeNull();
   });
+
+  it.each(["cancelled", "expired"])("stops waiting for a label when the return is %s", (status) => {
+    const open = request("failed", "seller").return_shipping!;
+    const shipping = { ...open, status, label_status: "pending" };
+    render(<ReturnShippingStatus request={{ return_shipping: shipping }} role="buyer" />);
+    expect(screen.getByText("No return label")).not.toBeNull();
+    expect(screen.queryByText("Creating label")).toBeNull();
+    expect(screen.queryByText(/deducted/i)).toBeNull();
+  });
 });

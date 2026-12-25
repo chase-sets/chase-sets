@@ -380,9 +380,21 @@ fn a_founder_needs_a_free_agreement_while_the_window_is_open() {
         "2026-11-30 00:00:00+00",
         None
     ));
-    // Compared as text, a window is open from its first day and closed on its last.
-    assert!(!quote("2026-12-24 23:00:00+00", open.1, None));
-    assert!(quote(open.0, "2026-12-24 23:00:00+00", None));
+    // Its start is in a window and its end is not, to the millisecond.
+    let (now, next) = ("2026-12-24 08:00:00.0009+00", "2026-12-24 08:00:00.001+00");
+    assert!(!quote(now, open.1, None));
+    assert!(quote(next, open.1, None));
+    assert!(!quote(open.0, next, None));
+    assert!(quote(open.0, now, None));
+    assert!(!quote(
+        "2026-12-24 02:00:00-06",
+        "2026-12-24 09:00:00+00",
+        None
+    ));
+    // An end that is no time refuses a window that has begun.
+    let free = agreement(0, "0.00");
+    assert!(!quote(open.0, "infinity", Some(&free)));
+    assert!(quote(next, "infinity", None));
 }
 
 #[test]

@@ -45,34 +45,10 @@
   background: var(--color-info-soft);
   color: var(--color-text);
 }
-.tabs [role="tablist"] {
-  display: flex;
-  gap: var(--space-1);
-  margin-block-end: var(--space-4);
-  overflow-x: auto;
-  border-bottom: 1px solid var(--color-border);
-}
-.tabs [role="tab"] {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border-bottom: 2px solid transparent;
-  color: var(--color-text-secondary);
-  font-weight: 600;
-  text-decoration: none;
-  white-space: nowrap;
-}
-.tabs [role="tab"][aria-selected="true"] {
-  border-bottom-color: var(--color-primary);
-  color: var(--color-text);
-}
-.tabs [role="tabpanel"] {
+.panels [role="tabpanel"] {
   display: grid;
   gap: var(--space-4);
-}
-.tabs [role="tabpanel"][hidden] {
-  display: none;
+  font-size: 1rem;
 }
 .card,
 .secret {
@@ -199,9 +175,9 @@
   .table .inline {
     flex-wrap: nowrap;
   }
-}
-.table .inline button {
-  white-space: nowrap;
+  .table .inline button {
+    white-space: nowrap;
+  }
 }
 .table .inline select {
   min-inline-size: 7rem;
