@@ -278,6 +278,9 @@ mod sql {
                 "($3::text IS NULL OR operation_kind = $3)",
             );
         assert!(operations.contains(&stale), "{stale}");
+        assert!(STALE_PURCHASES.contains("- interval '30 minutes'"));
+        let purchase = include_str!("../../label-purchase.ts");
+        assert!(purchase.contains("const unknownPurchaseWaitMs = 30 * 60 * 1000;"));
     }
 
     #[test]

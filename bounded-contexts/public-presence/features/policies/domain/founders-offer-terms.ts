@@ -27,8 +27,8 @@ const listingRuntime = "bounded-contexts/marketplace/features/listings/api/runti
 const runtimeTests = "bounded-contexts/marketplace/features/listings/api/runtime.test.ts";
 const feeLock = "bounded-contexts/marketplace/features/listings/domain/fee-lock.ts";
 const feeQuotes = "bounded-contexts/marketplace/support/runtime-support/fee-quotes.ts";
-const currentQuoteEvidence = `${listingRuntime}:1547-1567; ${feeQuotes}:53-78; ${feeQuotes}:133-152`;
-const creationEvidence = `${listingDomain}:381-408; ${listingDomain}:577-618; ${listingDomain}:1199-1241; ${listingRuntime}:2148-2216; ${currentQuoteEvidence}`;
+const currentQuoteEvidence = `${listingRuntime}:1528-1548; ${feeQuotes}:53-78; ${feeQuotes}:133-152`;
+const creationEvidence = `${listingDomain}:381-408; ${listingDomain}:577-618; ${listingDomain}:1199-1241; ${listingRuntime}:2129-2197; ${currentQuoteEvidence}`;
 
 export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
   "founders-offer-terms",
@@ -92,7 +92,7 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
         productTruthRefs: [
           "docs/campaigns/offer-economics-claims-substantiation.md:30-46",
           "bounded-contexts/identity/api.ts:875-887",
-          `${listingRuntime}:2827-3060`,
+          `${listingRuntime}:2808-3041`,
           `${feeLock}:106-180`,
         ],
         openQuestions: [
@@ -113,7 +113,7 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "Single and bulk price edits preserve all seven stored term fields, tranche count and unit counts.",
-            evidenceRef: `${listingRuntime}:2827-2860; ${listingRuntime}:2861-2955; ${listingRuntime}:2267-2377; ${feeQuotes}:154-176; ${listingDomain}:926-956; ${feeLock}:106-135`,
+            evidenceRef: `${listingRuntime}:2808-2841; ${listingRuntime}:2842-2936; ${listingRuntime}:2248-2358; ${feeQuotes}:154-176; ${listingDomain}:926-956; ${feeLock}:106-135`,
           },
           {
             assertion: "Photos, pause and resume preserve existing fee locks.",
@@ -127,16 +127,16 @@ export const foundersOfferTermsPolicyArtifact: PublicPolicyArtifact<
           {
             assertion:
               "Added units use a fresh current quote; reductions retire newest units and re-added units need current terms.",
-            evidenceRef: `${listingDomain}:961-987; ${feeLock}:143-180; ${listingRuntime}:2987-3060; ${currentQuoteEvidence}`,
+            evidenceRef: `${listingDomain}:961-987; ${feeLock}:143-180; ${listingRuntime}:2968-3041; ${currentQuoteEvidence}`,
           },
           {
             assertion: "Withdrawal is terminal; relisting creates a new identity with current quoted terms.",
-            evidenceRef: `${listingDomain}:1190-1193; ${listingTests}:516-536; ${creationEvidence}; ${runtimeTests}:1007-1143`,
+            evidenceRef: `${listingDomain}:1190-1193; ${listingTests}:516-536; ${creationEvidence}; ${runtimeTests}:1028-1165`,
           },
           {
             assertion:
               "Item or condition substitution requires recreation; the closed command union is structural evidence, and new listings use current quoted terms.",
-            evidenceRef: `${listingDomain}:520-538; ${creationEvidence}; ${runtimeTests}:1007-1143`,
+            evidenceRef: `${listingDomain}:520-538; ${creationEvidence}; ${runtimeTests}:1028-1165`,
           },
           {
             assertion:

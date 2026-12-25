@@ -5,19 +5,17 @@ import {
   MARKETPLACE_SELLER_BEHAVIORAL_METRICS_LAUNCH_POLICY_VALUE,
 } from "../domain/behavioral-metrics-policy";
 import { SELLER_CAUSED_CANCELLATION_REASON } from "../domain/common";
+import type { SellerBehavioralMetricsSummaryRow } from "./queries";
 
-type ResolvePolicy = PolicyRuntime["resolvePolicy"];
+export type ResolvePolicy = PolicyRuntime["resolvePolicy"];
 
 function rate(numerator: number, denominator: number): string | null {
   return denominator > 0 ? (numerator / denominator).toFixed(4) : null;
 }
 
 /**
- * Recomputes one seller's rolling-window behavioral-metrics summary from
- * this slice's own source mirrors. A full recompute scoped to one seller on
- * every relevant event -- the same idiom as reviews'
- * `refreshReviewSummary` and risk-alerts' `refreshAccountAlerts` -- rather
- * than incremental counters, so replay is trivially correct.
+ * Counts one seller's behavior in the rolling window that ends at `now`, from
+ * this slice's own source mirrors. Rows outside the window are not read.
  *
  * Denominators are metric-specific, not one blended order count (see the
  * policy's doc comment and read-model/queries.ts's per-metric N-gate):
@@ -40,12 +38,12 @@ function rate(numerator: number, denominator: number): string | null {
  * requests it accrued. A missing/unrecognized responsibility fails safe to
  * exclusion and is surfaced as `missing_responsibility_count`.
  */
-export async function refreshSellerBehavioralMetrics(
+export async function computeSellerBehavioralMetrics(
   db: PgQueryable,
   sellerAccountId: string,
   now: string,
   resolvePolicy?: ResolvePolicy,
-): Promise<void> {
+): Promise<Omit<SellerBehavioralMetricsSummaryRow, "computed_at" | "updated_at">> {
   const policyValue = resolvePolicy
     ? (await resolvePolicy(marketplaceSellerBehavioralMetricsPolicy, { at: now })).value
     : MARKETPLACE_SELLER_BEHAVIORAL_METRICS_LAUNCH_POLICY_VALUE;
@@ -55,13 +53,11 @@ export async function refreshSellerBehavioralMetrics(
     seller_cancelled_count: string;
   }>(
     `SELECT
-       COUNT(*) FILTER (WHERE created_at >= $2::timestamptz - make_interval(days => $3))::int AS orders_created_count,
-       COUNT(*) FILTER (
-         WHERE created_at >= $2::timestamptz - make_interval(days => $3)
-           AND cancellation_reason = $4
-       )::int AS seller_cancelled_count
+       COUNT(*)::int AS orders_created_count,
+       COUNT(*) FILTER (WHERE cancellation_reason = $4)::int AS seller_cancelled_count
      FROM marketplace_seller_metrics_order_sources
-     WHERE seller_account_id = $1`,
+     WHERE seller_account_id = $1
+       AND created_at >= $2::timestamptz - make_interval(days => $3)`,
     [sellerAccountId, now, policyValue.windowDays, SELLER_CAUSED_CANCELLATION_REASON],
   );
   const orders = ordersResult.rows[0] ?? { orders_created_count: "0", seller_cancelled_count: "0" };
@@ -71,19 +67,16 @@ export async function refreshSellerBehavioralMetrics(
     shipments_on_time_count: string;
   }>(
     `SELECT
+       COUNT(*)::int AS shipments_dispatched_count,
        COUNT(*) FILTER (
-         WHERE s.dispatched_at IS NOT NULL
-           AND s.dispatched_at >= $2::timestamptz - make_interval(days => $3)
-       )::int AS shipments_dispatched_count,
-       COUNT(*) FILTER (
-         WHERE s.dispatched_at IS NOT NULL
-           AND s.dispatched_at >= $2::timestamptz - make_interval(days => $3)
-           AND o.ready_for_fulfillment_at IS NOT NULL
+         WHERE o.ready_for_fulfillment_at IS NOT NULL
            AND s.dispatched_at <= o.ready_for_fulfillment_at + make_interval(hours => $4)
        )::int AS shipments_on_time_count
      FROM marketplace_seller_metrics_shipment_sources s
      LEFT JOIN marketplace_seller_metrics_order_sources o ON o.order_id = s.order_id
-     WHERE s.seller_account_id = $1`,
+     WHERE s.seller_account_id = $1
+       AND s.dispatched_at IS NOT NULL
+       AND s.dispatched_at >= $2::timestamptz - make_interval(days => $3)`,
     [sellerAccountId, now, policyValue.windowDays, policyValue.dispatchWindowHours],
   );
   const shipments = shipmentsResult.rows[0] ?? { shipments_dispatched_count: "0", shipments_on_time_count: "0" };
@@ -135,6 +128,36 @@ export async function refreshSellerBehavioralMetrics(
   const shipmentsDispatchedCount = Number(shipments.shipments_dispatched_count);
   const shipmentsOnTimeCount = Number(shipments.shipments_on_time_count);
 
+  return {
+    seller_account_id: sellerAccountId,
+    window_days: policyValue.windowDays,
+    orders_created_count: ordersCreatedCount,
+    seller_cancelled_count: sellerCancelledCount,
+    cancellation_rate: rate(sellerCancelledCount, ordersCreatedCount),
+    shipments_dispatched_count: shipmentsDispatchedCount,
+    shipments_on_time_count: shipmentsOnTimeCount,
+    on_time_shipment_rate: rate(shipmentsOnTimeCount, shipmentsDispatchedCount),
+    disputes_resolved_count: disputesResolvedCount,
+    disputes_against_seller_count: disputesAgainstSellerCount,
+    dispute_rate: rate(disputesAgainstSellerCount, ordersCreatedCount),
+    missing_responsibility_count: missingResponsibilityCount,
+  };
+}
+
+/**
+ * Recomputes and stores one seller's summary. A full recompute scoped to one
+ * seller on every relevant event -- the same idiom as reviews'
+ * `refreshReviewSummary` and risk-alerts' `refreshAccountAlerts` -- rather
+ * than incremental counters, so replay is trivially correct.
+ */
+export async function refreshSellerBehavioralMetrics(
+  db: PgQueryable,
+  sellerAccountId: string,
+  now: string,
+  resolvePolicy?: ResolvePolicy,
+): Promise<void> {
+  const metrics = await computeSellerBehavioralMetrics(db, sellerAccountId, now, resolvePolicy);
+
   await db.query(
     `INSERT INTO marketplace_seller_metrics_summary_pages (
        seller_account_id,
@@ -167,18 +190,18 @@ export async function refreshSellerBehavioralMetrics(
        computed_at = EXCLUDED.computed_at,
        updated_at = EXCLUDED.updated_at`,
     [
-      sellerAccountId,
-      policyValue.windowDays,
-      ordersCreatedCount,
-      sellerCancelledCount,
-      rate(sellerCancelledCount, ordersCreatedCount),
-      shipmentsDispatchedCount,
-      shipmentsOnTimeCount,
-      rate(shipmentsOnTimeCount, shipmentsDispatchedCount),
-      disputesResolvedCount,
-      disputesAgainstSellerCount,
-      rate(disputesAgainstSellerCount, ordersCreatedCount),
-      missingResponsibilityCount,
+      metrics.seller_account_id,
+      metrics.window_days,
+      metrics.orders_created_count,
+      metrics.seller_cancelled_count,
+      metrics.cancellation_rate,
+      metrics.shipments_dispatched_count,
+      metrics.shipments_on_time_count,
+      metrics.on_time_shipment_rate,
+      metrics.disputes_resolved_count,
+      metrics.disputes_against_seller_count,
+      metrics.dispute_rate,
+      metrics.missing_responsibility_count,
       now,
     ],
   );
