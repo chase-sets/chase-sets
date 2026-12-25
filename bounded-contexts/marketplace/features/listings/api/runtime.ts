@@ -769,9 +769,7 @@ type MarketplaceListingCoreServices = Readonly<{
     params: Readonly<{ now?: string; limit?: number }> | undefined,
     context: EventStoreContext,
   ) => Promise<{ checked: number; started: number; skipped: number }>;
-  listSellerListings: (
-    params: Omit<Parameters<typeof listSellerListings>[1], "photoDelivery">,
-  ) => ReturnType<typeof listSellerListings>;
+  listSellerListings: (params: Parameters<typeof listSellerListings>[1]) => ReturnType<typeof listSellerListings>;
   getSellerListingStatusCounts: (accountId: string) => ReturnType<typeof getSellerListingStatusCounts>;
   listSellerInventoryItemSupply: (
     params: Parameters<typeof listSellerInventoryItemSupply>[1],
