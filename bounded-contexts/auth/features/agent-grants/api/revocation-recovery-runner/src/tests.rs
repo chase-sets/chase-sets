@@ -771,6 +771,7 @@ mod sql {
         let queries =
             include_str!("../../../../../../payments/features/payments/read-model/queries.ts");
         holds(queries, INSTRUMENTS);
+        holds(queries, ASSIGN);
         holds(
             &queries.replace("VALUES ($1, $2, $3)", "VALUES ($1, $2, $3::timestamptz)"),
             MARK,
@@ -792,6 +793,11 @@ mod sql {
             &format!("client.query(\"{LOCK_ACCOUNT}\", [`payments:${{key}}`]);"),
         );
         assert_eq!(account_key("acc_1"), "payments:account:acc_1");
+        // Its first transaction finds the grant's methods as well.
+        holds(
+            runtime,
+            "await withAccountLock(accountId, async ({ db }) => { await recordRevokedAgentGrant(db, { accountId, agentGrantId, revokedAt }); await assignSavedCheckoutInstrumentsToSetupGrant(db, { accountId, agentGrantId }); });",
+        );
     }
 
     /// Those that take several rows at once keep what the incumbent asks of each.

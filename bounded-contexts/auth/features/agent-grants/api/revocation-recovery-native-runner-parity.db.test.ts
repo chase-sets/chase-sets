@@ -163,6 +163,7 @@ async function setup(pools: Pools, marker: string, major: number) {
   await native.payments
     .query(`GRANT SELECT,INSERT,UPDATE ON payments_revoked_agent_grants,event_store_streams TO revocation_recovery_payments;
         GRANT SELECT,UPDATE ON payments_saved_checkout_instruments TO revocation_recovery_payments;
+        GRANT SELECT ON payments_saved_checkout_setup_sessions TO revocation_recovery_payments;
         GRANT SELECT,INSERT ON payments_saved_checkout_instrument_audit,event_store_events TO revocation_recovery_payments;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO revocation_recovery_payments`);
   await native.control
@@ -273,6 +274,7 @@ const tables = {
     "payments_revoked_agent_grants",
     "payments_saved_checkout_instruments",
     "payments_saved_checkout_instrument_audit",
+    "payments_saved_checkout_setup_sessions",
   ],
 } satisfies Partial<Record<ContextName, string[]>>;
 
@@ -884,6 +886,74 @@ it.skipIf(!config)(
         ]);
         await admit("b-cards");
 
+        // A method whose row names no grant belongs to the one that asked for its latest setup.
+        await grant("b-setup");
+        const setups = accountOf("b-setup");
+        await grant("b-setup-sibling", { account: setups });
+        const setupOf = (consent: string, grant: string | null, own: Row = {}): Row => ({
+          setup_reference_id: "setup-" + consent,
+          account_id: setups,
+          agent_grant_id: grant,
+          provider: "stripe",
+          provider_customer_reference: "cus_" + setups,
+          processor_setup_reference: "seti_" + consent,
+          processor_status: "succeeded",
+          consent_id: consent,
+          consent_text: "Agreed.",
+          created_at: "2026-12-01T00:00:00Z",
+          updated_at: "2026-12-01T00:00:00Z",
+          completed_at: "2026-12-02T00:00:00Z",
+          ...own,
+        });
+        await put("payments", "payments_saved_checkout_setup_sessions", [
+          setupOf("own", "b-setup"),
+          setupOf("audited", "b-setup"),
+          setupOf("elsewhere", "b-setup", { account_id: "acc_elsewhere" }),
+          setupOf("sibling", "b-setup-sibling"),
+          setupOf("person", null),
+          setupOf("again-own", "b-setup"),
+          setupOf("again-sibling", "b-setup-sibling", { completed_at: "2026-12-03T00:00:00Z" }),
+          setupOf("open-own", "b-setup", { completed_at: null, created_at: "2026-12-04T00:00:00Z" }),
+          setupOf("open-sibling", "b-setup-sibling"),
+          setupOf("newer-own", "b-setup", { created_at: "2026-12-01T12:00:00Z" }),
+          setupOf("newer-sibling", "b-setup-sibling"),
+        ]);
+        const byConsent = (consent: string, own: Row = {}) =>
+          method("setup-" + consent, setups, null, { consent_id: consent, ...own });
+        await put("payments", METHODS, [
+          byConsent("own", { is_default: true }),
+          byConsent("audited", { consent_id: null }),
+          byConsent("only-default-audit", { consent_id: null }),
+          byConsent("elsewhere"),
+          byConsent("sibling"),
+          byConsent("person"),
+          byConsent("again-own"),
+          byConsent("open-own"),
+          byConsent("newer-own"),
+          byConsent("unknown"),
+          method("setup-removed", setups, null, {
+            consent_id: "own",
+            readiness: "removed",
+            removed_at: "2026-12-05T00:00:00Z",
+          }),
+        ]);
+        const audited = (id: string, instrument: string, action: string, reason: string): Row => ({
+          audit_id: "audit-" + id,
+          instrument_id: "setup-" + instrument,
+          account_id: setups,
+          action,
+          reason,
+          created_at: "2026-12-02T00:00:00Z",
+        });
+        await put("payments", "payments_saved_checkout_instrument_audit", [
+          audited("audited", "audited", "setup-webhook-saved", "audited"),
+          audited("default", "only-default-audit", "default-changed", "audited"),
+          audited("again", "again-own", "setup-completed", "again-sibling"),
+          audited("open", "open-own", "setup-completed", "open-sibling"),
+          audited("newer", "newer-own", "setup-completed", "newer-sibling"),
+        ]);
+        await admit("b-setup");
+
         // More methods than one event can tell of.
         await furnished("b-wallet");
         const wallet = accountOf("b-wallet");
@@ -928,6 +998,12 @@ it.skipIf(!config)(
         const told = "SELECT count(*)::int AS count FROM event_store_events WHERE stream_id=$1";
         const lists = await all<{ count: number }>(native.payments, told, ["payments.checkout-affordances-" + wallet]);
         note("b-wallet", "events " + lists[0]!.count);
+        const taken = await all<{ id: string }>(
+          native.payments,
+          `SELECT instrument_id AS id FROM ${METHODS} WHERE account_id=$1 AND agent_grant_id='b-setup' ORDER BY 1`,
+          [setups],
+        );
+        note("b-setup", taken.map(({ id }) => id).join(", "));
         console.info("b: admissions, payment methods and deliveries");
 
         // Cut short after any step, or in the middle of one.
@@ -1395,8 +1471,9 @@ const RECEIPTS = [
   "a-tampered=item refused | failed | ",
   "a-adopted=ran 6 6 6 | processed 6 | completed 6",
   "a-none=ran 0 0 0 | processed 0 | completed 6",
-  "b-effects=ran 10 10 10 | processed 10 | completed 10",
+  "b-effects=ran 11 11 11 | processed 11 | completed 11",
   "b-wallet=events 5",
+  "b-setup=setup-audited, setup-newer-own, setup-own",
   "c-before=admitted 1, identity-terminal 5, payments-terminal 3, webhook-excluded 1, completed 1",
   "c-resumed=ran 11 11 10 | processed 11 | completed 11",
   "d-before=unknown 1, admitted 4, identity-terminal 4",

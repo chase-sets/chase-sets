@@ -16,9 +16,9 @@ A revocation goes through five phases, each one event of
    and one of more than 128 characters is cut to that.
 2. Identity shows the grant as revoked, once every store that read it has closed its key.
    No store other than Marketplace reads grant keys.
-3. Payments has removed the payment methods saved under it, and told checkout which ones
-   the account still has. A list that does not fit in one event is told in several, in one
-   append.
+3. Payments has removed the payment methods saved under it, also those that only their
+   setup says the agent asked for, and told checkout which ones the account still has. A
+   list that does not fit in one event is told in several, in one append.
 4. Auth has ended the webhook deliveries that no other active grant permits, and those
    whose grants cannot be read.
 5. It is complete, and so is its work row.
@@ -89,8 +89,9 @@ plane. The host announces what it commits in Identity and in Payments. Their rol
   `event_configuration_journal_heads`;
 - Payments: SELECT, INSERT and UPDATE on `payments_revoked_agent_grants` and
   `event_store_streams`; SELECT and UPDATE on `payments_saved_checkout_instruments`; SELECT
-  and INSERT on `payments_saved_checkout_instrument_audit` and `event_store_events`; and
-  USAGE on the sequence of the events' position;
+  on `payments_saved_checkout_setup_sessions`; SELECT and INSERT on
+  `payments_saved_checkout_instrument_audit` and `event_store_events`; and USAGE on the
+  sequence of the events' position;
 - the control plane: SELECT, INSERT and UPDATE on `platform_scheduled_runners` beside the
   lease grants every group needs.
 

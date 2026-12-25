@@ -111,6 +111,32 @@ pub(crate) const MARK: &str = "INSERT INTO payments_revoked_agent_grants (
      ) VALUES ($1, $2, $3::text::timestamptz)
      ON CONFLICT (account_id, agent_grant_id) DO UPDATE
      SET revoked_at = LEAST(payments_revoked_agent_grants.revoked_at, EXCLUDED.revoked_at)";
+/// `assignSavedCheckoutInstrumentsToSetupGrant`: a method whose row names no grant belongs to
+/// the one that asked for its latest setup, so the removal finds it.
+pub(crate) const ASSIGN: &str = "UPDATE payments_saved_checkout_instruments AS instrument
+     SET agent_grant_id = $2
+     WHERE instrument.account_id = $1
+       AND instrument.agent_grant_id IS NULL
+       AND instrument.readiness <> 'removed'
+       AND $2 = (
+         SELECT setup.agent_grant_id
+         FROM payments_saved_checkout_setup_sessions AS setup
+         WHERE setup.account_id = $1
+           AND setup.agent_grant_id IS NOT NULL
+           AND (
+             setup.consent_id = instrument.consent_id
+             OR EXISTS (
+               SELECT 1
+               FROM payments_saved_checkout_instrument_audit AS audit
+               WHERE audit.account_id = $1
+                 AND audit.instrument_id = instrument.instrument_id
+                 AND audit.action IN ('setup-completed', 'setup-webhook-saved')
+                 AND audit.reason = setup.consent_id
+             )
+           )
+         ORDER BY setup.completed_at DESC NULLS LAST, setup.created_at DESC, setup.setup_reference_id DESC
+         LIMIT 1
+       )";
 /// `removeSavedCheckoutInstrumentForAgentGrant` of every method the incumbent lists for
 /// the grant, together.
 pub(crate) const REMOVE: &str = "WITH removed AS (
@@ -737,6 +763,10 @@ async fn clean(steps: &mut Steps<'_>, of: &Revocation) -> Result<(), Fault> {
                 let mark = handler.prepare(MARK).await?;
                 handler
                     .execute(&mark, &[&of.account, &of.grant, &of.revoked_at])
+                    .await?;
+                let assign = handler.prepare(ASSIGN).await?;
+                handler
+                    .execute(&assign, &[&of.account, &of.grant])
                     .await?;
             }
             Ok(done)
