@@ -172,36 +172,38 @@ pub fn AgentsPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a ListScreen, back: Opti
                 <a class={outline()} href={href}>{*label}</a>
             }
         </header>
-        <Fold title={t.list_connect_title()} note={None} open={screen.grants.is_empty()}>
-            <div class={Connect}>
-                <p class={Muted}>{t.list_connect_description()}</p>
-                <p class={Label} id="connector-label">{t.list_connect_url_label()}</p>
-                <pre class={Code} aria-labelledby="connector-label"><code id={McpUrlId}>{url}</code></pre>
-                <div class={Links}>
-                    <CopyButton text={McpUrlId} label={t.list_connect_copy()} copied={t.list_connect_copied()} class={outline()} />
-                    <a
-                        class={ghost()}
-                        href="https://ucp.dev/latest/specification/overview"
-                        target="_blank"
-                        rel="noreferrer"
-                    >
-                        {t.list_connect_learn_more()}
-                    </a>
+        <div class={How}>
+            <Fold title={t.list_connect_title()} note={None} open={screen.grants.is_empty()}>
+                <div class={Connect}>
+                    <p class={Muted}>{t.list_connect_description()}</p>
+                    <p class={Label} id="connector-label">{t.list_connect_url_label()}</p>
+                    <pre class={Code} aria-labelledby="connector-label"><code id={McpUrlId}>{url}</code></pre>
+                    <div class={Links}>
+                        <CopyButton text={McpUrlId} label={t.list_connect_copy()} copied={t.list_connect_copied()} class={outline()} />
+                        <a
+                            class={ghost()}
+                            href="https://ucp.dev/latest/specification/overview"
+                            target="_blank"
+                            rel="noreferrer"
+                        >
+                            {t.list_connect_learn_more()}
+                        </a>
+                    </div>
+                    <div class={Assistants}>
+                        for (name, steps) in &assistants {
+                            <div>
+                                <h3 class={Name}>{*name}</h3>
+                                <ol class={Steps}>
+                                    for step in steps {
+                                        <li>{step}</li>
+                                    }
+                                </ol>
+                            </div>
+                        }
+                    </div>
                 </div>
-                <div class={Assistants}>
-                    for (name, steps) in &assistants {
-                        <div>
-                            <h3 class={Name}>{*name}</h3>
-                            <ol class={Steps}>
-                                for step in steps {
-                                    <li>{step}</li>
-                                }
-                            </ol>
-                        </div>
-                    }
-                </div>
-            </div>
-        </Fold>
+            </Fold>
+        </div>
         if screen.grants.is_empty() {
             <p class={Muted}>{t.list_no_agents_yet()}</p>
         } else {

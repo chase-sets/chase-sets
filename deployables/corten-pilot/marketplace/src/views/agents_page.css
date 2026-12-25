@@ -20,7 +20,7 @@
 .connect p {
   margin: 0;
 }
-.header + details {
+.how {
   margin-block-end: var(--space-5);
 }
 .title {
