@@ -7283,6 +7283,8 @@ pub struct SubmittedOffer {
     pub quantity_requested: u64,
     /// `submitted` (open), `paused`, `withdrawn` or `accepted`.
     pub status: String,
+    /// The account's offers are switched off while it is away, so sellers see none of them.
+    pub offers_away: bool,
     pub last_stream_version: u64,
     pub accepted_seller_account_id: Option<String>,
     pub accepted_seller_average_rating: Option<String>,
