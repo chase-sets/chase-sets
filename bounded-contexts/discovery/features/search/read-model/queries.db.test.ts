@@ -1697,7 +1697,9 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
 
   // Runs last: it rebuilds the indexes the tests above rely on.
   it("answers the same without the indexes, during a build and after an interrupted one, and keeps them once built", async () => {
-    const sample = facetSelections().filter((_, index) => index % 12 === 0);
+    // The selections of one value repeat field, reference, dimension: a step that shares no
+    // factor with that pattern samples all three.
+    const sample = facetSelections().filter((_, index) => index % 13 === 0);
     const built = await tokenIndexes();
     expect(built.map(({ name, valid }) => ({ name, valid }))).toEqual(
       [...FACET_TOKEN_INDEXES].sort().map((name) => ({ name, valid: true })),
