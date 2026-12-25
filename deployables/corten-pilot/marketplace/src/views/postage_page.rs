@@ -423,17 +423,19 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
                     note={None}
                     open={preview.packages.iter().any(|package| package.chosen)}
                 >
-                    if choices { <p class={Muted}>{t.postage_service_help()}</p> }
-                    <ul class={Lines}>
-                        for package in &preview.packages { <ServiceRow t={t} package={package} /> }
-                    </ul>
-                    if choices {
-                        <div class={Actions}>
-                            <button class={outline()} type="submit" name={f.step} value="review">
-                                {t.postage_weigh_update()}
-                            </button>
-                        </div>
-                    }
+                    <div class={Weigh}>
+                        if choices { <p class={Muted}>{t.postage_service_help()}</p> }
+                        <ul class={Lines}>
+                            for package in &preview.packages { <ServiceRow t={t} package={package} /> }
+                        </ul>
+                        if choices {
+                            <div class={Actions}>
+                                <button class={outline()} type="submit" name={f.step} value="review">
+                                    {t.postage_weigh_update()}
+                                </button>
+                            </div>
+                        }
+                    </div>
                 </Fold>
             }
             for id in &preview.record_ids { <input type="hidden" name={f.order} value={id}> }

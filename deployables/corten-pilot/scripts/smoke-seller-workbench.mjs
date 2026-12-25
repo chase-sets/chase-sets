@@ -867,9 +867,14 @@ async function panels(width, theme) {
     }
     if (name === "labels-review") {
       await page.getByRole("button", { name: "Review labels", exact: true }).click();
-      const weights = page.locator("summary").filter({ hasText: "Package weights" });
-      await weights.click();
-      await expect(page.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
+      for (const title of ["Package weights", "Show each package and choose how it ships"]) {
+        const summary = page.locator("summary").filter({ hasText: title });
+        const fold = page.locator("details").filter({ has: summary });
+        if (!(await fold.evaluate((details) => details.open))) await summary.click();
+        await expect(fold.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
+      }
+      await page.locator("summary").filter({ hasText: "Show each package" }).scrollIntoViewIfNeeded();
+      await capture(page, "labels-packages", theme);
     }
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);

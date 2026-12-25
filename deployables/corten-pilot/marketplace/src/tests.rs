@@ -33923,7 +33923,8 @@ async fn buying_labels_lets_a_seller_choose_one_packages_service_and_see_its_pri
     let select = again.split("<select").nth(2).and_then(|rest| rest.split("</select>").next()).expect("its choice");
     let option = select.split("<option").find(|option| option.contains(&format!("{b}:Priority"))).expect("Priority");
     assert!(option.contains("selected"), "{select}");
-    assert!(again.contains("<details open") || again.contains(" open>"), "a choice stays in view: {again}");
+    let fold = again.split("<details").find(|fold| fold.contains("choose how it ships")).expect("the packages");
+    assert!(fold.split('>').next().unwrap().ends_with(" open"), "a choice stays in view: {fold}");
 
     // Buy sends the choice with the reviewed total, so what is bought is what was shown.
     let confirm = format!("{chosen}&batch=123e4567-e89b-42d3-a456-426614174000&digest={}", "f".repeat(64))
