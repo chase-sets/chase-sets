@@ -766,6 +766,8 @@ ALTER TABLE settlement_account_risk_sources
       "event_data",
       "event_context",
       "held_reason",
+      "attempt_count",
+      "next_attempt_at",
       "kept_at",
     ];
     const expectedIndexes = [

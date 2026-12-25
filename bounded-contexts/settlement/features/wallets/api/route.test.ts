@@ -157,12 +157,23 @@ describe("settlement wallet reads for Prepaid Balance", () => {
       held_reason: "refund-without-reservation",
       kept_at: "2026-12-02T03:00:00.000Z",
     };
+    const failingFact = {
+      event_id: "evt_failing_1",
+      event_type: "payments.wallet-funding-captured",
+      account_id: "acc_other",
+      funding_id: "wfp_8",
+      attempt_count: 3,
+      next_attempt_at: "2026-12-02T03:08:00.000Z",
+      kept_at: "2026-12-02T03:00:00.000Z",
+    };
     const listOpenPrepaidItems = vi.fn(async () => ({
       items: [item],
       total: 4,
       kept_funding_fact_count: 2,
       held_funding_fact_count: 1,
       held_funding_facts: [heldFact],
+      failing_funding_fact_count: 1,
+      failing_funding_facts: [failingFact],
     }));
     const app = createApp({ listOpenPrepaidItems, prepaidBalanceEnabled: () => false }, ["payouts.reconcile"]);
 
@@ -175,6 +186,8 @@ describe("settlement wallet reads for Prepaid Balance", () => {
       kept_funding_fact_count: 2,
       held_funding_fact_count: 1,
       held_funding_facts: [heldFact],
+      failing_funding_fact_count: 1,
+      failing_funding_facts: [failingFact],
       items: [item],
       total: 4,
       count: 1,

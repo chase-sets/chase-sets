@@ -64,8 +64,8 @@ export function createWalletRoutes(services: WalletServices) {
   /**
    * Operator view of Prepaid Balance work across accounts: refund reservations that have not ended,
    * paid refunds the wallet did not debit, lost disputes not yet taken back, how many Wallet
-   * Funding facts are still kept from a time Prepaid Balance was off, and which of them are held
-   * for an operator instead of being applied.
+   * Funding facts are still kept from a time Prepaid Balance was off, which of them are held for
+   * an operator instead of being applied, and which keep failing and when they are tried again.
    */
   app.get("/wallet/prepaid/attention", async (c) => {
     const access = requireWalletAccess(c, "payouts.reconcile");
@@ -81,6 +81,8 @@ export function createWalletRoutes(services: WalletServices) {
       kept_funding_fact_count: result.kept_funding_fact_count,
       held_funding_fact_count: result.held_funding_fact_count,
       held_funding_facts: result.held_funding_facts,
+      failing_funding_fact_count: result.failing_funding_fact_count,
+      failing_funding_facts: result.failing_funding_facts,
       items: result.items,
       total: result.total,
       count: result.items.length,

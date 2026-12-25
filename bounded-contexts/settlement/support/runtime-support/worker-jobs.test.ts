@@ -24,7 +24,7 @@ function keptFactsTable(options: { fails?: boolean } = {}) {
   let kept = true;
   const query = vi.fn(async (sql: string) => {
     if (options.fails) throw new Error("kept facts unavailable");
-    if (sql.includes("GROUP BY account_id")) return { rows: kept ? [{ account_id: "acc_seller" }] : [] };
+    if (sql.includes("DISTINCT ON (account_id)")) return { rows: kept ? [{ account_id: "acc_seller" }] : [] };
     if (sql.includes("jsonb_build_object")) return { rows: kept ? [{ fact: captureFact }] : [] };
     if (sql.startsWith("DELETE")) kept = false;
     return { rows: [] };

@@ -42,17 +42,30 @@ export type WalletFundingFact = {
 export const KEPT_FACT_HOLD_REASON = "refund-without-reservation";
 
 /**
- * Facts that arrived while Prepaid Balance was turned off. They are kept in arrival order and
- * applied, oldest first, once it is turned on. A fact is removed only after it has been applied. A
- * held fact stays until an operator has dealt with it and is never applied automatically.
+ * Facts that arrived while Prepaid Balance was turned off, or behind a fact of their account that
+ * could not be applied yet. They are kept in arrival order and applied, oldest first, once it is
+ * turned on. A fact is removed only after it has been applied. A held fact stays until an operator
+ * has dealt with it and is never applied automatically.
+ *
+ * An account whose oldest waiting fact could not be applied is tried again later, not on every
+ * pass: the wait starts at one minute, doubles with each failure and stops growing at one hour. It
+ * is recorded on that oldest fact, so it ends when the fact is applied.
  */
 export type KeptWalletFundingFactStore = Readonly<{
   /** Keeps a fact to apply later, or holds it for an operator when `heldReason` is given. */
   keep(fact: WalletFundingFact, heldReason?: string): Promise<void>;
   /** One account's facts that wait to be applied, in arrival order. Held facts are left out. */
   listForAccount(accountId: string): Promise<readonly WalletFundingFact[]>;
-  /** The accounts of the oldest facts that wait to be applied, oldest first. */
-  listOldestAccounts(limit: number): Promise<readonly string[]>;
+  /**
+   * The accounts whose waiting facts may be tried at `now`: first those that have not failed, by
+   * their oldest fact, then those whose wait has ended, by when it ended. An account still waiting
+   * after a failure is left out, so accounts that keep failing never take the place of others.
+   */
+  listDueAccounts(limit: number, now: string): Promise<readonly string[]>;
+  /** Whether this account's waiting facts are still waiting, at `now`, after a failure. */
+  waitsAfterFailure(accountId: string, now: string): Promise<boolean>;
+  /** Records that this account's oldest waiting fact could not be applied at `now`. */
+  recordFailure(accountId: string, now: string): Promise<void>;
   /** The fundings of this account that have a held fact. */
   listHeldFundingIds(accountId: string): Promise<readonly string[]>;
   hold(eventId: string, heldReason: string): Promise<void>;
@@ -72,6 +85,10 @@ const KEPT_FACT = `jsonb_build_object(
            'data', event_data,
            'context', event_context
          ) AS fact`;
+
+/** How long an account waits after its first failure, and the longest it ever waits, in seconds. */
+const KEPT_FACT_FIRST_RETRY_SECONDS = 60;
+const KEPT_FACT_LONGEST_RETRY_SECONDS = 60 * 60;
 
 export function createKeptWalletFundingFactStore(db: PgQueryable): KeptWalletFundingFactStore {
   return {
@@ -100,14 +117,45 @@ export function createKeptWalletFundingFactStore(db: PgQueryable): KeptWalletFun
       );
       return result.rows.map((row) => row.fact);
     },
-    async listOldestAccounts(limit) {
+    async listDueAccounts(limit, now) {
       const result = await db.query<{ account_id: string }>(
-        `SELECT account_id FROM settlement_wallet_funding_kept_facts
-         WHERE held_reason IS NULL
-         GROUP BY account_id ORDER BY MIN(kept_sequence) ASC LIMIT $1`,
-        [limit],
+        `SELECT account_id FROM (
+           SELECT DISTINCT ON (account_id) account_id, kept_sequence, next_attempt_at
+           FROM settlement_wallet_funding_kept_facts
+           WHERE held_reason IS NULL
+           ORDER BY account_id ASC, kept_sequence ASC
+         ) oldest
+         WHERE next_attempt_at IS NULL OR next_attempt_at <= $2::timestamptz
+         ORDER BY next_attempt_at ASC NULLS FIRST, kept_sequence ASC
+         LIMIT $1`,
+        [limit, now],
       );
       return result.rows.map((row) => row.account_id);
+    },
+    async waitsAfterFailure(accountId, now) {
+      const result = await db.query<{ waits: boolean }>(
+        `SELECT COALESCE(next_attempt_at > $2::timestamptz, false) AS waits
+         FROM settlement_wallet_funding_kept_facts
+         WHERE account_id = $1 AND held_reason IS NULL
+         ORDER BY kept_sequence ASC LIMIT 1`,
+        [accountId, now],
+      );
+      return result.rows[0]?.waits === true;
+    },
+    async recordFailure(accountId, now) {
+      // The first wait, then double each time, never more than the longest wait.
+      await db.query(
+        `UPDATE settlement_wallet_funding_kept_facts
+         SET attempt_count = attempt_count + 1,
+             next_attempt_at = $2::timestamptz
+               + make_interval(secs => LEAST($4::int, $3::int * power(2, LEAST(attempt_count, 20))))
+         WHERE event_id = (
+           SELECT event_id FROM settlement_wallet_funding_kept_facts
+           WHERE account_id = $1 AND held_reason IS NULL
+           ORDER BY kept_sequence ASC LIMIT 1
+         )`,
+        [accountId, now, KEPT_FACT_FIRST_RETRY_SECONDS, KEPT_FACT_LONGEST_RETRY_SECONDS],
+      );
     },
     async listHeldFundingIds(accountId) {
       const result = await db.query<{ funding_id: string }>(
@@ -216,7 +264,16 @@ export type KeptWalletFundingFactsResult = Readonly<{ applied: number; held: num
  * One case cannot be made exact by order: a paid refund of a funding that was never credited here
  * (see `KEPT_FACT_HOLD_REASON`). That funding is not credited. Its facts, and any later fact about
  * it, are held for an operator instead, and the account's other fundings still apply.
+ *
+ * A failure while the waiting facts are applied is thrown as `WaitingFactsFailed`, so a caller can
+ * tell it from a failure of `arriving` itself.
  */
+class WaitingFactsFailed extends Error {
+  constructor(readonly reason: unknown) {
+    super("An account's kept wallet funding facts could not be applied.");
+  }
+}
+
 async function applyAccountFacts(
   wallets: WalletFundingSourcePort,
   kept: KeptWalletFundingFactStore,
@@ -226,29 +283,34 @@ async function applyAccountFacts(
 ): Promise<void> {
   const waiting = await kept.listForAccount(accountId);
   const heldFundingIds = new Set(await kept.listHeldFundingIds(accountId));
-  const waitingCredit = new Set(
-    waiting.filter((fact) => fact.eventType === "payments.wallet-funding-captured").map((fact) => fact.fundingId),
-  );
-  const refundedBeforeCredit = (arriving ? [...waiting, arriving] : waiting).filter(
-    (fact) => fact.eventType === "payments.wallet-funding-refunded" && waitingCredit.has(fact.fundingId),
-  );
-  if (refundedBeforeCredit.length > 0) {
-    // A replayed capture of a funding the wallet already holds is not a funding that was never
-    // credited, so the wallet is asked, not the kept facts.
-    const { prepaidLots } = await wallets.loadWalletState(accountId as AccountId);
-    for (const fact of refundedBeforeCredit) {
-      if (!prepaidLots.some((lot) => lot.fundingId === fact.fundingId)) heldFundingIds.add(fact.fundingId);
+  try {
+    const waitingCredit = new Set(
+      waiting.filter((fact) => fact.eventType === "payments.wallet-funding-captured").map((fact) => fact.fundingId),
+    );
+    const refundedBeforeCredit = (arriving ? [...waiting, arriving] : waiting).filter(
+      (fact) => fact.eventType === "payments.wallet-funding-refunded" && waitingCredit.has(fact.fundingId),
+    );
+    if (refundedBeforeCredit.length > 0) {
+      // A replayed capture of a funding the wallet already holds is not a funding that was never
+      // credited, so the wallet is asked, not the kept facts.
+      const { prepaidLots } = await wallets.loadWalletState(accountId as AccountId);
+      for (const fact of refundedBeforeCredit) {
+        if (!prepaidLots.some((lot) => lot.fundingId === fact.fundingId)) heldFundingIds.add(fact.fundingId);
+      }
     }
-  }
-  for (const fact of waiting) {
-    if (heldFundingIds.has(fact.fundingId)) {
-      await kept.hold(fact.eventId, KEPT_FACT_HOLD_REASON);
-      tally.held += 1;
-      continue;
+    for (const fact of waiting) {
+      if (heldFundingIds.has(fact.fundingId)) {
+        await kept.hold(fact.eventId, KEPT_FACT_HOLD_REASON);
+        tally.held += 1;
+        continue;
+      }
+      await applyWalletFundingFact(wallets, fact);
+      await kept.remove(fact.eventId);
+      tally.applied += 1;
     }
-    await applyWalletFundingFact(wallets, fact);
-    await kept.remove(fact.eventId);
-    tally.applied += 1;
+  } catch (error) {
+    if (waiting.length === 0) throw error;
+    throw new WaitingFactsFailed(error);
   }
   if (!arriving) return;
   if (heldFundingIds.has(arriving.fundingId)) {
@@ -261,11 +323,13 @@ async function applyAccountFacts(
 }
 
 /**
- * Applies facts kept while Prepaid Balance was off, for up to `limit` accounts, starting with the
- * account whose fact has waited longest. Each account's facts are applied in arrival order (see
- * `applyAccountFacts`). A fact that cannot be applied stays kept, with every later fact of that
- * account, so an account's facts are never applied out of order; other accounts go on. Does nothing
- * while Prepaid Balance is off.
+ * Applies kept facts for up to `limit` accounts: first accounts that have not failed, starting with
+ * the one whose fact has waited longest, then accounts whose wait after a failure has ended. Each
+ * account's facts are applied in arrival order (see `applyAccountFacts`). A fact that cannot be
+ * applied stays kept, with every later fact of that account, so an account's facts are never
+ * applied out of order. That account is tried again after a wait that grows to at most an hour (see
+ * `KeptWalletFundingFactStore`), and it never stops being tried. Other accounts go on. Does
+ * nothing while Prepaid Balance is off.
  *
  * It runs when a worker starts, after every arriving fact, and on Settlement's payout
  * reconciliation schedule. All are safe to repeat and to run at the same time on two workers.
@@ -273,17 +337,23 @@ async function applyAccountFacts(
 export async function applyKeptWalletFundingFacts(
   wallets: WalletFundingSourcePort,
   kept: KeptWalletFundingFactStore,
-  options: Readonly<{ limit: number; onFailure?: (accountId: string, error: unknown) => void }>,
+  options: Readonly<{
+    limit: number;
+    onFailure?: (accountId: string, error: unknown) => void;
+    now?: () => Date;
+  }>,
 ): Promise<KeptWalletFundingFactsResult> {
   if (!wallets.prepaidBalanceEnabled()) return { applied: 0, held: 0, failed: 0 };
+  const now = () => (options.now?.() ?? new Date()).toISOString();
   const tally = { applied: 0, held: 0 };
   let failed = 0;
-  for (const accountId of await kept.listOldestAccounts(options.limit)) {
+  for (const accountId of await kept.listDueAccounts(options.limit, now())) {
     try {
       await applyAccountFacts(wallets, kept, accountId, null, tally);
     } catch (error) {
       failed += 1;
-      options.onFailure?.(accountId, error);
+      await kept.recordFailure(accountId, now());
+      options.onFailure?.(accountId, error instanceof WaitingFactsFailed ? error.reason : error);
     }
   }
   return { ...tally, failed };
@@ -306,18 +376,39 @@ export async function applyKeptWalletFundingFacts(
  * stays converged. That is also what happens when it is turned off again after being on. Once it is
  * on, an arriving fact first applies the facts kept for its account, in the order they arrived,
  * and then catches up a bounded number of other accounts.
+ *
+ * When the account's kept facts cannot be applied, or are waiting after a failure, the arriving
+ * fact is kept behind them and the reaction moves on. Its place in the account's order is the
+ * same as if it had been applied after them, and its own stream is not stopped by another
+ * funding's failure. A fact that fails with nothing kept before it still fails here, so the
+ * projection retries it as it does any other event.
  */
 export function buildSettlementWalletFundingSourceHandlers(
   wallets: WalletFundingSourcePort,
   kept: KeptWalletFundingFactStore,
+  options: Readonly<{ now?: () => Date }> = {},
 ): ProjectorHandlerMap {
+  const now = () => (options.now?.() ?? new Date()).toISOString();
   const handle = async (fact: WalletFundingFact) => {
     if (!wallets.prepaidBalanceEnabled()) {
       await kept.keep(fact);
       return;
     }
-    await applyAccountFacts(wallets, kept, fact.accountId, fact, { applied: 0, held: 0 });
-    await applyKeptWalletFundingFacts(wallets, kept, { limit: KEPT_ACCOUNTS_PER_ARRIVAL });
+    if (await kept.waitsAfterFailure(fact.accountId, now())) {
+      await kept.keep(fact);
+    } else {
+      try {
+        await applyAccountFacts(wallets, kept, fact.accountId, fact, { applied: 0, held: 0 });
+      } catch (error) {
+        if (!(error instanceof WaitingFactsFailed)) throw error;
+        await kept.keep(fact);
+        await kept.recordFailure(fact.accountId, now());
+      }
+    }
+    await applyKeptWalletFundingFacts(wallets, kept, {
+      limit: KEPT_ACCOUNTS_PER_ARRIVAL,
+      ...(options.now ? { now: options.now } : {}),
+    });
   };
   const identity = (
     event: Parameters<typeof eventContext>[0] &
