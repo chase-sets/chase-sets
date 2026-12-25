@@ -115,8 +115,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "resolver",
             include_str!("../../runtime.ts"),
-            8735,
-            0x91af_d807_871e_beb5,
+            8812,
+            0xf547_fa42_5cd1_725f,
         ),
         (
             "transaction",
@@ -145,8 +145,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "evidence",
             include_str!("../../../read-model/evidence-queries.ts"),
-            10877,
-            0x0410_069d_716d_86f2,
+            11217,
+            0xb777_dbba_7322_565b,
         ),
         (
             "scope",
@@ -193,8 +193,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "observations",
             include_str!("../../../domain/observations.ts"),
-            10981,
-            0x677c_8c09_22e9_0db4,
+            11381,
+            0x72e1_b62d_15ee_86d5,
         ),
         (
             "overhead",
@@ -211,8 +211,8 @@ fn the_incumbent_sources_are_the_ones_ported() {
         (
             "shapes",
             include_str!("../../../domain/resolution.ts"),
-            3992,
-            0xa64e_13ac_29f7_1124,
+            4120,
+            0x46c6_5710_e8fd_d09e,
         ),
         (
             "revision",

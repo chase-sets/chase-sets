@@ -50,6 +50,12 @@ export type CapitalCycleObservations = Readonly<{
 
 type MutableQuantity<T> = T & { remaining: number };
 
+/** Purchases and sales before this instant never take part in a cycle, so evidence readers need not load them. */
+export function observationWindowStart(effectiveAt: string, policy: ResolvedEconomicsPolicy): string {
+  const effectiveMillis = Date.parse(requireRfc3339Instant(effectiveAt, "effectiveAt"));
+  return new Date(effectiveMillis - policy.value.observationWindowDays * DAY_MILLISECONDS).toISOString();
+}
+
 export function observeCapitalCycle(
   input: Readonly<{
     accountId: string;
@@ -61,7 +67,7 @@ export function observeCapitalCycle(
 ): CapitalCycleObservations {
   const effectiveAt = requireRfc3339Instant(input.effectiveAt, "effectiveAt");
   const effectiveMillis = Date.parse(effectiveAt);
-  const windowStart = effectiveMillis - input.policy.value.observationWindowDays * DAY_MILLISECONDS;
+  const windowStart = Date.parse(observationWindowStart(effectiveAt, input.policy));
   const acquisitions = eligibleAcquisitions(input.acquisitions, input.accountId, windowStart, effectiveMillis);
   const sales = eligibleSales(input.sales, input.accountId, windowStart, effectiveMillis);
 

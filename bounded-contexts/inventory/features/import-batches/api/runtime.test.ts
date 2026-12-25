@@ -2365,6 +2365,43 @@ describe("inventory import batch runtime", () => {
     );
   });
 
+  it("accepts a sold-out row whatever its purchase date says", async () => {
+    const batch = await runtime(dbWithLocations()).createBatch(
+      {
+        accountId: "acc_1" as AccountId,
+        quantityMode: "replace",
+        csvText: [
+          "catalogItemId,storageLocationId,totalQuantity,option:condition,acquisitionOccurredAt",
+          "cat_active,loc_active,0,near_mint,0026-09-01T12:30:00Z",
+        ].join("\n"),
+      },
+      context,
+    );
+
+    expect(batch.rows[0]).toMatchObject({ acquisition_occurred_at: null, status: "accepted", validation_errors: [] });
+  });
+
+  it.each([
+    ["0026-09-01T12:30:00Z", "Purchase date is before 1900. Check the year."],
+    ["2026-09-01T12:30:00+20:00", "Purchase date has a time zone that doesn't exist. Check the end of the date."],
+    ["2026-02-30T12:30:00Z", "Purchase date isn't a real date. Check the day and month."],
+    ["9999-01-01T00:00:00Z", "Purchase date is in the future. Check the date."],
+  ])("rejects a row whose purchase date %s cannot be right", async (occurredAt, reason) => {
+    const batch = await runtime(dbWithLocations()).createBatch(
+      {
+        accountId: "acc_1" as AccountId,
+        csvText: [
+          "catalogItemId,storageLocationId,totalQuantity,option:condition,acquisitionOccurredAt",
+          `cat_active,loc_active,2,near_mint,${occurredAt}`,
+        ].join("\n"),
+      },
+      context,
+    );
+
+    expect(batch.rows[0]).toMatchObject({ acquisition_occurred_at: null, status: "rejected" });
+    expect(batch.rows[0]?.validation_errors).toContain(reason);
+  });
+
   it("maps replace and signed add adjustments to correction or intake and emits nothing for zero", async () => {
     const db = dbWithLocations();
     const adjustments: Array<Parameters<InventoryItemServices["adjustItem"]>[0]> = [];

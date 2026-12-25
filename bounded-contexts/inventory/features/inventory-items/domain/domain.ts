@@ -15,6 +15,7 @@ import { moneyToCents, normalizeMoneyAmount } from "@chase-sets/primitives/money
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import type { AccountId, CatalogItemId, InventoryItemId } from "@chase-sets/primitives/typed-ids";
 import type { JsonObject } from "@chase-sets/primitives/json";
+import { acquisitionDateRefusal } from "./acquisition-date";
 import { receiptFact, type ReceiptCost } from "./receipt-cost";
 import type { InventorySelectedOptionEntry } from "../integrations/catalog/versioning";
 import {
@@ -441,10 +442,8 @@ function normalizeAcquisitionOccurrence(
     "Acquisition occurrence source is not supported.",
   );
   const occurredAt = parseOccurrenceInstant(occurrence.occurredAt, "Acquisition occurrence");
-  assert(
-    Date.parse(occurredAt) <= Date.parse(commandAt),
-    "Acquisition occurrence cannot be later than the Inventory command occurrence.",
-  );
+  const refusal = acquisitionDateRefusal(occurredAt, commandAt);
+  assert(refusal === null, refusal ?? "");
   return { kind: "occurred", occurredAt, source: occurrence.source };
 }
 
