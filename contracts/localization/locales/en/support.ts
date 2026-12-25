@@ -282,10 +282,16 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.amount": "Refund amount",
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.accept": "Accept offer",
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.decline": "Decline offer",
+  "support.features.supportRequests.ui.supportRequestDetailPage.offer.acceptAbout":
+    "If you accept, the case is resolved with this outcome.",
+  "support.features.supportRequests.ui.supportRequestDetailPage.offer.declineAbout":
+    "If you decline, the case goes to support for review.",
   "support.features.supportRequests.ui.supportRequestDetailPage.offer.declineSummary":
     "The offer was declined and the case needs support review.",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.sectionTitle": "End this case",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.title": "Cancel your case",
+  "support.features.supportRequests.ui.supportRequestDetailPage.cancel.about":
+    "This ends the case with no decision, so no refund, return or replacement comes from it.",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.reason": "Cancellation reason",
   "support.features.supportRequests.ui.supportRequestDetailPage.cancel.submit": "Cancel case",
   "support.features.supportRequests.ui.supportRequestDetailPage.resolution.title": "Resolution",
@@ -427,6 +433,13 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportOperationsPage.detail.summary": "Summary",
   "support.features.supportRequests.ui.supportOperationsPage.detail.requirement": "Requirement",
   "support.features.supportRequests.ui.supportOperationsPage.return.context": "Return context",
+  "support.features.supportRequests.ui.supportOperationsPage.return.label": "Return label",
+  "support.features.supportRequests.ui.supportOperationsPage.return.label.accountChanged":
+    "A label that was bought for this return but never used came from another postage account, so we can't ask for its refund here. Check in that account whether it was refunded, and request the refund if it wasn't.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.label.refundRefused":
+    "The carrier won't refund a label that was bought for this return but never used.",
+  "support.features.supportRequests.ui.supportOperationsPage.return.label.unconfirmed":
+    "A label for this return may have been bought, but we can't find it with the postage account we use now. Check in the account that was used then. If a label was bought and the return doesn't use it, request its refund.",
   "support.features.supportRequests.ui.supportOperationsPage.no.return.context": "No return context",
   "support.features.supportRequests.ui.supportOperationsPage.no.return.context.description":
     "Order-line and graded-card snapshots appear here when available.",
@@ -563,6 +576,7 @@ export const supportEnglishTranslations = {
   "support.routes.admin.operationsRequestDetail.request.failed": "Support request action failed.",
   "support.features.supportRequests.ui.returnShipping.title": "Return shipping",
   "support.features.supportRequests.ui.returnShipping.pending": "Creating label",
+  "support.features.supportRequests.ui.returnShipping.closed": "No return label",
   "support.features.supportRequests.ui.returnShipping.ready": "Ready to ship",
   "support.features.supportRequests.ui.returnShipping.delivered": "Return delivered",
   "support.features.supportRequests.ui.returnShipping.failed": "Label needs attention",

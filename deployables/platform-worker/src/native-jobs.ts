@@ -189,11 +189,30 @@ export const NATIVE_JOBS = Object.freeze({
     intervalMs: 300_000,
     asksEasyPost: true,
   }),
+  // Fulfillment: buys the return label a support case asks for, and voids a cancelled one's.
+  "fulfillment.support-return-labels": Object.freeze({
+    targetContextName: "fulfillment",
+    intervalMs: 5_000,
+    // What the runner would claim: a void waits until its case's label is settled.
+    pendingSql:
+      "SELECT 1 FROM fulfillment_support_return_label_work work WHERE work.due_at <= now()" +
+      " AND (work.operation = 'issue' OR NOT EXISTS (SELECT 1 FROM fulfillment_support_return_label_work issue" +
+      " WHERE issue.support_request_id = work.support_request_id AND issue.operation = 'issue'" +
+      " AND issue.due_at IS NOT NULL)) LIMIT 1",
+    asksEasyPost: true,
+  }),
   // Fulfillment: follows channel label voids the carrier has not settled, and gives a refunded label's
   // postage back to the seller's wallet.
   "fulfillment.postage-label-void-reconciliation": Object.freeze({
     targetContextName: "fulfillment",
     furtherContextNames: Object.freeze(["settlement"] as const),
+    intervalMs: 300_000,
+    asksEasyPost: true,
+  }),
+  // Fulfillment: finishes the label purchases and voids of shipments that their request left unfinished.
+  // It buys labels.
+  "fulfillment.postage-operation-reconciliation": Object.freeze({
+    targetContextName: "fulfillment",
     intervalMs: 300_000,
     asksEasyPost: true,
   }),

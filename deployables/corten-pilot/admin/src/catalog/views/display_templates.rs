@@ -163,7 +163,7 @@ pub fn template_page<'a>(
         (t.template_subtitle_template(), template.subtitle_template.clone().unwrap_or_else(dash)),
         (t.template_required_field_keys(), if keys.is_empty() { dash() } else { keys }),
         (t.template_status(), template.status.clone()),
-        (t.template_updated(), template.updated_at.clone()),
+        (t.template_updated(), super::when(t, &template.updated_at)),
     ];
     let list = url::Templates::default().href();
     let (edit_action, lifecycle_action) = (url::TemplateEdit { id }.href(), url::TemplateLifecycle { id }.href());

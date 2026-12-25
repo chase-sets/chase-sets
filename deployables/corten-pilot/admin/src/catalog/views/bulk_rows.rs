@@ -4,6 +4,7 @@ use super::ids;
 use crate::{
     catalog::form::BulkInput,
     text::{Cat, Pilot},
+    views::small,
 };
 
 /// The bulk bar's part of a list's rows: what it changes, where it goes, and the action labels.
@@ -76,12 +77,12 @@ pub fn BulkRows<'a, F: Render, M: Render, C: Render>(
                             </select>
                         </label>
                         {&fields}
-                        <button ref={preview} type="submit" class={Small} name={f.mode} value="ids">{t.bulk_preview()}</button>
-                        <button type="submit" class={(Small, Secondary)} name={f.mode} value="filter">
+                        <button ref={preview} type="submit" class={small::primary()} name={f.mode} value="ids">{t.bulk_preview()}</button>
+                        <button type="submit" class={small::outline()} name={f.mode} value="filter">
                             {t.bulk_preview_matching()}
                         </button>
                         {&more}
-                        <button ref={clear} type="reset" class={(Small, Secondary)}>{t.bulk_clear_selection()}</button>
+                        <button ref={clear} type="reset" class={small::outline()}>{t.bulk_clear_selection()}</button>
                     </div>
                 })}
             </form>

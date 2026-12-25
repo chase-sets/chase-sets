@@ -228,6 +228,15 @@
       "reactionHandlerSetNames": ["ordering-marketplace-offer-acceptance"]
     },
     {
+      "sourceContextName": "checkout",
+      "reactionName": "ordering-unfinished-offer-batch",
+      "subscriptionVersion": 1,
+      "filterToEventTypes": true,
+      "eventTypes": ["checkout.sell-list.checkout-confirmed"],
+      "order": 51,
+      "reactionHandlerSetNames": ["ordering-unfinished-offer-batch"]
+    },
+    {
       "sourceContextName": "payments",
       "reactionName": "ordering-payment-capture",
       "subscriptionVersion": 1,
@@ -297,6 +306,14 @@
       "handlerKind": "reaction",
       "sourceContextNames": ["marketplace"],
       "ownedTables": ["ordering_offer_acceptance_inputs"],
+      "requiredDuringBootstrap": false,
+      "resetStrategy": "replay-only"
+    },
+    {
+      "projectionName": "ordering-unfinished-offer-batch",
+      "handlerKind": "reaction",
+      "sourceContextNames": ["checkout"],
+      "ownedTables": ["ordering_ended_offer_batches"],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },

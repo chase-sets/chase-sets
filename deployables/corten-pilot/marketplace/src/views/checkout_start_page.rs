@@ -39,6 +39,17 @@ fn price(t: CheckoutMsg, p: Pilot, source: &Source) -> MoneyDisplay {
     }
 }
 
+/// The price of all of them when the entry names more than one, as the cart's item subtotal would.
+fn subtotal(t: CheckoutMsg, source: &Source) -> Option<MoneyDisplay> {
+    let (amount, currency) = source.price()?;
+    let quantity = source.quantity();
+    if quantity <= 1.0 || quantity.fract() != 0.0 {
+        return None;
+    }
+    let cents = platform::money::cents(amount).filter(|c| *c >= 0)?.checked_mul(quantity as i64)?;
+    Some(money(t, &format!("{}.{:02}", cents / 100, cents % 100), currency))
+}
+
 /// The page's heading and what happens next.
 fn header(t: CheckoutMsg, p: Pilot, screen: &StartScreen) -> (&'static str, &'static str) {
     if screen.nothing_to_buy() {
@@ -298,6 +309,13 @@ fn Summary<'a>(t: CheckoutMsg, p: Pilot, screen: &'a StartScreen) -> impl Render
                                 <div>
                                     <dt>{p.start_seller()}</dt>
                                     <dd>{seller}</dd>
+                                </div>
+                            }
+                            // An offer is a price for each; what it comes to is settled when a seller accepts.
+                            if let Some(subtotal) = subtotal(t, source).filter(|_| !offer) {
+                                <div class={Sum}>
+                                    <dt>{p.start_subtotal()}</dt>
+                                    <dd>{subtotal}</dd>
                                 </div>
                             }
                         </dl>

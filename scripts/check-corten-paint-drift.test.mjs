@@ -139,6 +139,26 @@ describe("Corten paint drift guard", () => {
     ]);
   });
 
+  it("holds the admin's statuses and tags to the kit's badge", () => {
+    const views = "deployables/corten-pilot/admin/src/";
+    expect(
+      checkLocalBadges({
+        [`${views}support/views/lookup_page.css`]: ".pills {\n  display: flex;\n}\n/* .pill is the kit's */",
+      }),
+    ).toEqual([]);
+    expect(
+      checkLocalBadges({
+        [`${views}support/views/lookup_page.css`]: ".row {\n  gap: 0;\n}\n.pill {\n  color: green;\n}",
+        [`${views}policy_console/views/policy_console_page.css`]: '.tag[data-tone="good"] { color: green; }',
+        [`${views}views/market_nav.css`]: ".badge { position: absolute; }",
+      }),
+    ).toEqual([
+      `${views}support/views/lookup_page.css:4: draw .pill with platform::ui::badge::Badge instead of a page's own rule.`,
+      `${views}policy_console/views/policy_console_page.css:1: draw .tag with platform::ui::badge::Badge instead of a page's own rule.`,
+      `${views}views/market_nav.css:1: draw .badge with platform::ui::badge::Badge instead of a page's own rule.`,
+    ]);
+  });
+
   it("holds the folded summary on a phone to the kit's", () => {
     const page = "deployables/corten-pilot/marketplace/src/views/payment_page.css";
     expect(

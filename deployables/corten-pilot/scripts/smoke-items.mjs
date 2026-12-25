@@ -100,7 +100,7 @@ const ids = [];
       return cell.textContent?.trim();
     });
   check(language === "English", `its language is named (${language})`);
-  check((await row.locator(".status-pill__pill").textContent()) === "draft", "it is a draft");
+  check((await row.locator(".badge__badge").textContent()) === "draft", "it is a draft");
 
   // The changes bar: an item created in another tab is counted, not drawn.
   const changes = page.locator("#catalog-changes");

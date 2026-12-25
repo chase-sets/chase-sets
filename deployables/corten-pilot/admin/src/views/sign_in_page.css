@@ -94,14 +94,8 @@
   gap: var(--space-3);
   min-width: 0;
 }
-.form button,
-.row .button {
+.form button {
   width: 100%;
-}
-.form button,
-.button {
-  overflow-wrap: anywhere;
-  text-wrap: balance;
 }
 .field {
   display: grid;
@@ -122,34 +116,6 @@
   background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
-}
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font-weight: 600;
-  text-align: center;
-  text-decoration: none;
-}
-.secondary {
-  border-color: var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-text);
-}
-@media (hover: hover) {
-  .secondary:hover:not(:disabled) {
-    background: var(--color-surface-2);
-  }
-}
-.row .small {
-  width: auto;
-  min-width: var(--control-height);
 }
 /* The methods: a segmented control of links, one row, each an equal share. */
 .methods {
@@ -184,11 +150,5 @@
 @media (width < 30rem) {
   .card {
     padding-inline: var(--space-3);
-  }
-}
-@media (min-width: 30rem) {
-  .row .button:not(.small) {
-    width: auto;
-    flex: 1 1 0;
   }
 }
