@@ -87,8 +87,8 @@ Before cutover:
   `TimeZone`. A window of days is subtracted in it, so a daylight saving change
   inside the window would move the release by an hour.
 - Time the matured entries statement on the target. No index covers pending
-  entries or refunds, so it reads the whole ledger up to three times, and a
-  statement may take 15 seconds.
+  entries or refunds, so it reads the whole ledger a few times, whatever the
+  number of pending entries, and a statement may take 15 seconds.
 - Time the linkage closer's statement on the target too. It groups every active
   payment instrument and address on every pass. A listing that takes half
   the pass leaves no time for a cluster, so no pass would get anywhere.

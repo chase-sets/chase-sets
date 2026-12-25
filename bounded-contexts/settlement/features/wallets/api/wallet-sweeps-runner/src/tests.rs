@@ -360,7 +360,7 @@ fn the_rules_are_the_incumbent_text() {
             QUERIES_TS,
             "export async function listPendingCreditEntriesMaturedBy(",
             "\n}\n",
-            0x1869_9a4a_30b9_97f2,
+            0xae71_05fc_9cea_ffa6,
         ),
         (
             RUNTIME_TS,
