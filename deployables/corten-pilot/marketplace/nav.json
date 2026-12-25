@@ -1,35 +1,5 @@
 [
   {
-    "key": "account-sessions",
-    "label": "Sessions",
-    "href": "/account/sessions",
-    "order": 205,
-    "visibility": "signed-in",
-    "requiredPermissions": [
-      "security.manage"
-    ],
-    "requiredPermissionsMatch": "all",
-    "excludedRoleKeys": [
-      "guest-buyer"
-    ],
-    "icon": "clock"
-  },
-  {
-    "key": "account-agents",
-    "label": "Connected agents",
-    "href": "/account/agents",
-    "order": 206,
-    "visibility": "signed-in",
-    "requiredPermissions": [
-      "security.manage"
-    ],
-    "requiredPermissionsMatch": "all",
-    "excludedRoleKeys": [
-      "guest-buyer"
-    ],
-    "icon": "spark"
-  },
-  {
     "key": "sign-in",
     "label": "Sign In",
     "href": "/sign-in",

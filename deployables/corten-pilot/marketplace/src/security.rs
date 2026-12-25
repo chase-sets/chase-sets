@@ -1,6 +1,7 @@
-//! The user's security page (Identity's marketplace `account-security` route): the user's names
-//! with Update Profile, Create API Key, the account protection metrics, the security signals and
-//! each key with Rotate and Revoke. Every rule is the API's.
+//! The user's security page (Identity's marketplace `account-security` route): how they sign in,
+//! their names, and the API keys they already have, each with Replace and Revoke. Every rule is the
+//! API's. The page offers no new key, since nothing signs in with one; the write stays for the forms
+//! that send it.
 //!
 //! Each write is an Identity account-management attempt, as the shipping addresses' are: the
 //! form's `SubmitKey` is the `Idempotency-Key`, an answer the pilot did not get is asked about at
@@ -96,23 +97,15 @@ impl SecurityInput {
     }
 }
 
-/// The form a refused write draws again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Which {
-    Profile,
-    Key,
-}
-
-/// A refused form, drawn again: what was sent and what is wrong with it.
+/// The names form, drawn again after a refusal: what was sent and what is wrong with it.
 #[derive(Clone, Debug)]
 pub struct Draft {
-    pub which: Which,
     pub input: SecurityInput,
     pub errors: Errors,
 }
 
 /// The page: the user and its keys (as they were while the list catches up with a write), what
-/// the last write did, a secret it issued (once), and a refused form.
+/// the last write did, a secret it issued (once), a refusal's own words, and refused names.
 #[derive(Serialize, ToJson)]
 pub struct SecurityScreen {
     pub user: SecurityUser,
@@ -123,19 +116,15 @@ pub struct SecurityScreen {
     pub issued_by: Option<AccountAction>,
     pub secret: KeySecret,
     #[serde(skip)]
+    pub refused: Option<&'static str>,
+    #[serde(skip)]
     pub posted: Option<Draft>,
 }
 
 impl SecurityScreen {
-    /// The form `which` draws: a refused one as it was sent, else the user's names (or nothing).
-    pub fn draft(&self, which: Which) -> Draft {
-        match &self.posted {
-            Some(draft) if draft.which == which => draft.clone(),
-            _ => {
-                let input = if which == Which::Profile { SecurityInput::of(&self.user) } else { SecurityInput::default() };
-                Draft { which, input, errors: Errors::new() }
-            }
-        }
+    /// The names form: a refused one as it was sent, else the user's names.
+    pub fn draft(&self) -> Draft {
+        self.posted.clone().unwrap_or_else(|| Draft { input: SecurityInput::of(&self.user), errors: Errors::new() })
     }
 }
 
@@ -156,7 +145,7 @@ pub(crate) async fn page(
         (None, _) if place.saved.is_some() => (Said::Saved, KeySecret::None),
         (None, _) => (Said::Editing, KeySecret::None),
     };
-    let shown = Shown { said, secret, issued_by: place.action };
+    let shown = Shown { said, secret, issued_by: place.action, refused: None };
     render(&req, &viewer, &config, &headers, place.after_write.as_deref(), shown, None, StatusCode::OK).await
 }
 
@@ -179,16 +168,18 @@ async fn check(caller: &crate::api::Caller<'_>, action: AccountAction, target: O
     }
 }
 
-/// What the page says about the last write: the state, and a secret it issued or lost.
+/// What the page says about the last write: the state, a secret it issued or lost, and a refusal's own
+/// words when it has no form to say them in.
 struct Shown {
     said: Said,
     secret: KeySecret,
     issued_by: Option<AccountAction>,
+    refused: Option<&'static str>,
 }
 
 impl Shown {
     fn said(said: Said) -> Self {
-        Shown { said, secret: KeySecret::None, issued_by: None }
+        Shown { said, secret: KeySecret::None, issued_by: None, refused: None }
     }
 }
 
@@ -224,9 +215,9 @@ async fn render(
         }
         Err(error) => return read_failed(req, Some(viewer), error, None),
     };
-    let Shown { said, secret, issued_by } = shown;
+    let Shown { said, secret, issued_by, refused } = shown;
     let issued_by = issued_by.filter(|_| matches!(secret, KeySecret::Issued { .. }));
-    let screen = SecurityScreen { user, keys, pending, said, issued_by, secret, posted };
+    let screen = SecurityScreen { user, keys, pending, said, issued_by, secret, refused, posted };
     let t: SecurityMsg = req.t();
     // Reading the page again would lose a secret it shows: then the page says to reload instead.
     let again = pending && !matches!(screen.secret, KeySecret::Issued { .. });
@@ -235,7 +226,7 @@ async fn render(
             <ReadAgain after={std::time::Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::SecurityPage t={t} p={req.t()} screen={&screen} /> };
+    let view = html! { <views::SecurityPage t={t} p={req.t()} viewer={viewer} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_title()} head={head}>{view}</Layout>
     };
@@ -254,21 +245,22 @@ pub(crate) async fn write(
     let (req, viewer, config, headers) = (&req, &viewer, &config, &headers);
     let (t, p): (SecurityMsg, Pilot) = (req.t(), req.t());
     let action = input.action();
-    let which = match action {
-        Some(AccountAction::UpdateUser) => Some(Which::Profile),
-        Some(AccountAction::CreateApiKey) => Some(Which::Key),
-        _ => None,
-    };
+    let names = action == Some(AccountAction::UpdateUser);
     let attempt = attempt_text(&input.attempt).to_owned();
-    let refuse_with = |errors: Errors| {
-        let posted = which.map(|which| Draft { which, input: input.clone(), errors });
-        let said = if posted.is_some() { Said::Editing } else { Said::NotSaved };
-        render(req, viewer, config, headers, None, Shown::said(said), posted, StatusCode::UNPROCESSABLE_ENTITY)
+    let refuse_names = |errors: Errors| {
+        let posted = Some(Draft { input: input.clone(), errors });
+        render(req, viewer, config, headers, None, Shown::said(Said::Editing), posted, StatusCode::UNPROCESSABLE_ENTITY)
     };
-    let refuse = |message: &'static str| {
-        let mut errors = Errors::new();
-        errors.add_form(message);
-        refuse_with(errors)
+    let refuse_names = &refuse_names;
+    // Only the names form is drawn again; any other refusal is said at the top of the page.
+    let refuse = |message: &'static str| async move {
+        if names {
+            let mut errors = Errors::new();
+            errors.add_form(message);
+            return refuse_names(errors).await;
+        }
+        let shown = Shown { refused: Some(message), ..Shown::said(Said::NotSaved) };
+        render(req, viewer, config, headers, None, shown, None, StatusCode::UNPROCESSABLE_ENTITY).await
     };
     let Some(action) = action else { return refuse(t.manage_state_failed_safe()).await };
     if !valid_attempt(&attempt) {
@@ -320,20 +312,20 @@ pub(crate) async fn write(
             }
             // The secret, or that it is lost: this answer is the only place either is said.
             secret => {
-                let shown = Shown { said: Said::Saved, secret, issued_by: Some(action) };
+                let shown = Shown { said: Said::Saved, secret, issued_by: Some(action), refused: None };
                 render(req, viewer, config, headers, after_write.as_deref(), shown, None, StatusCode::OK).await
             }
         },
         // Identity names the blank display name it refused.
         AccountAnswer::NotRecorded { code, field, .. }
-            if code == "validation-failed" && field.as_deref() == Some("displayName") =>
+            if names && code == "validation-failed" && field.as_deref() == Some("displayName") =>
         {
             let mut errors = Errors::new();
             errors.add(SecurityInput::FIELDS.display_name, t.errors_display_name_required());
-            refuse_with(errors).await
+            refuse_names(errors).await
         }
         AccountAnswer::NotRecorded { code, .. } if code == "validation-failed" => refuse(t.action_validation()).await,
-        AccountAnswer::NotRecorded { code, .. } if code == UNRECORDED && which.is_none() => {
+        AccountAnswer::NotRecorded { code, .. } if code == UNRECORDED && !names => {
             let shown = Shown::said(Said::NotFound);
             render(req, viewer, config, headers, None, shown, None, StatusCode::UNPROCESSABLE_ENTITY).await
         }

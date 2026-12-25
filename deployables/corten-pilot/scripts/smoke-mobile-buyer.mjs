@@ -1638,7 +1638,99 @@ async function shippingAddresses(js, theme, forcedColors = "none") {
   await page.context().close();
 }
 
+/** The account's own pages: what each says first, and the question asked before something is taken away. */
+async function accountPages(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
+  await page.context().addCookies([{ name: "chase_sets_session", value: "account_owner", url: origin }]);
+  const main = page.locator("main");
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+  const audit = (part, name) => (js ? auditPanel(page, part, name, theme) : undefined);
+  const asks = async (name, button, title) => {
+    await button.tap();
+    const dialog = page.getByRole("dialog", { name: title });
+    await expect(dialog).toBeVisible();
+    assert(await dialog.evaluate((el) => el.matches(":modal")), title + " asks in a modal");
+    await audit(dialog, title);
+    await capture(page, name, theme, js);
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).tap();
+    await expect(dialog).toBeHidden();
+  };
+  for (const [name, path, heading] of [
+    ["account-home", "/account", "Synthetic Shop"],
+    ["account-security", "/account/security", "Security"],
+    ["account-sessions", "/account/sessions", "Where you're signed in"],
+    ["account-sessions-all", "/account/sessions?status=all", "Where you're signed in"],
+    ["account-session", "/account/sessions/ses_one", "Sign-in details"],
+    ["account-team", "/account/team", "Team"],
+    ["account-agreements", "/account/consents", "Your agreements"],
+  ]) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await visit(page, path);
+    await expect(page.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
+    await audit(main, name);
+    for (const width of [320, 390, 1280]) {
+      await page.setViewportSize({ width, height: width === 1280 ? 900 : 844 });
+      assert(await fits(), name + " fits at " + width);
+      if (width !== 320) await capture(page, name + "-" + width, theme, js);
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  await visit(page, "/account");
+  const hub = main.getByRole("navigation", { name: "Manage your account" });
+  await expect(hub.getByRole("link")).toHaveCount(9);
+  for (const link of await hub.getByRole("link").all()) {
+    assert((await link.boundingBox()).height >= 44, "each account page is an easy target");
+  }
+
+  await visit(page, "/account/security");
+  await asks("account-replace-key", main.getByRole("button", { name: "Replace key" }), "Replace Shop sync?");
+
+  await visit(page, "/account/sessions");
+  const signIns = main.getByRole("region", { name: "Signed in now" }).getByRole("listitem");
+  await expect(signIns).toHaveCount(3);
+  await expect(signIns.first()).toContainText("This browser");
+  await expect(signIns.first().getByRole("button", { name: "Sign out" })).toHaveCount(0);
+  await asks(
+    "account-sign-out",
+    signIns.nth(1).getByRole("button", { name: "Sign out", exact: true }),
+    "Sign out that browser?",
+  );
+
+  await visit(page, "/account/team");
+  const people = main.getByRole("region", { name: "People" }).getByRole("listitem");
+  await expect(people).toHaveCount(2);
+  await expect(people.first()).toContainText("An account needs at least one owner.");
+  await people.nth(1).getByText("Change role", { exact: true }).tap();
+  await expect(people.nth(1).getByLabel("Role")).toHaveValue("manager");
+  await people.nth(1).evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await capture(page, "account-team-role", theme, js);
+  await asks("account-team-remove", people.nth(1).getByRole("button", { name: "Remove" }), "Remove Synthetic Manager?");
+  await main.getByText("Invite someone", { exact: true }).tap();
+  const invite = page.locator("#invite-form");
+  await expect(invite.getByLabel("Role", { exact: true })).toHaveValue("viewer");
+  await invite.getByLabel("Email").fill("bad@chasesets.test");
+  await audit(invite, "Invite someone");
+  await invite.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await capture(page, "account-team-invite", theme, js);
+  await invite.getByRole("button", { name: "Send invitation" }).tap();
+  await expect(invite.getByText("Some details are invalid.")).toBeInViewport({ ratio: 1 });
+  await expect(invite.getByLabel("Email")).toHaveValue("bad@chasesets.test");
+  await capture(page, "account-team-invite-refused", theme, js);
+
+  await visit(page, "/account/consents");
+  await asks(
+    "account-withdraw",
+    main.getByRole("button", { name: "Withdraw" }).first(),
+    "Withdraw from the Terms of Service?",
+  );
+  await page.context().close();
+}
+
 try {
+  await accountPages(true, "light");
+  await accountPages(false, "dark");
+  await accountPages(true, "dark", "active");
   await shippingAddresses(true, "light");
   await shippingAddresses(false, "dark");
   await shippingAddresses(true, "dark", "active");

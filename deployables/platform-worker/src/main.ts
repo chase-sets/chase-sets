@@ -175,7 +175,13 @@ import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
-import { nativeEmail, nativeJobIncumbent, nativeJobSchedules } from "./native-jobs";
+import {
+  nativeEmail,
+  nativeJobIncumbent,
+  nativeJobRunsApart,
+  nativeJobSchedules,
+  type NativeJobName,
+} from "./native-jobs";
 
 import { runStartupRetry } from "./startup-retry";
 
@@ -185,6 +191,7 @@ const config = loadConfig();
 const workerKind = PLATFORM_WORKER_KIND;
 const platformWorkerGroupsEnabled = config.runtimeProfile !== "landing";
 const NATIVE_JOBS_RUNNER_GROUP = "native-jobs";
+const APART_NATIVE_JOBS_RUNNER_GROUP = "native-jobs-apart";
 const pools = createPlatformWorkerPools(config);
 // The only direct work-signal connection: the wake push dispatcher's LISTEN.
 const workSignalListenerPool = createWorkSignalListenerPool(config);
@@ -541,6 +548,17 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   ...(config.moneyMovement.kind === "stripe"
     ? { stripe: { secretKey: config.moneyMovement.secretKey, apiBaseUrl: config.moneyMovement.apiBaseUrl } }
     : {}),
+  // The account this worker buys labels on, likewise only with a job that asks
+  // EasyPost. Without one such a job stays here, on the sandbox provider.
+  ...(config.postage.kind === "easypost"
+    ? {
+        easyPost: {
+          apiKey: config.postage.apiKey,
+          apiBaseUrl: config.postage.apiBaseUrl,
+          mode: config.postage.mode,
+        },
+      }
+    : {}),
   // How this worker sends email; the host is told only with a job that sends
   // notifications. Without it such a job stays here.
   ...(nativeJobEmail ? { email: nativeJobEmail } : {}),
@@ -858,10 +876,19 @@ const runnerGroups = [
   createRunnerGroup("inventory-jobs", inventoryJobRunners, config.inventoryImportBatchJobMaxConcurrentRunners),
   createRunnerGroup("dispatch", dispatchRunners, config.dispatchMaxConcurrentRunners),
   createRunnerGroup("scheduled", scheduledJobRunners, config.scheduledMaxConcurrentRunners),
-  // Apart from the scheduled lane: a native job can wait more than a minute for the
-  // host's admission, which must not hold back the TypeScript jobs. The host admits
-  // one pass at a time, so one slot serves them all.
-  createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP, nativeJobRunners, 1),
+  // Apart from the scheduled lane: a native job can wait more than a minute for one of
+  // the host's two admissions, which must not hold back the TypeScript jobs. Each
+  // admission lets one pass in at a time, so one slot serves the jobs under it.
+  createRunnerGroup(
+    NATIVE_JOBS_RUNNER_GROUP,
+    nativeJobRunners.filter((runner) => !nativeJobRunsApart(runner.name as NativeJobName)),
+    1,
+  ),
+  createRunnerGroup(
+    APART_NATIVE_JOBS_RUNNER_GROUP,
+    nativeJobRunners.filter((runner) => nativeJobRunsApart(runner.name as NativeJobName)),
+    1,
+  ),
   createRunnerGroup(
     "wakes",
     projectionWakeRunners,
@@ -1061,11 +1088,16 @@ void projectionWakeRelaySupervisor?.done.catch((error: unknown) => {
 const runnerCount = runnerGroups.reduce((total, group) => total + group.runners.length, 0);
 // Producers of event types newly added to existing subscriptions admit writes only once every live worker reads them.
 const consumedEventTypes = listConsumedEventTypes(runtime.subscriptionRunners);
-// A native job runs on the host's own sessions: its slot never holds one of this
-// worker's pooled connections beyond a single control query, so it is not counted.
+// A native job runs on the host's own sessions. Each slot holds at most one of this
+// worker's pooled connections, briefly: for a control query or, for a job that defines
+// one, its pending query on its own database. So neither is counted.
 const runnerCapacity = summarizeRunnerCapacity(
   config.pool.max,
-  runnerGroupCapacityInputs(runnerGroups.filter((group) => group.name !== NATIVE_JOBS_RUNNER_GROUP)),
+  runnerGroupCapacityInputs(
+    runnerGroups.filter(
+      (group) => group.name !== NATIVE_JOBS_RUNNER_GROUP && group.name !== APART_NATIVE_JOBS_RUNNER_GROUP,
+    ),
+  ),
 );
 const getDatabasePoolPressure = () => summarizeDatabasePoolPressure(config.pool.max, pools);
 assertRunnerCapacity(runnerCapacity, {

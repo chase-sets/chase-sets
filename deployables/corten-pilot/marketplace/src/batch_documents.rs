@@ -124,6 +124,9 @@ pub struct Slip {
     /// Its label can still be given back to the carrier.
     #[serde(default)]
     pub can_void: bool,
+    /// Its postage does not come back when it is given up.
+    #[serde(default)]
+    pub void_without_refund: bool,
     /// How giving its label back stands, once the seller asked: `asking` until the carrier answers.
     #[serde(default)]
     pub void: Option<String>,
@@ -221,6 +224,9 @@ pub struct PackageActionInput {
     /// The order to tell its channel about again.
     #[serde(default)]
     pub record: Option<String>,
+    /// For `void`: the seller was told the postage does not come back.
+    #[serde(default)]
+    pub without_refund: Option<String>,
 }
 
 pub(crate) async fn page(
@@ -330,7 +336,8 @@ pub(crate) async fn package_action(
     let t: Pilot = req.t();
     let segment = |value: &str| !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
     if route.action == "void" && segment(&route.package) && attempt_id(&input.batch) {
-        return void(&req, &viewer, &config, &headers, &input.batch, &route.package).await;
+        let without_refund = input.without_refund.as_deref() == Some("true");
+        return void(&req, &viewer, &config, &headers, &input.batch, &route.package, without_refund).await;
     }
     let valid =
         route.action == "retry" && segment(&route.package) && attempt_id(&input.batch) && attempt_id(&input.idempotency_key);
@@ -355,10 +362,23 @@ pub(crate) async fn package_action(
 }
 
 /// Gives a package's bought label back to the carrier, then shows the package as it stands. Asking
-/// again continues the same void, so sending the form twice is safe.
-async fn void(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, batch: &str, package: &str) -> HtmlResult {
+/// again continues the same void, so sending the form twice is safe. `without_refund` gives it up even
+/// when its postage does not come back, and is sent only by a form that said so.
+async fn void(
+    req: &Req,
+    viewer: &Viewer,
+    config: &Shared,
+    headers: &HeaderMap,
+    batch: &str,
+    package: &str,
+    without_refund: bool,
+) -> HtmlResult {
     let t: Pilot = req.t();
-    match call(config, headers, "void", &json!({ "attempt": batch, "recordId": package })).await {
+    let mut body = json!({ "attempt": batch, "recordId": package });
+    if without_refund {
+        body["withoutRefund"] = json!(true);
+    }
+    match call(config, headers, "void", &body).await {
         Ok((status, _)) if status.is_success() => {
             req.redirect(&url::PostageDocuments { batch: Some(batch), format: None }.at(views::LabelRowId(package)))
         }

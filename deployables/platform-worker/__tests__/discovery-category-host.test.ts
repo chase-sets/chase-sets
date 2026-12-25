@@ -4147,15 +4147,15 @@ describe("platform-worker category host wiring", () => {
       "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.email ? { email: input.email } : {}), ...(input.local ? { local: input.local } : {}), };",
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.email ? { email: input.email } : {}), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission: { ...admission,",
     );
     // Every dispatcher takes the startup admission, so category, search, picker and shared group passes share it.
     expect(host.split("control: input.control, admission, logger: input.logger, }")).toHaveLength(5);
-    // So does each job, but for the notification dispatchers, which share one of their own.
-    expect(host).toContain("admission: nativeJobSends(name) ? dispatchAdmission : admission,");
+    // So does each job, but for those that can take a minute, which share one of their own.
+    expect(host).toContain("admission: nativeJobRunsApart(name) ? dispatchAdmission : admission,");
   });
 
   it("never accepts an unversioned host in deployed wiring", () => {

@@ -63,7 +63,7 @@ describe("Corten marketplace staging, first slice", () => {
       // Then for the read models left in Catalog, Ordering, Payments, Settlement, Fulfillment and Platform Operations.
       // Then for handing the payment page back: a blocked stream keeps production's rebuild of it from finishing (#13317).
       // Then for keeping production on EasyPost's old address until live postage is approved (#13668).
-      "values.production.yaml": "89946f1fe5a39031e907d88eeae038d8e5cac6dff94aacca731b25dd6960332b",
+      "values.production.yaml": "5a82604f7cc813a1f93565968ad130eeff67bdd5ef076f94596f830cc0e40d53",
     })) {
       expect(
         createHash("sha256")

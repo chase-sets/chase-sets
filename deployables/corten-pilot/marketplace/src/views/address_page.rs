@@ -5,22 +5,20 @@
 //! instead is a choice in the form: two buttons that send it again, in a new attempt, with the choice.
 use corten::{prelude::*, view::AttrValue};
 use platform::{
-    buttons::{destructive, ghost, outline, primary},
-    section::PageHeader,
+    buttons::{outline, primary},
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
         checkbox::Checkbox,
-        dialog::{Dialog, DialogFooter, DialogHeader, DialogSize},
     },
 };
 
 use super::{
+    account_frame::{AccountHeader, AskFirst, ConfirmDialog, LastWrite, RecordActions, outcome},
     fold::Fold,
-    place_card::{
-        Kind, PlaceCard, PlaceChoice, PlaceField, PlaceFields, PlaceGroup, PlaceLines, PlaceList, UNITED_STATES, country_name,
-        written,
-    },
+    form_fields::{FormBody, FormChoice, FormField, FormFields, FormGroup, FormRefusal, Kind},
+    place_lines::{PlaceLines, UNITED_STATES, country_name, written},
+    record_card::{RecordCard, RecordList},
 };
 use crate::{
     addresses::{AddressInput, AddressScreen, Draft, Place, Said, Which},
@@ -36,10 +34,6 @@ pub struct AddFormId;
 /// An address's form.
 #[derive(Id, Clone, Copy)]
 pub struct AddressFormId<'a>(pub &'a str);
-
-/// The dialog an address's Remove opens.
-#[derive(Id)]
-pub struct RemoveDialogId<'a>(pub &'a str);
 
 /// An address's lines as its card shows them.
 fn lines(p: Pilot, a: &ShippingAddress) -> Vec<String> {
@@ -78,20 +72,30 @@ pub fn AddressPage<'a>(t: AddressesMsg, p: Pilot, screen: &'a AddressScreen) -> 
         .collect();
     let first = cards.is_empty() && !screen.pending;
     let held = screen.said.holds(AccountAction::Create, None);
-    let back = url::AccountHome::default().href();
+    // Whoever may read the addresses may open the account's own page: both need `accounts.view`.
+    let back = (url::AccountHome::default().href(), t.page_back_to_account());
+    let again = match &screen.said {
+        Said::Unconfirmed { attempt, action, target } => Some(
+            url::ShippingAddresses {
+                place: Place { check: Some(attempt.clone()), action: Some(*action), target: target.clone(), ..Place::default() },
+            }
+            .href(),
+        ),
+        _ => None,
+    };
     html! {
-        <div class={Header}>
-            <PageHeader
-                eyebrow={t.page_account()}
-                title={t.page_shipping_addresses()}
-                description={t.page_manage_reusable_destinations()}
-            />
-            <a class={outline()} href={&back}>{t.page_back_to_account()}</a>
-        </div>
-        <LastWrite t={t} p={p} said={&screen.said} />
-        if screen.pending {
-            <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}><p>{t.route_addresses_updating()}</p></Alert>
-        }
+        <AccountHeader
+            p={p}
+            title={t.page_shipping_addresses()}
+            description={t.page_manage_reusable_destinations()}
+            back={Some(back)}
+        />
+        <LastWrite
+            p={p}
+            outcome={outcome(&screen.said, t, None)}
+            again={again}
+            pending={screen.pending.then(|| t.route_addresses_updating())}
+        />
         // The first address is the only thing to do here; after that, adding one more is not.
         <Fold
             title={t.page_add_shipping_address()}
@@ -109,7 +113,7 @@ pub fn AddressPage<'a>(t: AddressesMsg, p: Pilot, screen: &'a AddressScreen) -> 
             />
         </Fold>
         if !cards.is_empty() {
-            <PlaceList id="saved-addresses" title={t.page_saved_addresses()}>
+            <RecordList id="saved-addresses" title={t.page_saved_addresses()} about={None}>
                 for (address, (draft, refused)) in &cards {
                     <AddressCard
                         t={t}
@@ -121,42 +125,7 @@ pub fn AddressPage<'a>(t: AddressesMsg, p: Pilot, screen: &'a AddressScreen) -> 
                         others={cards.len() > 1}
                     />
                 }
-            </PlaceList>
-        }
-    }
-}
-
-/// What the last write did, read first when the page comes back from one.
-#[component(css = AddressPage)]
-fn LastWrite<'a>(t: AddressesMsg, p: Pilot, said: &'a Said) -> impl Render {
-    let (variant, text) = match said {
-        Said::Editing => (AlertVariant::Neutral, None),
-        Said::Saved => (AlertVariant::Success, Some(t.manage_state_succeeded())),
-        Said::NotSaved => (AlertVariant::Destructive, Some(t.manage_state_failed_safe())),
-        Said::NotFound => (AlertVariant::Warning, Some(t.manage_state_not_found())),
-        Said::Conflict => (AlertVariant::Warning, Some(t.manage_state_conflict())),
-        Said::Unconfirmed { .. } => (AlertVariant::Warning, Some(t.manage_state_ambiguous())),
-        Said::Denied => (AlertVariant::Destructive, Some(t.manage_state_route_denied())),
-    };
-    let again = match said {
-        Said::Unconfirmed { attempt, action, target } => Some(
-            url::ShippingAddresses {
-                place: Place { check: Some(attempt.clone()), action: Some(*action), target: target.clone(), ..Place::default() },
-            }
-            .href(),
-        ),
-        _ => None,
-    };
-    html! {
-        if let Some(text) = text {
-            <div class={Status} tabindex="-1" autofocus>
-                <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
-                    <strong>{text}</strong>
-                    if let Some(again) = &again {
-                        <p><a href={again}>{p.addresses_check()}</a></p>
-                    }
-                </Alert>
-            </div>
+            </RecordList>
         }
     }
 }
@@ -196,14 +165,11 @@ fn AddressForm<'a, I: Id + Copy + AttrValue, A: AttrValue>(
     html! {
         <form id={id} class={Form} method="post" action={action}>
             {SubmitKey::field(f.attempt)}
-            // Read first when the page comes back refused. A refused field takes focus itself.
-            if draft.errors.form().is_some() {
-                <div tabindex="-1" autofocus>{draft.errors.form_message()}</div>
-            }
-            <fieldset class={Controls} disabled={held}>
-                <PlaceFields>
+            <FormRefusal errors={&draft.errors} />
+            <FormBody held={held}>
+                <FormFields>
                     for (label, name, value, auto, required, hint) in address {
-                        <PlaceField
+                        <FormField
                             label={label}
                             name={name}
                             value={value}
@@ -214,16 +180,16 @@ fn AddressForm<'a, I: Id + Copy + AttrValue, A: AttrValue>(
                             errors={&e}
                         />
                     }
-                    <PlaceChoice label={t.page_country()} name={f.country} auto="country" errors={&e}>
+                    <FormChoice label={t.page_country()} name={f.country} auto="country" errors={&e}>
                         <option value={UNITED_STATES} selected={!abroad}>{p.addresses_united_states()}</option>
                         if abroad {
                             <option value={country} selected>{country}</option>
                         }
-                    </PlaceChoice>
-                </PlaceFields>
-                <PlaceGroup title={p.addresses_optional()}>
+                    </FormChoice>
+                </FormFields>
+                <FormGroup title={p.addresses_optional()}>
                     for (label, name, value, kind, auto, hint) in optional {
-                        <PlaceField
+                        <FormField
                             label={label}
                             name={name}
                             value={value}
@@ -234,7 +200,7 @@ fn AddressForm<'a, I: Id + Copy + AttrValue, A: AttrValue>(
                             errors={&e}
                         />
                     }
-                </PlaceGroup>
+                </FormGroup>
                 if adds == Some(true) {
                     <Checkbox label={t.page_make_default()}>
                         <input type="checkbox" name={f.make_default} value="true" checked={i.make_default == "true"}>
@@ -250,24 +216,24 @@ fn AddressForm<'a, I: Id + Copy + AttrValue, A: AttrValue>(
                                 <dt>{p.addresses_entered()}</dt>
                                 <dd>{entered_line(i)}</dd>
                             </dl>
-                            <div class={Actions}>
+                            <RecordActions>
                                 <button class={primary()} type="submit" name={f.decision} value="accept-suggested">
                                     {t.manage_accept_suggested()}
                                 </button>
                                 <button class={outline()} type="submit" name={f.decision} value="keep-original">
                                     {t.manage_keep_original()}
                                 </button>
-                            </div>
+                            </RecordActions>
                         </Alert>
                     </div>
                 } else {
-                    <div class={Actions}>
+                    <RecordActions>
                         <button class={primary()} type="submit">
                             {if adds.is_some() { t.page_save_address() } else { p.addresses_save_changes() }}
                         </button>
-                    </div>
+                    </RecordActions>
                 }
-            </fieldset>
+            </FormBody>
         </form>
     }
 }
@@ -286,7 +252,11 @@ fn AddressCard<'a>(
 ) -> impl Render {
     let id = address.shipping_address_id.as_str();
     let name = address.label.as_deref().filter(|l| !l.trim().is_empty()).unwrap_or(&address.recipient_name);
-    let (title, text) = (format!("address-{id}-remove-title"), format!("address-{id}-remove-text"));
+    let dialog = format!("remove-address-dialog-{id}");
+    let mut text = t.page_archive_confirm_description().to_owned();
+    if address.is_default && others {
+        text = format!("{text} {}", p.addresses_remove_default());
+    }
     let attempt = AddressInput::FIELDS.attempt;
     let badge = html! {
         if address.is_default {
@@ -294,9 +264,9 @@ fn AddressCard<'a>(
         }
     };
     html! {
-        <PlaceCard name={name} retired={false} badges={badge}>
+        <RecordCard name={name} retired={false} badges={badge}>
             <PlaceLines lines={lines(p, address)} />
-            <div class={Actions}>
+            <RecordActions>
                 if !address.is_default {
                     <form method="post" action={url::AddressDefault { id }}>
                         {SubmitKey::field(attempt)}
@@ -309,10 +279,8 @@ fn AddressCard<'a>(
                         </button>
                     </form>
                 }
-                <button class={outline()} type="button" command="show-modal" commandfor={RemoveDialogId(id)}>
-                    {t.page_archive()}
-                </button>
-            </div>
+                <AskFirst id={&dialog} label={t.page_archive()} />
+            </RecordActions>
             <Fold title={t.page_update_address()} note={None} open={refused}>
                 <AddressForm
                     t={t}
@@ -324,35 +292,17 @@ fn AddressCard<'a>(
                     held={said.holds(AccountAction::Update, Some(id))}
                 />
             </Fold>
-            <dialog
-                id={RemoveDialogId(id)}
-                class={Dialog { size: DialogSize::Sm }}
-                aria-labelledby={&title}
-                aria-describedby={&text}
+            <ConfirmDialog
+                p={p}
+                id={&dialog}
+                title={p.addresses_remove_title()}
+                text={&text}
+                action={url::AddressArchive { id }}
+                confirm={t.page_archive()}
+                held={said.holds(AccountAction::Archive, Some(id))}
             >
-                <div class={DialogHeader {}}><h2 id={&title}>{p.addresses_remove_title()}</h2></div>
-                <p id={&text}>
-                    {t.page_archive_confirm_description()}
-                    if address.is_default && others {
-                        " " {p.addresses_remove_default()}
-                    }
-                </p>
-                <form method="post" action={url::AddressArchive { id }}>
-                    {SubmitKey::field(attempt)}
-                    <div class={DialogFooter {}}>
-                        <button class={ghost()} type="button" command="close" commandfor={RemoveDialogId(id)}>
-                            {p.addresses_cancel()}
-                        </button>
-                        <button
-                            class={destructive()}
-                            type="submit"
-                            disabled={said.holds(AccountAction::Archive, Some(id))}
-                        >
-                            {t.page_archive()}
-                        </button>
-                    </div>
-                </form>
-            </dialog>
-        </PlaceCard>
+                {SubmitKey::field(attempt)}
+            </ConfirmDialog>
+        </RecordCard>
     }
 }

@@ -341,6 +341,12 @@ const fulfillmentPostageOperationsSubjectProviderShipmentIndexSql = `CREATE INDE
   ON fulfillment_postage_label_operations (subject_kind, provider_shipment_id)
   WHERE provider_shipment_id IS NOT NULL;`;
 
+/** The few purchases whose label was given up, which an order's postage still counts when it was not refunded. */
+const fulfillmentPostageOperationsVoidedSubjectIndexSql = `CREATE INDEX CONCURRENTLY IF NOT EXISTS fulfillment_postage_label_operations_voided_subject_idx
+  ON fulfillment_postage_label_operations (tenant_id, seller_account_id, subject_id)
+  WHERE subject_kind = 'channel-fulfillment-record' AND operation_kind = 'purchase-usps-label'
+    AND status = 'failed-safe' AND closed_reason = 'label-voided';`;
+
 const fulfillmentShipmentPostageLabelDuplicateBackfillSql = `WITH duplicate_postage_labels AS (
   SELECT
     shipment_id,
@@ -676,5 +682,10 @@ export const fulfillmentShipmentSchemaMigrations: readonly BcSchemaMigration[] =
       "ALTER TABLE fulfillment_channel_fulfillment_record_tenant_resolutions ADD COLUMN IF NOT EXISTS pick_summary jsonb",
       projectPickSummary("backfill"),
     ],
+  },
+  {
+    migrationId: "20261224_fulfillment_postage_voided_subject_index",
+    description: "Index channel label purchases given up by the seller, so their unrefunded postage can be read.",
+    statements: ["SET lock_timeout = '5s'", fulfillmentPostageOperationsVoidedSubjectIndexSql],
   },
 ];
