@@ -27,9 +27,21 @@ function operatorApp(
     await next();
   });
   app.route("/admin", createRefundOperatorRoutes({ resumeParkedRefund }));
-  const resume = (refundId = "rfd_parked") => app.request(`/admin/refunds/${refundId}/resume`, { method: "POST" });
+  // A null body sends the request without one.
+  const resume = (refundId = "rfd_parked", body: unknown = { reason }) =>
+    app.request(`/admin/refunds/${refundId}/resume`, {
+      method: "POST",
+      ...(body === null
+        ? {}
+        : {
+            headers: { "content-type": "application/json" },
+            body: typeof body === "string" ? body : JSON.stringify(body),
+          }),
+    });
   return { resume, resumeParkedRefund };
 }
+
+const reason = "The processor shows no refund for this request.";
 
 const resumed = {
   outcome: "resumed",
@@ -47,7 +59,40 @@ describe("refund operator routes", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(resumed);
-    expect(resumeParkedRefund).toHaveBeenCalledExactlyOnceWith("rfd_parked", context);
+    expect(resumeParkedRefund).toHaveBeenCalledExactlyOnceWith({ refundId: "rfd_parked", reason }, context);
+  });
+
+  it("passes the operator's reason on without the space around it", async () => {
+    const { resume, resumeParkedRefund } = operatorApp(resumed);
+
+    const response = await resume("rfd_parked", { reason: `  ${"x".repeat(500)}\n` });
+
+    expect(response.status).toBe(200);
+    expect(resumeParkedRefund).toHaveBeenCalledExactlyOnceWith(
+      { refundId: "rfd_parked", reason: "x".repeat(500) },
+      context,
+    );
+  });
+
+  it.each([
+    ["has no body", null, "A reason is required to resume a refund."],
+    ["is not JSON", "not json", "A reason is required to resume a refund."],
+    ["carries no reason", {}, "A reason is required to resume a refund."],
+    ["carries an empty reason", { reason: "   " }, "A reason is required to resume a refund."],
+    ["carries a reason that is not text", { reason: 7 }, "A reason is required to resume a refund."],
+    [
+      "carries a reason that is too long",
+      { reason: "x".repeat(501) },
+      "A reason to resume a refund is at most 500 characters.",
+    ],
+  ] as const)("resumes nothing when the request %s", async (_case, body, message) => {
+    const { resume, resumeParkedRefund } = operatorApp(resumed);
+
+    const response = await resume("rfd_parked", body);
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: { code: "validation_failed", message } });
+    expect(resumeParkedRefund).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -72,6 +117,8 @@ describe("refund operator routes", () => {
 
   it.each([
     ["refund_not_found", 404],
+    ["refund_not_resumable", 409],
+    ["refund_failed_after_issue", 409],
     ["refund_processor_state_unknown", 409],
     ["refund_processor_mismatch", 409],
     ["refund_processor_unrecorded_refunds", 409],

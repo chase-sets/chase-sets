@@ -23,6 +23,11 @@ export class ProviderAdapterError extends Error {
   public static definitiveRefusal(message: string, providerStatus: number, providerCode: string): ProviderAdapterError {
     return new ProviderDefinitiveRefusalError(message, providerStatus, providerCode);
   }
+
+  /** Builds the error for a write whose idempotency key the provider holds for another request; see {@link ProviderIdempotencyConflictError}. */
+  public static idempotencyConflict(message: string, providerStatus: number): ProviderAdapterError {
+    return new ProviderIdempotencyConflictError(message, providerStatus);
+  }
 }
 
 /**
@@ -46,6 +51,17 @@ export class ProviderTimeoutError extends ProviderAdapterError {
 export class ProviderDefinitiveRefusalError extends ProviderAdapterError {
   public constructor(message: string, providerStatus: number, providerCode: string) {
     super("provider_declined", message, providerStatus, providerCode);
+  }
+}
+
+/**
+ * The provider already holds this write's idempotency key for a request that differs from the one
+ * sent, so it will never carry this request out under that key. What the first request did is not
+ * known from this answer: ask the provider what it holds before sending anything under a new key.
+ */
+export class ProviderIdempotencyConflictError extends ProviderAdapterError {
+  public constructor(message: string, providerStatus: number) {
+    super("provider_declined", message, providerStatus, "idempotency_conflict");
   }
 }
 

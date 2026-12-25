@@ -282,7 +282,10 @@ export type CreateProcessorRefundInput = Readonly<{
 export type CreatedProcessorRefund = Readonly<{
   processorName: PaymentProcessorName;
   processorRefundReference: string;
+  /** Where the refund stands in the answer. `failed` or `canceled` means it did not reach the buyer. */
   processorStatus: string;
+  /** The processor's reason for a refund it failed or cancelled at once, when it gave one. */
+  failureReason?: string | null;
 }>;
 
 export type ProcessorPaymentRefundsInput = Readonly<{
@@ -291,14 +294,17 @@ export type ProcessorPaymentRefundsInput = Readonly<{
   processorPaymentReference: string;
 }>;
 /**
- * What the processor holds for one refund request and for the payment it belongs to. Refunds the
- * processor failed or cancelled are left out of both.
+ * Every refund the processor holds on the payment, whoever asked for it and however it was made.
+ * Refunds the processor failed or cancelled are left out, because they moved no money.
  */
 export type ProcessorPaymentRefunds = Readonly<{
-  /** Refunds carrying this refund request's id. */
-  refunds: readonly Readonly<{ processorRefundReference: string; amount: string; processorStatus: string }>[];
-  /** Everything refunded or being refunded on the payment, whoever asked for it. */
-  refundedAmount: string;
+  refunds: readonly Readonly<{
+    /** The refund id the refund's request carried. Null for a refund made without one. */
+    refundId: string | null;
+    processorRefundReference: string;
+    amount: string;
+    processorStatus: string;
+  }>[];
 }>;
 
 export type ProcessorRefundLookupInput = Readonly<{

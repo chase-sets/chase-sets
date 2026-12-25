@@ -6,12 +6,11 @@ import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-se
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { ProviderDefinitiveRefusalError } from "@chase-sets/http/provider-errors";
+import { ProviderDefinitiveRefusalError, ProviderIdempotencyConflictError } from "@chase-sets/http/provider-errors";
 import { createNoopNotificationOutbox, type NotificationOutbox } from "@chase-sets/outbound-messaging";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { OrderId, PaymentId } from "@chase-sets/primitives/typed-ids";
 import {
-  addMoney,
   compareMoney,
   normalizeMoneyAmount,
   normalizeRequiredText,
@@ -48,6 +47,10 @@ import {
   recordRefundEffectAttemptFailed,
   recordRefundEffectSubmitted,
   REFUND_PAYMENT_NOT_READY,
+  refundDidNotReachBuyer,
+  refundEffectOperationKey,
+  refundFailedAtProcessorReason,
+  refundIdOfEffectOperation,
   resumeParkedRefundEffect,
 } from "../integrations/refund-effect-retry";
 import { buildRefundProjectionHandlers } from "../read-model/projection";
@@ -60,6 +63,7 @@ import {
   type RefundState,
 } from "../domain/domain";
 import type { RefundCausationInput } from "../domain/causation";
+import { processorRefundReason } from "../domain/processor-reason";
 import {
   decidePayment,
   evolvePayment,
@@ -111,9 +115,11 @@ export type IssueRefundOutcome =
 /** Why a parked refund was left as it is. Nothing was changed and nothing was sent. */
 export type ResumeParkedRefundRefusal =
   | "refund_not_found"
+  | "refund_not_resumable"
   | "refund_processor_state_unknown"
   | "refund_processor_mismatch"
-  | "refund_processor_unrecorded_refunds";
+  | "refund_processor_unrecorded_refunds"
+  | "refund_failed_after_issue";
 
 /**
  * What resuming a parked refund did. `resumed` put the same refund, for the same amount, back in
@@ -154,9 +160,13 @@ export type RefundServices = Readonly<{
   issueRefund: (params: IssueRefundParams, context: EventStoreContext) => Promise<IssueRefundOutcome>;
   /**
    * Puts a parked refund back in line to be submitted, for the amount it was reserved with, once
-   * the payment processor confirms it does not already hold it. It sends nothing itself.
+   * the payment processor confirms it does not already hold it. It sends nothing itself. The
+   * operator's reason is kept with the record of what was decided.
    */
-  resumeParkedRefund: (refundId: string, context: EventStoreContext) => Promise<ResumeParkedRefundOutcome>;
+  resumeParkedRefund: (
+    params: Readonly<{ refundId: string; reason: string }>,
+    context: EventStoreContext,
+  ) => Promise<ResumeParkedRefundOutcome>;
   projectors: readonly ProjectionHandlerSet[];
 }>;
 
@@ -331,9 +341,7 @@ export async function prepareRefund(
   } as const;
 }
 
-const refundOperationKeyPrefix = "payments:refund:";
-/** The provider operation that submits a refund reserved by a refund effect. It is also the refund's first processor idempotency key. */
-export const refundEffectOperationKey = (refundId: string) => `${refundOperationKeyPrefix}${refundId}`;
+export { refundEffectOperationKey };
 
 // A processor keeps an idempotency key for at least a day. Past that an unanswered request can
 // no longer be repeated safely, because the same key could create a second refund.
@@ -348,6 +356,45 @@ function idempotencyKeyRecordedAt(operation: PaymentProviderOperationRow): numbe
       ? Number(operation.idempotency_key.slice(marker + resumedKeyMarker.length))
       : Number.NaN;
   return Number.isFinite(resumedAt) ? resumedAt : new Date(operation.created_at).getTime();
+}
+
+/** Why a refund is parked when the processor holds its idempotency key for a request with other contents. */
+const keyConflictParkReason = (refundId: string) =>
+  `Refund ${refundId} could not be submitted because the payment processor holds its request key for a different request. It needs manual review.`;
+
+/**
+ * Whether every refund the processor holds on a payment is recorded here: as an issued refund known
+ * by the same processor reference, or as a refund request, issued or still open, that carries the
+ * same refund id. Each record answers for one processor refund of its own amount, so a refund made
+ * some other way is never taken for one of ours.
+ */
+function everyProcessorRefundIsRecorded(
+  held: ProcessorPaymentRefunds["refunds"],
+  payment: PaymentState,
+  resumedRefundId: string,
+): boolean {
+  const issued = [...payment.issuedRefunds];
+  const open = payment.refundRequests.filter((request) => request.refundId !== resumedRefundId);
+  const take = <T extends Readonly<{ amount: string }>>(
+    records: T[],
+    amount: string,
+    matches: (record: T) => boolean,
+  ) => {
+    const index = records.findIndex((record) => matches(record) && compareMoney(record.amount, amount) === 0);
+    if (index >= 0) records.splice(index, 1);
+    return index >= 0;
+  };
+  // References are matched first, so a refund id never claims the record another processor refund is known by.
+  const withoutReference = held.filter(
+    (refund) =>
+      !take(issued, refund.amount, (record) => record.processorRefundReference === refund.processorRefundReference),
+  );
+  return withoutReference.every(
+    ({ refundId, amount }) =>
+      refundId !== null &&
+      (take(issued, amount, (record) => record.processorRefundReference === null && record.refundId === refundId) ||
+        take(open, amount, (record) => record.refundId === refundId)),
+  );
 }
 
 type RefundSubmissionDeps = Readonly<{
@@ -365,15 +412,16 @@ type RefundSubmissionDeps = Readonly<{
  * the processor could not take the request for a reason that is not about this refund: the
  * operation stays pending and its next submission is put off, a little longer each time. Returns
  * the reason when the refund is parked for an operator instead: the processor refused this refund
- * for good, which also records the refund as failed, or the request is too old to repeat safely,
- * which records nothing because the outcome is not known.
+ * for good, or made it and failed it in the same answer, both of which also record the refund as
+ * failed; or the request is too old to repeat safely, or the processor holds its key for a request
+ * with other contents, both of which record nothing because the outcome is not known.
  */
 export async function submitRefundEffectOperation(
   deps: RefundSubmissionDeps,
   operation: PaymentProviderOperationRow,
   context: EventStoreContext,
 ): Promise<string | null> {
-  const refundId = operation.operation_key.slice(refundOperationKeyPrefix.length);
+  const refundId = refundIdOfEffectOperation(operation.operation_key);
   const streamId = `payments.refund-${refundId}`;
   const { commandHandler, repository } = refundAggregate(deps.eventStore);
   const { state } = await repository.load(streamId);
@@ -428,13 +476,19 @@ export async function submitRefundEffectOperation(
       processorPaymentReference: target,
       amount: state.amount,
       currencyCode: state.currencyCode,
-      reason: state.reason,
+      reason: processorRefundReason(state.reason),
       idempotencyKey: operation.idempotency_key,
     });
   } catch (error) {
     const failureMessage = error instanceof Error ? error.message : "Refund failed.";
     const failedAt = new Date().toISOString();
     await recordRefundEffectAttemptFailed(deps.db, { ...effect, failureMessage, now: failedAt });
+    // Repeating a request under a key the processor holds for other contents can never succeed, and
+    // the answer does not say what the first request did. It waits for an operator, who resumes it
+    // under a new key once the processor confirms it holds no refund for this request.
+    if (error instanceof ProviderIdempotencyConflictError) {
+      return park(keyConflictParkReason(refundId));
+    }
     // Only the processor refusing this refund for good is a known outcome. After any other
     // failure the refund may still go through, or may already have, so it stays requested and is
     // submitted again later; the processor's own report can still complete it in the meantime.
@@ -459,6 +513,28 @@ export async function submitRefundEffectOperation(
     return park(refused(failureMessage));
   }
 
+  // The processor made the refund and failed or cancelled it in the same answer, so it did not
+  // reach the buyer. It is not sent again until an operator resumes it.
+  if (refundDidNotReachBuyer(created.processorStatus)) {
+    const reason = refundFailedAtProcessorReason({
+      refundId,
+      processorStatus: created.processorStatus,
+      failureReason: created.failureReason ?? null,
+    });
+    await commandHandler({
+      streamId,
+      command: {
+        type: "RecordRefundFailure",
+        processorStatus: created.processorStatus,
+        failureCode: created.failureReason ?? null,
+        failureMessage: reason,
+        failedAt: new Date().toISOString(),
+      },
+      context,
+    });
+    return park(reason);
+  }
+
   await recordRefundEffectSubmitted(deps.db, { ...effect, amount: state.amount, now: new Date().toISOString() });
   await recordPaymentProviderOperationSucceeded(deps.db, {
     operationKey: operation.operation_key,
@@ -468,14 +544,21 @@ export async function submitRefundEffectOperation(
 }
 
 const resumeRefusals: Readonly<Record<ResumeParkedRefundRefusal, string>> = {
-  refund_not_found: "No parked refund is recorded for this refund id.",
+  refund_not_found: "No refund is recorded for this refund id.",
+  refund_not_resumable:
+    "This refund is recorded, but it has no parked submission to put back in line. Nothing was changed; escalate to the Payments owner.",
   refund_processor_state_unknown:
     "The payment processor could not confirm what it holds for this payment. Nothing was changed; try again later.",
   refund_processor_mismatch:
     "The payment processor holds a refund for this request that does not match what is recorded here. Nothing was changed; escalate to the Payments owner.",
   refund_processor_unrecorded_refunds:
-    "The payment processor has refunded more on this payment than is recorded here. Nothing was changed; escalate to the Payments owner.",
+    "The payment processor holds a refund on this payment that is not recorded here. Nothing was changed; escalate to the Payments owner.",
+  refund_failed_after_issue:
+    "This refund was recorded as issued and the payment processor no longer holds it. Nothing was changed; escalate to the Payments owner.",
 };
+
+/** The longest reason an operator may give for resuming a refund. */
+export const RESUME_REASON_MAX_LENGTH = 500;
 
 export function createRefundRuntime(deps: RefundRuntimeDeps): RefundServices {
   const notificationOutbox = deps.notificationOutbox ?? createNoopNotificationOutbox();
@@ -513,13 +596,23 @@ export function createRefundRuntime(deps: RefundRuntimeDeps): RefundServices {
       const atProcessor = { outcome: "requested", refundId, version, amount } as const;
       // A parked refund keeps its reservation and is submitted again only once an operator resumes
       // it, which puts its operation back to pending.
-      if (operationStatus === "failed" || (operationStatus === null && reserved.refundStatus === "failed")) {
+      if (operationStatus === "failed") {
         return {
           outcome: "parked",
           refundId,
           version,
           amount,
           reason: `Refund ${refundId} is parked until an operator resumes it.`,
+        };
+      }
+      // A refund that failed before submissions were recorded has none to resume or to send again.
+      if (operationStatus === null && reserved.refundStatus === "failed") {
+        return {
+          outcome: "parked",
+          refundId,
+          version,
+          amount,
+          reason: `Refund ${refundId} failed and has no recorded submission to resume. It needs manual review.`,
         };
       }
       // A request with no pending submission was already handed to the processor.
@@ -548,23 +641,56 @@ export function createRefundRuntime(deps: RefundRuntimeDeps): RefundServices {
       if (deferred || !(await submit())) return { outcome: "reserved", refundId, version, amount };
       return atProcessor;
     },
-    async resumeParkedRefund(requestedRefundId, context) {
-      const refundId = requestedRefundId.trim();
+    async resumeParkedRefund(params, context) {
+      const refundId = params.refundId.trim();
+      const operatorReason = normalizeRequiredText(params.reason, "A reason is required to resume a refund.");
+      if (operatorReason.length > RESUME_REASON_MAX_LENGTH) {
+        throw new PaymentsDomainError(`A reason to resume a refund is at most ${RESUME_REASON_MAX_LENGTH} characters.`);
+      }
       const startedAt = new Date().toISOString();
       const operationKey = refundEffectOperationKey(refundId);
       const streamId = `payments.refund-${refundId}`;
       const refuse = (code: ResumeParkedRefundRefusal) =>
         ({ outcome: "refused", refundId, code, reason: resumeRefusals[code] }) as const;
+      // What was decided, by whom and why. It is written with the decision, in the same transaction.
+      const record = async (db: PgQueryable, paymentId: string | null, decision: ResumeParkedRefundOutcome) => {
+        const refusedResume = decision.outcome === "refused";
+        await recordPaymentReconciliationRun(db, {
+          reconciliationRunId: createId("rec"),
+          kind: "refund-resume",
+          checked: 1,
+          attention: refusedResume ? 1 : 0,
+          status: refusedResume ? "attention-required" : "completed",
+          summary: {
+            refund_id: refundId,
+            payment_id: paymentId,
+            outcome: decision.outcome,
+            code: refusedResume ? decision.code : null,
+            reason: refusedResume ? decision.reason : null,
+            operator_user_id: context.audit.performedByUserId,
+            operator_reason: operatorReason,
+            idempotency_key: decision.outcome === "resumed" ? decision.idempotencyKey : null,
+            processor_refund_reference:
+              decision.outcome === "at-processor" || decision.outcome === "completed"
+                ? decision.processorRefundReference
+                : null,
+          },
+          startedAt,
+          completedAt: new Date().toISOString(),
+        });
+        return decision;
+      };
 
-      const parked = await getRefundEffectOperation(deps.db, operationKey);
-      if (!parked) return refuse("refund_not_found");
-      if (parked.status !== "failed") return { outcome: "not-parked", refundId, status: parked.status };
       const { state: reservedRefund } = await refundAggregate(deps.eventStore).repository.load(streamId);
+      if (reservedRefund.refundId !== refundId) return refuse("refund_not_found");
       const paymentId = reservedRefund.paymentId;
-      const target = parked.provider_object_reference;
-      if (reservedRefund.refundId !== refundId || paymentId === null || paymentId !== parked.payment_id || !target) {
-        return refuse("refund_not_found");
+      const parked = await getRefundEffectOperation(deps.db, operationKey);
+      const target = parked?.provider_object_reference;
+      // A refund recorded without a submission of its own cannot be put back in line.
+      if (!parked || paymentId === null || paymentId !== parked.payment_id || !target) {
+        return record(deps.db, paymentId, refuse("refund_not_resumable"));
       }
+      if (parked.status !== "failed") return { outcome: "not-parked", refundId, status: parked.status };
 
       // Ask the processor before taking the payment's lock. A failed or unsettled answer changes nothing.
       let atProcessor: ProcessorPaymentRefunds | null = null;
@@ -579,18 +705,16 @@ export function createRefundRuntime(deps: RefundRuntimeDeps): RefundServices {
         atProcessor = null;
       }
 
-      const decision = await withPaymentLock(
-        deps.runPaymentTransaction,
-        paymentId,
-        async (transaction): Promise<ResumeParkedRefundOutcome> => {
+      return withPaymentLock(deps.runPaymentTransaction, paymentId, async (transaction) => {
+        const decide = async (): Promise<ResumeParkedRefundOutcome> => {
           const operation = await getRefundEffectOperation(transaction.db, operationKey, { lock: true });
-          if (!operation) return refuse("refund_not_found");
+          if (!operation) return refuse("refund_not_resumable");
           if (operation.status !== "failed") return { outcome: "not-parked", refundId, status: operation.status };
           const { state: refund } = await refundAggregate(transaction.eventStore).repository.load(streamId);
           const orderId = refund.orderIds[0];
           const amount = refund.amount;
           if (refund.refundId !== refundId || refund.paymentId !== paymentId || !amount || !orderId) {
-            return refuse("refund_not_found");
+            return refuse("refund_not_resumable");
           }
           const now = new Date().toISOString();
           const effect = { orderId, refundId };
@@ -604,15 +728,16 @@ export function createRefundRuntime(deps: RefundRuntimeDeps): RefundServices {
             return processorRefundReference;
           };
 
-          if (refund.status === "issued") {
-            return {
-              outcome: "completed",
-              refundId,
-              processorRefundReference: await closeAtProcessor(refund.processorRefundReference ?? target),
-            };
-          }
           if (!atProcessor) return refuse("refund_processor_state_unknown");
-          const [held, ...others] = atProcessor.refunds;
+          if (refund.status === "issued") {
+            // A refund recorded as issued is closed only while the processor still holds it.
+            const issuedAs = refund.processorRefundReference;
+            if (!issuedAs || !atProcessor.refunds.some((entry) => entry.processorRefundReference === issuedAs)) {
+              return refuse("refund_failed_after_issue");
+            }
+            return { outcome: "completed", refundId, processorRefundReference: await closeAtProcessor(issuedAs) };
+          }
+          const [held, ...others] = atProcessor.refunds.filter((entry) => entry.refundId === refundId);
           if (held) {
             // One request is held at most once, for its recorded amount. A refund recorded as refused
             // can be held only if it was sent again since, under the key an operator resumed it with.
@@ -626,23 +751,22 @@ export function createRefundRuntime(deps: RefundRuntimeDeps): RefundServices {
               processorRefundReference: await closeAtProcessor(held.processorRefundReference),
             };
           }
-          // The processor holds no refund for this request. Everything it has refunded on the payment
-          // must be recorded here, or be another request still on its way, before this one is sent.
+          // The processor holds no refund for this request. Every refund it does hold on the payment
+          // must be one recorded here before this one is sent. Totals are not enough: a refund made
+          // some other way can stand in for a recorded one of the same amount.
           const { state: payment } = await paymentAggregate(transaction.eventStore).repository.load(
             `payments.payment-${paymentId}`,
           );
-          const accountedFor = payment.refundRequests
-            .filter((request) => request.refundId !== refundId)
-            .reduce((total, request) => addMoney(total, request.amount), payment.refundedAmount);
-          if (compareMoney(atProcessor.refundedAmount, accountedFor) > 0) {
+          if (!everyProcessorRefundIsRecorded(atProcessor.refunds, payment, refundId)) {
             return refuse("refund_processor_unrecorded_refunds");
           }
 
           // The same key is kept only while repeating the first request is still safe and the
-          // processor has not refused it for good. Otherwise the confirmed absence of a refund makes
-          // a new recorded key safe. The amount never changes.
+          // processor has neither refused it for good nor refused the key itself. Otherwise the
+          // confirmed absence of a refund makes a new recorded key safe. The amount never changes.
           const sameKey =
             refund.status === "requested" &&
+            operation.error_message !== keyConflictParkReason(refundId) &&
             Date.now() - idempotencyKeyRecordedAt(operation) < REFUND_RESUBMISSION_WINDOW_MS;
           const idempotencyKey = sameKey
             ? operation.idempotency_key
@@ -655,35 +779,11 @@ export function createRefundRuntime(deps: RefundRuntimeDeps): RefundServices {
           if (!reopened) return { outcome: "not-parked", refundId, status: "pending" };
           await resumeParkedRefundEffect(transaction.db, { ...effect, now });
           return { outcome: "resumed", refundId, amount, idempotencyKey, newIdempotencyKey: !sameKey };
-        },
-      );
+        };
 
-      if (decision.outcome !== "not-parked") {
-        const refusedResume = decision.outcome === "refused";
-        await recordPaymentReconciliationRun(deps.db, {
-          reconciliationRunId: createId("rec"),
-          kind: "refund-resume",
-          checked: 1,
-          attention: refusedResume ? 1 : 0,
-          status: refusedResume ? "attention-required" : "completed",
-          summary: {
-            refund_id: refundId,
-            payment_id: paymentId,
-            outcome: decision.outcome,
-            code: refusedResume ? decision.code : null,
-            reason: refusedResume ? decision.reason : null,
-            operator_user_id: context.audit.performedByUserId,
-            idempotency_key: decision.outcome === "resumed" ? decision.idempotencyKey : null,
-            processor_refund_reference:
-              decision.outcome === "at-processor" || decision.outcome === "completed"
-                ? decision.processorRefundReference
-                : null,
-          },
-          startedAt,
-          completedAt: new Date().toISOString(),
-        });
-      }
-      return decision;
+        const decision = await decide();
+        return decision.outcome === "not-parked" ? decision : record(transaction.db, paymentId, decision);
+      });
     },
     projectors: [
       createProjectionHandlerSet({

@@ -797,7 +797,7 @@ export function classifyPaymentCreateRejection(status: number, body: unknown): P
 // Only an answer from Stripe gets here. A request without one has already thrown an error without a status.
 function parseStripeResponse<T>(response: Response, body: unknown, paymentCreate: boolean, pinned: boolean): T {
   if (!response.ok) {
-    const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
+    const code = stripeErrorCode(body);
     if (!paymentCreate && response.status === 400 && code === "dispute_evidence_page_limit_exceeded") {
       throw new ProviderAdapterError(
         "provider_declined",
@@ -2361,14 +2361,15 @@ export function createStripePaymentProcessorGateway(
           idempotencyKey: input.idempotencyKey ?? `payments:refund:${input.refundId}`,
         },
       ).catch((error: unknown) => {
+        if (!(error instanceof ProviderAdapterError) || error.providerStatus !== 400) throw error;
+        // Stripe holds this idempotency key for a request with other contents. It says nothing here
+        // about what that request did.
+        if (error.providerCode === idempotencyKeyReusedCode) {
+          throw ProviderAdapterError.idempotencyConflict(error.message, error.providerStatus);
+        }
         // Stripe answers 400 with one of these codes when it will never make this refund as sent.
         // Faults of access, rate or availability carry other statuses and stay open to a retry.
-        if (
-          error instanceof ProviderAdapterError &&
-          error.providerStatus === 400 &&
-          error.providerCode !== undefined &&
-          definitiveRefundRefusalCodes.has(error.providerCode)
-        ) {
+        if (error.providerCode !== undefined && definitiveRefundRefusalCodes.has(error.providerCode)) {
           throw ProviderAdapterError.definitiveRefusal(error.message, error.providerStatus, error.providerCode);
         }
         throw error;
@@ -2378,10 +2379,12 @@ export function createStripePaymentProcessorGateway(
         throw new Error("Stripe did not return a refund id.");
       }
 
+      const processorStatus = body.status?.trim() ?? "pending";
       return {
         processorName: "stripe",
         processorRefundReference: body.id,
-        processorStatus: body.status?.trim() ?? "pending",
+        processorStatus,
+        failureReason: refundFailureReason(body, processorStatus),
       };
     },
     async retrievePaymentRefunds(input) {
@@ -2395,8 +2398,12 @@ export function createStripePaymentProcessorGateway(
         : input.processorPaymentReference;
       if (!paymentIntentReference) return null;
 
-      const refunds: { processorRefundReference: string; amount: string; processorStatus: string }[] = [];
-      let refundedCents = 0n;
+      const refunds: {
+        refundId: string | null;
+        processorRefundReference: string;
+        amount: string;
+        processorStatus: string;
+      }[] = [];
       let cursor: string | undefined;
       for (let page = 0; page < 10; page += 1) {
         const query = new URLSearchParams({ payment_intent: paymentIntentReference, limit: "100" });
@@ -2411,17 +2418,17 @@ export function createStripePaymentProcessorGateway(
           if (!id || typeof id !== "string" || !Number.isSafeInteger(amount) || amount! <= 0 || !status) return null;
           // A refund Stripe failed or cancelled moved no money and does not stand in the way of another.
           if (status === "failed" || status === "canceled" || status === "cancelled") continue;
-          if (refund.metadata?.refund_id === input.refundId) {
-            if (refund.metadata.payment_id !== input.paymentId) return null;
-            refunds.push({
-              processorRefundReference: id,
-              amount: centsToMoneyAmount(BigInt(amount!)),
-              processorStatus: status,
-            });
-          }
-          refundedCents += BigInt(amount!);
+          const refundId = refund.metadata?.refund_id?.trim() || null;
+          // A refund carrying this request's id belongs to this payment, or the answer is not one to act on.
+          if (refundId === input.refundId && refund.metadata?.payment_id !== input.paymentId) return null;
+          refunds.push({
+            refundId,
+            processorRefundReference: id,
+            amount: centsToMoneyAmount(BigInt(amount!)),
+            processorStatus: status,
+          });
         }
-        if (!result.has_more) return { refunds, refundedAmount: centsToMoneyAmount(refundedCents) };
+        if (!result.has_more) return { refunds };
         const last = result.data.at(-1)?.id;
         if (!last || last === cursor) return null;
         cursor = last;
@@ -2682,6 +2689,15 @@ export function createStripePaymentProcessorGateway(
       return mapped;
     },
   };
+}
+
+// Stripe marks a reused idempotency key whose request differs from the first one by error type; it gives no code.
+const idempotencyKeyReusedCode = "idempotency_error";
+
+/** Stripe's error code. An error that has only the reused-idempotency-key type reads as that type. */
+function stripeErrorCode(body: unknown): unknown {
+  const error = (body as { error?: { code?: unknown; type?: unknown } } | null)?.error;
+  return error?.code ?? (error?.type === idempotencyKeyReusedCode ? idempotencyKeyReusedCode : undefined);
 }
 
 /**

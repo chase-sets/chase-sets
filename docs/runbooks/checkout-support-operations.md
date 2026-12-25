@@ -173,52 +173,92 @@ open. Resume the recorded refund instead (step 4).
    - `manual-review` means the refund is parked: Payments stopped submitting
      it and it waits for an operator. `failure_message` says why and
      `attempts` says how often it was submitted.
-2. A refund is parked in two cases. Every Payment reconciliation run reports a
-   parked refund as the attention item `payments:refund:<rfd_ id>` until it is
-   resolved, and its provider operation row is `failed` with the same reason.
+2. A refund is parked in four cases. Every Payment reconciliation run reports
+   each parked refund as the attention item `payments:refund:<rfd_ id>` until
+   it is resolved, and its provider operation row is `failed` with the same
+   reason. A run lists at most 100 parked refunds and then adds one item that
+   says how many more are waiting.
    - Refused: the processor answered that it will never make this refund as
      sent, for example because the charge is already refunded or disputed. The
      refund is recorded as failed and the buyer is emailed that it failed.
+   - Failed after it was accepted: the processor took the refund and then
+     failed or cancelled it, so the money did not reach the buyer. A refund not
+     yet recorded as issued is recorded as failed and the buyer is emailed. A
+     refund already recorded as issued stays as recorded; see step 7. Either
+     way a `payments_reconciliation_runs` row of kind
+     `refund-processor-failure` holds the processor's reason.
+   - Key held for another request: the processor answered that it holds the
+     refund's request key for different contents, so it will never take this
+     request under that key. No outcome is recorded and the buyer is not
+     emailed.
    - Unresolved: no answer was confirmed within 23 hours, after which the same
      request can no longer be repeated safely. Processor outages, timeouts,
      rate limits and access faults only ever end here. No outcome is recorded
-     and the buyer is not emailed.
+     and the buyer is not emailed. The processor stores its first answer to a
+     request key and repeats it, including a server error (5xx). A refund
+     whose first answer was a stored server error therefore gets that answer
+     on every submission, waits out the 23 hours, and then needs a resume,
+     which gives it a new key.
 3. Payments keeps the recorded amount reserved on the payment while the refund
    is parked, so later refunds for the same order cannot exceed what the buyer
    paid.
 4. To finish a parked refund, an operator holding `support.remedies.retry`
-   calls `POST /api/marketplace/admin/refunds/<rfd_ id>/resume`. The call
-   sends nothing itself. It asks the processor what it holds for the payment,
-   then answers with one of:
-   - `resumed`: the processor holds no refund for this request. The same
+   calls `POST /api/marketplace/admin/refunds/<rfd_ id>/resume` with a JSON
+   body `{"reason": "<why it is being resumed>"}` of at most 500 characters.
+   Without a reason the call answers HTTP 400 `validation_failed` and does
+   nothing. The call sends nothing itself. It asks the processor which refunds
+   it holds on the payment, then answers with one of:
+   - `resumed`: the processor holds no refund for this request, and every
+     refund it does hold on the payment is one Payments has recorded. The same
      refund, for the same amount, is back in line and the next reconciliation
      pass submits it. `newIdempotencyKey` is true when the first key could not
-     be reused (the processor refused it, or it is older than 23 hours).
+     be reused: the processor refused the request, failed the refund, holds
+     the key for another request, or the key is older than 23 hours.
    - `at-processor`: the processor already holds this refund for the recorded
      amount. The waiting records are closed and nothing is sent. The refund
      completes when the processor's report arrives; if it does not, ask the
      Payments owner to have the processor event redelivered.
-   - `completed`: the refund was already recorded as issued; the waiting
-     records are closed.
+   - `completed`: the refund was already recorded as issued and the processor
+     still holds it; the waiting records are closed.
    - `not-parked`: there was nothing to resume.
    - HTTP 409 `refund_processor_state_unknown`: the processor could not
      confirm what it holds. Nothing changed. Try again later.
-   - HTTP 409 `refund_processor_mismatch` or
-     `refund_processor_unrecorded_refunds`: what the processor holds does not
-     match what is recorded. Nothing changed. Escalate to the Payments owner
-     and do not retry until it is explained.
-   - HTTP 404 `refund_not_found`: no parked refund is recorded under that id.
-5. Each resume is recorded in `payments_reconciliation_runs` with kind
-   `refund-resume`, the operator, the outcome and the key in use. Record the
-   run id on the support request.
+   - HTTP 409 `refund_processor_unrecorded_refunds`: the processor holds a
+     refund on this payment that Payments has no record of, for example one
+     made by hand at the processor. Payments matches each refund the processor
+     holds to a recorded refund by its processor reference or its refund id,
+     never by amount alone. One that matches nothing may already have paid
+     this refund, so nothing is sent for the payment. Nothing changed.
+     Escalate to the Payments owner and do not retry until it is explained.
+   - HTTP 409 `refund_processor_mismatch`: the processor holds a refund for
+     this request that differs from what is recorded. Nothing changed.
+     Escalate to the Payments owner.
+   - HTTP 409 `refund_failed_after_issue`: see step 7.
+   - HTTP 409 `refund_not_resumable`: the refund is recorded but has no parked
+     submission to put back in line, for example one that failed under an
+     earlier release. Nothing changed. Escalate to the Payments owner.
+   - HTTP 404 `refund_not_found`: no refund is recorded under that id.
+5. Each resume of a recorded refund is written to
+   `payments_reconciliation_runs` with kind `refund-resume`, together with the
+   decision itself: the operator, the reason given, the outcome and the key in
+   use. Record the run id on the support request.
 6. A refund whose resumed request is refused again is parked again without a
    second buyer email. Do not resume it repeatedly; escalate to the Payments
    owner with the processor's reason from `failure_message`.
-7. An order event whose refund cannot be reserved at all, for example because
+7. A refund that was recorded as issued and that the processor then failed has
+   had its seller reversal and its order refund recorded although the buyer
+   was not paid. It is parked for attention and cannot be put back in line: a
+   resume answers `refund_failed_after_issue` while the processor no longer
+   holds it. Escalate to the Payments owner with the
+   `refund-processor-failure` run. Do not refund it by hand before they answer.
+8. An order event whose refund cannot be reserved at all, for example because
    the payment has no processor reference, blocks that order's stream in the
    refund effect projection. Correct the cause, then use the blocked-stream
    retry. A refund that only arrived before its payment was captured is
    delivered again by itself.
-8. After a rollback to a release from before this procedure, refunds that are
+9. After a rollback to a release from before this procedure, refunds that are
    still waiting are not submitted and are not marked finished. They continue
    after the roll-forward. Parked refunds stay parked.
+10. The processor reports a refund it failed through its `refund.failed` and
+    `refund.updated` events. Both must be enabled on the Payments webhook
+    endpoint; the endpoint check lists an event that is not.

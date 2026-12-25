@@ -156,7 +156,7 @@ import {
   refundEffectOperationKey,
   submitRefundEffectOperation,
 } from "../../refunds/api/runtime";
-import { recordRefundEffectAtProcessor } from "../../refunds/integrations/refund-effect-retry";
+import { recordRefundEffectAtProcessor, refundFailedAtProcessor } from "../../refunds/integrations/refund-effect-retry";
 import {
   fraudRefundOperationKey,
   revokedGrantDetachOperationKey,
@@ -3093,14 +3093,14 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       }
 
       // A parked refund stays in every pass's attention until an operator resumes it or the processor reports it.
-      for (const parked of await listParkedRefundEffectOperations(deps.db)) {
-        if (reportedOperationKeys.has(parked.operation_key)) continue;
-        attentionItems.push({
-          kind: "provider-operation",
-          payment_id: parked.payment_id,
-          operation_key: parked.operation_key,
-          reason: parked.error_message ?? "Refund is parked until an operator resumes it.",
-        });
+      const parkedRefunds = await listParkedRefundEffectOperations(deps.db);
+      for (const parked of parkedRefunds.listed) {
+        if (parked.operation_key && reportedOperationKeys.has(parked.operation_key)) continue;
+        attentionItems.push({ kind: "provider-operation", ...parked });
+      }
+      // The list is capped, so a pass that leaves parked refunds out says how many.
+      if (parkedRefunds.unlisted) {
+        attentionItems.push({ kind: "provider-operation", ...parkedRefunds.unlisted });
       }
 
       const result = {
@@ -3275,7 +3275,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             return { received: true, ignored: false };
           }
           if (webhookEvent.kind === "payment-refunded" && webhookEvent.processorStatus !== "succeeded") {
-            return { received: true, ignored: true };
+            return refundFailedAtProcessor(transaction, refundAggregate(deps.eventStore), webhookEvent, context);
           }
 
           const paymentId =

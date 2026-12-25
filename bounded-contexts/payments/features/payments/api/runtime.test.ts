@@ -1533,6 +1533,13 @@ describe("payment runtime", () => {
     let sequence = 0;
     return {
       writes,
+      /** The reconciliation records left for a refund the processor accepted and then failed. */
+      processorFailureRuns: () =>
+        db.query.mock.calls.filter(
+          ([sql, values]) =>
+            String(sql).includes("INSERT INTO payments_reconciliation_runs") &&
+            values?.[1] === "refund-processor-failure",
+        ),
       // The provider operation of a refund, as distinct from the one that created the payment.
       refundOperationWrites: () =>
         writes("payments_provider_operations").filter(([, values]) =>
@@ -1610,7 +1617,6 @@ describe("payment runtime", () => {
 
   it.each([
     ["pending", { processorStatus: "pending" }],
-    ["failed", { processorStatus: "failed" }],
     ["wrong amount", { amount: "2.00" }],
     ["unsupported currency", { currencyCode: null }],
     ["wrong orders", { orderIds: ["ord_other" as OrderId] }],
@@ -1619,6 +1625,25 @@ describe("payment runtime", () => {
     await expect(deliver(overrides)).resolves.toMatchObject({ ignored: true });
     expect(facts()).toEqual([]);
     expect(await state()).toMatchObject({ refundedAmount: "0.00", refundRequests: [{ amount: "3.00" }] });
+    await deliver();
+    await deliver();
+    expect(await state()).toMatchObject({ refundedAmount: "3.00", refundRequests: [] });
+    expect(facts()).toEqual(["payments.refund-issued", "payments.payment-refunded"]);
+  });
+
+  it("records a requested refund the processor reports as failed, keeps its hold and still takes a matching success", async () => {
+    const { deliver, state, refundState, facts, processorFailureRuns } = await refundWebhookFixture(true);
+    const failed = { processorStatus: "failed", failureCode: "declined" } as const;
+
+    await expect(deliver(failed)).resolves.toMatchObject({ ignored: false });
+
+    expect(await refundState()).toMatchObject({ status: "failed", failureCode: "declined", amount: "3.00" });
+    expect(facts()).toEqual([]);
+    expect(await state()).toMatchObject({ refundedAmount: "0.00", refundRequests: [{ amount: "3.00" }] });
+    // It is put in front of an operator once, however often the processor reports it.
+    await expect(deliver(failed)).resolves.toMatchObject({ ignored: true });
+    expect(processorFailureRuns()).toHaveLength(1);
+
     await deliver();
     await deliver();
     expect(await state()).toMatchObject({ refundedAmount: "3.00", refundRequests: [] });
@@ -5087,6 +5112,40 @@ describe("payment runtime", () => {
       ]);
     }
     expect(reconciliationSummaries).toEqual([first, second]);
+  });
+
+  it("says how many parked refunds a pass could not list", async () => {
+    const parked = {
+      operation_key: "payments:refund:rfd_synthetic_parked",
+      payment_id: "pay_synthetic_refund",
+      error_message: "Refund rfd_synthetic_parked is parked.",
+      total: "103",
+    };
+    const { db } = createReconciliationDb({ parkedRefundOperations: () => [parked] });
+    const services = createPaymentRuntime({
+      eventStore: createUnusedEventStore(),
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      processorGateway: createProcessorGateway(),
+    });
+
+    const result = await services.scanPaymentsNeedingReconciliation({ claimOwnerId: "synthetic_worker" }, context);
+
+    expect(result).toMatchObject({ attention: 2 });
+    expect(result.attention_items).toEqual([
+      {
+        kind: "provider-operation",
+        payment_id: "pay_synthetic_refund",
+        operation_key: "payments:refund:rfd_synthetic_parked",
+        reason: parked.error_message,
+      },
+      {
+        kind: "provider-operation",
+        payment_id: null,
+        operation_key: null,
+        reason: "102 more parked refunds are waiting for an operator and are not listed here.",
+      },
+    ]);
   });
 
   it("reports a refund once on the pass that parks it", async () => {

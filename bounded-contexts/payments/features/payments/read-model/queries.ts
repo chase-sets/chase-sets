@@ -1636,13 +1636,25 @@ export async function getRefundEffectOperation(
   return result.rows[0] ?? null;
 }
 
-/** Refunds that stopped being submitted and wait for an operator, oldest first. */
+/** One parked refund, or the parked refunds a capped list left out, as a reconciliation pass reports it. */
+export type ParkedRefundAttention = Readonly<{
+  payment_id: string | null;
+  operation_key: string | null;
+  reason: string;
+}>;
+
+/**
+ * Refunds that stopped being submitted and wait for an operator, oldest first. The list is capped;
+ * `unlisted` says how many more are waiting when it was cut short, so none goes unreported.
+ */
 export async function listParkedRefundEffectOperations(
   db: PgQueryable,
   limit = 100,
-): Promise<Pick<PaymentProviderOperationRow, "operation_key" | "payment_id" | "error_message">[]> {
-  const result = await db.query<Pick<PaymentProviderOperationRow, "operation_key" | "payment_id" | "error_message">>(
-    `SELECT operation_key, payment_id, error_message
+): Promise<Readonly<{ listed: readonly ParkedRefundAttention[]; unlisted: ParkedRefundAttention | null }>> {
+  const result = await db.query<
+    Pick<PaymentProviderOperationRow, "operation_key" | "payment_id" | "error_message"> & { total: number | string }
+  >(
+    `SELECT operation_key, payment_id, error_message, count(*) OVER () AS total
      FROM payments_provider_operations
      WHERE status = 'failed'
        AND operation_kind = 'refund-effect'
@@ -1650,7 +1662,44 @@ export async function listParkedRefundEffectOperations(
      LIMIT $1`,
     [Math.max(1, Math.min(limit, 500))],
   );
-  return result.rows;
+  const more = Number(result.rows[0]?.total ?? 0) - result.rows.length;
+  return {
+    listed: result.rows.map((row) => ({
+      payment_id: row.payment_id,
+      operation_key: row.operation_key,
+      reason: row.error_message ?? "Refund is parked until an operator resumes it.",
+    })),
+    unlisted:
+      more > 0
+        ? {
+            payment_id: null,
+            operation_key: null,
+            reason: `${more} more parked ${more === 1 ? "refund is" : "refunds are"} waiting for an operator and ${more === 1 ? "is" : "are"} not listed here.`,
+          }
+        : null,
+  };
+}
+
+/**
+ * Parks a refund's provider operation after the processor accepted the refund and then failed it.
+ * The operation points at the payment again, so a resumed submission is sent against the payment.
+ */
+export async function parkSubmittedRefundEffectOperation(
+  db: PgQueryable,
+  operation: Readonly<{ operationKey: string; targetReference: string; errorMessage: string; parkedAt: string }>,
+) {
+  await db.query(
+    `UPDATE payments_provider_operations
+     SET status = 'failed',
+         provider_object_reference = $2,
+         error_message = $3,
+         completed_at = $4,
+         updated_at = $4
+     WHERE operation_key = $1
+       AND operation_kind = 'refund-effect'
+       AND status = 'succeeded'`,
+    [operation.operationKey, operation.targetReference, operation.errorMessage, operation.parkedAt],
+  );
 }
 
 /** Ends a refund's provider operation, pending or parked, once the processor is known to hold the refund. */
