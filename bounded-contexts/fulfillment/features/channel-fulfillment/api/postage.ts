@@ -124,6 +124,7 @@ export type UnfinishedLabelPurchase = Readonly<{
     | "outcome-unknown"
     | "refund-undecided"
     | "label-refunded"
+    | "close-unfinished"
     | "charged-after-hold-ended"
     | "confirmation-unreadable"
     | "label-not-recorded"
@@ -1721,7 +1722,7 @@ export function createChannelPostage(deps: Deps) {
 
   type PurchaseFollowUp = Readonly<{
     /**
-     * `finished`: closed, charged or, for a label the carrier refunded first, not bought. `waiting`:
+     * `finished`: closed, charged or, when there is no label to pay for, without a charge. `waiting`:
      * someone else has it, or the carrier shows no label yet or has not decided its refund.
      */
     state: "finished" | "waiting" | "left";
@@ -1729,14 +1730,21 @@ export function createChannelPostage(deps: Deps) {
     detail?: string;
   }>;
 
+  /** What closing a purchase without a charge came to. One that did not close is closed by a later pass. */
+  function closing(closed: boolean, closedReason: string): PurchaseFollowUp {
+    if (!closed) return { state: "left", problem: "close-unfinished" };
+    return { state: "finished", ...(closedReason === refundedBeforeCharge ? { problem: "label-refunded" } : {}) };
+  }
+
   /**
    * Takes one purchase no request finished as far as it goes without buying. A bought label is
    * charged and its purchase closed. One of unknown outcome is only asked about, on its one
    * shipment: a label there is recorded and charged, unless the carrier refunded it or is deciding
-   * a refund, and without one it stays as it is, because a slow purchase may still finish. The
-   * purchase is claimed first, as a seller's own request claims
-   * it, so the two never finish it together, and the charge is keyed by the purchase, so it is made
-   * once. A hold that ended before the charge does not stop it, as when the seller finishes it.
+   * a refund, and without one it stays as it is, because a slow purchase may still finish. One that
+   * began to close without a charge only finishes closing. The purchase is claimed first, as a
+   * seller's own request claims it, so the two never finish it together, and the charge is keyed by
+   * the purchase, so it is made once. A hold that ended before the charge does not stop it, as when
+   * the seller finishes it.
    */
   async function followPurchase(
     found: PostageOperationAuthority,
@@ -1754,7 +1762,9 @@ export function createChannelPostage(deps: Deps) {
         ? await operations.claimFinalization(operation)
         : operation.status === "ambiguous"
           ? await operations.claimAmbiguous(operation)
-          : null;
+          : operation.status === "reserved" && operation.closed_reason
+            ? await operations.claimReserved(operation)
+            : null;
     // A request of the seller's holds it now, or finished it since it was listed.
     if (!claim) return { state: "waiting" };
     // Claiming it moved it to the back of the sweep's list, so one that cannot be finished never
@@ -1767,6 +1777,8 @@ export function createChannelPostage(deps: Deps) {
       const confirmed = await confirmedPurchase(claim, confirmations);
       if (!confirmed) return await leave("confirmation-unreadable");
       const { pkg, payer } = confirmed;
+      if (claim.status === "reserved" && claim.closed_reason)
+        return closing(await closeUnbought(claim, pkg, payer, claim.closed_reason), claim.closed_reason);
       if (claim.status === "provider-succeeded") {
         const label = claim.provider_result_json as BoughtPostageLabel | null;
         if (!label) return await leave("label-not-recorded");
@@ -1787,13 +1799,10 @@ export function createChannelPostage(deps: Deps) {
       const settled = await settleFound(claim, found, pkg, payer);
       if (settled.outcome === "refund-undecided")
         return { state: "waiting", ...(old ? { problem: "refund-undecided" as const } : {}) };
+      if (settled.outcome === "refunded") return closing(settled.closed, refundedBeforeCharge);
       return {
         state: settled.closed ? "finished" : "waiting",
-        ...(settled.outcome === "refunded"
-          ? { problem: "label-refunded" as const }
-          : settled.unheld
-            ? { problem: "charged-after-hold-ended" as const }
-            : {}),
+        ...(settled.unheld ? { problem: "charged-after-hold-ended" as const } : {}),
       };
     } catch (error) {
       // Only what kind of failure it was: a provider's or a wallet's message could carry an address.
@@ -2161,7 +2170,8 @@ export function createChannelPostage(deps: Deps) {
 
     /**
      * Finishes the label purchases no request of the seller's finished: one bought and not yet
-     * charged, and one whose outcome was never checked because the seller did not come back. It
+     * charged, one whose outcome was never checked because the seller did not come back, and one
+     * that began to close without a charge and stopped before its money was back. It
      * charges what the carrier already sold and never buys. It follows at most a fixed number each
      * time, the longest untouched first, and names every one it could not finish.
      */
