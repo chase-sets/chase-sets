@@ -5,6 +5,7 @@ import * as contract from "../domain/connector-background-contract";
 import * as custody from "../domain/extension-credential-custody";
 import * as records from "../domain/extension-records";
 import * as externalPairing from "../domain/connector-external-pairing";
+import * as failure from "../domain/connector-failure";
 import * as pairing from "../domain/connector-pairing";
 import * as identity from "../domain/identity";
 import type { createConnectorBackground } from "../domain/connector-background";
@@ -39,6 +40,7 @@ export function mutatedBackground(
     "./extension-credential-custody": custody,
     "./extension-records": records,
     "./connector-external-pairing": externalPairing,
+    "./connector-failure": failure,
     "./connector-pairing": pairing,
     "./identity": identity,
   };

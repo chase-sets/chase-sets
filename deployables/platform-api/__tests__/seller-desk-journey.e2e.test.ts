@@ -403,7 +403,10 @@ describe("Seller Desk full-journey acceptance gate @seller-desk-journey", () => 
       reviews: {},
       sellerAttentionQueue,
     };
-    const fulfillmentServices = { shipments: shipmentServices };
+    const fulfillmentServices = {
+      channelFulfillment: { shippingPreferences: {} },
+      shipments: shipmentServices,
+    };
 
     const app = buildPlatformApiApp(
       createRuntime(
