@@ -471,10 +471,7 @@ async fn a_purchase_asks_once_and_says_when_nothing_was_bought() {
         (cut, Error::Unreachable),
     ] {
         let (label, requests) = buys(&order(), vec![ok(&rated()), last]).await;
-        assert_eq!(
-            (label, requests.len()),
-            (Err(Unsold::Unknown(error)), 2)
-        );
+        assert_eq!((label, requests.len()), (Err(Unsold::Unknown(error)), 2));
     }
 }
 
