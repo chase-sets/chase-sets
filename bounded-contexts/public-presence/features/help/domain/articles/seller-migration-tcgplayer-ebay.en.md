@@ -69,16 +69,16 @@ The seller-facing flow is [Inventory imports](/account/inventory/imports). You c
 
 ## Move TCGplayer inventory
 
-1. Export your TCGplayer inventory as CSV and keep the provider's `TCGplayer SKU` or `Product ID` columns in the file. Include `Condition`, `Quantity`, and `TCG Marketplace Price` when you want stock, condition, and a starting listing price carried into review.
+1. Export your TCGplayer inventory as CSV and keep the provider's `TCGplayer SKU` or `Product ID` columns in the file. Include `Condition`, `Quantity`, `TCG Marketplace Price`, and `Currency`, so that stock, condition, and a starting listing price carry into review.
 2. Open [Inventory imports](/account/inventory/imports), choose **TCGplayer CSV**, choose **Replace stock** for an exact inventory export, select a storage location, and upload the file.
 3. Review the rows. Chase Sets tries `TCGplayer SKU` first and falls back to `Product ID`. A `Product ID` row still needs an inferable condition or another option choice before it can pass. An unmapped reference stays in review instead of being guessed.
 4. Choose **Import ready rows**. If a row includes a listing price, its currency and a quantity cap, the import can create a **draft** listing alongside the inventory item. Publishing is a separate action in [your listings](/account/listings), so inspect the draft before it goes live.
 
 The importer also carries a `Seller SKU` when present. When it is absent in a TCGplayer row, the source SKU is used as the account SKU candidate; keep your own SKU scheme stable if you plan to reprice by SKU later.
 
-A row with a price also needs a currency. If your file has a price column but no `Currency` column, add one with a code such as `USD`, or clear the prices. Otherwise those rows stay in review.
+Every row with stock needs both a price and a currency. If your file has no `Currency` column, add one with a code such as `USD`. For a sold-out row with a quantity of 0, or a row that takes stock away, leave both the price and the currency blank. Rows that do not follow these rules stay in review and are not imported.
 
-An unedited TCGplayer inventory and pricing export, with columns such as `TCGplayer Id`, `Total Quantity`, and `Add to Quantity`, is read for stock only. Upload it with **Replace stock**. Its prices are not carried into draft listings, and custom listings that have no TCGplayer SKU are skipped.
+An unedited TCGplayer inventory and pricing export, with columns such as `TCGplayer Id`, `Total Quantity`, and `Add to Quantity`, is the exception. It is read for stock only, so it needs no currency and you can leave its prices as they are. Upload it with **Replace stock**. Its prices are not carried into draft listings, and custom listings that have no TCGplayer SKU are skipped.
 
 ## Move eBay inventory
 
@@ -87,7 +87,7 @@ An unedited TCGplayer inventory and pricing export, with columns such as `TCGpla
 3. Review the rows. The eBay profile tries listing and variation references, then seller SKU, catalog identifiers, and GTIN candidates. Condition is used for selected-option inference when available. Rows that do not match stay in review for correction.
 4. Choose **Import ready rows**, then review any resulting drafts in [your listings](/account/listings). The import does not silently publish an eBay row as a Chase Sets listing.
 
-Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like `1.23E+11`. Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The currency rule for prices is the same as for TCGplayer files.
+Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like `1.23E+11`. Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The price and currency rules are the same as for TCGplayer files: both for a row with stock, neither for a sold-out row.
 
 ## Reprice listings in bulk
 

@@ -35,7 +35,7 @@ If your issue is instead about the item — it never arrived, arrived damaged, o
 
 ## What to include
 
-A payment problem asks you for the charge reference or the payment error you saw, or a refund reference if your question is about a refund. One of these is enough to open the request, and it lets support and the payment team trace the exact charge without a back-and-forth.
+You can open a payment problem without a reference. After you open it, the case asks for the charge reference or the payment error you saw, or a refund reference if your question is about a refund. One of these is enough, and it helps support and the payment team trace the exact charge.
 
 ## How it is handled
 
