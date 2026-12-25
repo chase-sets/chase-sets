@@ -73,6 +73,70 @@ describe("return intake API authorization", () => {
     expect(completeFacilityIntake).not.toHaveBeenCalled();
   });
 
+  const expected = {
+    outcome: "resolved",
+    shipment: { return_shipment_id: "rsh_1", remedy_id: "rmd_1" },
+  };
+  const post = (service: ReturnType<typeof services>, action: string, body: Record<string, unknown>) =>
+    appWithActor(service, ["return-intake.manage"]).request(`/operations/return-intake/rsh_1/${action}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ facilityId: "fac_east", ...body }),
+    });
+
+  it.each([
+    ["missing", undefined, "The idempotency key is required."],
+    ["over 200 characters", "k".repeat(201), "The idempotency key must be 200 characters or fewer."],
+    ["not storable", "rii\u0000_1", "The idempotency key contains characters that cannot be used."],
+  ])("refuses an intake whose key is %s", async (_name, idempotencyKey, message) => {
+    const completeFacilityIntake = vi.fn();
+    const service = services({ completeFacilityIntake, resolveForIntake: vi.fn(async () => expected) });
+    const response = await post(service, "complete", { idempotencyKey });
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: { code: "validation_failed", message } });
+    expect(service.verifyEvidence).not.toHaveBeenCalled();
+    expect(completeFacilityIntake).not.toHaveBeenCalled();
+  });
+
+  it("passes the key of an intake form on as it was sent", async () => {
+    const completeFacilityIntake = vi.fn(async () => ({ version: 4, state: { facilityIntake: {} }, newEvents: [] }));
+    const service = services({ completeFacilityIntake, resolveForIntake: vi.fn(async () => expected) });
+    const idempotencyKey = "rii_01JZ6DKP7S7Z4AZ5N5E6K7M8N9";
+    expect((await post(service, "complete", { idempotencyKey })).status).toBe(200);
+    expect(completeFacilityIntake).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: expect.objectContaining({
+          intake: expect.objectContaining({ idempotencyKey }),
+          metadata: expect.objectContaining({ idempotencyKey }),
+        }),
+      }),
+    );
+  });
+
+  it("limits a correction id the caller sends and makes one when there is none", async () => {
+    const commandHandler = vi.fn(async (_input: unknown) => ({ version: 5 }));
+    const service = services({
+      commandHandler,
+      streamIdFor: vi.fn((id: string) => `fulfillment.return-shipment-${id}`),
+      resolveForIntake: vi.fn(async () => expected),
+    });
+    const refused = await post(service, "corrections", { reason: "Wrong owner", correctionId: "k".repeat(201) });
+    expect(refused.status).toBe(400);
+    await expect(refused.json()).resolves.toEqual({
+      error: { code: "validation_failed", message: "The correction id must be 200 characters or fewer." },
+    });
+    expect(commandHandler).not.toHaveBeenCalled();
+
+    expect((await post(service, "corrections", { reason: "Wrong owner" })).status).toBe(200);
+    expect(commandHandler).toHaveBeenCalledWith(
+      expect.objectContaining({
+        command: expect.objectContaining({
+          metadata: expect.objectContaining({ idempotencyKey: expect.stringMatching(/^ric_/) }),
+        }),
+      }),
+    );
+  });
+
   it("stops serving evidence at the retention boundary", async () => {
     const getEvidence = vi.fn();
     const service = services({

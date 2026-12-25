@@ -144,7 +144,8 @@ pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, clock: Clock, viewer: &'a Viewer, scre
             </RecordList>
         }
         if !past.is_empty() {
-            <Fold title={p.account_pages_team_past()} note={None} open={false}>
+            let count = p.account_pages_team_past_count(past.len()).to_string();
+            <Fold title={p.account_pages_team_past()} note={Some(count.as_str())} open={false}>
                 <ul class={Past}>
                     for invitation in &past {
                         <li>

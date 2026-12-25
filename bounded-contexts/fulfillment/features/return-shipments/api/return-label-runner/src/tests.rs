@@ -30,9 +30,11 @@ fn requested(policy: Value) -> Fact {
 
 fn ready() -> Fact {
     let payload = json!({
+        "postageProviderName": PROVIDER,
+        "postageProviderMode": "production",
         "postageProviderShipmentId": "shp_1",
         "postageProviderLabelId": "pl_1",
-        "trackingIdentifier": "9400",
+        "trackingIdentifier": "9400 1 ab",
     });
     fact("label-ready.v1", payload)
 }
@@ -58,8 +60,9 @@ fn a_waiting_return_is_voided_and_expired_as_the_incumbent_does() {
     let label = state.bought().unwrap();
     assert_eq!(
         (&*label.shipment_id, &*label.label_id, &*label.tracking),
-        ("shp_1", "pl_1", "9400")
+        ("shp_1", "pl_1", "9400 1 ab")
     );
+    assert_eq!(state.account(), (Some(PROVIDER), Some("production")));
     let voided = json!({
         "returnShipmentId": "rsh_1",
         "refundStatus": "submitted",
@@ -204,6 +207,90 @@ fn a_found_label_is_attached_to_a_return_that_still_wants_one() {
 }
 
 #[test]
+fn a_return_knows_the_label_it_has_or_gave_up() {
+    let label = |shipment_id: &str, label_id: &str, tracking: &str| Bought {
+        shipment_id: shipment_id.into(),
+        label_id: label_id.into(),
+        tracking: tracking.into(),
+    };
+    for (known, label) in [
+        (true, label("shp_1", "pl_2", "2")),
+        (true, label("shp_2", "pl_1", "2")),
+        (true, label("shp_2", "pl_2", " 94001AB\u{a0}")),
+        (false, label("shp_2", "pl_2", "9400")),
+        (false, label("shp_2", "pl_2", " ")),
+    ] {
+        for then in [
+            vec![],
+            vec![moved("label-voided.v1"), moved("cancelled.v1")],
+        ] {
+            let mut history = vec![requested(json!("p")), ready()];
+            history.extend(then);
+            let state = Return::read(&history).unwrap();
+            assert_eq!(state.knows(&label), known, "{label:?}");
+        }
+        assert!(!read([]).knows(&label));
+    }
+    // Nothing is no code, on either side.
+    let mut uncoded = ready();
+    uncoded.payload["trackingIdentifier"] = Value::Null;
+    assert!(!read([uncoded]).knows(&label("shp_2", "pl_2", " ")));
+}
+
+#[test]
+fn support_is_told_once_why_a_label_may_stay_paid_for() {
+    let marks = Marks {
+        causation: "return-shipment:rsh_1:void-unused-label:shp_2:why",
+        key: "return-shipment:rsh_1:void-unused-label:shp_2",
+        policy: None,
+    };
+    let tell = |state: &Return, why| state.unsettled(why, &marks, (" easypost ", "test"), AT);
+    let every = [
+        Unsettled::Refused,
+        Unsettled::AccountChanged,
+        Unsettled::Unconfirmed,
+    ];
+    for why in every {
+        let ended = read([moved("cancelled.v1")]);
+        let told = json!({
+            "returnShipmentId": "rsh_1",
+            "failureReason": why.reason(),
+            "failureDetail": why.detail(),
+            "postageProviderName": "easypost",
+            "postageProviderMode": "test",
+            "metadata": {
+                "correlationRemedyId": "rem_1",
+                "causationId": "return-shipment:rsh_1:void-unused-label:shp_2:why",
+                "idempotencyKey": "return-shipment:rsh_1:void-unused-label:shp_2",
+                "policyVersion": "returns-3",
+            },
+            "failedAt": AT,
+        });
+        let event = tell(&ended, why).unwrap().unwrap();
+        assert_eq!(event, (LABEL_FAILED, told));
+        // It says it once, and another reason after it.
+        let mut state = ended;
+        state.apply(event.0, &event.1).unwrap();
+        for other in every {
+            assert_eq!(tell(&state, other).unwrap().is_none(), other == why);
+        }
+        // A return that awaits a label can still use this one.
+        let waits = tell(&read([]), why);
+        assert_eq!(waits.is_ok(), why == Unsettled::Unconfirmed);
+        assert_eq!(tell(&Return::default(), why), Err(Refused));
+        for own in [
+            read([ready()]),
+            read([ready(), moved("label-voided.v1"), moved("cancelled.v1")]),
+        ] {
+            assert!(!own.hears());
+            assert_eq!(tell(&own, why), Ok(None));
+        }
+    }
+    assert!(read([]).hears() && read([moved("expired.v1")]).hears());
+    assert!(!Return::default().hears());
+}
+
+#[test]
 fn a_request_names_its_policy_or_takes_the_default_and_must_name_its_remedy() {
     let policy = |policy: Value| {
         let state = Return::read(&[requested(policy)])?;
@@ -255,6 +342,22 @@ fn the_facts_and_words_are_the_incumbent_s() {
             .count(),
         2
     );
+    let common = include_str!("../../../domain/common.ts");
+    for why in [
+        Unsettled::Refused,
+        Unsettled::AccountChanged,
+        Unsettled::Unconfirmed,
+    ] {
+        assert!(common.contains(&format!("\"{}\"", why.reason())), "{why:?}");
+        let (_, detail) = purchase
+            .split_once(&format!("  \"{}\":", why.reason()))
+            .unwrap();
+        let detail = detail.trim_start();
+        assert!(
+            detail.starts_with(&format!("\"{}\",", why.detail())),
+            "{why:?}"
+        );
+    }
 }
 
 #[cfg(feature = "native-postgres")]
@@ -267,7 +370,25 @@ mod sql {
     fn the_statements_are_the_incumbent_s() {
         let operations =
             include_str!("../../../read-model/label-operations.ts").replace("\r\n", "\n");
-        for sql in [RESERVE, SUCCEEDED, FAILED] {
+        // Only the columns the void of an unused label is settled from are returned.
+        let (open, _) = OPEN.rsplit_once("RETURNING").unwrap();
+        let (claim, _) = CLAIM.split_once("RETURNING").unwrap();
+        let since = |wait: &str| format!("$1::text::timestamptz - interval '{wait}'");
+        let claim = claim
+            .replace(&since("48 hours"), "$7")
+            .replace(
+                &format!("due.updated_at <= {}", since("5 minutes")),
+                "$6::boolean AND due.updated_at <= $4",
+            )
+            .replace(
+                &format!("due.updated_at <= {}", since("24 hours")),
+                "$6::boolean AND due.updated_at <= $5",
+            );
+        let answer = ANSWER
+            .replace("$2::text::timestamptz", "$2")
+            .replace("::text::timestamptz", "::timestamptz");
+        assert!(operations.contains(&answer), "{answer}");
+        for sql in [RESERVE, SUCCEEDED, PROVIDER_SUCCEEDED, FAILED, open, &claim] {
             let untyped = sql
                 .replace("::text::timestamptz", "")
                 .replace("::text::jsonb", "::jsonb");
@@ -286,12 +407,15 @@ mod sql {
         assert!(STALE_PURCHASES.contains("- interval '30 minutes'"));
         let purchase = include_str!("../../label-purchase.ts");
         assert!(purchase.contains("const unknownPurchaseWaitMs = 30 * 60 * 1000;"));
+        assert!(STALE_PURCHASES.contains("- interval '48 hours'"));
+        assert!(purchase.contains("const undecidedRefundWaitMs = 24 * 60 * 60 * 1000;"));
+        assert!(purchase.contains("const replacedAccountWaitMs = 48 * 60 * 60 * 1000;"));
     }
 
     #[test]
     fn the_words_kept_with_an_operation_are_the_incumbent_s() {
         let purchase = include_str!("../../label-purchase.ts");
-        for why in [VOID_FAILED, VOID_REJECTED, NOT_PURCHASED] {
+        for why in [VOID_FAILED, VOID_REJECTED, NOT_PURCHASED, ELSEWHERE] {
             assert!(purchase.contains(&format!("\"{why}\"")), "{why}");
         }
         for id in [

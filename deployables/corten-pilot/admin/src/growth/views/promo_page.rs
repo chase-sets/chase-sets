@@ -182,7 +182,7 @@ fn RowActions<'a>(t: Gro, message: &'a Message) -> impl Render {
                 </button>
             </form>
             <a class={small::outline()} href={open(true)}>{t.promo_edit_action()}</a>
-            <a class={small::destructive()} href={open(false)}>{t.promo_delete_action()}</a>
+            <a class={small::outline()} href={open(false)}>{t.promo_delete_action()}</a>
         </div>
     }
 }

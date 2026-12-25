@@ -178,6 +178,22 @@ describe("return-intake MCP source-call contract coverage", () => {
     );
   });
 
+  it("refuses a correction id over 200 characters, because it is the correction's key", async () => {
+    const fake = services();
+    const handlers = createFulfillmentReturnIntakeMcpHandlers(fake);
+    await expect(
+      handlers.toolHandlers["fulfillment.correct-return-intake"]?.(
+        request({
+          facilityId: "fac_east",
+          returnShipmentId: "rsh_01",
+          correctionId: "k".repeat(201),
+          reason: "Re-label package",
+        }),
+      ),
+    ).rejects.toThrow("The correction id must be 200 characters or fewer.");
+    expect(fake.commandHandler).not.toHaveBeenCalled();
+  });
+
   it("records an unidentified package through evidence verification and the attributed command", async () => {
     const fake = services();
     const handlers = createFulfillmentReturnIntakeMcpHandlers(fake);

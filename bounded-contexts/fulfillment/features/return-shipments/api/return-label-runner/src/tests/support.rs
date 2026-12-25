@@ -396,6 +396,18 @@ mod sql {
     }
 
     #[test]
+    fn what_the_carrier_said_is_kept_as_the_incumbent_keeps_it() {
+        let purchase = include_str!("../../../label-purchase.ts");
+        let answered = "The postage provider answered HTTP 503, and no label was found.";
+        assert_eq!(unanswered(Carrier::Refused(503)), answered);
+        assert!(purchase.contains(&answered.replace("HTTP 503", "${answer}")));
+        assert!(purchase.contains("status && `HTTP ${status}`"));
+        for silent in [Carrier::Unreachable, Carrier::Unreadable] {
+            assert!(purchase.contains(&format!("\"{}\"", unanswered(silent))));
+        }
+    }
+
+    #[test]
     fn a_pass_leaves_time_to_record_what_the_carrier_answered() {
         let schedule = SupportLabels::SCHEDULE;
         assert!(schedule.valid() && STARTING < ASKING);
@@ -420,6 +432,8 @@ mod sql {
         for sql in [FINISH, POSTPONE] {
             assert!(work.contains(sql), "{sql}");
         }
+        let operations = include_str!("../../../../read-model/label-operations.ts");
+        assert!(operations.replace("\r\n", "\n").contains(UNANSWERED));
         let (claim, _) = CLAIM.split_once("RETURNING").unwrap();
         assert!(work.contains(claim), "{claim}");
         let flow = include_str!("../../../support-return-label-workflow.ts").replace("\r\n", "\n");

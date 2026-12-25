@@ -25281,6 +25281,8 @@ async fn the_team_page_shows_the_people_their_roles_and_the_invitations() {
         "{shown}"
     );
     assert!(!html.contains("cancel-invitation-dialog-ivt_lapsed"), "{html}");
+    let past = html.split("Past invitations").nth(1).unwrap_or_default();
+    assert!(past.split("</summary>").next().unwrap().contains("1 invitation<"), "{past}");
     // The one owner stays as they are, the manager may be removed (behind a dialog) and the packer added
     // back; only a pending invitation is sent again or cancelled.
     assert!(shown.contains("An account needs at least one owner."), "{shown}");
