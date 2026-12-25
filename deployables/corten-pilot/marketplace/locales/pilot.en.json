@@ -863,7 +863,7 @@
     "paid_together": "You paid for {count} purchases together. That payment was {amount}, including a Marketplace Checkout Fee of {fee}.",
     "paid_together_no_fee": "You paid for {count} purchases together. That payment was {amount}.",
     "view_payment": "View payment",
-    "you_refunded": "You were refunded {amount}.",
+    "you_refunded": "You were refunded {amount} for this purchase.",
     "list_pay": "View and pay",
     "list_pay_by": "Pay by {deadline}",
     "sales_fee": "Sales fee",

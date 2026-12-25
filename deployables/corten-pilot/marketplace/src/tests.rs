@@ -10756,7 +10756,7 @@ async fn a_paid_purchase_says_what_was_paid_with_the_fee_and_links_the_payment()
     assert_eq!(hrefs(&html, "View payment"), ["/account/payments/pay_alone"], "{html}");
     // Money that went back is said beside what was paid, whether or not the payment can be read.
     let (_, _, html) = pilot.send(get("/account/purchases/ord_part", Some("shopper"))).await;
-    assert!(text(&html).contains("You were refunded $5.00."), "{html}");
+    assert!(text(&html).contains("You were refunded $5.00 for this purchase."), "{html}");
 
     // With no fee there is no row for it.
     let (_, _, html) = pilot.send(get("/account/purchases/ord_free", Some("shopper"))).await;
