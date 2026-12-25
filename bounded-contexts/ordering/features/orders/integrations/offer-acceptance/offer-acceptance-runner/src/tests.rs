@@ -371,7 +371,9 @@ fn the_rules_are_the_incumbent_text() {
         format!("db.query(\"{BATCH_LOCK_SQL}\", [\n    `{BATCH_LOCK_KEY}${{acceptanceBatchId}}`,");
     assert!(unfinished.replace('\r', "").contains(&lock));
     // And both read the same count of an ended batch.
-    let ended = format!("db.query<{{ offer_count: number }}>(\n    `{ENDED_SQL}`,\n    [acceptanceBatchId],");
+    let ended = format!(
+        "db.query<{{ offer_count: number }}>(\n    `{ENDED_SQL}`,\n    [acceptanceBatchId],"
+    );
     assert!(unfinished.replace('\r', "").contains(&ended));
 }
 
