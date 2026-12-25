@@ -457,11 +457,8 @@ pub(super) fn ending_reason(t: SupportMsg, ending: &ReturnEnding, role: Role) ->
 /// What its reader does next, and the link that does it (its address and words).
 pub(super) fn ending_next(t: SupportMsg, ending: &ReturnEnding, order: &str) -> (String, Option<(String, String)>) {
     let report = |flow: &str| {
-        let ask = crate::support_list::Ask {
-            order_id: Some(order.to_owned()),
-            flow: Some(flow.to_owned()),
-            ..Default::default()
-        };
+        let ask =
+            crate::support_list::Ask { order_id: Some(order.to_owned()), flow: Some(flow.to_owned()), ..Default::default() };
         url::SupportList { ask }.href().to_string()
     };
     match &ending.next_step {

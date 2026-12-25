@@ -7512,9 +7512,9 @@ async fn an_ended_return_tells_support_why_what_to_do_and_what_the_buyer_reads()
         (
             "req_ended_closed",
             [
-                "The carrier didn&#39;t scan the package by 5/22/26",
+                "The carrier didn&#39;t scan the package by 5/22/2026",
                 "No refund has been sent, and one can&#39;t be started from this case.",
-                "The buyer is told they can report the problem again until 6/5/26",
+                "The buyer is told they can report the problem again until 6/5/2026",
             ],
         ),
     ];
