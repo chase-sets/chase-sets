@@ -29,10 +29,22 @@ export function createSellerMetricsRuntime(deps: SellerMetricsRuntimeDeps): Sell
   }
 
   return {
-    getOwnBehavioralMetrics: (sellerAccountId) => getSellerBehavioralMetricsSummary(deps.db, sellerAccountId),
+    getOwnBehavioralMetrics: (sellerAccountId) =>
+      getSellerBehavioralMetricsSummary(
+        deps.db,
+        sellerAccountId,
+        new Date().toISOString(),
+        deps.policies.resolvePolicy,
+      ),
     getPublicBehavioralMetricsChips: async (sellerAccountId) => {
       const policyValue = await resolvedPolicyValue();
-      return getSellerBehavioralMetricsChips(deps.db, sellerAccountId, policyValue.minDisplayOrderCount);
+      return getSellerBehavioralMetricsChips(
+        deps.db,
+        sellerAccountId,
+        policyValue.minDisplayOrderCount,
+        new Date().toISOString(),
+        deps.policies.resolvePolicy,
+      );
     },
     isBuyerFacingChipsEnabled: async () => (await resolvedPolicyValue()).buyerFacingChipsEnabled,
   };

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { normalizeMoneyAmount } from "@chase-sets/primitives/money";
 import { InventoryDomainError, assert, normalizeOptionalText } from "./common";
+import { parseMarketUnitAmount, parseStockIntakeCost } from "../../features/inventory-items/domain/intake-cost";
 import { parseReceiptCost } from "../../features/inventory-items/domain/receipt-cost";
 
 export const inventoryMutationFamilies = [
@@ -265,19 +266,26 @@ export function normalizeInventoryMutationIntent(
         "lines",
         "acquisitionCostAmount",
         "acquisitionCostCurrencyCode",
+        "cost",
       ]);
       assert(Array.isArray(input.lines), "Inventory stock intake lines must be an array.");
       return {
         accountId: text(input.accountId),
         storageLocationId: text(input.storageLocationId),
         lines: input.lines.map((entry: unknown) => {
-          const line = object(entry, ["catalogItemId", "selectedOptions", "quantity"]);
+          const line = object(entry, ["catalogItemId", "selectedOptions", "quantity", "marketUnitAmount"]);
+          const market = line.marketUnitAmount === undefined ? null : parseMarketUnitAmount(line.marketUnitAmount);
           return {
             catalogItemId: text(line.catalogItemId),
             selectedOptions: options(line.selectedOptions),
             quantity: integer(line.quantity, 1),
+            // Joins the intent only when present, so the fingerprints of earlier requests stay the same.
+            ...(line.marketUnitAmount === undefined
+              ? {}
+              : { marketUnitAmount: market === null ? null : normalizeMoneyAmount(market) }),
           };
         }),
+        ...(input.cost === undefined ? {} : { cost: parseStockIntakeCost(input.cost) }),
         acquisitionCostAmount:
           input.acquisitionCostAmount == null ? null : normalizeMoneyAmount(text(input.acquisitionCostAmount)),
         acquisitionCostCurrencyCode:

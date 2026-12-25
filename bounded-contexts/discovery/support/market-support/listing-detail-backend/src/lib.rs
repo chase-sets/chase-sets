@@ -25,7 +25,24 @@ const BY_REFERENCE: &str = r#"WITH candidate_listing AS (
              0
            )
          ) AS visible_quantity
-       FROM discovery_market_listings AS listing
+       FROM (
+         -- One indexed lookup per kind of reference. An OR across them, two of
+         -- which come from the redirect row, reads every listing. A retired slug
+         -- has at most one redirect row, so each subquery is a single value.
+         SELECT * FROM discovery_market_listings WHERE listing_id = $1
+         UNION ALL
+         SELECT * FROM discovery_market_listings WHERE listing_slug = $1 AND listing_slug <> ''
+         UNION ALL
+         SELECT * FROM discovery_market_listings
+         WHERE listing_id = (
+           SELECT entity_id FROM discovery_slug_redirects WHERE entity_kind = 'listing' AND slug = $1
+         )
+         UNION ALL
+         SELECT * FROM discovery_market_listings
+         WHERE listing_slug <> '' AND listing_slug = (
+           SELECT target_slug FROM discovery_slug_redirects WHERE entity_kind = 'listing' AND slug = $1
+         )
+       ) AS listing
        LEFT JOIN discovery_market_accounts AS account
          ON account.account_id = listing.account_id
        LEFT JOIN discovery_item_detail_pages AS item
@@ -36,13 +53,6 @@ const BY_REFERENCE: &str = r#"WITH candidate_listing AS (
         AND google_feed.tombstone_status = 'live'
         AND google_feed.payload IS NOT NULL
         AND google_feed.payload <> '{}'::jsonb
-       LEFT JOIN discovery_slug_redirects AS redirect
-         ON redirect.entity_kind = 'listing'
-        AND redirect.slug = $1
-       WHERE listing.listing_slug = $1
-          OR listing.listing_id = $1
-          OR listing.listing_id = redirect.entity_id
-          OR listing.listing_slug = redirect.target_slug
      )
      -- Structurally real gates this direct-URL lookup (status/measure-
      -- snapshot/quantity), deliberately NOT seller_listing_availability_status

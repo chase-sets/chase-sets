@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parse, stringify } from "yaml";
 import { metrics } from "@opentelemetry/api";
 import {
@@ -11,7 +11,12 @@ import {
   MeterProvider,
   PeriodicExportingMetricReader,
 } from "@opentelemetry/sdk-metrics";
-import { recordProjectionStatus } from "./index";
+import {
+  ProjectionDispatchRecoveryRequiredError,
+  ProjectionRebuildBlockedError,
+  startProjectionDispatchPump,
+} from "../platform-runtime/worker";
+import { recordProjectionStatus, trackProjectionPasses } from "./index";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 
@@ -99,6 +104,93 @@ function durableAlertWiring(ruleSource: string, contactSource: string) {
   return { rule, interval, expression: `${query.model.expr} > ${threshold.conditions![0]!.evaluator.params[0]}` };
 }
 
+function addExportedSamples(
+  series: Map<string, (number | string)[]>,
+  exporter: InMemoryMetricExporter,
+  minute: number,
+  resource: Readonly<Record<string, string>> = {},
+) {
+  const exported = exporter
+    .getMetrics()
+    .at(-1)!
+    .scopeMetrics.flatMap((scope) => scope.metrics);
+  for (const metric of exported) {
+    for (const point of metric.dataPoints) {
+      const labels = Object.entries({ ...point.attributes, ...resource })
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+        .join(",");
+      const key = `${metric.descriptor.name}{${labels}}`;
+      const values = series.get(key) ?? Array.from({ length: minute }, () => "_");
+      values.push(point.value as number);
+      series.set(key, values);
+    }
+  }
+}
+
+/** Matches the retained stack's Prometheus engine, without a server, credentials or network access. */
+function testRuleWithPrometheus(
+  checked: Readonly<{ rule: DurableAlertRule; interval: string; expression: string }>,
+  series: ReadonlyMap<string, readonly (number | string)[]>,
+  checks: Readonly<Record<string, unknown>>,
+) {
+  const { rule, interval, expression } = checked;
+  const scratchRoot = join(root, "..", "..", ".tmp");
+  mkdirSync(scratchRoot, { recursive: true });
+  const proof = mkdtempSync(join(scratchRoot, "projection-alert-"));
+  writeFileSync(
+    join(proof, "rules.yml"),
+    stringify({
+      groups: [
+        {
+          name: "synthetic-alert-proof",
+          interval,
+          rules: [{ alert: rule.uid, expr: expression, for: rule.for, labels: rule.labels }],
+        },
+      ],
+    }),
+  );
+  writeFileSync(
+    join(proof, "tests.yml"),
+    stringify({
+      rule_files: ["rules.yml"],
+      evaluation_interval: interval,
+      tests: [
+        {
+          name: "synthetic-publication-to-checked-in-rule",
+          interval,
+          input_series: [...series].map(([name, values]) => ({ series: name, values: values.join(" ") })),
+          ...checks,
+        },
+      ],
+    }),
+  );
+  const output = execFileSync(
+    "docker",
+    [
+      "run",
+      "--rm",
+      "--network",
+      "none",
+      "--user",
+      `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`,
+      "--entrypoint",
+      "/bin/promtool",
+      "--volume",
+      `${proof}:/proof:ro`,
+      "--workdir",
+      "/proof",
+      "prom/prometheus:v2.55.1",
+      "test",
+      "rules",
+      "tests.yml",
+    ],
+    { encoding: "utf8" },
+  );
+  writeFileSync(join(proof, "promtool.log"), output);
+  return output;
+}
+
 describe("durable projection stream alert proof", () => {
   const ruleSource = () => readStackFile("grafana/provisioning/alerting/platform-api-alerts.yml");
   const contactSource = () =>
@@ -133,6 +225,7 @@ describe("durable projection stream alert proof", () => {
     const callers = readRepoFile("deployables/platform-worker/src/main.ts");
     expect(callers).toContain("createWorkerObserver(logger, workerKind, undefined, recordProjectionStatus)");
     expect(callers).toContain("createWorkerObserver(logger, workerKind, group.name, recordProjectionStatus)");
+    expect(callers).toContain("onStatus: recordProjectionStatus");
   });
 
   it("evaluates real published samples with Prometheus against the checked-in expression and window", async () => {
@@ -155,7 +248,7 @@ describe("durable projection stream alert proof", () => {
     metrics.disable();
     metrics.setGlobalMeterProvider(provider);
     const now = vi.spyOn(Date, "now");
-    const series = new Map<string, number[]>();
+    const series = new Map<string, (number | string)[]>();
     try {
       for (let minute = 0; minute <= 8; minute += 1) {
         now.mockReturnValue(minute * 60_000);
@@ -171,22 +264,7 @@ describe("durable projection stream alert proof", () => {
           });
         }
         await provider.forceFlush();
-        const exported = exporter
-          .getMetrics()
-          .at(-1)!
-          .scopeMetrics.flatMap((scope) => scope.metrics);
-        for (const metric of exported) {
-          for (const point of metric.dataPoints) {
-            const labels = Object.entries(point.attributes)
-              .sort(([left], [right]) => left.localeCompare(right))
-              .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
-              .join(",");
-            const key = `${metric.descriptor.name}{${labels}}`;
-            const values = series.get(key) ?? [];
-            values.push(point.value as number);
-            series.set(key, values);
-          }
-        }
+        addExportedSamples(series, exporter, minute);
       }
     } finally {
       now.mockRestore();
@@ -206,81 +284,337 @@ describe("durable projection stream alert proof", () => {
           },
           exp_annotations: {},
         }));
-    const scratchRoot = join(root, "..", "..", ".tmp");
-    mkdirSync(scratchRoot, { recursive: true });
-    const proof = mkdtempSync(join(scratchRoot, "projection-alert-"));
-    writeFileSync(
-      join(proof, "rules.yml"),
-      stringify({
-        groups: [
-          {
-            name: "synthetic-durable-alert-proof",
-            interval,
-            rules: [{ alert: rule.uid, expr: expression, for: rule.for, labels: rule.labels }],
-          },
-        ],
-      }),
-    );
-    writeFileSync(
-      join(proof, "tests.yml"),
-      stringify({
-        rule_files: ["rules.yml"],
-        evaluation_interval: interval,
-        tests: [
-          {
-            name: "synthetic-publication-to-checked-in-rule",
-            interval,
-            input_series: [...series].map(([name, values]) => ({ series: name, values: values.join(" ") })),
-            alert_rule_test: [0, 1, 2, 3, 4, 5, 8].map((minute) => ({
-              eval_time: `${minute}m`,
-              alertname: rule.uid,
-              exp_alerts: minute < 2 ? [] : expected(minute),
-            })),
-            promql_expr_test: [3, 8].flatMap((minute) =>
-              ["stale-observation", "missing-publication", "healthy-zero"].map((name) => ({
-                expr: `(${rule.data.find((item) => item.refId === "A")!.model.expr}) and on (projection) {projection="${name}"}`,
-                eval_time: `${minute}m`,
-                exp_samples:
-                  name === "healthy-zero"
-                    ? [
-                        {
-                          labels:
-                            '{environment="production",projection="healthy-zero",target_context="synthetic-context"}',
-                          value: 0,
-                        },
-                      ]
-                    : [],
-              })),
-            ),
-          },
-        ],
-      }),
-    );
-    // Match the retained stack's Prometheus engine, without a server, credentials or network access.
-    const output = execFileSync(
-      "docker",
-      [
-        "run",
-        "--rm",
-        "--network",
-        "none",
-        "--user",
-        `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`,
-        "--entrypoint",
-        "/bin/promtool",
-        "--volume",
-        `${proof}:/proof:ro`,
-        "--workdir",
-        "/proof",
-        "prom/prometheus:v2.55.1",
-        "test",
-        "rules",
-        "tests.yml",
-      ],
-      { encoding: "utf8" },
-    );
-    writeFileSync(join(proof, "promtool.log"), output);
+    const output = testRuleWithPrometheus({ rule, interval, expression }, series, {
+      alert_rule_test: [0, 1, 2, 3, 4, 5, 8].map((minute) => ({
+        eval_time: `${minute}m`,
+        alertname: rule.uid,
+        exp_alerts: minute < 2 ? [] : expected(minute),
+      })),
+      promql_expr_test: [3, 8].flatMap((minute) =>
+        ["stale-observation", "missing-publication", "healthy-zero"].map((name) => ({
+          expr: `(${rule.data.find((item) => item.refId === "A")!.model.expr}) and on (projection) {projection="${name}"}`,
+          eval_time: `${minute}m`,
+          exp_samples:
+            name === "healthy-zero"
+              ? [
+                  {
+                    labels: '{environment="production",projection="healthy-zero",target_context="synthetic-context"}',
+                    value: 0,
+                  },
+                ]
+              : [],
+        })),
+      ),
+    });
     expect(output).toContain("SUCCESS");
+  });
+
+  it("fires for a natively hosted group with a blocked stream, through the real pump", async () => {
+    const { rule, interval, expression } = durableAlertWiring(ruleSource(), contactSource());
+    type Pump = Parameters<typeof startProjectionDispatchPump>[0];
+    type Status = ConstructorParameters<typeof ProjectionRebuildBlockedError>[0];
+    const minute = () => Date.now() / 60_000;
+    const untilRetried = () => (minute() < 5.5 ? 1 : 0);
+    // The blocked streams each read finds, how long a pass takes, and the minutes in which the alert must fire.
+    const cases: Record<
+      string,
+      Readonly<{ fires?: readonly [number, number]; blocked: () => number; passMs?: () => number; held?: boolean }>
+    > = {
+      healthy: { blocked: () => 0 },
+      "blocked-and-idle": { fires: [2, 12], blocked: () => 1 },
+      "blocked-with-long-passes": { fires: [5, 12], blocked: () => 1, passMs: () => 150_000 },
+      "retried-by-an-operator": { fires: [2, 5], blocked: untilRetried },
+      "rebuild-held-open": { fires: [2, 12], blocked: () => 1, held: true },
+      "rebuild-held-open-then-retried": { fires: [2, 5], blocked: untilRetried, held: true },
+      // Counts nobody has read again for five minutes are not repeated.
+      "no-longer-read": { fires: [2, 6], blocked: () => 1, passMs: () => (minute() === 0 ? 0 : 3_600_000) },
+    };
+    vi.useFakeTimers({ now: 0 });
+    vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "production");
+    const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+    const provider = new MeterProvider({
+      readers: [new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 3_600_000 })],
+    });
+    metrics.disable();
+    metrics.setGlobalMeterProvider(provider);
+    const series = new Map<string, (number | string)[]>();
+    const pumps = Object.entries(cases).map(([projectionName, control]) => {
+      const status = () =>
+        ({
+          targetContextName: "native",
+          projectionName,
+          blockedStreamCount: control.blocked(),
+          poisonEventCount: 0,
+          subscriptions: [],
+        }) as unknown as Status;
+      const dispatch = {
+        group: { subscriptionRunners: [] },
+        pass: async ({ signal }: { signal: AbortSignal }) => {
+          const ms = control.passMs?.() ?? 0;
+          if (ms > 0)
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, ms);
+              signal.addEventListener("abort", () => resolve());
+            });
+          if (control.held && control.blocked() > 0) throw new ProjectionDispatchRecoveryRequiredError();
+          const read = { snapshot: status() };
+          return { kind: "satisfied", before: read, after: read, processed: 0 };
+        },
+        stop: async () => true,
+      } as unknown as Pump["dispatch"];
+      return startProjectionDispatchPump({
+        dispatch,
+        workSignalStore: {} as Pump["workSignalStore"],
+        pollIntervalMs: 1_000,
+        onFailure: () => {},
+        recover: async () => {
+          throw new ProjectionRebuildBlockedError(status());
+        },
+        onStatus: recordProjectionStatus,
+        now: () => Date.now(),
+      });
+    });
+    try {
+      for (let at = 0; at <= 12; at += 1) {
+        await vi.advanceTimersByTimeAsync(at === 0 ? 0 : 60_000);
+        // The exporter answers from a timer.
+        await Promise.all([provider.forceFlush(), vi.advanceTimersByTimeAsync(1)]);
+        addExportedSamples(series, exporter, at);
+      }
+    } finally {
+      for (const pump of pumps) await pump.stop();
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      await provider.shutdown();
+      metrics.disable();
+    }
+    const output = testRuleWithPrometheus({ rule, interval, expression }, series, {
+      alert_rule_test: Array.from({ length: 13 }, (_, at) => ({
+        eval_time: `${at}m`,
+        alertname: rule.uid,
+        exp_alerts: Object.entries(cases)
+          .filter(([, { fires }]) => fires && at >= fires[0] && at <= fires[1])
+          .map(([projection]) => ({
+            exp_labels: { ...rule.labels, environment: "production", target_context: "native", projection },
+            exp_annotations: {},
+          })),
+      })),
+    });
+    expect(output).toContain("SUCCESS");
+  });
+});
+
+/** A worker with its own exporter. */
+function projectionWorker(groups: Parameters<typeof trackProjectionPasses>[0]) {
+  const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+  const provider = new MeterProvider({
+    readers: [new PeriodicExportingMetricReader({ exporter, exportIntervalMillis: 3_600_000 })],
+  });
+  metrics.disable();
+  metrics.setGlobalMeterProvider(provider);
+  return { exporter, provider, record: trackProjectionPasses(groups) };
+}
+
+/** The last exported value of each gauge, for a worker with one group. */
+async function published({ exporter, provider }: ReturnType<typeof projectionWorker>) {
+  await provider.forceFlush();
+  return Object.fromEntries(
+    exporter
+      .getMetrics()
+      .at(-1)!
+      .scopeMetrics.flatMap((scope) => scope.metrics)
+      .map((metric) => [metric.descriptor.name, metric.dataPoints[0]!.value]),
+  );
+}
+
+type Position = { initialized: boolean; lastGlobalPosition: string; sourceHeadGlobalPosition: string };
+const at = (position: number, head: number, initialized = true): Position => ({
+  initialized,
+  lastGlobalPosition: String(position),
+  sourceHeadGlobalPosition: String(head),
+});
+const projectionGroup = (targetContextName: string, projectionName: string, positions: readonly Position[]) => ({
+  targetContextName,
+  projectionName,
+  subscriptionRunners: positions.map((_, order) => ({ order, getStatus: () => ({ ...positions[order]! }) })),
+});
+
+describe("stalled projection pass alert proof", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    metrics.disable();
+  });
+
+  type Step = Parameters<ReturnType<typeof trackProjectionPasses>>[1];
+  type Turn = Readonly<{ minute: number; workerAge: number; positions: Position[] }>;
+  const failing = (): readonly Step[] => ["started", "failed"];
+  // What a worker does with each group in a minute, and the minutes in which the alert must fire.
+  const cases: Record<
+    string,
+    Readonly<{ fires?: readonly [number, number]; turn: (turn: Turn) => readonly Step[] }>
+  > = {
+    "never-completes": { fires: [45, 120], turn: failing },
+    "native-never-completes": { fires: [45, 120], turn: () => ["failed"] },
+    "pass-never-ends": { fires: [45, 120], turn: ({ workerAge }) => (workerAge === 0 ? ["started"] : []) },
+    "one-of-two-subscriptions-is-stuck": {
+      fires: [45, 120],
+      turn: ({ minute, positions }) => {
+        positions[0] = at(minute, minute);
+        positions[1] = at(3, minute + 3);
+        return failing();
+      },
+    },
+    "fixed-by-a-release": { fires: [45, 63], turn: ({ minute }) => (minute < 64 ? failing() : ["completed"]) },
+    "caught-up-and-polled": { turn: () => ["started", "completed"] },
+    "caught-up-and-waiting-its-turn": { turn: ({ minute }) => (minute === 0 ? ["started", "completed"] : []) },
+    "failed-once-after-each-release": { turn: ({ workerAge }) => (workerAge === 0 ? failing() : []) },
+    // Nor does a native group whose lease another owner holds report any step.
+    "leased-elsewhere": { turn: () => [] },
+    "rebuilt-by-an-operator": { turn: ({ minute }) => (minute < 10 ? failing() : []) },
+    // This one may fire before the rebuild starts to show, but must stop.
+    "rebuilt-after-half-an-hour": { turn: ({ minute }) => (minute < 28 ? failing() : []) },
+    "typescript-replay": { turn: () => ["started", "completed"] },
+    // A native replay reports nothing until it ends.
+    "native-replay": { turn: ({ minute }) => (minute === 0 ? ["failed"] : minute === 110 ? ["completed"] : []) },
+    "replay-that-waits-for-another-projection": {
+      turn: ({ minute, positions }) => {
+        positions[0] = at(Math.floor(minute / 5), 1_000);
+        positions[1] = at(0, 1_000);
+        return failing();
+      },
+    },
+  };
+  // Each release leaves two minutes without any worker.
+  const fleets: Record<string, (minute: number) => number | null> = {
+    "no-release": () => 0,
+    "release-every-34-minutes": (minute) => (minute >= 34 && minute % 34 < 2 ? null : Math.floor(minute / 34)),
+    "release-every-10-minutes": (minute) => (minute >= 10 && minute % 10 < 2 ? null : Math.floor(minute / 10)),
+    // Its workers stop while every group is failing.
+    quiesced: (minute) => (minute < 15 ? 0 : null),
+  };
+
+  it("fires for a group without progress, whatever the releases, and for nothing else", async () => {
+    const provisioning = parse(readStackFile("grafana/provisioning/alerting/platform-api-alerts.yml")) as {
+      groups: Array<{ interval: string; rules: DurableAlertRule[] }>;
+    };
+    const group = provisioning.groups.find((candidate) =>
+      candidate.rules.some((rule) => rule.uid === "projection-pass-stalled"),
+    )!;
+    const rule = group.rules.find((candidate) => candidate.uid === "projection-pass-stalled")!;
+    const threshold = rule.data.find((item) => item.refId === "C")!.model.conditions![0]!.evaluator;
+    expect(threshold.type).toBe("gt");
+    // Workers that stopped on purpose publish nothing, which is not a stalled projection.
+    expect(rule.noDataState).toBe("OK");
+    const expression = `(${rule.data.find((item) => item.refId === "A")!.model.expr}) > ${threshold.params[0]}`;
+
+    const now = vi.spyOn(Date, "now");
+    vi.stubEnv("DEPLOYMENT_ENVIRONMENT", "production");
+    const series = new Map<string, (number | string)[]>();
+    try {
+      for (const [fleet, generationAt] of Object.entries(fleets)) {
+        const positions = Object.fromEntries(Object.keys(cases).map((name) => [name, [at(0, 9), at(0, 9)]]));
+        const groups = Object.keys(cases).map((name) => projectionGroup(fleet, name, positions[name]!));
+        let worker: (ReturnType<typeof projectionWorker> & { generation: number; since: number }) | null = null;
+        for (let minute = 0; minute <= 120; minute += 1) {
+          now.mockReturnValue(minute * 60_000);
+          const generation = generationAt(minute);
+          if (worker && worker.generation !== generation) {
+            await worker.provider.shutdown();
+            for (const [name, values] of series)
+              if (name.includes(`"${fleet}-${worker.generation}"`)) values.push("stale");
+            worker = null;
+          }
+          if (generation === null) continue;
+          worker ??= { ...projectionWorker(groups), generation, since: minute };
+          for (const [name, control] of Object.entries(cases)) {
+            const turn = { minute, workerAge: minute - worker.since, positions: positions[name]! };
+            for (const step of control.turn(turn)) worker.record(`${fleet}.${name}`, step);
+          }
+          await worker.provider.forceFlush();
+          addExportedSamples(series, worker.exporter, minute, { k8s_pod_name: `${fleet}-${generation}` });
+        }
+        await worker?.provider.shutdown();
+      }
+    } finally {
+      now.mockRestore();
+    }
+    const expected = (minute: number) =>
+      Object.keys(fleets)
+        .filter((fleet) => fleet !== "quiesced")
+        .flatMap((fleet) =>
+          Object.entries(cases)
+            .filter(([, { fires }]) => fires && minute >= fires[0] && minute <= fires[1])
+            .map(([projection]) => ({
+              exp_labels: { ...rule.labels, environment: "production", target_context: fleet, projection },
+              exp_annotations: {},
+            })),
+        );
+    const minutes = [5, 10, 15, 20, 25, 30, ...Array.from({ length: 76 }, (_, index) => 45 + index)];
+    const output = testRuleWithPrometheus({ rule, interval: group.interval, expression }, series, {
+      alert_rule_test: minutes.map((minute) => ({
+        eval_time: `${minute}m`,
+        alertname: rule.uid,
+        exp_alerts: expected(minute),
+      })),
+    });
+    expect(output).toContain("SUCCESS");
+  });
+
+  it("counts a failed pass as progress only when the subscription that holds the group moved", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // Each look: the positions a failed pass leaves behind, and whether that was progress.
+    const looks: ReadonlyArray<readonly [string, readonly Position[], boolean]> = [
+      ["first look", [at(5, 9), at(2, 9)], false],
+      ["the first subscription advances", [at(6, 9), at(2, 9)], true],
+      ["and catches up, so the second now holds the group", [at(9, 12), at(2, 12)], false],
+      ["the first follows its source while the second is stuck", [at(12, 15), at(2, 15)], false],
+      ["the second advances", [at(15, 18), at(3, 18)], true],
+      ["nothing moves", [at(15, 18), at(3, 18)], false],
+      ["a reset", [at(0, 18, false), at(0, 18, false)], false],
+      ["the first checkpoint after it", [at(1, 18), at(0, 18, false)], false],
+      ["the replay", [at(4, 18), at(0, 18, false)], true],
+    ];
+    const positions = [at(0, 0, false), at(0, 0, false)];
+    const worker = projectionWorker([projectionGroup("catalog", "item", positions)]);
+    try {
+      for (const [index, [name, next, progress]] of looks.entries()) {
+        vi.setSystemTime((index + 1) * 1_000);
+        positions.splice(0, 2, ...next);
+        worker.record("catalog.item", "failed");
+        const progressedAt = (await published(worker)).chase_sets_projection_pass_progress_timestamp_seconds;
+        expect(progressedAt === index + 1, name).toBe(progress);
+      }
+    } finally {
+      await worker.provider.shutdown();
+    }
+  });
+
+  it("stops counting a group as tried when it completes, is interrupted or is left alone", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(1_000_000);
+    const worker = projectionWorker([projectionGroup("catalog", "item", [at(0, 9)])]);
+    const unfinished = async () => (await published(worker)).chase_sets_projection_pass_unfinished;
+    try {
+      expect(await unfinished()).toBe(0);
+      worker.record("catalog.item", "started");
+      expect(await unfinished()).toBe(1);
+      worker.record("catalog.item", "ended");
+      expect(await unfinished()).toBe(0);
+      worker.record("catalog.item", "failed");
+      vi.setSystemTime(1_240_000);
+      expect(await unfinished()).toBe(1);
+      vi.setSystemTime(1_241_000);
+      expect(await unfinished()).toBe(0);
+      worker.record("catalog.item", "failed");
+      worker.record("catalog.item", "completed");
+      expect(await unfinished()).toBe(0);
+      expect((await published(worker)).chase_sets_projection_pass_progress_timestamp_seconds).toBe(1_241);
+      worker.record("another.group", "failed");
+      expect(await unfinished()).toBe(0);
+    } finally {
+      await worker.provider.shutdown();
+    }
   });
 });
 
@@ -480,6 +814,8 @@ describe("observability stack contracts", () => {
     expect(platformApiAlerts).toContain("uid: checkout-operator-alert-events");
     expect(platformApiAlerts).toContain("uid: checkout-observability-alert-events");
     expect(platformApiAlerts).not.toContain("- uid: checkout-operator-alert-events");
+    expect(platformApiAlerts).toContain("uid: platform-api-projection-errors");
+    expect(platformApiAlerts).not.toContain("- uid: platform-api-projection-errors");
   });
 
   it("keeps the Checkout dashboard aligned with the typed observability profiles", () => {

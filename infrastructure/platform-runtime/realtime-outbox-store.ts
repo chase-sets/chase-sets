@@ -667,9 +667,11 @@ export async function pruneExpiredRealtimePatchesWithAdvisoryLock(
   db: PgQueryable,
   lockKey: string = RETENTION_SWEEP_ADVISORY_LOCK_KEY,
 ): Promise<number> {
+  // The lock lasts until the transaction ends, also after an error. Do not unlock in this statement:
+  // Postgres runs that before the delete, so the delete would run without the lock.
   const result = await db.query<{ deleted_count: number | string }>(
     `WITH lock AS (
-       SELECT pg_try_advisory_lock($1::bigint) AS acquired
+       SELECT pg_try_advisory_xact_lock($1::bigint) AS acquired
      ),
      deleted AS (
        DELETE FROM ${REALTIME_OUTBOX_TABLE}
@@ -694,15 +696,8 @@ export async function pruneExpiredRealtimePatchesWithAdvisoryLock(
            EXCLUDED.pruned_through_outbox_id
          ),
          updated_at = EXCLUDED.updated_at
-     ),
-     unlocked AS (
-       SELECT CASE
-         WHEN (SELECT acquired FROM lock) THEN pg_advisory_unlock($1::bigint)
-         ELSE false
-       END AS released
      )
-     SELECT (SELECT COUNT(*) FROM deleted)::integer AS deleted_count
-     FROM unlocked`,
+     SELECT COUNT(*)::integer AS deleted_count FROM deleted`,
     [lockKey],
   );
 

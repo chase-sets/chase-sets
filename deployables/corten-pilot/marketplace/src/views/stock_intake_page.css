@@ -109,6 +109,16 @@
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--color-border);
 }
+/* A card and what it costs, which can be a few words long. */
+.costed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border);
+}
 .kept .row {
   grid-template-columns: minmax(0, 1fr) 5rem;
 }
@@ -164,6 +174,7 @@
   bottom: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px));
   z-index: 1;
   display: flex;
+  gap: var(--space-3);
   padding: var(--space-3) 0;
   background: var(--color-background);
 }

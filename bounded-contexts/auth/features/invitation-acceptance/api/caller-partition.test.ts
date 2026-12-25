@@ -102,7 +102,7 @@ describe("invitation-acceptance-caller-partition", () => {
     const paths = execFileSync("git", ["ls-files", "--", "*.ts", "*.tsx"], {
       cwd: root,
       encoding: "utf8",
-      maxBuffer: 4 * 1024 * 1024,
+      maxBuffer: 8 * 1024 * 1024,
     })
       .trim()
       .split(/\r?\n/)

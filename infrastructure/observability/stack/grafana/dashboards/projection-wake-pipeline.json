@@ -41,7 +41,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "Prometheus" },
-          "expr": "histogram_quantile(0.95, sum by (le, source_context) (rate(chase_sets_projection_wake_notification_age_ms_bucket[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, source_context) (rate(chase_sets_projection_wake_notification_age_ms_milliseconds_bucket[5m])))",
           "legendFormat": "p95 {{source_context}}"
         }
       ]
@@ -53,7 +53,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "Prometheus" },
-          "expr": "histogram_quantile(0.95, sum by (le, source_context, reason) (rate(chase_sets_projection_wake_relay_catch_up_duration_ms_bucket[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, source_context, reason) (rate(chase_sets_projection_wake_relay_catch_up_duration_ms_milliseconds_bucket[5m])))",
           "legendFormat": "p95 {{source_context}} {{reason}}"
         }
       ]
@@ -65,7 +65,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "Prometheus" },
-          "expr": "histogram_quantile(0.95, sum by (le, priority_lane, origin) (rate(chase_sets_projection_wake_intent_queue_age_ms_bucket[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, priority_lane, origin) (rate(chase_sets_projection_wake_intent_queue_age_ms_milliseconds_bucket[5m])))",
           "legendFormat": "p95 {{priority_lane}} {{origin}}"
         }
       ]
@@ -77,7 +77,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "Prometheus" },
-          "expr": "histogram_quantile(0.95, sum by (le, priority_lane) (rate(chase_sets_projection_wake_intent_processing_ms_bucket[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, priority_lane) (rate(chase_sets_projection_wake_intent_processing_ms_milliseconds_bucket[5m])))",
           "legendFormat": "p95 {{priority_lane}}"
         }
       ]
@@ -130,7 +130,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "Prometheus" },
-          "expr": "histogram_quantile(0.95, sum by (le, outcome, route_path, target_context, projection) (rate(chase_sets_projection_freshness_wake_enqueue_duration_ms_bucket[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, outcome, route_path, target_context, projection) (rate(chase_sets_projection_freshness_wake_enqueue_duration_ms_milliseconds_bucket[5m])))",
           "legendFormat": "p95 {{outcome}} {{route_path}} {{target_context}} {{projection}}"
         }
       ]
@@ -142,7 +142,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "Prometheus" },
-          "expr": "histogram_quantile(0.95, sum by (le, holder_kind, target_context, projection, outcome) (rate(chase_sets_event_store_append_advisory_lock_hold_duration_ms_bucket[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le, holder_kind, target_context, projection, outcome) (rate(chase_sets_event_store_append_advisory_lock_hold_duration_ms_milliseconds_bucket[5m])))",
           "legendFormat": "p95 {{holder_kind}} {{target_context}} {{projection}} {{outcome}}"
         }
       ]

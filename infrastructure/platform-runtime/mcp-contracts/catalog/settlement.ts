@@ -126,7 +126,7 @@ const settlementPayoutsOutputSchema = objectSchema(
       type: "object",
       description: "Settlement payout availability.",
       additionalProperties: false,
-      required: ["can_request", "unavailable_reasons", "unavailable_reason_details"],
+      required: ["can_request", "unavailable_reasons", "unavailable_reason_details", "paused_until"],
       properties: {
         can_request: booleanProperty("Whether the actor may request a payout."),
         unavailable_reasons: arrayProperty("Availability reason codes.", stringProperty("Reason code.")),
@@ -139,6 +139,10 @@ const settlementPayoutsOutputSchema = objectSchema(
             code: stringProperty("Reason code."),
             message: stringProperty("Human reason message."),
           },
+        }),
+        paused_until: nullableProperty({
+          type: "string",
+          description: "When the pause after a failed payout ends, or null.",
         }),
       },
     },

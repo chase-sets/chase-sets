@@ -1,0 +1,58 @@
+.page {
+  display: grid;
+  min-width: 0;
+  max-width: 40rem;
+  gap: var(--space-4);
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.page p {
+  margin: 0;
+}
+.title {
+  margin: 0;
+  font: 600 1.75rem/1.2 var(--font-display);
+}
+.subtitle {
+  margin: 0;
+  font: 600 1.15rem/1.4 var(--font-display);
+}
+.muted {
+  color: var(--color-text-secondary);
+}
+.muted a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+.settings {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-4);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.facts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+.facts div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  justify-content: space-between;
+}
+.facts dd {
+  margin: 0;
+  font-weight: 600;
+}
+.rules {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-inline-start: var(--space-5);
+}

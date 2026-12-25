@@ -213,6 +213,7 @@
     "/api/inventory/storage-locations/{id}": { "patch": { "tags": ["Inventory"], "summary": "Update storage location.", "responses": { "200": { "$ref": "#/components/responses/Command" } } } },
     "/api/inventory/items": { "get": { "tags": ["Inventory"], "summary": "List inventory items.", "responses": { "200": { "$ref": "#/components/responses/List" } } }, "post": { "tags": ["Inventory"], "summary": "Create inventory item.", "responses": { "201": { "$ref": "#/components/responses/Command" } } } },
     "/api/inventory/stock-intake/cards": { "get": { "tags": ["Inventory"], "summary": "List the ways each card can be counted in and the copies already held.", "parameters": [{ "name": "catalogItemIds", "in": "query", "required": true, "description": "Up to 100 Catalog Item identifiers, separated by commas.", "schema": { "type": "string" } }], "responses": { "200": { "$ref": "#/components/responses/Ok" } } } },
+    "/api/inventory/stock-intake/cost-preview": { "post": { "tags": ["Inventory"], "summary": "Work out what one total, or a rate of market value, comes to for each card, and add nothing.", "responses": { "200": { "$ref": "#/components/responses/Ok" }, "400": { "$ref": "#/components/responses/ValidationFailed" } } } },
     "/api/inventory/stock-intake": { "post": { "tags": ["Inventory"], "summary": "Count up to 100 cards into one storage location, all or none.", "responses": { "201": { "$ref": "#/components/responses/Command" }, "400": { "$ref": "#/components/responses/ValidationFailed" } } } },
     "/api/inventory/items/{id}": {"get":{"tags":["Inventory"],"summary":"Get inventory item.","responses":{"200":{"$ref":"#/components/responses/Ok"},"503":{"$ref":"#/components/responses/ProjectionFreshnessTimeout"}},"parameters":[{"$ref":"#/components/parameters/ReadAfterWrite"},{"$ref":"#/components/parameters/ReadTargetContext"}]}},
     "/api/inventory/items/{id}/channel-stock-allocation": { "get": { "tags": ["Inventory"], "summary": "Read an item's Channel Stock Allocation.", "responses": { "200": { "$ref": "#/components/responses/Ok" } } }, "put": { "tags": ["Inventory"], "summary": "Replace an item's Channel Stock Allocation at an expected revision.", "responses": { "200": { "$ref": "#/components/responses/Command" }, "409": { "$ref": "#/components/responses/Conflict" } } } },
@@ -503,9 +504,10 @@
           },
           "availability": {
             "type": "object",
-            "required": ["can_request", "unavailable_reasons", "unavailable_reason_details"],
+            "required": ["can_request", "unavailable_reasons", "unavailable_reason_details", "paused_until"],
             "properties": {
               "can_request": { "type": "boolean" },
+              "paused_until": { "type": ["string", "null"], "format": "date-time", "description": "When the pause after a failed payout ends. Null unless recent-payout-failure is among the reasons." },
               "unavailable_reasons": { "type": "array", "items": { "type": "string" } },
               "unavailable_reason_details": { "type": "array", "items": { "type": "object", "required": ["code", "message"], "properties": { "code": { "type": "string" }, "message": { "type": "string" } } } }
             }

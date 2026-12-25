@@ -215,7 +215,7 @@ fn the_rules_are_the_incumbent_text() {
             supply,
             "export async function getOrderingSupplyCandidateByListingId",
             "\nfunction availableFeeLocks",
-            0x5b1b_771d_43dc_9add,
+            0x4ceb_7c76_6590_8bac,
         ),
         (
             supply,

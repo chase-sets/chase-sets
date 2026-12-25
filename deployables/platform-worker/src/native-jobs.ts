@@ -192,6 +192,11 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "channels",
     intervalMs: 1_800_000,
   }),
+  // Channels: takes in what sellers' TCGplayer orders say and accepts those whose cards were never matched to stock.
+  "channels-order-fulfillment-observations": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 60_000,
+  }),
   // Inventory: matches the TCGplayer SKUs a seller's answer or a Catalog change reopened, from the facts they have.
   "inventory.channel-sku-rematch": Object.freeze({
     targetContextName: "inventory",

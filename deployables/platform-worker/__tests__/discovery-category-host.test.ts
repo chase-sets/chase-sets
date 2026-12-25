@@ -4037,6 +4037,16 @@ describe("platform-worker category host wiring", () => {
     expect(source.match(/\.pass_unconfirmed["`],\.\.\.failure,?\}\)/gu)).toHaveLength(4);
   });
 
+  it("publishes the passes and blocked streams of TypeScript and native groups for their alerts", () => {
+    const source = mainSource.replace(/\s+/gu, "");
+    expect(source).toContain("recordProjectionPass=trackProjectionPasses(runtime.projectionGroups);");
+    expect(source).toContain("observer:observeProjectionPasses(createWorkerObserver(");
+    expect(source).toContain('onPass:(step:"completed"|"failed")=>recordProjectionPass(runnerName,step)');
+    expect(source).toContain("onStatus:recordProjectionStatus,");
+    // Each of the four pumps takes onPass and onStatus from here.
+    expect(source.match(/\.\.\.dispatchRecovery\(/gu)).toHaveLength(4);
+  });
+
   it("stops every dispatcher after the runner loops and before the host", () => {
     const drain = mainSource.slice(mainSource.indexOf("onDrainStart:"), mainSource.indexOf("onShutdown:"));
     const loops = drain.indexOf("stopRunnerLoops(");

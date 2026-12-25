@@ -54,7 +54,7 @@ describe("policy union control rendering", () => {
       const html = renderToStaticMarkup(
         <PolicyConditionFields
           value={value}
-          categories={[{ id: "cat_a", name: "Trading cards" }]}
+          categories={[{ id: "cat_a", label: "Trading cards" }]}
           onChange={() => undefined}
         />,
       );

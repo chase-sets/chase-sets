@@ -306,9 +306,13 @@ mod sql {
                     || worker
                         .contains(&format!("\"{}\",\r\n        5 * 60 * 1000,", schedule.name))
             );
-            let longest =
-                STARTING + chase_sets_easypost::LIMIT * chase_sets_easypost::REFUND_REQUESTS;
-            assert!(longest < schedule.pass_timeout);
+            for requests in [
+                chase_sets_easypost::REFUND_REQUESTS,
+                chase_sets_easypost::PURCHASED_REQUESTS,
+            ] {
+                let longest = STARTING + chase_sets_easypost::LIMIT * requests;
+                assert!(longest < schedule.pass_timeout);
+            }
         }
         assert!(worker.contains("staleAfterMs: 5 * 60 * 1000,"));
     }

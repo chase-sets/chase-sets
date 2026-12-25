@@ -33,6 +33,7 @@ A claimed intent maps to a projection group by `targetContextName` + `projection
 - Retries that made checkpoint progress requeue quickly (`deferredRetryMs`) without escalating; retries with no progress use exponential backoff on `next_eligible_at` (`retryBackoffBaseMs` to `retryBackoffMaxMs`).
 - Store-level failures propagate to the runner loop's failure backoff, which slows claiming while the control database is unhealthy. A projection run failure durably retries the intent and ends the pass without backing off the whole lane.
 - Intents whose target projection group or checkpoint is not hosted by the claiming worker fail with a longer retry so another worker or a newer deploy can claim them.
+- `attempt_count` counts failures in a row. Completing a wake, a retry that made checkpoint progress, and reopening a completed or expired row reset it to zero. Merging an event into a claimed row does not, so a wake that kills its worker every time is claimed at most `maxAttempts` times and then stays stopped until it has had no new events for the retention window. Fallback polling still covers that projection.
 - Crossing `maxAttempts` without progress emits a single attempts-exhausted observer event for alerting; bounded `expires_at` retention reaps intents that never become satisfiable. Expiry is safe because durable event rows remain the source of truth and fallback polling still drains the projection.
 
 ## Reserved Hot-Lane Capacity
