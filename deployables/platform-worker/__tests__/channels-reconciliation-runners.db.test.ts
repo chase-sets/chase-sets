@@ -486,6 +486,156 @@ describeDb("Channels reconciliation real scheduled runner", () => {
     ).toMatchObject({ generation: opening!.generation, resolution: "recovered-automatically" });
   });
 
+  it("keeps hundreds of differences across runs and rebuilds them from the run's own history", async () => {
+    const matching = [
+      state("external-repairable", "7", 1_000, 2, fingerprint("1")),
+      state("external-foreign", "7", 1_000, 2, fingerprint("2")),
+      twoForeign()[2]!,
+    ];
+    const unmapped = Array.from({ length: 600 }, (_, index) =>
+      state(`synthetic-unmapped-${index}`, "foreign", 1_200, 1, fingerprint("a")),
+    );
+    let observed = [...matching, ...unmapped];
+    const { services, runner } = await startTwoForeign(() => observed);
+    const read = () => services.reconciliation.readChannelDriftAttentionContribution({ connectionId: "connection-1" });
+    const runState = async () =>
+      (
+        await pools.channels.query<{ state: string; open: number; settled: number }>(
+          `SELECT run.state,count(*) FILTER (WHERE member->>'settlement'='open')::int AS open,
+             count(*) FILTER (WHERE member->>'settlement'='recovered')::int AS settled
+           FROM channel_reconciliation_state AS run,jsonb_array_elements(run.drift_generation->'members') AS member
+           GROUP BY run.state`,
+        )
+      ).rows;
+    const forgetSnapshot = async () =>
+      expect(
+        (
+          await pools.channels.query(
+            "DELETE FROM event_store_aggregate_snapshots WHERE stream_id='channels.channel-reconciliation-connection-1'",
+          )
+        ).rowCount,
+      ).toBe(1);
+    const recordedBytes = async () =>
+      (
+        await pools.channels.query<{ bytes: number }>(
+          `SELECT COALESCE(sum(octet_length(payload::text)),0)::int AS bytes FROM event_store_events
+           WHERE stream_id='channels.channel-reconciliation-connection-1'`,
+        )
+      ).rows[0]!.bytes;
+
+    await runner.runOnce();
+    expect(await runState()).toEqual([{ state: "completed", open: 600, settled: 0 }]);
+    const opening = await read();
+    expect(opening).toMatchObject({ affectedListingCount: 100, hasMore: 1, resolution: null });
+
+    // Nothing changed, so the second run records only that it ran.
+    const before = await recordedBytes();
+    await forgetSnapshot();
+    await makeNextRunDue(1);
+    expect(await runner.runOnce()).toMatchObject({ processed: 1 });
+    expect(await read()).toEqual(opening);
+    expect((await recordedBytes()) - before).toBeLessThan(5_000);
+
+    observed = [...matching, ...unmapped.slice(0, 590)];
+    await forgetSnapshot();
+    await makeNextRunDue(2);
+    expect(await runner.runOnce()).toMatchObject({ processed: 1 });
+    expect(await runState()).toEqual([{ state: "completed", open: 590, settled: 10 }]);
+    expect(await read()).toMatchObject({ generation: opening!.generation, fingerprint: opening!.fingerprint });
+
+    // A new difference starts the next generation, without the ones already settled.
+    observed = [...observed, state("synthetic-unmapped-new", "foreign", 1_200, 1, fingerprint("a"))];
+    await forgetSnapshot();
+    await makeNextRunDue(3);
+    expect(await runner.runOnce()).toMatchObject({ processed: 1 });
+    expect(await runState()).toEqual([{ state: "completed", open: 591, settled: 0 }]);
+    expect((await read())!.generation).toBe(opening!.generation + 1);
+
+    observed = matching;
+    await forgetSnapshot();
+    await makeNextRunDue(4);
+    expect(await runner.runOnce()).toMatchObject({ processed: 1 });
+    expect(await read()).toMatchObject({ resolution: "recovered-automatically" });
+    await forgetSnapshot();
+    await makeNextRunDue(5);
+    expect(await runner.runOnce()).toMatchObject({ processed: 1 });
+  });
+
+  it("frees the connection for its next run when a finished run cannot be stored", async () => {
+    let refuse = true;
+    const { runner } = await startTwoForeign(async () => {
+      if (refuse)
+        await pools.channels.query(
+          `ALTER TABLE channel_reconciliation_health_observations
+             ADD CONSTRAINT synthetic_refusal CHECK (occurred_at < '2000-01-01')`,
+        );
+      return twoForeign();
+    });
+    expect(await runner.runOnce()).toMatchObject({ processed: 1 });
+    expect(
+      (await pools.channels.query("SELECT state,lease_expires_at FROM channel_reconciliation_state")).rows,
+    ).toEqual([{ state: "bounded-unknown", lease_expires_at: null }]);
+    refuse = false;
+    await pools.channels.query(
+      "ALTER TABLE channel_reconciliation_health_observations DROP CONSTRAINT synthetic_refusal",
+    );
+    await makeNextRunDue(1);
+    expect(await runner.runOnce()).toMatchObject({ processed: 1 });
+    expect((await pools.channels.query("SELECT state FROM channel_reconciliation_state")).rows).toEqual([
+      { state: "completed" },
+    ]);
+  });
+
+  it("reports a health result that contradicts a stored one once, and still runs every connection", async () => {
+    const { services, runner } = await startTwoForeign();
+    await runner.runOnce();
+    await pools.channels.query(
+      `UPDATE channel_reconciliation_health_observations
+       SET consumed_at=NULL,payload=jsonb_set(payload,'{outcome}','"success"')`,
+    );
+    await makeNextRunDue(1);
+    await expect(runner.runOnce()).rejects.toThrow("Conflicting reconciliation health delivery.");
+    expect((await pools.channels.query("SELECT generation::int FROM channel_reconciliation_state")).rows).toEqual([
+      { generation: 2 },
+    ]);
+    expect(await services.reconciliation.readPendingHealthObservations({})).toEqual([]);
+    await makeNextRunDue(2);
+    expect(await runner.runOnce()).toMatchObject({ processed: 1 });
+  });
+
+  it("delivers a connection's health while older results of other connections cannot be delivered", async () => {
+    const { services, runner } = await startTwoForeign();
+    // One connection has no history to check against, and another is not there at all.
+    await pools.channels.query(
+      `INSERT INTO channel_connections
+         (connection_id,account_id,provider_key,environment,status,created_at,created_at_instant,bindings,projection_updated_at,last_stream_version)
+       VALUES ('connection-unreadable','account-1','synthetic-reconciliation','sandbox','disconnected',now(),now(),'[]'::jsonb,now(),2)`,
+    );
+    for (const connectionId of ["connection-unreadable", "connection-gone"])
+      await pools.channels.query(
+        `INSERT INTO channel_reconciliation_health_observations
+           (source_work_id,source_attempt,result_ordinal,occurred_at,payload)
+         SELECT work_id,1,1,'2026-01-01'::timestamptz,jsonb_build_object(
+           'schemaVersion','ChannelHealthObservation/v1','sourceKind','channel-reconciliation','sourceWorkId',work_id,
+           'sourceAttempt',1,'resultOrdinal',1,'policyRevision',repeat('a',64),'evaluationGeneration',1,
+           'connectionId',$1::text,'reasonCode','drift','fingerprint',repeat('b',64),'outcome','failure',
+           'occurredAt','2026-01-01T00:00:00.000Z')
+         FROM generate_series(1,120) AS n
+         CROSS JOIN LATERAL encode(sha256(convert_to($1||n,'UTF8')),'hex') AS work_id`,
+        [connectionId],
+      );
+    await expect(runner.runOnce()).rejects.toThrow("connection-not-found");
+    expect(
+      await services.connectionHealth.listOpenReasonGenerations({
+        accountId: "account-1",
+        connectionId: "connection-1",
+      }),
+    ).toMatchObject([{ reasonCode: "drift", generation: 1 }]);
+    const waiting = await services.reconciliation.readPendingHealthObservations({ limit: 1_000 });
+    expect(waiting).toHaveLength(240);
+    expect(waiting.some((observation) => observation.connectionId === "connection-1")).toBe(false);
+  });
+
   it("S6 repush in mixed original membership resolves automatically only on a complete clean confirmation", async () => {
     let observed = twoForeign();
     const { services, runner } = await startTwoForeign(() => observed);
