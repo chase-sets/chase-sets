@@ -4598,8 +4598,8 @@ describe("DigitalOcean platform configuration", () => {
           RELEASE_MODE: "normal",
           CHASE_SETS_HELM_RELEASE: "chase-sets-platform",
           CHASE_SETS_KUBERNETES_NAMESPACE: "chase-sets-platform",
-          // An explicit key and a PITR release keep the real script away from Helm and DigitalOcean.
-          PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY: "synthetic-key",
+          // Without a key or a marker, a PITR release keeps the real script away from Helm and DigitalOcean.
+          PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY: "",
           PRODUCTION_DB_RESTORE_POINT_BYPASS: "false",
           PRODUCTION_DB_RESTORE_POINT_SKIP: "true",
           PRODUCTION_DB_RESTORE_POINT_SKIP_REASON: "synthetic",
@@ -4613,7 +4613,7 @@ describe("DigitalOcean platform configuration", () => {
       expect(record).toMatchObject({
         result: "skipped",
         releaseCommit: "a".repeat(40),
-        preMigrateState: { key: "synthetic-key" },
+        preMigrateState: { key: null },
       });
       expect(readFileSync(join(root, "github-output"), "utf8")).toContain("restore_point_result=skipped\n");
     } finally {

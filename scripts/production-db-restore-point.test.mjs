@@ -3,19 +3,20 @@ import {
   DEFAULT_PRODUCTION_DB_RESTORE_POINT_FORK_TIMEOUT_MS,
   buildPreMigrateStateFingerprint,
   buildRestorePointName,
-  createProductionDbRestorePoint,
+  createProductionDbRestorePoint as createRestorePoint,
   parseDoctlDatabaseSummaryOutput,
   parseDoctlForkOutput,
   parseProductionDbRestorePointArgs,
 } from "./production-db-restore-point.mjs";
 
-const basePreMigrateStateKey = `production-marker:${"f".repeat(40)}`;
+const baseStateKeyInput = `production-marker:${"f".repeat(40)}`;
+const basePreMigrateStateKey = `${baseStateKeyInput}/helm-revision:1576`;
 const basePreMigrateStateFingerprint = buildPreMigrateStateFingerprint(basePreMigrateStateKey);
 const baseRestorePointName = `cs-prod-rp-${basePreMigrateStateFingerprint}-12345-2`;
 const baseOptions = {
   sourceClusterId: "db-prod-1",
   releaseCommit: "a".repeat(40),
-  preMigrateStateKey: basePreMigrateStateKey,
+  preMigrateStateKey: baseStateKeyInput,
   workflowRunId: "12345",
   workflowRunAttempt: "2",
   releaseMode: "normal",
@@ -31,6 +32,14 @@ const noRestorePointForks = JSON.stringify([
     createdAt: "2026-01-01T00:00:00Z",
   },
 ]);
+
+// Answers the Helm read behind every state key, so a test sees only its own doctl calls.
+function createProductionDbRestorePoint(options, dependencies) {
+  const doctl = typeof dependencies === "function" ? dependencies : dependencies.execFile;
+  const execFile = async (command, ...rest) =>
+    command === "helm" ? { stdout: '[{"revision":1576}]' } : doctl(command, ...rest);
+  return createRestorePoint(options, typeof dependencies === "function" ? execFile : { ...dependencies, execFile });
+}
 
 describe("production database restore point", () => {
   it("creates a DigitalOcean database fork restore point", async () => {
@@ -172,7 +181,7 @@ describe("production database restore point", () => {
     function production(helmHistory) {
       const state = { history: helmHistory, forks: [], calls: [] };
       const run = (runId, checkedAt, overrides = {}) =>
-        createProductionDbRestorePoint(
+        createRestorePoint(
           { ...markerOptions, workflowRunId: runId, checkedAt, ...overrides },
           {
             now: () => Date.parse(checkedAt),
@@ -298,11 +307,26 @@ describe("production database restore point", () => {
       expect(result.record).toMatchObject({ result: expected, preMigrateState: { key: null, fingerprint: null } });
     });
 
-    it("keeps an explicit state key as given, without reading Helm", async () => {
-      const { state, run } = production(new Error("Helm should not be read"));
+    it("adds the Helm revision to a fixed state key, so a failed release still ends reuse", async () => {
+      const fixed = { preMigrateStateKey: "operator-key" };
+      const { state, run } = production(history([1576, "deployed"]));
+      const first = await run("100", "2026-06-28T09:30:00.000Z", fixed);
+      expect(first.record.preMigrateState.key).toBe("operator-key/helm-revision:1576");
+      const rerun = await run("101", "2026-06-28T10:00:00.000Z", fixed);
+      expect(rerun.record.restorePoint.clusterId).toBe("db-100");
+
+      state.history = history([1576, "superseded"], [1577, "failed"], [1578, "deployed"]);
+      const next = await run("102", "2026-06-28T10:30:00.000Z", fixed);
+      expect(next.record.preMigrateState.key).toBe("operator-key/helm-revision:1578");
+      expect(next.record.restorePoint.clusterId).toBe("db-102");
+    });
+
+    it("refuses a required fork with a fixed state key when Helm cannot be read", async () => {
+      const { state, run } = production(new Error("unreachable"));
       const result = await run("100", "2026-06-28T09:30:00.000Z", { preMigrateStateKey: "operator-key" });
-      expect(result.record.preMigrateState.key).toBe("operator-key");
-      expect(state.calls.filter(([command]) => command === "helm")).toEqual([]);
+      expect(result.passesRestorePointGate).toBe(false);
+      expect(result.record.preMigrateState.key).toBeNull();
+      expect(state.calls.filter(([command]) => command === "doctl")).toEqual([]);
     });
   });
 

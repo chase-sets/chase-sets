@@ -119,12 +119,12 @@ export function buildPreMigrateStateFingerprint(preMigrateStateKey) {
 
 // The marker moves only after a release succeeds, but migrations run in a Helm hook before that. Helm records a
 // revision before it runs hooks, so the revision separates a database that a failed release may have migrated from
-// the one its restore point was taken from.
+// the one its restore point was taken from. An operator's fixed key replaces only the marker, never the revision.
 async function resolvePreMigrateStateKey(options, exec) {
-  const explicitKey = emptyToNull(options.preMigrateStateKey);
   const markerCommit = emptyToNull(options.productionMarkerCommit);
-  if (explicitKey || !markerCommit) {
-    return { key: explicitKey, errors: [] };
+  const state = emptyToNull(options.preMigrateStateKey) ?? (markerCommit && `production-marker:${markerCommit}`);
+  if (!state) {
+    return { key: null, errors: [] };
   }
   let problem = "Helm returned no usable production release history";
   try {
@@ -140,7 +140,7 @@ async function resolvePreMigrateStateKey(options, exec) {
     });
     const revisions = JSON.parse(stdout).map((entry) => entry.revision);
     if (revisions.length > 0 && revisions.every((revision) => Number.isSafeInteger(revision) && revision > 0)) {
-      return { key: `production-marker:${markerCommit}/helm-revision:${Math.max(...revisions)}`, errors: [] };
+      return { key: `${state}/helm-revision:${Math.max(...revisions)}`, errors: [] };
     }
   } catch {
     // Helm errors can quote release values, so the record gets only the exit code or signal.
@@ -901,7 +901,7 @@ function validateOptions(options) {
     errors.push("PRODUCTION_DATABASE_CLUSTER_ID is required.");
   }
   if (!options.bypass && !options.skip && !isNonEmptyString(options.preMigrateStateKey)) {
-    // After a failed Helm read, asking for the key would invite a fixed one, which hides later migrations from reuse.
+    // After a failed Helm read, asking for the key would mislead: a fixed one needs the revision too.
     errors.push(
       ...(options.preMigrateStateErrors?.length
         ? options.preMigrateStateErrors
