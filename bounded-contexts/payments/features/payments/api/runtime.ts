@@ -40,6 +40,7 @@ import {
   subtractMoney,
   type RefundId,
 } from "../../../support/runtime-support/common";
+import { checkoutAffordancePayloads } from "./checkout-affordances";
 import { checkoutUnavailableReasonLabel } from "./reason-codes";
 import { cardAuthenticationPolicy, type CardAuthenticationPolicyValue } from "../domain/card-authentication-policy";
 import { isDeferredCheckoutPayment } from "../domain/deferred-checkout-payment";
@@ -1568,28 +1569,34 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       return work(transaction);
     });
 
+  /** The payloads that publish the account's saved methods, in order. The transaction holds the account's lock. */
+  const readCheckoutAffordancePayloads = async (
+    db: PaymentTransaction["db"],
+    accountId: AccountId,
+    publishedAt: string,
+  ) =>
+    checkoutAffordancePayloads(
+      accountId,
+      (await listSavedCheckoutInstruments(db, accountId)).map(mapCheckoutAffordanceInstrument),
+      publishedAt,
+    );
+
   /** Publishes the account's saved methods. The transaction holds the account's lock. */
   async function publishCheckoutAffordances(
     accountId: AccountId,
     context: EventStoreContext,
     store: PaymentTransaction,
   ) {
-    const instruments = await listSavedCheckoutInstruments(store.db, accountId);
     const publishedAt = new Date().toISOString();
+    const payloads = await readCheckoutAffordancePayloads(store.db, accountId, publishedAt);
     await store.eventStore.appendToStream({
       streamId: `payments.checkout-affordances-${accountId}`,
       expectedVersion: "any",
-      events: [
-        {
-          eventType: "payments.checkout-affordances-published",
-          payload: {
-            accountId,
-            savedCheckoutInstruments: instruments.map(mapCheckoutAffordanceInstrument),
-            publishedAt,
-          } as never,
-          occurredAt: publishedAt as never,
-        },
-      ],
+      events: payloads.map((payload) => ({
+        eventType: "payments.checkout-affordances-published",
+        payload: payload as never,
+        occurredAt: publishedAt as never,
+      })),
       context,
     });
   }
@@ -2231,22 +2238,16 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         }
         try {
           await withAccountLock(accountId, async ({ db, eventStore }) => {
-            const allInstruments = await listSavedCheckoutInstruments(db, accountId);
+            const payloads = await readCheckoutAffordancePayloads(db, accountId, revokedAt);
             await eventStore.appendToStreams!([
               {
                 streamId: `payments.checkout-affordances-${accountId}`,
                 expectedVersion: "any",
                 context,
-                events: [
-                  {
-                    eventType: "payments.checkout-affordances-published",
-                    payload: {
-                      accountId,
-                      savedCheckoutInstruments: allInstruments.map(mapCheckoutAffordanceInstrument),
-                      publishedAt: revokedAt,
-                    },
-                  },
-                ],
+                events: payloads.map((payload) => ({
+                  eventType: "payments.checkout-affordances-published",
+                  payload,
+                })),
               },
               {
                 streamId,
