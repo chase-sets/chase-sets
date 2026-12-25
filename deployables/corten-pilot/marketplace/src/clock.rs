@@ -1,7 +1,8 @@
 //! The reader's clock: every moment and day a marketplace page shows is written here, in the zone the
 //! reader is in, with the zone named as they name it (`Oct 29, 2026, 8:00 AM CDT`). A page takes one
-//! [`Clock`] from its request and hands it to what it draws, so a page and what later redraws part of
-//! it agree. A page that does not know the zone writes UTC and says so.
+//! [`Clock`] from its request and hands it to what it draws, so a page and its live parts agree. A page
+//! that does not know the zone writes UTC and says so. On that first page, a part a button or form
+//! redraws is already in the browser's zone, and names it.
 //!
 //! A calendar date (a release date, the day a payout is estimated for) is the same day for everyone:
 //! [`Clock::calendar_day`] moves it to no zone.
