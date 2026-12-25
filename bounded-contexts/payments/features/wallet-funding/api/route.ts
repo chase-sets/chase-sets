@@ -3,6 +3,7 @@ import { createMiddleware } from "hono/factory";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import { createId, parseStrictTypedUlid, parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { PaymentsDomainError } from "../../../support/runtime-support/common";
+import { accountFundingListView, accountFundingView, accountRefundRequestView } from "./account-view";
 import type { WalletFundingServices } from "./runtime";
 
 export function createWalletFundingRoutes(services: WalletFundingServices) {
@@ -19,21 +20,7 @@ export function createWalletFundingRoutes(services: WalletFundingServices) {
   app.get("/wallet-fundings", async (c) => {
     const items = await services.list(parseTypedId(c.get("actor")!.accountId, "acc"));
     return c.json({
-      items: items.map(({ funding_id, state }) => ({
-        fundingId: funding_id,
-        ...state.quote,
-        status: state.status,
-        refundedAmount: state.refundedAmount,
-        capturedAt: state.capturedAt,
-        refundAttention: state.refundAttention ?? [],
-        refunds: Object.values(state.refunds).map((refund) => ({
-          refundId: refund.refundId,
-          amount: refund.amount,
-          status: refund.status,
-          exception: refund.exception,
-          updatedAt: refund.updatedAt,
-        })),
-      })),
+      items: items.map(({ funding_id, state }) => accountFundingListView(funding_id, state)),
     });
   });
   app.post("/wallet-fundings", async (c) => {
@@ -66,8 +53,15 @@ export function createWalletFundingRoutes(services: WalletFundingServices) {
         },
         context,
       );
+      // The funding is returned as its account view, never as the stored state.
       return c.json(
-        { fundingId, ...result },
+        {
+          fundingId,
+          outcome: result.outcome,
+          quote: result.quote,
+          ...("funding" in result && result.funding ? { funding: accountFundingView(result.funding) } : {}),
+          ...("processorClientSecret" in result ? { processorClientSecret: result.processorClientSecret } : {}),
+        },
         result.outcome === "fee_quote_stale" ? 409 : result.outcome === "quoted" ? 200 : 201,
       );
     } catch (error) {
@@ -93,9 +87,8 @@ export function createWalletFundingRoutes(services: WalletFundingServices) {
         },
         context,
       );
-      // The processor's answer to a refused creation and its failure detail are for operators.
-      const { rejection: _rejection, absenceEvidenceId: _absence, failure: _failure, ...refund } = result;
-      return c.json({ refund }, result.status === "refused" ? 409 : 202);
+      // Only the account view: the processor's answers and what operators recorded are not returned.
+      return c.json({ refund: accountRefundRequestView(result) }, result.status === "refused" ? 409 : 202);
     } catch (error) {
       return c.json(
         { error: { code: error instanceof PaymentsDomainError ? error.code : "refund_request_failed" } },
