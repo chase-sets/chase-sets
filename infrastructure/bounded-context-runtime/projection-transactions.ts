@@ -24,6 +24,8 @@ const projectionDbContext = new AsyncLocalStorage<PgQueryable>();
 const projectionPools = samePoolReentryGuardActive ? new WeakSet<PgTransactionalPool>() : undefined;
 type BackendReleaseWork = Readonly<{ key: string; run: (retrying: boolean) => Promise<void> }>;
 const projectionBackendReleaseWork = new AsyncLocalStorage<BackendReleaseWork[]>();
+/** Keyed by the open transaction's own client, so work can only follow the COMMIT of the transaction it ran in. */
+const projectionAfterCommitWork = new WeakMap<PgQueryable, Map<string, () => Promise<void>>>();
 // Each distinct key gets one retry, so the bound grows with the distinct conflicts a projection meets. A key first
 // met after the budget is spent is still settled, then the projection fails as transient so its runner re-enters.
 export const MAX_PROJECTION_BACKEND_RELEASE_RETRIES = 64;
@@ -54,6 +56,15 @@ export function createProjectionAwarePool<TPool extends PgTransactionalPool>(poo
           const pending = projectionDbContext.getStore() && projectionBackendReleaseWork.getStore();
           if (!pending) return false;
           pending.push({ key, run });
+          return true;
+        };
+      }
+      if (property === "runAfterCommit") {
+        return (key: string, run: () => Promise<void>) => {
+          const scopedDb = projectionDbContext.getStore();
+          if (!scopedDb) return false;
+          // A transaction opened elsewhere cannot say when it commits, so its work is dropped.
+          projectionAfterCommitWork.get(scopedDb)?.set(key, run);
           return true;
         };
       }
@@ -144,6 +155,7 @@ async function runProjectionTransaction<T>(
   const client = await pool.connect();
   const originalQuery = client.query.bind(client);
   const mutableClient = client as PgPoolClient & { query: PgQueryFunction };
+  const afterCommit = new Map<string, () => Promise<void>>();
   let committed = false;
   let releaseError: unknown;
   let released = false;
@@ -176,6 +188,7 @@ async function runProjectionTransaction<T>(
 
   try {
     await abortGate.run(() => originalQuery("BEGIN"));
+    projectionAfterCommitWork.set(client, afterCommit);
     const timeoutGuard = createProjectionTransactionTimeoutGuard({
       startedAtMs: Date.now(),
       transactionTimeoutMs: normalizeProjectionTransactionTimeoutMs(context?.transactionTimeoutMs),
@@ -184,6 +197,7 @@ async function runProjectionTransaction<T>(
     mutableClient.query = async <Row = Record<string, unknown>>(text: string, values?: readonly unknown[]) => {
       timeoutGuard();
       const result = await originalQuery<Row>(text, values);
+      if (isRollback(text)) afterCommit.clear();
       if (appendAdvisoryLockAcquiredAtMs === null && isGlobalAppendAdvisoryLockQuery(text, values)) {
         appendAdvisoryLockAcquiredAtMs = Date.now();
       }
@@ -220,8 +234,10 @@ async function runProjectionTransaction<T>(
     context?.throwIfLeaseLost?.();
     timeoutGuard();
     mutableClient.query = originalQuery;
-    await abortGate.run(() => originalQuery("COMMIT"));
+    const commit = await abortGate.run(() => originalQuery("COMMIT"));
     committed = true;
+    // PostgreSQL answers COMMIT with ROLLBACK, not an error, when a swallowed failure had already ended the transaction.
+    if ((commit as Readonly<{ command?: string }> | undefined)?.command === "ROLLBACK") afterCommit.clear();
     recordAppendAdvisoryLockHold("committed");
     return result;
   } catch (error) {
@@ -253,6 +269,13 @@ async function runProjectionTransaction<T>(
     mutableClient.query = originalQuery;
     recordAppendAdvisoryLockHold("released");
     releaseClient(releaseError);
+    projectionAfterCommitWork.delete(client);
+    if (committed) {
+      for (const [key, run] of afterCommit) {
+        // On a projection-aware pool this COMMIT may only have released a savepoint: the outer transaction decides.
+        if (!pool.runAfterCommit?.(key, run)) void run().catch(() => undefined);
+      }
+    }
   }
 }
 
@@ -365,6 +388,11 @@ function isGlobalAppendAdvisoryLockQuery(text: string, values: readonly unknown[
     text.includes("pg_advisory_xact_lock") &&
     (values ?? []).some((value) => String(value) === EVENT_STORE_GLOBAL_APPEND_ADVISORY_LOCK_KEY)
   );
+}
+
+/** To a savepoint or of the whole transaction: a handler that swallows a refused nested COMMIT goes on after either. */
+function isRollback(text: string): boolean {
+  return /^\s*(?:ROLLBACK|ABORT)\b/i.test(text);
 }
 
 function createNestedProjectionClient(scopedDb: PgQueryable): PgPoolClient {

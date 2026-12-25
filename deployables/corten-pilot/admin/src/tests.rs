@@ -5302,6 +5302,7 @@ fn operations_attention(cookie: &str) -> Response {
             { "id": "projection-poison-event", "status": "available", "itemCount": 1, "total": "unknown" },
             wake,
             { "id": "support-request-deadline", "status": "available", "itemCount": 1, "total": 1 },
+            { "id": "order-payment-overdue", "status": "available", "itemCount": 1, "total": 1 },
             { "id": "platform-feedback-unreviewed", "status": "available", "itemCount": 1, "total": 1 },
             { "id": "reported-content-response", "status": "available", "itemCount": 1, "total": 1 },
         ])
@@ -5343,6 +5344,16 @@ fn operations_attention(cookie: &str) -> Response {
                 "observedAt": "2026-10-24 08:00:00+00",
             },
             {
+                "id": "order-payment-overdue:ord_1",
+                "source": "order-payment-overdue",
+                "entity": "order",
+                "severity": "warning",
+                "summary": { "code": "orderPaymentOverdue", "params": { "reference": "ORD-A1B2C3D4" } },
+                "deepLink": { "surface": "support-reference-lookup", "href": "/support/reference-lookup?reference=ord_1" },
+                "dueAt": "2026-10-26T13:00:00.000Z",
+                "observedAt": "2026-10-26T13:00:00.000Z",
+            },
+            {
                 "id": "reported-content-response:listing:lst_1",
                 "source": "reported-content-response",
                 "entity": "reported-content",
@@ -5363,11 +5374,11 @@ fn operations_attention(cookie: &str) -> Response {
             },
         ],
         "rollup": {
-            "total": 4,
-            "bySeverity": { "critical": 2, "warning": 1, "info": 1 },
+            "total": 5,
+            "bySeverity": { "critical": 2, "warning": 2, "info": 1 },
             "bySource": {
                 "projection-poison-event": 1, "support-request-deadline": 1, "platform-feedback-unreviewed": 1,
-                "reported-content-response": 1,
+                "reported-content-response": 1, "order-payment-overdue": 1,
             },
         },
         "sources": sources(json!({ "id": "wake-stalled-job", "status": "unavailable", "itemCount": 0, "total": "unknown", "reason": "wake status unavailable" })),
@@ -5385,7 +5396,7 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
         html.contains("<title>Attention Queue | Chase Sets Admin</title>") && html.contains("<h1>What needs you</h1>"),
         "{html}"
     );
-    for (label, count) in [("Total", 4), ("Critical", 2), ("Warning", 1), ("Info", 1)] {
+    for (label, count) in [("Total", 5), ("Critical", 2), ("Warning", 2), ("Info", 1)] {
         assert!(html.contains(&format!("<dt>{label}</dt><dd class=\"stats__value\">{count}</dd>")), "{label}: {html}");
     }
     assert!(
@@ -5396,6 +5407,7 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
     let rows = [
         "Poison event OrderPlaced on ordering-orders (retried 3)",
         "Support case SR-1042 needs review",
+        "Order ORD-A1B2C3D4 is unpaid past its payment deadline.",
         "Reported Content: critical; accountable role: trust-and-safety",
         r#"<td data-label="Needs you" id="attention-item-3" class="attention-page__words">Platform feedback</td>"#,
     ];
@@ -5412,6 +5424,10 @@ async fn the_attention_queue_draws_its_counts_its_missing_sources_and_its_items_
         "the pilot serves the projections console: {html}"
     );
     assert!(html.contains(r#"href="/support/requests?requestId=req_1">Open</a>"#), "the pilot serves a request's sheet: {html}");
+    assert!(
+        html.contains(r#"href="/support/reference-lookup?reference=ord_1">Open</a>"#) && html.contains("Unpaid order"),
+        "the pilot serves an order's lookup: {html}"
+    );
     assert!(html.contains(r#"href="/support/platform-feedback/pfb_1">Open</a>"#), "the pilot serves a feedback's page: {html}");
     assert!(
         html.contains(r#"href="/support/reported-content/listing/lst_1">Open</a>"#) && html.contains("Reported Content response"),

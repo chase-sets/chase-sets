@@ -232,6 +232,52 @@ describe("commercial terms resolver", () => {
     expect(result.agreementId).toBe(expectedAgreementId);
   });
 
+  describe("founders window on its first and last day", () => {
+    const schedule = {
+      schedule_id: "cts_launch",
+      marketplace_sales_fee_percentage_bps: 500,
+      marketplace_sales_fee_fixed_amount: "0.00",
+      marketplace_sales_fee_cap_amount: "25.00",
+      shipping_allowance_percentage_bps: 500,
+    };
+    // The account read returns these columns the way PostgreSQL writes them, not as ISO strings.
+    const foundersWindow = { startedAt: "2026-07-01 14:00:00+00", endsAt: "2026-08-30 14:00:00+00" };
+    const resolveAt = (effectiveAt: string, window = foundersWindow) =>
+      createCommercialTermsResolver({
+        db: createDb({ foundersWindow: window, schedule, agreement: null }),
+      }).resolveListingTerms({ accountId: "acc_test", amount: "100.00", effectiveAt });
+
+    it.each([
+      ["before it starts on the first day", "2026-07-01T13:59:59.999Z"],
+      ["at the instant it ends", "2026-08-30T14:00:00.000Z"],
+      ["after it ends on the last day", "2026-08-30T20:00:00.000Z"],
+    ])("uses the standard schedule %s", async (_when, effectiveAt) => {
+      expect((await resolveAt(effectiveAt)).marketplaceSalesFeePercentageBps).toBe(500);
+    });
+
+    it.each([
+      ["at the instant it starts", "2026-07-01T14:00:00.000Z"],
+      ["later on the first day", "2026-07-01T20:00:00.000Z"],
+      ["until it ends on the last day", "2026-08-30T13:59:59.999Z"],
+    ])("waits for the founders agreement %s", async (_when, effectiveAt) => {
+      await expect(resolveAt(effectiveAt)).rejects.toThrow(
+        "Founders window agreement is not ready for account acc_test.",
+      );
+    });
+
+    it("reads an offset as part of the time", async () => {
+      const offset = { startedAt: "2026-07-01 09:00:00-05", endsAt: "2026-08-30 09:00:00-05" };
+      await expect(resolveAt("2026-07-01T14:00:00.000Z", offset)).rejects.toThrow("Founders window agreement");
+      expect((await resolveAt("2026-07-01T13:59:59.999Z", offset)).marketplaceSalesFeePercentageBps).toBe(500);
+    });
+
+    it("refuses a window it cannot read instead of charging the standard rate", async () => {
+      await expect(resolveAt("2026-07-15T00:00:00.000Z", { ...foundersWindow, endsAt: "infinity" })).rejects.toThrow(
+        "Founders window times are not readable for account acc_test.",
+      );
+    });
+  });
+
   it("fails closed instead of locking the standard rate while an active founders agreement catches up", async () => {
     const resolver = createCommercialTermsResolver({
       db: createDb({
