@@ -3,6 +3,22 @@ use crate::{Binding, js_whitespace};
 
 pub(super) type Groups = Vec<(String, Vec<String>)>;
 
+/// A statement that reads every match may ask a field or reference column's GIN
+/// index for the items holding a selected value, one index condition per value.
+/// A request selecting more values than this in total, over all its field and
+/// reference groups, compares the stored elements' text in every statement
+/// instead, as the page reads always do, so the number of index conditions is
+/// bounded.
+const MAX_INDEXED_FACET_VALUES: usize = 2;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Read {
+    /// An ordered, limited read of one page.
+    Page,
+    /// A total, category count or facet read.
+    EveryMatch,
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Scope {
     Items,
@@ -79,22 +95,39 @@ impl BaseFilter {
         column: &'static str,
         name: &'static str,
         value: &'static str,
+        indexed: bool,
     ) {
         let column = self.scope.column(column);
         for (id, selections) in groups {
-            // The incumbent's parameter snapshot keeps the group's key before its value.
-            let id = serde_json::to_string(id).expect("text is serializable");
-            let matches: Vec<String> = selections
-                .iter()
-                .map(|selection| {
-                    let selection = serde_json::to_string(selection).expect("text is serializable");
-                    let index = self.bind(Binding::Jsonb(format!(
-                        r#"[{{"{name}":{id},"{value}":{selection}}}]"#
-                    )));
-                    format!("{column} @> ${index}::jsonb")
-                })
-                .collect();
-            self.conditions.push(format!("({})", matches.join(" OR ")));
+            if indexed {
+                // It selects the same items as comparing the elements' text because
+                // both projections store ids and values as JSON strings. The
+                // incumbent's parameter snapshot keeps the group's key before its value.
+                let id = serde_json::to_string(id).expect("text is serializable");
+                let matches: Vec<String> = selections
+                    .iter()
+                    .map(|selection| {
+                        let selection =
+                            serde_json::to_string(selection).expect("text is serializable");
+                        let index = self.bind(Binding::Jsonb(format!(
+                            r#"[{{"{name}":{id},"{value}":{selection}}}]"#
+                        )));
+                        format!("{column} @> ${index}::jsonb")
+                    })
+                    .collect();
+                self.conditions.push(format!("({})", matches.join(" OR ")));
+                continue;
+            }
+            let key_index = self.text(id);
+            let value_index = self.array(selections.clone());
+            self.conditions.push(format!(
+                "EXISTS (
+                   SELECT 1
+                   FROM jsonb_array_elements({column}) AS facet(value)
+                   WHERE facet.value->>'{name}' = ${key_index}
+                     AND facet.value->>'{value}' = ANY(${value_index}::text[])
+                 )"
+            ));
         }
     }
 }
@@ -105,17 +138,36 @@ pub(super) fn build(
     protected: Option<&str>,
     scope: Scope,
 ) -> BaseFilter {
-    build_at(request, terms, protected, scope, 1)
+    build_filter(request, terms, protected, scope, 1, None, Read::Page)
 }
 
-pub(super) fn build_at(
+/// The filter of a statement that reads every match: a total, the category
+/// counts or a facet read.
+pub(super) fn build_every_match(
+    request: &LexicalRequest,
+    terms: Option<&SearchTerms>,
+    protected: Option<&str>,
+    scope: Scope,
+) -> BaseFilter {
+    build_every_match_at(request, terms, protected, scope, 1)
+}
+
+pub(super) fn build_every_match_at(
     request: &LexicalRequest,
     terms: Option<&SearchTerms>,
     protected: Option<&str>,
     scope: Scope,
     first_parameter: usize,
 ) -> BaseFilter {
-    build_filter(request, terms, protected, scope, first_parameter, None)
+    build_filter(
+        request,
+        terms,
+        protected,
+        scope,
+        first_parameter,
+        None,
+        Read::EveryMatch,
+    )
 }
 
 pub(super) fn build_without_group(
@@ -125,7 +177,15 @@ pub(super) fn build_without_group(
     kind: FacetKind,
     id: &str,
 ) -> BaseFilter {
-    build_filter(request, terms, None, scope, 1, Some((kind, id)))
+    build_filter(
+        request,
+        terms,
+        None,
+        scope,
+        1,
+        Some((kind, id)),
+        Read::EveryMatch,
+    )
 }
 
 fn build_filter(
@@ -135,6 +195,7 @@ fn build_filter(
     scope: Scope,
     first_parameter: usize,
     excluded: Option<(FacetKind, &str)>,
+    read: Read,
 ) -> BaseFilter {
     let keep = |kind, id: &str| excluded != Some((kind, id));
     let use_dimension_market_filters =
@@ -259,21 +320,31 @@ fn build_filter(
     }
 
     let mut fields = grouped(request, FacetKind::Field);
-    fields.retain(|(id, _)| keep(FacetKind::Field, id));
-    filter.group_conditions(&fields, "field_filter_values", "fieldId", "value");
     let mut references = grouped(request, FacetKind::Reference);
+    // Counted before a facet read leaves its own group out, so every statement
+    // of one request makes the same choice.
+    let selected: usize = fields
+        .iter()
+        .chain(&references)
+        .map(|(_, selections)| selections.len())
+        .sum();
+    let indexed = read == Read::EveryMatch && (1..=MAX_INDEXED_FACET_VALUES).contains(&selected);
+    fields.retain(|(id, _)| keep(FacetKind::Field, id));
+    filter.group_conditions(&fields, "field_filter_values", "fieldId", "value", indexed);
     references.retain(|(id, _)| keep(FacetKind::Reference, id));
     filter.group_conditions(
         &references,
         "reference_filter_values",
         "typeKey",
         "referenceId",
+        indexed,
     );
     filter.group_conditions(
         &dimension_groups,
         "dimension_filter_values",
         "dimensionId",
         "optionId",
+        false,
     );
 
     if let Some(activity) = request

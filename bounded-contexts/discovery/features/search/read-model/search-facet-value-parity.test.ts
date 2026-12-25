@@ -106,6 +106,16 @@ const cases = [
     ["RAW"],
   ),
 ];
+// Two selected field and reference values, few enough to ask their indexes.
+const small = {
+  fieldFilters: [{ fieldId: " material ", value: " GLOSS " }],
+  referenceFilters: [{ typeKey: " set ", referenceId: " SV4 " }],
+  dimensionFilters: dimensions,
+} satisfies DiscoverySearchParams;
+cases.push(
+  probe("a small selection asks the sibling reference index", small, "field", "material", ["gloss"]),
+  probe("a small selection asks both indexes around a dimension", small, "dimension", "form", ["RAW"]),
+);
 type Case = (typeof cases)[number];
 type Statement = { sql: string; bindings: readonly unknown[] };
 type Result = {
@@ -176,12 +186,10 @@ it("keeps sibling filters, selections, ordering and market counts on real incumb
   const bindings = (item: Result) => item.read.statement.bindings;
   expect(bindings(field).slice(-2)).toEqual(["material", ["gloss"]]);
   expect(bindings(field).filter((value) => value === "material")).toHaveLength(1);
-  expect(bindings(field)).not.toContain('[{"fieldId":"material","value":"gloss"}]');
-  expect(bindings(field)).toContain('[{"fieldId":"rarity","value":"standard"}]');
+  expect(bindings(field)).toContain("rarity");
   expect(sql(field)).toContain("CASE WHEN sort_kind = 'date-desc' THEN sort_value END");
   expect(bindings(reference).slice(-2)).toEqual(["set", ["sv4"]]);
-  expect(bindings(reference)).not.toContain('[{"typeKey":"set","referenceId":"sv4"}]');
-  expect(bindings(reference)).toContain('[{"typeKey":"series","referenceId":"series a"}]');
+  expect(bindings(reference)).toContain("series");
   expect(sql(reference)).toContain("selected_market.total_visible_quantity > 0");
   expect(bindings(empty).slice(-2)).toEqual(["finish", []]);
   expect(sql(sortOnly)).toContain("selected_market.catalog_catalog_item_id = item.catalog_item_id");
@@ -213,6 +221,35 @@ it("keeps sibling filters, selections, ordering and market counts on real incumb
     { id: "RAW", label: "One", count: 0, selected: true },
     { id: "other", label: null, count: 14, selected: false },
   ]);
+
+  const [smallField, smallDimension] = oracle.slice(9);
+  assert(smallField && smallDimension);
+  expect(bindings(smallField)).toEqual([
+    "active",
+    '[{"typeKey":"set","referenceId":"sv4"}]',
+    "form",
+    ["RAW"],
+    "grade",
+    ["PSA10", "BGS10"],
+    "material",
+    ["gloss"],
+  ]);
+  expect(sql(smallField)).toContain("(item.reference_filter_values @> $2::jsonb)");
+  expect(bindings(smallDimension)).toEqual([
+    "active",
+    '[{"fieldId":"material","value":"gloss"}]',
+    '[{"typeKey":"set","referenceId":"sv4"}]',
+    "grade",
+    ["PSA10", "BGS10"],
+    "form",
+    ["RAW"],
+  ]);
+  expect(sql(smallDimension)).toContain(
+    "(item.field_filter_values @> $2::jsonb) AND (item.reference_filter_values @> $3::jsonb)",
+  );
+  // Larger selections and dimension filters never ask an index.
+  for (const item of oracle) expect(sql(item)).not.toContain("dimension_filter_values @>");
+  for (const item of oracle.slice(0, 9)) expect(sql(item)).not.toContain("_filter_values @>");
 });
 
 it("refuses market-unit, option-slot, sibling-scope, limit and selected-value changes", async () => {
@@ -235,9 +272,7 @@ it("refuses market-unit, option-slot, sibling-scope, limit and selected-value ch
     );
   });
   wrong(0, ({ read }) => {
-    read.statement.bindings = read.statement.bindings.filter(
-      (value) => value !== '[{"fieldId":"rarity","value":"standard"}]',
-    );
+    read.statement.bindings = read.statement.bindings.filter((value) => value !== "rarity");
   });
   wrong(3, ({ read }) => {
     read.statement.sql = read.statement.sql.replace("facet_rank <= 50", "facet_rank <= 49");

@@ -989,10 +989,12 @@ describe("searchDiscoveryItems exact identity tier", () => {
   });
 });
 
-// Field, reference and dimension filters ask each column to contain one small
-// document per selected value, which its GIN index can answer (#13779). They used
-// to compare every stored element's text. Both forms must select the same items
-// whenever ids and values are stored as JSON strings, as both projections do.
+// A statement that reads every match (the total, category counts, facets) asks a
+// field or reference column to contain one small document per selected value,
+// which its GIN index can answer (#13779), while a request selects few enough
+// values. List reads, dimension filters and larger selections compare every stored
+// element's text. Both forms must select the same items whenever ids and values
+// are stored as JSON strings, as both projections do.
 const FACET_KINDS = [
   { column: "field_filter_values", idKey: "fieldId", valueKey: "value", lowerCase: true },
   { column: "reference_filter_values", idKey: "typeKey", valueKey: "referenceId", lowerCase: true },
@@ -1142,8 +1144,8 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
       await filterPool.query(
         `INSERT INTO discovery_search_items
            (catalog_item_id, slug, title, status, field_filter_values, reference_filter_values,
-            dimension_filter_values, search_text, search_text_simple)
-         VALUES ($1, $1, $1, $2, $3::jsonb, $4::jsonb, $5::jsonb,
+            dimension_filter_values, category_slugs, search_text, search_text_simple)
+         VALUES ($1, $1, $1, $2, $3::jsonb, $4::jsonb, $5::jsonb, jsonb_build_array($1::text),
                  to_tsvector('english', 'facet'), to_tsvector('simple', 'facet'))`,
         [id, status, JSON.stringify(fields), JSON.stringify(references), JSON.stringify(dimensions)],
       );
@@ -1173,86 +1175,245 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
           { fields: [], references: [], dimensions: [[id, text]] },
         ]),
       ),
+      // Two values: in one group, and in two groups of one kind or of both.
+      ...Array.from({ length: 120 }, (_, index): FacetSelection => {
+        const two = [
+          [facetPick(random, ids), facetPick(random, texts)],
+          [index % 3 === 0 ? facetPick(random, ids) : "rarity", facetPick(random, texts)],
+        ] as const;
+        return index % 2 === 0
+          ? { fields: [two[0], two[1]], references: [], dimensions: pairs(1) }
+          : { fields: [two[0]], references: [two[1]], dimensions: pairs(1) };
+      }),
       ...Array.from({ length: 160 }, () => ({ fields: pairs(4), references: pairs(3), dimensions: pairs(3) })),
     ];
 
-    const itemsFound = async (selection: FacetSelection): Promise<string[]> => {
+    // The list read, the total and the category counts each answer for themselves.
+    // Every seeded item is its own category, so the counts name each match.
+    let indexedTotals = 0;
+    let comparedTotals = 0;
+    const itemsFound = async (selection: FacetSelection) => {
+      const totals: string[] = [];
+      const recording: PgQueryable = {
+        query: (sql: string, values?: readonly unknown[]) => {
+          if (sql.startsWith("SELECT COUNT(*) AS count")) totals.push(sql);
+          return filterPool.query(sql, values as unknown[]);
+        },
+      } as PgQueryable;
       const page = await searchDiscoveryItems(
-        filterPool,
-        { ...searchParams(selection), limit: 200 },
-        { queryVocabulary, loadFacets: false, loadMarketSummaries: false },
+        recording,
+        { ...searchParams(selection), limit: 200, includeTotal: true },
+        { queryVocabulary, loadMarketSummaries: false },
       );
       expect(page.nextCursor).toBeNull();
-      expect(page.total ?? page.items.length).toBe(page.items.length);
-      return page.items.map((item) => item.catalog_item_id).sort();
+      expect(totals).toHaveLength(1);
+      if (totals[0]!.includes("_filter_values @> ")) indexedTotals += 1;
+      else if (/jsonb_array_elements\((field|reference)_filter_values\)/.test(totals[0]!)) comparedTotals += 1;
+      return {
+        listed: page.items.map((item) => item.catalog_item_id).sort(),
+        total: page.total,
+        categorized: page.category_counts.map(({ slug, count }) => (count === 1 ? slug : `${slug} x${count}`)).sort(),
+      };
     };
 
     const matched = new Set<string>();
     let selectionsWithItems = 0;
     for (const selection of selections) {
       const expected = await itemsMatchingElementText(selection);
-      expect(await itemsFound(selection), JSON.stringify(selection)).toEqual(expected);
+      const found = await itemsFound(selection);
+      expect(found.listed, JSON.stringify(selection)).toEqual(expected);
+      expect(found.total, JSON.stringify(selection)).toBe(expected.length);
+      expect(found.categorized, JSON.stringify(selection)).toEqual(expected);
       if (expected.length > 0) selectionsWithItems += 1;
       for (const id of expected) matched.add(id);
     }
 
-    // Guard against a comparison that passes because nothing ever matches.
+    // Guard against a comparison that passes because nothing ever matches, or
+    // because only one of the two forms was ever asked.
     expect(selectionsWithItems).toBeGreaterThan(100);
     expect(matched.size).toBeGreaterThan(100);
+    expect(indexedTotals).toBeGreaterThan(100);
+    expect(comparedTotals).toBeGreaterThan(50);
 
     // An id and a value on different elements, or an element missing either, never match.
     const rare = await itemsFound({ fields: [["rarity", "rare"]], references: [], dimensions: [] });
-    expect(rare).toContain("facet_all");
-    expect(rare).not.toContain("facet_split");
-    expect(rare).not.toContain("facet_partial");
-  }, 120_000);
+    for (const found of [rare.listed, rare.categorized]) {
+      expect(found).toContain("facet_all");
+      expect(found).not.toContain("facet_split");
+      expect(found).not.toContain("facet_partial");
+    }
+  }, 300_000);
 
-  it.each([
-    { name: "field", params: { fieldFilters: [{ fieldId: "rarity", value: "rare" }] }, index: "field" },
-    {
-      name: "reference",
-      params: { referenceFilters: [{ typeKey: "rarity", referenceId: "rare" }] },
-      index: "reference",
-    },
-    {
-      name: "dimension",
-      params: { dimensionFilters: [{ dimensionId: "Finish", optionId: "Rare" }] },
-      index: "dimension",
-    },
-  ] as const)("lets a $name filter use its GIN index", async ({ params, index }) => {
-    const statements: Array<{ sql: string; values: readonly unknown[] | undefined }> = [];
-    const recording: PgQueryable = {
-      query: (sql: string, values?: readonly unknown[]) => {
-        statements.push({ sql, values });
-        return filterPool.query(sql, values as unknown[]);
-      },
-    } as PgQueryable;
-    await searchDiscoveryItems(recording, params, { queryVocabulary, loadFacets: false, loadMarketSummaries: false });
-    const list = statements.find((statement) => statement.sql.includes("SELECT catalog_item_id"));
-    if (!list) throw new Error("The search issued no list statement.");
-
-    // A few hundred rows never justify an index, so plan the statement against a
-    // table large enough to need one, inside a transaction that is rolled back.
+  // The statements one search issues (all of them, facets included, unless some are
+  // selected), each with the plan PostgreSQL chooses for it on a table large enough
+  // to need an index. The extra rows live in a transaction that is rolled back.
+  async function plannedStatements(
+    params: DiscoverySearchParams,
+    fillerSql: string,
+    explain: "EXPLAIN (FORMAT JSON)" | "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)",
+    select?: (sql: string) => boolean,
+  ): Promise<Array<{ sql: string; values: readonly unknown[]; plan: string; buffers: number }>> {
     const planner = await filterPool.connect();
-    let plan: string;
     try {
       await planner.query("BEGIN");
-      await planner.query(
-        `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, search_text, search_text_simple)
-         SELECT 'filler_' || n, 'filler_' || n, 'Filler ' || n, 'active',
-                to_tsvector('english', 'filler'), to_tsvector('simple', 'filler')
-         FROM generate_series(1, 20000) AS n`,
-      );
+      await planner.query(fillerSql);
       await planner.query("ANALYZE discovery_search_items");
-      const explained = await planner.query<{ "QUERY PLAN": unknown }>(
-        `EXPLAIN (FORMAT JSON) ${list.sql}`,
-        list.values as unknown[],
-      );
-      plan = JSON.stringify(explained.rows[0]?.["QUERY PLAN"]);
+      const statements: Array<{ sql: string; values: readonly unknown[] | undefined }> = [];
+      const recording: PgQueryable = {
+        query: (sql: string, values?: readonly unknown[]) => {
+          statements.push({ sql, values });
+          return planner.query(sql, values as unknown[]);
+        },
+      } as PgQueryable;
+      await searchDiscoveryItems(recording, params, {
+        queryVocabulary,
+        loadFacets: select === undefined,
+        loadMarketSummaries: false,
+      });
+      const planned: Array<{ sql: string; values: readonly unknown[]; plan: string; buffers: number }> = [];
+      for (const statement of statements.filter(({ sql }) => select?.(sql) ?? true)) {
+        const explained = await planner.query<{ "QUERY PLAN": Array<{ Plan: Record<string, unknown> }> }>(
+          `${explain} ${statement.sql}`,
+          statement.values as unknown[],
+        );
+        const top = explained.rows[0]?.["QUERY PLAN"][0]?.Plan ?? {};
+        planned.push({
+          sql: statement.sql,
+          values: statement.values ?? [],
+          plan: JSON.stringify(top),
+          buffers: Number(top["Shared Hit Blocks"] ?? 0) + Number(top["Shared Read Blocks"] ?? 0),
+        });
+      }
+      return planned;
     } finally {
       await planner.query("ROLLBACK");
       planner.release();
     }
-    expect(plan).toContain(`discovery_search_items_${index}_filter_values_idx`);
+  }
+
+  const SMALL_FILLER = `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, search_text, search_text_simple)
+     SELECT 'filler_' || n, 'filler_' || n, 'Filler ' || n, 'active',
+            to_tsvector('english', 'filler'), to_tsvector('simple', 'filler')
+     FROM generate_series(1, 20000) AS n`;
+  const isTotal = (sql: string) => sql.startsWith("SELECT COUNT(*) AS count");
+  const isList = (sql: string) => sql.includes("SELECT catalog_item_id");
+  const indexConditions = (sql: string) => sql.match(/_filter_values @> \$\d+::jsonb/g)?.length ?? 0;
+  // The distinct values a statement asks the indexes for. A statement that scopes
+  // several facets repeats its filter, and so the same values, once per scope.
+  const indexedValues = (sql: string, values: readonly unknown[]) =>
+    new Set(
+      [...sql.matchAll(/_filter_values @> \$(\d+)::jsonb/g)].map((match) => String(values[Number(match[1]) - 1])),
+    );
+
+  it.each([
+    { name: "field", params: { fieldFilters: [{ fieldId: "rarity", value: "rare" }] } },
+    { name: "reference", params: { referenceFilters: [{ typeKey: "rarity", referenceId: "rare" }] } },
+  ] as const)("lets a total use the $name filter's GIN index", async ({ name, params }) => {
+    const planned = await plannedStatements(
+      { ...params, includeTotal: true },
+      SMALL_FILLER,
+      "EXPLAIN (FORMAT JSON)",
+      (sql) => isTotal(sql) || isList(sql),
+    );
+    const total = planned.find(({ sql }) => isTotal(sql));
+    const list = planned.find(({ sql }) => isList(sql));
+    if (!total || !list) throw new Error("The search issued no total or no list statement.");
+
+    expect(total.plan).toContain(`discovery_search_items_${name}_filter_values_idx`);
+    // The ordered, limited list read keeps comparing the stored elements.
+    expect(indexConditions(list.sql)).toBe(0);
+    expect(list.sql).toContain(`jsonb_array_elements(${name}_filter_values)`);
   });
+
+  it("compares a dimension filter's stored elements in every statement", async () => {
+    const planned = await plannedStatements(
+      { dimensionFilters: [{ dimensionId: "Finish", optionId: "Rare" }], includeTotal: true },
+      SMALL_FILLER,
+      "EXPLAIN (FORMAT JSON)",
+    );
+
+    expect(planned.length).toBeGreaterThan(2);
+    for (const { sql, plan } of planned) {
+      expect(indexConditions(sql)).toBe(0);
+      expect(plan).not.toContain("discovery_search_items_dimension_filter_values_idx");
+    }
+  });
+
+  it("bounds the number of index conditions a request can add", async () => {
+    const few = await plannedStatements(
+      {
+        fieldFilters: [{ fieldId: "rarity", value: "rare" }],
+        referenceFilters: [{ typeKey: "rarity", referenceId: "rare" }],
+        includeTotal: true,
+      },
+      SMALL_FILLER,
+      "EXPLAIN (FORMAT JSON)",
+    );
+    expect(few.some(({ sql }) => indexConditions(sql) > 0)).toBe(true);
+    for (const { sql, values } of few) expect(indexedValues(sql, values).size).toBeLessThanOrEqual(2);
+
+    // A larger selection adds none, however many values it names.
+    const larger: DiscoverySearchParams[] = [
+      {
+        fieldFilters: [
+          { fieldId: "rarity", value: "rare" },
+          { fieldId: "rarity", value: "5" },
+        ],
+        referenceFilters: [{ typeKey: "rarity", referenceId: "rare" }],
+      },
+      {
+        fieldFilters: FACET_TEXTS.map((value) => ({ fieldId: "rarity", value })),
+        referenceFilters: FACET_TEXTS.map((referenceId) => ({ typeKey: "rarity", referenceId })),
+      },
+    ];
+    for (const params of larger) {
+      const planned = await plannedStatements({ ...params, includeTotal: true }, SMALL_FILLER, "EXPLAIN (FORMAT JSON)");
+      expect(planned.length).toBeGreaterThan(2);
+      for (const { sql, plan } of planned) {
+        expect(indexConditions(sql)).toBe(0);
+        expect(plan).not.toMatch(/discovery_search_items_(field|reference)_filter_values_idx/);
+      }
+    }
+  }, 60_000);
+
+  it("keeps a list read on its ordering index when a selected value is common and the rows are wide", async () => {
+    // Rows whose field values exceed 1 KB carry no column statistics, so the
+    // planner cannot tell that nearly every row holds the selected value.
+    const wideFiller = `INSERT INTO discovery_search_items
+         (catalog_item_id, slug, title, status, field_filter_values, search_text, search_text_simple)
+       SELECT 'wide_' || n, 'wide_' || n, 'Wide ' || lpad(n::text, 6, '0'), 'active',
+              jsonb_build_array(jsonb_build_object('fieldId', 'language', 'value', 'english', 'label', 'Language'))
+                || (SELECT jsonb_agg(jsonb_build_object(
+                      'fieldId', 'detail ' || part, 'value', md5(n::text || part::text), 'label', repeat('Detail ', 6)))
+                    FROM generate_series(1, 12) AS part),
+              to_tsvector('english', 'wide'), to_tsvector('simple', 'wide')
+       FROM generate_series(1, 20000) AS n`;
+    const params: DiscoverySearchParams = { fieldFilters: [{ fieldId: "language", value: "english" }], limit: 24 };
+    const firstPage = await plannedStatements(params, wideFiller, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)", isList);
+    const cursor = Buffer.from(
+      JSON.stringify({
+        id: "wide_10000",
+        title: "Wide 010000",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        rank: 0,
+        baseMatch: false,
+        lowestPriceAmount: null,
+      }),
+      "utf8",
+    ).toString("base64url");
+    const nextPage = await plannedStatements(
+      { ...params, cursor },
+      wideFiller,
+      "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)",
+      isList,
+    );
+
+    for (const [list] of [firstPage, nextPage]) {
+      if (!list) throw new Error("The search issued no list statement.");
+      expect(list.plan).toContain("discovery_search_items_status_title_catalog_item_idx");
+      expect(list.plan).not.toContain('"Node Type":"Sort"');
+      // Twenty-five rows from 20,000: a read of every match would touch thousands of pages.
+      expect(list.buffers).toBeLessThan(1_000);
+    }
+  }, 120_000);
 });
