@@ -2,19 +2,34 @@ import { describe, expect, it } from "vitest";
 import {
   checkLocalBadges,
   checkLocalPhoneSummaries,
+  checkQuietOpeners,
   checkSemanticPaintFiles,
   checkSharedHoverFill,
   checkSpotlightTheme,
+  checkSurfaceRoles,
   checkTouchHover,
   collectLocalButtonCounts,
+  collectLocalNoticeCounts,
   compareCortenPaintCounts,
   compareLocalButtonCounts,
+  compareLocalNoticeCounts,
   countPaintLiterals,
 } from "./check-corten-paint-drift.mjs";
 
 describe("Corten paint drift guard", () => {
   it("counts hex and functional color literals without counting ordinary numbers", () => {
     expect(countPaintLiterals("color: #fff; background: rgb(0 0 0 / .4); gap: 1rem;")).toBe(2);
+    expect(countPaintLiterals("outline: 3px solid white; color: oklch(0.5 0.1 20); fill: color(srgb 1 0 0);")).toBe(3);
+    expect(countPaintLiterals("color: RGB(0 0 0); background: White; fill: #FFF;")).toBe(3);
+  });
+
+  it("counts neither comments nor names that only look like colors", () => {
+    expect(
+      countPaintLiterals(
+        "/* corten-run/corten#3670: a white sheet */ .a { white-space: nowrap; background: color-mix(in srgb, var(--color-text), transparent); }",
+      ),
+    ).toBe(0);
+    expect(countPaintLiterals("#add-stock, #fee-calculator { gap: 1rem; }")).toBe(0);
   });
 
   it("fails closed for a new governed file", () => {
@@ -43,15 +58,40 @@ describe("Corten paint drift guard", () => {
     ]);
   });
 
-  it("keeps migrated marketplace views on semantic paint tokens", () => {
+  it("keeps every app page on semantic paint tokens, whatever the budget says", () => {
     expect(
       checkSemanticPaintFiles({
         "deployables/corten-pilot/marketplace/src/views/search_page.css": 1,
+        "deployables/corten-pilot/admin/src/views/new_page.css": 2,
+        "deployables/corten-pilot/platform/src/ui/card.css": 1,
       }),
     ).toEqual([
       "deployables/corten-pilot/marketplace/src/views/search_page.css: must use semantic design tokens; raw paint literals are not allowed.",
+      "deployables/corten-pilot/admin/src/views/new_page.css: must use semantic design tokens; raw paint literals are not allowed.",
     ]);
     expect(checkSemanticPaintFiles({})).toEqual([]);
+  });
+
+  it("holds React, Corten and the language document to the same surface roles", () => {
+    const react =
+      'export interface SurfaceOwnProps extends SystemProps {\n  tone?: "accent";\n  elevation?: "flush" | "spotlight";\n}';
+    const corten = "pub enum Elevation {\n    Flush,\n    /// Dark, in both modes.\n    Spotlight,\n}\n";
+    const language =
+      "## Semantic Roles\n\n| Role |\n| --- |\n| `flush` | a |\n| `spotlight` | b |\n\n## Next\n\n| `other` | c |\n";
+    expect(checkSurfaceRoles({ react, corten, language })).toEqual([]);
+    expect(
+      checkSurfaceRoles({ react, corten: corten.replace("    Flush,\n", "    Flush,\n    Raised,\n"), language }),
+    ).toEqual([
+      'packages/design-system/src/primitives/layout.tsx: surface role "raised" is missing; the three lists of roles must match.',
+      'packages/design-system/INK_FOIL_LANGUAGE.md: surface role "raised" is missing; the three lists of roles must match.',
+    ]);
+    expect(checkSurfaceRoles({ react: "", corten, language })).toEqual([
+      "packages/design-system/src/primitives/layout.tsx: no surface roles found; keep the shape this guard reads, or teach it the new one.",
+    ]);
+    // A variant that carries a value is a role too.
+    expect(
+      checkSurfaceRoles({ react, corten: corten.replace("    Flush,\n", "    Flush,\n    Glass(u8),\n"), language }),
+    ).toHaveLength(2);
   });
 
   it("holds a spotlight surface to the dark theme on the same element", () => {
@@ -139,6 +179,34 @@ describe("Corten paint drift guard", () => {
     ]);
   });
 
+  it("holds the admin's statuses and tags to the kit's badge", () => {
+    const views = "deployables/corten-pilot/admin/src/";
+    expect(
+      checkLocalBadges({
+        [`${views}support/views/lookup_page.css`]: ".pills {\n  display: flex;\n}\n/* .pill is the kit's */",
+      }),
+    ).toEqual([]);
+    expect(
+      checkLocalBadges({
+        [`${views}support/views/lookup_page.css`]: ".row {\n  gap: 0;\n}\n.pill {\n  color: green;\n}",
+        [`${views}policy_console/views/policy_console_page.css`]: '.tag[data-tone="good"] { color: green; }',
+        [`${views}views/market_nav.css`]: ".badge { position: absolute; }",
+      }),
+    ).toEqual([
+      `${views}support/views/lookup_page.css:4: draw .pill with platform::ui::badge::Badge instead of a page's own rule.`,
+      `${views}policy_console/views/policy_console_page.css:1: draw .tag with platform::ui::badge::Badge instead of a page's own rule.`,
+      `${views}views/market_nav.css:1: draw .badge with platform::ui::badge::Badge instead of a page's own rule.`,
+    ]);
+  });
+
+  it("holds the public site's statuses and tags to the kit's badge", () => {
+    const page = "deployables/corten-pilot/public/src/views/home_page.css";
+    expect(checkLocalBadges({ [page]: ".chip {\n  display: grid;\n}" })).toEqual([]);
+    expect(checkLocalBadges({ [page]: ".row {\n  gap: 0;\n}\n.badge {\n  color: green;\n}" })).toEqual([
+      `${page}:4: draw .badge with platform::ui::badge::Badge instead of a page's own rule.`,
+    ]);
+  });
+
   it("holds the folded summary on a phone to the kit's", () => {
     const page = "deployables/corten-pilot/marketplace/src/views/payment_page.css";
     expect(
@@ -150,6 +218,42 @@ describe("Corten paint drift guard", () => {
     expect(checkLocalPhoneSummaries({ [page]: ".mobile-summary-bar { display: flex; }" })).toEqual([
       `${page}: draw the folded summary with platform::ui::phone_summary::PhoneSummary instead of a page's own rule.`,
     ]);
+  });
+
+  it("keeps red for the confirmation, not for what opens it", () => {
+    const page = "deployables/corten-pilot/admin/src/access/views/account_page.rs";
+    const opener = (look) =>
+      `<button\n  type="button"\n  class={${look}}\n  command="show-modal"\n  commandfor={&dialog}\n>`;
+    expect(
+      checkQuietOpeners({
+        [page]: `${opener("outline()")}\n<summary class={small::outline()}>\n<button type="submit" class={destructive()}>`,
+      }),
+    ).toEqual([]);
+    expect(checkQuietOpeners({ [page]: `${opener("destructive()")}\n<summary class={small::destructive()}>` })).toEqual(
+      [
+        `${page}:1: draw the control that opens a question as outline; only its confirm is red.`,
+        `${page}:7: draw the control that opens a question as outline; only its confirm is red.`,
+      ],
+    );
+    const red = "class={Button { variant: if gone { ButtonVariant::Destructive } else { ButtonVariant::Outline } }}";
+    expect(
+      checkQuietOpeners({
+        [page]: [
+          `<button disabled={count > 1} ${red} command="show-modal">`,
+          `<button title="a > b" command="show-modal" class={destructive()}>`,
+          `<a href={&back} class={destructive()}>`,
+          `<a href={&back}>{label}</a><button type="submit" ${red}>`,
+          `<aside><button command="show-modal" class={outline()}></aside><button class={destructive()}>`,
+        ].join("\n"),
+      }),
+    ).toEqual(
+      [1, 2, 3].map(
+        (line) => `${page}:${line}: draw the control that opens a question as outline; only its confirm is red.`,
+      ),
+    );
+    const pieces = '("<a ", destructive(), ">")';
+    expect(checkQuietOpeners({ [page]: pieces })).toHaveLength(1);
+    expect(checkQuietOpeners({ "deployables/corten-pilot/admin/src/tests.rs": pieces })).toEqual([]);
   });
 
   it("lets the pages' own buttons only go down", () => {
@@ -169,5 +273,22 @@ describe("Corten paint drift guard", () => {
       `${page}: 2 button rules, 1 allowed; use platform::ui::button::Button.`,
     ]);
     expect(compareLocalButtonCounts(counts, {})).toHaveLength(1);
+  });
+
+  it("lets the boxes pages fill with a status color only go down", () => {
+    const page = "deployables/corten-pilot/admin/src/views/page.css";
+    const counts = collectLocalNoticeCounts({
+      [page]:
+        "/* background: var(--color-info-soft) */\n.said {\n  color: var(--color-danger);\n  background: var(--color-danger-soft);\n}\n@media (width < 48rem) {\n  .tip { background-color: color-mix(in srgb, var(--color-info-soft) 38%, var(--color-surface)); }\n}\n.quiet { background: var(--color-surface-2); border-color: var(--color-warning-soft); }",
+      "deployables/corten-pilot/platform/src/section.css": ".banner { background: var(--color-info-soft); }",
+    });
+    expect(counts).toEqual({ [page]: 2 });
+    expect(compareLocalNoticeCounts(counts, { [page]: 2 })).toEqual([]);
+    expect(compareLocalNoticeCounts(counts, { [page]: 3 })).toEqual([
+      `${page}: 2 notice rules, 3 budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
+    ]);
+    expect(compareLocalNoticeCounts(counts, {})).toEqual([
+      `${page}: 2 notice rules, 0 allowed; use platform::callout::Callout.`,
+    ]);
   });
 });

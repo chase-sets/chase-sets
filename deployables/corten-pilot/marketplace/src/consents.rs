@@ -26,6 +26,7 @@ use crate::{
     api::{AccountAction, AccountAnswer, Addresses as _, ApiError, Consent, ConsentCalls as _, UNRECORDED},
     app::{Shared, read_failed, sign_in, url},
     auth::{ConsentHolder, Viewer},
+    clock::Clock,
     recovery::valid_attempt,
     text::{ConsentsMsg, Pilot},
     views::{self, Layout},
@@ -113,6 +114,7 @@ async fn render(
     refused: Option<&'static str>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let receipt = Receipt::from_param(after_write);
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     let (user, account) = (viewer.actor.user_id.as_str(), viewer.actor.account_id.as_str());
@@ -135,7 +137,7 @@ async fn render(
             <ReadAgain after={std::time::Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::ConsentsPage t={t} p={p} viewer={viewer} screen={&screen} /> };
+    let view = html! { <views::ConsentsPage t={t} p={p} clock={clock} viewer={viewer} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={p.account_pages_agreements_document()} head={head}>{view}</Layout>
     };

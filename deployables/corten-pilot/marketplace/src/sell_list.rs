@@ -47,6 +47,7 @@ use crate::{
     app::{Config, Shared, read_failed, sign_in_back_to, url},
     auth::{DeskSeller, Session},
     cart_attempt::{self, State as Attempted},
+    clock::Clock,
     items::Raw,
     listing_new::{LIMITS, first},
     selling::{ANONYMOUS_SELL_LIST_COOKIE, SellListLine, account_sell_list},
@@ -588,6 +589,22 @@ impl SellListScreen {
         }
     }
 
+    /// The offers behind the estimate at their prices, when the page's own figures prove the sum:
+    /// those prices less the sales fees are what the seller gets, to the cent. Checkout sends the
+    /// selected offers' prices alone, so the Smart Match offers' are added here from each line's
+    /// picks, which are the offers Checkout quoted. None when a price or a quote is missing or the
+    /// figures do not add up, and then no row claims a sum.
+    pub fn offer_prices(&self) -> Option<i64> {
+        let totals = self.totals();
+        let (fees, payout) = (totals.fees?, totals.payout?);
+        let mut prices = 0i64;
+        for pick in self.lines.iter().flat_map(|l| &l.picks) {
+            let unit = money::cents(pick.price.as_deref()?)?;
+            prices = prices.checked_add(unit.checked_mul(i64::try_from(pick.quantity).ok()?)?)?;
+        }
+        (prices > 0 && prices.checked_sub(fees)? == payout).then_some(prices)
+    }
+
     /// Lines not ready.
     pub fn blocked(&self) -> usize {
         match &self.review {
@@ -746,6 +763,7 @@ async fn render(
     place: &Place,
     notice: Option<Notice>,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     if matches!(session, Some(Session::Unavailable)) {
         return Err(corten::Error::status(StatusCode::BAD_GATEWAY));
     }
@@ -893,7 +911,7 @@ async fn render(
         status,
         html! {
             <Layout req={req} viewer={viewer} title={t.route_sell_list_chase_sets()} head={head}>
-                <views::SellListPage t={t} p={req.t()} screen={&screen} />
+                <views::SellListPage t={t} p={req.t()} clock={clock} screen={&screen} />
             </Layout>
         },
     )?;
@@ -1361,6 +1379,30 @@ mod tests {
         assert_eq!((unreviewed.blocked(), unreviewed.can_continue()), (2, false));
         assert_eq!(unreviewed.recovery().1, RecoveryLabel::Resolve);
         assert_eq!(unreviewed.lines[0].setup_href(), None);
+    }
+
+    #[test]
+    fn the_summarys_offer_prices_are_drawn_only_when_they_add_up_to_what_the_seller_gets() {
+        let screen = |fees: &str, payout: Option<&str>| {
+            quoted_screen(
+                true,
+                2,
+                serde_json::json!({
+                    "totalQuantity": 5, "selectedOfferGross": "20.00", "futureListingGross": "0.00",
+                    "estimatedSalesFees": fees, "expectedSellerPayout": payout,
+                }),
+            )
+        };
+        // 2 at 10.00 and two offers of 2 at 8.00 are 52.00; less 4.00 in fees is the 48.00 Checkout quotes.
+        let adds_up = screen("4.00", Some("48.00"));
+        let totals = adds_up.totals();
+        let prices = adds_up.offer_prices().expect("the rows add up");
+        assert_eq!(prices, 5_200, "every offer the estimate counts, not the selected ones alone");
+        assert_eq!(Some(prices - totals.fees.unwrap()), totals.payout, "the rows drawn sum to the total");
+        // A cent out, or not quoted: no row claims a sum the figures do not make.
+        assert_eq!(screen("4.00", Some("47.99")).offer_prices(), None);
+        assert_eq!(screen("4.00", None).offer_prices(), None);
+        assert_eq!(quoted_screen(true, 2, serde_json::Value::Null).offer_prices(), None);
     }
 
     #[test]

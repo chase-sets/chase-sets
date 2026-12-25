@@ -9,6 +9,10 @@ import {
 } from "../features/payments/integrations/order-input/order-input-schema";
 import { paymentsPaymentSchemaMigrations, paymentsPaymentSchemaSql } from "../features/payments/read-model/schema";
 import {
+  paymentsOrderCancellationRefundEffectSchemaMigrations,
+  paymentsOrderCancellationRefundEffectSchemaSql,
+} from "../features/refunds/integrations/ordering/order-cancellation-refund-effect-schema";
+import {
   paymentsSupportRefundEffectSchemaMigrations,
   paymentsSupportRefundEffectSchemaSql,
 } from "../features/refunds/integrations/support/support-refund-effect-schema";
@@ -83,6 +87,30 @@ describe("fresh payments schemas", () => {
     ]) {
       expect(bootSql).toContain(`ADD COLUMN IF NOT EXISTS ${column}`);
       expect(migrationSql).toContain(`ADD COLUMN IF NOT EXISTS ${column}`);
+    }
+  });
+
+  it("adds the waiting events column to retained refund effect tables after creating them at boot", () => {
+    for (const { table, base, migrations } of [
+      {
+        table: "payments_order_cancellation_refund_effects",
+        base: paymentsOrderCancellationRefundEffectSchemaSql,
+        migrations: paymentsOrderCancellationRefundEffectSchemaMigrations,
+      },
+      {
+        table: "payments_support_refund_effects",
+        base: paymentsSupportRefundEffectSchemaSql,
+        migrations: paymentsSupportRefundEffectSchemaMigrations,
+      },
+    ]) {
+      const column = "ADD COLUMN IF NOT EXISTS waiting_events jsonb NULL";
+      const expansion = paymentsSchemaSql.indexOf(`ALTER TABLE ${table}`);
+
+      expect(base).toContain("waiting_events jsonb NULL");
+      expect(base).not.toMatch(/ADD COLUMN IF NOT EXISTS/i);
+      expect(expansion).toBeGreaterThan(paymentsSchemaSql.indexOf(base) + base.length - 1);
+      expect(paymentsSchemaSql.slice(expansion, paymentsSchemaSql.indexOf(";", expansion))).toContain(column);
+      expect(migrations.flatMap(({ statements }) => [...statements]).join("\n")).toContain(`${table} ${column}`);
     }
   });
 

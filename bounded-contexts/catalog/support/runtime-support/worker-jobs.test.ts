@@ -15,6 +15,7 @@ const health = {
   completed: 9,
   pendingWithError: 0,
   oldestPendingAt: "2026-12-24 12:00:00+00",
+  lastCompletedAt: "2026-12-24 11:59:00+00" as string | null,
   latestFailureMessage: null as string | null,
 };
 const batch = {

@@ -22,34 +22,9 @@
   align-items: start;
   justify-content: space-between;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-}
-.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-}
-.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
-  color: var(--color-danger-contrast);
-}
-.small {
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
+.head > h1 {
+  margin: 0 0 var(--space-2);
+  line-height: 1.2;
 }
 .pills {
   display: flex;
@@ -57,79 +32,12 @@
   gap: var(--space-2);
   margin: 0 0 var(--space-4);
 }
-.pill {
-  display: inline-block;
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  background: var(--color-surface);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.badge {
-  border-color: transparent;
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-}
-.good {
-  border-color: transparent;
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.warn {
-  border-color: transparent;
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-}
-.alert {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-danger);
-  border-radius: var(--radius-lg);
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-  font-weight: 600;
-}
-.note {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-info);
-  border-radius: var(--radius-lg);
-  background: var(--color-info-soft);
-  color: var(--color-text);
-}
-.tabs [role="tablist"] {
-  display: flex;
-  gap: var(--space-1);
-  margin-block-end: var(--space-4);
-  overflow-x: auto;
-  border-bottom: 1px solid var(--color-border);
-}
-.tabs [role="tab"] {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border-bottom: 2px solid transparent;
-  color: var(--color-text-secondary);
-  font-weight: 600;
-  text-decoration: none;
-  white-space: nowrap;
-}
-.tabs [role="tab"][aria-selected="true"] {
-  border-bottom-color: var(--color-primary);
-  color: var(--color-text);
-}
-.tabs [role="tabpanel"] {
+.panels [role="tabpanel"] {
   display: grid;
   gap: var(--space-4);
+  font-size: 1rem;
 }
-.tabs [role="tabpanel"][hidden] {
-  display: none;
-}
-.card,
-.secret {
+.card {
   display: grid;
   gap: var(--space-3);
   min-width: 0;
@@ -139,8 +47,11 @@
   background: var(--color-surface-2);
 }
 .secret {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
+  gap: var(--space-3);
+}
+/* A tab's panel spaces its cards; a session's stand in the page. */
+:not([role="tabpanel"]) > .card + .card {
+  margin-block-start: var(--space-4);
 }
 .card-title {
   margin: 0;
@@ -181,6 +92,10 @@
 @media (min-width: 40rem) {
   .row {
     grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  }
+  /* Beside its fields, a form's button is as wide as its words. */
+  .row > button {
+    justify-self: start;
   }
 }
 .field {
@@ -239,10 +154,26 @@
   color: var(--color-text-secondary);
   white-space: nowrap;
 }
-/* A table scrolls on a phone, so its row's actions stay on one line instead of stacking. */
-.table .actions,
-.table .inline {
-  flex-wrap: nowrap;
+/* A row's actions share one line where the table has columns; stacked on a phone, they wrap. */
+@media (--md) {
+  .table .actions,
+  .table .inline {
+    flex-wrap: nowrap;
+  }
+  .table .inline button {
+    white-space: nowrap;
+  }
+}
+.table .inline select {
+  min-inline-size: 7rem;
+}
+@media not (--md) {
+  .table .inline:has(select) {
+    flex: 1 1 100%;
+  }
+  .table .inline select {
+    flex: 1 1 7rem;
+  }
 }
 .table tbody tr:last-child td {
   border-bottom: 0;
@@ -286,7 +217,8 @@
   margin: 0 0 var(--space-2);
   font: 600 1.125rem/1.4 var(--font-display);
 }
-.confirm p {
+/* No more weight than the class, so a notice in the dialog keeps its own color and spacing. */
+.confirm :where(p) {
   margin: 0 0 var(--space-4);
   color: var(--color-text-secondary);
 }

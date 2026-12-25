@@ -503,6 +503,119 @@ removal; `assertKeyringContinuity` checks retained IDs when comparing configurat
 but cannot establish historical operator facts. No automatic retirement, revocation,
 queue, production key provisioning, or deletion policy is supplied here.
 
+### When a Chase Sets account closes
+
+`channel-account-closure` reacts to `identity.account.closed` and ends every
+connection of the account. It first commits that the account is closed, so nothing
+new can start, then ends each live connection through the same disconnect a seller
+uses. It calls no marketplace, and listings already there are not ended. eBay and
+TCGplayer are cleared separately: a fault in one does not keep the other's data.
+
+The closure runs after the transaction that delivers the event ends, because it
+commits in steps; the redelivery finds the account clear. If another change holds
+the connection, or the database of a store that must confirm the change is down,
+the closure is delivered again until it succeeds. If this release has no route to
+that store, or its identity or history does not match, only this account's stream
+blocks until someone repairs it. A repeated event does nothing.
+
+#### eBay
+
+The closure commits the account's row in `channels_ebay_closed_accounts` and
+deletes its authorization attempts, so a start is refused and a late callback finds
+no attempt. The disconnect deletes the grant, refresh schedule, order reads and
+lines, sale links, order attention and new-listing requests, and queued outbound
+work fails as `connection-disconnected`. In the same transaction the closure
+deletes the seller's setup and listing checks and empties the seller identity,
+also for connections that were already disconnected. Workers write only against a
+current binding or a lease they still hold, so late work changes nothing.
+
+Any eBay disconnect, by the seller or by closure, also forgets orders that are not
+finished, and the seller has to finish them on eBay. They leave the pick list. One
+already accepted for shipping here can no longer get the buyer's address or send
+its tracking number to eBay. A sale Inventory has not recorded yet, or that waited
+for the seller's answer, no longer reduces stock. The disconnect logs how many open
+orders and unrecorded sales it forgot, with the connection ID and no order details.
+
+These eBay records stay:
+
+| Record | Why it stays |
+| --- | --- |
+| `channels_ebay_closed_accounts` (account ID only) | Refuses any later authorization for the account |
+| The emptied `channels_ebay_seller_bindings` row | Disconnect records refer to it |
+| `channels_ebay_disconnect_records` | Shows access ended here, that eBay's side is `unconfirmed`, and that the seller must remove access on eBay |
+| `channel_connections` and `channels_connection_facts` | Show the connection as `disconnected`: IDs, environment and times. Projected from connection events, and the disconnect empties the credential reference and setup |
+| `channel_connection_health`, `channel_health_observations` and `channels_ebay_credential_refresh_outcomes` | Health history by connection ID: states, reason codes and times; no token |
+| `channel_connection_attention` | Which health problems the seller was shown and how each ended: IDs, reason codes and times |
+| `channels_ebay_setup_lifecycle` and `channels_ebay_setup_cycles` | Projected from connection events; IDs, times and results |
+| `channels_ebay_listing_census_reservations` | Counts toward the shared daily eBay limit; swept after two days |
+| `channels_ebay_shipments` | Order and tracking identifiers, so a rebuild neither sends tracking again nor reports a false failure |
+| Finished `channel_outbound_operations` rows, with their payload | The listing title, description, price and quantity we sent or meant to send; no buyer data. Their sequence stops a replayed listing change from being queued again, and the event history holds the same content |
+| `channel_outbound_lanes` | One row per listing beside those operations: IDs, and why and when its queue stopped |
+| `channel_fulfillment_orders` | eBay order number, status and times; no buyer data. Stops an order from being handed to shipping twice. The disconnect empties the eBay status of open orders |
+| `channels_connection_publication_settings` | The seller's title and description wording, exclusions, limits and price increase. Projected from event history, so a rebuild would bring a deleted row back |
+| `channels_channel_mappings` | Category and condition matches with the listing ID behind each; projected from the same events |
+| `channels_connection_shipped_message_settings` | The seller's message wording for TCGplayer orders, so an eBay connection normally has no row; projected from the same events |
+| Accepted orders, recorded sales, listing links and event history | Orders, stock and the audit trail still depend on them |
+| `channels_ebay_account_deletion_receipts` and completions | eBay's own notices, on their own 30-day expiry |
+
+#### TCGplayer
+
+The closure sets `closed_at` in `channel_tcgplayer_seller_binding_accounts`. From
+then on the account cannot connect or activate a channel, pair an extension or
+import order history. The disconnect revokes the extension's grant and closes its
+pairing, so an installed extension gets no more work and nothing it sends is
+accepted. The worker runs the closure and can end a grant in Auth, but not issue or read
+one. The disconnect also deletes the seller's TCGplayer identity and market evidence
+requests; `channel-seller-market-evidence-erasure` does the same for connections
+that already ended.
+
+The closure then deletes, for every TCGplayer connection the account ever had:
+
+- what the extension sent, including buyer names and addresses
+  (`channel_connector_inbound_payloads`);
+- copies of the seller's TCGplayer inventory (`channel_inventory_snapshots`, their
+  rows and `channel_export_schema_pins`);
+- imported order history (`channel_order_history` and its revisions, files, members
+  and scans);
+- the extension's queue: order pulls, Live exports, their schedules, SKU read
+  claims, dispatch windows and shipping checks.
+
+It deletes in batches of 5,000 rows, and stops after 200 batches and asks to be
+delivered again, so later closures wait behind a very large shop. A seller's own
+disconnect deletes none of this. What the extension sent is still deleted after its
+usual 7 or 90 days; the rest stays while the account is open.
+
+Work still waiting when a connection ends, by the seller or by closure, is closed
+by the outbound recovery pass. A listing change fails as `connection-disconnected`.
+A shipped mark fails as `not-connected`, and Fulfillment asks for it to be done by
+hand. Work the extension already holds keeps its lease, because it may have reached
+TCGplayer and nobody can report on it any more. When the lease runs out, work that
+may have been done ends as unknown; a listing change that was never uploaded is
+closed like waiting work.
+
+An order accepted here but not shipped loses the buyer's address, so the seller
+finishes it on TCGplayer. An order the extension sent that was never read here is
+forgotten. The closure logs how many, with the connection ID and no order details.
+
+These TCGplayer records stay:
+
+| Record | Why it stays |
+| --- | --- |
+| `channel_tcgplayer_seller_binding_accounts` (account ID and closure time) | Refuses any later connection, pairing, import or evidence for the account |
+| `channel_connections`, health, attention, liveness and reconciliation rows | As for eBay: IDs, states, reason codes and times |
+| `channel_connector_pairings` and `channel_connector_audit` | Closed pairings and what the extension asked for: IDs, results and times |
+| `channel_connector_inbound_events` | Order number, kind and time of each message, without its content. Stops a repeated message from being read as new |
+| Order observations, their lines, pull results and order attention | Order number, items, quantities, prices and status; no buyer data. Recorded sales and stock depend on them |
+| `channel_fulfillment_orders` and their observations | Order number, status and times; no buyer data. Stops an order from being handed to shipping twice |
+| `channel_tcgplayer_row_handovers` and `channel_order_absorption` | Decide whether a sale still waiting for the seller already left the stock count |
+| Finished `channel_outbound_operations` and `channel_tracking_writeback_operations`, lanes and settlement receipts | What we asked TCGplayer to change and what came back. Their sequence stops a replayed change from being queued again |
+| `channel_sync_runs` and their rows | The listing changes in each file and how each ended |
+| `channels_manual_sync_clamp_status` and consumer cursors | Projection state: IDs, positions and times |
+| `channel_recorded_sale_receipts` and `channel_missed_sale_gaps` | A hash of each sale's identity, with run numbers, a reason code and times. Show which sales reached stock, and stop one from being recorded or reported as missed again |
+| `channel_drift_decisions` and `channel_drift_decision_operations` | Which differences between TCGplayer and Chase Sets the seller accepted or asked us to send again: listing IDs, hashes and times. The operations stop a repeated command from acting twice |
+| `channel_provider_rate_state` | One row per marketplace and environment, shared by all sellers: request counts and times. It names no account or connection |
+| Publication settings, mappings, message wording, listing links, recorded sales and event history | As for eBay |
+
 ## Outgoing Integration Events
 
 - `channels.connection.connected`

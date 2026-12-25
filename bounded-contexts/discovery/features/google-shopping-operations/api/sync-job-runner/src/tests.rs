@@ -160,3 +160,97 @@ fn the_incumbent_still_reads_and_writes_this_way() {
         );
     }
 }
+
+#[cfg(feature = "native-postgres")]
+#[test]
+fn the_incumbents_lanes_still_read_and_write_this_way() {
+    use crate::postgres::feed::*;
+
+    for sql in [ALL, SENT, GONE, FAILED, CHECKED, UNCHECKED] {
+        assert!(INCUMBENT.contains(&format!("`{sql}`")), "{sql}");
+    }
+    assert!(PROJECTION.contains(&format!("`{DRAIN}`")));
+    assert!(INCUMBENT.contains(&format!(
+        "const DEFAULT_INCREMENTAL_BATCH_SIZE = {REQUESTS};"
+    )));
+    // The incumbent reads more columns.
+    for sql in [AFTER, LISTED, SENT_AFTER] {
+        let (_, which) = sql.split_once("     FROM ").unwrap();
+        assert!(INCUMBENT.contains(&format!("     FROM {which}`")), "{sql}");
+    }
+    // What its rows say of an error that says nothing.
+    for words in [crate::rows::UNSYNCED, crate::rows::UNCHECKED] {
+        let unsaid = format!("message: error instanceof Error ? error.message : \"{words}\"");
+        assert!(INCUMBENT.contains(&unsaid), "{words}");
+    }
+}
+
+#[cfg(feature = "native-postgres")]
+#[test]
+fn changes_wait_only_for_a_job_the_lane_could_take() {
+    use crate::postgres::{feed::WAITS, lanes::IncrementalSync};
+    use chase_sets_platform_runtime::DurableJobLaneStatements;
+    use chase_sets_projection_runner::postgres::lane::Lane;
+
+    let jobs = IncrementalSync::JOBS;
+    let lane = DurableJobLaneStatements::new(jobs.jobs, jobs.events, jobs.channel).unwrap();
+    // But for the places of its parameters.
+    let bare = |sql: &str| sql.replace(|c: char| c.is_whitespace() || c.is_ascii_digit(), "");
+    for (takes, to) in [
+        (&lane.resume, "AND job_kind = ANY"),
+        (&lane.claim, "AND ($3::text[] IS NULL"),
+    ] {
+        let (_, which) = takes.split_once("WHERE ").unwrap();
+        let (which, _) = which.split_once(to).unwrap();
+        assert!(bare(WAITS).contains(&bare(which)), "{which}");
+    }
+    assert!(WAITS.contains(&format!("FROM {}\n", jobs.jobs)));
+}
+
+#[cfg(feature = "native-postgres")]
+#[test]
+fn each_lane_is_the_incumbents_and_has_time_for_its_last_question() {
+    use crate::postgres::{feed::READING, lanes::*};
+    use chase_sets_google_merchant::LONGEST;
+    use chase_sets_projection_runner::postgres::lane::Lane;
+
+    /// The most statements a pass has left once Google answered. Each transaction renews
+    /// the claim first, and a job is saved with an event and a notification. So these are
+    /// a row the database refuses, the row's failure with its job, and the failure of the
+    /// job when that is refused too.
+    const WRITES: u32 = (1 + 1) + (1 + 1 + 3) + (1 + 3);
+
+    fn lane<L: Lane>(workflow: &str, kind: &str, key: &str, what: &str) {
+        let schedule = L::SCHEDULE;
+        assert_eq!(schedule.name, format!("job:{workflow}.lane-1"));
+        assert!(JOBS.contains(&format!(
+            "workflowName: \"{workflow}\",\n          laneCount: 1"
+        )));
+        assert_eq!(L::JOBS.kinds, [kind]);
+        assert!(INCUMBENT.contains(&format!("notifyChannel: \"{}\"", L::JOBS.channel)));
+        says(
+            &format!("{key}Processing"),
+            &format!("Processing Google Shopping {what}."),
+        );
+        says(
+            &format!("{key}Completed"),
+            &format!("Google Shopping {what} completed."),
+        );
+        assert_eq!(L::FAILED, format!("Google Shopping {what} job failed."));
+        assert!(INCUMBENT.contains(&format!("\"{}\"", L::FAILED)));
+        // One it asks at the last moment is answered and written down within the pass,
+        // whatever the database refuses of that. Neither its slice nor a long read at the
+        // start keeps a pass from asking any.
+        let statement = Duration::from_secs(schedule.statement_seconds.get().into());
+        assert!(ASKING + LONGEST + WRITES * statement < schedule.pass_timeout);
+        assert!(L::SLICE < ASKING && READING < ASKING);
+    }
+    let (full, incremental, diagnostics) = (
+        "discovery.google-shopping-full-sync-jobs",
+        "discovery.google-shopping-incremental-sync-jobs",
+        "discovery.google-shopping-diagnostics-jobs",
+    );
+    lane::<FullSync>(full, FULL, "full", FULL_SYNC);
+    lane::<IncrementalSync>(incremental, INCREMENTAL, "incremental", INCREMENTAL_SYNC);
+    lane::<DiagnosticsRefresh>(diagnostics, DIAGNOSTICS, "diagnostics", DIAGNOSTICS_REFRESH);
+}

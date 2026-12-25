@@ -1,0 +1,323 @@
+//! What a request to an owned route passes, over real loopback sockets. No database answers here, so
+//! a request that needed one would fail.
+
+mod wire;
+
+use chase_sets_api_mounts::{
+    Access, Answer, Answering, Answers, Call, Context, Failed, Mount, Refusals, Rule, Waits, coerce,
+};
+use chase_sets_event_store::Stored;
+use chase_sets_platform_api::{CONTEXTS, app, caller::caller, config::Config};
+use corten::http::{Method, StatusCode};
+use serde_json::{Value, json};
+use std::{net::SocketAddr, sync::Arc};
+use tokio::{
+    io::AsyncWriteExt,
+    net::{TcpListener, TcpStream},
+    sync::Notify,
+    time::timeout,
+};
+use wire::{PATIENCE, exchange, nobody, parts};
+
+const fn rule(method: Method, path: &'static str, access: Access) -> Rule {
+    Rule {
+        method,
+        path,
+        access,
+        refusals: Refusals {
+            signed_out: None,
+            forbidden: None,
+        },
+        waits: Waits::None,
+    }
+}
+
+static LISTS: Context = Context {
+    mount: &Mount {
+        name: "lists",
+        rules: &[
+            rule(Method::POST, "/api/lists", Access::Open),
+            rule(Method::GET, "/api/lists", Access::Permission("lists.view")),
+            rule(Method::GET, "/api/lists/{listId}", Access::Open),
+            rule(Method::POST, "/api/lists/broken", Access::Open),
+            rule(Method::POST, "/api/lists/slow", Access::Open),
+            rule(Method::GET, "/api/lists/handed-back", Access::Open),
+        ],
+        projections: &[],
+    },
+    reads: &[],
+    answers: |_| Arc::new(Lists),
+};
+
+static STARTED: Notify = Notify::const_new();
+static GO: Notify = Notify::const_new();
+static ENDED: Notify = Notify::const_new();
+
+struct Lists;
+
+impl Answers for Lists {
+    fn answer(self: Arc<Self>, rule: &'static Rule, call: Call) -> Answering {
+        Box::pin(async move {
+            let stored = [Stored {
+                id: "evt_1".into(),
+                version: 1,
+                position: 7,
+                kind: "lists.list.created".into(),
+                payload: json!({}),
+                metadata: json!({}),
+                performed_by_user_id: "usr_1".into(),
+                for_account_id: "acc_1".into(),
+            }];
+            match (rule.method.as_str(), rule.path) {
+                ("POST", "/api/lists") => {
+                    let title = call.query.get("title").map(str::to_owned);
+                    let given = match call.body.read().await {
+                        Ok(bytes) => coerce::parse(&bytes).unwrap_or(Value::Null),
+                        Err(refused) => return Ok(refused),
+                    };
+                    call.commits.record("lists", &stored);
+                    let body = json!({ "title": title, "given": given });
+                    Ok(Answer::new(StatusCode::CREATED, body))
+                }
+                ("GET", "/api/lists/{listId}") => {
+                    let id = call.params.get("listId");
+                    assert_ne!(id, "panic", "asked to");
+                    Ok(Answer::ok(json!({ "listId": id })))
+                }
+                ("POST", "/api/lists/broken") => {
+                    call.commits.record("lists", &stored);
+                    Err(Failed("relation lists_of_acc_1 does not exist".into()))
+                }
+                ("POST", "/api/lists/slow") => {
+                    STARTED.notify_one();
+                    GO.notified().await;
+                    ENDED.notify_one();
+                    Ok(Answer::ok(Value::Null))
+                }
+                _ => panic!("no caller gets here"),
+            }
+        })
+    }
+}
+
+/// A host that owns these of the known contexts' routes, and has no database.
+fn owning(upstream: SocketAddr, known: &[&'static Context], enabled: &str, except: &str) -> Config {
+    let var = |name: &str| match name {
+        "PLATFORM_API_UPSTREAM" => Some(format!("http://{upstream}")),
+        "PLATFORM_API_NATIVE_CONTEXTS" => Some(enabled.to_owned()),
+        "PLATFORM_API_NATIVE_EXCEPT" => Some(except.to_owned()),
+        "HOSTS" => Some("localhost".into()),
+        "DATABASE_URL" => Some("postgresql://nobody@localhost:1/none".into()),
+        "DATABASE_POOL_CONNECTION_TIMEOUT_MS" => Some("200".into()),
+        _ => None,
+    };
+    Config::from(var, known).unwrap()
+}
+
+async fn host() -> SocketAddr {
+    let except = "GET /api/lists/handed-back";
+    let config = owning(nobody().await, &[&LISTS], "lists", except);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(corten::serve_wrapped(vec![listener], caller, app(config)));
+    address
+}
+
+fn request(line: &str, headers: &[&str], body: &str) -> String {
+    let headers: String = headers
+        .iter()
+        .map(|header| format!("{header}\r\n"))
+        .collect();
+    let length = body.len();
+    format!(
+        "{line} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n{headers}content-length: {length}\r\n\r\n{body}"
+    )
+}
+
+/// The status, the headers whose names begin with one of these, and the body.
+async fn ask(host: SocketAddr, request: String, named: &[&str]) -> (u16, Vec<String>, String) {
+    let answer = exchange(host, &request).await;
+    let (head, body) = parts(&answer);
+    let status = head[0].split(' ').nth(1).unwrap().parse().unwrap();
+    let wanted = |line: &String| named.iter().any(|name| line.starts_with(name));
+    (
+        status,
+        head.into_iter().filter(wanted).collect(),
+        body.to_owned(),
+    )
+}
+
+/// Every context this build knows, enabled together: each finds the databases its handlers ask for,
+/// and no route is answered by another's rule.
+#[tokio::test]
+async fn every_known_context_can_be_enabled_and_its_routes_are_its_own() {
+    let names: Vec<_> = CONTEXTS.iter().map(|context| context.mount.name).collect();
+    assert_eq!(names, ["collections"]);
+    let config = owning(nobody().await, CONTEXTS, &names.join(","), "");
+    for context in CONTEXTS {
+        for rule in context.mount.rules {
+            let path = rule.path.replace(['{', '}'], "");
+            let owned = config.ownership.route(&rule.method, &path).unwrap();
+            assert!(std::ptr::eq(owned.rule, rule), "{} {path}", rule.method);
+        }
+    }
+    app(config);
+}
+
+#[tokio::test]
+async fn a_handler_gets_the_request_and_its_answer_names_what_it_stored() {
+    let host = host().await;
+    let post = request(
+        "POST /api/lists?title=a+b",
+        &[
+            "content-type: application/json",
+            "cookie: chase_sets_session=%",
+        ],
+        "{\"n\":1.0,\"t\":\"\u{e9}\"}",
+    );
+    let (status, headers, body) = ask(
+        host,
+        post,
+        &["content-type", "cache-control", "chase-sets-"],
+    )
+    .await;
+    assert_eq!(
+        (status, body.as_str()),
+        (
+            201,
+            "{\"title\":\"a b\",\"given\":{\"n\":1,\"t\":\"\u{e9}\"}}"
+        )
+    );
+    assert_eq!(
+        headers,
+        [
+            "cache-control: private, no-cache",
+            "chase-sets-commit-event-ids: evt_1",
+            "chase-sets-commit-position: 7",
+            "chase-sets-commit-receipt: %5B%7B%22sourceContextName%22%3A%22lists%22%2C%22maxGlobalPosition%22%3A%227%22%2C%22eventIds%22%3A%5B%22evt_1%22%5D%7D%5D",
+            "chase-sets-consistency: eventual",
+            "content-type: application/json",
+        ]
+    );
+    let (status, headers, body) = ask(
+        host,
+        request("GET /api/lists/svl_1", &[], ""),
+        &["chase-sets-"],
+    )
+    .await;
+    assert_eq!(
+        (status, headers.len(), body.as_str()),
+        (200, 0, r#"{"listId":"svl_1"}"#)
+    );
+    let (status, headers, body) = ask(
+        host,
+        request("HEAD /api/lists/svl_1", &[], ""),
+        &["content-type"],
+    )
+    .await;
+    assert_eq!((status, body.as_str()), (200, ""));
+    assert_eq!(headers, ["content-type: application/json"]);
+}
+
+#[tokio::test]
+async fn nobody_reaches_a_handler_who_may_not() {
+    let host = host().await;
+    let json = &["content-type: application/json"];
+    // Before its body is read, and without a database.
+    let signed_out = request("GET /api/lists", &["authorization: Basic x"], "");
+    let (status, _, body) = ask(host, signed_out, &[]).await;
+    assert_eq!(
+        (status, body.as_str()),
+        (401, r#"{"error":{"code":"authentication_required"}}"#)
+    );
+    let internal = r#"{"error":{"code":"internal_error","message":"Internal server error."}}"#;
+    // A caller nobody can look up is not a caller without a name, and is not sent elsewhere.
+    let unknown = request("GET /api/lists", &["cookie: chase_sets_session=abc"], "");
+    let (status, _, body) = ask(host, unknown, &[]).await;
+    assert_eq!((status, body.as_str()), (500, internal));
+
+    for named in [
+        "origin: https://elsewhere.example",
+        "sec-fetch-site: cross-site",
+    ] {
+        let elsewhere = request("POST /api/lists", &[named, json[0]], "{}");
+        let (status, headers, body) = ask(host, elsewhere, &["chase-sets-"]).await;
+        assert_eq!((status, headers.len()), (403, 0), "{named}: {body}");
+        assert!(
+            body.starts_with(r#"{"error":{"code":"forbidden","message":""#),
+            "{body}"
+        );
+    }
+    let misnamed = request("POST /api/lists", json, "{}")
+        .replace("host: localhost", "host: elsewhere.example");
+    assert_eq!(ask(host, misnamed, &[]).await.0, 421);
+
+    let largest = 1024 * 1024;
+    let (status, _, body) = ask(
+        host,
+        request("POST /api/lists", json, &" ".repeat(largest)),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        (status, body.as_str()),
+        (201, r#"{"title":null,"given":null}"#)
+    );
+    let (status, headers, body) = ask(
+        host,
+        request("POST /api/lists", json, &" ".repeat(largest + 1)),
+        &["chase-sets-"],
+    )
+    .await;
+    assert_eq!((status, headers.len()), (413, 0));
+    assert_eq!(
+        body,
+        r#"{"error":{"code":"payload_too_large","message":"The request body is too large."}}"#
+    );
+}
+
+#[tokio::test]
+async fn a_failure_tells_its_caller_only_what_was_stored_before_it() {
+    let host = host().await;
+    let internal = r#"{"error":{"code":"internal_error","message":"Internal server error."}}"#;
+    let (status, headers, body) = ask(
+        host,
+        request("POST /api/lists/broken", &[], ""),
+        &["chase-sets-commit-position"],
+    )
+    .await;
+    assert_eq!((status, body.as_str()), (500, internal));
+    assert_eq!(headers, ["chase-sets-commit-position: 7"]);
+    let (status, _, body) = ask(host, request("GET /api/lists/panic", &[], ""), &[]).await;
+    assert_eq!((status, body.as_str()), (500, internal));
+}
+
+#[tokio::test]
+async fn only_the_routes_listed_are_answered_here() {
+    let host = host().await;
+    for line in [
+        "GET /api/lists/handed-back",
+        "PUT /api/lists",
+        "GET /api/lists/",
+        "GET /api/lists/%61",
+        "GET /api",
+    ] {
+        let (status, _, body) = ask(host, request(line, &[], ""), &[]).await;
+        assert_eq!(status, 502, "{line}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn a_write_ends_what_it_began_when_its_caller_has_left() {
+    let host = host().await;
+    let mut socket = TcpStream::connect(host).await.unwrap();
+    let post = request("POST /api/lists/slow", &[], "");
+    socket.write_all(post.as_bytes()).await.unwrap();
+    timeout(PATIENCE, STARTED.notified())
+        .await
+        .expect("it starts");
+    drop(socket);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    GO.notify_one();
+    timeout(PATIENCE, ENDED.notified()).await.expect("it ends");
+}

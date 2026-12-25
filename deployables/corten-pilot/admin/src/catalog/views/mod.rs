@@ -69,13 +69,14 @@ pub use dialog::{
 pub use display_templates::{TemplateForms, template_list, template_page, template_rows, template_transitions};
 pub use import_context::ImportContext;
 pub use integrations_page::IntegrationsPage;
+pub(super) use integrations_page::when;
 pub use item_list::{
     DraftsDialog, ItemDialog, ItemForm, ItemJobOutcome, ItemParts, ItemPreview, ItemPreviewDialog, Pending, item_changes,
     item_list, item_live, item_operations, item_rows,
 };
 pub use item_page::{
-    ContentChoices, ContentDialog, ContentForm, ContentsPart, FallbackForm, FieldChoices, FieldDialog, FieldValueForm, Fold,
-    IdForm, ItemBack, ItemPage, ItemScreen, Labels, ListForm, MetadataForm, PublishForm, ReferenceForm, RowForm, choice_label,
+    ContentChoices, ContentDialog, ContentForm, ContentsPart, FallbackForm, FieldChoices, FieldDialog, FieldValueForm, IdForm,
+    ItemBack, ItemFold, ItemPage, ItemScreen, Labels, ListForm, MetadataForm, PublishForm, ReferenceForm, RowForm, choice_label,
     item_page, item_transitions,
 };
 pub use job_status_filter::JobStatusFilter;
@@ -101,7 +102,6 @@ pub use validation::Validation;
 /// The area's components: its stylesheet, the UI kit's the integrations surfaces use, and
 /// corten-ui's toaster and combobox scripts.
 pub const COMPONENTS: &[Component] = &[
-    StatusPill,
     ListPage,
     DetailPage,
     CatalogDialog,
@@ -124,9 +124,8 @@ pub const COMPONENTS: &[Component] = &[
     PreviewDialog,
     ItemForm,
     ItemPage,
+    platform::fold::Fold,
     platform::ui::accordion::Accordion,
-    platform::ui::alert::Alert,
-    platform::ui::badge::Badge,
     platform::ui::card::Card,
     platform::ui::checkbox::Checkbox,
     platform::ui::dialog::Dialog,
@@ -774,9 +773,9 @@ pub fn dimension_page<'a>(
         (t.dimension_value_kind(), dimension.value_kind.clone()),
         (t.dimension_option_matching(), option_matching(t, &dimension.option_matching).to_owned()),
         (t.dimension_status(), dimension.status.clone()),
-        (t.dimension_updated(), dimension.updated_at.clone()),
+        (t.dimension_updated(), when(t, &dimension.updated_at)),
     ];
-    let count = t.dimension_option_count(d.options.len()).to_string();
+    let count = p.catalog_options(d.options.len()).to_string();
     let list = url::Dimensions::default().href();
     let (edit_action, lifecycle_action) = (url::DimensionEdit { id }.href(), url::DimensionLifecycle { id }.href());
     let (add_action, reorder_action) =
@@ -800,7 +799,7 @@ pub fn dimension_page<'a>(
             <Part title={t.dimension_options()} description={&count}>
                 if editable {
                     <ActionBar>
-                        <Trigger dialog={ids::ADD_OPTION_DIALOG} label={t.dimension_add_option()} secondary={false} />
+                        <Trigger dialog={ids::ADD_OPTION_DIALOG} label={t.dimension_add_option()} secondary />
                         if d.options.len() > 1 {
                             <Trigger dialog={ids::REORDER_DIALOG} label={t.dimension_reorder()} secondary />
                         }
@@ -871,7 +870,7 @@ pub fn field_page<'a>(t: Cat, p: Pilot, field: &'a Field, notice: Option<String>
         (t.field_searchable(), yes_no(field.searchable, t.field_yes_2(), t.field_no_2())),
         (t.field_sortable(), yes_no(field.sortable, t.field_yes_3(), t.field_no_3())),
         (t.field_status(), field.status.clone()),
-        (t.field_updated(), field.updated_at.clone()),
+        (t.field_updated(), when(t, &field.updated_at)),
     ];
     let list = url::Fields::default().href();
     let (edit_action, lifecycle_action) = (url::FieldEdit { id }.href(), url::FieldLifecycle { id }.href());

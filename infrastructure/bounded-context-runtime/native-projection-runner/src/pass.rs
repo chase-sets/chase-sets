@@ -19,6 +19,7 @@ pub(crate) async fn pass(
     token: i64,
     active: &(impl Fn() -> bool + ?Sized),
 ) -> Result<(Receipt, bool), Error> {
+    t.begin_pass();
     let member = t.member();
     let config = member.replay;
     let lease = SubscriptionCheckpointLease {

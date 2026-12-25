@@ -9,7 +9,7 @@ const providerToolRequirements = [
   },
   {
     tool: "doctl",
-    pattern: /(?:^|[\s;&|$(])doctl(?=\s|$)/m,
+    pattern: /(?:^|[\s;&|$(])(?:doctl|(?:\.{1,2}\/)*scripts\/use-staging-cluster\.sh)(?=\s|$)/m,
     scriptPattern:
       /(?:execFile|execFileSync|spawn|spawnSync|commandOutput|commandJson|output|json)\s*\(\s*["']doctl["']/m,
     requiredEnv: ["DIGITALOCEAN_ACCESS_TOKEN"],

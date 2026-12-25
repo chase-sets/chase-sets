@@ -1,0 +1,26 @@
+{
+  "dir": "bounded-contexts/collections/features/saved-lists/api/collections-api",
+  "holds": "The native Saved List routes hold the lists' appends and the rows of guests' additions and recovery operations, and read the rest of Collections.",
+  "manifest": "5ea486a34e5abc5df5ed438a916bc294ddaea74f1e3decf24549070ed6268d2e",
+  "through": [
+    "chase-sets-api-mounts",
+    "chase-sets-catalog-product-selection",
+    "chase-sets-event-store",
+    "chase-sets-projection-runner"
+  ],
+  "consumers": {
+    "src/analytics.rs": "be872cdbe411a922effa19b99ff9f5d177ddb94f06d4cf4a26db918948818261",
+    "src/catalog.rs": "489dc7f22c16f59604dd54f422dc4d6763f8fe469e7a29a09a55a6b54a4d518b",
+    "src/commands.rs": "3800b5c537fc77da80347bbd53c29fd8b360b67107a5e4147247d3eb173f8dcd",
+    "src/discovery.rs": "e1cae31e6f449bcd1d2198d92044b05150a7ef9d5a4a91965aff68d6b698dbdf",
+    "src/incumbent_tests.rs": "ee0fb8fc108ffd55be66c2c574b605d2e9f478885b271308d3b9b1e8dd4985c5",
+    "src/intents.rs": "24f201513b1647ab1c5a6437dd95ccb54097c38c49015e51a6b40f8cbfa3bad7",
+    "src/lib.rs": "9d735afd91e0a01bb7fcef5af460cfc1e903180a26e63e87ec3eb62bdc94568a",
+    "src/list.rs": "8a44b628d210928e10014347a63cf71fb770ab49fcbf1491a623d3968f72f8a6",
+    "src/product.rs": "c5310ab5fed03e5e69ba01863119dcc5d4dc2fabc475e8a566d2989fefa7db63",
+    "src/reads.rs": "e006d25f9641c443fe01e90fdca00c0da535f034f8a387db74b17b69b3b69d16",
+    "src/recovery.rs": "2eca308fc6d5324385db98e2ce3e6501a87fb19886d210d0ceab8a01cd0c9cf9",
+    "src/routes.rs": "93dcc4752a773902a6cd7f23e9549ed48ed38d59519491f701b45b2ab02d1823",
+    "src/valuation.rs": "0536e6db6ceacd2bf6b61347d29f3d219282de45640ee69f55048f2d978be5ae"
+  }
+}

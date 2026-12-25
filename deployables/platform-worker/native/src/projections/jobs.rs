@@ -3,12 +3,16 @@
 //! interval, whether its appends notify the wake relay, and the binding of every
 //! context it reads and writes.
 use crate::{dispatchers, durable_jobs, retention, work_signals};
+use chase_sets_catalog_authoring_jobs_runner::postgres as catalog_authoring;
+use chase_sets_catalog_provider_scope_refresh_runner::postgres as provider_scopes;
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
 use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
 use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
 use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
 use chase_sets_discovery_embedding_enrichment_runner::postgres as search_embeddings;
-use chase_sets_discovery_google_shopping_sync_runner::postgres as google_shopping;
+use chase_sets_discovery_google_shopping_sync_runner::postgres::{
+    self as google_shopping, lanes as google_lanes,
+};
 use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
 use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
 use chase_sets_inventory_channel_sku_rematch_runner::postgres as sku_rematch;
@@ -26,6 +30,7 @@ use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
 use chase_sets_projection_runner::postgres::{
     Endpoint, Error,
     job::{Job, Schedule},
+    lane::Lane,
     sweeps::Done,
 };
 use chase_sets_settlement_liability_runner::postgres as liability;
@@ -109,14 +114,21 @@ jobs! {
     "platform-operations.seller-compliance-cohort-sweep" => cohorts::run_cohort_sweep, CohortSweep;
     "fulfillment.return-shipment-deadline-sweep" => return_labels::run_deadline_sweep, DeadlineSweep;
     "fulfillment.return-label-purchase-reconciliation" => return_labels::run_purchase_reconciliation, PurchaseReconciliation;
+    "fulfillment.support-return-labels" => return_labels::run_support_labels, SupportLabels;
     "fulfillment.postage-label-void-reconciliation" => postage::run_label_voids, LabelVoids, FURTHER;
+    "fulfillment.postage-operation-reconciliation" => postage::run_postage_operations, PostageOperations;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
     "channels.ebay-account-deletion-receipt-expiry" => ebay_receipts::run_receipt_expiry, ReceiptExpiry;
     "discovery.search-embedding-enrichment" => search_embeddings::run_enrichment, Enrichment;
     "discovery.google-shopping-maintenance" => google_shopping::run_maintenance, Maintenance;
     "discovery.google-shopping-diagnostics" => google_shopping::run_diagnostics, Diagnostics;
+    "job:discovery.google-shopping-full-sync-jobs.lane-1" => google_lanes::run_full_sync, FullSync;
+    "job:discovery.google-shopping-incremental-sync-jobs.lane-1" => google_lanes::run_incremental_sync, IncrementalSync;
+    "job:discovery.google-shopping-diagnostics-jobs.lane-1" => google_lanes::run_diagnostics_refresh, DiagnosticsRefresh;
     "channels-order-fulfillment-observations" => order_observations::run_order_observations, OrderObservations;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
+    "catalog.provider-scope-refresh" => provider_scopes::run_scope_refresh, ScopeRefresh;
+    "job:catalog.authoring-bulk-jobs.lane-1" => catalog_authoring::run_authoring, Authoring, FURTHER;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
     "work-signals.cleanup" => work_signals::run_work_signals, WorkSignals;
@@ -149,7 +161,9 @@ pub const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
 pub const POSTAL: &[&str] = &[
     "fulfillment.return-shipment-deadline-sweep",
     "fulfillment.return-label-purchase-reconciliation",
+    "fulfillment.support-return-labels",
     "fulfillment.postage-label-void-reconciliation",
+    "fulfillment.postage-operation-reconciliation",
 ];
 pub const EASYPOST_KEY: &str = "NATIVE_EASYPOST_API_KEY";
 pub const EASYPOST_MODE: &str = "NATIVE_EASYPOST_MODE";
@@ -169,6 +183,8 @@ pub const VOYAGE: [&str; 7] = [
     "NATIVE_VOYAGE_RETRY_BACKOFF_BASE_MS",
     "NATIVE_VOYAGE_RETRY_BACKOFF_MAX_MS",
 ];
+/// A stand-in for Voyage on this machine. No worker names one.
+pub const VOYAGE_BASE: &str = "NATIVE_VOYAGE_API_BASE_URL";
 
 /// The jobs that queue work for Google, and reach no service themselves. The worker says
 /// with either what they queue (`GOOGLE_SHOPPING`), before their first pass.
@@ -184,6 +200,40 @@ pub const GOOGLE_SHOPPING: [&str; 4] = [
     "NATIVE_GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS",
     "NATIVE_GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE",
 ];
+
+/// The lanes that ask Google. The worker says with any of them how far they may go
+/// (`MERCHANT_REACH`) and with whose account (`MERCHANT`), before their first pass.
+pub const MERCHANDISING: &[&str] = &[
+    "job:discovery.google-shopping-full-sync-jobs.lane-1",
+    "job:discovery.google-shopping-incremental-sync-jobs.lane-1",
+    "job:discovery.google-shopping-diagnostics-jobs.lane-1",
+];
+/// `off` while the merchant sync is, with no account; `dry-run`, which sends nothing; or
+/// `live`.
+pub const MERCHANT_REACH: &str = "NATIVE_GOOGLE_MERCHANT_REACH";
+pub const MERCHANT: [&str; 6] = [
+    "NATIVE_GOOGLE_MERCHANT_ACCOUNT_ID",
+    "NATIVE_GOOGLE_MERCHANT_DATA_SOURCE_ID",
+    "NATIVE_GOOGLE_MERCHANT_COUNTRY",
+    "NATIVE_GOOGLE_MERCHANT_LANGUAGE",
+    "NATIVE_GOOGLE_MERCHANT_FEED_LABEL",
+    "NATIVE_GOOGLE_MERCHANT_SECRET_NAME",
+];
+/// The record of who approved a live sync. A dry run may have one too.
+pub const MERCHANT_APPROVAL: &str = "NATIVE_GOOGLE_MERCHANT_APPROVAL_REFERENCE";
+/// The service account of a live sync, and only of one.
+pub const MERCHANT_CREDENTIAL: &str = "NATIVE_GOOGLE_MERCHANT_CREDENTIAL";
+/// A stand-in for Google on this machine, for a live sync. No worker names one.
+pub const MERCHANT_BASE: &str = "NATIVE_GOOGLE_MERCHANT_API_BASE_URL";
+
+/// The job that asks the providers of Catalog's cards. The worker gives it, before its
+/// first pass, what an operator set about asking them, each setting by its own name.
+pub const LISTING: &str = "catalog.provider-scope-refresh";
+/// Those settings: each that stops a question, and whether a send window may be armed.
+pub fn catalog_providers() -> impl Iterator<Item = &'static str> {
+    let stops = provider_scopes::STOPS.into_iter();
+    stops.chain([provider_scopes::WINDOWS])
+}
 
 /// Whether a job sends notifications. The worker says with one how it sends email
 /// (`EMAIL_PROVIDER`: `noop` for not at all, or `amazon-ses` with every one of
@@ -213,11 +263,12 @@ pub fn recipients(text: &str) -> Option<Vec<String>> {
 
 /// The environment variable that carries one of a job's settings: its socket
 /// (`SOCKET`), its interval (`INTERVAL_MS`), whether its appends notify the wake
-/// relay (`WAKES`, `on` or `off`) or whom it addresses (`RECIPIENTS`).
+/// relay (`WAKES`, `on` or `off`) or whom it addresses (`RECIPIENTS`). A lane of
+/// durable work is named as its incumbent runner is, `job:<workflow>.lane-<n>`.
 pub fn variable(name: &str, setting: &str) -> String {
     format!(
         "NATIVE_JOB_{}_{setting}",
-        name.to_ascii_uppercase().replace(['.', '-'], "_")
+        name.to_ascii_uppercase().replace([':', '.', '-'], "_")
     )
 }
 

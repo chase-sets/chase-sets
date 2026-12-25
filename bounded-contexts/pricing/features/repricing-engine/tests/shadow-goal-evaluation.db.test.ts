@@ -96,11 +96,13 @@ describeDb("shadow goals are trace-only live-round comparisons", () => {
     });
     const services = createRepricingEngineRuntime({ db, eventStore, economics: { resolve } });
     const gateway: RepricingMarketplaceGateway = {
+      readListing: async () => null,
       applyBulkListingPriceUpdates: vi.fn<RepricingMarketplaceGateway["applyBulkListingPriceUpdates"]>(
         async ({ updates }) => ({
           items: updates.map((item) => ({
             listingId: item.listingId,
             outcome: item.listingId === "lst_7910_00000001" ? "conflict" : "applied",
+            version: 3,
           })),
         }),
       ),

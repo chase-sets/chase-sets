@@ -1,17 +1,23 @@
-//! Fulfillment's `fulfillment.return-shipment-deadline-sweep` and
-//! `fulfillment.return-label-purchase-reconciliation` as leased scheduled jobs.
-//! The first expires returns nobody shipped in time and asks for the money back
-//! on their labels. The second finds out what became of a label purchase that was
-//! never settled. Neither buys a label. See the README for what differs from the
-//! incumbent.
+//! Fulfillment's return label jobs as leased scheduled jobs.
+//! `fulfillment.return-shipment-deadline-sweep` expires returns nobody shipped in time
+//! and asks for the money back on their labels.
+//! `fulfillment.return-label-purchase-reconciliation` finds out what became of a label
+//! purchase that was never settled, and asks for the money back on a label its return
+//! never used. `fulfillment.support-return-labels` buys the labels
+//! that support cases ask for and voids those of cancelled ones. It is the only one that
+//! buys. See the README for what differs from the incumbent.
 use chase_sets_projection_runner::{Fact, js};
 use serde_json::{Value, json};
 
 #[cfg(feature = "native-postgres")]
 pub mod postgres;
+#[cfg_attr(not(feature = "native-postgres"), allow(dead_code))]
+mod support;
 #[cfg(test)]
 mod tests;
 
+pub(crate) const REQUESTED: &str = "fulfillment.return-shipment.requested.v2";
+pub(crate) const LABEL_FAILED: &str = "fulfillment.return-shipment.label-purchase-failed.v1";
 pub(crate) const LABEL_READY: &str = "fulfillment.return-shipment.label-ready.v1";
 pub(crate) const LABEL_VOIDED: &str = "fulfillment.return-shipment.label-voided.v1";
 pub(crate) const EXPIRED: &str = "fulfillment.return-shipment.expired.v1";
@@ -22,6 +28,40 @@ pub(crate) const PROVIDER: &str = "easypost";
 pub(crate) const LAPSED: &str = "return-shipping-window-lapsed";
 /// The policy of a return whose request names none.
 pub(crate) const POLICY: &str = "return-policy";
+
+/// Why a label that its return never used may stay paid for
+/// (`UnsettledReturnLabelReason`). Support is told on the return's record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unsettled {
+    /// The carrier refused the refund.
+    Refused,
+    /// Another postage account bought it.
+    AccountChanged,
+    /// Nobody can say whether there is one.
+    Unconfirmed,
+}
+
+impl Unsettled {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Refused => "unused-label-refund-refused",
+            Self::AccountChanged => "unused-label-account-changed",
+            Self::Unconfirmed => "label-purchase-unconfirmed",
+        }
+    }
+
+    pub fn detail(self) -> &'static str {
+        match self {
+            Self::Refused => "The carrier would not refund a label this return never used.",
+            Self::AccountChanged => {
+                "A label this return never used was bought with another postage account, so its refund has to be checked there, and requested if there is none."
+            }
+            Self::Unconfirmed => {
+                "A label for this return may have been bought, but the postage account in use now cannot find it, so it has to be checked in the account that was used then."
+            }
+        }
+    }
+}
 
 /// The return's stored facts, or a command on them, are what the incumbent
 /// refuses.
@@ -53,24 +93,49 @@ pub struct Bought {
     pub tracking: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Label {
-    /// None is bought, or its purchase failed.
     #[default]
     Missing,
-    /// None where the return does not keep all three ids.
-    Ready(Option<Bought>),
+    /// Its purchase failed.
+    Failed,
+    Ready,
     Voided,
 }
 
-/// What `evolveReturnShipment` keeps of a return that these jobs decide from.
+/// What the return keeps of the last label it had, also once that is voided.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct Kept {
+    shipment_id: Option<String>,
+    label_id: Option<String>,
+    tracking: Option<String>,
+    /// The postage account that bought it.
+    provider: Option<String>,
+    mode: Option<String>,
+}
+
+/// What `evolveReturnShipment` keeps of a return that these jobs decide from.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Return {
+    /// The request as it was recorded.
+    request: Value,
     id: Option<String>,
     remedy: Option<String>,
     policy: Option<String>,
     status: Status,
     label: Label,
+    kept: Kept,
+    /// Why the last purchase failed.
+    failure: Option<String>,
+}
+
+/// How a label's fact is named (`ReturnShipmentFactMetadata`).
+#[derive(Debug, Clone, Copy)]
+pub struct Marks<'a> {
+    pub causation: &'a str,
+    pub key: &'a str,
+    /// None is the return's own.
+    pub policy: Option<&'a str>,
 }
 
 /// A label the provider sold, as `MarkReturnShipmentLabelReady` takes it.
@@ -88,15 +153,20 @@ impl Return {
     pub fn read(history: &[Fact]) -> Result<Self, Refused> {
         let mut state = Self::default();
         for fact in history {
-            state.apply(fact)?;
+            state.apply(&fact.kind, &fact.payload)?;
         }
         Ok(state)
     }
 
-    fn apply(&mut self, fact: &Fact) -> Result<(), Refused> {
-        let of = &fact.payload;
-        let name = fact
-            .kind
+    /// The return that `request` starts.
+    pub fn started((kind, payload): &Event) -> Result<Self, Refused> {
+        let mut state = Self::default();
+        state.apply(kind, payload)?;
+        Ok(state)
+    }
+
+    fn apply(&mut self, kind: &str, of: &Value) -> Result<(), Refused> {
+        let name = kind
             .strip_prefix("fulfillment.return-shipment.")
             .ok_or(Refused)?;
         match name {
@@ -106,31 +176,31 @@ impl Return {
                     .filter(|m| m.is_object())
                     .ok_or(Refused)?;
                 *self = Self {
+                    request: of.clone(),
                     id: text(of, "returnShipmentId")?,
                     remedy: text(of, "remedyId")?,
                     policy: text(metadata, "policyVersion")?,
                     status: Status::Requested,
-                    label: Label::Missing,
+                    ..Self::default()
                 };
             }
             "label-ready.v1" => {
                 self.status = Status::ReadyToShip;
-                let id = |field| Ok(text(of, field)?.filter(|id| !id.is_empty()));
-                let ids = (
-                    id("postageProviderShipmentId")?,
-                    id("postageProviderLabelId")?,
-                    id("trackingIdentifier")?,
-                );
-                self.label = Label::Ready(match ids {
-                    (Some(shipment_id), Some(label_id), Some(tracking)) => Some(Bought {
-                        shipment_id,
-                        label_id,
-                        tracking,
-                    }),
-                    _ => None,
-                });
+                self.label = Label::Ready;
+                self.failure = None;
+                let kept = |field| Ok(text(of, field)?.filter(|kept| !kept.is_empty()));
+                self.kept = Kept {
+                    shipment_id: kept("postageProviderShipmentId")?,
+                    label_id: kept("postageProviderLabelId")?,
+                    tracking: kept("trackingIdentifier")?,
+                    provider: kept("postageProviderName")?,
+                    mode: kept("postageProviderMode")?,
+                };
             }
-            "label-purchase-failed.v1" => self.label = Label::Missing,
+            "label-purchase-failed.v1" => {
+                self.label = Label::Failed;
+                self.failure = text(of, "failureReason")?;
+            }
             "label-voided.v1" => self.label = Label::Voided,
             "carrier-accepted.v1"
             | "in-transit-recorded.v1"
@@ -143,6 +213,21 @@ impl Return {
             _ => return Err(Refused),
         }
         Ok(())
+    }
+
+    /// Whether it was ever asked for.
+    pub fn known(&self) -> bool {
+        self.status != Status::Unknown
+    }
+
+    /// Whether it has a label that was not voided.
+    pub fn labelled(&self) -> bool {
+        self.label == Label::Ready
+    }
+
+    /// Whether the failure of its purchase is the last thing recorded of its label.
+    pub fn failed(&self) -> bool {
+        self.label == Label::Failed
     }
 
     /// Whether its label is still to be bought.
@@ -160,35 +245,97 @@ impl Return {
         self.remedy.as_deref().ok_or(Refused)
     }
 
-    /// The label whose money can be asked back.
-    pub fn bought(&self) -> Option<&Bought> {
-        match &self.label {
-            Label::Ready(bought) => bought.as_ref(),
-            Label::Missing | Label::Voided => None,
+    /// The label whose money can be asked back. None where the return does not keep all
+    /// three of its ids.
+    pub fn bought(&self) -> Option<Bought> {
+        if !self.labelled() {
+            return None;
         }
+        Some(Bought {
+            shipment_id: self.kept.shipment_id.clone()?,
+            label_id: self.kept.label_id.clone()?,
+            tracking: self.kept.tracking.clone()?,
+        })
     }
 
-    /// `VoidReturnShipmentLabel` for the operation `key`. None when the label is
+    /// The provider's name and mode of the account that bought its label.
+    pub fn account(&self) -> (Option<&str>, Option<&str>) {
+        (self.kept.provider.as_deref(), self.kept.mode.as_deref())
+    }
+
+    /// Whether it has this label, or had it and gave it up itself (`returnKnowsLabel`).
+    pub fn knows(&self, label: &Bought) -> bool {
+        let tracking = |code: &str| {
+            let code: String = code.chars().filter(|c| !js::is_whitespace(*c)).collect();
+            Some(code.to_uppercase()).filter(|code| !code.is_empty())
+        };
+        let kept = self.kept.tracking.as_deref().and_then(tracking);
+        self.kept.shipment_id.as_ref() == Some(&label.shipment_id)
+            || self.kept.label_id.as_ref() == Some(&label.label_id)
+            || (kept.is_some() && kept == tracking(&label.tracking))
+    }
+
+    /// Whether its record has room for why a label it never used may stay paid for. A
+    /// label of its own, in use or given back, says more.
+    pub fn hears(&self) -> bool {
+        self.known() && !matches!(self.label, Label::Ready | Label::Voided)
+    }
+
+    /// `RecordReturnShipmentUnusedLabelNotRefunded`, naming the account that bought the
+    /// label. None when that is what it says already.
+    pub fn unsettled(
+        &self,
+        why: Unsettled,
+        marks: &Marks<'_>,
+        (provider, mode): (&str, &str),
+        at: &str,
+    ) -> Result<Option<Event>, Refused> {
+        // One that awaits a label can still use this one.
+        if !self.known() || (self.requested() && why != Unsettled::Unconfirmed) {
+            return Err(Refused);
+        }
+        if !self.hears() || self.failure.as_deref() == Some(why.reason()) {
+            return Ok(None);
+        }
+        let named = |name| Some(js::trim(name)).filter(|name| !name.is_empty());
+        let payload = json!({
+            "returnShipmentId": self.id()?,
+            "failureReason": why.reason(),
+            "failureDetail": why.detail(),
+            "postageProviderName": named(provider),
+            "postageProviderMode": named(mode),
+            "metadata": self.metadata(marks)?,
+            "failedAt": at,
+        });
+        Ok(Some((LABEL_FAILED, payload)))
+    }
+
+    /// `VoidReturnShipmentLabel` for the operation `key` and why. None when the label is
     /// voided already.
     pub fn void(
         &self,
         key: &str,
+        reason: &str,
         refund: &str,
         reference: Option<&str>,
         at: &str,
     ) -> Result<Option<Event>, Refused> {
-        match (&self.label, self.status) {
+        match (self.label, self.status) {
             (Label::Voided, _) => return Ok(None),
-            (Label::Missing, _) | (_, Status::InCustody) => return Err(Refused),
-            (Label::Ready(_), _) => {}
+            (Label::Missing | Label::Failed, _) | (_, Status::InCustody) => return Err(Refused),
+            (Label::Ready, _) => {}
         }
         let reference = reference.map(js::trim).filter(|text| !text.is_empty());
         let payload = json!({
             "returnShipmentId": self.id()?,
             "refundStatus": refund,
             "refundReference": reference,
-            "reason": LAPSED,
-            "metadata": self.metadata(&format!("{key}:void"), key)?,
+            "reason": reason,
+            "metadata": self.metadata(&Marks {
+                causation: &format!("{key}:void"),
+                key,
+                policy: None,
+            })?,
             "voidedAt": at,
         });
         Ok(Some((LABEL_VOIDED, payload)))
@@ -200,10 +347,11 @@ impl Return {
             return Err(Refused);
         }
         let named = format!("return-shipment:{id}");
-        let metadata = self.metadata(
-            &format!("{named}:deadline-sweep"),
-            &format!("{named}:expire"),
-        );
+        let metadata = self.metadata(&Marks {
+            causation: &format!("{named}:deadline-sweep"),
+            key: &format!("{named}:expire"),
+            policy: None,
+        });
         let payload = json!({
             "returnShipmentId": self.id()?,
             "reason": LAPSED,
@@ -213,15 +361,9 @@ impl Return {
         Ok((EXPIRED, payload))
     }
 
-    /// `MarkReturnShipmentLabelReady` with the label that the operation `operation`
-    /// bought under `key`, for a return still to be labelled.
-    pub fn attach(
-        &self,
-        operation: &str,
-        key: &str,
-        sold: &Sold<'_>,
-        at: &str,
-    ) -> Result<Event, Refused> {
+    /// `MarkReturnShipmentLabelReady` with a label that was bought, for a return still to
+    /// be labelled.
+    pub fn attach(&self, marks: &Marks<'_>, sold: &Sold<'_>, at: &str) -> Result<Event, Refused> {
         if !self.requested() {
             return Err(Refused);
         }
@@ -239,7 +381,7 @@ impl Return {
             "postageAmountCents": sold.amount_cents,
             "estimatedPostageAmountCents": null,
             "postageCurrency": (!currency.is_empty()).then_some(currency),
-            "metadata": self.metadata(&format!("{operation}:recover"), key)?,
+            "metadata": self.metadata(marks)?,
             "readyAt": at,
         });
         Ok((LABEL_READY, payload))
@@ -250,12 +392,13 @@ impl Return {
     }
 
     /// `normalizeMetadata`.
-    fn metadata(&self, causation: &str, key: &str) -> Result<Value, Refused> {
+    fn metadata(&self, marks: &Marks<'_>) -> Result<Value, Refused> {
+        let policy = marks.policy.or(self.policy.as_deref()).unwrap_or(POLICY);
         Ok(json!({
             "correlationRemedyId": self.remedy()?,
-            "causationId": required(causation)?,
-            "idempotencyKey": required(key)?,
-            "policyVersion": required(self.policy.as_deref().unwrap_or(POLICY))?,
+            "causationId": required(marks.causation)?,
+            "idempotencyKey": required(marks.key)?,
+            "policyVersion": required(policy)?,
         }))
     }
 }

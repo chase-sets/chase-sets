@@ -150,7 +150,7 @@ Notes:
 - Deterministic: a pure function of signup order and attributed referral counts, both replayable from recorded waitlist events. No randomness, no wall-clock reads.
 - Anti-gaming: self-referrals never record, duplicate emails collapse into one signup, and the cap keeps a late signup from leapfrogging genuine early signups entirely.
 - An invite-prioritization input, not guaranteed admission and not founder status -- wave placement still weighs Cohort Quality Signals and the Wave-1 Admission Bar.
-- Surfaced truthfully on the welcome page: the real position from the read model, or "updating" while the projection catches up, never a fake number.
+- Surfaced truthfully on the welcome page: the real position from the read model, or "updating" while the projection catches up, never a fake number. An id no Waitlist Signup was recorded for is not found.
 
 ## Waitlist Nurture Sequence
 

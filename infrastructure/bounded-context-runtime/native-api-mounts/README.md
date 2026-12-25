@@ -1,0 +1,30 @@
+# API mounts
+
+What a bounded context gives the native platform API: a `Mount` with its rules and projections, and
+`Answers` with the handlers. The host in `deployables/platform-api/native` does the rest. A
+context's crate depends on this one and on no web framework, and the host depends on the context.
+
+When a handler runs, the host has already:
+
+1. Matched the request to one `Rule`.
+2. Resolved the caller and refused one who may not, unless the rule is `Access::Open`.
+3. Waited for the projections the rule names, if the request says which write it reads after.
+
+The body has not been read. `Body::read` applies the host's limit, so an open route can count a
+caller against its own limit first. A write runs to its end even when its caller has gone.
+
+A handler answers an `Answer`, or `Failed` for what its caller should learn nothing about: the host
+logs the text and answers 500. It records what it commits in `Call::commits`, after the commit, and
+the host turns that into the `Chase-Sets-Commit-*` headers.
+
+Also here, because handlers of several contexts need them: `Query` reads a query string as Hono
+does, `coerce` holds JavaScript's conversions, and `Limiter` is the policy-backed rate limiter.
+
+About the wait:
+
+1. A projection that a read still waits for is reported as `behind` or `degraded`, never as
+   `caught-up`. The host reads checkpoints only, not the source's last position.
+2. A wait does not ask the workers to hurry (`platform_projection_wake_intents`). They poll every
+   second, so a wait can last that long.
+3. Only plain projections can be waited for. A mount with a reaction among its projections cannot
+   move until its outputs are followed too.

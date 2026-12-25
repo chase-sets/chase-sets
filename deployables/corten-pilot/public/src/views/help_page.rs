@@ -2,6 +2,8 @@
 //! the article cards. No script: the contents are links, and the article's sticky contents column
 //! is CSS.
 use corten::prelude::*;
+use platform::buttons::outline;
+use platform::callout::Callout;
 
 use crate::{
     app::url,
@@ -35,7 +37,7 @@ pub fn HelpHub(t: HelpMsg) -> impl Render {
                                 <p class={Muted}>{category.description(t)}</p>
                                 <p class={Note}>{t.article_count(&help::in_category(*category).len().to_string())}</p>
                                 <p>
-                                    <a class={Button} href={url::help::HelpCategory { category: category.slug() }}>
+                                    <a class={outline()} href={url::help::HelpCategory { category: category.slug() }}>
                                         {t.browse_category(category.title(t))}
                                     </a>
                                 </p>
@@ -96,7 +98,7 @@ fn ArticleCard<'a>(t: HelpMsg, article: &'a Article) -> impl Render + 'a {
             <p class={Note}>{article.audience.title(t)}</p>
             <h2 class={CardTitle}>{&article.title}</h2>
             <p class={Muted}>{&article.description}</p>
-            <p><a class={Button} href={&article.href}>{t.read_article()}</a></p>
+            <p><a class={outline()} href={&article.href}>{t.read_article()}</a></p>
         </article>
     }
 }
@@ -127,7 +129,7 @@ pub fn HelpArticlePage<'a>(
             </header>
             <p class={Note}>{t.last_reviewed(&help::long_date(t, &article.reviewed_at))}</p>
             for change in &values.changes {
-                <div class={Banner} role="status">
+                <div class={Callout::INFO} role="status">
                     <p class={BannerTitle}>{t.changing_on(&help::long_date(t, change))}</p>
                     <p>{p.help_change()}</p>
                 </div>
@@ -290,7 +292,7 @@ pub fn DeveloperPortal(d: DevelopersMsg) -> impl Render {
                     <article class={Card}>
                         <h2 class={CardTitle}>{&article.title}</h2>
                         <p class={Muted}>{&article.description}</p>
-                        <p><a class={Button} href={&article.href}>{d.read_article()}</a></p>
+                        <p><a class={outline()} href={&article.href}>{d.read_article()}</a></p>
                     </article>
                 }
             </div>
@@ -300,9 +302,9 @@ pub fn DeveloperPortal(d: DevelopersMsg) -> impl Render {
                     <p class={Muted}>{d.machine_description()}</p>
                 </div>
                 <div class={Links}>
-                    <a class={Button} href={crate::developers::agent_terms()}>{d.agent_terms()}</a>
-                    <a class={Button} href={url::developers::Manifest}>{d.machine_manifest()}</a>
-                    <a class={Button} href={url::files::Llms}>{d.machine_llms()}</a>
+                    <a class={outline()} href={crate::developers::agent_terms()}>{d.agent_terms()}</a>
+                    <a class={outline()} href={url::developers::Manifest}>{d.machine_manifest()}</a>
+                    <a class={outline()} href={url::files::Llms}>{d.machine_llms()}</a>
                 </div>
             </section>
         </div>

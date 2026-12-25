@@ -87,6 +87,7 @@ function inventoryImportMcpServices() {
     can_commit: true,
     commit_ready_count: 1,
     held_count: 0,
+    unpriced_count: 0,
     rows: [],
     created_at: "2026-10-29T00:00:00.000Z",
     updated_at: "2026-10-29T00:00:00.000Z",

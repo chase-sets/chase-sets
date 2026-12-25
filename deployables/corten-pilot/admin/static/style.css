@@ -32,7 +32,9 @@ body {
   color: var(--color-text);
   font: 400 1rem/1.5 var(--font-body);
 }
+/* As wide as its column: an auto margin alone would shrink a grid item to its content. */
 main {
+  width: 100%;
   max-width: 72rem;
   margin: 0 auto;
   padding: var(--space-6);
@@ -44,6 +46,14 @@ main > pre {
 }
 a {
   color: var(--color-primary);
+}
+/* A heading is in the display font. It has no weight, so a component's own font wins. */
+:where(h1, h2, h3) {
+  font-family: var(--font-display);
+}
+/* A page can be named by an email address, which is one long word. */
+:where(h1) {
+  overflow-wrap: anywhere;
 }
 /* A press answers at once on every page: the control darkens instead of the browser's own colored
    flash. It has no weight, so a control that sets its own pressed `filter` keeps it. `Motion`'s Controls
@@ -67,6 +77,7 @@ a {
 input[type="text"],
 input[type="search"],
 input[type="number"],
+:where(input:not([type]), input[type="email"], input[type="password"], input[type="tel"], input[type="url"], textarea),
 select {
   width: 100%;
   min-height: var(--control-height);
@@ -76,6 +87,7 @@ select {
   background: var(--color-surface);
   color: var(--color-text);
   font: inherit;
+  font-weight: 400;
 }
 input[aria-invalid="true"] {
   border-color: var(--color-danger);
@@ -110,6 +122,19 @@ button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
+/* The kit's Select is drawn by the page, where Chrome's own arrow is a solid triangle from the font.
+   This is the thin arrow every other select has; its border keeps it in forced colors. */
+select::picker-icon {
+  flex: none;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  margin-inline-end: 0.125rem;
+  border: solid currentcolor;
+  border-width: 0 1.5px 1.5px 0;
+  translate: 0 -0.125rem;
+  rotate: 45deg;
+  content: "";
+}
 /* The browser draws a file input's button itself, in its own grey; this makes it an outline button. */
 input::file-selector-button {
   min-height: var(--control-height);
@@ -132,11 +157,13 @@ form[aria-busy="true"] {
   color: var(--color-danger);
   font-size: 0.875rem;
 }
+/* Corten writes this element itself, so it takes the look of Callout::DANGER from here. */
 .form-error {
   margin: 0;
-  padding: var(--space-3);
-  border: 1px solid var(--color-danger);
-  border-radius: var(--radius-md);
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
+  padding: 0.75rem 1rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--destructive) 12%, var(--card));
+  color: color-mix(in srgb, var(--destructive) 85%, var(--foreground));
+  font-size: 0.875rem;
 }

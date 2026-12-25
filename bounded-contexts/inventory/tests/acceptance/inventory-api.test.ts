@@ -264,6 +264,14 @@ describe("inventory api", () => {
     );
     expect(operatorLedger.rows).toEqual([{ reason_code: "found", note: "Counted by the owner" }]);
 
+    const mistypedDate = await app.request(`/api/inventory/items/${itemBody.id}/adjustments`, {
+      method: "POST",
+      headers: { "Inventory-Mutation-Attempt": randomUUID(), "Content-Type": "application/json" },
+      body: JSON.stringify({ quantityDelta: 1, reason: "Intake", acquisitionOccurredAt: "0026-09-01T00:00:00Z" }),
+    });
+    expect(mistypedDate.status).toBe(400);
+    expect(await mistypedDate.json()).toMatchObject({ error: "Purchase date is before 1900. Check the year." });
+
     const holdResponse = await app.request(`/api/inventory/items/${itemBody.id}/holds`, {
       method: "POST",
       headers: { "Inventory-Mutation-Attempt": randomUUID(), "Content-Type": "application/json" },

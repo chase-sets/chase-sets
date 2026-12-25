@@ -36,31 +36,6 @@
   font: inherit;
   font-weight: 400;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  cursor: pointer;
-}
-.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-}
-.danger-button {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
-  color: var(--color-danger-contrast);
-}
 .muted {
   margin: 0;
   font-size: 0.875rem;
@@ -94,52 +69,33 @@
   font-size: 0.875rem;
 }
 .table th {
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) 0.375rem;
   text-align: start;
   font-weight: 600;
-  white-space: nowrap;
+  white-space: normal;
+  vertical-align: bottom;
   border-bottom: 1px solid var(--color-border);
 }
 .table td {
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) 0.375rem;
   border-bottom: 1px solid var(--color-border);
   vertical-align: middle;
+}
+/* Eleven columns share the page: headings wrap, a status does not, and an id breaks last. */
+.table :is(th, td):first-child {
+  padding-inline-start: var(--space-4);
+}
+.table .words {
+  min-inline-size: 5.5rem;
+}
+.whole {
+  white-space: nowrap;
 }
 .table tr:last-child td {
   border-bottom: 0;
 }
 .words {
   overflow-wrap: anywhere;
-}
-.pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.125rem 0.5rem;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  font-size: 0.75rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.danger {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-  border-color: var(--color-danger);
-}
-.warning {
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-  border-color: var(--color-warning);
-}
-.neutral {
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-  border-color: var(--color-border-strong);
-}
-.accent {
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-  border-color: var(--color-primary);
 }
 .open {
   display: inline-flex;
@@ -153,22 +109,6 @@
   flex-wrap: wrap;
   gap: var(--space-3);
   margin-block-end: var(--space-4);
-}
-.alert,
-.note {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-lg);
-}
-.alert {
-  border: 1px solid var(--color-danger);
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-  font-weight: 600;
-}
-.note {
-  border: 1px solid var(--color-info);
-  background: var(--color-info-soft);
 }
 .panels {
   display: grid;
@@ -250,5 +190,16 @@
   }
   .table tbody tr:not(:last-child) {
     border-bottom: 1px solid var(--color-border);
+  }
+}
+
+/* Stacked, a row's link is a full target's height: its label stands level with its words. */
+@media not (--wide) {
+  .table tbody td {
+    grid-template-columns: minmax(6.5rem, 2fr) minmax(0, 3fr);
+    padding-inline: var(--space-4);
+  }
+  .table td:has(> .open) {
+    align-items: center;
   }
 }

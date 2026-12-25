@@ -7,6 +7,7 @@ import {
   type MultiContextTestSnapshots,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgPoolClient, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type { RepricingPolicyId } from "@chase-sets/primitives/typed-ids";
 import { module as pricingModule } from "../../../index";
@@ -184,33 +185,44 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     return { listingIds, policyId };
   }
 
-  function gateway(outcomeForListing: (listingId: string) => "applied" | "no_op" | "conflict" | "error") {
-    const calls: Array<
-      readonly { listingId: string; priceAmount: string; priceCurrencyCode: string; expectedVersion: number }[]
-    > = [];
+  function gateway(
+    outcomeForListing: (listingId: string) => "applied" | "no_op" | "conflict" | "error",
+    beforePublish?: (listingId: string) => void,
+    beforePause?: (listingId: string) => void,
+  ) {
+    const calls: Parameters<RepricingMarketplaceGateway["applyBulkListingPriceUpdates"]>[0]["updates"][] = [];
     const pauseCalls: string[] = [];
     const publishCalls: string[] = [];
+    const expectedVersions: Array<readonly ["price" | "pause" | "publish", string, number | undefined]> = [];
     const value: RepricingMarketplaceGateway & {
       calls: typeof calls;
       pauseCalls: typeof pauseCalls;
       publishCalls: typeof publishCalls;
+      expectedVersions: typeof expectedVersions;
     } = {
       calls,
       pauseCalls,
       publishCalls,
+      expectedVersions,
+      readListing: async () => null,
       applyBulkListingPriceUpdates: async (body) => {
         calls.push(body.updates);
         return {
-          items: body.updates.map((update) => ({
-            listingId: update.listingId,
-            outcome: outcomeForListing(update.listingId),
-          })),
+          items: body.updates.map(({ listingId, expectedVersion }) => {
+            expectedVersions.push(["price", listingId, expectedVersion]);
+            const outcome = outcomeForListing(listingId);
+            return { listingId, outcome, version: expectedVersion + (outcome === "applied" ? 1 : 0) };
+          }),
         };
       },
-      pauseListing: async (listingId) => {
+      pauseListing: async (listingId, body) => {
+        expectedVersions.push(["pause", listingId, body.expectedVersion]);
+        beforePause?.(listingId);
         pauseCalls.push(listingId);
       },
-      publishListing: async (listingId) => {
+      publishListing: async (listingId, body) => {
+        expectedVersions.push(["publish", listingId, body.expectedVersion]);
+        beforePublish?.(listingId);
         publishCalls.push(listingId);
       },
     };
@@ -240,6 +252,42 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         occurredAt: new Date().toISOString(),
       },
     };
+  }
+
+  const pausingRule: RepricingRule = {
+    conditions: [],
+    directive: {
+      ...defaultRule.directive,
+      anchorChain: [{ source: "market-estimate" }],
+      terminal: { kind: "pause", reason: "Required pricing input is unavailable." },
+    },
+  };
+
+  /** Runs one signalled round and returns what its fact says about each listing. */
+  async function runSignalRound(
+    pool: PgTransactionalPool,
+    eventId: string,
+    marketplace: RepricingMarketplaceGateway,
+    options: Readonly<{ afterRoundPlanned?: () => Promise<void> }> = {},
+  ) {
+    const runtime = createRepricingEngineRuntime({
+      economics: economicsNeverResolved,
+      eventStore: createPostgresEventStore({ pool }),
+      db: pool,
+    });
+    await runtime.enqueueMarketPriceSignal(signal(eventId));
+    await runtime.processNextEvaluationJob({
+      claimOwnerId: `worker:${eventId}`,
+      claimTtlMs: 30_000,
+      marketplaceGatewayForAccount: () => marketplace,
+      ...options,
+    });
+    return (await evaluationFacts(pool))
+      .map(({ payload }) => payload as RepricingPolicyEvaluatedEvent["data"])
+      .filter(({ trigger }) => trigger.eventId === eventId)
+      .flatMap(({ listings }) =>
+        listings.map(({ listingId, outcome, skipReason }) => ({ listingId, outcome, skipReason })),
+      );
   }
 
   async function stopPolicy(mode: "pause" | "halt") {
@@ -332,6 +380,136 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         );
     },
   );
+
+  it("does not report a pause it never asked for when the policy stops after the round was planned", async () => {
+    const pool = pools.pricing;
+    const { listingIds } = await seedRound(pool, { listingPrices: ["8.00"], rule: pausingRule });
+    await pool.query("DELETE FROM pricing_market_price_estimates");
+    const marketplace = gateway(() => "applied");
+    const traces = await runSignalRound(pool, "evt_stopped_before_pause", marketplace, {
+      afterRoundPlanned: () => stopPolicy("pause"),
+    });
+    expect(marketplace.pauseCalls).toEqual([]);
+    expect(traces).toEqual([
+      { listingId: listingIds[0], outcome: "skipped", skipReason: "policy-precondition-failed" },
+    ]);
+  });
+
+  describe("when a listing has moved past the version Pricing last recorded", () => {
+    type CurrentListing = NonNullable<Awaited<ReturnType<RepricingMarketplaceGateway["readListing"]>>>;
+    const unchanged: CurrentListing = {
+      version: 7,
+      status: "active",
+      pauseReason: null,
+      priceAmount: "8.0",
+      priceCurrencyCode: "USD",
+    };
+    const reading = (listing: Partial<CurrentListing> | null, beforePause?: (listingId: string) => void) => ({
+      ...gateway(() => "applied", undefined, beforePause),
+      readListing: async () => (listing ? { ...unchanged, ...listing } : null),
+    });
+
+    it("writes the price over the listing's own version when only something else about it changed", async () => {
+      const pool = pools.pricing;
+      const { listingIds } = await seedRound(pool, { listingPrices: ["8.00"] });
+      const marketplace = reading({});
+      await runSignalRound(pool, "evt_listing_photo_added", marketplace);
+      expect(marketplace.expectedVersions).toEqual([["price", listingIds[0], 7]]);
+    });
+
+    it.each<readonly [string, Partial<CurrentListing> | null]>([
+      ["its price changed", { priceAmount: "9.00" }],
+      ["its price cannot be read", { priceAmount: "unknown" }],
+      ["its currency changed", { priceCurrencyCode: "CAD" }],
+      ["it was taken off sale", { status: "paused", pauseReason: "seller" }],
+      ["it cannot be found", null],
+    ])("sends the version it planned on, which Marketplace refuses, when %s", async (_case, listing) => {
+      const pool = pools.pricing;
+      const { listingIds } = await seedRound(pool, { listingPrices: ["8.00"] });
+      const marketplace = reading(listing);
+      await runSignalRound(pool, "evt_listing_changed", marketplace);
+      expect(marketplace.expectedVersions).toEqual([["price", listingIds[0], 2]]);
+    });
+
+    it("still sends the price when the listing cannot be read", async () => {
+      const pool = pools.pricing;
+      const { listingIds } = await seedRound(pool, { listingPrices: ["8.00"] });
+      const marketplace = {
+        ...gateway(() => "applied"),
+        readListing: async () => {
+          throw new Error("synthetic listing read failure");
+        },
+      };
+      await runSignalRound(pool, "evt_listing_unreadable", marketplace);
+      expect(marketplace.expectedVersions).toEqual([["price", listingIds[0], 2]]);
+    });
+
+    it.each<readonly [string, Partial<CurrentListing>, number]>([
+      ["over its own version when only its price changed", { priceAmount: "9.00" }, 7],
+      ["with a version it has moved past when it is already paused", { version: 2, status: "paused" }, 1],
+    ])("pauses a listing %s", async (_case, listing, expectedVersion) => {
+      const pool = pools.pricing;
+      const { listingIds } = await seedRound(pool, { listingPrices: ["8.00"], rule: pausingRule });
+      await pool.query("DELETE FROM pricing_market_price_estimates");
+      const marketplace = reading(listing);
+      await runSignalRound(pool, "evt_listing_changed_before_pause", marketplace);
+      expect(marketplace.expectedVersions).toEqual([["pause", listingIds[0], expectedVersion]]);
+    });
+
+    it("pauses only the listing it planned on, and finishes the round when another change got there first", async () => {
+      const pool = pools.pricing;
+      const { listingIds } = await seedRound(pool, { listingPrices: ["8.00", "8.00"], rule: pausingRule });
+      await pool.query("DELETE FROM pricing_market_price_estimates");
+      const marketplace = reading({}, (listingId) => {
+        if (listingId === listingIds[0])
+          throw createEventStoreError("concurrency_conflict", "The Listing changed after the caller decided.");
+      });
+      const traces = await runSignalRound(pool, "evt_paused_by_seller", marketplace);
+      expect(marketplace.expectedVersions).toEqual([
+        ["pause", listingIds[0], 7],
+        ["pause", listingIds[1], 7],
+      ]);
+      expect(traces).toEqual([
+        { listingId: listingIds[0], outcome: "skipped", skipReason: "manual-edit-conflict" },
+        { listingId: listingIds[1], outcome: "pause-requested", skipReason: "terminal-pause" },
+      ]);
+      expect((await pool.query("SELECT listing_id FROM pricing_repricing_policy_listing_pauses")).rows).toEqual([
+        { listing_id: listingIds[1] },
+      ]);
+    });
+  });
+
+  it("keeps a graded card's daily sweep price key within what Marketplace accepts", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+    const pool = pools.pricing;
+    const id = (prefix: string) => `${prefix}_01K00000000000000000000000`;
+    const catalogItemId = id("cat");
+    const options = ["form", "company", "grade"].map(() => `${id("dim")}:${id("opt")}`).join("|");
+    await seedRound(pool, {
+      listingPrices: ["8.00", "8.00"],
+      listingPrefix: id("lst"),
+      product: { catalogItemId, productId: `${catalogItemId}::${options}` },
+    });
+    const runtime = createRepricingEngineRuntime({
+      economics: economicsNeverResolved,
+      eventStore: createPostgresEventStore({ pool }),
+      db: pool,
+    });
+    await expect(runtime.enqueueDailyDriftSweep()).resolves.toBe(1);
+    const marketplace = gateway(() => "applied");
+    await runtime.processNextEvaluationJob({
+      claimOwnerId: "worker:graded",
+      claimTtlMs: 30_000,
+      marketplaceGatewayForAccount: () => marketplace,
+    });
+    const keys = marketplace.calls.flat().map(({ idempotencyKey }) => idempotencyKey);
+    expect(new Set(keys).size).toBe(2);
+    for (const key of keys) {
+      expect(key).toMatch(/^repricing:/u);
+      expect(key.length).toBeLessThanOrEqual(512);
+    }
+  });
 
   function holdQuery(pool: PgTransactionalPool, matches: (sql: string) => boolean) {
     let resolveReached!: () => void;
@@ -2488,6 +2666,191 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     }
   });
 
+  describe("when a listing's price is settled but putting it back on sale fails", () => {
+    /** Two listings the policy paused, with their pricing input back for long enough to resume in the next round. */
+    async function resumeRound(
+      outcomeForListing: Parameters<typeof gateway>[0],
+      change: Readonly<{
+        beforePublish?: (listingId: string) => void;
+        beforeResume?: (pool: PgTransactionalPool) => Promise<unknown>;
+      }>,
+    ) {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-07-17T12:00:00.000Z"));
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const pool = pools.pricing;
+      const seeded = await seedRound(pool, {
+        listingPrices: ["10.00", "10.00"],
+        rule: pausingRule,
+      });
+      const attempted: string[] = [];
+      const marketplace = gateway(outcomeForListing, (listingId) => {
+        attempted.push(listingId);
+        change.beforePublish?.(listingId);
+      });
+      const runtime = createRepricingEngineRuntime({
+        economics: economicsNeverResolved,
+        eventStore: createPostgresEventStore({ pool }),
+        db: pool,
+      });
+      const runRound = async (eventId: string) => {
+        await runtime.enqueueMarketPriceSignal(signal(eventId));
+        await runtime.processNextEvaluationJob({
+          claimOwnerId: `worker:${eventId}`,
+          claimTtlMs: 30_000,
+          marketplaceGatewayForAccount: () => marketplace,
+        });
+      };
+
+      await pool.query(`UPDATE pricing_market_price_estimates SET fresh_until = '2026-07-17T11:00:00.000Z'`);
+      await runRound("evt_input_missing");
+      const listingHandlers = buildPricingMarketplaceInputProjectionHandlers(pool);
+      for (const listingId of seeded.listingIds) {
+        await listingHandlers["marketplace.listing.paused"]!(
+          event(
+            "marketplace.listing.paused",
+            { reason: "policy-input-missing" },
+            `marketplace.listing-${listingId}`,
+            3,
+          ),
+        );
+      }
+      await pool.query(`UPDATE pricing_market_price_estimates SET fresh_until = '2026-07-20T00:00:00.000Z'`);
+      vi.setSystemTime(new Date("2026-07-17T12:01:00.000Z"));
+      await runRound("evt_input_back");
+      expect(attempted).toEqual([]);
+      vi.setSystemTime(new Date("2026-07-18T00:02:00.000Z"));
+      await change.beforeResume?.(pool);
+      await runRound("evt_input_stable");
+
+      const facts = (await evaluationFacts(pool))
+        .map(({ payload }) => payload as RepricingPolicyEvaluatedEvent["data"])
+        .filter(({ trigger }) => trigger.eventId === "evt_input_stable");
+      expect(facts).toHaveLength(1);
+      const budget = await pool.query<{ changes_reserved: number }>(
+        "SELECT changes_reserved FROM pricing_repricing_daily_change_budgets WHERE budget_day = '2026-07-18'::date",
+      );
+      return {
+        nextRound: () => runRound("evt_input_next"),
+        attempted,
+        published: marketplace.publishCalls,
+        expectedVersions: marketplace.expectedVersions,
+        traces: facts[0]!.listings.map(({ listingId, outcome, skipReason }) => ({ listingId, outcome, skipReason })),
+        listingsChanged: facts[0]!.listingsChanged,
+        changesReserved: budget.rows[0]?.changes_reserved,
+      };
+    }
+    const refuseFirst = (listingId: string) => {
+      if (listingId === "lst_policy_1") throw new Error("synthetic publish refusal");
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it("counts every applied price and still puts the other listing back on sale", async () => {
+      expect(await resumeRound(() => "applied", { beforePublish: refuseFirst })).toMatchObject({
+        attempted: ["lst_policy_1", "lst_policy_2"],
+        published: ["lst_policy_2"],
+        traces: [
+          { listingId: "lst_policy_1", outcome: "changed", skipReason: null },
+          { listingId: "lst_policy_2", outcome: "changed", skipReason: null },
+        ],
+        listingsChanged: 2,
+        changesReserved: 2,
+      });
+      expect(console.warn).toHaveBeenCalledExactlyOnceWith("pricing.repricing.resume-publish-failed", {
+        listingId: "lst_policy_1",
+        errorName: "Error",
+        errorCode: null,
+      });
+    });
+
+    it.each([
+      ["applied", 4],
+      ["no_op", 3],
+    ] as const)("puts a listing back on sale only as the %s price left it", async (outcome, version) => {
+      const round = await resumeRound(() => outcome, {});
+      expect(round.expectedVersions.filter(([command]) => command === "publish")).toEqual([
+        ["publish", "lst_policy_1", version],
+        ["publish", "lst_policy_2", version],
+      ]);
+    });
+
+    it("leaves a listing that changed meanwhile alone", async () => {
+      expect(
+        await resumeRound(() => "no_op", {
+          beforePublish: (listingId) => {
+            if (listingId === "lst_policy_1")
+              throw createEventStoreError("concurrency_conflict", "The Listing changed after the caller decided.");
+          },
+        }),
+      ).toMatchObject({
+        published: ["lst_policy_2"],
+        traces: [
+          { listingId: "lst_policy_1", outcome: "skipped", skipReason: "manual-edit-conflict" },
+          { listingId: "lst_policy_2", outcome: "changed", skipReason: null },
+        ],
+      });
+    });
+
+    it("puts the listing back on sale in the next round once it can be published", async () => {
+      let refusals = 0;
+      const round = await resumeRound(() => "applied", {
+        beforePublish: (listingId) => {
+          if (listingId === "lst_policy_1" && refusals++ === 0) throw new Error("synthetic publish refusal");
+        },
+      });
+      expect(round.published).toEqual(["lst_policy_2"]);
+      await round.nextRound();
+      expect(round.published).toContain("lst_policy_1");
+    });
+
+    it("reports only the listing that changed nothing, and gives back only its change", async () => {
+      expect(await resumeRound(() => "no_op", { beforePublish: refuseFirst })).toMatchObject({
+        attempted: ["lst_policy_1", "lst_policy_2"],
+        published: ["lst_policy_2"],
+        traces: [
+          { listingId: "lst_policy_1", outcome: "skipped", skipReason: "command-error" },
+          { listingId: "lst_policy_2", outcome: "changed", skipReason: null },
+        ],
+        listingsChanged: 1,
+        changesReserved: 1,
+      });
+    });
+
+    it("keeps a listing that is back on sale as changed when noting the resume fails", async () => {
+      const round = await resumeRound(() => "no_op", {
+        beforeResume: (pool) =>
+          pool.query(
+            `CREATE FUNCTION refuse_resume_record() RETURNS trigger LANGUAGE plpgsql AS $body$
+             BEGIN RAISE EXCEPTION 'synthetic record failure' USING ERRCODE = '53100'; END $body$;
+             CREATE TRIGGER refuse_resume_record BEFORE UPDATE ON pricing_repricing_policy_listing_pauses
+             FOR EACH ROW WHEN (NEW.resumed_at IS NOT NULL AND NEW.listing_id = 'lst_policy_1')
+             EXECUTE FUNCTION refuse_resume_record()`,
+          ),
+      });
+      expect(round).toMatchObject({
+        published: ["lst_policy_1", "lst_policy_2"],
+        listingsChanged: 2,
+        changesReserved: 2,
+      });
+      expect(console.warn).toHaveBeenCalledExactlyOnceWith("pricing.repricing.resume-record-failed", {
+        listingId: "lst_policy_1",
+        errorName: expect.any(String),
+        errorCode: "53100",
+      });
+    });
+
+    it("ends the round when the product lease is lost while a listing is being put back on sale", async () => {
+      const lost = new RowLeaseLostError("synthetic_round_leases");
+      await expect(
+        resumeRound(() => "applied", {
+          beforePublish: () => {
+            throw lost;
+          },
+        }),
+      ).rejects.toBe(lost);
+    });
+  });
+
   it("aborts a resume round without rewriting applied outcomes or refunding budget when a lease confirmation fails", async () => {
     vi.useFakeTimers();
     try {
@@ -2519,7 +2882,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         db: {
           query: async <Row>(sql: string, values?: readonly unknown[]) => {
             // The first confirmation precedes the bulk price command; the second precedes the resume publish,
-            // inside the Marketplace command error handling.
+            // outside the Marketplace command error handling.
             if (sql.trimStart().startsWith(`UPDATE ${pricingProductRoundLeaseTable}`) && ++leaseConfirmations === 2)
               throw confirmationError;
             return pool.query<Row>(sql, values);

@@ -343,8 +343,9 @@ export function groupHostFingerprint(
   return line;
 }
 
-// A scheduled job's name, as the host's registry accepts it.
-const JOB_NAME = /^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u;
+// A scheduled job's name, as the host's registry accepts it. A lane of durable work has its
+// TypeScript runner's, `job:<workflow>.lane-<n>`.
+const JOB_NAME = /^(?:job:)?[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9])?$/u;
 // The host reads the interval as a signed 32-bit number of milliseconds.
 const MAX_INTERVAL_MS = 2_147_483_647;
 
