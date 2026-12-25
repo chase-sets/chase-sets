@@ -149,24 +149,12 @@ describeDb("tcgplayer-run-order-and-lease", () => {
     const played = { ...xactLockListing("synthetic-played", "product:99009199"), conditionText: "Lightly Played" };
     await seedProductionCompositionFacts([near, played]);
     const rowsRead: string[] = [];
-    const recording = new Proxy(pools.channels, {
-      get(pool, property) {
-        if (property !== "connect") return bound(pool, property);
-        return async () =>
-          new Proxy(await pool.connect(), {
-            get(client, name) {
-              if (name !== "query") return bound(client, name);
-              return async (sql: string, values?: readonly unknown[]) => {
-                const result = await client.query<{ external_key?: string }>(sql, values);
-                if (/FROM channel_inventory_snapshot_rows/.test(sql))
-                  rowsRead.push(...result.rows.flatMap((row) => row.external_key ?? []));
-                return result;
-              };
-            },
-          });
-      },
+    const services = createOwnedRuntime(undefined, {
+      db: observedPool(async (sql, rows) => {
+        if (/FROM channel_inventory_snapshot_rows/.test(sql))
+          rowsRead.push(...rows.flatMap((r) => r.external_key ?? []));
+      }),
     });
-    const services = createOwnedRuntime(undefined, { db: recording });
     await ingestStaged(
       services,
       "synthetic-many-rows",
@@ -202,6 +190,47 @@ describeDb("tcgplayer-run-order-and-lease", () => {
       ]),
     );
     expect(rowsRead).toEqual(["product:99009199", "product:99009199", "product:99009198"]);
+  });
+
+  it("tcgplayer-compose-link-identity leaves no run or reservation when the snapshot stops matching after its first proof", async () => {
+    const listing = operationListing();
+    await seedProductionCompositionFacts([listing]);
+    const reservedAtChange: unknown[] = [];
+    let changeSnapshot = true;
+    const services = createOwnedRuntime(undefined, {
+      db: observedPool(async (sql, _rows, client) => {
+        // The links are read once the work is reserved and before the batch's rows are.
+        if (
+          !changeSnapshot ||
+          !/FROM channels_channel_listing_links\s+WHERE connection_id=\$1 AND channel_listing_id=ANY/.test(sql)
+        )
+          return;
+        changeSnapshot = false;
+        const reserved = await client.query("SELECT status FROM channel_outbound_operations");
+        reservedAtChange.push(...reserved.rows);
+        await pools.channels.query("UPDATE channel_inventory_snapshots SET parsed_row_count=parsed_row_count+1");
+      }),
+    });
+    await ingestStaged(services, "synthetic-changed-basis", [["99009198", "Near Mint", "2", "0", "0.26"]], 1);
+    await appendAndEnqueueDesiredState(services, listing);
+
+    const compose = composeInput("synthetic-changed-run", "connector", "synthetic-connector");
+    await expect(services.tcgplayerCsv.composeTcgplayerSyncRun(compose, testContext)).rejects.toMatchObject({
+      code: "staged-basis-unavailable",
+      message: "Staged basis membership is incomplete.",
+    });
+    expect(reservedAtChange).toEqual([{ status: "in-flight" }]);
+    expect(await initialCompositionState("synthetic-changed-run")).toEqual({
+      events: "0",
+      runs: "0",
+      pending: "1",
+      inFlight: "0",
+    });
+
+    await pools.channels.query("UPDATE channel_inventory_snapshots SET parsed_row_count=parsed_row_count-1");
+    await expect(services.tcgplayerCsv.composeTcgplayerSyncRun(compose, testContext)).resolves.toMatchObject({
+      run: { state: "composed" },
+    });
   });
 
   it("tcgplayer-compose-link-identity reads only this connection's links", async () => {
@@ -1966,6 +1995,30 @@ type ProductionListingFixture = Readonly<{
 function bound(target: object, property: string | symbol): unknown {
   const value: unknown = Reflect.get(target, property);
   return typeof value === "function" ? value.bind(target) : value;
+}
+
+type ObservedClient = Awaited<ReturnType<PgTransactionalPool["connect"]>>;
+
+/** The test database, telling `observe` about each query made on a connection of its own before the caller sees it. */
+function observedPool(
+  observe: (sql: string, rows: readonly { external_key?: string }[], client: ObservedClient) => Promise<void>,
+): PgTransactionalPool {
+  return new Proxy(pools.channels, {
+    get(pool, property) {
+      if (property !== "connect") return bound(pool, property);
+      return async () =>
+        new Proxy(await pool.connect(), {
+          get(client, name) {
+            if (name !== "query") return bound(client, name);
+            return async (sql: string, values?: readonly unknown[]) => {
+              const result = await client.query<{ external_key?: string }>(sql, values);
+              await observe(sql, result.rows, client);
+              return result;
+            };
+          },
+        });
+    },
+  });
 }
 
 function createOwnedRuntime(
