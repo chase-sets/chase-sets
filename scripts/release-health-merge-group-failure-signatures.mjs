@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { classifyDeploymentRootCause, redactDeployDiagnosticText } from "./platform-deploy-incident.mjs";
 import { readEnv, readOption, readRepeatedOptions } from "./lib/cli-options.mjs";
@@ -39,6 +40,7 @@ export const DELIVERY_LANES = Object.freeze([
 ]);
 
 const CIRCUIT_TITLE_PREFIX = "[Delivery circuit]";
+const READ_RETRY_DELAY_MS = 250;
 const DEPLOY_WORKFLOW_FILE = "platform-production.yml";
 const CIRCUIT_ISSUE_CREATOR = "github-actions[bot]";
 const CIRCUIT_ISSUE_PAGE_SIZE = 100;
@@ -714,9 +716,13 @@ async function analyzeAttempt(options, run, jobs, failedJobs) {
   };
   const baseSha = workflow === "Platform PR" ? await mergeGroupBaseSha(options, run.head_sha) : run.head_sha;
   let candidateSha = deployScope === "staging-only" ? null : (run.head_sha ?? null);
+  let releasedNothing = false;
   if (workflow === "Platform Deploy" && scopedJobs.length > 0) {
     const resolveJob = deployScope === "full" ? jobs.find((job) => job.name === "Resolve Release") : recovery?.resolver;
-    if (resolveJob) candidateSha = releaseCommitFromLog(await readJobLog(resolveJob)) ?? candidateSha;
+    // A marker-only run skips the resolver. It succeeds without a release, so it cannot recover a circuit.
+    releasedNothing = resolveJob?.conclusion === "skipped";
+    if (resolveJob?.conclusion === "success")
+      candidateSha = releaseCommitFromLog(await readJobLog(resolveJob)) ?? candidateSha;
   } else if (workflow === "Platform Ephemeral Verification") {
     const verificationJob = jobs.find((job) => /Verify Release in Ephemeral Namespace/i.test(job.name ?? ""));
     if (verificationJob) candidateSha = releaseCommitFromLog(await readJobLog(verificationJob)) ?? candidateSha;
@@ -727,8 +733,8 @@ async function analyzeAttempt(options, run, jobs, failedJobs) {
   for (const job of scopedJobs.filter((candidate) => failedJobs.includes(candidate))) {
     const lane = laneForJob(workflow, job.name);
     const stepEnds = job.conclusion === "failure" ? ["failure"] : ["failure", "timed_out", "cancelled"];
-    const failedSteps = (job.steps ?? []).filter((step) => stepEnds.includes(step.conclusion));
-    const failedStep = failedSteps.length === 1 ? failedSteps[0] : null;
+    // Later failed steps are usually evidence uploads that fail because the first one did.
+    const failedStep = (job.steps ?? []).find((step) => stepEnds.includes(step.conclusion));
     const log = failedStep ? await fetchFailedStepLog(options, job.id, failedStep) : "";
     const [extracted] = extractFailureSignatures(log, {
       lane,
@@ -769,19 +775,20 @@ async function analyzeAttempt(options, run, jobs, failedJobs) {
     workflow,
     observedAt: failures.at(-1)?.occurrence.observedAt ?? observedAt,
     failures,
-    successes: hasSuccess
-      ? [
-          {
-            runId: run.id,
-            runAttempt: run.run_attempt ?? 1,
-            workflow,
-            observedAt,
-            candidateSha,
-            lanes: [...successfulLanes],
-            ...(recovery ? { stagingRecoveryOnly: true } : {}),
-          },
-        ]
-      : [],
+    successes:
+      hasSuccess && !releasedNothing
+        ? [
+            {
+              runId: run.id,
+              runAttempt: run.run_attempt ?? 1,
+              workflow,
+              observedAt,
+              candidateSha,
+              lanes: [...successfulLanes],
+              ...(recovery ? { stagingRecoveryOnly: true } : {}),
+            },
+          ]
+        : [],
   };
 }
 
@@ -1052,10 +1059,23 @@ async function fetchRunJobs(options, runId) {
 }
 
 async function fetchJobLog(options, jobId) {
-  const response = await githubFetch(options, `/actions/jobs/${jobId}/logs`, {
-    headers: { Range: `bytes=0-${(options.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES) - 1}` },
+  const maxBytes = options.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES;
+  return requestJobLog(options, jobId, { Range: `bytes=0-${maxBytes - 1}` }, async (response) => {
+    const log = (await readBoundedResponse(response, maxBytes)).toString("utf8");
+    refuseHtmlPage(log);
+    return log;
   });
-  return (await readBoundedResponse(response, options.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES)).toString("utf8");
+}
+
+// GitHub keeps no log for a job that never ran, and deletes old ones. That is an empty log, not a failed read.
+function requestJobLog(options, jobId, headers, read) {
+  return githubFetch(options, `/actions/jobs/${jobId}/logs`, { headers, allowStatuses: [404, 410] }, (response) =>
+    [404, 410].includes(response.status) ? "" : read(response),
+  );
+}
+
+function refuseHtmlPage(text) {
+  if (/^\s*<(?:!doctype|html)\b/i.test(text)) throw new Error("GitHub returned an HTML page instead of a job log.");
 }
 
 async function fetchFailedStepLog(options, jobId, failedStep) {
@@ -1064,8 +1084,9 @@ async function fetchFailedStepLog(options, jobId, failedStep) {
     failedStepCompletedAt: failedStep?.completed_at,
   });
   if (!window) return "";
-  const response = await githubFetch(options, `/actions/jobs/${jobId}/logs`);
-  return readTimestampWindow(response, window, options.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES);
+  return requestJobLog(options, jobId, {}, (response) =>
+    readTimestampWindow(response, window, options.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES),
+  );
 }
 
 // Workflows create every circuit, so a circuit is an issue by CIRCUIT_ISSUE_CREATOR and no other issue counts. Anyone
@@ -1466,20 +1487,39 @@ async function fetchPaginated(options, initialUrl, select, limit = Number.POSITI
 }
 
 async function fetchPage(options, url, select) {
-  const response = await githubFetch(options, url);
-  const values = select(await response.json());
+  const { body, link } = await githubFetch(options, url, {}, async (response) => ({
+    body: await response.json(),
+    link: response.headers?.get?.("link"),
+  }));
+  const values = select(body);
   if (!Array.isArray(values)) throw new Error(`GitHub API returned a malformed page for ${url}.`);
-  const link = response.headers?.get?.("link");
   return { values, next: nextLink(link), linked: Boolean(link) };
 }
 
 async function githubJson(options, path, request = {}) {
-  const response = await githubFetch(options, path, request);
-  if (response.status === 204) return null;
-  return response.json();
+  return githubFetch(options, path, request, (response) => (response.status === 204 ? null : response.json()));
 }
 
-async function githubFetch(options, pathOrUrl, request = {}) {
+// A read is tried once more after a 5xx answer or a body that cannot be read, such as an HTML error page. A write
+// is never repeated, because GitHub may have applied it.
+async function githubFetch(options, pathOrUrl, request = {}, read = (response) => response) {
+  const isRead = (request.method ?? "GET") === "GET";
+  for (let attempt = 0; ; attempt += 1) {
+    const retry = isRead && attempt === 0;
+    const response = await sendGithubRequest(options, pathOrUrl, request, retry);
+    if (response) {
+      try {
+        return await read(response);
+      } catch (error) {
+        if (!retry) throw error;
+      }
+    }
+    await delay(READ_RETRY_DELAY_MS);
+  }
+}
+
+// Returns null for a 5xx answer that the caller will retry.
+async function sendGithubRequest(options, pathOrUrl, request, retry) {
   const url = String(pathOrUrl).startsWith("http")
     ? String(pathOrUrl)
     : `${options.apiBaseUrl ?? "https://api.github.com"}/repos/${options.repository}${pathOrUrl}`;
@@ -1493,6 +1533,10 @@ async function githubFetch(options, pathOrUrl, request = {}) {
     },
     ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
   });
+  if (retry && response.status >= 500) {
+    await response.body?.cancel().catch(() => {});
+    return null;
+  }
   if (!response.ok && !(request.allowStatuses ?? []).includes(response.status)) {
     throw new Error(`GitHub API request failed for ${url}: ${response.status}`);
   }
@@ -1562,6 +1606,7 @@ async function readTimestampWindow(response, window, maxBytes) {
   const reader = response.body?.getReader?.();
   if (!reader) {
     const text = Buffer.from(await response.arrayBuffer()).toString("utf8");
+    refuseHtmlPage(text);
     return boundedTimestampWindow(text, window, maxBytes);
   }
 
@@ -1594,6 +1639,7 @@ async function readTimestampWindow(response, window, maxBytes) {
       const { done, value } = await reader.read();
       if (done) break;
       pending += decoder.decode(value, { stream: true });
+      if (lastTimestamp === null) refuseHtmlPage(pending);
       let newline = pending.indexOf("\n");
       while (newline >= 0 && !complete && !overflowed) {
         consumeLine(pending.slice(0, newline).replace(/\r$/, ""));

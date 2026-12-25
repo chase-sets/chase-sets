@@ -1789,7 +1789,39 @@ describe("automatic deploys without a workflow_run event", () => {
     return entry;
   }
 
-  function fakeGitHub({ issues = [], deploys = [], afterDeploysRead = () => {} }) {
+  // Repairs only the production marker: it succeeds, releases nothing and skips the resolver.
+  function markerOnly(id, at) {
+    const entry = deploy(id, at, "success");
+    entry.jobs = [
+      ["Reconcile Production Marker Only", "success"],
+      ["Resolve Release", "skipped"],
+      ["Build Release Image", "skipped"],
+      ["Deploy Staging", "skipped"],
+      ["Deploy Production", "skipped"],
+    ].map(([name, conclusion], index) => ({ id: id * 10 + index, name, conclusion, run_id: id, run_attempt: 1 }));
+    return entry;
+  }
+
+  // A failed deploy with a resolver log and a failed step whose log is read.
+  function logged(id, at, steps = ["Apply staging"]) {
+    const entry = deploy(id, at, "failure");
+    entry.jobs[0].steps = steps.map((name, index) => ({
+      name,
+      conclusion: "failure",
+      started_at: minute(at - 5 + index),
+      completed_at: minute(at - 5 + index),
+    }));
+    entry.jobs.push({ id: id * 10 + 3, name: "Resolve Release", conclusion: "success", run_id: id, run_attempt: 1 });
+    return entry;
+  }
+
+  const stepLog = (at, error) =>
+    ["##[group]Run synthetic step", "##[endgroup]", error, "##[error]Process completed with exit code 1."]
+      .map((line) => `${minute(at)} ${line}`)
+      .join("\n");
+  const htmlPage = () => new Response("<!DOCTYPE html>\n<html><p>synthetic error page</p></html>");
+
+  function fakeGitHub({ issues = [], deploys = [], afterDeploysRead = () => {}, answer = () => undefined }) {
     const state = { issues: issues.map((issue) => ({ ...issue })), deploys, writes: [], now: 0 };
     state.jobReads = 0;
     const mergeGroup = { id: 1, name: "Platform PR", event: "merge_group", conclusion: "success", run_attempt: 1 };
@@ -1797,6 +1829,8 @@ describe("automatic deploys without a workflow_run event", () => {
       const { pathname } = new URL(url);
       const body = request.body ? JSON.parse(request.body) : null;
       if (request.method !== "GET") state.writes.push({ method: request.method, pathname, body });
+      const answered = answer(pathname, request.method);
+      if (answered) return answered;
       if (pathname.endsWith("/labels/ci-circuit-repair")) return Response.json({});
       if (pathname.endsWith("/issues") && request.method === "GET") return Response.json(state.issues);
       if (pathname.endsWith("/issues")) {
@@ -2042,6 +2076,119 @@ describe("automatic deploys without a workflow_run event", () => {
 
     const runs = fakeGitHub({ issues: [incident(50, 100)], deploys: { map: () => undefined } });
     await expect(runs.pass(5)).rejects.toThrow("malformed page");
+  });
+
+  it("lifts a hold on three real deploys, whatever marker-only runs come between them", async () => {
+    const buildHold = circuit({
+      ...signature({ lane: "release-dispatch", workflow: "Platform Deploy", job: "Build Release Image" }),
+      canonicalIssueNumber: 60,
+    });
+    const logReads = [];
+    const github = fakeGitHub({
+      issues: [incident(50, 100), { ...unrelated, number: 60, body: renderCircuitMarker(buildHold) }],
+      deploys: [deploy(101, 20, "failure"), deploy(100, 0, "failure")],
+      answer: (pathname) => {
+        if (!pathname.endsWith("/logs")) return undefined;
+        logReads.push(pathname);
+        return new Response("BlobNotFound", { status: 404 });
+      },
+    });
+    await github.pass(21);
+    expect(github.marker(50)).toMatchObject({ state: "holding" });
+
+    const successes = [];
+    const releases = [];
+    for (const [index, next] of [deploy, markerOnly, deploy, markerOnly, deploy].entries()) {
+      github.state.deploys.unshift(next(102 + index, 30 + index * 10, "success"));
+      await github.pass(31 + index * 10);
+      successes.push(github.marker(50).consecutiveSuccesses);
+      releases.push(github.marker(60).consecutiveSuccesses);
+    }
+    expect(successes).toEqual([1, 1, 2, 2, 3]);
+    expect(github.marker(50).state).toBe("recovered");
+    expect(releases).toEqual([0, 0, 0, 0, 0]);
+    expect(github.marker(60).state).toBe("holding");
+    expect(logReads).toEqual([]);
+  });
+
+  it.each([404, 410])("records a failure whose job logs answer %i, from the run's own commit", async (status) => {
+    const github = fakeGitHub({
+      issues: [incident(50, 107)],
+      deploys: [logged(107, 0)],
+      answer: (pathname) => (pathname.endsWith("/logs") ? new Response("gone", { status }) : undefined),
+    });
+    await github.pass(5);
+    expect(github.marker(50)).toMatchObject({
+      step: "Apply staging",
+      errorShape: "unknown failure",
+      candidateSha: "7".repeat(40),
+    });
+  });
+
+  it.each([
+    ["resolver log", "/jobs/1003/logs", "503", () => new Response("", { status: 503 })],
+    ["failed step log", "/jobs/1001/logs", "503", () => new Response("", { status: 503 })],
+    ["resolver log", "/jobs/1003/logs", "HTML page", htmlPage],
+    ["failed step log", "/jobs/1001/logs", "HTML page", htmlPage],
+    ["job list", "/runs/100/jobs", "JSON", htmlPage],
+  ])("reads the %s once more, then stops the pass without writing (%s, %s)", async (_name, path, message, bad) => {
+    for (const failures of [1, 2]) {
+      let reads = 0;
+      const github = fakeGitHub({
+        issues: [incident(50, 100)],
+        deploys: [logged(100, 0)],
+        answer: (pathname) => {
+          if (pathname.endsWith(path)) {
+            reads += 1;
+            if (reads <= failures) return bad();
+          }
+          if (pathname.endsWith("/jobs/1001/logs")) return new Response(stepLog(-5, "synthetic provider refusal"));
+          if (pathname.endsWith("/jobs/1003/logs")) return new Response(`Resolved release commit ${"c".repeat(40)}`);
+          return undefined;
+        },
+      });
+      if (failures === 1) {
+        await github.pass(5);
+        expect(github.marker(50)).toMatchObject({
+          errorShape: "synthetic provider refusal",
+          candidateSha: "c".repeat(40),
+        });
+      } else {
+        await expect(github.pass(5)).rejects.toThrow(message);
+        expect(github.state.writes).toEqual([]);
+      }
+      expect(reads).toBe(2);
+    }
+  });
+
+  it("does not repeat a write that GitHub answers with an error", async () => {
+    const github = fakeGitHub({
+      issues: [incident(50, 100)],
+      deploys: [deploy(100, 0, "failure")],
+      answer: (_pathname, method) => (method === "GET" ? undefined : new Response("", { status: 502 })),
+    });
+    await expect(github.pass(5)).rejects.toThrow("502");
+    expect(github.state.writes).toHaveLength(1);
+  });
+
+  it("names a job by its first failed step, so different faults do not share a circuit", async () => {
+    const github = fakeGitHub({
+      issues: [unrelated],
+      deploys: [
+        logged(101, 60, ["Verify staging", "Upload evidence"]),
+        logged(100, 0, ["Apply staging", "Upload evidence"]),
+      ],
+      answer: (pathname) => {
+        if (pathname.endsWith("/jobs/1001/logs")) return new Response(stepLog(-5, "synthetic provider refusal"));
+        if (pathname.endsWith("/jobs/1011/logs")) return new Response(stepLog(55, "synthetic check refusal"));
+        return undefined;
+      },
+    });
+    const { circuits } = await github.pass(65);
+    expect(circuits.map(({ step, errorShape, state }) => [step, errorShape, state])).toEqual([
+      ["Apply staging", "synthetic provider refusal", "observed"],
+      ["Verify staging", "synthetic check refusal", "observed"],
+    ]);
   });
 
   it("reads recent deploys on every command-line pass", () => {
