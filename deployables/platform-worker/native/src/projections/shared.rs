@@ -466,6 +466,8 @@ groups! {
         streams: &[];
     "cart-catalog" => chase_sets_checkout_catalog_item_runner,
         streams: &[];
+    "cart-picture" => chase_sets_checkout_catalog_picture_runner,
+        streams: &[];
     "list-catalog" => chase_sets_collections_catalog_product_runner,
         streams: &[];
     "listing-catalog" => chase_sets_marketplace_catalog_item_runner,
