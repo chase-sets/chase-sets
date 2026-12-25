@@ -26,7 +26,7 @@ async function nativeRead(binary: string, db: PgQueryable, decoded: string) {
     !("sql" in plan) ||
     typeof plan.sql !== "string" ||
     createHash("sha256").update(plan.sql).digest("hex") !==
-      "92ac7b9c9abd4c6955a50181c6f09f593ea96544de6045d91922a271a4c88c2f" ||
+      "799af43013731b54276adebc95134ac67bd5dff713d12ab174f9f16ffc1bba10" ||
     !("params" in plan) ||
     !Array.isArray(plan.params) ||
     plan.params.length !== 1 ||

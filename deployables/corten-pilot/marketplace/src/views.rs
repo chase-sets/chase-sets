@@ -114,7 +114,7 @@ mod unlisted_stock_page;
 
 pub use account_frame::{AccountHeader, to_account};
 pub use account_home_page::AccountHomePage;
-pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
+pub use account_page::{AccountListingsId, AccountPage, FeedbackId, ReviewId, account_live_parts};
 pub use address_page::AddressPage;
 pub use agents_page::{AgentConsentPage, AgentPage, AgentsPage};
 pub use batch_documents_page::{BatchDocumentsPage, LabelRowId};
@@ -171,7 +171,7 @@ pub use payout_setup_page::{PayoutSetupAccessRequired, PayoutSetupPage};
 pub use photo_checks::PhotoChecks;
 pub use pick_page::{PickNotice, PickPage};
 pub use place_lines::PlaceLines;
-pub use postage_page::PostagePage;
+pub use postage_page::{PostagePage, dollars, trim_ounces};
 pub use pricing_health_page::PricingHealthPage;
 pub use recommendations_page::{RecommendationsPage, recommendations_notice, recommendations_part};
 pub use record_card::{RecordCard, RecordList};
@@ -196,7 +196,7 @@ pub use shipment_page::{ShipmentList, ShipmentPage};
 pub use shipping_setup_page::ShippingSetupPage;
 pub use sign_in_page::{AccountSelectPage, InvitePage, LinkFailed, RegisterPage, SignInPage};
 pub use sku_review_page::SkuReviewPage;
-pub use stock_intake_page::StockIntakePage;
+pub use stock_intake_page::{StockIntakePage, StockIntakeReview};
 pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, SubmittedOffersPage, submitted_offers_live_parts};
 pub use support_list_page::SupportListPage;
 pub use support_page::SupportPage;
@@ -235,6 +235,7 @@ pub const COMPONENTS: &[Component] = &[
     platform::ui::input::Input,
     platform::ui::input_group::InputGroup,
     platform::search::SearchBox,
+    platform::unit_box::UnitBox,
     Surface,
     MarketNav,
     market_nav::header::COMPONENT,
@@ -555,6 +556,7 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     CommandCenterPage,
     PickPage,
     PostagePage,
+    crate::postage_settings::PostageSettingsPage,
     BatchDocumentsPage,
     Fold,
     platform::ui::table::Table,

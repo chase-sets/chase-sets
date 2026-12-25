@@ -38,7 +38,7 @@ const product: SavedListProductSelection = {
 const draft = { product, trackedQuantity: 2, sourceSurface: "search" as const };
 const destination = {
   kind: "new" as const,
-  listId: "svl_recovery" as never,
+  listId: "svl_01K0A000000000000000000001" as never,
   createCommandId: "slc_recovery_create" as never,
   title: "Recovery",
 };
@@ -479,7 +479,7 @@ describeDb("durable Saved List recovery", () => {
     await savedLists.createSavedList(
       {
         commandId: "slc_foreign_create" as never,
-        listId: "svl_foreign" as never,
+        listId: "svl_01K0A000000000000000000002" as never,
         ownerAccountId: other.audit.forAccountId,
         title: "Foreign",
       },
@@ -487,7 +487,7 @@ describeDb("durable Saved List recovery", () => {
     );
     const service = runtime();
     const prepared = await service.prepare(draft, context);
-    const target = { kind: "existing" as const, listId: "svl_foreign" as never };
+    const target = { kind: "existing" as const, listId: "svl_01K0A000000000000000000002" as never };
     await expect(
       service.confirm({ operationId: prepared.operationId, revision: prepared.revision, destination: target }, context),
     ).rejects.toThrow();

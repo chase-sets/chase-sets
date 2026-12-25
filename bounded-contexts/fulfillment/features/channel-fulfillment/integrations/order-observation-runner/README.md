@@ -16,6 +16,9 @@ id is a digest of the connection, the provider and the order's reference there:
 - The first acceptance creates the record with its package plan. A record over
   the event store's payload limit is stored as parts and a header that proves
   them.
+- An order over that limit is itself reported in parts, and then by an acceptance
+  that counts them and holds the digest of the whole. A part does nothing. The
+  acceptance reads its own stream back and goes on with the whole order.
 - A cancellation or refund cancels a record that is not labelled yet and flags
   one that is. A record that is cancelled or delivered stays as it is.
 - A report whose seller, tenant or lines differ from the record it names, or with
@@ -33,6 +36,8 @@ What does not fit is treated as the incumbent treats it:
   transient. The group stalls on it and quarantines nothing.
 - A line without a sale key, and stored parts whose text is not JSON, quarantine
   the report's stream.
+- So does an acceptance that does not directly follow exactly its own parts:
+  waiting cannot repair a stored stream, and no record is made of half an order.
 
 The incumbent registers this as a projection whose handler appends, not as a
 reaction. The group therefore signals (`Projection::SIGNALS`) and its ledger
@@ -41,6 +46,15 @@ records no output position.
 The decision is `decide`, `record` and `creation` in `src/lib.rs`, and the
 plan is the shared runner's `package_plan`; the append is the shared runner's
 `postgres::append`.
+
+## Orders in parts
+
+`whole_order` in `src/lib.rs` rebuilds the order from the acceptance's stream,
+which the shared runner reads twice on the pass's source session. `source_prefix`
+gives its events, and refuses a gap and another tenant's event. It does not give
+the account an event was stored for, which `source_audits` does. Each part must
+have the acceptance's: the tenant cannot stand in for it, because Channels stores
+every seller's orders under one.
 
 ## Further contexts
 
@@ -65,6 +79,12 @@ else has no known size, which the record notes as missing measures.
   product id that is no text, stalls the group.
 - A stored part is decoded as strict base64. The incumbent skips what is not
   base64 and then refuses the digest; both read no record from such parts.
+- So is a part of an order. If the incumbent's reading of it still has the right
+  digest, the incumbent takes the order and this port quarantines the report. It
+  does the same with text that only `JSON.parse` accepts, such as half of a
+  surrogate pair. Channels writes neither.
+- An event before the parts whose payload is not an object stalls the group,
+  where the incumbent quarantines the report.
 - A record's stream that moves between the read and the append is transient on
   both sides. Here the same pass applies the report again over the moved stream.
 - The commit notification for the wake relay is sent only when the worker says
@@ -82,6 +102,8 @@ ids and times each appender makes for itself, the stream heads, every Fulfillmen
 table, the ledger, the checkpoints and the quarantine through:
 
 - plans of each kind, incomplete plans, a record stored in parts, and each status
+- an order in parts, one whose acceptance comes in a later pass than its parts, and
+  the same order reported whole
 - handback in both directions
 - the commit notification, a lost recovery marker and an operator's rebuild,
   which append nothing again
@@ -89,7 +111,8 @@ table, the ledger, the checkpoints and the quarantine through:
   append and rolls it back
 - each report that has to wait: one that arrives before its order, a context that
   cannot be read, one that is not bound, and stored rows no plan can be made from
-- each throw, a retry that is still blocked, and one that settles its stream
+- each throw, each damage to an order's parts, a retry that is still blocked, and
+  one that settles its stream
 
 A census copies the deployed record streams and binds none of the further
 contexts: every report it replays must already have its record, and one that has

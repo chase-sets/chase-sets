@@ -54,9 +54,9 @@ incumbent's.
   rolls back and nothing is quarantined.
 - A database failure while a listing recovers is transient. The incumbent
   records `publication-unavailable` on the listing and goes on.
-- The incumbent stores an aggregate snapshot of a listing at every hundredth
-  event. This port always reads the whole stream and stores none. A snapshot is
-  a cache.
+- The incumbent stores an aggregate snapshot of a listing when the last one is
+  a hundred events old. This port always reads the whole stream and stores none.
+  A snapshot is a cache.
 - The commit notification for the wake relay is sent only when the worker says
   its own Marketplace event store would send one. The host takes that decision
   beside the group's socket as `NATIVE_HOST_INVENTORY_SUPPLY_WAKES`. It is not
@@ -93,10 +93,11 @@ that waits for something else, is written then instead of at its item's next
 fact.
 
 An item with no registry makes the group search `event_store_events` for the
-listings created for it, by type and payload and without an index on the
-payload. The incumbent runs the same search. Before cutover, count the
-`marketplace.listing.created` events and time that search against the group's
-5 second statement limit.
+listings created for it, by type and payload. The incumbent runs the same
+search, and `marketplace_listing_created_item_idx` serves both. Before cutover,
+confirm that the index is there and valid: without it the search reads every
+`marketplace.listing.created` event inside the group's 5 second statement
+limit.
 
 A census copies Marketplace's own listing, capacity and seller availability
 streams into its target. Name `policy-market`, `listing-catalog` and

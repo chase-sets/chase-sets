@@ -5,6 +5,8 @@
 //! own label folded under it, then the slip size and Print, then one slip per package: its number,
 //! where it goes and where from, and every order it holds with that order's lines, each naming its
 //! card's set, number, condition, printing and language as far as they are known, and no prices.
+//! Above the slips' Print, the page says how many name no sender and why, with a link to the storage
+//! locations for a seller who may open them. The slips themselves say nothing of it.
 //! A shipped package says how marking its orders shipped on their channel went, and what is left for
 //! the seller to do; the folded list opens when something is.
 //! A test label never counts as ready: it says `Test label, not valid for shipping` beside its
@@ -28,7 +30,7 @@ use super::{Fold, channels_page::provider_word, pick_page::card_details};
 use crate::{
     app::url,
     batch_documents::{
-        ChannelState, Documents, LeftReason, Notice, Sheet, ShipInput, Slip, SlipLine, SlipOrder, SlipOrderChannel,
+        ChannelState, Documents, FromMissing, LeftReason, Notice, Sheet, ShipInput, Slip, SlipLine, SlipOrder, SlipOrderChannel,
     },
     packing_slips::Format,
     text::{ChannelsMsg, Pilot, pilot},
@@ -114,6 +116,7 @@ pub fn BatchDocumentsPage<'a>(
     documents: &'a Documents,
     format: Format,
     can_ship: bool,
+    can_locate: bool,
     notice: Option<&'a Notice>,
 ) -> impl Render {
     let fields = DocumentsFields::FIELDS;
@@ -132,6 +135,9 @@ pub fn BatchDocumentsPage<'a>(
         .filter_map(|slip| Some((slip.package_id.as_deref()?, slip)))
         .collect();
     let here = url::PostageDocuments { batch: Some(&documents.attempt), format: Some(format.as_str()) };
+    let from_missing =
+        |why: FromMissing| documents.packages.iter().filter(|slip| slip.ship_from_missing == Some(why)).count() as u64;
+    let (from_unset, from_changed) = (from_missing(FromMissing::NotSet), from_missing(FromMissing::Changed));
     html! {
         <div class={Page}>
             <div class={Screen}>
@@ -260,6 +266,12 @@ pub fn BatchDocumentsPage<'a>(
                     <h2>{t.postage_docs_slips()}</h2>
                     if documents.card_details_incomplete {
                         <p class={Attention}>{t.postage_docs_cards_missing()}</p>
+                    }
+                    if from_missing(FromMissing::Unread) > 0 { <p class={Attention}>{t.postage_docs_from_unread()}</p> }
+                    if from_unset > 0 { <p class={Attention}>{t.postage_docs_from_unset(from_unset)}</p> }
+                    if from_changed > 0 { <p class={Attention}>{t.postage_docs_from_changed(from_changed)}</p> }
+                    if can_locate && from_unset + from_changed > 0 {
+                        <a href={url::inventory::Locations::default()}>{t.postage_docs_from_link()}</a>
                     }
                     <div class={Actions}>
                         <form class={Chooser} method="get" action={url::PostageDocuments{batch:None,format:None}}>

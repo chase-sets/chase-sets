@@ -4037,6 +4037,16 @@ describe("platform-worker category host wiring", () => {
     expect(source.match(/\.pass_unconfirmed["`],\.\.\.failure,?\}\)/gu)).toHaveLength(4);
   });
 
+  it("publishes the passes and blocked streams of TypeScript and native groups for their alerts", () => {
+    const source = mainSource.replace(/\s+/gu, "");
+    expect(source).toContain("recordProjectionPass=trackProjectionPasses(runtime.projectionGroups);");
+    expect(source).toContain("observer:observeProjectionPasses(createWorkerObserver(");
+    expect(source).toContain('onPass:(step:"completed"|"failed")=>recordProjectionPass(runnerName,step)');
+    expect(source).toContain("onStatus:recordProjectionStatus,");
+    // Each of the four pumps takes onPass and onStatus from here.
+    expect(source.match(/\.\.\.dispatchRecovery\(/gu)).toHaveLength(4);
+  });
+
   it("stops every dispatcher after the runner loops and before the host", () => {
     const drain = mainSource.slice(mainSource.indexOf("onDrainStart:"), mainSource.indexOf("onShutdown:"));
     const loops = drain.indexOf("stopRunnerLoops(");
@@ -4147,7 +4157,7 @@ describe("platform-worker category host wiring", () => {
       "port: admittedHostPort( timedHostPort( createProjectionSocket(() => served.socket, name, binding.cascadeBudget ?? 0), observe, ), input.admission, ),",
     );
     expect(host).toContain(
-      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.email ? { email: input.email } : {}), ...(input.local ? { local: input.local } : {}), };",
+      "const launch = { ...input.launch, ...(input.search ? { search: input.search } : {}), ...(picker ? { picker: true } : {}), ...(shared.length > 0 ? { shared } : {}), ...(jobs.length > 0 ? { jobs } : {}), ...(input.indexing === undefined ? {} : { indexing: input.indexing }), ...(input.commitWakes ? { commitWakes: input.commitWakes } : {}), ...(input.stripe ? { stripe: input.stripe } : {}), ...(input.easyPost ? { easyPost: input.easyPost } : {}), ...(input.voyage ? { voyage: input.voyage } : {}), ...(input.googleShopping ? { googleShopping: input.googleShopping } : {}), ...(input.email ? { email: input.email } : {}), ...(input.local ? { local: input.local } : {}), };",
     );
     expect(host).toContain(
       "startDiscoveryCategoryHost({ ...launch, urls: input.urls, logger: input.logger, admission: { ...admission,",

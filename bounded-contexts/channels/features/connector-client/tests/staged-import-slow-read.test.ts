@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createConnectorOperationCoordinator } from "../domain/operation-coordinator";
 import { stagedImportReadBound, stagedImportReadCeilingMs } from "../domain/staged-import-fit";
 import { StagedImportDispatchError } from "../../connector-feed/domain/staged-import-dispatch-policy";
+import { OperationProtocolError } from "../domain/operation-protocol";
 import { coordinatorFixture } from "./coordinator-test-support";
 import { floorFixture, stagedOrigin } from "./staged-import-floor-test-support";
 
@@ -171,7 +172,7 @@ describe("keeping the extension worker alive", () => {
       {
         ...f.executor,
         prepare: async () => {
-          throw new Error("synthetic-prepare-failure");
+          throw new OperationProtocolError("stale-fence");
         },
       },
     ];

@@ -25,7 +25,12 @@ export type {
 } from "../../domain/extension/set-names/probe";
 export { isSetNamesRequestResult } from "../../domain/extension/set-names/probe";
 import type { SetNamesRequest } from "../../domain/extension/set-names/probe";
-export type { OperatorCommand, OperatorStatus, OperatorEnvironment } from "../../domain/extension/protocol";
+export type {
+  OperatorCommand,
+  OperatorStatus,
+  OperatorEnvironment,
+  OperatorFailureCode,
+} from "../../domain/extension/protocol";
 export async function renderOperatorExtensionPopup(
   element: HTMLElement,
   bridgeOrigin: string,
