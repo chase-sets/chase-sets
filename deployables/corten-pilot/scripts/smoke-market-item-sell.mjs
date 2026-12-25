@@ -150,7 +150,7 @@ try {
     const text = (await rail(page).innerText()).replace(/\s+/g, " ");
     check(text.includes(expected.total), `the rail shows the offer's total (${expected.total})`);
     check(
-      text.includes(`Seller payout ${expected.payout}`),
+      text.includes(`You get ${expected.payout}`),
       `and what it pays under the standard terms (${expected.payout})`,
     );
     check(

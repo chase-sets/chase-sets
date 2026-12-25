@@ -472,7 +472,28 @@ pub struct Detail {
     pub remedy_approval: Option<RemedyWorkflow>,
     #[serde(default)]
     pub remedy_offer: RemedyOffer,
+    #[serde(default)]
+    pub return_shipping: Option<ReturnShipping>,
     pub flow: Flow,
+}
+
+/// A case's return shipment (`return_shipping`), as far as the sheet shows it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default)]
+pub struct ReturnShipping {
+    pub failure_reason: Option<String>,
+}
+
+impl ReturnShipping {
+    /// What support has to know or check about a label that stays paid for, or may.
+    pub fn unsettled_label(&self, t: Sup) -> Option<&'static str> {
+        match self.failure_reason.as_deref()? {
+            "unused-label-refund-refused" => Some(t.ops_return_label_refund_refused()),
+            "unused-label-account-changed" => Some(t.ops_return_label_account_changed()),
+            "label-purchase-unconfirmed" => Some(t.ops_return_label_unconfirmed()),
+            _ => None,
+        }
+    }
 }
 
 /// A remedy's approval workflow (`RemedyApprovalWorkflow`), as far as the panel shows it.

@@ -76,7 +76,7 @@ With **Replace stock**, the file is compared with all the stock you have of an i
 
 ## Import and review the result
 
-**Import ready rows** adds the rows that passed to your inventory. When a row includes a listing price, its currency and a quantity cap, the import can also create a **draft** listing next to the inventory item. Rows with problems stay on the review page so you can fix a catalog or option choice and import them after that; they are never imported silently.
+**Import ready rows** adds the rows that passed to your inventory. When a row includes a listing price, its currency and a quantity limit, the import can also create a **draft** listing next to the inventory item. Rows with problems stay on the review page so you can fix a catalog or option choice and import them after that; they are never imported silently.
 
 Finish an import within 24 hours of uploading the file. After that it expires, and you upload the file again.
 

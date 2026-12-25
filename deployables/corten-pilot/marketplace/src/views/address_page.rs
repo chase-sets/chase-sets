@@ -266,8 +266,8 @@ fn AddressCard<'a>(
     html! {
         <RecordCard name={name} retired={false} badges={badge}>
             <PlaceLines lines={lines(p, address)} />
-            <RecordActions>
-                if !address.is_default {
+            if !address.is_default {
+                <RecordActions>
                     <form method="post" action={url::AddressDefault { id }}>
                         {SubmitKey::field(attempt)}
                         <button
@@ -278,9 +278,8 @@ fn AddressCard<'a>(
                             {t.page_set_default()}
                         </button>
                     </form>
-                }
-                <AskFirst id={&dialog} label={t.page_archive()} />
-            </RecordActions>
+                </RecordActions>
+            }
             <Fold title={t.page_update_address()} note={None} open={refused}>
                 <AddressForm
                     t={t}
@@ -292,6 +291,9 @@ fn AddressCard<'a>(
                     held={said.holds(AccountAction::Update, Some(id))}
                 />
             </Fold>
+            <RecordActions>
+                <AskFirst id={&dialog} label={t.page_archive()} removes={true} />
+            </RecordActions>
             <ConfirmDialog
                 p={p}
                 id={&dialog}

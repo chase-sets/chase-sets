@@ -12,7 +12,6 @@ use platform::{
     ui::{
         accordion::Accordion,
         alert::{Alert, AlertEmphasis, AlertVariant},
-        badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
         card::{Card, CardContent, CardHeader, CardSize, CardSurface},
         stack::{Gap, Stack as KitStack},
@@ -26,10 +25,10 @@ use crate::{
         UsageBudget,
     },
     text::{Cat, Pilot},
-    views::link_to,
+    views::{link_to, toned_by_name},
 };
 
-pub(super) fn when(t: Cat, at: &str) -> String {
+pub(in crate::catalog) fn when(t: Cat, at: &str) -> String {
     parse_timestamp(at).map_or_else(|| at.to_owned(), |w| t.date_time(w, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
@@ -53,18 +52,11 @@ fn words(value: &str) -> String {
     value.replace('-', " ")
 }
 
-/// A badge in one of the design system's tones: the kit's soft badge (admin-web's accent is the
-/// info tone), or an outlined one for neutral.
+/// A badge in one of the design system's tones (admin-web's accent is the info tone).
 #[component]
 pub(super) fn Pill<'a>(text: &'a str, tone: &'static str) -> impl Render {
-    let (tone, emphasis) = match tone {
-        "success" => (BadgeTone::Success, BadgeEmphasis::Soft),
-        "warning" => (BadgeTone::Warning, BadgeEmphasis::Soft),
-        "danger" => (BadgeTone::Destructive, BadgeEmphasis::Soft),
-        "info" | "accent" => (BadgeTone::Info, BadgeEmphasis::Soft),
-        _ => (BadgeTone::Neutral, BadgeEmphasis::Outline),
-    };
-    html! { <span class={Badge { tone, emphasis }}>{text}</span> }
+    let tone = if tone == "accent" { "info" } else { tone };
+    html! { <span class={toned_by_name(tone)}>{text}</span> }
 }
 
 /// A banner in a tone (`OperationalStatusBanner`).
@@ -219,8 +211,8 @@ pub(super) fn usage_budget(t: Cat, row: &HealthProvider) -> Vec<(&'static str, S
         Some(spends) if !spends.is_empty() => spends
             .iter()
             .map(|s| {
-                let observed = s.observed_at.as_deref().unwrap_or(unreported);
-                let expires = s.expires_at.as_deref().unwrap_or(unreported);
+                let observed = s.observed_at.as_deref().map_or_else(|| unreported.to_owned(), |at| when(t, at));
+                let expires = s.expires_at.as_deref().map_or_else(|| unreported.to_owned(), |at| when(t, at));
                 format!("{}: {} / {} / {observed} / {expires}", s.kind, s.credits, s.outcome)
             })
             .collect::<Vec<_>>()
@@ -439,8 +431,8 @@ fn capabilities(t: Cat, row: &HealthProvider) -> Vec<(&'static str, String)> {
         Some(spends) if !spends.is_empty() => spends
             .iter()
             .map(|s| {
-                let observed = s.observed_at.as_deref().unwrap_or(unobserved);
-                let expires = s.expires_at.as_deref().unwrap_or("-");
+                let observed = s.observed_at.as_deref().map_or_else(|| unobserved.to_owned(), |at| when(t, at));
+                let expires = s.expires_at.as_deref().map_or_else(|| "-".to_owned(), |at| when(t, at));
                 format!("{}: {} / {} / {observed} / {expires}", s.kind, s.credits, s.outcome)
             })
             .collect::<Vec<_>>()
@@ -877,7 +869,10 @@ fn AuditWorkspace<'a>(t: Cat, req: &'a Req, audit: &'a AuditEvidence, id: &'stat
     let policy = &audit.redaction_policy;
     let facts = [
         (t.wb_audit_key_projection(), audit.projection_state.status_message.clone()),
-        (t.wb_audit_key_generated_at(), audit.projection_state.generated_at.clone().unwrap_or_else(|| none.to_owned())),
+        (
+            t.wb_audit_key_generated_at(),
+            audit.projection_state.generated_at.as_deref().map_or_else(|| none.to_owned(), |at| when(t, at)),
+        ),
         (t.wb_audit_key_source_payload(), policy.source_payload_access.clone()),
         (t.wb_audit_key_profile_snapshot(), policy.profile_snapshot_access.clone()),
         (t.wb_audit_key_forbidden_requests(), policy.forbidden_evidence_requests.join(", ")),
@@ -1000,13 +995,14 @@ fn AuditWorkspace<'a>(t: Cat, req: &'a Req, audit: &'a AuditEvidence, id: &'stat
                                 let target = state_label(&target);
                                 let codes = if row.diagnostic_codes.is_empty() { none.to_owned() } else { row.diagnostic_codes.iter().take(3).cloned().collect::<Vec<_>>().join(", ") };
                                 let category = state_label(&row.category);
+                                let occurred = when(t, &row.occurred_at);
                                 <tr>
                                     <td>
                                         <CellLabel>{t.wb_audit_table_event()}</CellLabel>
                                         <Cell
                                             title={&row.event_name}
                                             description={Some(row.event_id.as_str())}
-                                            detail={Some(row.occurred_at.as_str())}
+                                            detail={Some(occurred.as_str())}
                                         />
                                     </td>
                                     <td>
@@ -1627,7 +1623,7 @@ pub(super) fn Shell<'a, C: Render>(t: Cat, back: Option<String>, counts: Counts<
                 <Metric
                     label={t.wb_item_updates()}
                     value={counts.destructive.to_string()}
-                    trend={t.wb_metric_fail_closed().to_owned()}
+                    trend={t.wb_metric_promotion_preview().to_owned()}
                 />
             </dl>
             {children}

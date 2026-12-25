@@ -316,12 +316,23 @@ export function evaluateProjectionReadiness(samples, { activeWakeIntentCount = 0
     })
     .filter((checkpoint) => checkpoint.head === null || checkpoint.gap !== "0")
     .sort((left, right) => left.key.localeCompare(right.key));
+  // A rebuild deletes its group's checkpoints until the first replay pass saves one, so a group
+  // being rebuilt can be absent above rather than behind.
+  const rebuilding = samples
+    .flatMap((sample) =>
+      browserE2eProjectionTargetContexts.has(sample.contextName)
+        ? (sample.rebuilding ?? []).map((projectionName) => `${sample.contextName}/${projectionName}`)
+        : [],
+    )
+    .sort((left, right) => left.localeCompare(right));
 
   return {
-    ready: activeCheckpoints.length > 0 && lagging.length === 0 && activeWakeIntentCount === 0,
+    ready:
+      activeCheckpoints.length > 0 && lagging.length === 0 && rebuilding.length === 0 && activeWakeIntentCount === 0,
     activeCheckpointCount: activeCheckpoints.length,
     activeWakeIntentCount,
     lagging,
+    rebuilding,
     positions: new Map(activeCheckpoints.map((checkpoint) => [checkpoint.key, BigInt(checkpoint.position)])),
   };
 }
@@ -357,10 +368,12 @@ function normalizeWorkerSnapshot(snapshot) {
 
 function summarizeWorkerLag(evaluation) {
   const projectionLag = summarizeLaggingCheckpoints(evaluation?.lagging ?? []);
+  const rebuilding = evaluation?.rebuilding ?? [];
+  const rebuildLag = rebuilding.length > 0 ? `rebuilding ${rebuilding.join(", ")}` : "";
   const wakeLag = evaluation?.activeWakeIntentCount
     ? `${evaluation.activeWakeIntentCount} active projection wake intent${evaluation.activeWakeIntentCount === 1 ? "" : "s"}`
     : "";
-  return [projectionLag, wakeLag].filter(Boolean).join(", ") || "worker readiness did not converge";
+  return [projectionLag, rebuildLag, wakeLag].filter(Boolean).join(", ") || "worker readiness did not converge";
 }
 
 export async function waitForProjectionReadiness({
@@ -377,6 +390,7 @@ export async function waitForProjectionReadiness({
   let lastProgressAt = startedAt;
   let previousPositions = new Map();
   let previousWakeIntentCount = Number.POSITIVE_INFINITY;
+  let previousRebuildingCount = Number.POSITIVE_INFINITY;
   let lastEvaluation = null;
   let consecutiveReadySamples = 0;
 
@@ -404,7 +418,8 @@ export async function waitForProjectionReadiness({
 
     if (
       positionsAdvanced(previousPositions, lastEvaluation.positions) ||
-      lastEvaluation.activeWakeIntentCount < previousWakeIntentCount
+      lastEvaluation.activeWakeIntentCount < previousWakeIntentCount ||
+      lastEvaluation.rebuilding.length < previousRebuildingCount
     ) {
       lastProgressAt = now();
     } else if (now() - lastProgressAt >= stallTimeoutMs) {
@@ -416,6 +431,7 @@ export async function waitForProjectionReadiness({
     }
     previousPositions = lastEvaluation.positions;
     previousWakeIntentCount = lastEvaluation.activeWakeIntentCount;
+    previousRebuildingCount = lastEvaluation.rebuilding.length;
     await sleepImpl(pollMs);
   }
 
@@ -507,10 +523,17 @@ function createProjectionSnapshotReader(sandbox) {
                 last_global_position::text
          FROM event_subscription_checkpoints`,
       );
+      const rebuilding = await client.query(
+        `SELECT projection_name
+         FROM event_projection_group_generations
+         WHERE target_context_name = $1 AND state = 'rebuilding'`,
+        [contextName],
+      );
       return {
         contextName,
         head: head.rows[0]?.head ?? "0",
         checkpoints: checkpoints.rows,
+        rebuilding: rebuilding.rows.map((row) => String(row.projection_name)),
       };
     } finally {
       await client.end().catch(() => undefined);
