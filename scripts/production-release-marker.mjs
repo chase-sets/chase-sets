@@ -579,6 +579,13 @@ export function admitExecutorRun(run, { runId, attempt }) {
   return run;
 }
 
+// Publishing the marker names a release the rollback target of every later release. That is the promotion a production
+// lock stops, so marker-only recovery takes no emergency bypass: the incident owner lifts the lock first.
+export const markerOnlyLockRefusal =
+  "production release lock refused source: marker-only recovery does not run under a production release lock. " +
+  "Make Helm match the marker, or have the incident owner lift the lock and dispatch this first " +
+  "(Production Marker Recovery in docs/runbooks/doks-platform-operations.md)";
+
 export async function admitMarkerOnlyPolicy(
   sourceIdentity,
   env,
@@ -597,7 +604,7 @@ export async function admitMarkerOnlyPolicy(
     githubRepository: env.GITHUB_REPOSITORY,
     githubToken: env.GITHUB_TOKEN,
   });
-  requireThat(lock.deploymentAllowed === true && !lock.errors?.length, "production release lock refused source");
+  requireThat(lock.deploymentAllowed === true && !lock.errors?.length, markerOnlyLockRefusal);
   await run(
     process.execPath,
     [

@@ -13,6 +13,7 @@ import {
   admitPriorProductionJob,
   admitExecutorRun,
   admitMarkerOnlyPolicy,
+  markerOnlyLockRefusal,
   admitMarkerSourceRun,
   assertRegistryIdentity,
   githubApi,
@@ -396,6 +397,37 @@ describe("marker-only source recovery", () => {
       "production release lock refused source",
     );
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it("gives a locked marker-only recovery no emergency bypass and names the supported order", async () => {
+    const env = {
+      PRODUCTION_RELEASE_LOCKED: "true",
+      PRODUCTION_RELEASE_LOCK_REASON: "synthetic marker hold",
+      PRODUCTION_RELEASE_LOCK_REFERENCE: "synthetic incident",
+      PRODUCTION_RELEASE_LOCK_EXIT_ROUTE: JSON.stringify({
+        kind: "host-revert",
+        reference: "https://github.com/chase-sets/chase-sets/issues/10391",
+      }),
+      PRODUCTION_RELEASE_LOCK_DEADLINE: "2099-05-31T12:00:00Z",
+      // These bypass a valid lock for a full Platform Deploy. Marker-only recovery must not read them.
+      EMERGENCY_RELEASE_BYPASS: "true",
+      EMERGENCY_RELEASE_REFERENCE: "https://github.com/chase-sets/chase-sets/issues/10391",
+      GITHUB_REPOSITORY: "synthetic/repo",
+    };
+    let lock;
+    const checkLock = async (options) => {
+      expect(options.emergencyBypass).toBe("false");
+      expect(options.emergencyReference).toBe("");
+      return (lock = await runReleaseLockCheck(options));
+    };
+    const run = vi.fn();
+    await expect(admitMarkerOnlyPolicy({ commit }, env, { checkLock, run })).rejects.toThrow(markerOnlyLockRefusal);
+    expect(lock).toMatchObject({ lockState: "pending", deploymentAllowed: false, releaseMode: "normal" });
+    expect(lock.errors ?? []).toEqual([]);
+    expect(run).not.toHaveBeenCalled();
+    expect(markerOnlyLockRefusal).toMatch(/^production release lock refused source: /);
+    expect(markerOnlyLockRefusal).toContain("have the incident owner lift the lock and dispatch this first");
+    expect(markerOnlyLockRefusal).toContain("docs/runbooks/doks-platform-operations.md");
   });
 
   it.each([
@@ -2936,5 +2968,34 @@ describe("production workflow marker recovery wiring", () => {
     );
     expect(production).toContain("if: steps.production_marker.outputs.marker_updated == 'true'");
     expect(production).toContain('--producer-run-attempt "${{ github.run_attempt }}"');
+  });
+  it("keeps the runbook's unlock order in agreement with the marker-only lock refusal", () => {
+    const runbook = readFileSync(new URL("../docs/runbooks/doks-platform-operations.md", import.meta.url), "utf8");
+    const section = (heading) => {
+      const start = runbook.indexOf(`\n${heading}\n`);
+      expect(start).toBeGreaterThan(-1);
+      const next = runbook.slice(start + heading.length + 2).search(/\n#{2,3} /);
+      return next === -1 ? runbook.slice(start) : runbook.slice(start, start + heading.length + 2 + next);
+    };
+    // The workflow gives marker-only recovery no emergency input, so nothing can lift the refusal but an unlock.
+    const admission = workflow.slice(
+      workflow.indexOf("- name: Validate marker-only admission"),
+      workflow.indexOf("node ./scripts/production-release-marker.mjs marker-only"),
+    );
+    expect(admission).toContain('[ "$EMERGENCY_RELEASE" = false ] && [ -z "$EMERGENCY_REFERENCE" ]');
+    expect(admission).not.toContain("EMERGENCY_RELEASE_BYPASS");
+
+    const underLock = section("### Under A Production Release Lock");
+    expect(underLock).toContain("`production release lock refused source`");
+    expect(underLock).toContain("no reference bypasses the refusal");
+    expect(underLock).toContain("make Helm match the marker");
+    expect(underLock).toContain("marker-only recovery is the first production write after it");
+
+    const unlock = section("### 5. Verify, Reconcile, And Unlock");
+    expect(unlock).toContain("The marker cannot be published while the lock is active");
+    expect(unlock).toContain("the unlock comes first and [marker-only recovery]");
+    expect(unlock).toContain("Do not unlock in any other state.");
+    // The old order asked for a marker that the lock itself kept from moving.
+    expect(unlock).not.toContain("and the production marker accurately names the served commit.");
   });
 });
