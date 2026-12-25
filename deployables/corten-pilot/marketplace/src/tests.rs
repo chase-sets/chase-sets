@@ -19070,7 +19070,7 @@ async fn a_policys_page_reads_the_policy_then_its_halt_changes_and_activity() {
     assert!(!html.contains("filter=terminal-hold") && !text(&html).contains("\u{b7} 0"), "{html}");
     let (_, _, html) = pilot.send(get(&format!("{page}?filter=everything"), Some("pricer"))).await;
     assert!(
-        html.contains(r#"data-repricing-activity-filter="all""#) && html.contains(r#"href="/account/listings/lst_2""#),
+        html.contains(r#"data-repricing-activity-filter="all""#) && html.contains(r#"href="/account/listings/lst_1""#),
         "{html}"
     );
     let (status, _, html) = pilot.send(get(&format!("{page}?filter=command-error"), Some("pricer"))).await;
