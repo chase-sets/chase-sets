@@ -575,6 +575,8 @@
   "activity.filter.all": "All activity",
   "activity.filter_label": "{label} · {count}",
   "activity.column.listing": "Listing",
+  "activity.listing.missing": "We can't find this listing",
+  "activity.listing.unnamed": "Listing name unavailable",
   "activity.column.result": "Result",
   "activity.column.anchor": "Started from",
   "activity.column.price": "Price",

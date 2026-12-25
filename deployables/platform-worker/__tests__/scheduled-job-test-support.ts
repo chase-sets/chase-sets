@@ -27,6 +27,7 @@ export type RegisteredScheduledRunnerConfig = Pick<
   | "settlementAccountLinkageCloserIntervalMs"
   | "gmvReconciliationIntervalMs"
   | "catalogProviderScopeRefreshIntervalMs"
+  | "catalogDisplayIdentityRecomputeEnabled"
   | "googleMerchant"
   | "googleShoppingMaintenanceIntervalMs"
   | "googleShoppingMaintenanceBatchSize"

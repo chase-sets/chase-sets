@@ -171,6 +171,7 @@ export type PlatformWorkerConfig = Readonly<{
   settlementAccountLinkageCloserIntervalMs: number | null;
   gmvReconciliationIntervalMs: number | null;
   catalogProviderScopeRefreshIntervalMs: number | null;
+  catalogDisplayIdentityRecomputeEnabled: boolean;
   googleShoppingMaintenanceIntervalMs: number | null;
   googleShoppingMaintenanceBatchSize: number;
   googleShoppingRefreshWindowDays: number;
@@ -633,6 +634,9 @@ export function loadConfig(): PlatformWorkerConfig {
       "CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS",
       900_000,
     ),
+    // Off by default: turning it on publishes every queued Catalog title and
+    // changes public addresses. See docs/runbooks/catalog-display-identity-propagation.md.
+    catalogDisplayIdentityRecomputeEnabled: getBooleanEnv("CATALOG_DISPLAY_IDENTITY_RECOMPUTE_ENABLED", false),
     googleShoppingMaintenanceIntervalMs: getOptionalPositiveNumberEnv(
       "GOOGLE_SHOPPING_MAINTENANCE_INTERVAL_MS",
       86_400_000,
