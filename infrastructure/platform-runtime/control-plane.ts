@@ -479,6 +479,8 @@ export type PlatformControlPlane = WorkerLeasePort &
         fencingToken: string;
         error: Record<string, unknown>;
         retryable?: boolean;
+        /** With `retryable`: requeue at once without using up the attempt this claim charged. */
+        refundAttempt?: boolean;
         retryBackoffBaseMs?: number;
         retryBackoffMaxMs?: number;
       }>,
@@ -1398,14 +1400,23 @@ export function createPostgresPlatformControlPlane(
       return runControlPlaneWrite(db, async (queryable) => {
         // A retryable failure requeues the operation behind an exponential
         // backoff (attempt_count was already charged at claim time), releasing
-        // the claim so younger operations proceed past it in the meantime.
+        // the claim so younger operations proceed past it in the meantime. A
+        // requested cancel wins over the requeue.
         const result = await queryable.query<ProjectionOperationRow>(
           `UPDATE platform_projection_operations AS operation
-         SET state = $4,
+         SET state = CASE
+               WHEN $4 = 'queued' AND operation.state = 'cancel_requested' THEN 'cancelled'
+               ELSE $4
+             END,
              error = $5::jsonb,
              claim_owner_id = CASE WHEN $4 = 'queued' THEN NULL ELSE operation.claim_owner_id END,
              claimed_until = NULL,
+             attempt_count = CASE
+               WHEN $8::boolean THEN GREATEST(operation.attempt_count - 1, 0)
+               ELSE operation.attempt_count
+             END,
              next_eligible_at = CASE
+               WHEN $8::boolean THEN now()
                WHEN $4 = 'queued' THEN
                  now()
                  + (
@@ -1416,7 +1427,10 @@ export function createPostgresPlatformControlPlane(
                  )::interval
                ELSE operation.next_eligible_at
              END,
-             completed_at = CASE WHEN $4 = 'failed' THEN now() ELSE operation.completed_at END,
+             completed_at = CASE
+               WHEN $4 = 'failed' OR operation.state = 'cancel_requested' THEN now()
+               ELSE operation.completed_at
+             END,
              updated_at = now()
          WHERE operation_id = $1
            AND claim_owner_id = $2
@@ -1432,6 +1446,7 @@ export function createPostgresPlatformControlPlane(
             JSON.stringify(input.error),
             retryBackoffBaseMs,
             retryBackoffMaxMs,
+            Boolean(input.retryable && input.refundAttempt),
           ],
         );
         if (!result.rows[0]) {
