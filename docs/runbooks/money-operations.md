@@ -734,7 +734,68 @@ reconciliation path after the underlying issue is fixed.
 3. Run payout reconciliation if the provider payout reference exists and the local status is stale. A bank can return a payout after Stripe reported it paid; `payout.failed` for that same Stripe payout then turns a completed payout into a failed one and refunds the wallet.
 4. If Stripe reports an external account or requirement issue, ask the account operator to continue payout setup through the embedded payout setup page.
 5. Retry only after readiness shows transfer capability, payout capability, and payout destination are ready.
-6. If operations report `payout-review-required`, compare the payout with its Stripe transfer and payout before changing any balance. Each reason is reported once for a payout and kept with its provider operations as a `payout-review-required` row, which holds the reason. A payout that still has not been sent an hour after its request is reported the same way while reconciliation keeps trying. When Stripe refused to return a transfer, each run asks again and credits the wallet once it succeeds; every other case waits for a person.
+6. If operations report `payout-review-required`, compare the payout with its Stripe transfer and payout before changing any balance. Each reason is reported once for a payout and kept with its provider operations as a `payout-review-required` row, which holds the reason. A payout that still has not been sent an hour after its request is reported the same way while reconciliation keeps trying. When Stripe refused to return a transfer, each run asks again and credits the wallet once it succeeds. A review that only asked whether the payout would still be paid is marked `succeeded` when Stripe reports it paid. Every other case waits for a person; see Payout Reviews below.
+
+### How A Reconciliation Run Works
+
+- Every run takes the payouts no run has taken for longest, so each due payout has its turn however many are due. Half of a run is kept for payouts whose money is neither with the seller nor on its way (failed payouts that still hold wallet money or an unreturned transfer, and requested payouts not sent after 15 minutes). While fewer of those wait than half a run, each is reached on every run.
+- A payout Stripe reported paid is asked about again once a day for 10 days, because a bank can return it without the report reaching us.
+- One caller at a time sends or closes a payout. A run skips a payout that its own request or another run holds, and a failure recorded meanwhile is settled by a later run, not at once.
+- A payout stays with the Stripe account its transfer named, also after the seller connects another account. Status reads, the bank payout and the transfer reversal all use that account.
+- Every attempt to send a transfer or a bank payout first looks for what an earlier attempt created, and then sends with the key of the first attempt. Stripe repeats its first answer for a key for about a day, a server error included. A payout answered that way is therefore not sent again until the key has expired; it is reported after its first hour and sent once Stripe accepts the key again. Do not send it by hand: look in Stripe for a transfer in the group `payout:<payout id>` first, because Stripe may still complete the first request on its side.
+- A failed payout whose transfer attempt left no answer is credited only after Stripe has been asked whether the transfer exists. A transfer that is found is returned first. "None found" counts only 15 minutes after the attempt.
+- The worker log names each payout a run could not reconcile with a fixed code (`provider:<category>:<status>`, `provider:timeout`, `settlement-rule` or `internal`). The failure's own words are in the stored run on the payout operations page.
+
+### Payout Reviews
+
+List the open reviews with their reasons (read-only):
+
+```sql
+SELECT payout_id, account_id, request_json->>'reason' AS reason, created_at
+FROM settlement_provider_operations
+WHERE operation_kind = 'payout-review-required' AND status = 'pending'
+ORDER BY created_at;
+```
+
+| Reason starts with | What it means | What to check |
+| --- | --- | --- |
+| A payout has not been sent after repeated attempts. | An hour after its request the transfer or bank payout is still not made. Runs keep trying. | The stored run's error for the payout. If Stripe answers with a saved error, wait for the key to expire. If the earlier attempt cannot be looked up, check the connected account still exists. |
+| The provider has no payout by this reference / The provider refused to report on this payout | Stripe answers 404, or 401/403, for the bank payout on the account it was sent from (or on the seller's account when none is on record). No money moves by itself. | Whether the connected account was disconnected or deleted, and the payout's state in Stripe on that account. |
+| A payout's transfer and provider payout name different provider accounts. | See Payouts Naming Two Accounts below. | Both accounts in Stripe. |
+| An earlier transfer attempt could not be confirmed. / An earlier payout attempt could not be confirmed. | The lookup found more than it could match, or an incomplete list. Nothing is sent. | The transfer group `payout:<payout id>` and payouts with metadata `payout_id` on the account. |
+| A payout that must not be sent has a transfer on record. | A payout that failed, or whose amount the wallet never took, has a transfer or a bank payout attempt on record that its failure does not explain. The wallet is not credited. | Whether the transfer and a bank payout exist in Stripe. If the bank payout was paid, the seller has the money. If only the transfer exists, it must be reversed there before any wallet correction. |
+| A failed payout has a transfer attempt on record and no provider account to check it against. / The provider could not be asked whether a failed payout's transfer was made. | The wallet is not credited because a transfer may be out. | The transfer group at Stripe. If a transfer exists, reverse it before any wallet correction. |
+| The provider did not return a failed payout's transfer. | The reversal was refused. Each run asks again and credits the wallet once it succeeds. | Why Stripe refuses the reversal (connected account balance). |
+| A closed payout still has a transfer that was not returned. / A failed payout still holds wallet money that could not be matched to its debit. | The payout is closed but its money is not where it should be. | The transfer and its reversals in Stripe against the payout's ledger entries. |
+| The provider refused a payout that was already sent or has a provider payout on record. | A create was refused although a bank payout is on record. The payout stays open. | The bank payout on record in Stripe. |
+| Provider reports another payout paid for this payout / Provider reports paid for a locally failed payout | Stripe paid something our records closed or tied to another bank payout. | Whether the seller was paid and credited; this is a possible double payment and goes to finance and engineering. |
+
+No operator command closes a payout or settles a review. Balance corrections go through Wallet Adjustment Operations after the Stripe side is confirmed.
+
+### Payouts Naming Two Accounts
+
+Before payouts were kept with their transfer's account, a seller who connected another account while a payout was open could leave a transfer on the old account and a bank payout request naming the new one. Reconciliation reports these once and creates nothing more for them. Count them (read-only):
+
+```sql
+SELECT p.status, count(*)
+FROM settlement_provider_operations t
+JOIN settlement_provider_operations o
+  ON o.payout_id = t.payout_id AND o.operation_kind = 'connected-account-payout-create'
+JOIN settlement_payout_pages p ON p.payout_id = t.payout_id
+WHERE t.operation_kind = 'platform-transfer-create'
+  AND NULLIF(btrim(t.request_json->>'providerReference'), '') IS NOT NULL
+  AND NULLIF(btrim(o.request_json->>'providerReference'), '') IS NOT NULL
+  AND t.request_json->>'providerReference' <> o.request_json->>'providerReference'
+GROUP BY p.status;
+```
+
+Replace the first line with `SELECT t.payout_id, p.account_id, p.status, t.provider_object_reference AS transfer, t.request_json->>'providerReference' AS transfer_account, o.provider_object_reference AS bank_payout, o.request_json->>'providerReference' AS payout_account` and drop `GROUP BY` to list them. For each open one:
+
+1. In Stripe, open the transfer and confirm which account received it and whether it was reversed.
+2. On both accounts, look for a payout with metadata `payout_id` equal to the payout.
+3. If a bank payout exists and is paid, the seller has the money: hand the payout to engineering to record it. Do not credit the wallet.
+4. If no bank payout exists on either account, the money is in the first account's Stripe balance and the wallet is still debited. Finance decides between paying it out from that account in Stripe and reversing the transfer; only after a reversal is confirmed may the wallet be corrected.
+5. Record what was done on the review's support case. Nothing in the app moves these payouts by itself.
 
 ## Duplicate Webhook
 
