@@ -363,6 +363,11 @@ fn an_acceptance_that_does_not_follow_exactly_its_parts_is_poison() {
         ]
     };
     let order = |change| js::stringify(&with(accepted(), change));
+    // The digest is of the first part alone, so it does not show the second's.
+    let mut unread = holding(&order(json!({})));
+    let second_part = with(second.1.clone(), json!({ "bytes": null }));
+    unread.insert(1, (ACCEPTED_PART, second_part));
+    unread[2].1["partCount"] = json!(2);
     for whole in [
         part(json!({})),
         completed(json!({})),
@@ -390,6 +395,7 @@ fn an_acceptance_that_does_not_follow_exactly_its_parts_is_poison() {
         ),
         ("a part of another index", part(json!({ "partIndex": 3 }))),
         ("a part without bytes", part(json!({ "bytes": null }))),
+        ("a part without bytes under a digest that fits", unread),
         ("a part that is not base64", part(json!({ "bytes": "?" }))),
         (
             "a changed part",

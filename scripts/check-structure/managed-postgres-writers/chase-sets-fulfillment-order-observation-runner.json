@@ -6,6 +6,6 @@
     "examples/fulfillment_order_observation_runner_parity.rs": "ed9551bdc7a247e85600d2c63ff1882fe4b153e0fee1fd49a319e175e65a66d9",
     "src/lib.rs": "a8610e7e114fcac1b3ea479de3482fde52d321301f824ddf9094d8297e678675",
     "src/postgres.rs": "cd296c19fd14db9acee1d7b876f59dbb12459004e175dcdc1a006b2d4d49023a",
-    "src/tests.rs": "e650000395adc90bdc5033a291ef84aba3a91360a1dd002c7d923a9ff5e9e7b0"
+    "src/tests.rs": "2f55ed7ec854eff5a434c40586727efbe521a19fddb35c1c7314718a92acf2ed"
   }
 }
