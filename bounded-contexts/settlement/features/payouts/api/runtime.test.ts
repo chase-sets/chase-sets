@@ -5259,17 +5259,18 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       expect(outcome).toBe("Stopped before the provider was asked.");
       stage = "job";
 
-      await reconcile(harness, row);
+      // The job finds the payout closed once its transfer is made, and returns that transfer in the same pass.
+      await expect(reconcile(harness, row)).resolves.toMatchObject({ checked: 1, errors: [] });
 
-      expect(gatewayCalls(harness, payoutId)).toEqual([creation.transfer]);
+      expect(gatewayCalls(harness, payoutId)).toEqual([creation.transfer, "reversePlatformTransfer"]);
       expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.failed");
-      expect(walletEntries(harness, payoutId)).toEqual(debited);
+      expect(walletEntries(harness, payoutId)).toEqual(credited);
 
       for (let run = 0; run < 2; run += 1) {
         await reconcile(harness, row);
       }
 
-      expect(gatewayCalls(harness, payoutId)).toEqual(["reversePlatformTransfer"]);
+      expect(gatewayCalls(harness, payoutId)).toEqual([]);
       expect(walletEntries(harness, payoutId)).toEqual(credited);
     });
 
@@ -5296,7 +5297,8 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       }
 
       // The provider payout is on its way to the bank, so the transfer stays where it is and nothing is credited.
-      expect(gatewayCalls(harness, payoutId)).toEqual([creation.payout]);
+      // The pass that made it asks the provider once how it stands, since the payout was closed meanwhile.
+      expect(gatewayCalls(harness, payoutId)).toEqual([creation.payout, "retrieveConnectedAccountPayout"]);
       expect(walletEntries(harness, payoutId)).toEqual(debited);
 
       await harness.payouts.processMoneyMovementWebhook(
@@ -5411,6 +5413,63 @@ describe("payout relocation preserves ordered effects and transaction rollback",
         expect(gatewayCalls(harness, payoutId).filter((call) => call === creation[step])).toHaveLength(1);
         expect(payoutEvents(harness, payoutId).at(-1)).toBe("settlement.payout.in-transit-recorded");
         expect(walletEntries(harness, payoutId)).toEqual(debited);
+      },
+    );
+
+    it.each([
+      ["paid", "payout-completed", "settlement.payout.completed", debited],
+      ["failed", "payout-failed", "settlement.payout.failed", credited],
+    ] as const)(
+      "settles a payout the provider reports %s before the job has recorded its provider payout, in that pass",
+      async (_, report, lastEvent, wallet) => {
+        let stage: "request" | "job" = "request";
+        const fake = createFakeMoneyMovementGateway();
+        const { harness, payoutId, row } = await request(
+          "payout",
+          {
+            ...fake,
+            async createConnectedAccountPayout(input) {
+              const created = await fake.createConnectedAccountPayout(input);
+              // The provider's report arrives before the job has recorded the provider payout it just created.
+              await harness.payouts.processMoneyMovementWebhook(
+                {
+                  rawBody: JSON.stringify({
+                    kind: report,
+                    providerEventId: "evt_early",
+                    payoutId: input.payoutId,
+                    providerPayoutReference: created.providerPayoutReference,
+                  }),
+                  signatureHeader: null,
+                },
+                context,
+              );
+              return created;
+            },
+            async retrieveConnectedAccountPayout(input) {
+              return {
+                providerPayoutReference: input.providerPayoutReference,
+                providerStatus: report === "payout-failed" ? "failed" : "paid",
+                failureCode: report === "payout-failed" ? "account_closed" : null,
+                failureMessage: report === "payout-failed" ? "The bank account is closed." : null,
+              };
+            },
+          },
+          async () => {
+            if (stage === "request") {
+              throw new Error("Stopped before the provider was asked.");
+            }
+          },
+        );
+        stage = "job";
+
+        await expect(reconcile(harness, row)).resolves.toMatchObject({ checked: 1, errors: [] });
+
+        expect(payoutEvents(harness, payoutId).at(-1)).toBe(lastEvent);
+        expect(payoutEvents(harness, payoutId).filter((event) => event === lastEvent)).toHaveLength(1);
+        expect(gatewayCalls(harness, payoutId).filter((call) => call === "reversePlatformTransfer")).toHaveLength(
+          report === "payout-failed" ? 1 : 0,
+        );
+        expect(walletEntries(harness, payoutId)).toEqual(wallet);
       },
     );
 

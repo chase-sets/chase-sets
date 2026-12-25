@@ -154,11 +154,16 @@ export function createPayoutReconciliation(
   } = primitives;
 
   async function reconcileProviderPayout(
-    params: Readonly<{ providerPayoutReference: string; attemptId?: string }>,
+    params: Readonly<{
+      providerPayoutReference: string;
+      attemptId?: string;
+      /** The payout the provider payout belongs to, from a caller that knows it before the payout page does. */
+      payout?: SettlementPayoutRow;
+    }>,
     context: EventStoreContext,
     options: Readonly<{ signal?: AbortSignal }> = {},
   ) {
-    const payout = await getPayoutByProviderPayoutReference(deps.db, params.providerPayoutReference);
+    const payout = params.payout ?? (await getPayoutByProviderPayoutReference(deps.db, params.providerPayoutReference));
     if (!payout) {
       await recordOperation({
         kind: "money-movement-webhook-ignored",
@@ -487,6 +492,31 @@ export function createPayoutReconciliation(
       return latest.status !== funds.status || latest[created] !== null ? { received: true, ignored: true } : null;
     };
 
+    /**
+     * What was just created could not be recorded because the payout was settled meanwhile, by a provider event or
+     * another path. Answers how this pass ends then: it settles the payout by what it is now, since nothing is on
+     * its way to the provider any more. Null when the payout is still open, so the failure is one of the pass.
+     */
+    const settledMeanwhile = async (createdProviderPayout: string | null) => {
+      const latest = await loadCommittedPayoutFunds(payout.payout_id, payout.account_id);
+      if (latest.status === "completed") {
+        return { received: true, ignored: true };
+      }
+      if (latest.status !== "failed") {
+        return null;
+      }
+      return createdProviderPayout
+        ? reconcileProviderPayout(
+            {
+              providerPayoutReference: createdProviderPayout,
+              attemptId: attempt.attemptId,
+              payout: { ...payout, status: "failed" },
+            },
+            context,
+          )
+        : closePayoutWithoutSending(payout, latest, context, attempt.attemptId);
+    };
+
     /** The provider did not answer for good, so a later pass tries again. A payout tried for too long is reviewed. */
     const tryAgainLater = async () => {
       if (Date.now() - Date.parse(payout.requested_at) > RETRY_REVIEW_AFTER_MS) {
@@ -619,7 +649,15 @@ export function createPayoutReconciliation(
         }
       }
       providerTransferReference = transfer.providerTransferReference;
-      await keepTransfer(transfer);
+      try {
+        await keepTransfer(transfer);
+      } catch (error) {
+        const settled = await settledMeanwhile(null);
+        if (settled) {
+          return settled;
+        }
+        throw error;
+      }
     } else if (!payout.provider_transfer_reference) {
       await recordPayoutProviderReferences(
         {
@@ -754,36 +792,44 @@ export function createPayoutReconciliation(
         return { received: true, ignored: !closed.changed };
       }
     }
-    await keepProviderPayout(providerPayout);
+    try {
+      await keepProviderPayout(providerPayout);
 
-    if (["paid", "succeeded", "completed"].includes(providerPayout.providerStatus)) {
-      const completion = await completePayoutFromProvider(
-        {
-          payoutId: payout.payout_id,
-          accountId: payout.account_id,
+      if (["paid", "succeeded", "completed"].includes(providerPayout.providerStatus)) {
+        const completion = await completePayoutFromProvider(
+          {
+            payoutId: payout.payout_id,
+            accountId: payout.account_id,
+            providerPayoutReference: providerPayout.providerPayoutReference,
+            providerStatus: providerPayout.providerStatus,
+            completedAt: new Date().toISOString(),
+          },
+          context,
+        );
+        return { received: true, ignored: !completion.changed };
+      }
+
+      // A payout the provider already reports failed is sent on as in transit too: the next run reads that state
+      // from the provider and settles it like any other failed payout.
+      const result = await commandHandler({
+        streamId: `settlement.payout-${payout.payout_id}`,
+        command: {
+          type: "MarkPayoutInTransit",
+          providerTransferReference,
           providerPayoutReference: providerPayout.providerPayoutReference,
           providerStatus: providerPayout.providerStatus,
-          completedAt: new Date().toISOString(),
+          sentAt: new Date().toISOString(),
         },
         context,
-      );
-      return { received: true, ignored: !completion.changed };
+      });
+      return { received: true, ignored: result.newEvents.length === 0 };
+    } catch (error) {
+      const settled = await settledMeanwhile(providerPayout.providerPayoutReference);
+      if (settled) {
+        return settled;
+      }
+      throw error;
     }
-
-    // A payout the provider already reports failed is sent on as in transit too: the next run reads that state
-    // from the provider and settles it like any other failed payout.
-    const result = await commandHandler({
-      streamId: `settlement.payout-${payout.payout_id}`,
-      command: {
-        type: "MarkPayoutInTransit",
-        providerTransferReference,
-        providerPayoutReference: providerPayout.providerPayoutReference,
-        providerStatus: providerPayout.providerStatus,
-        sentAt: new Date().toISOString(),
-      },
-      context,
-    });
-    return { received: true, ignored: result.newEvents.length === 0 };
   }
 
   const reconcilePayoutsNeedingAttention: PayoutServices["reconcilePayoutsNeedingAttention"] = async (
