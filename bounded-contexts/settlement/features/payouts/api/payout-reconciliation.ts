@@ -39,6 +39,7 @@ import {
   providerErrorMessage,
   providerOperationByKind,
   type PayoutPrimitives,
+  type PayoutProviderAttempt,
 } from "./payout-primitives";
 import type {
   PayoutReconciliationJobProgress,
@@ -59,12 +60,13 @@ type PayoutReconciliationMember =
 /**
  * The reconciliation members of PayoutServices. The provider payout read also
  * takes the cancellation signal that durable reconciliation work passes
- * through; the public member type does not expose that option.
+ * through, and the provider attempt a caller holds for the payout; the public
+ * member type exposes neither.
  */
 export type PayoutReconciliation = Readonly<
   Omit<Pick<PayoutServices, PayoutReconciliationMember>, "reconcileProviderPayout"> & {
     reconcileProviderPayout: (
-      params: Parameters<PayoutServices["reconcileProviderPayout"]>[0],
+      params: Parameters<PayoutServices["reconcileProviderPayout"]>[0] & Readonly<{ attemptId?: string }>,
       context: EventStoreContext,
       options?: Readonly<{ signal?: AbortSignal }>,
     ) => ReturnType<PayoutServices["reconcileProviderPayout"]>;
@@ -112,6 +114,7 @@ export function createPayoutReconciliation(
     PayoutPrimitives,
     | "commandHandler"
     | "recordOperation"
+    | "claimProviderAttempt"
     | "recordPayoutProviderReferences"
     | "completePayoutFromProvider"
     | "loadCommittedPayoutFunds"
@@ -121,6 +124,7 @@ export function createPayoutReconciliation(
   const {
     commandHandler,
     recordOperation,
+    claimProviderAttempt,
     recordPayoutProviderReferences,
     completePayoutFromProvider,
     loadCommittedPayoutFunds,
@@ -128,7 +132,7 @@ export function createPayoutReconciliation(
   } = primitives;
 
   async function reconcileProviderPayout(
-    params: Readonly<{ providerPayoutReference: string }>,
+    params: Readonly<{ providerPayoutReference: string; attemptId?: string }>,
     context: EventStoreContext,
     options: Readonly<{ signal?: AbortSignal }> = {},
   ) {
@@ -194,6 +198,7 @@ export function createPayoutReconciliation(
           feeAmount: failedAmounts.feeAmount,
           currencyCode: payout.currency_code,
           cause: "payout-failed",
+          attemptId: params.attemptId,
         },
         context,
       );
@@ -236,6 +241,7 @@ export function createPayoutReconciliation(
     payout: SettlementPayoutRow,
     funds: Awaited<ReturnType<typeof loadCommittedPayoutFunds>>,
     context: EventStoreContext,
+    attemptId: string,
   ): Promise<{ received: boolean; ignored: boolean }> {
     const requireReview = async (reason: string, providerTransferReference: string | null) => {
       await recordOperation({
@@ -267,6 +273,7 @@ export function createPayoutReconciliation(
         netAmount,
         feeAmount,
         currencyCode: payout.currency_code,
+        attemptId,
       },
       context,
     );
@@ -279,16 +286,33 @@ export function createPayoutReconciliation(
     return { received: true, ignored: !closed.changed };
   }
 
+  /** Sends or closes a payout as the only caller doing so. A payout another caller holds waits for a later pass. */
   async function reconcilePayoutProviderState(
     payout: SettlementPayoutRow,
     context: EventStoreContext,
+  ): Promise<{ received: boolean; ignored: boolean }> {
+    const attempt = await claimProviderAttempt(payout.payout_id);
+    if (!attempt) {
+      return { received: true, ignored: true };
+    }
+    try {
+      return await sendOrClosePayout(payout, context, attempt);
+    } finally {
+      await attempt.release();
+    }
+  }
+
+  async function sendOrClosePayout(
+    payout: SettlementPayoutRow,
+    context: EventStoreContext,
+    attempt: PayoutProviderAttempt,
   ): Promise<{ received: boolean; ignored: boolean }> {
     const funds = await loadCommittedPayoutFunds(payout.payout_id, payout.account_id);
     if (funds.status === "completed") {
       return { received: true, ignored: true };
     }
     if (funds.status === "failed" || !funds.heldByWallet) {
-      return closePayoutWithoutSending(payout, funds, context);
+      return closePayoutWithoutSending(payout, funds, context, attempt.attemptId);
     }
 
     const readiness = await deps.payoutReadiness.getPayoutReadiness(payout.account_id);
@@ -320,7 +344,7 @@ export function createPayoutReconciliation(
     const movedOnBeforeCreating = async (created: "providerTransferReference" | "providerPayoutReference") => {
       const latest = await loadCommittedPayoutFunds(payout.payout_id, payout.account_id);
       if (latest.status === "failed" || !latest.heldByWallet) {
-        return closePayoutWithoutSending(payout, latest, context);
+        return closePayoutWithoutSending(payout, latest, context, attempt.attemptId);
       }
       return latest.status !== funds.status || latest[created] !== null ? { received: true, ignored: true } : null;
     };
@@ -390,6 +414,11 @@ export function createPayoutReconciliation(
           idempotencyKey: transferIdempotencyKey,
           request,
         });
+        // The provider is asked only by a caller that has held the payout without a gap since before it last read
+        // it. A failure recorded in the meantime then waits for the answer before any money is returned.
+        if (!(await attempt.stillHeld())) {
+          return { received: true, ignored: true };
+        }
         try {
           transfer = await deps.moneyMovementGateway.transferPlatformBalanceToConnectedAccount({
             payoutId: request.payoutId as PayoutId,
@@ -419,6 +448,7 @@ export function createPayoutReconciliation(
                 feeAmount: failedAmounts.feeAmount,
                 currencyCode: payout.currency_code,
                 cause: "transfer-refused",
+                attemptId: attempt.attemptId,
               },
               context,
             );
@@ -452,7 +482,7 @@ export function createPayoutReconciliation(
           context,
         );
       }
-      return reconcileProviderPayout({ providerPayoutReference }, context);
+      return reconcileProviderPayout({ providerPayoutReference, attemptId: attempt.attemptId }, context);
     }
 
     const payoutOperationKey = payoutOperation?.operation_key ?? `payout:${payout.payout_id}:payout`;
@@ -513,6 +543,9 @@ export function createPayoutReconciliation(
         idempotencyKey: payoutIdempotencyKey,
         request,
       });
+      if (!(await attempt.stillHeld())) {
+        return { received: true, ignored: true };
+      }
       try {
         providerPayout = await deps.moneyMovementGateway.createConnectedAccountPayout({
           payoutId: request.payoutId as PayoutId,
@@ -545,6 +578,7 @@ export function createPayoutReconciliation(
             feeAmount: failedAmounts.feeAmount,
             currencyCode: payout.currency_code,
             cause: "payout-refused",
+            attemptId: attempt.attemptId,
           },
           context,
         );

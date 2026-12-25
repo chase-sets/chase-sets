@@ -412,6 +412,96 @@ export async function renewPayoutReconciliationWorkClaim(
   return Number(result.rowCount ?? 0) > 0;
 }
 
+/**
+ * Takes a payout's provider attempt for one caller. While it is held, no other caller sends that payout's transfer
+ * or provider payout, and a failure recorded for the payout returns no money. Answers whether the caller holds it.
+ */
+export async function claimPayoutProviderAttempt(
+  db: PgQueryable,
+  params: Readonly<{ payoutId: string; attemptId: string; ttlMs: number }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `INSERT INTO settlement_work_claims (
+       work_kind,
+       entity_id,
+       owner_id,
+       claim_expires_at,
+       attempts,
+       updated_at
+     ) VALUES (
+       'payout-provider-attempt',
+       $1,
+       $2,
+       now() + ($3::text || ' milliseconds')::interval,
+       1,
+       now()
+     )
+     ON CONFLICT (work_kind, entity_id)
+     DO UPDATE SET
+       owner_id = EXCLUDED.owner_id,
+       claim_expires_at = EXCLUDED.claim_expires_at,
+       attempts = settlement_work_claims.attempts + 1,
+       updated_at = EXCLUDED.updated_at
+     WHERE settlement_work_claims.claim_expires_at <= now()`,
+    [params.payoutId, params.attemptId, params.ttlMs],
+  );
+
+  return Number(result.rowCount ?? 0) > 0;
+}
+
+/** Extends a provider attempt its caller has held without a gap. Answers false once it ran out or was taken. */
+export async function renewPayoutProviderAttempt(
+  db: PgQueryable,
+  params: Readonly<{ payoutId: string; attemptId: string; ttlMs: number }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE settlement_work_claims
+     SET claim_expires_at = now() + ($3::text || ' milliseconds')::interval,
+         updated_at = now()
+     WHERE work_kind = 'payout-provider-attempt'
+       AND entity_id = $1
+       AND owner_id = $2
+       AND claim_expires_at > now()`,
+    [params.payoutId, params.attemptId, params.ttlMs],
+  );
+
+  return Number(result.rowCount ?? 0) > 0;
+}
+
+export async function releasePayoutProviderAttempt(
+  db: PgQueryable,
+  params: Readonly<{ payoutId: string; attemptId: string }>,
+): Promise<void> {
+  await db.query(
+    `UPDATE settlement_work_claims
+     SET claim_expires_at = now(),
+         updated_at = now()
+     WHERE work_kind = 'payout-provider-attempt'
+       AND entity_id = $1
+       AND owner_id = $2
+       AND claim_expires_at > now()`,
+    [params.payoutId, params.attemptId],
+  );
+}
+
+/** Whether a caller other than `attemptId` may be sending something to the provider for the payout right now. */
+export async function isPayoutProviderAttemptHeldByAnother(
+  db: PgQueryable,
+  params: Readonly<{ payoutId: string; attemptId?: string | null }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `SELECT 1
+     FROM settlement_work_claims
+     WHERE work_kind = 'payout-provider-attempt'
+       AND entity_id = $1
+       AND claim_expires_at > now()
+       AND ($2::text IS NULL OR owner_id <> $2)`,
+    [params.payoutId, params.attemptId ?? null],
+  );
+
+  return result.rows.length > 0;
+}
+
 export async function getPayout(
   db: PgQueryable,
   payoutId: string,

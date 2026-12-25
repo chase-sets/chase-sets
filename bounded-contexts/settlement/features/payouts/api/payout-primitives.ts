@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AggregateRepository } from "@chase-sets/event-core/aggregate-repository";
 import type { DomainEventCodec } from "@chase-sets/event-core/codec";
 import { recordCommittedEvents } from "@chase-sets/event-core/consistency";
@@ -19,13 +19,17 @@ import {
 import { isDefiniteProviderRefusal } from "@chase-sets/http/provider-errors";
 import type { SettlementOperationsRecorder } from "./operations";
 import {
+  claimPayoutProviderAttempt,
   getPayout,
+  isPayoutProviderAttemptHeldByAnother,
   listActivePayoutIdsInUtcMonth,
   listSettlementProviderOperationsForPayout,
   recordSettlementProviderIdempotencyKey,
   recordSettlementProviderOperationFailed,
   recordSettlementProviderOperationPending,
   recordSettlementProviderOperationSucceeded,
+  releasePayoutProviderAttempt,
+  renewPayoutProviderAttempt,
   type SettlementProviderOperationRow,
 } from "../read-model/queries";
 import {
@@ -67,6 +71,20 @@ export type { PayoutFailureCause };
 
 /** The operation kind of a payout sent to review, both when it is reported and where its reason is kept. */
 const PAYOUT_REVIEW_OPERATION_KIND = "payout-review-required";
+
+/**
+ * How long a caller holds a payout's provider attempt without renewing it. The hold is renewed right before each
+ * request that creates something, and one request ends, answered or not, well inside this time.
+ */
+const PROVIDER_ATTEMPT_TTL_MS = 2 * 60 * 1000;
+
+/** One caller's hold on what a payout sends to the provider. */
+export type PayoutProviderAttempt = Readonly<{
+  attemptId: string;
+  /** Extends the hold. False means it ran out or was taken, so the caller sends nothing more for the payout. */
+  stillHeld: () => Promise<boolean>;
+  release: () => Promise<void>;
+}>;
 
 export function payoutDebitLedgerEntryId(payoutId: string): LedgerEntryId {
   return `led_payout_${payoutId}` as LedgerEntryId;
@@ -240,6 +258,24 @@ export function createPayoutPrimitives(
         request: { reason: review.reason },
       });
     }
+  }
+
+  /**
+   * Takes the payout for one caller, or answers null while another caller holds it. Only the holder sends the
+   * payout's transfer or provider payout, and it reads the payout again after taking it. A failure recorded while
+   * the payout is held returns no money, so money never goes back while a request may be on its way to the provider.
+   */
+  async function claimProviderAttempt(payoutId: string): Promise<PayoutProviderAttempt | null> {
+    const attempt = { payoutId, attemptId: randomUUID(), ttlMs: PROVIDER_ATTEMPT_TTL_MS };
+    if (!(await claimPayoutProviderAttempt(deps.db, attempt))) {
+      return null;
+    }
+    return {
+      attemptId: attempt.attemptId,
+      stillHeld: () => renewPayoutProviderAttempt(deps.db, attempt),
+      // A hold that could not be released runs out by itself.
+      release: () => releasePayoutProviderAttempt(deps.db, attempt).catch(() => undefined),
+    };
   }
 
   async function recordPayoutProviderReferences(
@@ -540,6 +576,7 @@ export function createPayoutPrimitives(
   /**
    * Records the failure, then gives the wallet its money back once the platform has it. `changed` says whether this
    * call recorded anything; `needsReview` that money is still unaccounted for, which reconciliation tries again.
+   * `attemptId` names the provider attempt the caller holds for the payout, when it holds one.
    */
   async function failPayoutAndReverseWallet(
     params: Readonly<{
@@ -555,9 +592,25 @@ export function createPayoutPrimitives(
       feeAmount?: string;
       currencyCode?: string;
       cause?: PayoutFailureCause;
+      attemptId?: string;
     }>,
     context: EventStoreContext,
   ) {
+    const refused = params.cause === "transfer-refused" || params.cause === "payout-refused";
+    if (
+      refused &&
+      params.attemptId &&
+      !(await renewPayoutProviderAttempt(deps.db, {
+        payoutId: params.payoutId,
+        attemptId: params.attemptId,
+        ttlMs: PROVIDER_ATTEMPT_TTL_MS,
+      }))
+    ) {
+      // The refusal answers a request that another caller may have repeated since. That caller settles the payout.
+      const current = await repository.load(`settlement.payout-${params.payoutId}`);
+      const kept = requirePayoutSnapshot(current.state, current.version);
+      return { payoutId: params.payoutId, version: current.version, payout: kept, changed: false, needsReview: true };
+    }
     const payout =
       (await getPayout(deps.db, params.payoutId, params.accountId)) ??
       (params.netAmount && params.feeAmount && params.currencyCode
@@ -606,6 +659,14 @@ export function createPayoutPrimitives(
       changed,
       needsReview,
     });
+
+    // While another caller may be asking the provider to send this payout, nothing is returned. A later pass returns
+    // the money once that caller is done and what it sent is on record.
+    if (
+      await isPayoutProviderAttemptHeldByAnother(deps.db, { payoutId: params.payoutId, attemptId: params.attemptId })
+    ) {
+      return outcome(true);
+    }
 
     // A refusal is kept with the failure, so a later pass can finish returning the money without being told why.
     const keptRefusal =
@@ -701,6 +762,7 @@ export function createPayoutPrimitives(
   return {
     ...aggregates,
     recordOperation,
+    claimProviderAttempt,
     recordPayoutProviderReferences,
     completePayoutFromProvider,
     loadCommittedPayoutFunds,
