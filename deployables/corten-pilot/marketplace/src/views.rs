@@ -34,6 +34,7 @@ use crate::{
 mod account_frame;
 mod account_home_page;
 mod account_page;
+mod add_funds_page;
 mod address_page;
 mod agents_page;
 mod batch_documents_page;
@@ -115,6 +116,7 @@ mod unlisted_stock_page;
 pub use account_frame::{AccountHeader, to_account};
 pub use account_home_page::AccountHomePage;
 pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
+pub use add_funds_page::{AddFundsPage, FundingContent, FundingPage};
 pub use address_page::AddressPage;
 pub use agents_page::{AgentConsentPage, AgentPage, AgentsPage};
 pub use batch_documents_page::{BatchDocumentsPage, LabelRowId};
@@ -436,6 +438,10 @@ pub const TURNAROUND: &[Component] = &[Fold, TurnaroundPage];
 /// The Seller Desk's money page (`/account/desk/money`). A balance correction's breakdown is drawn
 /// open (corten-ui's `dialog::modalClosedBy`).
 pub const MONEY: &[Component] = &[MoneyPage, EmptyState, platform::ui::dialog::Dialog, platform::ui::stats::Stats];
+/// Add funds (`/account/desk/money/add`), drawn with the money page's stylesheet, and its payment's page
+/// with the payment page's, Stripe's step and the Stripe.js loader it imports.
+pub const ADD_FUNDS: &[Component] =
+    &[MoneyPage, PaymentPage, payment_page::PaymentEntry, stripe_paper::StripePaper, payment_page::stripe::COMPONENT];
 /// A payout's page (`/account/desk/payouts/{id}`), with its status timeline in the kit's `Steps`.
 pub const PAYOUT: &[Component] = &[MoneyPage, platform::ui::steps::Steps];
 /// Seller shipping setup's (`/sell/shipping-setup`): its page and the kit's form parts.

@@ -8,6 +8,7 @@
 //! (`/account/listings/new`), the seller's listings (`/account/listings`) and each listing's page, and signing in (`/sign-in`, `/sign-in/magic`, `/account/select`, `/sign-out`). See README.md.
 mod account_home;
 mod accounts;
+mod add_funds;
 mod addresses;
 mod agents;
 mod api;

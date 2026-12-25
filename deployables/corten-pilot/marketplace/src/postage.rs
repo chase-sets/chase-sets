@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::{
     api::{ApiError, Method},
-    app::{FULFILLMENT_MANAGE, SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed, url},
+    app::{FULFILLMENT_MANAGE, ORDERS_VIEW, SUPPORT_MANAGE, SUPPORT_VIEW, Shared, read_failed, url},
     auth::{Shipper, Viewer},
     picks::Ready,
     text::Pilot,
@@ -265,10 +265,43 @@ pub enum Screen {
     Unavailable(String),
 }
 
-/// What this seller may do from the page besides buying: email support.
+/// What this seller may do from the page besides buying: email support, and add the money the labels
+/// are short.
 #[derive(Clone, Copy, Default)]
 pub struct Abilities {
     pub support: bool,
+    pub funds: Funds,
+}
+
+/// Whether the page offers Add funds when the balance does not cover the labels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Funds {
+    /// The balance covers them, or the account cannot add funds: nothing is said about it.
+    #[default]
+    Off,
+    Offered,
+    /// The account can, and this member may not.
+    AskOwner,
+}
+
+impl Screen {
+    /// Whether the balance does not cover what the page shows.
+    fn short(&self) -> bool {
+        match self {
+            Screen::Review(preview, _) => preview.funding.shortfall_cents.is_some(),
+            Screen::Progress(batch) => batch.notices.iter().any(|notice| notice.code == "funding-insufficient"),
+            _ => false,
+        }
+    }
+}
+
+/// Whether to offer Add funds on this page, asked only when the balance is short.
+async fn funds(config: &Shared, headers: &HeaderMap, viewer: &Viewer, screen: &Screen) -> Funds {
+    // Payments tells only a member who may see orders.
+    if !screen.short() || !viewer.actor.can(ORDERS_VIEW) || !crate::add_funds::open(config, headers).await {
+        return Funds::Off;
+    }
+    if crate::add_funds::may(&viewer.actor) { Funds::Offered } else { Funds::AskOwner }
 }
 
 pub(crate) async fn page(
@@ -285,7 +318,11 @@ pub(crate) async fn page(
             let body = json!({ "attempt": attempt });
             match call(&config, &headers, "batch", &body).await {
                 Ok((status, value)) if status.is_success() => match serde_json::from_value(value) {
-                    Ok(batch) => show(&req, &viewer, &input, &Screen::Progress(batch)),
+                    Ok(batch) => {
+                        let screen = Screen::Progress(batch);
+                        let funds = funds(&config, &headers, &viewer, &screen).await;
+                        draw(&req, &viewer, &input, &screen, funds)
+                    }
                     Err(_) => read_failed(&req, Some(&viewer), unreadable(), None),
                 },
                 Ok((StatusCode::NOT_FOUND, _)) => {
@@ -332,19 +369,47 @@ pub(crate) async fn act(
         let Ok((status, value)) = review(&config, &headers, &input, &separate, weights).await else {
             return unavailable(t.postage_rates_unavailable());
         };
-        return answer(&req, &viewer, &input, status, value, None);
+        return answer(&req, &viewer, &config, &headers, &input, status, value, None).await;
     }
     if !input.cursor.is_empty() && !cursor(&input.cursor) {
         return unavailable(t.postage_unavailable());
     }
     match input.step.as_str() {
-        "review" | "buy" if input.order.is_empty() => unavailable(t.postage_select()),
-        "review" => {
+        "review" | "buy" | "funds" if input.order.is_empty() => unavailable(t.postage_select()),
+        "review" | "funds" => {
             let Ok((status, value)) = review(&config, &headers, &input, &input.separate, weights).await else {
                 return unavailable(t.postage_rates_unavailable());
             };
-            answer(&req, &viewer, &input, status, value, None)
+            // Add funds: what the labels are short now, at the weights in the fields. The API keeps the
+            // review's orders and weights, so its attempt brings them back.
+            if input.step == "funds"
+                && status.is_success()
+                && crate::add_funds::may(&viewer.actor)
+                && let Some((attempt, short)) = shortfall(&value)
+            {
+                return req.redirect(&url::AddFunds { place: crate::add_funds::Place::labels(attempt, short) });
+            }
+            answer(&req, &viewer, &config, &headers, &input, status, value, None).await
         }
+        // Back from Add funds: the batch when it was confirmed, else the kept review at the new balance.
+        "resume" if attempt_id(&input.batch) => {
+            let body = json!({ "attempt": input.batch });
+            match call(&config, &headers, "batch", &body).await {
+                Ok((status, _)) if status.is_success() => return req.redirect(&url::Postage { batch: Some(&input.batch) }),
+                Ok((StatusCode::NOT_FOUND, _)) => {}
+                Ok((status, _)) => {
+                    let error = ApiError::Status { status, code: None, message: String::new() };
+                    return read_failed(&req, Some(&viewer), error, None);
+                }
+                Err(()) => return unavailable(t.postage_unavailable()),
+            }
+            match call(&config, &headers, "preview", &body).await {
+                Ok((StatusCode::NOT_FOUND, _)) => unavailable(t.postage_review_missing()),
+                Ok((status, value)) => answer(&req, &viewer, &config, &headers, &input, status, value, None).await,
+                Err(()) => unavailable(t.postage_rates_unavailable()),
+            }
+        }
+        "resume" => unavailable(t.postage_review_missing()),
         "buy" if attempt_id(&input.batch) && digest(&input.digest) => {
             let body = json!({
                 "recordIds": input.order,
@@ -354,14 +419,20 @@ pub(crate) async fn act(
                 "weights": weights,
             });
             match call(&config, &headers, "buy", &body).await {
-                Ok((status, value)) => answer(&req, &viewer, &input, status, value, Some(t.postage_unconfirmed())),
+                Ok((status, value)) => {
+                    let unknown = Some(t.postage_unconfirmed());
+                    answer(&req, &viewer, &config, &headers, &input, status, value, unknown).await
+                }
                 Err(()) => show(&req, &viewer, &input, &Screen::Unconfirmed),
             }
         }
         "check" if attempt_id(&input.batch) && !input.record.is_empty() => {
             let body = json!({ "attempt": input.batch, "recordId": input.record });
             match call(&config, &headers, "check", &body).await {
-                Ok((status, value)) => answer(&req, &viewer, &input, status, value, Some(t.postage_unconfirmed())),
+                Ok((status, value)) => {
+                    let unknown = Some(t.postage_unconfirmed());
+                    answer(&req, &viewer, &config, &headers, &input, status, value, unknown).await
+                }
                 Err(()) => show(&req, &viewer, &input, &Screen::Unconfirmed),
             }
         }
@@ -453,11 +524,21 @@ pub(crate) async fn call(config: &Shared, headers: &HeaderMap, action: &str, bod
     Ok((status, value))
 }
 
+/// The attempt of a finished review the balance does not cover, and what it is short.
+fn shortfall(review: &Value) -> Option<(&str, i64)> {
+    let short = review["funding"]["shortfallCents"].as_i64().filter(|short| *short > 0)?;
+    let attempt = review["attempt"].as_str().filter(|attempt| attempt_id(attempt))?;
+    review["quoting"].is_null().then_some((attempt, short))
+}
+
 /// Renders the API's answer: a batch's progress, a review, or a review shown again because what
 /// was reviewed changed. `unknown` is what to say when a purchase's answer could not be read.
-fn answer(
+#[allow(clippy::too_many_arguments)]
+async fn answer(
     req: &Req,
     viewer: &Viewer,
+    config: &Shared,
+    headers: &HeaderMap,
     input: &PostageInput,
     status: StatusCode,
     value: Value,
@@ -471,7 +552,10 @@ fn answer(
             serde_json::from_value(value).map(|preview| Screen::Review(preview, None))
         };
         return match screen {
-            Ok(screen) => show(req, viewer, input, &screen),
+            Ok(screen) => {
+                let funds = funds(config, headers, viewer, &screen).await;
+                draw(req, viewer, input, &screen, funds)
+            }
             Err(_) if unknown.is_some() => show(req, viewer, input, &Screen::Unconfirmed),
             Err(_) => read_failed(req, Some(viewer), unreadable(), None),
         };
@@ -483,7 +567,9 @@ fn answer(
         _ => String::new(),
     };
     if let Some(preview) = value.get("preview").and_then(|preview| serde_json::from_value(preview.clone()).ok()) {
-        return show(req, viewer, input, &Screen::Review(preview, Some(message)));
+        let screen = Screen::Review(preview, Some(message));
+        let funds = funds(config, headers, viewer, &screen).await;
+        return draw(req, viewer, input, &screen, funds);
     }
     match status.as_u16() {
         400 | 404 | 409 | 503 => show(
@@ -497,9 +583,14 @@ fn answer(
     }
 }
 
+/// The page for a screen that is not about the balance.
 fn show(req: &Req, viewer: &Viewer, input: &PostageInput, screen: &Screen) -> HtmlResult {
+    draw(req, viewer, input, screen, Funds::Off)
+}
+
+fn draw(req: &Req, viewer: &Viewer, input: &PostageInput, screen: &Screen, funds: Funds) -> HtmlResult {
     let t: Pilot = req.t();
-    let can = Abilities { support: viewer.actor.can(SUPPORT_VIEW) && viewer.actor.can(SUPPORT_MANAGE) };
+    let can = Abilities { support: viewer.actor.can(SUPPORT_VIEW) && viewer.actor.can(SUPPORT_MANAGE), funds };
     if let Some(script) = req.action() {
         return script.patch(html! { <PostagePage t={t} input={input} screen={screen} can={can} /> });
     }

@@ -13,6 +13,7 @@ use corten::{
 };
 
 use platform::{
+    buttons::outline,
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
@@ -290,10 +291,15 @@ pub fn MoneyPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen) -> impl Ren
                 <h1 class={Title}>{t.page_title()}</h1>
                 <p class={Muted}>{p.money_description()}</p>
             </div>
-            if screen.may.setup {
-                <a class={Button { variant: ButtonVariant::Outline, size: ButtonSize::Md }} href={url::PayoutSetup::default()}>
-                    {t.page_manage_payout_account()}
-                </a>
+            if screen.may.setup || screen.may.add_funds {
+                <div class={Row}>
+                    if screen.may.add_funds {
+                        <a class={outline()} href={url::AddFunds::default()}>{p.add_funds_link()}</a>
+                    }
+                    if screen.may.setup {
+                        <a class={outline()} href={url::PayoutSetup::default()}>{t.page_manage_payout_account()}</a>
+                    }
+                </div>
             }
         </header>
         <section aria-label={p.money_figures()}>

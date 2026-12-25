@@ -461,6 +461,24 @@ impl Identify<Shared> for PayoutViewer {
     }
 }
 
+/// A member adding money to the account's prepaid balance by card (`/account/desk/money/add`): reading
+/// the balance needs `payouts.view`, following the payment `orders.view` and starting one
+/// `orders.manage` (the API checks each again). The page is of no use without all three, so every
+/// request needs them. Anyone not signed in is sent to the sign-in, back to the page.
+#[derive(Clone, Debug, Hash)]
+pub struct Funder(pub Viewer);
+
+impl Identify<Shared> for Funder {
+    async fn identify(parts: &Parts, config: &Shared) -> Result<Self, Refused> {
+        match find(parts, config).await {
+            Found::Account(viewer) if crate::add_funds::may(&viewer.actor) => Ok(Funder(viewer)),
+            Found::Account(_) => Err(Refused::forbidden()),
+            Found::SignedOut => Err(sign_in(back_to(parts))),
+            Found::Unknown => Err(Refused::unavailable(UNKNOWN)),
+        }
+    }
+}
+
 /// A buyer or seller on a Support Request's page (Platform Operations' `account-support-detail`):
 /// reading needs `support.view` and every write `support.manage`, as marketplace's loader and action
 /// require; the page then answers Not found to anyone but the case's buyer or seller, and the API

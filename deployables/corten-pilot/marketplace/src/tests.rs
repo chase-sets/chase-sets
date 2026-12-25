@@ -648,6 +648,12 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "label_support" => actor(&["fulfillment.view", "fulfillment.manage", "support.view", "support.manage"]),
             // A seller who buys labels and may open the Money page to add funds.
             "label_owner" => actor(&["fulfillment.view", "fulfillment.manage", "payouts.view"]),
+            // A seller who buys labels, may see orders and may not add funds.
+            "label_clerk" => actor(&["fulfillment.view", "fulfillment.manage", "orders.view"]),
+            // Members who may add funds, as `funding_api` lets their account.
+            _ if session.starts_with("funder") => actor(&[
+                "payouts.view", "orders.view", "orders.manage", "fulfillment.view", "fulfillment.manage",
+            ]),
             // A seller who may see the shipments but not pack them.
             "tracker" => actor(&["fulfillment.view"]),
             // Sellers whose sales-channel orders have batches to finish and one to fix, cannot be read
@@ -807,6 +813,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
         return answer;
     }
     if let Some(answer) = shipping_setup_api(session, &method, &uri, &headers, &body) {
+        return answer;
+    }
+    if let Some(answer) = funding_api(&stand, session, &method, uri.path(), &body) {
         return answer;
     }
     if let Some(answer) = money_api(session, &method, &uri, &body) {
@@ -3697,6 +3706,24 @@ async fn support_cases() {
     .unwrap();
     server.abort();
     assert!(status.success(), "support cases: {status}");
+}
+
+/// Adding funds from labels the balance does not cover and back, and every state of the payment.
+#[tokio::test]
+#[ignore = "requires Playwright Chromium; run explicitly for Add funds changes"]
+async fn add_funds() {
+    let (_stand, config) = Pilot::fixture(Stand::default()).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(corten::serve_on(vec![listener], app(config)));
+    let status = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node").args(["../scripts/smoke-add-funds.mjs", &origin]).status()
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    server.abort();
+    assert!(status.success(), "add funds: {status}");
 }
 
 /// Exercise the real shell, handlers and styles against the same loopback API as the router tests.
@@ -7559,6 +7586,11 @@ async fn a_guest_saves_a_watch_alert_as_an_intent_and_registers_to_claim_it() {
 const SAVE_PAGE: &str = "/items/charizard?dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm";
 /// Add to List posts to the item's own page.
 const SAVE: &str = "/items/charizard";
+
+/// A form's own id, from its markup after `<form`.
+fn hidden_id(form: &str) -> &str {
+    form.split(r#"id=""#).nth(1).and_then(|rest| rest.split('"').next()).expect("the form's id")
+}
 
 /// The value of the hidden input `name` in the first form that has one.
 fn hidden(html: &str, name: &str) -> String {
@@ -22388,7 +22420,115 @@ fn turnaround_fees(known: u64, not_reported: u64, not_allocated: u64, sale_to_li
     report
 }
 
-/// Settlement's reads and writes for the money page's sessions (`banker`, `payout_reader`,
+const FUNDINGS: &str = "/api/marketplace/account/wallet-fundings";
+const ADD_FUNDS: &str = "/account/desk/money/add";
+
+/// Payments' wallet fundings and Settlement's record of one, as the stand-in plays them. The account of
+/// `funder` and `label_clerk` may add $5.00 to $250.00; `funder_off`'s setting is off, `funder_terms` has
+/// not accepted Payments Terms, `funder_standing` is not in good standing, `funder_limit` has reached its
+/// limit, and `funder_down`'s cannot be told. Prepaid Balance is off for everyone else.
+///
+/// The fee is $1.00 for any amount, and its fingerprint names the amount. Starting `wfp_new` at
+/// another quote is refused as stale, $13.00 for the limit, and $14.00's answer is lost. A payment's
+/// id names where it stands (`wfp_ready`, `wfp_declined`, ...); `wfp_adding` is paid and not in the
+/// balance yet, `wfp_added` is in it, `wfp_refunded` was sent back in part, `wfp_lost`'s check fails.
+/// `wfp_new` moves along as it is read: to pay, being confirmed once checked again, paid at the second
+/// read after that, and in the balance at the second read of it.
+fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: &str) -> Option<Response> {
+    let count = |method: Method, path: &str| {
+        stand.calls.lock().unwrap().iter().filter(|call| call.method == method && call.path == path).count()
+    };
+    if let Some(id) = path.strip_prefix("/api/settlement/wallet/prepaid-funding-candidates/") {
+        let held = match id {
+            "wfp_added" | "wfp_refunded" => true,
+            "wfp_new" => count(Method::GET, path) > 1,
+            _ => false,
+        };
+        return Some(if held {
+            Json(json!({ "fundingId": id })).into_response()
+        } else {
+            refusal(StatusCode::NOT_FOUND, "not_found", "No such funding.")
+        });
+    }
+    let rest = path.strip_prefix(FUNDINGS)?;
+    let refused = |status: StatusCode, code: &str| (status, Json(json!({ "error": { "code": code } }))).into_response();
+    let off = match session {
+        "funder_off" => Some("funding_prepaid_balance_off"),
+        "funder_terms" => Some("funding_payments_terms_required"),
+        "funder_standing" => Some("funding_account_not_in_good_standing"),
+        "funder_limit" => Some("funding_rolling_limit_exceeded"),
+        "funder_down" => return Some(StatusCode::SERVICE_UNAVAILABLE.into_response()),
+        _ if session == "label_clerk" || session.starts_with("funder") => None,
+        _ => Some("funding_prepaid_balance_off"),
+    };
+    let sent: Value = serde_json::from_str(body).unwrap_or_default();
+    Some(match (method.as_str(), rest) {
+        ("GET", "/availability") => Json(json!({
+            "available": off.is_none(), "reason": off, "currencyCode": "usd", "minimumAmount": "5.00", "maximumAmount": "250.00",
+        }))
+        .into_response(),
+        ("POST", "") => {
+            if let Some(code) = off {
+                return Some(refused(StatusCode::BAD_REQUEST, code));
+            }
+            assert_eq!((&sent["currencyCode"], &sent["paymentMethodCategory"]), (&json!("usd"), &json!("card")), "{sent}");
+            let amount = sent["requestedAmount"].as_str().expect("an amount");
+            let print = format!("fq_{amount}");
+            let total = format!("{:.2}", amount.parse::<f64>().unwrap() + 1.0);
+            let Some(agreed) = sent["quoteFingerprint"].as_str() else {
+                return Some(
+                    Json(json!({ "fundingId": sent["fundingId"].as_str().unwrap_or("wfp_new"), "quote": {
+                        "payment_method_category": "card", "marketplace_checkout_fee_amount": "1.00", "total_amount": total,
+                        "processor_amount": total, "quote_fingerprint": print,
+                    } }))
+                    .into_response(),
+                );
+            };
+            match amount {
+                _ if agreed != print => (StatusCode::CONFLICT, Json(json!({ "quote": {} }))).into_response(),
+                "13.00" => refused(StatusCode::BAD_REQUEST, "funding_rolling_limit_exceeded"),
+                "14.00" => StatusCode::BAD_GATEWAY.into_response(),
+                _ => (StatusCode::CREATED, Json(json!({ "fundingId": sent["fundingId"] }))).into_response(),
+            }
+        }
+        (_, rest) => {
+            let (id, check) = match rest[1..].split_once('/') {
+                Some((id, "check")) => (id, true),
+                None => (&rest[1..], false),
+                _ => return None,
+            };
+            if id == "wfp_lost" {
+                return Some(StatusCode::BAD_GATEWAY.into_response());
+            }
+            let state = match id {
+                "wfp_new" if count(Method::GET, &format!("{FUNDINGS}/wfp_new")) > 1 => "adding",
+                "wfp_new" if count(Method::POST, &format!("{FUNDINGS}/wfp_new/check")) > 1 => "processing",
+                "wfp_new" => "ready",
+                _ => id.trim_start_matches("wfp_"),
+            };
+            let paid = matches!(state, "adding" | "added" | "refunded");
+            let mut funding = json!({
+                "fundingId": id, "requestedAmount": "50.00", "feeAmount": "1.00", "grossAmount": "51.00",
+                "refundedAmount": if state == "refunded" { "20.00" } else { "0.00" },
+                "capturedAt": paid.then_some("2026-12-24T10:00:00.000Z"),
+                "status": match state { "refunded" => "refunded", "closed" => "cancelled", _ if paid => "captured", _ => "pending-confirmation" },
+            });
+            if !matches!(state, "ready" | "declined" | "processing" | "closed" | "unavailable" | "unknown") && !paid {
+                return Some(refused(StatusCode::NOT_FOUND, "funding_not_found"));
+            }
+            if check {
+                funding["paymentState"] = json!(if paid { "captured" } else { state });
+                if matches!(state, "ready" | "declined") {
+                    funding["confirmation"] =
+                        json!({ "processorClientSecret": format!("pi_{id}_secret"), "publishableKey": "pk_stand_in_funds" });
+                }
+            }
+            Json(funding).into_response()
+        }
+    })
+}
+
+/// Settlement's reads and writes for the money page's sessions (`funder`'s reads as `banker`'s; `banker`, `payout_reader`,
 /// `busy_banker`). The wallet holds $26.83 with $106.96 pending; payout setup is ready. Three payouts:
 /// one failed, one in transit since Monday the 26th with no provider reference, one paid, with
 /// Settlement's summary of them: the one in transit arrives first, the other two are blocked, and
@@ -22400,7 +22540,7 @@ fn turnaround_fees(known: u64, not_reported: u64, not_allocated: u64, sale_to_li
 /// minimum; Request a payout of 13.00 is refused for the policy's hold, and any other is `pyo_new`,
 /// at position 42.
 fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Response> {
-    if !matches!(session, "banker" | "payout_reader" | "busy_banker") {
+    if !matches!(session, "banker" | "payout_reader" | "busy_banker") && !session.starts_with("funder") {
         return None;
     }
     let sent: Value = serde_json::from_str(body).unwrap_or_default();
@@ -22909,6 +23049,262 @@ async fn the_money_page_shows_the_wallet_the_payouts_and_what_needs_a_next_step(
     assert!(
         headers[header::LOCATION].to_str().unwrap().starts_with("/sign-in?returnTo=%2Faccount%2Fdesk%2Fmoney"),
         "{headers:?}"
+    );
+}
+
+#[tokio::test]
+async fn money_and_checkout_offer_add_funds_only_where_payments_lets_the_account() {
+    let pilot = Pilot::new().await;
+    let link = format!(r#"href="{ADD_FUNDS}""#);
+    let (_, _, html) = pilot.send(get(MONEY, Some("funder"))).await;
+    assert!(html.contains(&link) && text(&html).contains("Add funds"), "{html}");
+    let (_, _, html) = pilot.send(get(CHECKOUT_SCREEN, Some("funder"))).await;
+    let place = format!(r#"href="{ADD_FUNDS}?need=593.17&amp;checkout=chk_1""#);
+    // The summary is drawn once for a phone and once beside the form.
+    assert_eq!(html.matches(&place).count(), 2, "{html}");
+    assert!(text(&html).contains("Add funds to pay from your balance"), "{html}");
+    for session in ["funder_off", "funder_terms", "funder_down"] {
+        for page in [MONEY, CHECKOUT_SCREEN] {
+            let (status, _, html) = pilot.send(get(page, Some(session))).await;
+            assert_eq!(status, StatusCode::OK, "{session}: {html}");
+            assert!(!html.contains(ADD_FUNDS) && !text(&html).contains("Add funds"), "{session} {page}: {html}");
+        }
+    }
+    // Nothing to add for: the payment has started, or the page is for an offer.
+    for id in ["chk_paid", "chk_offer"] {
+        let (_, _, html) = pilot.send(get(&format!("/checkout/buy/session/{id}"), Some("funder"))).await;
+        assert!(!html.contains(ADD_FUNDS), "{id}: {html}");
+    }
+    // Payments is not asked for a member who could not use the page.
+    let before = list_calls(&pilot, FUNDINGS).len();
+    let (_, _, html) = pilot.send(get(MONEY, Some("banker"))).await;
+    assert!(!html.contains(ADD_FUNDS), "{html}");
+    assert_eq!(list_calls(&pilot, FUNDINGS).len(), before);
+    for session in ["banker", "label_clerk", "buyer"] {
+        let (status, _, _) = pilot.send(get(ADD_FUNDS, Some(session))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+        let (status, _, _) = pilot.send(post(ADD_FUNDS, session, "funding=wfp_new&amount=50.00&quote=fq_50.00", false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{session}");
+    }
+    let (status, headers, _) = pilot.send(get(ADD_FUNDS, None)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(headers[header::LOCATION].to_str().unwrap().starts_with("/sign-in?returnTo=%2Faccount%2Fdesk%2Fmoney%2Fadd"));
+}
+
+#[tokio::test]
+async fn adding_funds_shows_the_fee_and_total_before_a_payment_is_started() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get(ADD_FUNDS, Some("funder"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let shown = text(main_of(&html));
+    assert!(shown.contains("It pays for purchases and shipping labels. It isn’t paid out to your bank."), "{shown}");
+    assert!(shown.contains("From $5.00 to $250.00."), "{shown}");
+    assert!(shown.contains("$25.00 $50.00 $100.00 $250.00"), "the amounts to pick from: {shown}");
+    assert!(html.contains(&format!(r#"href="{ADD_FUNDS}?amount=50.00""#)), "{html}");
+    assert!(shown.contains("You can’t send added money back to your card from Chase Sets yet."), "{shown}");
+    assert!(html.contains("noindex"), "{html}");
+
+    for (typed, says) in [
+        ("4.99", "Enter at least $5.00."),
+        ("250.01", "Enter $250.00 or less."),
+        ("lots", "Enter an amount, like 25.00."),
+        ("-5", "Enter an amount, like 25.00."),
+        ("99999999999999999999", "Enter an amount, like 25.00."),
+    ] {
+        let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}?amount={typed}"), Some("funder"))).await;
+        assert!(text(&html).contains(says), "{typed}: {html}");
+        assert!(html.contains(r#"aria-invalid="true""#) && html.contains(&format!(r#"value="{typed}""#)), "{typed}: {html}");
+    }
+    assert!(!list_calls(&pilot, FUNDINGS).iter().any(|call| call.starts_with("POST")), "a wrong amount is not quoted");
+
+    let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}?amount=$50&checkout=chk_1&need=50.00"), Some("funder"))).await;
+    let shown = text(main_of(&html));
+    assert!(shown.contains("To your balance $50.00 Card fee $1.00 Card total $51.00"), "{shown}");
+    assert!(shown.contains("Your card isn’t charged until you confirm on the next page."), "{shown}");
+    assert!(html.contains(r#"href="/checkout/buy/session/chk_1""#), "the way back to checkout: {html}");
+    assert!(!html.contains("js.stripe.com/"), "no card fields yet: {html}");
+    let form = html.split("<form").find(|form| form.contains("Continue to card payment")).expect("Continue");
+    assert_eq!((&*hidden(form, "funding"), &*hidden(form, "amount"), &*hidden(form, "quote")), ("wfp_new", "50.00", "fq_50.00"));
+
+    // Sent twice it is one payment: the same id goes to Payments, which starts nothing new for it.
+    let at = format!("{ADD_FUNDS}?checkout=chk_1&need=50.00");
+    let body = "funding=wfp_new&amount=50.00&quote=fq_50.00";
+    for _ in 0..2 {
+        let (status, headers, _) = pilot.send(post(&at, "funder", body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(headers[header::LOCATION], format!("{ADD_FUNDS}/wfp_new?checkout=chk_1"));
+    }
+    let starts: Vec<String> = list_calls(&pilot, FUNDINGS).into_iter().filter(|call| call.contains("quoteFingerprint")).collect();
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[0], starts[1]);
+    // An answer that was lost goes to the payment's page, which asks what became of it.
+    let (status, headers, _) = pilot.send(post(ADD_FUNDS, "funder", "funding=wfp_new&amount=14.00&quote=fq_14.00", false)).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, &*format!("{ADD_FUNDS}/wfp_new")));
+
+    // A fee that changed is agreed to again, under the same payment.
+    let (status, _, html) = pilot.send(post(&at, "funder", "funding=wfp_kept&amount=50.00&quote=fq_old", false)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{html}");
+    let shown = text(main_of(&html));
+    assert!(shown.contains("The card fee changed Check the new total before you continue. Your card wasn’t charged."), "{shown}");
+    assert_eq!((&*hidden(&html, "funding"), &*hidden(&html, "quote")), ("wfp_kept", "fq_50.00"));
+    // The limit is the amount's own error.
+    let (status, _, html) = pilot.send(post(&at, "funder", "funding=wfp_new&amount=13.00&quote=fq_13.00", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("Enter $250.00 or less.") && html.contains(r#"value="13.00""#), "{html}");
+    // A form nobody drew starts nothing.
+    let before = list_calls(&pilot, FUNDINGS).len();
+    for body in ["funding=../x&amount=50.00&quote=q", "funding=wfp_new&amount=&quote=q", ""] {
+        let (status, _, _) = pilot.send(post(ADD_FUNDS, "funder", body, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+    }
+    assert_eq!(list_calls(&pilot, FUNDINGS).len(), before);
+}
+
+#[tokio::test]
+async fn an_account_that_cannot_add_funds_is_told_why_and_never_sent_to_pay() {
+    let pilot = Pilot::new().await;
+    for (session, says, support) in [
+        ("funder_off", "Adding funds isn’t open yet.", false),
+        ("funder_terms", "Your account hasn’t accepted the current Payments Terms, so it can’t add funds yet.", true),
+        ("funder_standing", "Your account can’t add funds right now. Contact support and we’ll help.", true),
+        ("funder_limit", "You’ve added as much as you can for now. Try again later.", false),
+        ("funder_down", "We couldn’t check whether you can add funds. Try again in a few minutes.", false),
+    ] {
+        let (status, _, html) = pilot.send(get(&format!("{ADD_FUNDS}?amount=50.00"), Some(session))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        let page = main_of(&html);
+        let shown = text(page);
+        assert!(shown.contains("You can’t add funds right now") && shown.contains(says), "{session}: {shown}");
+        assert!(!shown.contains("Add money to your prepaid balance"), "{session}: {shown}");
+        assert_eq!(shown.contains("Contact support") && page.contains("/account/support"), support, "{session}: {shown}");
+        assert!(!page.contains(r#"name="quote""#) && !page.contains(r#"name="amount""#), "{session}: {page}");
+        assert!(shown.contains("Back to Money"), "{session}: {shown}");
+        // A form left open from before is refused by Payments, and the page says nothing was charged.
+        if session != "funder_down" {
+            let form = "funding=wfp_new&amount=50.00&quote=fq_50.00";
+            let (status, _, html) = pilot.send(post(ADD_FUNDS, session, form, false)).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{session}: {html}");
+            let shown = text(main_of(&html));
+            assert!(shown.contains(says) && shown.contains("Your card wasn’t charged."), "{session}: {shown}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_payment_into_the_balance_says_only_what_payments_and_settlement_know() {
+    let pilot = Pilot::new().await;
+    // Each payment: its title, what it says, whether Stripe's fields are there, and whether it is watched.
+    for (id, title, says, pays, watched) in [
+        (
+            "wfp_ready",
+            "Pay by card",
+            "Your card is charged $51.00 when you confirm. $50.00 goes to your prepaid balance.",
+            true,
+            false,
+        ),
+        ("wfp_declined", "Pay by card", "Your card was declined Your card wasn’t charged.", true, false),
+        ("wfp_processing", "We’re confirming your payment", "Don’t pay again.", false, true),
+        ("wfp_adding", "We got your payment", "We’re adding $50.00 to your balance.", false, true),
+        ("wfp_added", "$50.00 added to your balance", "You can use it for purchases and shipping labels now.", false, false),
+        ("wfp_refunded", "$50.00 added to your balance", "Refunded to your card $20.00", false, false),
+        ("wfp_closed", "This payment is closed", "Your card wasn’t charged for it.", false, false),
+        ("wfp_unavailable", "You can’t pay for this now", "Your card wasn’t charged.", false, false),
+        (
+            "wfp_unknown",
+            "We can’t tell yet if your payment went through",
+            "Don’t add funds again until you’ve checked.",
+            false,
+            false,
+        ),
+        (
+            "wfp_lost",
+            "We can’t tell yet if your payment went through",
+            "Don’t add funds again until you’ve checked.",
+            false,
+            false,
+        ),
+    ] {
+        let (status, headers, html) = pilot.send(get(&format!("{ADD_FUNDS}/{id}?labels={KEPT_REVIEW}"), Some("funder"))).await;
+        assert_eq!(status, StatusCode::OK, "{id}: {html}");
+        let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+        assert!(csp.contains("https://js.stripe.com"), "{csp}");
+        let page = main_of(&html);
+        let shown = text(page);
+        assert!(shown.contains(title) && shown.contains(says), "{id}: {shown}");
+        assert_eq!(page.matches("data-payment-confirm").count(), if pays { 2 } else { 0 }, "{id}: {page}");
+        assert_eq!(html.contains("_secret"), pays, "{id}: a client secret only beside the fields that use it");
+        assert_eq!(page.contains("data-corten-read-again"), watched, "{id}: {page}");
+        assert_eq!(shown.contains("Add funds again"), id == "wfp_closed", "{id}: {shown}");
+        // Nothing here but its own fields can charge a card, and nothing is offered while it may have been.
+        assert!(!page.contains(r#"name="quote""#), "{id}: {page}");
+        assert!(page.contains(r#"value="resume""#) && shown.contains("Back to your labels"), "{id}: {shown}");
+        assert_eq!(
+            shown.contains("Check again"),
+            !pays && matches!(id, "wfp_processing" | "wfp_adding" | "wfp_unknown" | "wfp_lost"),
+            "{id}"
+        );
+        if pays {
+            assert!(shown.contains("Entering payment details needs JavaScript."), "{shown}");
+            assert!(page.contains(&format!(r#"method="get" action="{ADD_FUNDS}/{id}/status" data-patch hidden>"#)), "{page}");
+            assert!(page.contains(r#"name="since" value="confirming""#) && hidden(page, "labels") == KEPT_REVIEW, "{page}");
+        }
+    }
+    let (status, _, html) = pilot.send(get(&format!("{ADD_FUNDS}/wfp_elsewhere"), Some("funder"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{html}");
+    assert!(text(&html).contains("We can’t find this payment") && text(&html).contains("Add funds again"), "{html}");
+    // Where the account can no longer add funds, a closed payment does not offer to start over.
+    let (_, _, html) = pilot.send(get(&format!("{ADD_FUNDS}/wfp_closed"), Some("funder_off"))).await;
+    assert!(!text(&html).contains("Add funds again"), "{html}");
+    // A data client gets where it stands, never the secret.
+    let mut req = get(&format!("{ADD_FUNDS}/wfp_ready"), Some("funder"));
+    req.headers_mut().insert(header::ACCEPT, "application/json".parse().unwrap());
+    let (_, _, data) = pilot.send(req).await;
+    assert!(data.contains(r#""stage":"pay""#) && !data.contains("secret") && !data.contains("pk_stand_in"), "{data}");
+}
+
+#[tokio::test]
+async fn a_confirmed_payment_is_watched_until_the_balance_has_it() {
+    let pilot = Pilot::new().await;
+    let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 60;
+    let part = |id: &str, since: &str, until: u64| {
+        status_part(&format!("{ADD_FUNDS}/{id}/status?since={since}&until={until}&checkout=chk_1"), "funder")
+    };
+    // Right after Stripe confirms, a provider that has not caught up is not asked for the card again.
+    for id in ["wfp_ready", "wfp_unknown", "wfp_lost"] {
+        let (status, headers, html) = pilot.send(part(id, "confirming", until)).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(headers.contains_key("corten-patch"), "{headers:?}");
+        assert!(text(&html).contains("We’re confirming your payment") && !html.contains("data-payment-confirm"), "{id}: {html}");
+        // Beside the content, not in it, or the runtime would not read it again.
+        let from = format!("{ADD_FUNDS}/{id}/status?since=processing&amp;until={until}&amp;checkout=chk_1");
+        let again = format!(
+            r#"</div><p id="payment-watch" hidden></p><template data-corten-read-again="2" data-from="{from}"></template>"#
+        );
+        assert!(html.starts_with(r#"<div id="funding-content""#) && html.contains(&again), "{html}");
+    }
+    // While it settles only Payments' record is read, or Settlement's, and the provider is not asked.
+    let checks = |pilot: &Pilot| list_calls(pilot, FUNDINGS).iter().filter(|call| call.contains("/check")).count();
+    let before = checks(&pilot);
+    for (id, since) in [("wfp_processing", "processing"), ("wfp_adding", "adding")] {
+        let (_, _, html) = pilot.send(part(id, since, until)).await;
+        assert!(html.contains(r#"id="payment-watch""#) && html.contains("data-corten-read-again"), "{id}: {html}");
+        assert!(!html.contains("funding-content"), "nothing is drawn again: {html}");
+    }
+    assert_eq!(checks(&pilot), before);
+    // Once it is there, or the watch's time is up, the page is drawn from a fresh check.
+    let (_, _, html) = pilot.send(part("wfp_added", "adding", until)).await;
+    let shown = text(&html);
+    assert!(shown.contains("$50.00 added to your balance") && shown.contains("Back to checkout"), "{shown}");
+    assert!(!html.contains("data-corten-read-again"), "{html}");
+    let (_, _, html) = pilot.send(part("wfp_processing", "processing", 1)).await;
+    assert!(text(&html).contains("We’re confirming your payment") && text(&html).contains("Check again"), "{html}");
+    assert!(!html.contains("data-corten-read-again"), "{html}");
+    // Without a script, the payment's page.
+    let uri = format!("{ADD_FUNDS}/wfp_added/status?since=adding&until=1&checkout=chk_1");
+    let (status, headers, _) = pilot.send(get(&uri, Some("funder"))).await;
+    assert_eq!(
+        (status, headers[header::LOCATION].to_str().unwrap()),
+        (StatusCode::SEE_OTHER, &*format!("{ADD_FUNDS}/wfp_added?checkout=chk_1"))
     );
 }
 
@@ -32499,6 +32895,9 @@ fn channel_work(session: &str, action: &str) -> Option<Response> {
     })
 }
 
+/// The attempt of the review the wallet covers only one label of, which its orders and weights are kept by.
+const KEPT_REVIEW: &str = "123e4567-e89b-42d3-a456-426614174777";
+
 /// Fulfillment's channel postage, as the stand-in plays it. Orders are named by their hex digit:
 /// `a` a letter, `b` a parcel, `e` one that cannot get a label, `d` while rates are down, `7` a
 /// selection the wallet covers only one label of. A weight sent for a package comes back as
@@ -32523,6 +32922,8 @@ fn postage_api(action: &str, body: &str) -> Response {
         }
         package
     };
+    // A review sent back by its attempt alone is the kept one, whose balance has been filled since.
+    let kept = sent.get("recordIds").is_none() && sent["attempt"] == KEPT_REVIEW;
     let preview = |records: &[String], total: i64| {
         let packages: Vec<Value> = records.iter().filter(|r| **r != id('e')).map(|r| package(r)).collect();
         let excluded: Vec<Value> = records
@@ -32531,10 +32932,12 @@ fn postage_api(action: &str, body: &str) -> Response {
             .map(|r| json!({"recordId":r,"externalOrderReference":"SHOP-59","code":"ship-from","reason":"Order SHOP-59 has no single ship-from address.","nextAction":"Check its storage locations in Inventory."}))
             .collect();
         json!({
-            "attempt":"123e4567-e89b-42d3-a456-426614174000","digest":"f".repeat(64),"recordIds":records,
-            "packages":packages,"excluded":excluded,"packageCount":packages.len(),"totalCents":total,"currency":"USD",
+            "attempt":if records.contains(&id('7')) { KEPT_REVIEW } else { "123e4567-e89b-42d3-a456-426614174000" },
+            "digest":"f".repeat(64),"recordIds":records,"packages":packages,"excluded":excluded,"packageCount":packages.len(),"totalCents":total,"currency":"USD",
             "byService":[{"service":"First","count":1,"totalCents":73},{"service":"GroundAdvantage","count":1,"totalCents":total-73}],
-            "funding":if records.contains(&id('7')) {
+            "funding":if kept {
+                json!({"kind":"wallet","availableCents":600,"balanceAfterCents":600 - total})
+            } else if records.contains(&id('7')) {
                 json!({"kind":"wallet","availableCents":100,"balanceAfterCents":100 - total,"coversCount":1,"coversCents":73,"shortfallCents":total - 100})
             } else {
                 json!({"kind":"test"})
@@ -32698,6 +33101,8 @@ fn postage_api(action: &str, body: &str) -> Response {
         "preview" if records.contains(&id('6')) && sent.get("attempt").is_some() => {
             (StatusCode::BAD_REQUEST, Json(json!({"error":{"code":"validation_failed"}}))).into_response()
         }
+        "preview" if kept => Json(preview(&[id('a'), id('7')], 572)).into_response(),
+        "preview" if records.is_empty() => refusal(StatusCode::NOT_FOUND, "not_found", "No such review."),
         "preview" => Json(preview(&records, 572)).into_response(),
         // A batch of two hundred and fifty letters prints in three sheets of up to a hundred packages.
         "documents" if sent["attempt"] == "123e4567-e89b-42d3-a456-426614174222" => Json(json!({
@@ -33118,7 +33523,7 @@ async fn buying_labels_weighs_each_package_and_keeps_its_contents_weight_when_le
 }
 
 #[tokio::test]
-async fn buying_labels_asks_for_funds_once_and_buys_only_what_the_wallet_covers() {
+async fn buying_labels_says_what_is_short_and_buys_only_what_the_wallet_covers() {
     let pilot = Pilot::new().await;
     let uri = "/account/sales/shipments/postage";
     let (a, seven) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "7".repeat(64)));
@@ -33127,14 +33532,13 @@ async fn buying_labels_asks_for_funds_once_and_buys_only_what_the_wallet_covers(
         let (status, _, review) = pilot.send(post(uri, seller, &selected, false)).await;
         assert_eq!(status, StatusCode::OK, "{review}");
         let shown = text(&review);
-        assert!(shown.contains("Your wallet covers 1 of 2 labels. Add $4.72 to buy them all."), "{shown}");
+        assert!(shown.contains("Your wallet covers 1 of 2 labels. You need $4.72 more to buy them all."), "{shown}");
         // The button says what it buys: only the label the wallet covers.
         assert!(shown.contains("Buy 1 label for $0.73") && !shown.contains("Buy 2 labels"), "{shown}");
-        // Money cannot add funds yet, so nothing offers to: the page says it is coming.
-        assert!(shown.contains("Adding funds from the Money page is coming soon."), "{shown}");
+        // Neither may see orders, so Payments was not asked and nothing is said about adding funds.
         let page =
             review.split(r#"id="postage-page""#).nth(1).and_then(|page| page.split("</main>").next()).expect("the postage page");
-        assert!(!shown.contains("Add funds") && !page.contains("/account/desk/money"), "{page}");
+        assert!(!shown.to_lowercase().contains("add funds") && !page.contains("/account/desk/money"), "{page}");
         // Reviewing again submits the confirmation itself, so a weight edited but not yet updated
         // goes with it rather than the weights first reviewed, with or without a script.
         let button = review.split("<button").find(|button| button.contains("Review with my new balance")).expect("review again");
@@ -33152,9 +33556,84 @@ async fn buying_labels_asks_for_funds_once_and_buys_only_what_the_wallet_covers(
     let (_, _, done) = pilot.send(post(uri, "label_owner", &confirm, false)).await;
     let shown = text(&done);
     assert!(shown.contains("Your wallet covered 1 of 2 labels. Review the rest when your wallet covers them."), "{shown}");
-    assert!(shown.contains("Adding funds from the Money page is coming soon.") && shown.contains("Review 1 more label"));
+    assert!(shown.contains("Review 1 more label"), "{shown}");
     let page = done.split(r#"id="postage-page""#).nth(1).and_then(|page| page.split("</main>").next()).expect("the postage page");
-    assert!(!shown.contains("Add funds") && !page.contains("/account/desk/money"), "{page}");
+    assert!(!shown.to_lowercase().contains("add funds") && !page.contains("/account/desk/money"), "{page}");
+    assert!(list_calls(&pilot, FUNDINGS).is_empty());
+}
+
+#[tokio::test]
+async fn labels_the_balance_is_short_for_go_to_add_funds_and_back_to_the_same_review() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage";
+    let (a, seven) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "7".repeat(64)));
+    let chosen = format!("order={a}&order={seven}&weighed={a}&weight=0.7&weighed={seven}&weight=4.2");
+    let (_, _, review) = pilot.send(post(uri, "funder", &format!("step=review&{chosen}"), false)).await;
+    let form = review.split("<form").find(|form| form.contains(r#"name="step" value="buy""#)).expect("the buy form");
+    let owner = hidden_id(form);
+    let button = review.split("<button").find(|button| button.contains("Add funds")).expect("Add funds");
+    assert!(button.contains(r#"name="step" value="funds""#) && button.contains(&format!(r#"form="{owner}""#)), "{button}");
+    // Enter in a weight presses the form's first button, which reviews again and never leaves the page.
+    let again = review.find("Review with my new balance").unwrap();
+    assert!(again < review.find(r#"value="funds""#).unwrap(), "{review}");
+
+    // The amount short is worked out again from the weights sent, and only the attempt travels.
+    for script in [false, true] {
+        let (status, headers, _) = pilot.send(post(uri, "funder", &format!("step=funds&{chosen}"), script)).await;
+        let (sent, to) = if script {
+            (StatusCode::NO_CONTENT, &headers["corten-location"])
+        } else {
+            (StatusCode::SEE_OTHER, &headers[header::LOCATION])
+        };
+        assert_eq!((status, to.to_str().unwrap()), (sent, &*format!("{ADD_FUNDS}?need=4.72&labels={KEPT_REVIEW}")));
+    }
+    let sent = list_calls(&pilot, "/api/marketplace/account/sales/channel-postage/preview").pop().unwrap();
+    assert!(sent.contains("0.7") && sent.contains("4.2"), "{sent}");
+    let (_, _, page) = pilot.send(get(&format!("{ADD_FUNDS}?need=4.72&labels={KEPT_REVIEW}"), Some("funder"))).await;
+    assert!(text(&page).contains("You need $4.72 more to buy all of these labels."), "{page}");
+    assert!(page.contains(r#"value="5.00""#), "one payment adds at least $5.00: {page}");
+    let back = page.split("<form").find(|form| form.contains("Back to your labels")).expect("the way back");
+    assert!(back.contains(&format!(r#"action="{uri}""#)) && hidden(back, "batch") == KEPT_REVIEW, "{back}");
+    assert!(back.contains(r#"name="step" value="resume""#), "{back}");
+
+    // The way back asks for the kept review by its attempt alone, and says the balance it has now.
+    let (status, _, resumed) = pilot.send(post(uri, "funder", &format!("step=resume&batch={KEPT_REVIEW}"), false)).await;
+    assert_eq!(status, StatusCode::OK, "{resumed}");
+    let shown = text(&resumed);
+    assert!(shown.contains("Buy 2 labels for $5.72") && !shown.contains("You need"), "{shown}");
+    assert!(resumed.contains(&format!(r#"name="order" value="{seven}""#)), "{resumed}");
+    let asked = list_calls(&pilot, "/api/marketplace/account/sales/channel-postage/preview").pop().unwrap();
+    assert!(asked.ends_with(&format!(r#"{{"attempt":"{KEPT_REVIEW}"}}"#)), "{asked}");
+    // Labels bought meanwhile: their batch, never the review again.
+    let bought = "123e4567-e89b-42d3-a456-426614174000";
+    let (status, headers, _) = pilot.send(post(uri, "funder", &format!("step=resume&batch={bought}"), false)).await;
+    assert_eq!((status, headers[header::LOCATION].to_str().unwrap()), (StatusCode::SEE_OTHER, &*format!("{uri}?batch={bought}")));
+    for gone in ["123e4567-e89b-42d3-a456-426614174999", "nope"] {
+        let (_, _, page) = pilot.send(post(uri, "funder", &format!("step=resume&batch={gone}"), false)).await;
+        assert!(text(&page).contains("Your choice of orders is no longer saved. Choose them again."), "{gone}: {page}");
+    }
+
+    // A batch left short offers it too, and goes back to the batch.
+    let confirm =
+        format!("step=buy&order={a}&order={seven}&batch=123e4567-e89b-42d3-a456-426614174000&digest={}", "b".repeat(64));
+    let (_, _, done) = pilot.send(post(uri, "funder", &confirm, false)).await;
+    assert!(done.contains(&format!(r#"href="{ADD_FUNDS}?labels={bought}""#)), "{done}");
+
+    // One who may not add funds is told who can; an account that cannot is told nothing about it, and
+    // pressing a button from an older page only reviews again.
+    let (_, _, clerk) = pilot.send(post(uri, "label_clerk", &format!("step=review&{chosen}"), false)).await;
+    assert!(text(&clerk).contains("Ask the account owner to add funds.") && !clerk.contains(ADD_FUNDS), "{clerk}");
+    assert!(!clerk.contains(r#"value="funds""#), "{clerk}");
+    let (status, _, page) = pilot.send(post(uri, "label_clerk", &format!("step=funds&{chosen}"), false)).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for session in ["funder_off", "funder_down"] {
+        for body in [format!("step=review&{chosen}"), confirm.clone()] {
+            let (_, _, page) = pilot.send(post(uri, session, &body, false)).await;
+            let shown = text(main_of(&page));
+            assert!(shown.contains("wallet cover") && !shown.to_lowercase().contains("add funds"), "{session}: {shown}");
+            assert!(!page.contains(ADD_FUNDS) && !page.contains(r#"value="funds""#), "{session}: {page}");
+        }
+    }
 }
 
 #[tokio::test]

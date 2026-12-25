@@ -215,6 +215,7 @@ pub mod url {
     pub use account_home::AccountHome;
     pub use account_select::AccountSelect;
     pub use accounts::{Account, AccountLive, AccountReviewReport};
+    pub use add_funds::{AddFunds, AddedFunds, AddedFundsStatus};
     pub use addresses::{AddressArchive, AddressDefault, AddressUpdate, ShippingAddresses};
     pub use agent_consent::AgentConsent;
     pub use agents::{AgentMandate, AgentPage, AgentRevoke, AgentWebhookDisable, Agents};
@@ -1190,6 +1191,38 @@ pub mod url {
         pub struct Money {
             #[route(query)]
             pub place: crate::money::Place,
+        }
+    }
+
+    /// Add funds: a card payment into the prepaid balance (see `add_funds`), with Stripe's fields on
+    /// the payment's page. Every handler takes a `Funder`.
+    #[corten::routes(state = crate::app::Shared, area = AddFunds, caller = crate::auth::Funder)]
+    pub mod add_funds {
+        /// The amount, then its fee and total; Continue posts to it and starts the payment.
+        #[derive(Clone, Debug, Default)]
+        #[route("/account/desk/money/add", get = crate::add_funds::page, post = crate::add_funds::start)]
+        pub struct AddFunds {
+            #[route(query)]
+            pub place: crate::add_funds::Place,
+        }
+
+        /// The payment: Stripe's fields while it can be paid, then what became of it.
+        #[derive(Clone, Debug)]
+        #[route("/account/desk/money/add/{id}", get = crate::add_funds::funding)]
+        pub struct AddedFunds<'a> {
+            pub id: &'a str,
+            #[route(query)]
+            pub place: crate::add_funds::Return,
+        }
+
+        /// The payment's status part, read again while it settles (`ReadAgain::from`), so its `get`
+        /// answers the runtime with a patch.
+        #[derive(Clone, Debug)]
+        #[route("/account/desk/money/add/{id}/status", get = crate::add_funds::status, patches)]
+        pub struct AddedFundsStatus<'a> {
+            pub id: &'a str,
+            #[route(query)]
+            pub watch: crate::add_funds::Watch,
         }
     }
 
@@ -2272,6 +2305,7 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
             url::sell_list::area(area, shared.clone()).components(views::SELL_LIST).deadline(crate::listing_new::DEADLINE)
         })
         .area(|area| url::money::area(area, shared.clone()).components(views::MONEY))
+        .area(|area| url::add_funds::area(area, shared.clone()).components(views::ADD_FUNDS).policy(stripe))
         .area(|area| url::payout::area(area, shared.clone()).components(views::PAYOUT))
         // Stripe's Connect sign-in reports back through a popup, which `same-origin` cuts off
         // (todd-skelton/corten#318); the rest of the app keeps `same-origin`.
@@ -2280,8 +2314,8 @@ pub(super) fn app_with_middleware<M: corten::middleware::Middleware>(config: Con
                 .components(views::PAYOUT_SETUP)
                 .policy(|p| stripe_connect(p).allow_cross_origin_opener())
         })
-        // Stripe.js and its fields are allowed on the checkout page (above), the payment pages and the
-        // saved payment methods only (todd-skelton/corten#275).
+        // Stripe.js and its fields are allowed on the checkout page and Add funds (above), the payment
+        // pages and the saved payment methods only (todd-skelton/corten#275).
         .area(|area| url::payments::area(area, shared.clone()).components(views::PAYMENT).policy(stripe))
         .area(|area| url::guest_payments::area(area, shared.clone()).components(views::GUEST_PAYMENT).policy(stripe))
         .area(|area| url::guest_claims::area(area, shared.clone()).components(views::GUEST_CLAIM))

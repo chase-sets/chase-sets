@@ -531,6 +531,8 @@ pub struct Screen {
     pub verify_email: Option<String>,
     /// The card entry the payment step draws, while Pay now would pay a new card.
     pub card: Option<DeferredCard>,
+    /// Add funds for what the balance is short of paying the order alone, while the account can.
+    pub add_funds: Option<crate::add_funds::Place>,
     pub place: Place,
 }
 
@@ -585,6 +587,22 @@ fn deferred_card(screen: &Screen, key: &str) -> Option<DeferredCard> {
     })
 }
 
+/// What the buyer's balance is short of `total`, the order before any card fee, while Pay now would
+/// still take their balance.
+fn balance_short(screen: &Screen, total: Option<&str>) -> Option<i64> {
+    let balance = platform::money::cents(screen.wallet.as_ref()?.balance())?;
+    let withheld = screen.payment.as_ref().is_none_or(|payment| !payment.unavailable_reason_details.is_empty());
+    let open = !withheld
+        && !screen.offer
+        && !screen.guest
+        && screen.session.payment_id.is_none()
+        && !screen.expired
+        && !screen.ambiguous
+        && screen.verify_email.is_none();
+    let short = platform::money::cents(total?)? - balance.max(0);
+    (open && short > 0).then_some(short)
+}
+
 /// What Stripe's fields start with: the session's contact and delivery address
 /// (`paymentElementDefaultValues`); none without an email.
 fn card_defaults(session: &CheckoutSession) -> Option<crate::payment::Defaults> {
@@ -592,7 +610,7 @@ fn card_defaults(session: &CheckoutSession) -> Option<crate::payment::Defaults> 
     let address = session.shipping_address.as_ref()?;
     let email = address.email.as_deref().map(str::trim).filter(|e| !e.is_empty())?;
     Some(Defaults {
-        billing_details: BillingDetails {
+        billing_details: Some(BillingDetails {
             email: email.to_owned(),
             name: Some(address.name.clone()),
             address: Some(BillingAddress {
@@ -603,14 +621,14 @@ fn card_defaults(session: &CheckoutSession) -> Option<crate::payment::Defaults> 
                 postal_code: address.postal_code.clone(),
                 country: address.country.clone(),
             }),
-        },
+        }),
     })
 }
 
 /// What Stripe's fields start with for a guest whose session has no email yet: Auth's contact.
 fn contact_defaults((email, name): (&str, &str)) -> crate::payment::Defaults {
     use crate::payment::{BillingDetails, Defaults};
-    Defaults { billing_details: BillingDetails { email: email.to_owned(), name: Some(name.to_owned()), address: None } }
+    Defaults { billing_details: Some(BillingDetails { email: email.to_owned(), name: Some(name.to_owned()), address: None }) }
 }
 
 /// What the reads found, before the page is worked out.
@@ -867,6 +885,7 @@ impl Screen {
             ambiguous: false,
             verify_email: None,
             card: None,
+            add_funds: None,
             place,
         }
     }
@@ -1109,7 +1128,11 @@ async fn render(
         let id = session.payment_id.as_deref()?;
         recorded_payment(&caller, id).await
     };
-    let (wallet, addresses, instruments, recorded_payment) = tokio::join!(wallet, addresses, instruments, recorded);
+    let funds = async {
+        let open = !offer && !guest && !expired && session.payment_id.is_none();
+        open && crate::add_funds::offered(config, headers, actor).await
+    };
+    let (wallet, addresses, instruments, recorded_payment, funds) = tokio::join!(wallet, addresses, instruments, recorded, funds);
     // Payments' quote for the preview's total, the wallet's balance applied (`loadPaymentPreview`),
     // or once the orders exist for the quote they were bound to.
     let total = session
@@ -1159,6 +1182,8 @@ async fn render(
         email_verification::sign_in_href(&url::BuyCheckout { id, place: Place::default() }.href(), Purpose::PayCheckout)
     });
     screen.card = card_key(config).and_then(|key| deferred_card(&screen, key));
+    let short = balance_short(&screen, total.as_deref()).filter(|_| funds);
+    screen.add_funds = short.map(|short| crate::add_funds::Place::checkout(id, short));
     let t: CheckoutMsg = req.t();
     let description = if screen.session.payment_id.is_some() {
         t.confirmation_summary_description()

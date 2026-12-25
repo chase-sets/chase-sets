@@ -114,7 +114,7 @@ function buttons(scope, label, off) {
  */
 export async function mount(target, parts, key, secret, defaults, couldNotLoad, signal) {
   const state = kept();
-  state.email = defaults.billingDetails.email.trim();
+  state.email = defaults.billingDetails?.email.trim() ?? "";
   let late = false;
   const deadline = setTimeout(() => {
     late = true;
