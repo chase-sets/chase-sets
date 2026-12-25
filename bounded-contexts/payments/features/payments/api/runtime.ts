@@ -17,7 +17,12 @@ import {
   type ProviderWebhookTelemetry,
   type ProviderWebhookTelemetryEvent,
 } from "@chase-sets/http/provider-errors";
-import { decideWebhookPayment, paymentWebhookErrorFromUnknown, paymentWebhookFailureCause } from "./webhook-errors";
+import {
+  decideWebhookPayment,
+  PaymentWebhookInvariant,
+  paymentWebhookErrorFromUnknown,
+  paymentWebhookFailureCause,
+} from "./webhook-errors";
 import {
   paymentLockKey,
   withPaymentLock,
@@ -100,6 +105,7 @@ import {
   markSavedCheckoutInstrumentRemoved,
   removeSavedCheckoutInstrumentForAgentGrant,
   markPaymentCreationReservationInactive,
+  restorePaymentCreationReservation,
   recordSavedCheckoutInstrumentAudit,
   recordRevokedAgentGrant,
   recordSavedCheckoutSetupSession,
@@ -1673,6 +1679,10 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           }
 
           await lock(`account:${payment.buyer_account_id}`);
+          const capturedAfterFailure = result.outcome === "captured" && payment.status === "failed";
+          if (capturedAfterFailure) {
+            await assertOnlyPaymentForOrders({ db, eventStore }, payment);
+          }
           const outcome = await commandHandler({
             streamId: `payments.payment-${payment.payment_id}`,
             command,
@@ -1682,6 +1692,12 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             await markPaymentCreationReservationInactive(db, {
               paymentId: payment.payment_id,
               status: result.outcome === "failed" ? "failed" : "released",
+              updatedAt: result.occurredAt,
+            });
+          }
+          if (capturedAfterFailure) {
+            await restorePaymentCreationReservation(db, {
+              paymentId: payment.payment_id,
               updatedAt: result.occurredAt,
             });
           }
@@ -3331,7 +3347,16 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 context,
               });
               break;
-            case "payment-captured":
+            case "payment-captured": {
+              const capturedAfterFailure = state.status === "failed";
+              if (capturedAfterFailure) {
+                try {
+                  await assertOnlyPaymentForOrders(deps, payment);
+                } catch (error) {
+                  if (!(error instanceof PaymentsDomainError)) throw error;
+                  throw new PaymentWebhookInvariant("RecordPaymentCapture:validation_failed");
+                }
+              }
               if (webhookEvent.savedPaymentMethod) {
                 const customer =
                   webhookEvent.savedPaymentMethod.providerCustomerReference ??
@@ -3362,7 +3387,14 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 },
                 context,
               });
+              if (capturedAfterFailure) {
+                await restorePaymentCreationReservation(deps.db, {
+                  paymentId: payment.payment_id,
+                  updatedAt: webhookEvent.occurredAt,
+                });
+              }
               break;
+            }
             case "payment-failed":
               await commandHandler({
                 streamId,
@@ -3661,6 +3693,8 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         }
       }
 
+      // A failed payment that was captured after all is recorded only when no other payment is open for its orders.
+      payments.sort((left, right) => Number(left.status === "failed") - Number(right.status === "failed"));
       let open = false;
       for (const payment of payments) {
         if (unreachable) break;
@@ -3784,6 +3818,24 @@ async function loadOrdersForNewPayment(db: PgQueryable, orderIds: readonly Order
     if (earlier.length === 0) throw new PaymentsDomainError("The time to pay for this order has passed.");
   }
   return orders;
+}
+
+/** An order takes one captured payment. After a failure the buyer can have started another one. */
+async function assertOnlyPaymentForOrders(
+  { db, eventStore }: Pick<PaymentRuntimeDeps, "db" | "eventStore">,
+  payment: PaymentDetailRow,
+) {
+  const { repository } = paymentAggregate(eventStore);
+  for (const orderId of payment.order_ids) {
+    for (const id of await listPaymentIdsForOrderDeadline(db, orderId, payment.buyer_account_id)) {
+      if (id === payment.payment_id) continue;
+      const { status } = (await repository.load(`payments.payment-${id}`)).state;
+      assert(
+        status === "failed" || status === "cancelled",
+        "This payment was captured after it failed and its orders have another payment.",
+      );
+    }
+  }
 }
 
 function verifiedProviderResult(payment: PaymentDetailRow, result: ProcessorPaymentReconciliationResult | null) {

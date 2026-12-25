@@ -634,6 +634,29 @@ export async function markPaymentCreationReservationInactive(
   );
 }
 
+/** A payment captured after it failed holds its orders again, so another payment for them finds it. */
+export async function restorePaymentCreationReservation(
+  db: PgQueryable,
+  params: Readonly<{ paymentId: string; updatedAt: string }>,
+) {
+  await db.query(
+    `UPDATE payments_payment_creation_reservations AS reservation
+     SET status = 'active',
+         updated_at = $2
+     WHERE payment_id = $1
+       AND status = 'failed'
+       AND NOT EXISTS (
+         SELECT 1 FROM payments_payment_creation_reservations AS other
+         WHERE other.status = 'active'
+           AND ((other.buyer_account_id = reservation.buyer_account_id
+                 AND other.order_set_key = reservation.order_set_key)
+             OR (other.source_context = reservation.source_context
+                 AND other.source_reference_id = reservation.source_reference_id))
+       )`,
+    [params.paymentId, params.updatedAt],
+  );
+}
+
 export async function listPaymentCreationReservationsForSweep(
   db: PgQueryable,
   params: Readonly<{ staleBefore: string; limit?: number }>,

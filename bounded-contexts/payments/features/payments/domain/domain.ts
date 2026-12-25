@@ -1095,7 +1095,7 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
         return [];
       }
       assert(state.status !== "cancelled", "Cancelled payments cannot be captured.");
-      assert(state.status !== "failed", "Failed payments cannot be captured.");
+      if (state.status === "failed") assertCapturableAfterFailure(state);
       assert(state.status !== "partially-refunded", "Refunded payments cannot be captured.");
       assert(state.status !== "refunded", "Refunded payments cannot be captured.");
       assert(state.status !== "disputed", "Disputed payments cannot be captured.");
@@ -1816,3 +1816,14 @@ export const evolvePayment: AggregateEvolver<PaymentState, PaymentEvent> = (stat
       return assertNever(event);
   }
 };
+
+/** The processor can still take the money after it reported a failure, as when a declined buyer tries another card. */
+function assertCapturableAfterFailure(state: PaymentState) {
+  assert(state.capturedAt === null, "This payment was already captured.");
+  assert(state.failureCode !== "payment_creation_rejected", "The processor never accepted this payment.");
+  // The buyer's account balance went back to them when the payment failed, so it no longer covers its part.
+  assert(
+    compareMoney(state.balanceCreditAmount, "0.00") === 0,
+    "This payment was captured after it failed and its account balance was returned to the buyer.",
+  );
+}

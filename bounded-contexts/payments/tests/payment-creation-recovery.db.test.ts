@@ -203,6 +203,9 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     readSession = () => {
       throw new Error("Unexpected Session read");
     },
+    readIntent = () => {
+      throw new Error("Unexpected PaymentIntent read");
+    },
     loopback,
     balanceCreditResolver = wallet(),
     db = pools.payments,
@@ -215,6 +218,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     token?: () => Response | Promise<Response>;
     lookup?: () => Response | Promise<Response>;
     readSession?: () => Response | Promise<Response>;
+    readIntent?: () => Response | Promise<Response>;
     loopback?: string;
     balanceCreditResolver?: BalanceCreditResolver;
     db?: PgTransactionalPool;
@@ -230,6 +234,7 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       if (url.includes("/confirmation_tokens/")) return token();
       if (url.includes("/payment_intents/search")) return lookup();
       if (init.method === "GET" && url.endsWith("/checkout/sessions/cs_synthetic_creation")) return readSession();
+      if (init.method === "GET" && url.endsWith("/payment_intents/pi_syntheticCreation")) return readIntent();
       if (init.method !== "POST") throw new Error("Unexpected provider read");
       const body = String(init.body);
       const request = { body, key: new Headers(init.headers).get("Idempotency-Key"), form: new URLSearchParams(body) };
@@ -322,6 +327,18 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       created: at,
       type: "payment_intent.succeeded",
       data: { object: { ...intent(id, "succeeded"), object: "payment_intent", amount: 15_00, currency: "usd" } },
+    });
+    const digest = createHmac("sha256", webhookSecret).update(`${at}.${rawBody}`).digest("hex");
+    return { rawBody, signatureHeader: `t=${at},v1=${digest}` };
+  }
+
+  function signedDecline(id: string, ref: string) {
+    const at = Math.floor(Date.now() / 1000);
+    const rawBody = JSON.stringify({
+      id: "evt_synthetic_decline",
+      created: at,
+      type: "payment_intent.payment_failed",
+      data: { object: { ...intent(id, "requires_payment_method", ref), object: "payment_intent" } },
     });
     const digest = createHmac("sha256", webhookSecret).update(`${at}.${rawBody}`).digest("hex");
     return { rawBody, signatureHeader: `t=${at},v1=${digest}` };
@@ -1004,6 +1021,61 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     expect(await hold(id)).toMatchObject({ status: "released", release_reason: "payment-captured" });
     expect((await walletEvents()).filter((event) => event.payload.direction === "debit")).toHaveLength(1);
     expect(posts).toHaveLength(1);
+  });
+
+  it.each(["alone", "after another payment started"] as const)("captures a declined payment %s", async (scenario) => {
+    const failed = "payments.payment-failed";
+    const { input, posts, services } = fixture({
+      reply: (request) =>
+        Response.json(
+          intent(
+            request.form.get("metadata[payment_id]")!,
+            "processing",
+            posts.length === 1 ? "pi_syntheticCreation" : "pi_syntheticNext",
+          ),
+        ),
+      readIntent: () => Response.json({ id: "pi_syntheticCreation", status: "requires_payment_method" }),
+    });
+    const reservations = async () =>
+      (
+        await pools.payments.query<{ payment_id: string; status: string }>(
+          "SELECT payment_id, status FROM payments_payment_creation_reservations ORDER BY created_at, payment_id",
+        )
+      ).rows;
+    const request = { ...(await input("0.00")), ...newCard };
+    const { payment_id: id } = await services.createAccountPayment(request, context);
+    await expect(services.processWebhook(signedDecline(id, "pi_syntheticCreation"), context)).resolves.toMatchObject({
+      ignored: false,
+    });
+    await projectPayment(id);
+    expect(await reservations()).toEqual([{ payment_id: id, status: "failed" }]);
+
+    if (scenario === "alone") {
+      await expect(services.processWebhook(signedCapture(id), context)).resolves.toMatchObject({ ignored: false });
+      await projectPayment(id);
+      expect(await history(id)).toEqual([created, attached, published, failed, captured]);
+      expect(await reservations()).toEqual([{ payment_id: id, status: "active" }]);
+      await expect(
+        services.createAccountPayment({ ...request, sourceReferenceId: "chk_synthetic_next" }, context),
+      ).rejects.toMatchObject({ code: "active_payment_exists_for_order_set" });
+      expect(posts).toHaveLength(1);
+      return;
+    }
+
+    const { payment_id: next } = await services.createAccountPayment(
+      { ...request, sourceReferenceId: "chk_synthetic_next", confirmationTokenId: "ctoken_synthetic_next" },
+      context,
+    );
+    expect(next).not.toBe(id);
+    await expect(services.processWebhook(signedCapture(id), context)).resolves.toMatchObject({
+      ignored: true,
+      failure_class: "handler-failure",
+    });
+    expect(await history(id)).toEqual([created, attached, published, failed]);
+    expect(await reservations()).toEqual([
+      { payment_id: id, status: "failed" },
+      { payment_id: next, status: "active" },
+    ]);
   });
 
   it.each(["account", "guest"] as const)("payment-create-recipe-has-no-caller-text: %s", async (target) => {

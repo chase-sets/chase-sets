@@ -144,6 +144,21 @@ to retry by hand.
 2. Cancel the order through support only when Payments confirms that the
    processor holds no payment that can still be captured.
 
+## Captured Payment That Payments Does Not Record
+
+The processor holds the buyer's money and Payments has not recorded the
+capture. The result of the `payments` reconciliation run
+(`payments_reconciliation_runs`) lists the payment with one of these reasons on
+every pass until it is settled. Do not ask the buyer to pay again.
+
+1. "This payment was captured after it failed and its orders have another
+   payment." Find the other payment of the order. If that one ends without a
+   capture, the next pass records this one by itself. If both are captured, the
+   buyer paid twice: escalate to Payments to return one of them.
+2. "This payment was captured after it failed and its account balance was
+   returned to the buyer." The capture covers only part of the order. Escalate
+   to Payments.
+
 ## Missing Or Failed Downstream Handoff Procedure
 
 1. Start from Checkout confirmation/handoff evidence:

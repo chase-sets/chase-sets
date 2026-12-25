@@ -415,7 +415,7 @@ function createProcessorGateway() {
       outcome: "cancelled" as const,
       occurredAt: "2026-07-12T00:00:00.000Z",
     })),
-    retrievePaymentResult: vi.fn(async () => null),
+    retrievePaymentResult: vi.fn<PaymentProcessorGateway["retrievePaymentResult"]>(async () => null),
     closePayment: vi.fn<PaymentProcessorGateway["closePayment"]>(async () => null),
     retrievePaymentResultByPaymentId: vi.fn(async () => null),
     createRefund: vi.fn<PaymentProcessorGateway["createRefund"]>(async () => {
@@ -847,6 +847,14 @@ function createOrderInputDb(
           return { rows: [row] };
         }
         if (sql.includes("SET release_pending")) return { rows: [] };
+        if (sql.includes("SET status = 'active'")) {
+          const orderKey = row && orderReservationKey(row.buyer_account_id, row.order_set_key);
+          if (row?.status === "failed" && orderKey && !reservations.has(`order:${orderKey}`)) {
+            row.status = "active";
+            reservations.set(`order:${orderKey}`, row);
+          }
+          return { rows: [] };
+        }
         if (row) row.status = params?.[1] === "released" ? "released" : "failed";
         for (const [key, reservation] of reservations) {
           if (reservation.payment_id === params?.[0] && key.startsWith("order:")) reservations.delete(key);
@@ -4729,6 +4737,147 @@ describe("payment runtime", () => {
       await expect(services.reconcileOrderPaymentBeforeDeadline(order, context)).resolves.toBe("not-captured");
       expect(processorGateway.closePayment).toHaveBeenCalledTimes(1);
     }
+  });
+
+  describe("a payment the processor captures after it failed", () => {
+    async function declinedPayment() {
+      const { eventStore, readAllEvents } = createInMemoryEventStore();
+      const processorGateway = createProcessorGateway();
+      const paymentsById = new Map<string, Record<string, unknown>>();
+      let paymentIds: string[] = [];
+      let toReconcile: Record<string, unknown>[] = [];
+      const { db } = createReconciliationDb({
+        paymentById: (paymentId) => paymentsById.get(paymentId) ?? null,
+        activePaymentIdsForOrder: () => paymentIds,
+        paymentsNeedingReconciliation: () => toReconcile,
+      });
+      const services = createPaymentRuntime({
+        eventStore,
+        checkpointStore: createCheckpointStore(),
+        db: db as never,
+        processorGateway,
+      });
+      const input = {
+        accountId: "acc_buyer" as never,
+        orderIds: ["ord_1" as never],
+        paymentMethodCategory: "card" as const,
+      };
+      const status = await services.getCheckoutStatus(input);
+      const start = async () => {
+        const payment = await services.createAccountPayment(
+          { ...input, marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint },
+          context,
+        );
+        paymentsById.set(payment.payment_id, payment);
+        if (!paymentIds.includes(payment.payment_id)) paymentIds.push(payment.payment_id);
+        return payment;
+      };
+      const provider = (payment: Awaited<ReturnType<typeof start>>, processorStatus: string) => ({
+        processorName: "stripe",
+        processorPaymentKind: payment.processor_payment_kind,
+        processorPaymentReference: payment.processor_payment_reference,
+        internalPaymentId: payment.payment_id,
+        processorStatus,
+        occurredAt: "2026-04-29T01:00:00.000Z",
+      });
+      const webhook = async (event: Record<string, unknown>) => {
+        processorGateway.parseWebhook.mockResolvedValue(event as never);
+        return services.processWebhook({ rawBody: "{}", signatureHeader: "sig" }, context);
+      };
+      const payment = await start();
+      toReconcile = [payment];
+      await webhook({
+        ...provider(payment, "requires_payment_method"),
+        eventId: "evt_declined",
+        kind: "payment-failed",
+        failureCode: "card_declined",
+        failureMessage: "Declined",
+      });
+      const captured = provider(payment, "succeeded");
+      processorGateway.retrievePaymentResult.mockImplementation(async (reference) =>
+        reference === payment.processor_payment_reference ? ({ ...captured, outcome: "captured" } as never) : null,
+      );
+      return {
+        payment,
+        services,
+        start,
+        provider,
+        webhook,
+        processorGateway,
+        captureWebhook: () => webhook({ ...captured, eventId: "evt_captured", kind: "payment-captured" }),
+        scan: () => services.scanPaymentsNeedingReconciliation({ limit: 10 }, context),
+        events: () => readAllEvents().map((event) => [event.eventType, event.payload.paymentId]),
+      };
+    }
+
+    it.each(["webhook", "reconciliation"] as const)(
+      "is recorded once from a %s and holds its orders again",
+      async (source) => {
+        const { payment, start, captureWebhook, scan, events } = await declinedPayment();
+
+        if (source === "webhook") {
+          await expect(captureWebhook()).resolves.toEqual({ received: true, ignored: false });
+        } else {
+          await expect(scan()).resolves.toMatchObject({ checked: 1, repaired: 1, attention: 0 });
+        }
+
+        await expect(scan()).resolves.toMatchObject({ checked: 1, repaired: 0, attention: 0 });
+        expect(events().slice(-2)).toEqual([
+          ["payments.payment-failed", payment.payment_id],
+          ["payments.payment-captured", payment.payment_id],
+        ]);
+        await expect(start()).resolves.toMatchObject({ payment_id: payment.payment_id });
+      },
+    );
+
+    it("waits for an operator while its orders have another payment", async () => {
+      const { payment, start, captureWebhook, scan, events } = await declinedPayment();
+      const next = await start();
+      expect(next.payment_id).not.toBe(payment.payment_id);
+      const before = events();
+
+      await expect(captureWebhook()).resolves.toEqual({
+        received: true,
+        ignored: true,
+        failure_class: "handler-failure",
+      });
+      await expect(scan()).resolves.toMatchObject({
+        repaired: 0,
+        attention_items: [
+          {
+            payment_id: payment.payment_id,
+            reason: "This payment was captured after it failed and its orders have another payment.",
+          },
+        ],
+      });
+      expect(events()).toEqual(before);
+    });
+
+    it("is recorded at the deadline after the other payment ends", async () => {
+      const { payment, services, start, provider, processorGateway, events } = await declinedPayment();
+      const next = await start();
+      const waiting = { ...provider(next, "requires_payment_method"), outcome: "pending" };
+      const lookUp = processorGateway.retrievePaymentResult.getMockImplementation()!;
+      processorGateway.retrievePaymentResult.mockImplementation(async (reference) =>
+        reference === next.processor_payment_reference ? (waiting as never) : lookUp(reference),
+      );
+      processorGateway.closePayment.mockResolvedValue({
+        closed: true,
+        result: { ...waiting, processorStatus: "canceled", outcome: "cancelled" },
+      } as never);
+
+      await expect(
+        services.reconcileOrderPaymentBeforeDeadline(
+          { orderId: "ord_1", buyerAccountId: "acc_buyer", paymentId: next.payment_id },
+          context,
+        ),
+      ).resolves.toBe("captured");
+      expect(events().slice(-2)).toEqual([
+        ["payments.payment-cancelled", next.payment_id],
+        ["payments.payment-captured", payment.payment_id],
+      ]);
+      expect(processorGateway.closePayment).toHaveBeenCalledExactlyOnceWith(next.processor_payment_reference);
+    });
   });
 
   it("ends a payment Ordering never learned of once it had time to", async () => {
