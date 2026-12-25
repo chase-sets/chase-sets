@@ -1,4 +1,5 @@
 import {
+  createFulfillmentChannelLabelPurchaseReconciliationRunners,
   createFulfillmentPostageOperationReconciliationRunners,
   createFulfillmentPostageLabelVoidReconciliationRunners,
   createFulfillmentReturnShipmentDeadlineSweepRunners,
@@ -102,6 +103,7 @@ export const module = {
   workerJobFactories: {
     createFulfillmentPostageOperationReconciliationRunners,
     createFulfillmentPostageLabelVoidReconciliationRunners,
+    createFulfillmentChannelLabelPurchaseReconciliationRunners,
     createFulfillmentReturnShipmentDeadlineSweepRunners,
     createFulfillmentReturnLabelPurchaseReconciliationRunners,
     createFulfillmentSupportReturnLabelRunners,

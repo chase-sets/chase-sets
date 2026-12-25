@@ -130,6 +130,7 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
       claim_token: randomUUID(),
       claim_expires_at: new Date(now + 60_000).toISOString(),
       lifecycle_generation: row.lifecycle_generation + 1,
+      updated_at: new Date(now).toISOString(),
     }) as ClaimedPostageOperation;
   };
   /** Closes a label's purchase and the holds of the orders it was combined with. */
@@ -201,7 +202,7 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
     async release(held) {
       const row = rows.get(held.operation_id);
       if (row?.claim_token === held.claim_token && row.lifecycle_generation === held.lifecycle_generation)
-        save({ ...row, claim_token: null, claim_expires_at: null });
+        save({ ...row, claim_token: null, claim_expires_at: null, updated_at: clock().toISOString() });
     },
     async transition(input) {
       const row = rows.get(input.claim.operation_id);
@@ -223,6 +224,7 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
         provider_result_json: input.providerResult ?? row.provider_result_json,
         closed_reason: input.closedReason ?? row.closed_reason,
         completed_at: input.completedAt ?? row.completed_at,
+        updated_at: clock().toISOString(),
       });
     },
     async expireInvoking(operationId) {
@@ -235,6 +237,7 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
         closed_reason: "invocation-outcome-unknown",
         claim_token: null,
         claim_expires_at: null,
+        updated_at: clock().toISOString(),
       });
     },
     byDigests: async ({ tenantId, sellerAccountId, keyDigests }) =>
@@ -298,6 +301,26 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
             (row.status === "reserved" || row.status === "provider-succeeded"),
         )
         .slice(0, limit),
+    /** Like the ledger query: what each status waits before it is listed, longest untouched first. */
+    async unfinishedPurchases({ providerName, providerMode, limit }) {
+      const now = clock().getTime();
+      const since = (at: string | null) => (at ? now - new Date(at).getTime() : 0);
+      const minutes = 60_000;
+      return [...rows.values()]
+        .filter(
+          (row) =>
+            row.subject_kind === "channel-fulfillment-record" &&
+            row.operation_kind === "purchase-usps-label" &&
+            row.provider_name === providerName &&
+            row.provider_mode === providerMode &&
+            ((row.status === "provider-succeeded" && since(row.updated_at) > 5 * minutes) ||
+              (row.status === "ambiguous" &&
+                since(row.updated_at) > (since(row.created_at) < 24 * 60 * minutes ? 5 : 6 * 60) * minutes) ||
+              (row.status === "invoking" && since(row.claim_expires_at) > 5 * minutes)),
+        )
+        .sort((a, b) => a.updated_at.localeCompare(b.updated_at) || a.operation_id.localeCompare(b.operation_id))
+        .slice(0, limit);
+    },
   };
   return {
     operations,
@@ -3331,5 +3354,336 @@ describe("weighed packages and label sheets", () => {
     expect((await post("/labels", { attempt: randomUUID(), size: "4x6", mode: "test" })).status).toBe(404);
     expect((await post("/labels", { attempt: preview.attempt, size: "4x6", mode: "sandbox" })).status).toBe(400);
     expect((await post("/labels", { attempt: preview.attempt, size: "4x6" })).status).toBe(400);
+  });
+});
+
+describe("label purchases no request of the seller's finished", () => {
+  const minutes = 60_000;
+  const hours = 60 * minutes;
+  const nothing = { checked: 0, finished: 0, waiting: 0, failed: 0, problems: [] };
+
+  /** A wallet that records each charge it makes, and can fail, answer slowly or say no hold was left. */
+  function chargedWallet() {
+    const money = wallet(100_000);
+    const charges: LabelFundingHold[] = [];
+    let asks = 0;
+    let fails = (_hold: LabelFundingHold) => false;
+    let gate: Promise<void> | undefined;
+    let unheld = false;
+    const funding: ChannelLabelFunding = {
+      ...money.funding,
+      async settle(hold, label) {
+        asks += 1;
+        if (fails(hold)) throw new Error("wallet unavailable");
+        await gate;
+        if (money.settled.has(hold.operationId)) return;
+        charges.push(hold);
+        await money.funding.settle(hold, label);
+        if (unheld) return "unheld";
+      },
+    };
+    return {
+      ...money,
+      funding,
+      charges,
+      asks: () => asks,
+      failWhen: (next: (hold: LabelFundingHold) => boolean) => void (fails = next),
+      endHolds: () => void (unheld = true),
+      /** Makes the wallet wait before it answers, until the returned function is called. */
+      wait() {
+        let open!: () => void;
+        gate = new Promise<void>((resolve) => (open = resolve));
+        return open;
+      },
+    };
+  }
+
+  /** A label the carrier sold whose request failed before charging it: bought, and left that way. */
+  async function boughtUncharged(test: ReturnType<typeof setup>, money: ReturnType<typeof chargedWallet>) {
+    const id = await test.accept();
+    const confirmed = await test.confirm([id]);
+    money.failWhen(() => true);
+    await expect(test.postage.buy(actor, context, confirmed.input)).rejects.toThrow("wallet unavailable");
+    money.failWhen(() => false);
+    expect(test.ledger.at(id)).toMatchObject([{ status: "provider-succeeded" }]);
+    return { id, ...confirmed, operationId: test.ledger.at(id)[0]!.operation_id };
+  }
+
+  it("charges a bought label once, as the seller who confirmed it, when no request came back", async () => {
+    const money = chargedWallet();
+    const test = setup({ funding: money.funding });
+    const { postage, provider, ledger, advance } = test;
+    const { id, input, operationId } = await boughtUncharged(test, money);
+
+    // Its own request may still be finishing it.
+    advance(4 * minutes);
+    expect(await postage.settlePurchases()).toEqual(nothing);
+    advance(2 * minutes);
+    expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, finished: 1 });
+    expect(ledger.at(id)).toMatchObject([{ status: "effect-applied", completed_at: "2026-12-14T12:00:00.000Z" }]);
+    expect(money.charges).toEqual([
+      {
+        context,
+        sellerAccountId: seller,
+        operationId,
+        recordId: id,
+        orderReferences: ["order-1"],
+        amountCents: 73,
+        currency: "USD",
+      },
+    ]);
+
+    // Nothing is left for the next pass, or for the seller when they do come back.
+    advance(10 * minutes);
+    expect(await postage.settlePurchases()).toEqual(nothing);
+    expect(await postage.buy(actor, context, input)).toMatchObject({ boughtCount: 1, done: true });
+    expect(money.charges).toHaveLength(1);
+    expect(provider.buys).toEqual(["shp_1"]);
+    expect(provider.charges).toEqual([id]);
+    expect(provider.provider.retrieveUspsShipment).not.toHaveBeenCalled();
+  });
+
+  it("charges once when the seller comes back while the pass is finishing their purchase", async () => {
+    const money = chargedWallet();
+    const test = setup({ funding: money.funding });
+    const { postage, ledger, advance, check } = test;
+    const { id, input, preview } = await boughtUncharged(test, money);
+    advance(6 * minutes);
+    const answer = money.wait();
+    const asked = money.asks();
+    const pass = postage.settlePurchases();
+    await vi.waitFor(() => expect(money.asks()).toBe(asked + 1));
+
+    // The pass holds the purchase: the seller's requests charge nothing and wait for it.
+    expect(await postage.buy(actor, context, input)).toMatchObject({ boughtCount: 0 });
+    expect((await check(preview.attempt, id)).boughtCount).toBe(0);
+    expect(money.asks()).toBe(asked + 1);
+    expect(money.charges).toEqual([]);
+    answer();
+    expect(await pass).toEqual({ ...nothing, checked: 1, finished: 1 });
+    expect(await postage.buy(actor, context, input)).toMatchObject({ boughtCount: 1, done: true });
+    expect(money.charges).toHaveLength(1);
+    expect(ledger.at(id)).toMatchObject([{ status: "effect-applied" }]);
+  });
+
+  it("finishes a purchase once when two passes run together", async () => {
+    const money = chargedWallet();
+    const test = setup({ funding: money.funding });
+    await boughtUncharged(test, money);
+    test.advance(6 * minutes);
+    const passes = await Promise.all([test.postage.settlePurchases(), test.postage.settlePurchases()]);
+    expect(passes.map((pass) => pass.finished).sort()).toEqual([0, 1]);
+    expect(passes.map((pass) => pass.waiting).sort()).toEqual([0, 1]);
+    expect(money.charges).toHaveLength(1);
+  });
+
+  it("still charges a label whose hold ended first, and names it", async () => {
+    const money = chargedWallet();
+    const test = setup({ funding: money.funding });
+    const { id, operationId } = await boughtUncharged(test, money);
+    test.advance(25 * hours);
+    money.endHolds();
+    expect(await test.postage.settlePurchases()).toEqual({
+      ...nothing,
+      checked: 1,
+      finished: 1,
+      problems: [
+        {
+          operationId,
+          sellerAccountId: seller,
+          recordId: id,
+          status: "provider-succeeded",
+          since: "2026-12-14T12:00:00.000Z",
+          problem: "charged-after-hold-ended",
+        },
+      ],
+    });
+    expect(money.charges).toHaveLength(1);
+    expect(test.ledger.at(id)).toMatchObject([{ status: "effect-applied" }]);
+  });
+
+  it("records and charges a label the carrier sold when its answer was lost, without buying", async () => {
+    const money = chargedWallet();
+    const { accept, postage, provider, ledger, buyAll, advance } = setup({ funding: money.funding });
+    const id = await accept("parcel");
+    provider.setBehavior(() => "lost");
+    await buyAll([id]);
+    expect(ledger.at(id)).toMatchObject([{ status: "ambiguous" }]);
+    advance(6 * minutes);
+
+    // The carrier cannot be asked: the purchase is left as it is and named.
+    provider.setRetrieveDown(true);
+    expect(await postage.settlePurchases()).toEqual({
+      ...nothing,
+      checked: 1,
+      failed: 1,
+      problems: [
+        expect.objectContaining({
+          recordId: id,
+          status: "ambiguous",
+          problem: "error",
+          detail: "postage_provider_error",
+        }),
+      ],
+    });
+    expect(ledger.at(id)).toMatchObject([{ status: "ambiguous", claim_token: null }]);
+    expect(await postage.settlePurchases()).toEqual(nothing);
+
+    provider.setRetrieveDown(false);
+    advance(6 * minutes);
+    expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, finished: 1 });
+    expect(ledger.at(id)).toMatchObject([
+      { status: "effect-applied", provider_shipment_id: "shp_1", tracking_identifier: expect.stringMatching(/^9400/) },
+    ]);
+    expect(money.charges).toMatchObject([{ recordId: id, amountCents: 499, context }]);
+    expect(provider.buys).toEqual(["shp_1"]);
+    expect(provider.charges).toEqual([id]);
+  });
+
+  it("never buys a label whose first request did not reach the carrier, and names it after a day", async () => {
+    const money = chargedWallet();
+    const { accept, postage, provider, ledger, buyAll, check, advance } = setup({ funding: money.funding });
+    const id = await accept();
+    provider.setBehavior(() => "dropped");
+    const { preview } = await buyAll([id]);
+    // Buying would work now, and the seller's Check would buy. The pass only asks.
+    provider.setBehavior(() => "buy");
+    advance(6 * minutes);
+    expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, waiting: 1 });
+    expect(await postage.settlePurchases()).toEqual(nothing);
+    expect(ledger.at(id)).toMatchObject([{ status: "ambiguous", claim_token: null }]);
+
+    advance(24 * hours);
+    const named = { ...nothing, checked: 1, waiting: 1, problems: [expect.objectContaining({ recordId: id })] };
+    expect(await postage.settlePurchases()).toEqual(named);
+    expect((await postage.settlePurchases()).problems).toEqual([]);
+    // From its second day it is asked about, and named, every six hours.
+    advance(5 * hours);
+    expect(await postage.settlePurchases()).toEqual(nothing);
+    advance(2 * hours);
+    const again = await postage.settlePurchases();
+    expect(again).toEqual(named);
+    expect(again.problems[0]).toMatchObject({ status: "ambiguous", problem: "outcome-unknown" });
+    expect(provider.buys).toEqual(["shp_1"]);
+    expect(provider.charges).toEqual([]);
+    expect(money.charges).toEqual([]);
+    expect(money.released.size).toBe(0);
+
+    // It is still the seller's to settle.
+    expect((await check(preview.attempt, id)).packages[0]!.state).toBe("bought");
+    expect(money.charges).toHaveLength(1);
+  });
+
+  it("follows a purchase whose request stopped while the carrier was still buying", async () => {
+    const money = chargedWallet();
+    const { accept, postage, provider, ledger, confirm, advance } = setup({ funding: money.funding });
+    const id = await accept("parcel");
+    let sell!: (outcome: "buy") => void;
+    provider.setBehavior(() => new Promise<"buy">((resolve) => (sell = resolve)));
+    const { input } = await confirm([id]);
+    const stopped = postage.buy(actor, context, input);
+    await vi.waitFor(() => expect(provider.buys).toEqual(["shp_1"]));
+    expect(ledger.at(id)).toMatchObject([{ status: "invoking" }]);
+
+    // Its request may only be slow: it is left alone until well after its claim lapsed.
+    advance(5 * minutes);
+    expect(await postage.settlePurchases()).toEqual(nothing);
+    advance(2 * minutes);
+    expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, waiting: 1 });
+    expect(ledger.at(id)).toMatchObject([{ status: "ambiguous", claim_token: null }]);
+
+    // The carrier sells it after all. The request that asked can no longer record it.
+    sell("buy");
+    await stopped;
+    expect(ledger.at(id)).toMatchObject([{ status: "ambiguous" }]);
+    expect(money.charges).toEqual([]);
+    advance(6 * minutes);
+    expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, finished: 1 });
+    expect(ledger.at(id)).toMatchObject([{ status: "effect-applied" }]);
+    expect(money.charges).toHaveLength(1);
+    expect(provider.buys).toEqual(["shp_1"]);
+    expect(provider.charges).toEqual([id]);
+  });
+
+  it("follows a fixed number each time, the longest untouched first, past one it cannot finish", async () => {
+    const money = chargedWallet();
+    const test = setup({ funding: money.funding });
+    const { postage, ledger, advance } = test;
+    const ids: string[] = [];
+    for (let index = 0; index < 60; index++) ids.push(await test.accept());
+    for (const group of [ids.slice(0, 30), ids.slice(30)])
+      expect((await test.buyAll(group)).batch).toMatchObject({ boughtCount: 30 });
+    // Every one was bought and none was charged: each was last touched a second after the one before.
+    money.settled.clear();
+    money.charges.length = 0;
+    const operationIds = ids.map((id, index) => {
+      const row = ledger.at(id)[0]!;
+      ledger.rows.set(row.operation_id, {
+        ...row,
+        status: "provider-succeeded",
+        completed_at: null,
+        claim_token: null,
+        claim_expires_at: null,
+        updated_at: new Date(Date.parse(row.created_at) + index * 1000).toISOString(),
+      });
+      return row.operation_id;
+    });
+    advance(10 * minutes);
+    money.failWhen((hold) => hold.operationId === operationIds[2]);
+
+    const first = await postage.settlePurchases();
+    expect(first).toEqual({
+      ...nothing,
+      checked: 50,
+      finished: 49,
+      failed: 1,
+      problems: [expect.objectContaining({ operationId: operationIds[2], problem: "error", detail: "Error" })],
+    });
+    expect(money.charges.map((hold) => hold.operationId).sort()).toEqual(
+      operationIds.filter((_, index) => index < 50 && index !== 2).sort(),
+    );
+    expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 10, finished: 10 });
+    expect(await postage.settlePurchases()).toEqual(nothing);
+
+    // The one it could not charge is tried again on a later pass.
+    money.failWhen(() => false);
+    advance(6 * minutes);
+    expect(await postage.settlePurchases()).toEqual({ ...nothing, checked: 1, finished: 1 });
+    expect(money.charges).toHaveLength(60);
+    expect(new Set(money.charges.map((hold) => hold.operationId)).size).toBe(60);
+    expect(test.provider.charges).toHaveLength(60);
+  });
+
+  it("leaves voids, shipments' purchases, another mode's and unreadable ones alone, and charges no one else", async () => {
+    const money = chargedWallet();
+    const test = setup({ funding: money.funding });
+    const { postage, provider, ledger, advance } = test;
+    const { id, operationId } = await boughtUncharged(test, money);
+    const row = ledger.at(id)[0]!;
+    const asked = money.asks();
+    for (const other of [
+      { operation_id: "pop_void", operation_kind: "void-label" },
+      { operation_id: "pop_live", provider_mode: "production" },
+      { operation_id: "pop_shipment", subject_kind: "shipment" },
+      // Not the seller who confirmed this purchase's batch: it is never charged to them.
+      { operation_id: "pop_other", seller_account_id: "acct_other" },
+    ])
+      ledger.rows.set(other.operation_id, { ...row, claim_token: null, claim_expires_at: null, ...other });
+    // Its confirmation cannot be found from what it recorded.
+    ledger.rows.set(operationId, { ...row, claim_token: null, claim_expires_at: null, request_json: {} });
+    advance(6 * minutes);
+
+    const pass = await postage.settlePurchases();
+    expect(pass).toMatchObject({ checked: 2, finished: 0, waiting: 0, failed: 2 });
+    expect(pass.problems.map(({ operationId: named, problem }) => [named, problem]).sort()).toEqual([
+      [operationId, "confirmation-unreadable"],
+      ["pop_other", "confirmation-unreadable"],
+    ]);
+    expect([...ledger.rows.values()].map((left) => [left.status, left.claim_token])).toEqual(
+      Array.from({ length: 5 }, () => ["provider-succeeded", null]),
+    );
+    expect(money.asks()).toBe(asked);
+    expect(provider.buys).toEqual(["shp_1"]);
+    expect(provider.provider.retrieveUspsShipment).not.toHaveBeenCalled();
   });
 });

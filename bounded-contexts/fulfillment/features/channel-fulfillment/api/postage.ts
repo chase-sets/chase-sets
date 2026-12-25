@@ -23,6 +23,7 @@ import {
   type ClaimedPostageOperation,
   type PostageOperationAuthority,
   type listOpenChannelLabelVoids,
+  type listUnfinishedChannelLabelPurchases,
   type recordChannelLabelVoided,
   type reservePostageOperation,
   type startChannelLabelVoid,
@@ -98,10 +99,36 @@ export type PostageOperations = Readonly<{
   startVoid: (input: Parameters<typeof startChannelLabelVoid>[1]) => ReturnType<typeof startChannelLabelVoid>;
   recordVoided: (input: Parameters<typeof recordChannelLabelVoided>[1]) => ReturnType<typeof recordChannelLabelVoided>;
   openVoids: (input: Parameters<typeof listOpenChannelLabelVoids>[1]) => ReturnType<typeof listOpenChannelLabelVoids>;
+  unfinishedPurchases: (
+    input: Parameters<typeof listUnfinishedChannelLabelPurchases>[1],
+  ) => ReturnType<typeof listUnfinishedChannelLabelPurchases>;
 }>;
 
 /** The seller buying labels, and the request they are bought in, which the charge is recorded under. */
 type Buyer = PickAccess & Readonly<{ context: EventStoreContext }>;
+/** Whose wallet pays for a label, and the request its charge is recorded under. */
+type Payer = Pick<Buyer, "accountId" | "context">;
+
+/**
+ * A purchase the sweep reports to whoever watches the worker: one it could not finish, or one it
+ * charged after its hold had ended. It names the purchase and never carries an address or a label.
+ */
+export type UnfinishedLabelPurchase = Readonly<{
+  operationId: string;
+  sellerAccountId: string;
+  recordId: string;
+  status: string;
+  /** When the purchase was started. */
+  since: string;
+  problem:
+    | "outcome-unknown"
+    | "charged-after-hold-ended"
+    | "confirmation-unreadable"
+    | "label-not-recorded"
+    | "carrier-not-askable"
+    | "error";
+  detail?: string;
+}>;
 
 /** The seller's ready orders, as the pick queue pages them, less the ones `exclude` names. */
 export type PostageQueue = (
@@ -488,6 +515,10 @@ const voidText: Record<LabelVoid, string> = {
 };
 /** How many label voids one sweep settles. */
 const voidSweepLimit = 100;
+/** How many unfinished label purchases one sweep follows. Each reads its seller's wallet. */
+const purchaseSweepLimit = 50;
+/** A purchase whose outcome is still unknown after this long is reported each time it is asked about. */
+const unknownPurchaseReportMs = 24 * 60 * 60_000;
 
 /** How the seller reads a package: its first order, with any orders it also holds. */
 function named(pkg: Pick<FrozenBatchPackage, "externalOrderReference" | "orders">) {
@@ -1075,21 +1106,35 @@ export function createChannelPostage(deps: Deps) {
     return { preview, frozen, covered: coveredCount };
   }
 
-  async function readBatch(batch: string, access: PickAccess, context: EventStoreContext) {
+  /** The event that confirmed a batch, which says who confirmed it and where, and how to read it whole. */
+  async function readConfirmation(batch: string) {
     const history = await readCompleteStream(store, { streamId: batchPrefix + batch });
     const confirmed = history.find(
       (event) => event.eventType === confirmedType || event.eventType === confirmedInPartsType,
     );
     if (!confirmed) return null;
-    // Only the seller who confirmed a batch, in the tenant they confirmed it in, can read or continue it.
-    if (confirmed.forAccountId !== access.accountId || confirmed.tenantId !== context.tenantId)
-      return "foreign" as const;
     const parts = history
       .filter((event) => event.eventType === confirmedPartType)
       .map((event) => event.payload as ConfirmationPart);
-    const frozen = normalizedBatch(
-      joinedConfirmation(confirmed.payload as StoredConfirmation, confirmed.eventType === confirmedInPartsType, parts),
-    );
+    const whole = () =>
+      normalizedBatch(
+        joinedConfirmation(
+          confirmed.payload as StoredConfirmation,
+          confirmed.eventType === confirmedInPartsType,
+          parts,
+        ),
+      );
+    return { confirmed, whole };
+  }
+
+  async function readBatch(batch: string, access: PickAccess, context: EventStoreContext) {
+    const confirmation = await readConfirmation(batch);
+    if (!confirmation) return null;
+    const { confirmed } = confirmation;
+    // Only the seller who confirmed a batch, in the tenant they confirmed it in, can read or continue it.
+    if (confirmed.forAccountId !== access.accountId || confirmed.tenantId !== context.tenantId)
+      return "foreign" as const;
+    const frozen = confirmation.whole();
     // A caller's location scope is checked on every read: each of the batch's orders must still be
     // theirs to see before any label link is shown or any purchase continues.
     const visible = await deps.visible(access, frozen.recordIds);
@@ -1219,7 +1264,7 @@ export function createChannelPostage(deps: Deps) {
     }
   }
 
-  function hold(buyer: Buyer, operationId: string, pkg: FrozenBatchPackage): LabelFundingHold {
+  function hold(buyer: Payer, operationId: string, pkg: FrozenBatchPackage): LabelFundingHold {
     return {
       context: buyer.context,
       sellerAccountId: buyer.accountId,
@@ -1234,21 +1279,23 @@ export function createChannelPostage(deps: Deps) {
   /**
    * Charges a bought label's hold and closes its purchase. Labels bought here are test labels: they
    * stay on the purchase ledger and the batch, never on the order's record, so a test label never
-   * stands in for a real one.
+   * stands in for a real one. It answers whether the charge found no hold left to end, and whether
+   * this request closed the purchase: a claim that lapsed first leaves that to the next one.
    */
   async function finalize(
     claim: ClaimedPostageOperation | PostageOperationAuthority,
     label: BoughtPostageLabel,
     pkg: FrozenBatchPackage,
-    access: Buyer,
+    access: Payer,
   ) {
-    await funding.settle(hold(access, claim.operation_id, pkg), label);
-    await operations.transition({
+    const unheld = (await funding.settle(hold(access, claim.operation_id, pkg), label)) === "unheld";
+    const closed = await operations.transition({
       claim: claim as ClaimedPostageOperation,
       from: "provider-succeeded",
       to: "effect-applied",
       completedAt: label.purchasedAt,
     });
+    return { unheld, closed: closed !== null };
   }
 
   async function finishBought(operation: PostageOperationAuthority, pkg: FrozenBatchPackage, access: Buyer) {
@@ -1262,7 +1309,7 @@ export function createChannelPostage(deps: Deps) {
     from: "invoking" | "ambiguous",
     label: BoughtPostageLabel,
     pkg: FrozenBatchPackage,
-    access: Buyer,
+    access: Payer,
   ) {
     const succeeded = await operations.transition({
       claim,
@@ -1275,7 +1322,7 @@ export function createChannelPostage(deps: Deps) {
       trackingIdentifier: pkg.mailpiece === "parcel" ? label.trackingIdentifier : null,
       providerResult: label,
     });
-    if (succeeded) await finalize(succeeded, label, pkg, access);
+    return succeeded ? finalize(succeeded, label, pkg, access) : null;
   }
 
   /**
@@ -1549,6 +1596,12 @@ export function createChannelPostage(deps: Deps) {
     }
   }
 
+  /** The label on a purchase's one shipment, if the provider bought it. Asking never buys. */
+  async function labelOn(providerShipmentId: string) {
+    const found = await deps.provider!.retrieveUspsShipment!({ providerShipmentId });
+    return found ? labelOf(providerShipmentId, found) : undefined;
+  }
+
   /**
    * Settles a purchase whose outcome is unknown, on the one shipment it was buying. A label on it,
    * with or without tracking, was bought. Otherwise that same shipment is bought again, which the
@@ -1563,8 +1616,8 @@ export function createChannelPostage(deps: Deps) {
     if (!claim) return;
     const providerShipmentId = claim.provider_shipment_id!;
     const find = async () => {
-      const found = await provider.retrieveUspsShipment!({ providerShipmentId });
-      if (found) return labelOf(providerShipmentId, found);
+      const found = await labelOn(providerShipmentId);
+      if (found) return found;
       // Recovering a label already bought needs nothing more. Buying now needs the package exactly
       // as reviewed: every order still ready at its reviewed version, the same addresses, parcel and
       // service. Otherwise it keeps checking; a slow first purchase may still finish.
@@ -1589,6 +1642,110 @@ export function createChannelPostage(deps: Deps) {
     // Still unknown: let the next Check try again straight away.
     if (!label) return operations.release(claim);
     await recordBought(claim, "ambiguous", label, pkg, access);
+  }
+
+  /**
+   * A purchase's package as its seller confirmed it, and who confirmed it. What the sweep finishes
+   * is recorded as theirs, in the tenant they confirmed in, as their own next request would record
+   * it. Null when the confirmation is not there or is not this purchase's.
+   */
+  async function confirmedPurchase(
+    operation: PostageOperationAuthority,
+    confirmations: Map<string, ReturnType<typeof readConfirmation>>,
+  ) {
+    const request = operation.request_json as Partial<StoredRequest> | null;
+    if (typeof request?.batch !== "string") return null;
+    // One sweep often follows many purchases of one batch: its confirmation is read once.
+    const reading = confirmations.get(request.batch) ?? readConfirmation(request.batch);
+    confirmations.set(request.batch, reading);
+    const confirmation = await reading;
+    if (!confirmation || confirmation.confirmed.forAccountId !== operation.seller_account_id) return null;
+    const { confirmed } = confirmation;
+    const frozen = confirmation.whole();
+    const pkg = frozen.packages.find(
+      (candidate) => candidate.recordId === operation.subject_id && candidate.tenantId === operation.tenant_id,
+    );
+    if (!pkg || packageKeyDigest(frozen.batch, pkg.recordId) !== operation.key_digest) return null;
+    const payer: Payer = {
+      accountId: operation.seller_account_id,
+      context: {
+        tenantId: confirmed.tenantId,
+        audit: { performedByUserId: confirmed.performedByUserId, forAccountId: confirmed.forAccountId },
+      },
+    };
+    return { pkg, payer };
+  }
+
+  type PurchaseFollowUp = Readonly<{
+    /** `finished`: charged and closed. `waiting`: someone else has it, or the carrier shows no label yet. */
+    state: "finished" | "waiting" | "left";
+    problem?: UnfinishedLabelPurchase["problem"];
+    detail?: string;
+  }>;
+
+  /**
+   * Takes one purchase no request finished as far as it goes without buying. A bought label is
+   * charged and its purchase closed. One of unknown outcome is only asked about, on its one
+   * shipment: a label there is recorded and charged, and without one it stays as it is, because a
+   * slow purchase may still finish. The purchase is claimed first, as a seller's own request claims
+   * it, so the two never finish it together, and the charge is keyed by the purchase, so it is made
+   * once. A hold that ended before the charge does not stop it, as when the seller finishes it.
+   */
+  async function followPurchase(
+    found: PostageOperationAuthority,
+    confirmations: Map<string, ReturnType<typeof readConfirmation>>,
+  ): Promise<PurchaseFollowUp> {
+    let operation = found;
+    if (operation.status === "invoking") {
+      // Its request stopped answering long ago. From here it is checked, as the seller's Check does.
+      const lapsed = await operations.expireInvoking(operation.operation_id, operation.tenant_id);
+      if (!lapsed) return { state: "waiting" };
+      operation = lapsed;
+    }
+    const claim =
+      operation.status === "provider-succeeded"
+        ? await operations.claimFinalization(operation)
+        : operation.status === "ambiguous"
+          ? await operations.claimAmbiguous(operation)
+          : null;
+    // A request of the seller's holds it now, or finished it since it was listed.
+    if (!claim) return { state: "waiting" };
+    // Claiming it moved it to the back of the sweep's list, so one that cannot be finished never
+    // keeps the sweep from the purchases after it.
+    const leave = async (problem: UnfinishedLabelPurchase["problem"], detail?: string): Promise<PurchaseFollowUp> => {
+      await operations.release(claim).catch(() => {});
+      return { state: "left", problem, ...(detail ? { detail } : {}) };
+    };
+    try {
+      const confirmed = await confirmedPurchase(claim, confirmations);
+      if (!confirmed) return await leave("confirmation-unreadable");
+      const { pkg, payer } = confirmed;
+      if (claim.status === "provider-succeeded") {
+        const label = claim.provider_result_json as BoughtPostageLabel | null;
+        if (!label) return await leave("label-not-recorded");
+        const { unheld, closed } = await finalize(claim, label, pkg, payer);
+        return {
+          state: closed ? "finished" : "waiting",
+          ...(unheld ? { problem: "charged-after-hold-ended" as const } : {}),
+        };
+      }
+      const providerShipmentId = claim.provider_shipment_id;
+      if (!deps.provider?.retrieveUspsShipment || !providerShipmentId) return await leave("carrier-not-askable");
+      const label = await labelOn(providerShipmentId);
+      if (!label) {
+        await operations.release(claim);
+        const age = now().getTime() - new Date(claim.created_at).getTime();
+        return { state: "waiting", ...(age > unknownPurchaseReportMs ? { problem: "outcome-unknown" as const } : {}) };
+      }
+      const recorded = await recordBought(claim, "ambiguous", label, pkg, payer);
+      return {
+        state: recorded?.closed ? "finished" : "waiting",
+        ...(recorded?.unheld ? { problem: "charged-after-hold-ended" as const } : {}),
+      };
+    } catch (error) {
+      // Only what kind of failure it was: a provider's or a wallet's message could carry an address.
+      return leave("error", error instanceof Error ? error.name : "unknown");
+    }
   }
 
   async function progress(batch: FrozenBatch, access: PickAccess): Promise<PostageBatch> {
@@ -1947,6 +2104,49 @@ export function createChannelPostage(deps: Deps) {
       let failed = 0;
       await mapLimit(open, concurrency, (operation) => settleVoid(operation).catch(() => void failed++));
       return { checked: open.length, failed };
+    },
+
+    /**
+     * Finishes the label purchases no request of the seller's finished: one bought and not yet
+     * charged, and one whose outcome was never checked because the seller did not come back. It
+     * charges what the carrier already sold and never buys. It follows at most a fixed number each
+     * time, the longest untouched first, and names every one it could not finish.
+     */
+    async settlePurchases() {
+      const provider = deps.provider;
+      const problems: UnfinishedLabelPurchase[] = [];
+      if (!provider) return { checked: 0, finished: 0, waiting: 0, failed: 0, problems };
+      const { providerName, providerMode } = provider;
+      const open = await operations.unfinishedPurchases({ providerName, providerMode, limit: purchaseSweepLimit });
+      const confirmations = new Map<string, ReturnType<typeof readConfirmation>>();
+      const counts = { finished: 0, waiting: 0, left: 0 };
+      await mapLimit(open, concurrency, async (operation) => {
+        const followed = await followPurchase(operation, confirmations).catch(
+          (error: unknown): PurchaseFollowUp => ({
+            state: "left",
+            problem: "error",
+            detail: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        counts[followed.state] += 1;
+        if (followed.problem)
+          problems.push({
+            operationId: operation.operation_id,
+            sellerAccountId: operation.seller_account_id,
+            recordId: operation.subject_id,
+            status: operation.status,
+            since: new Date(operation.created_at).toISOString(),
+            problem: followed.problem,
+            ...(followed.detail ? { detail: followed.detail } : {}),
+          });
+      });
+      return {
+        checked: open.length,
+        finished: counts.finished,
+        waiting: counts.waiting,
+        failed: counts.left,
+        problems,
+      };
     },
 
     /**

@@ -26,7 +26,8 @@ type LabelPurchase = Readonly<{
 
 /**
  * How long a purchase keeps its hold. A purchase finishes within its request; this only returns the
- * money when one was abandoned. A label bought after its hold expired is still charged.
+ * money when one was abandoned. A label bought after its hold expired is still charged, and so is
+ * one bought in time whose charge was only made after the hold expired.
  */
 const LABEL_HOLD_TTL_MS = 24 * 60 * 60 * 1000;
 /** A hold with less time left than this could be returned while its label is bought, so it is replaced. */
@@ -100,6 +101,11 @@ export function createChannelLabelFunding(
       );
       return held === "closed" ? "unavailable" : held;
     },
+    /**
+     * Charges a bought label, once. It answers `unheld` when this call made the charge and no hold
+     * was left to end with it: the hold expired and its money went back first, so the charge came
+     * out of whatever the wallet had then, below zero if need be.
+     */
     async settle(
       purchase: LabelPurchase,
       label: Readonly<{
@@ -107,14 +113,16 @@ export function createChannelLabelFunding(
         postageAmountCents?: number | null;
         postageCurrency?: string | null;
       }>,
-    ) {
+    ): Promise<void | "unheld"> {
       // A test label costs nothing, even one finished after the shop began buying real labels.
       if (label.providerMode === "test") return this.release(purchase);
       const state = await wallets.loadWalletState(purchase.sellerAccountId as AccountId);
+      const active = activeHoldOf(state, purchase);
+      const charged = state.entries.some((entry) => entry.ledgerEntryId === entryId(purchase));
       await wallets.chargeSpendHold(
         {
           accountId: purchase.sellerAccountId as AccountId,
-          holdId: activeHoldOf(state, purchase)?.holdId ?? holdId(purchase),
+          holdId: active?.holdId ?? holdId(purchase),
           ledgerEntryId: entryId(purchase),
           amount: centsToMoneyAmount(label.postageAmountCents ?? purchase.amountCents),
           currencyCode: normalizeCurrencyCode(label.postageCurrency ?? purchase.currency),
@@ -124,6 +132,7 @@ export function createChannelLabelFunding(
         },
         purchase.context,
       );
+      if (!active && !charged) return "unheld";
     },
     async release(purchase: LabelPurchase) {
       // Most purchases that close never held anything, and the seller may not have a wallet yet.

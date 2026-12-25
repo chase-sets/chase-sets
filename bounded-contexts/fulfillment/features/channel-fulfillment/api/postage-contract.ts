@@ -28,12 +28,13 @@ export type LabelFundingSource =
  * label is never bought unpaid. `settle` turns the hold into the charge for the bought label and
  * `release` returns it after a purchase proven not to have happened. `refund` returns a charge
  * once the carrier refunded the label. Each is keyed by the purchase's operation, so repeating one
- * never charges or refunds twice.
+ * never charges or refunds twice. A bought label is charged even when its hold ended first, and
+ * `settle` then answers `unheld` for the request that made that charge.
  */
 export type ChannelLabelFunding = Readonly<{
   source(sellerAccountId: string): Promise<LabelFundingSource>;
   reserve(hold: LabelFundingHold): Promise<"held" | "insufficient" | "unavailable">;
-  settle(hold: LabelFundingHold, label: BoughtPostageLabel): Promise<void>;
+  settle(hold: LabelFundingHold, label: BoughtPostageLabel): Promise<void | "unheld">;
   release(hold: LabelFundingHold): Promise<void>;
   refund(
     label: Pick<LabelFundingHold, "context" | "sellerAccountId" | "operationId" | "orderReferences">,

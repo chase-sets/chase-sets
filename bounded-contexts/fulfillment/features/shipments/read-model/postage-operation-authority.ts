@@ -698,6 +698,32 @@ export async function listOpenChannelLabelVoids(
   return rows;
 }
 
+/**
+ * Channel label purchases no request finished, longest untouched first: bought but not yet charged,
+ * of unknown outcome, or still marked as being bought five minutes after their claim lapsed. One
+ * bought is looked at every five minutes until it is charged. One whose outcome is unknown is asked
+ * about every five minutes in its first day and every six hours after it, since only the carrier or
+ * its seller can settle it by then.
+ */
+export async function listUnfinishedChannelLabelPurchases(
+  db: PgQueryable,
+  input: Readonly<{ providerName: string; providerMode: string; limit: number }>,
+) {
+  const { rows } = await db.query<PostageOperationAuthority>(
+    `SELECT ${operationColumns} FROM fulfillment_postage_label_operations
+      WHERE subject_kind = 'channel-fulfillment-record' AND operation_kind = 'purchase-usps-label'
+        AND provider_name = $1 AND provider_mode = $2
+        AND ((status = 'provider-succeeded' AND updated_at < now() - interval '5 minutes')
+          OR (status = 'ambiguous' AND updated_at < now() - CASE
+                WHEN created_at > now() - interval '1 day' THEN interval '5 minutes'
+                ELSE interval '6 hours' END)
+          OR (status = 'invoking' AND claim_expires_at < now() - interval '5 minutes'))
+      ORDER BY updated_at, operation_id LIMIT $3`,
+    [input.providerName, input.providerMode, input.limit],
+  );
+  return rows;
+}
+
 export async function expireInvokingPostageOperation(db: PgQueryable, operationId: string, tenantId: string) {
   const result = await db.query<PostageOperationAuthority>(
     `UPDATE fulfillment_postage_label_operations

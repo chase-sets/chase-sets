@@ -69,8 +69,9 @@ describe("channel label funding", () => {
     const { funding, availableCents, readAll } = await setup("10.00");
     const combined = purchase("pop_1", 463, ["A-1", "A-2"]);
     await funding.reserve(combined);
-    await funding.settle(combined, label(450));
-    await funding.settle(combined, label(450));
+    // The hold was still there to end, so there is nothing to tell anyone.
+    expect(await funding.settle(combined, label(450))).toBeUndefined();
+    expect(await funding.settle(combined, label(450))).toBeUndefined();
     // A purchase that was charged is never given back.
     await funding.release(combined);
     expect(await availableCents()).toBe(550);
@@ -187,6 +188,30 @@ describe("channel label funding", () => {
     await funding.settle(purchase("pop_1"), label(463));
     expect(await funding.reserve(purchase("pop_1"))).toBe("unavailable");
     expect(await availableCents()).toBe(537);
+  });
+
+  it("says when it charged a label whose hold had ended, once, even below zero", async () => {
+    const { funding, wallets, readAll } = await setup("5.00");
+    await funding.reserve(purchase("pop_1"));
+    await wallets.releaseSpendHold(
+      { accountId: seller, holdId: "hold_channel_label_pop_1", reason: "expired" },
+      context,
+    );
+    // The money that came back was spent on something else before the label was charged.
+    await funding.reserve(purchase("pop_2", 400));
+    await funding.settle(purchase("pop_2", 400), label(400));
+
+    expect(await funding.settle(purchase("pop_1"), label(463))).toBe("unheld");
+    expect(await funding.settle(purchase("pop_1"), label(463))).toBeUndefined();
+    expect(await wallets.loadWalletState(seller)).toMatchObject({
+      availableBalanceAmount: "-3.63",
+      negativeBalanceStatus: "negative",
+    });
+    expect(
+      (await readAll()).filter((event) => (event.payload as { direction?: string }).direction === "debit"),
+    ).toHaveLength(2);
+    // A test label is never charged, so it never says so either.
+    expect(await funding.settle(purchase("pop_3"), label(463, "test"))).toBeUndefined();
   });
 
   it("returns exactly what a voided label was charged, once, and nothing for one never charged", async () => {
