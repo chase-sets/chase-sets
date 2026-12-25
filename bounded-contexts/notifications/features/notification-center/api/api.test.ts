@@ -456,7 +456,10 @@ describe("the address a mobile message callback was signed for", () => {
     };
     const requested = "http://api.internal.example";
     expect(await send(true, "https://api.chasesets.example", headers, requested)).toEqual({ status: 200, recorded: 1 });
-    expect(await send(false, "https://api.chasesets.example", headers, requested)).toEqual({ status: 400, recorded: 0 });
+    expect(await send(false, "https://api.chasesets.example", headers, requested)).toEqual({
+      status: 400,
+      recorded: 0,
+    });
   });
 
   it("refuses a callback signed for another address", async () => {
