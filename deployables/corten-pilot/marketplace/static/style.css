@@ -68,11 +68,15 @@ main {
   padding-bottom: calc(var(--space-6) + var(--shell-bottom-nav-height) + env(safe-area-inset-bottom, 0px));
 }
 /* What the keyboard, a link or an error brings into view stops clear of the shell's top and bottom bars,
-   on every page. It has no weight, so a page with a bar of its own says how much more it needs. A
-   modal dialog scrolls by itself, over the bars; one drawn open in the page is under them. */
+   on every page. A page with a fixed bar of its own says how tall it is (`--page-bar-height`); a bar
+   that sticks steps out of the way instead, going back to its place in the page while the keyboard is
+   among the other controls. It has no weight, so a page may still say its own. A modal dialog scrolls
+   by itself, over the bars; one drawn open in the page is under them. */
 :where(main) :where(a, button, input, select, textarea, summary, [tabindex]) {
   scroll-margin-block: calc(var(--shell-header-height) + var(--space-3))
-    calc(var(--shell-bottom-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-3));
+    calc(
+      var(--shell-bottom-nav-height) + var(--page-bar-height, 0px) + env(safe-area-inset-bottom, 0px) + var(--space-3)
+    );
 }
 :where(dialog:modal) :where(a, button, input, select, textarea, summary, [tabindex]) {
   scroll-margin-block: 0;

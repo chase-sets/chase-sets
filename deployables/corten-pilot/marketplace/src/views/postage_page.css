@@ -123,6 +123,10 @@
     padding: var(--space-3) 0;
     background: var(--color-surface);
   }
+  /* While the keyboard is among the orders it stays below them, so it covers no focused control. */
+  .page:has(:focus-visible:not(.confirm *)) .confirm {
+    position: static;
+  }
   .confirm button {
     flex: 1;
   }

@@ -326,6 +326,11 @@
 .footer form {
   display: block;
 }
+/* While the keyboard is among the items or the scan field the footer stays below them, so it covers no
+   focused control and leaves a phone's keyboard room. */
+.page:has(:focus-visible:not(.footer *)) .footer {
+  position: static;
+}
 .footer-row {
   display: flex;
   flex-wrap: wrap;
