@@ -68,7 +68,7 @@ const LISTINGS: &str = r#"SELECT
            )
          ) AS visible_quantity
          FROM discovery_market_listings AS listing
-         WHERE listing.account_id = account.account_id
+         WHERE listing.account_id = $1
            AND listing.status = 'active'
            AND account.status = 'active'
            AND listing.price_currency_code IS NOT NULL
@@ -106,7 +106,7 @@ const LISTING_COUNT: &str = r#"SELECT {count} AS count
        CROSS JOIN LATERAL (
          SELECT 1
          FROM discovery_market_listings AS listing
-         WHERE listing.account_id = account.account_id
+         WHERE listing.account_id = $1
            AND listing.status = 'active'
            AND account.status = 'active'
            AND listing.price_currency_code IS NOT NULL

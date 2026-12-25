@@ -360,6 +360,8 @@ export async function getDiscoveryPublicAccountBySlug(
     db.query<DiscoveryPublicListingDbRow & Readonly<{ listing_cursor: string }>>(
       // The account decides once whether any Listing shows, and the page is chosen before the item
       // join, so an unavailable seller's Listings are not read and only a page's rows are joined.
+      // The Listings name the account by parameter: through the join, a plan would expect an average
+      // seller's few Listings and sort all of a large one's.
       `SELECT
          listing.*,
          item.slug AS catalog_item_slug,
@@ -383,7 +385,7 @@ export async function getDiscoveryPublicAccountBySlug(
            listing.*,
            ${buyerVisibleListingQuantitySql("listing")} AS visible_quantity
          FROM discovery_market_listings AS listing
-         WHERE listing.account_id = account.account_id
+         WHERE listing.account_id = $1
            AND ${buyerVisibleListingPredicateSql("listing", "account")}${listingCursorClause}
          ORDER BY ${accountListingOrderSql}
          LIMIT ${DISCOVERY_ACCOUNT_LISTING_PAGE_SIZE + 1}
@@ -434,7 +436,7 @@ export async function getDiscoveryPublicAccountBySlug(
        CROSS JOIN LATERAL (
          SELECT 1
          FROM discovery_market_listings AS listing
-         WHERE listing.account_id = account.account_id
+         WHERE listing.account_id = $1
            AND ${buyerVisibleListingPredicateSql("listing", "account")}${listingCountLimitClause}
        ) AS visible
        WHERE account.account_id = $1`,
