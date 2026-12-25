@@ -57,11 +57,8 @@ test("Back before the next page has loaded shows the page it names @marketplace-
     const waiting: Route[] = [];
     await page.route("**" + held, (route) => void waiting.push(route));
     await page.addInitScript((src) => {
-      if (location.pathname !== "/search") return;
-      const image = new Image();
-      image.hidden = true;
-      image.src = src;
-      document.documentElement.append(image);
+      // An image still coming holds `load` without being in the page.
+      if (location.pathname === "/search") new Image().src = src;
     }, held);
 
     const differences = origin + "/account/channels/cards/differences";
