@@ -12795,15 +12795,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -12838,13 +12829,7 @@
               "artifact": null
             }
           ],
-          "secretReferences": [
-            "DIGITALOCEAN_ACCESS_TOKEN",
-            "EASYPOST_API_KEY",
-            "SPACES_ACCESS_ID",
-            "SPACES_SECRET_KEY",
-            "STRIPE_SECRET_KEY"
-          ]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "EASYPOST_API_KEY", "STRIPE_SECRET_KEY"]
         },
         {
           "id": "destroy-stale-verification",
@@ -12872,15 +12857,6 @@
               "id": null,
               "name": null,
               "uses": "./.github/actions/setup-pnpm-workspace",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
               "run": false,
               "if": null,
               "outputReferences": [],
@@ -12923,13 +12899,7 @@
               "artifact": null
             }
           ],
-          "secretReferences": [
-            "DIGITALOCEAN_ACCESS_TOKEN",
-            "EASYPOST_API_KEY",
-            "SPACES_ACCESS_ID",
-            "SPACES_SECRET_KEY",
-            "STRIPE_SECRET_KEY"
-          ]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "EASYPOST_API_KEY", "STRIPE_SECRET_KEY"]
         },
         {
           "id": "discover-preview-cleanup",
@@ -12975,15 +12945,6 @@
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": "github.event_name == 'schedule' || inputs.idle_draft_recheck",
               "outputReferences": [],
               "artifact": null
             },
@@ -13097,15 +13058,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -13147,7 +13099,7 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         },
         {
           "id": "discover-stale-verification",
@@ -13169,15 +13121,6 @@
               "id": null,
               "name": null,
               "uses": "actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
               "run": false,
               "if": null,
               "outputReferences": [],
@@ -13211,7 +13154,7 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         },
         {
           "id": "discover-stale-verification-webhooks",
@@ -13363,15 +13306,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -13449,7 +13383,7 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         },
         {
           "id": "validate-cleanup-ref",

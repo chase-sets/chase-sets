@@ -1065,6 +1065,36 @@ function applyRestorePointKeyStepMoves(record) {
   return { ...record, stepAnchor: `${named[1]}${position + 1}` };
 }
 
+// Preview cleanup asks DigitalOcean for the staging cluster instead of reading Terraform state. Its jobs drop Terraform,
+// so later steps move up one, and only the steps that use a credential still receive one.
+const previewCleanupClusterSteps = new Map([
+  ["discover-preview-cleanup", "name:Configure staging Kubernetes context for preview sweep#7"],
+  ["discover-stale-verification", "name:Configure verification sweep Kubernetes context#4"],
+  ["destroy-stale-verification", "name:Configure verification cleanup Kubernetes context#5"],
+  ["discover-stale-gate", "name:Configure gate sweep Kubernetes context#4"],
+  ["destroy-stale-gate", "name:Configure gate cleanup Kubernetes context#5"],
+  [idleDraftRetirementJob, idleDraftRetirementContextStep],
+]);
+
+function applyPreviewCleanupClusterLookup(grants) {
+  const installed = new Set();
+  return grants.flatMap((record) => {
+    const clusterStep =
+      record.file === ".github/workflows/platform-preview-cleanup.yml" && previewCleanupClusterSteps.get(record.jobId);
+    if (!clusterStep || record.stepAnchor === "job") return [record];
+    const token = record.secretName === "DIGITALOCEAN_ACCESS_TOKEN";
+    if (record.stepAnchor.startsWith("uses:digitalocean/action-doctl@")) {
+      if (!token || installed.has(record.jobId)) return [];
+      installed.add(record.jobId);
+      return [record];
+    }
+    if (record.stepAnchor !== "name:Resolve cleanup targets#8" && !(token && record.stepAnchor === clusterStep)) {
+      return [];
+    }
+    return [{ ...record, stepAnchor: record.stepAnchor.replace(/\d+$/, (position) => String(Number(position) - 1)) }];
+  });
+}
+
 function movePreviewCleanupWorker(record) {
   if (record.file !== ".github/workflows/platform-preview-cleanup.yml" || record.jobId !== "destroy-preview") {
     return record;
@@ -1640,7 +1670,9 @@ describe("managed Postgres authority source generator", () => {
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
     );
-    expected.grants = applyErroredStateStorage(removeDeploymentBuilders(expected.grants))
+    expected.grants = applyPreviewCleanupClusterLookup(
+      applyErroredStateStorage(removeDeploymentBuilders(expected.grants)),
+    )
       .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
       .map(moveReviewedPreviewCleanupAnchors)
       .map(applyRestorePointKeyStepMoves);
