@@ -557,7 +557,7 @@ pub(crate) fn card_details(
     others: [Option<&str>; 3],
 ) -> Option<String> {
     let known = |detail: Option<&str>| detail.filter(|detail| !detail.is_empty()).map(str::to_owned);
-    let last = title.split_whitespace().next_back().unwrap_or_default().trim_start_matches('#');
+    let last = title.split_whitespace().next_back().unwrap_or_default().trim_start_matches('#').trim_end_matches(')');
     let titled = |number: &str| last.strip_prefix(number).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
     let number = number.filter(|number| !titled(number));
     [known(set_name), known(number).map(|number| t.picks_number(&number).to_string())]
@@ -665,5 +665,22 @@ fn Counts<'a>(t: Pilot, row: &'a Row, can_update: bool) -> impl Render {
                 </div>
             }
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Pilot, card_details};
+    use corten::i18n::Messages as _;
+
+    #[test]
+    fn a_number_the_title_ends_with_is_not_repeated() {
+        let details =
+            |title: &str, number: &str| card_details(Pilot::for_locale("en"), title, Some("Fossil"), Some(number), [None; 3]);
+        assert_eq!(details("Articuno #2/62", "2/62").as_deref(), Some("Fossil"));
+        assert_eq!(details("Articuno 2/62", "2").as_deref(), Some("Fossil"));
+        assert_eq!(details("Luffy (ルフィ OP01-003)", "OP01-003").as_deref(), Some("Fossil"));
+        assert_eq!(details("Articuno 12/62", "2/62").as_deref(), Some("Fossil · #2/62"));
+        assert_eq!(details("Articuno", "2/62").as_deref(), Some("Fossil · #2/62"));
     }
 }
