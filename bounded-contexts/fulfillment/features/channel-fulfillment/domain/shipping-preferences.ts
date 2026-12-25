@@ -138,9 +138,11 @@ export function overLimit(
   preferences: ChannelShippingPreferences,
   limits: ChannelShippingLimits,
 ): Exclude<keyof ChannelShippingPreferences, "expeditedService"> | null {
+  const outside = (weightOunces: number, range: WeightRange) => weightOunces < range.min || weightOunces > range.max;
   if (preferences.maxLetterCards > limits.maxLetterCards) return "maxLetterCards";
-  for (const field of ["envelopeWeightOunces", "parcelPackingWeightOunces"] as const)
-    if (preferences[field] < limits[field].min || preferences[field] > limits[field].max) return field;
+  if (outside(preferences.envelopeWeightOunces, limits.envelopeWeightOunces)) return "envelopeWeightOunces";
+  if (outside(preferences.parcelPackingWeightOunces, limits.parcelPackingWeightOunces))
+    return "parcelPackingWeightOunces";
   return null;
 }
 
