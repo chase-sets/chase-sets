@@ -1,7 +1,8 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runStagingCommerceSeedCli } from "./staging-commerce-seed.mjs";
 
@@ -165,6 +166,39 @@ describe("staging commerce seed", () => {
 
   it.each(["get", "rm", "pnpm", "cp"])("stops when the %s command fails", (command) => {
     expect(() => run({ fail: (args) => args.includes(command) })).toThrow("kubectl failed");
+    expect(existsSync(bindingPath())).toBe(false);
+  });
+
+  // An entry point that does nothing would exit 0 and leave staging unseeded.
+  const command = (environment) =>
+    spawnSync(process.execPath, [resolve("scripts/staging-commerce-seed.mjs")], {
+      cwd: root,
+      env: environment,
+      encoding: "utf8",
+    });
+
+  it("refuses when it runs as a command without a credential", () => {
+    const result = command({ ...env, KUBECONFIG: "" });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("staging Kubernetes credential");
+  });
+
+  // The stand-in kubectl is a shell script, which Windows cannot start by that name.
+  it.skipIf(process.platform === "win32")("stops at the first kubectl command that exits non-zero", () => {
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(root, "pods.json"), JSON.stringify({ items: [pod("api-1")] }));
+    writeFileSync(
+      join(bin, "kubectl"),
+      '#!/bin/sh\necho "$1" >> calls\nif [ "$1" = get ]; then cat pods.json; else exit 7; fi\n',
+      { mode: 0o755 },
+    );
+    const result = command({ ...env, PATH: `${bin}:${process.env.PATH}` });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("kubectl exec failed (exit 7).");
+    expect(readFileSync(join(root, "calls"), "utf8")).toBe("get\nexec\n");
     expect(existsSync(bindingPath())).toBe(false);
   });
 });

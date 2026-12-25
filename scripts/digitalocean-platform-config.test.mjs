@@ -7087,7 +7087,9 @@ cat "$GITHUB_OUTPUT"`,
       "EXPECTED_RELEASE_COMMIT: ${{ needs.resolve-release.outputs.release_commit }}",
     );
     expect(representativeStep).toContain("EXPECTED_IMAGE_DIGEST: ${{ steps.image.outputs.digest }}");
-    expect(representativeStep).toContain("STAGING_CATALOG_PROJECTION_RECOVERY_TIMEOUT_MS || '1800000'");
+    expect(representativeStep).toContain(
+      "REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS: ${{ vars.STAGING_CATALOG_PROJECTION_RECOVERY_TIMEOUT_MS || '1800000' }}",
+    );
     // staging-commerce-seed.test.mjs covers what the script does with these values.
     expect(representativeStep).toContain('git archive "$GITHUB_SHA" scripts/staging-commerce-seed.mjs | tar -x');
     expect(representativeStep).toContain('node "$seeder/scripts/staging-commerce-seed.mjs"');
