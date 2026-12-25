@@ -231,7 +231,7 @@ async function seed(pool: PgTransactionalPool): Promise<void> {
       AS seller(account, listings)
     CROSS JOIN LATERAL generate_series(1, listings) AS n;
 
-    -- Most sellers have one listing, so an average seller says nothing about the large one.
+    -- Enough other sellers that scanning the whole table is not the cheapest way to count the large one's.
     INSERT INTO discovery_market_accounts (account_id, seller_slug, status, seller_listing_availability_status)
     SELECT 'small_' || n, 'small-' || n, 'active', 'available' FROM generate_series(1, 3000) AS n;
     INSERT INTO discovery_market_listings ${columns}

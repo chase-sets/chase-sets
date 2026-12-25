@@ -360,8 +360,8 @@ export async function getDiscoveryPublicAccountBySlug(
     db.query<DiscoveryPublicListingDbRow & Readonly<{ listing_cursor: string }>>(
       // The account decides once whether any Listing shows, and the page is chosen before the item
       // join, so an unavailable seller's Listings are not read and only a page's rows are joined.
-      // The Listings name the account by parameter: through the join, a plan would expect an average
-      // seller's few Listings and sort all of a large one's.
+      // The Listings name the account by parameter, so the plan uses this seller's own row estimate
+      // rather than an average seller's.
       `SELECT
          listing.*,
          item.slug AS catalog_item_slug,
