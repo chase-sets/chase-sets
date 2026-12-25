@@ -4123,6 +4123,24 @@ export const helpArticles = [
         ],
       },
       {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "With ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              ", give each item only one row per storage location. If two rows set the same stock, neither is imported, and the review names both rows.",
+          },
+        ],
+      },
+      {
         type: "heading",
         level: 2,
         id: "import-and-review-the-result",

@@ -71,6 +71,8 @@ At upload you choose how `totalQuantity` is read:
 
 Choose **Replace stock** when the file represents your exact current stock — for example when you re-upload an edited current-inventory export. Choose **Add stock** only when the rows are deliberate stock adjustments. You can export your current inventory from the same [Inventory imports](/account/inventory/imports) page; that export already uses native headers and exact counts, so it round-trips cleanly with **Replace stock**.
 
+With **Replace stock**, give each item only one row per storage location. If two rows set the same stock, neither is imported, and the review names both rows.
+
 ## Import and review the result
 
 **Import ready rows** adds the rows that passed to your inventory. When a row includes a listing price, its currency and a quantity cap, the import can also create a **draft** listing next to the inventory item. Rows with problems stay on the review page so you can fix a catalog or option choice and import them after that; they are never imported silently.
