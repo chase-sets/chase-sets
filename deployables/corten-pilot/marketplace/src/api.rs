@@ -3277,7 +3277,8 @@ pub struct PublicAccount {
     pub account_display_name: Option<String>,
     pub status: String,
     pub created_at: Option<String>,
-    pub active_listing_count: u64,
+    /// Every active listing; `None` when only a bounded count was asked for and there are more.
+    pub active_listing_count: Option<u64>,
     pub badges: Vec<String>,
     pub founder_number: Option<u32>,
     pub average_rating_as_seller: Option<String>,
@@ -3297,7 +3298,10 @@ pub struct PublicAccount {
     pub rating_4_count_as_buyer: u64,
     pub rating_5_count_as_buyer: u64,
     pub reviews: AccountReviews,
+    /// A page of the active listings.
     pub listings: Vec<AccountListing>,
+    /// Where the next page of listings starts; `None` on the last.
+    pub next_listing_cursor: Option<String>,
 }
 
 /// A page of an account's reviews, and how many there are in all.
@@ -7980,11 +7984,32 @@ pub struct GoalAdoption {
     pub selectable: bool,
 }
 
+/// A category a policy can use.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepricingCategory {
     pub id: String,
     pub name: String,
+    /// Its name told apart from the rest of the list; `None` from a Pricing that does not say it.
+    pub label: Option<String>,
+    /// The names above it, its game first; `None` when Pricing could not read them.
+    pub path: Option<Vec<String>>,
+}
+
+impl RepricingCategory {
+    /// What a seller reads.
+    pub fn label(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.name)
+    }
+
+    /// Whether some of these read the same because Pricing could not read where they are.
+    pub fn indistinct(categories: &[Self]) -> bool {
+        let mut labels = std::collections::HashSet::new();
+        categories
+            .iter()
+            .filter(|category| category.path.is_none())
+            .any(|category| !labels.insert(category.label().to_lowercase()))
+    }
 }
 
 /// A repricing policy as Pricing folds it (`RepricingPolicyState`): what its page shows.

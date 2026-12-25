@@ -26,7 +26,12 @@ import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-se
 import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { MarketplaceOfferAcceptedPayload } from "@chase-sets/event-core";
-import type { PgQueryable, PgTransactionalPool, PostgresEventStore } from "@chase-sets/event-core-postgres";
+import {
+  withPgTransaction,
+  type PgQueryable,
+  type PgTransactionalPool,
+  type PostgresEventStore,
+} from "@chase-sets/event-core-postgres";
 import type { PurchaseDetail } from "./contracts";
 import type { SourceCommitPosition } from "@chase-sets/http/responses";
 import { createNoopNotificationOutbox, type NotificationOutbox } from "@chase-sets/outbound-messaging";
@@ -130,9 +135,13 @@ import {
 import {
   claimOrderSource,
   completeOrderSourceClaim,
+  completeOrderSourceClaimInTransaction,
   getOrderSourceClaim,
   compensatePendingOrderSourceClaim,
   finishOrderSourceCompensation,
+  interruptedOrderCreationAfterSeconds,
+  lockPendingOrderSourceClaim,
+  orderCreationInProgressMessage,
   type OrderSourceClaim,
 } from "./order-source-claims";
 
@@ -1831,6 +1840,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     authenticityPlan?: AuthenticityCheckFeeQuote | null,
     governedSource?: EvidenceWindowSourceIdentity,
     evidenceWindowSourceAdmissionConfigured = false,
+    sourceClaim?: OrderSourceClaim,
   ) => {
     if (orderIdsOverride && orderIdsOverride.length !== plan.orderDrafts.length) {
       throw new OrderingDomainError("Order seed overrides must match the number of generated seller orders.");
@@ -1878,11 +1888,12 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       ),
       (sellerAccountId) => reconcileAndSignalSellerCapacity(sellerAccountId, context, governedSource),
       governedSource,
+      sourceClaim && ((client) => lockPendingOrderSourceClaim(client, sourceClaim)),
     );
     const rejectedSellerAccountIds = capacityClaimResult.rejectedSellerAccountIds;
 
     const orderIds: OrderId[] = [];
-    const storedEvents: StoredEvent[] = [];
+    const createCommands: Parameters<typeof commandHandler>[0][] = [];
 
     for (const [draftIndex, draft] of plan.orderDrafts.entries()) {
       if (rejectedSellerAccountIds.includes(draft.sellerAccountId)) {
@@ -1909,7 +1920,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       const totalAmount = authenticityFeeAmount
         ? addMoneyAmounts(draft.totalAmount, authenticityFeeAmount)
         : draft.totalAmount;
-      const createCommand = {
+      createCommands.push({
         streamId: `ordering.order-${orderId}`,
         command: {
           type: "CreateOrder",
@@ -1990,15 +2001,31 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           })),
         },
         context,
-      } satisfies Parameters<typeof commandHandler>[0];
-      const result = governedSource
-        ? await withOpenEvidenceWindowSource(deps.db, governedSource, (client) =>
-            orderHandlerInTransaction(client)(createCommand),
-          )
-        : await commandHandler(createCommand);
-      storedEvents.push(...result.storedEvents);
-
+      });
       orderIds.push(orderId);
+    }
+
+    const createAll = async (create: typeof commandHandler) => {
+      const events: StoredEvent[] = [];
+      for (const command of createCommands) events.push(...(await create(command)).storedEvents);
+      return events;
+    };
+    let storedEvents: readonly StoredEvent[] = [];
+    if (governedSource) {
+      storedEvents = await createAll((command) =>
+        withOpenEvidenceWindowSource(deps.db, governedSource, (client) => orderHandlerInTransaction(client)(command)),
+      );
+    } else if (!sourceClaim) {
+      storedEvents = await createAll(commandHandler);
+    } else if (orderIds.length > 0) {
+      // Every Order of the checkout and its completed claim commit together, so
+      // a stop or a later failure can never leave the buyer with some of them.
+      storedEvents = await withPgTransaction(deps.db, async (client) => {
+        await lockPendingOrderSourceClaim(client, sourceClaim);
+        const events = await createAll(orderHandlerInTransaction(client));
+        await completeOrderSourceClaimInTransaction(client, sourceClaim, orderIds);
+        return events;
+      });
     }
 
     return {
@@ -2576,7 +2603,20 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         if (completed) {
           return completed;
         }
-        throw new OrderingDomainError("Checkout order creation is already in progress.");
+        // Governed sources are only ever released by their own evidence window.
+        if (params.evidenceWindowSource) throw new OrderingDomainError(orderCreationInProgressMessage);
+        const interruptedClaim = existingClaim;
+        await compensatePendingOrderSourceClaim(
+          deps.db,
+          interruptedClaim,
+          async (client) => (await claimedOrderStreamStatus(interruptedClaim, client)).existingCount > 0,
+          evidenceWindowSourceAdmissionConfigured,
+          (sellerAccountId, client) => reconcileAndSignalSellerCapacity(sellerAccountId, context, undefined, client),
+          interruptedOrderCreationAfterSeconds,
+        );
+        if (await getOrderSourceClaim(deps.db, params.sourceType, params.checkoutSessionId)) {
+          throw new OrderingDomainError(orderCreationInProgressMessage);
+        }
       }
 
       if (params.lines.length === 0) {
@@ -2667,8 +2707,10 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         if (completed) {
           return completed;
         }
-        throw new OrderingDomainError("Checkout order creation is already in progress.");
+        throw new OrderingDomainError(orderCreationInProgressMessage);
       }
+      // A governed attempt is fenced by its evidence window instead.
+      const sourceClaim = params.evidenceWindowSource ? undefined : sourceClaimResult.claim;
 
       let result: OrderingOrderCreationResult;
       try {
@@ -2677,6 +2719,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           params.buyerAccountId,
           taxAdjustedPlan,
           Boolean(params.evidenceWindowSource),
+          sourceClaim && ((client) => lockPendingOrderSourceClaim(client, sourceClaim)),
         );
         result = await createOrdersFromPlan(
           params.buyerAccountId,
@@ -2693,6 +2736,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
               }
             : undefined,
           evidenceWindowSourceAdmissionConfigured,
+          sourceClaim,
         );
 
         // Order Capacity enforcement (m127): per-group failure only --
@@ -2705,12 +2749,9 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           throw new OrderingDomainError("No checkout lines are currently fulfillable.");
         }
 
-        await completeOrderSourceClaim(
-          deps.db,
-          sourceClaimResult.claim,
-          result.orderIds,
-          Boolean(params.evidenceWindowSource),
-        );
+        if (params.evidenceWindowSource) {
+          await completeOrderSourceClaim(deps.db, sourceClaimResult.claim, result.orderIds, true);
+        }
       } catch (error) {
         try {
           await compensatePendingOrderSourceClaim(
