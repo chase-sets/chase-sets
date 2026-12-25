@@ -2,8 +2,8 @@
 //! the article cards. No script: the contents are links, and the article's sticky contents column
 //! is CSS.
 use corten::prelude::*;
-use platform::callout::Callout;
 use platform::buttons::outline;
+use platform::callout::Callout;
 
 use crate::{
     app::url,

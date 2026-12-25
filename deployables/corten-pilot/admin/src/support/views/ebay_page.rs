@@ -5,8 +5,8 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::callout::{Callout, CalloutApart};
 use platform::buttons::primary;
+use platform::callout::{Callout, CalloutApart};
 
 use crate::{
     support::ebay::{EbayScreen, MAX_USER_ID, url},

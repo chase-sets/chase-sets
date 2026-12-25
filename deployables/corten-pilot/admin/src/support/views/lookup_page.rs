@@ -36,7 +36,9 @@ pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {
             </form>
         </section>
         if screen.failed {
-            <p class={(Callout::DANGER, CalloutApart {})} role="alert"><strong>{t.lookup_error()}</strong> {t.lookup_route_request_failed()}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">
+                <strong>{t.lookup_error()}</strong> {t.lookup_route_request_failed()}
+            </p>
         } else if screen.searched {
             <section class={Part}>
                 <h2 class={Heading}>{t.lookup_result_title()}</h2>

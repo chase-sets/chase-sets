@@ -3,8 +3,8 @@
 //! progress with its commands. Every command is a plain form, so the page works without
 //! JavaScript; on a phone the form's fields stack and each table row is a card.
 use corten::prelude::*;
-use platform::callout::Callout;
 use platform::buttons::{destructive, outline, primary};
+use platform::callout::Callout;
 
 use super::{Tone, TonePill};
 use crate::{

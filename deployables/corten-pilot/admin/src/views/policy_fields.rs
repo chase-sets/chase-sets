@@ -1,8 +1,8 @@
 use corten::{form::Within, prelude::*, view::Id};
 
 use super::Draft;
-use platform::callout::Callout;
 use platform::buttons::{outline, primary};
+use platform::callout::Callout;
 
 use crate::{api::Payload, app::url, form::PolicyInput, text::Msg};
 

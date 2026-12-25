@@ -18,8 +18,8 @@ use crate::{
     text::{Ops, Pilot},
     views::{Here, small, toned_by_name},
 };
-use platform::callout::Callout;
 use platform::buttons::{outline, primary};
+use platform::callout::Callout;
 
 /// The selector kinds whose values the API lists; a kind with no values listed is typed.
 const LISTED: [&str; 6] = ["catalog-item", "product", "blueprint", "category", "option", "seller-risk"];

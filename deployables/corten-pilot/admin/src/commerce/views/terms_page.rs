@@ -8,8 +8,8 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
-use platform::callout::Callout;
 use platform::buttons::{outline, primary};
+use platform::callout::Callout;
 
 use crate::{
     commerce::{
