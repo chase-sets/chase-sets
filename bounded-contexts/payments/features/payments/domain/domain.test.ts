@@ -329,6 +329,23 @@ describe("payments payment domain", () => {
     ["partially refunded", () => partiallyRefundedPaymentState()],
     ["refunded", () => refundedPaymentState()],
     ["disputed", () => disputePayment(capturedPaymentState())],
+  ] as const)("rejects a failure after the payment is %s", (_status, state) => {
+    expect(() =>
+      decidePayment(state(), {
+        type: "RecordPaymentFailure",
+        processorStatus: "canceled",
+        failureCode: null,
+        failureMessage: null,
+        failedAt: "2026-04-01T00:03:00.000Z",
+      }),
+    ).toThrow("Captured payments cannot fail.");
+  });
+
+  it.each([
+    ["captured", () => capturedPaymentState()],
+    ["partially refunded", () => partiallyRefundedPaymentState()],
+    ["refunded", () => refundedPaymentState()],
+    ["disputed", () => disputePayment(capturedPaymentState())],
   ] as const)("rejects cancellation after the payment is %s", (_status, state) => {
     expect(() =>
       decidePayment(state(), {

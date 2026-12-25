@@ -1135,7 +1135,7 @@ export const decidePayment: AggregateDecider<PaymentState, PaymentCommand, Payme
       if (state.status === "failed") {
         return [];
       }
-      assert(state.status !== "captured", "Captured payments cannot fail.");
+      assert(state.capturedAt === null, "Captured payments cannot fail.");
       assert(state.status !== "cancelled", "Cancelled payments cannot fail.");
       return [
         {
