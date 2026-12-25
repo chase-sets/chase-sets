@@ -70,8 +70,8 @@ fn status_words(t: MoneyMsg, code: &str) -> Option<String> {
     t.by_key(&format!("status.{}", code.replace('-', "_")), &NONE).map(|m| m.to_string())
 }
 
-/// Why a payout failed, when Settlement knows more than that it did: the provider's sentence as it
-/// is, or its code read as words (`account_closed` is "account closed").
+/// Why a payout failed, when Settlement knows more than that it did: its sentence as it is, or a
+/// code read as words (`account_closed` is "account closed").
 fn failure(reason: Option<&str>) -> Option<String> {
     let reason = reason.map(str::trim).filter(|r| !r.is_empty() && *r != "recent-payout-failure")?;
     let coded = !reason.contains(' ');

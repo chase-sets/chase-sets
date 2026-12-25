@@ -8990,7 +8990,7 @@ pub struct NextPayout {
 pub struct BlockedPayout {
     pub payout_id: String,
     pub reference: String,
-    /// A money status code, or the provider's words for a failure.
+    /// A money status code, or Settlement's sentence for why the payout failed.
     pub block_reason: String,
     /// `failed`, `missing-provider-reference` or `stale-requested`.
     pub kind: String,

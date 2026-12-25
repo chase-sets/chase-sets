@@ -545,7 +545,10 @@ export function createPayoutRequestLifecycle(
               },
             ]
           : []),
-      ].sort((left, right) => left.occurred_at.localeCompare(right.occurred_at));
+      ]
+        // PostgreSQL's driver reads some of these times as dates and others as text.
+        .map((item) => ({ ...item, occurred_at: new Date(item.occurred_at).toISOString() }))
+        .sort((left, right) => Date.parse(left.occurred_at) - Date.parse(right.occurred_at));
 
       return {
         payout_id: payout.payout_id,

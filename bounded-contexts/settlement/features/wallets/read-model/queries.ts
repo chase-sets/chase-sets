@@ -51,6 +51,15 @@ export type SettlementLedgerEntryRow = Readonly<{
   adjustment_reversed_by_adjustment_id?: string | null;
 }>;
 
+/**
+ * A ledger entry as its account reads it. An adjustment's description carries the operator's explanation and a returned
+ * payout's carries the provider's words, so neither is shown; the kind and the linked fields say what the entry is.
+ */
+export function accountLedgerEntry(entry: SettlementLedgerEntryRow): SettlementLedgerEntryRow {
+  const returnedPayout = entry.payout_id !== null && entry.direction === "credit";
+  return entry.kind === "adjustment" || returnedPayout ? { ...entry, description: null } : entry;
+}
+
 const walletSelect = `
   SELECT
     account_id,
