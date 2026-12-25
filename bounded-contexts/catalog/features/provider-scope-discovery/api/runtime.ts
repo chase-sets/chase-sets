@@ -153,6 +153,7 @@ export type ProviderScopeDiscoveryServices = Readonly<{
 
 const SCHEDULED_ACTOR = "system:scheduled-provider-scope-refresh";
 const MAX_OPTION_PAGES_PER_TARGET = 25;
+const OBSERVATIONS_PER_TRANSACTION = 25;
 
 export function createProviderScopeDiscoveryRuntime(
   deps: CatalogRuntimeDeps & Readonly<{ extensionObservationPool?: PgTransactionalPool }>,
@@ -160,6 +161,46 @@ export function createProviderScopeDiscoveryRuntime(
   cadenceConfig: readonly ProviderRefreshCadenceConfig[] = PROVIDER_REFRESH_CADENCE_CONFIG,
 ): ProviderScopeDiscoveryServices {
   const db = deps.db;
+
+  /**
+   * An observation is proposed only when it is new or changed, so it is written in the transaction
+   * that writes its mapping: one kept without the other would never be proposed again.
+   */
+  async function writeObservations(input: {
+    target: ProviderScopeDiscoveryTarget;
+    observations: readonly ProviderScopeObservationInput[];
+    scanId: string;
+    scannedAt: Date;
+    context: EventStoreContext;
+  }) {
+    async function write(transaction: PgQueryable, writePorts: ProviderScopeDiscoveryPorts) {
+      const written = await upsertProviderScopeObservations(transaction, {
+        scanId: input.scanId,
+        scannedAt: input.scannedAt,
+        observations: input.observations,
+      });
+      return {
+        observationCount: written.length,
+        newObservationCount: written.filter((record) => record.newlyObserved).length,
+        mappingsProposed: await proposeMappingsForTarget({
+          db: transaction,
+          ports: writePorts,
+          target: input.target,
+          written,
+          scanId: input.scanId,
+          context: input.context,
+        }),
+      };
+    }
+
+    const handlerInTransaction = ports.providerScopeMappingCommandHandlerInTransaction;
+    if (!deps.extensionObservationPool || !handlerInTransaction) {
+      return write(db, ports);
+    }
+    return withPgTransaction(deps.extensionObservationPool, (transaction) =>
+      write(transaction, { ...ports, providerScopeMappingCommandHandler: handlerInTransaction(transaction) }),
+    );
+  }
 
   async function refreshProvider(input: {
     providerKey: string;
@@ -256,21 +297,18 @@ export function createProviderScopeDiscoveryRuntime(
       }
 
       for (const pending of pendingTargets) {
-        const written = await upsertProviderScopeObservations(db, {
-          scanId: input.scanId,
-          scannedAt: input.now,
-          observations: pending.observations,
-        });
-        observationCount += written.length;
-        newObservationCount += written.filter((record) => record.newlyObserved).length;
-        mappingsProposed += await proposeMappingsForTarget({
-          db,
-          ports,
-          target: pending.target,
-          written,
-          scanId: input.scanId,
-          context: input.context,
-        });
+        for (const observations of observationBatches(pending.target, pending.observations)) {
+          const written = await writeObservations({
+            target: pending.target,
+            observations,
+            scanId: input.scanId,
+            scannedAt: input.now,
+            context: input.context,
+          });
+          observationCount += written.observationCount;
+          newObservationCount += written.newObservationCount;
+          mappingsProposed += written.mappingsProposed;
+        }
       }
 
       await recordProviderRefreshRun(db, {
@@ -565,6 +603,21 @@ async function collectTargetOptions(
   }
 
   return observations;
+}
+
+/** Bounded, so one transaction stays short. A product line is matched against its whole list, which stays together. */
+function observationBatches(
+  target: ProviderScopeDiscoveryTarget,
+  observations: readonly ProviderScopeObservationInput[],
+): readonly (readonly ProviderScopeObservationInput[])[] {
+  if (target.providerScope === "product-line/category") {
+    return [observations];
+  }
+  const batches: (readonly ProviderScopeObservationInput[])[] = [];
+  for (let start = 0; start < observations.length; start += OBSERVATIONS_PER_TRANSACTION) {
+    batches.push(observations.slice(start, start + OBSERVATIONS_PER_TRANSACTION));
+  }
+  return batches;
 }
 
 function assertUniqueDurableObservationIdentities(
