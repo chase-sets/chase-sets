@@ -2499,7 +2499,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     ) {
       vi.useFakeTimers();
       vi.setSystemTime(new Date("2026-07-17T12:00:00.000Z"));
-      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
       const pool = pools.pricing;
       const seeded = await seedRound(pool, {
         listingPrices: ["10.00", "10.00"],
@@ -2565,6 +2565,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         "SELECT changes_reserved FROM pricing_repricing_daily_change_budgets WHERE budget_day = '2026-07-18'::date",
       );
       return {
+        nextRound: () => runRound("evt_input_next"),
         attempted,
         published: marketplace.publishCalls,
         traces: facts[0]!.listings.map(({ listingId, outcome, skipReason }) => ({ listingId, outcome, skipReason })),
@@ -2578,7 +2579,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     afterEach(() => vi.restoreAllMocks());
 
     it("counts every applied price and still puts the other listing back on sale", async () => {
-      expect(await resumeRound(() => "applied", { publishListing: refuseFirst })).toEqual({
+      expect(await resumeRound(() => "applied", { publishListing: refuseFirst })).toMatchObject({
         attempted: ["lst_policy_1", "lst_policy_2"],
         published: ["lst_policy_2"],
         traces: [
@@ -2588,15 +2589,27 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         listingsChanged: 2,
         changesReserved: 2,
       });
-      expect(console.error).toHaveBeenCalledExactlyOnceWith("pricing.repricing.resume-publish-failed", {
+      expect(console.warn).toHaveBeenCalledExactlyOnceWith("pricing.repricing.resume-publish-failed", {
         listingId: "lst_policy_1",
         errorName: "Error",
         errorCode: null,
       });
     });
 
+    it("puts the listing back on sale in the next round once it can be published", async () => {
+      let refusals = 0;
+      const round = await resumeRound(() => "applied", {
+        publishListing: (listingId) => {
+          if (listingId === "lst_policy_1" && refusals++ === 0) throw new Error("synthetic publish refusal");
+        },
+      });
+      expect(round.published).toEqual(["lst_policy_2"]);
+      await round.nextRound();
+      expect(round.published).toContain("lst_policy_1");
+    });
+
     it("reports only the listing that changed nothing, and gives back only its change", async () => {
-      expect(await resumeRound(() => "no_op", { publishListing: refuseFirst })).toEqual({
+      expect(await resumeRound(() => "no_op", { publishListing: refuseFirst })).toMatchObject({
         attempted: ["lst_policy_1", "lst_policy_2"],
         published: ["lst_policy_2"],
         traces: [
@@ -2624,7 +2637,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         listingsChanged: 2,
         changesReserved: 2,
       });
-      expect(console.error).toHaveBeenCalledExactlyOnceWith("pricing.repricing.resume-record-failed", {
+      expect(console.warn).toHaveBeenCalledExactlyOnceWith("pricing.repricing.resume-record-failed", {
         listingId: "lst_policy_1",
         errorName: expect.any(String),
         errorCode: "53100",
@@ -2674,7 +2687,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         db: {
           query: async <Row>(sql: string, values?: readonly unknown[]) => {
             // The first confirmation precedes the bulk price command; the second precedes the resume publish,
-            // inside the Marketplace command error handling.
+            // outside the Marketplace command error handling.
             if (sql.trimStart().startsWith(`UPDATE ${pricingProductRoundLeaseTable}`) && ++leaseConfirmations === 2)
               throw confirmationError;
             return pool.query<Row>(sql, values);

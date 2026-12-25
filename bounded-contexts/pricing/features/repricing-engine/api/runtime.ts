@@ -796,6 +796,7 @@ async function executeAdmittedProductRound(
       try {
         await recordPolicyListingResumed(deps.db, listingId, nowIso);
       } catch (error) {
+        if (error instanceof RowLeaseLostError) throw error;
         logResumeFailure("record", listingId, error);
       }
     }
@@ -1160,7 +1161,7 @@ class ProductRoundContendedBeforeEffects extends Error {
 
 /** One listing could not be put back on sale, or it is back on sale and that could not be noted. */
 function logResumeFailure(step: "publish" | "record", listingId: string, error: unknown): void {
-  console.error(`pricing.repricing.resume-${step}-failed`, {
+  console.warn(`pricing.repricing.resume-${step}-failed`, {
     listingId,
     errorName: error instanceof Error ? error.name : "unknown",
     errorCode: (error as Readonly<{ code?: unknown }> | null)?.code ?? null,
