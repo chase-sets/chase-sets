@@ -251,4 +251,48 @@ describeDb("Catalog bulk draft removal jobs (db)", () => {
     expect(await removalEvents("cat_1")).toHaveLength(1);
     expect(await jobs.getWorkUnitSummary({ jobId: repeat.jobId })).toMatchObject({ total: 1, failed: 1 });
   });
+
+  it("D6: keeps no job when its units cannot be written", async () => {
+    await pool.query(
+      "ALTER TABLE catalog_authoring_bulk_work_units ADD CONSTRAINT synthetic_refusal CHECK (unit_id <> 'cat_refused')",
+    );
+    await expect(enqueue(["cat_1", "cat_refused"])).rejects.toThrow("synthetic_refusal");
+    for (const table of ["catalog_authoring_bulk_jobs", "catalog_authoring_bulk_job_events"]) {
+      expect((await pool.query(`SELECT job_id FROM ${table}`)).rows).toEqual([]);
+    }
+  });
+
+  it("D7: ends a job whose units all ended, and one whose units were never written once it is old", async () => {
+    await create("cat_1");
+    await project();
+    const done = await enqueue(["cat_1"]);
+    expect(await process("owner_a")).toBe(true);
+    const completed = await jobs.get(done.jobId, context);
+    await pool.query(
+      "UPDATE catalog_authoring_bulk_jobs SET status = 'running', result = NULL, completed_at = NULL WHERE job_id = $1",
+      [done.jobId],
+    );
+    expect(await process("owner_b")).toBe(true);
+    expect(await jobs.get(done.jobId, context)).toMatchObject({
+      status: "completed",
+      progress: completed?.progress,
+      result: completed?.result,
+    });
+
+    const lost = await enqueue(["cat_2", "cat_3"]);
+    await pool.query("DELETE FROM catalog_authoring_bulk_work_units WHERE job_id = $1", [lost.jobId]);
+    expect(await process("owner_b")).toBe(false);
+    expect((await jobs.get(lost.jobId, context))?.status).toBe("queued");
+    await pool.query(
+      "UPDATE catalog_authoring_bulk_jobs SET created_at = created_at - interval '5 minutes' WHERE job_id = $1",
+      [lost.jobId],
+    );
+    expect(await process("owner_b")).toBe(true);
+    expect(await jobs.get(lost.jobId, context)).toMatchObject({
+      status: "failed",
+      progress: { phase: "failed", completed: 0, total: 2 },
+      errorMessage: "Catalog authoring bulk job is missing enumerated work units.",
+    });
+    expect(await process("owner_b")).toBe(false);
+  });
 });

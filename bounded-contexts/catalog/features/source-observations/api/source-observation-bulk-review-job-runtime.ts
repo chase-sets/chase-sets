@@ -80,6 +80,9 @@ const sourceObservationBulkJobKinds: readonly SourceObservationBulkJobAction[] =
   "reapply",
 ];
 
+/** How long a job's units may still be on their way: a release before this one wrote the job first. */
+const missingWorkUnitGraceMs = 5 * 60_000;
+
 function isSourceObservationBulkJobKind(jobKind: string): boolean {
   return (sourceObservationBulkJobKinds as readonly string[]).includes(jobKind);
 }
@@ -270,38 +273,44 @@ export function createSourceObservationBulkReviewJobRuntime({
     // The explicit draft choice binds only to promote jobs; it is never inferred.
     const promoteAsDraft = input.action === "promote" && input.promoteAsDraft === true;
     const progress = bulkProgress(0, unitObservationIds.length, null, null, "queued");
-    await retainProviderSendJobBinding(writer.db === deps.db ? deps : { ...deps, db: writer.db }, jobId);
-    const job = await writer.jobStore.enqueue({
-      jobId,
-      jobKind: input.action,
-      payload: {
-        action: input.action,
-        selectionMode,
-        observationIds,
-        scope,
-        reason: input.reason?.trim() || null,
-        profileSnapshot,
-        reapplyProfileMode,
-        promoteAsDraft,
-      },
-      progress,
-      eventContext: input.context,
-    });
-    await writer.workUnitStore.enqueue({
-      jobId,
-      units: unitObservationIds.map((observationId) => ({
-        unitId: observationId,
-        unitKind: input.action,
+    const write = async ({ db, jobStore, workUnitStore }: BulkReviewWriter) => {
+      await retainProviderSendJobBinding(db === deps.db ? deps : { ...deps, db }, jobId);
+      const job = await jobStore.enqueue({
+        jobId,
+        jobKind: input.action,
         payload: {
-          observationId,
-          profileSnapshot: unitProfileSnapshots.get(observationId) ?? profileSnapshot,
+          action: input.action,
+          selectionMode,
+          observationIds,
+          scope,
+          reason: input.reason?.trim() || null,
+          profileSnapshot,
           reapplyProfileMode,
           promoteAsDraft,
         },
-      })),
-    });
+        progress,
+        eventContext: input.context,
+      });
+      await workUnitStore.enqueue({
+        jobId,
+        units: unitObservationIds.map((observationId) => ({
+          unitId: observationId,
+          unitKind: input.action,
+          payload: {
+            observationId,
+            profileSnapshot: unitProfileSnapshots.get(observationId) ?? profileSnapshot,
+            reapplyProfileMode,
+            promoteAsDraft,
+          },
+        })),
+      });
+      return toSourceObservationBulkJob(job);
+    };
 
-    return toSourceObservationBulkJob(job);
+    // One transaction, so no worker meets a job whose units are still to come.
+    return writer === pooled && isTransactionalPool(deps.db)
+      ? withPgTransaction(deps.db, (client) => write({ db: client, ...bulkReviewStoresIn(client) }))
+      : write(writer);
   }
 
   async function snapshotSelectedReapplyProfiles(
@@ -479,6 +488,24 @@ export function createSourceObservationBulkReviewJobRuntime({
       }
 
       const job = toSourceObservationBulkJob(rawJob);
+      // Units are written all at once, so a job that asked for some and has none was
+      // never given them. It must not read as completed with nothing done.
+      if (summary.total === 0 && job.progress.total > 0 && bulkResultOutcomes(job.result).length === 0) {
+        if (Date.parse(job.createdAt) > Date.now() - missingWorkUnitGraceMs) {
+          continue;
+        }
+        const failed = await bulkReviewJobStore.cancel({
+          jobId: job.jobId,
+          progress: { ...job.progress, phase: "failed" },
+          errorMessage: "Source Observation bulk job is missing enumerated work units.",
+        });
+        if (failed) {
+          reconciled += 1;
+          recordBulkReviewWorkUnitTelemetry(deps.sourceObservationTelemetry, job.action, "failed");
+        }
+        continue;
+      }
+
       const parentUpdate = await bulkReviewParentUpdateFromWorkUnits(deps.db, job);
       if (!parentUpdate.completeJob) {
         continue;
