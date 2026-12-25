@@ -101,17 +101,17 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2679-2724",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2685-2730",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
     role: "saved request",
-    ref: "infrastructure/stripe-payments/index.ts:1493-1522",
+    ref: "infrastructure/stripe-payments/index.ts:1509-1538",
     markers: ['endpoint: "/v1/payment_intents"', 'confirm: "true"', "statement_descriptor_suffix"],
   },
   {
     role: "new session request",
-    ref: "infrastructure/stripe-payments/index.ts:1522-1586",
+    ref: "infrastructure/stripe-payments/index.ts:1538-1602",
     markers: [
       'mode: "payment"',
       '"/v1/checkout/sessions"',
@@ -121,7 +121,7 @@ const chargeSourceRoles = [
   },
   {
     role: "new card confirmation request",
-    ref: "infrastructure/stripe-payments/index.ts:1980-2029",
+    ref: "infrastructure/stripe-payments/index.ts:1996-2045",
     markers: [
       '"/v1/payment_intents"',
       'confirm: "true"',
@@ -137,7 +137,7 @@ const chargeSourceRoles = [
   },
   {
     role: "session outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:1015-1080",
+    ref: "infrastructure/stripe-payments/index.ts:1031-1096",
     markers: [
       'case "checkout.session.completed"',
       'paymentObject.mode === "setup"',
@@ -149,7 +149,7 @@ const chargeSourceRoles = [
   },
   {
     role: "intent outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:1142-1169",
+    ref: "infrastructure/stripe-payments/index.ts:1158-1185",
     markers: [
       'case "payment_intent.processing"',
       'case "payment_intent.amount_capturable_updated"',
@@ -160,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3334-3387",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3340-3393",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -171,7 +171,7 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation outcomes",
-    ref: "infrastructure/stripe-payments/index.ts:440-529",
+    ref: "infrastructure/stripe-payments/index.ts:445-545",
     markers: [
       'processorStatus === "succeeded"',
       'processorStatus === "requires_capture"',
@@ -184,12 +184,12 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation capture command",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:326-359",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:327-360",
     markers: ['case "captured"', 'type: "RecordPaymentCapture"', "capturedAt: result.occurredAt", 'case "authorized"'],
   },
   {
     role: "reconciliation recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1643-1688",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1644-1694",
     markers: [
       "providerResultMismatch(payment, result)",
       "paymentCommandFromProviderResult(result)",
@@ -1153,7 +1153,7 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // Repinned for #13645: the categories section says what is kept about an eBay order's total, fees and refunds. Its
   // new pilot-evidenced ref moves the registration ref from productTruthRefs[30] to [31] with its citation
   // unchanged. C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "4dfb061bc02d21d70409cf7ebade1281049947035de3a520c5988e7585d77134",
+  [citationFencePaths.privacyPolicy]: "aadf14f81312603df96dd052bf778e2c39d88ea980fab534f81ec4a4ae98cf60",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.
@@ -1551,7 +1551,7 @@ describe("canonical claim consistency guard", () => {
     // Privacy keeps the same settled claim but swaps one canonical citation for
     // an adjacent range that still resolves and still contains a required
     // keyword, so only the provenance-identity rule can catch it.
-    const adjacentRef = "infrastructure/stripe-payments/index.ts:1589-1627";
+    const adjacentRef = "infrastructure/stripe-payments/index.ts:1605-1643";
     expect(canonicalRefs).not.toContain(adjacentRef);
     const drifted = publicPolicyRegistry.map((entry) =>
       entry.artifact.metadata.policyKey === "privacy-policy"

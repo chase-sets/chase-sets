@@ -92,8 +92,11 @@ describeWithMarketplaceSeedDatabase("payments real money feed coverage", () => {
         payment_id: string;
         processor_payment_reference: string;
         processor_payment_kind: "payment-intent";
+        processor_amount: string;
+        currency_code: string;
       }>(
-        `SELECT payment_id, processor_payment_reference, processor_payment_kind FROM payments_payment_pages
+        `SELECT payment_id, processor_payment_reference, processor_payment_kind,
+                processor_amount::text AS processor_amount, currency_code FROM payments_payment_pages
        WHERE status = 'pending-confirmation' ORDER BY payment_id LIMIT 1`,
       )
     ).rows[0];
@@ -111,6 +114,8 @@ describeWithMarketplaceSeedDatabase("payments real money feed coverage", () => {
           internalPaymentId: stale!.payment_id as never,
           processorStatus: "succeeded",
           outcome: "captured",
+          amount: stale!.processor_amount,
+          currencyCode: stale!.currency_code,
           occurredAt: "2026-10-04T12:00:00.000Z",
         },
       },

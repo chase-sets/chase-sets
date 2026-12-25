@@ -589,9 +589,10 @@ describe("public policy corpus compiler", () => {
     // after public-web's home route was deleted.
     // Re-derived for the on-demand transfer citation's end at 1156, where the transfer to the connected account
     // ends, now that a lookup of earlier transfers follows it.
+    // Re-derived for the byte-identical Stripe charge-path citation move to 1996-2016.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:058e59cbae192f556c76c63d06b7182d8ea5f74288350f32d51b2b35f2a19d43");
+    ).toBe("sha256:1be1876de551332e89ce7aced3c6f693d2685d5392066b33175affd97f3d3eb4");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;

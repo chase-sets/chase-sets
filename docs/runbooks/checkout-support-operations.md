@@ -158,6 +158,9 @@ every pass until it is settled. Do not ask the buyer to pay again.
 2. "This payment was captured after it failed and its account balance was
    returned to the buyer." The capture covers only part of the order. Escalate
    to Payments.
+3. "Provider reports a different captured amount or currency for the payment."
+   Compare the amount received at the processor with the processor amount of the
+   payment. Escalate to Payments to return the money or settle the difference.
 
 ## Missing Or Failed Downstream Handoff Procedure
 

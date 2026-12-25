@@ -17,7 +17,7 @@ import {
   type PaymentProcessorGateway,
   type ProcessorPaymentReconciliationResult,
 } from "@chase-sets/payment-processing";
-import { compareMoney } from "../../../support/runtime-support/common";
+import { compareMoney, isCapturedInFull } from "../../../support/runtime-support/common";
 import {
   decidePayment,
   evolvePayment,
@@ -465,7 +465,13 @@ export function createPaymentCreationRecovery(
         const found = state.processorPaymentReference
           ? await deps.processorGateway.retrievePaymentResult(state.processorPaymentReference)
           : await deps.processorGateway.retrievePaymentResultByPaymentId?.(creation.paymentId);
-        if (found && (await attach(work, found, context))) return settleWallet(work, context);
+        const expected = { amount: creation.processorAmount, currencyCode: creation.currencyCode };
+        if (
+          found &&
+          (found.outcome !== "captured" || isCapturedInFull(found, expected)) &&
+          (await attach(work, found, context))
+        )
+          return settleWallet(work, context);
       } catch {
         // A read failure or miss proves nothing about the original create.
       }

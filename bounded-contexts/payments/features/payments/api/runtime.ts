@@ -36,6 +36,7 @@ import {
   addMoney,
   assert,
   compareMoney,
+  isCapturedInFull,
   normalizeCurrencyCode,
   normalizeMoneyAmount,
   normalizeOrderIds,
@@ -1647,7 +1648,12 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           const { state } = await repository.load(`payments.payment-${candidate.payment_id}`);
           const payment = state.paymentId ? paymentStateToDetailRow(state) : projected;
           if (!payment) throw new Error("Payment reconciliation target was not found.");
-          const mismatch = providerResultMismatch(payment, result);
+          const mismatch =
+            providerResultMismatch(payment, result) ??
+            (result.outcome === "captured" &&
+            !isCapturedInFull(result, { amount: payment.processor_amount, currencyCode: payment.currency_code })
+              ? "Provider reports a different captured amount or currency for the payment."
+              : null);
           if (mismatch) {
             return {
               repaired: false,

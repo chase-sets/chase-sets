@@ -1023,6 +1023,29 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     expect(posts).toHaveLength(1);
   });
 
+  it("attaches a captured payment it looked up only for the amount asked for", async () => {
+    let received = 1;
+    const { input, posts, services, scan } = fixture({
+      reply: () => {
+        throw new Error("synthetic lost response");
+      },
+      lookup: async () =>
+        Response.json({ data: [{ ...intent(id, "succeeded"), amount_received: received, currency: "usd" }] }),
+    });
+    await expect(services.createAccountPayment({ ...(await input()), ...newCard }, context)).rejects.toMatchObject({
+      code: "payment_start_ambiguous",
+    });
+    const id = await original();
+    await expireClaim();
+    await scan();
+    expect(await history(id)).toEqual([created]);
+
+    received = Number(posts[0]!.form.get("amount"));
+    await expireClaim();
+    await scan();
+    expect(await history(id)).toEqual([created, attached, published, captured]);
+  });
+
   it.each(["alone", "after another payment started"] as const)("captures a declined payment %s", async (scenario) => {
     const failed = "payments.payment-failed";
     const { input, posts, services } = fixture({

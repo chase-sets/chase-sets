@@ -94,6 +94,8 @@ type StripeCheckoutSessionResponse = Readonly<{
   status?: string | null;
   mode?: string | null;
   payment_status?: string | null;
+  amount_total?: number | null;
+  currency?: string | null;
   payment_intent?: string | Readonly<StripePaymentIntentResponse> | null;
   setup_intent?: string | Readonly<{ id?: string | null }> | null;
   customer?: string | Readonly<{ id?: string | null }> | null;
@@ -105,6 +107,9 @@ type StripePaymentIntentResponse = Readonly<{
   object?: string | null;
   client_secret?: string | null;
   status?: string | null;
+  amount?: number | null;
+  amount_received?: number | null;
+  currency?: string | null;
   payment_method?: string | Readonly<StripePaymentMethodResponse> | null;
   customer?: string | Readonly<{ id?: string | null }> | null;
   metadata?: Readonly<Record<string, string | null | undefined>> | null;
@@ -470,6 +475,8 @@ function mapPaymentIntentReconciliationResult(
     internalPaymentId: normalizeOptionalText(
       intent.metadata?.payment_id ?? null,
     ) as ProcessorPaymentReconciliationResult["internalPaymentId"],
+    amount: minorUnitsToMoney(outcome === "captured" ? intent.amount_received : intent.amount),
+    currencyCode: normalizeOptionalText(intent.currency)?.toLowerCase() ?? null,
     failureCode: normalizeOptionalText(intent.last_payment_error?.code ?? null),
     failureMessage: normalizeOptionalText(intent.last_payment_error?.message ?? null),
   };
@@ -499,6 +506,13 @@ function mapCheckoutSessionReconciliationResult(
   const sessionStatus = normalizeOptionalText(session.status);
   const paymentStatus = normalizeOptionalText(session.payment_status);
   const intentResult = paymentIntent ? mapPaymentIntentReconciliationResult(paymentIntent) : null;
+  const held =
+    intentResult?.outcome === "captured"
+      ? intentResult
+      : {
+          amount: minorUnitsToMoney(session.amount_total),
+          currencyCode: normalizeOptionalText(session.currency)?.toLowerCase() ?? null,
+        };
   const processorStatus = paymentStatus ?? sessionStatus ?? intentResult?.processorStatus ?? "unknown";
   const outcome: ProcessorPaymentReconciliationResult["outcome"] =
     paymentStatus === "paid" || intentResult?.outcome === "captured"
@@ -523,6 +537,8 @@ function mapCheckoutSessionReconciliationResult(
     internalPaymentId: (normalizeOptionalText(session.metadata?.payment_id ?? null) ??
       intentResult?.internalPaymentId ??
       null) as ProcessorPaymentReconciliationResult["internalPaymentId"],
+    amount: held.amount ?? null,
+    currencyCode: held.currencyCode ?? null,
     failureCode: intentResult?.failureCode ?? null,
     failureMessage: intentResult?.failureMessage ?? null,
   };

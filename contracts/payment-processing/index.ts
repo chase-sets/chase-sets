@@ -259,6 +259,9 @@ export type ProcessorPaymentReconciliationResult = Readonly<{
   processorRedirectUrl?: string | null;
   occurredAt: string;
   internalPaymentId?: ProcessorPaymentId | null | undefined;
+  /** What the processor holds: the amount received once captured, otherwise the amount asked for. */
+  amount?: string | null;
+  currencyCode?: string | null;
   failureCode?: string | null;
   failureMessage?: string | null;
   liabilityShiftOutcome?: ProcessorLiabilityShiftOutcome | null;

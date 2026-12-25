@@ -4454,6 +4454,8 @@ describe("payment runtime", () => {
       processorPaymentReference: payment.processor_payment_reference,
       processorStatus: "succeeded",
       outcome: "captured",
+      amount: payment.processor_amount,
+      currencyCode: payment.currency_code,
       occurredAt: "2026-04-29T00:10:00.000Z",
       internalPaymentId: payment.payment_id,
     } as never);
@@ -4499,6 +4501,67 @@ describe("payment runtime", () => {
     ]);
     expect(readAllEvents().filter((event) => event.eventType === "payments.csat-outcome-fact.v1")).toHaveLength(0);
     expect(webhookEvents).toHaveLength(1);
+  });
+
+  it.each([
+    ["a smaller amount", { amount: "0.01", currencyCode: "usd" }],
+    ["another currency", { currencyCode: "cad" }],
+    ["no amount", { amount: null }],
+  ])("does not record a capture the processor reports with %s", async (_, held) => {
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    const processorGateway = createProcessorGateway();
+    const payments: Record<string, unknown>[] = [];
+    const { db } = createReconciliationDb({
+      paymentsNeedingReconciliation: () => payments,
+      paymentById: () => payments[0] ?? null,
+    });
+    const services = createPaymentRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      processorGateway,
+    });
+    const input = {
+      accountId: "acc_buyer" as never,
+      orderIds: ["ord_1" as never],
+      paymentMethodCategory: "card" as const,
+    };
+    const status = await services.getCheckoutStatus(input);
+    const payment = await services.createAccountPayment(
+      { ...input, marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint },
+      context,
+    );
+    payments.push(payment);
+    processorGateway.retrievePaymentResult.mockResolvedValue({
+      processorName: "stripe",
+      processorPaymentKind: payment.processor_payment_kind,
+      processorPaymentReference: payment.processor_payment_reference,
+      processorStatus: "succeeded",
+      outcome: "captured",
+      amount: payment.processor_amount,
+      currencyCode: payment.currency_code,
+      ...held,
+      occurredAt: "2026-04-29T00:10:00.000Z",
+      internalPaymentId: payment.payment_id,
+    } as never);
+
+    await expect(services.scanPaymentsNeedingReconciliation({ limit: 10 }, context)).resolves.toMatchObject({
+      repaired: 0,
+      attention_items: [
+        {
+          payment_id: payment.payment_id,
+          reason: "Provider reports a different captured amount or currency for the payment.",
+        },
+      ],
+    });
+    // The order is kept: the processor holds money for it.
+    await expect(
+      services.reconcileOrderPaymentBeforeDeadline(
+        { orderId: "ord_1", buyerAccountId: "acc_buyer", paymentId: payment.payment_id },
+        context,
+      ),
+    ).resolves.toBe("capture-not-recorded");
+    expect(readAllEvents().map((event) => event.eventType)).toEqual(attachedCreationEvents);
   });
 
   it.each([
@@ -4565,6 +4628,8 @@ describe("payment runtime", () => {
       processorPaymentReference: payment.processor_payment_reference,
       processorStatus: "succeeded",
       internalPaymentId: payment.payment_id,
+      amount: payment.processor_amount,
+      currencyCode: payment.currency_code,
       occurredAt: "2026-04-29T01:00:00.000Z",
     };
     if (delivery === "never") activePaymentIds = [payment.payment_id];
@@ -4700,6 +4765,8 @@ describe("payment runtime", () => {
       processorPaymentReference: payment.processor_payment_reference!,
       processorStatus: "unpaid",
       internalPaymentId: payment.payment_id as never,
+      amount: payment.processor_amount,
+      currencyCode: payment.currency_code,
       occurredAt: "2026-04-29T01:00:00.000Z",
     };
     if (closing && "declined" in closing) {
@@ -4778,6 +4845,8 @@ describe("payment runtime", () => {
         processorPaymentReference: payment.processor_payment_reference,
         internalPaymentId: payment.payment_id,
         processorStatus,
+        amount: payment.processor_amount,
+        currencyCode: payment.currency_code,
         occurredAt: "2026-04-29T01:00:00.000Z",
       });
       const webhook = async (event: Record<string, unknown>) => {

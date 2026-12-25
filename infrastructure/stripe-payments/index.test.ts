@@ -142,6 +142,39 @@ describe("Stripe payment processor gateway", () => {
   });
 
   it.each([
+    ["a captured intent", { status: "succeeded" }, null, "13.97"],
+    ["an intent that waits on the buyer", { status: "requires_action" }, null, "15.00"],
+    ["the captured intent of a session", { status: "succeeded" }, "paid", "13.97"],
+    ["a paid session without an intent", null, "paid", "12.34"],
+    ["an unpaid session", { status: "requires_payment_method" }, "unpaid", "12.34"],
+  ])("reports the amount and currency of %s", async (_, state, paymentStatus, amount) => {
+    const intent = state && {
+      id: "pi_amount",
+      object: "payment_intent",
+      amount: 15_00,
+      amount_received: state.status === "succeeded" ? 13_97 : 0,
+      currency: "USD",
+      ...state,
+    };
+    const session = {
+      id: "cs_amount",
+      object: "checkout.session",
+      status: paymentStatus === "paid" ? "complete" : "open",
+      payment_status: paymentStatus,
+      payment_intent: intent?.id ?? null,
+      amount_total: 12_34,
+      currency: "usd",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => Response.json(url.includes("/checkout/sessions/") ? session : intent)),
+    );
+    await expect(
+      stripeGateway().retrievePaymentResult(paymentStatus ? "cs_amount" : "pi_amount"),
+    ).resolves.toMatchObject({ amount, currencyCode: "usd" });
+  });
+
+  it.each([
     ["data_share_only", "not-shifted"],
     ["authenticated", "shifted"],
     ["attempt_acknowledged", "attempted"],
