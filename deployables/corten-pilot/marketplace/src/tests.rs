@@ -728,8 +728,9 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             ]),
             "payout_reader" => actor(&["payouts.view"]),
             // Payout setup: `setter` has not started, `restricted_setter` is restricted with a
-            // provider account (its management session asks it to sign in again).
-            "setter" | "restricted_setter" => actor(&["payouts.view", "payouts.setup"]),
+            // provider account (its management session asks it to sign in again), `dated_setter`
+            // still has time.
+            "setter" | "restricted_setter" | "dated_setter" => actor(&["payouts.view", "payouts.setup"]),
             // An owner whose offers.manage Auth withholds until its email is verified.
             "offers_unverified" => Json(json!({ "actor": {
                 "userId": "usr_seller", "accountId": "acc_seller", "roleKey": "owner", "permissions": ["offers.view", "listings.view"],
@@ -23340,11 +23341,12 @@ fn money_api(session: &str, method: &Method, uri: &Uri, body: &str) -> Option<Re
 
 /// Settlement's payout setup for `setter` (not started: the provider's onboarding and the seller
 /// agreement are missing, two details for verification review), `restricted_setter` (restricted for
-/// overdue details, with a provider account and a missing payout account) and `banker` (ready).
+/// overdue details, with a provider account and a missing payout account), `dated_setter` (started,
+/// with details due in 2099) and `banker` (ready).
 /// Refresh is committed at position 51 (`banker`'s comes back ready); a session is
 /// `accs_secret_{which}`, but `restricted_setter`'s management session needs a recent sign-in.
 fn payout_setup_api(session: &str, method: &Method, uri: &Uri) -> Option<Response> {
-    if !matches!(session, "setter" | "restricted_setter" | "banker") {
+    if !matches!(session, "setter" | "restricted_setter" | "dated_setter" | "banker") {
         return None;
     }
     let restricted = session == "restricted_setter";
@@ -23358,10 +23360,17 @@ fn payout_setup_api(session: &str, method: &Method, uri: &Uri) -> Option<Respons
     } else if restricted {
         json!({ "account_id": "acc_seller", "status": "restricted", "missing_requirements": ["external_account"],
                 "advisory_requirements": ["company.tax_id"], "disabled_reason": "requirements.past_due",
-                "requirements_deadline": "2026-11-05T00:00:00.000Z", "provider_reference": "acct_9",
+                "requirements_deadline": "2026-10-20T12:00:00.000Z", "provider_reference": "acct_9",
                 "onboarding_status": "pending", "transfer_capability_status": "inactive", "payout_capability_status": "inactive",
                 "payout_destination_status": "missing", "updated_at": "2026-10-28T12:00:00.000Z",
                 "next_step": "restricted_past_due", "support_recommended": true, "provider_setup_available": true,
+                "provider_management_available": true })
+    } else if session == "dated_setter" {
+        json!({ "account_id": "acc_seller", "status": "pending", "missing_requirements": ["individual.verification.document"],
+                "requirements_deadline": "2099-11-05T12:00:00.000Z", "provider_reference": "acct_8",
+                "onboarding_status": "pending", "transfer_capability_status": "pending", "payout_capability_status": "pending",
+                "payout_destination_status": "ready", "updated_at": "2026-10-28T12:00:00.000Z",
+                "next_step": "complete_requirements", "support_recommended": false, "provider_setup_available": true,
                 "provider_management_available": true })
     } else {
         json!({ "account_id": "acc_seller", "status": "not-started", "missing_requirements": ["provider-onboarding", "seller-agreement"],
@@ -23453,7 +23462,8 @@ async fn restricted_payout_setup_says_why_offers_support_and_manages_with_a_prov
     let shown = text(&html);
     assert!(shown.contains("Payouts are paused Some details Stripe asked for are overdue."), "past_due: {shown}");
     assert!(shown.contains("Contact support"), "{shown}");
-    assert!(shown.contains("What’s still needed Finish by Nov"), "{shown}");
+    assert!(shown.contains("What’s still needed Something here was due Oct 20, 2026, 12:00 PM UTC."), "{shown}");
+    assert!(!shown.contains("Finish by"), "nothing overdue still has time: {shown}");
     assert!(shown.contains("Payout account Add or confirm where we send your money."), "{shown}");
     assert!(shown.contains("Needed later These don’t stop your payouts today. Identity and business details"), "{shown}");
     // The approval is Stripe's to give, so it is not the seller's to do.
@@ -23470,6 +23480,12 @@ async fn restricted_payout_setup_says_why_offers_support_and_manages_with_a_prov
     // Management without a provider account is setup (`resolvePayoutSetupMode`).
     let (_, _, html) = pilot.send(get(&format!("{PAYOUT_SETUP}?mode=manage"), Some("setter"))).await;
     assert!(html.contains("which=onboarding") && !html.contains("which=management"), "{html}");
+
+    // Details with time left say when to finish by.
+    let (_, _, html) = pilot.send(get(PAYOUT_SETUP, Some("dated_setter"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("What’s still needed Finish by Nov 5, 2099, 12:00 PM UTC"), "{shown}");
+    assert!(!shown.contains("was due"), "nothing is overdue: {shown}");
 
     // Ready: no form and nothing left to list, Request a payout instead.
     let (_, _, html) = pilot.send(get(PAYOUT_SETUP, Some("banker"))).await;

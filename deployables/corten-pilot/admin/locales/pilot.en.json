@@ -73,6 +73,13 @@
     "all_api_keys": "See all API keys",
     "account_chip": "Account: {account}"
   },
+  "attention": {
+    "reason_failed": "It could not be read. Reload to try again.",
+    "reason_unreadable": "The API refused what it sent, so none of its work is listed.",
+    "reason_not_mounted": "The API host isn't set up to read it, so its work is not listed.",
+    "reason_unknown": "It could not be read. The API gave its own reason, below.",
+    "reason_code": "Reason from the API: {code}"
+  },
   "bulk": {
     "label": "Bulk changes",
     "select_row": "Select row {id}",

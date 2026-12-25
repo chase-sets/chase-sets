@@ -87,6 +87,11 @@
   overflow-wrap: anywhere;
   white-space: normal;
 }
+/* Under an alert's words, whose own size is 0.875rem. */
+.control-id {
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
