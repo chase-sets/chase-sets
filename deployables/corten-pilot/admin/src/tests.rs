@@ -9752,6 +9752,24 @@ fn workbench_surface(surface: &str, query: &str, cookie: &str) -> Response {
     };
     let observation = link("obs", "Observation obs_1", "/catalog/source-observations/obs_1", "audit-event");
     let provider = link("provider", "Provider tcgplayer", "/catalog/providers/tcgplayer", "proof");
+    // Without the overview there are no controls to read, which is not the same as none in force.
+    let controls = if down {
+        json!([])
+    } else {
+        json!([
+                    { "controlId": "import-kill-switch", "status": "blocked", "severity": "error", "metricKey": "catalog_import_kill_switch",
+                        "message": "Imports are stopped.", "providerKeys": ["tcgplayer"], "unitKeys": [], "nextAction": "Clear the stop." },
+                    { "controlId": "one-piece-production-signoff-required", "status": "blocked", "severity": "error",
+                        "metricKey": "catalog.integration.rollout.one_piece_production_signoff_required",
+                        "message": "One Piece needs signoff.", "providerKeys": [], "unitKeys": [], "nextAction": "Record the signoff." },
+                    { "controlId": "worker-lane-limited", "status": "degraded", "severity": "warning",
+                        "metricKey": "catalog.integration.rollout.worker_lane_limited", "message": "Workers are lane-limited.",
+                        "providerKeys": [], "unitKeys": [], "nextAction": "Check the lanes." },
+                    { "controlId": "a-later-control", "status": "a-later-status", "severity": "warning", "metricKey": "later",
+                        "message": "A control this page does not know.", "providerKeys": [], "unitKeys": [], "nextAction": "Look into it." },
+                    { "controlId": "promotion", "status": "open", "severity": "info", "metricKey": "m", "message": "Open.",
+                        "providerKeys": [], "unitKeys": [], "nextAction": "None." }])
+    };
     Json(json!({
         "readModelFailures": if down { json!(["control-plane-overview"]) } else { json!([]) },
         "catalogSyncScope": null,
@@ -9787,19 +9805,7 @@ fn workbench_surface(surface: &str, query: &str, cookie: &str) -> Response {
                         "debitedAt": "2026-11-04T10:00:00.000Z", "observedAt": "2026-11-04T10:05:00.000Z", "expiresAt": null }],
                     "diagnosticCodes": [], "latestDiagnosticText": null, "ownerMetricKey": "catalog_provider_option_queries",
                     "nextAction": "Refresh provider option queries." }],
-                "rolloutControls": [
-                    { "controlId": "import-kill-switch", "status": "blocked", "severity": "error", "metricKey": "catalog_import_kill_switch",
-                        "message": "Imports are stopped.", "providerKeys": ["tcgplayer"], "unitKeys": [], "nextAction": "Clear the stop." },
-                    { "controlId": "one-piece-production-signoff-required", "status": "blocked", "severity": "error",
-                        "metricKey": "catalog.integration.rollout.one_piece_production_signoff_required",
-                        "message": "One Piece needs signoff.", "providerKeys": [], "unitKeys": [], "nextAction": "Record the signoff." },
-                    { "controlId": "worker-lane-limited", "status": "degraded", "severity": "warning",
-                        "metricKey": "catalog.integration.rollout.worker_lane_limited", "message": "Workers are lane-limited.",
-                        "providerKeys": [], "unitKeys": [], "nextAction": "Check the lanes." },
-                    { "controlId": "a-later-control", "status": "a-later-status", "severity": "warning", "metricKey": "later",
-                        "message": "A control this page does not know.", "providerKeys": [], "unitKeys": [], "nextAction": "Look into it." },
-                    { "controlId": "promotion", "status": "open", "severity": "info", "metricKey": "m", "message": "Open.",
-                        "providerKeys": [], "unitKeys": [], "nextAction": "None." }],
+                "rolloutControls": controls,
                 "recentJobs": [{ "jobId": "job_9", "providerKey": "tcgplayer", "unitKey": null, "operatorStatus": "Failed",
                     "phase": "failed", "progressLabel": "3/10 work units", "summary": "Pull stopped at page 3.",
                     "ownerMetricKey": "catalog_import_jobs", "nextAction": "Open the durable job evidence." }],
@@ -11313,6 +11319,7 @@ async fn an_unreadable_projection_says_so_in_its_panel_and_a_failed_read_is_the_
     let (status, _, html) = pilot.send(get("/catalog/integrations/health?providerKey=down", Some("catalog-reader"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Health read model is unavailable") && html.contains("Audit projection is unavailable"), "{html}");
+    assert!(!html.contains("Rollout controls are open"), "controls nobody could read are not called open: {html}");
     let (status, _, _) = pilot.send(get("/catalog/integrations/health?providerKey=broken", Some("catalog-reader"))).await;
     assert_ne!(status, StatusCode::OK);
     let (status, _, _) = pilot.send(get("/catalog/integrations/health", Some("reader"))).await;

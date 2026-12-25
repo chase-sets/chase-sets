@@ -124,7 +124,8 @@ const recorder = createVisualEvidenceRecorder({
 const problems = [];
 
 /** Runs in the page: controls too small to tap, words cut off by their control, controls past the
- * edge of the box that scrolls or clips them, tables wider than their box, uneven rows. */
+ * edge of the box that scrolls or clips them, controls the keyboard reaches where nothing shows,
+ * words broken in two, tables wider than their box, uneven rows. */
 function measure({ phone, scope }) {
   const root = document.querySelector(scope);
   const visible = (el) => el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 1;
@@ -159,6 +160,23 @@ function measure({ phone, scope }) {
       if (cut || Math.max(...spills) > 1) found.push(`cut or spilling words: ${name(el)}`);
     }
   }
+  const reached = 'main :is(a[href], button, input:not([type="hidden"]), select, textarea, summary):not([disabled])';
+  for (const el of [...root.querySelectorAll(reached)].filter((it) => it.tabIndex >= 0 && it.checkVisibility())) {
+    let box = el;
+    while (!box.matches("main") && Math.min(box.offsetWidth ?? 2, box.offsetHeight ?? 2) > 1) box = box.parentElement;
+    if (!box.matches("main")) found.push(`reached but not seen: ${name(el)}`);
+  }
+  for (const el of phone ? [...root.querySelectorAll("[data-admin-bottom-nav] > ul > li")].filter(visible) : []) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      for (const word of walker.currentNode.data.matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(walker.currentNode, word.index);
+        range.setEnd(walker.currentNode, word.index + word[0].length);
+        if (range.getClientRects().length > 1) found.push(`a word broken in two: ${word[0]}`);
+      }
+    }
+  }
   const inRows = [...root.querySelectorAll("td a, td select")].filter(visible);
   for (const el of new Set([...buttons, ...inRows])) {
     if (el.matches('[role="tab"]')) continue;
@@ -188,7 +206,7 @@ function measure({ phone, scope }) {
   return found;
 }
 
-async function review(browser, width, theme) {
+async function review(browser, width, theme, pages = PAGES) {
   const phone = width < 600;
   const context = await browser.newContext({
     baseURL: origin,
@@ -230,7 +248,7 @@ async function review(browser, width, theme) {
     if (fullPage) await bar("");
   }
 
-  for (const [name, path, session, expected = 200] of PAGES) {
+  for (const [name, path, session, expected = 200] of pages) {
     await context.clearCookies();
     await context.addCookies([
       { name: "chase_sets_color_mode", value: theme, url: origin },
@@ -246,6 +264,14 @@ async function review(browser, width, theme) {
     }
     await page.evaluate(() => document.fonts.ready);
     await inspect(name, "body");
+    if (name === "dimensions") {
+      const all = page.getByRole("checkbox", { name: "Select all rows" });
+      const rows = page.locator('input[name="ids"][form="catalog-bulk"]');
+      await all.check();
+      assert.ok((await rows.count()) > 0, "the list has rows to choose");
+      for (const row of await rows.all()) await expect(row).toBeChecked();
+      await all.uncheck();
+    }
     // A dialog is drawn alike in both themes, so each width opens it in one.
     if (theme !== (phone ? "light" : "dark")) continue;
     if (await page.locator("dialog:modal").count()) continue;
@@ -265,12 +291,20 @@ async function review(browser, width, theme) {
     }
   }
   await context.close();
-  console.log("Operator pages:", width, theme, PAGES.length);
+  console.log("Operator pages:", width, theme, pages.length);
 }
 
 const browser = await chromium.launch();
 try {
   for (const width of [390, 1280]) for (const theme of ["light", "dark"]) await review(browser, width, theme);
+  // The narrowest phone: one page of each section, for the bar at the bottom and what stacks.
+  const narrow = ["access-accounts", "postage", "campaign", "policy-console", "requests", "dimensions"];
+  await review(
+    browser,
+    320,
+    "dark",
+    PAGES.filter(([name]) => narrow.includes(name)),
+  );
   await recorder.write();
   for (const problem of problems) console.log("Problem:", problem);
   console.log("Operator pages drawn:", recorder.entries.length, "problems:", problems.length);
