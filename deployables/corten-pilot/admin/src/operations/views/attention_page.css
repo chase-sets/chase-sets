@@ -152,6 +152,11 @@
   color: var(--color-danger);
   overflow-wrap: anywhere;
 }
+.code {
+  display: block;
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+}
 .empty {
   padding: var(--space-6) var(--space-4);
   border: 1px dashed var(--color-border-strong);
@@ -208,42 +213,17 @@
     background: color-mix(in srgb, var(--color-primary) 6%, var(--color-surface));
   }
 }
-.entry:has(.danger) {
+.critical {
   box-shadow: inset 3px 0 var(--color-danger);
 }
-.entry:has(.warning) {
+.pressing {
   box-shadow: inset 3px 0 var(--color-warning);
 }
-.entry:has(.neutral) {
+.routine {
   box-shadow: inset 3px 0 var(--color-primary);
 }
 .entry td:last-child {
   text-align: end;
-}
-.pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.125rem 0.5rem;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  font-size: 0.75rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.danger {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-  border-color: var(--color-danger);
-}
-.warning {
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-  border-color: var(--color-warning);
-}
-.neutral {
-  background: var(--color-surface-3);
-  color: var(--color-text-secondary);
-  border-color: var(--color-border-strong);
 }
 .open {
   white-space: nowrap;

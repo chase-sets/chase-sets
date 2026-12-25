@@ -1,13 +1,13 @@
 {
   "dir": "bounded-contexts/pricing/features/forecast-ledger/read-model/forecast-ledger-runner",
   "holds": "The Pricing Forecast Ledger runner holds Pricing's forecast ledger entry insert, the replacement of a scope's grades and their input record, reads the shared Fact, and binds the forecast grading job to the shared runner.",
-  "manifest": "8859292b53d92340bab3ad01d13287ae02a99d02d657af235c21510d6aacdb55",
+  "manifest": "bcb71a8a933ff70c78ac545fc9f8abcb2264a7ef47855545ab58736bb9259ac0",
   "consumers": {
     "examples/pricing_forecast_ledger_runner_parity.rs": "b69cca711dffa8d7bd5287c9292a7a5dbff66973fcc93e8bc7013a16d9e227b0",
     "src/lib.rs": "998679a551d5a393359472123ca2a09fe4364800334271e37a79268f6e0e4180",
     "src/postgres.rs": "e68c779eb75c55d12d431d9bd8357692bcca780fa3cc02ddbfd79c4b929ef1a6",
     "src/postgres/forecast_grading.rs": "77888495ce4151908b988fe26f2b20525d8bb5ebe782e837c5da87fd6a398cdc",
-    "src/postgres/grade.rs": "982480ea4b17d91e9de38b1fe682ab6bc0518780470b41aac45444ff597aef13",
-    "src/tests.rs": "ab9b10cb81ac4333bb76e0d3836f22a973c1ddf93118d650b7d47570d11ddaa5"
+    "src/postgres/grade.rs": "58997724ae0c53520555a16c01723dadc2fec9c68870a3e0ba17d8e48e39edd6",
+    "src/tests.rs": "54f30d0e12843cc78ff0a25a43d63171b9c7b3ac936d017811e84df3bb0c2e97"
   }
 }

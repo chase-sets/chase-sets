@@ -20,6 +20,7 @@ import type {
   ProcessorDisputeEvidence,
   ProcessorPaymentDisputeLifecycleState,
   ProcessorPaymentReconciliationResult,
+  ProcessorReturnedMoney,
   PaymentProcessorWebhookEvent,
   ProcessorLiabilityShiftOutcome,
   ProcessorThreeDSecureRequest,
@@ -94,6 +95,8 @@ type StripeCheckoutSessionResponse = Readonly<{
   status?: string | null;
   mode?: string | null;
   payment_status?: string | null;
+  amount_total?: number | null;
+  currency?: string | null;
   payment_intent?: string | Readonly<StripePaymentIntentResponse> | null;
   setup_intent?: string | Readonly<{ id?: string | null }> | null;
   customer?: string | Readonly<{ id?: string | null }> | null;
@@ -105,6 +108,9 @@ type StripePaymentIntentResponse = Readonly<{
   object?: string | null;
   client_secret?: string | null;
   status?: string | null;
+  amount?: number | null;
+  amount_received?: number | null;
+  currency?: string | null;
   payment_method?: string | Readonly<StripePaymentMethodResponse> | null;
   customer?: string | Readonly<{ id?: string | null }> | null;
   metadata?: Readonly<Record<string, string | null | undefined>> | null;
@@ -123,6 +129,7 @@ type StripeChargeResponse = Readonly<{
   id: string;
   payment_intent?: string | Readonly<{ id?: string | null }> | null;
   amount_refunded?: number | null;
+  refunded?: boolean | null;
   disputed?: boolean | null;
   metadata?: Readonly<Record<string, string | null | undefined>> | null;
   outcome?: Readonly<{
@@ -470,6 +477,8 @@ function mapPaymentIntentReconciliationResult(
     internalPaymentId: normalizeOptionalText(
       intent.metadata?.payment_id ?? null,
     ) as ProcessorPaymentReconciliationResult["internalPaymentId"],
+    amount: minorUnitsToMoney(outcome === "captured" ? intent.amount_received : intent.amount),
+    currencyCode: normalizeOptionalText(intent.currency)?.toLowerCase() ?? null,
     failureCode: normalizeOptionalText(intent.last_payment_error?.code ?? null),
     failureMessage: normalizeOptionalText(intent.last_payment_error?.message ?? null),
   };
@@ -499,6 +508,13 @@ function mapCheckoutSessionReconciliationResult(
   const sessionStatus = normalizeOptionalText(session.status);
   const paymentStatus = normalizeOptionalText(session.payment_status);
   const intentResult = paymentIntent ? mapPaymentIntentReconciliationResult(paymentIntent) : null;
+  const held =
+    intentResult?.outcome === "captured"
+      ? intentResult
+      : {
+          amount: minorUnitsToMoney(session.amount_total),
+          currencyCode: normalizeOptionalText(session.currency)?.toLowerCase() ?? null,
+        };
   const processorStatus = paymentStatus ?? sessionStatus ?? intentResult?.processorStatus ?? "unknown";
   const outcome: ProcessorPaymentReconciliationResult["outcome"] =
     paymentStatus === "paid" || intentResult?.outcome === "captured"
@@ -523,6 +539,8 @@ function mapCheckoutSessionReconciliationResult(
     internalPaymentId: (normalizeOptionalText(session.metadata?.payment_id ?? null) ??
       intentResult?.internalPaymentId ??
       null) as ProcessorPaymentReconciliationResult["internalPaymentId"],
+    amount: held.amount ?? null,
+    currencyCode: held.currencyCode ?? null,
     failureCode: intentResult?.failureCode ?? null,
     failureMessage: intentResult?.failureMessage ?? null,
   };
@@ -602,6 +620,11 @@ function liabilityShiftOutcomeFromFailure(object: StripeWebhookObject): Processo
     authenticationResult: "failed",
     radarRiskLevel: normalizeOptionalText(object.outcome?.risk_level ?? null),
   };
+}
+
+function returnedMoneyFromCharge(charge: StripeChargeResponse): ProcessorReturnedMoney | null {
+  if (charge.disputed) return "some";
+  return charge.refunded ? "all" : charge.amount_refunded ? "some" : null;
 }
 
 function cardAuthenticationEntries(
@@ -1700,24 +1723,28 @@ export function createStripePaymentProcessorGateway(
     return retrievePaymentMethod(methodReference);
   }
 
-  async function retrieveLiabilityShiftOutcomeForIntent(
+  async function retrieveChargeFactsForIntent(
     intent: StripePaymentIntentResponse,
-  ): Promise<ProcessorLiabilityShiftOutcome | null> {
+  ): Promise<Pick<ProcessorPaymentReconciliationResult, "liabilityShiftOutcome" | "returnedMoney">> {
     const latestCharge = intent.latest_charge;
-    if (!latestCharge) {
-      return null;
-    }
-    if (typeof latestCharge !== "string") {
-      return liabilityShiftOutcomeFromCharge(latestCharge, threeDSecureRequestedFromMetadata(intent.metadata));
-    }
-    const chargeReference = normalizeOptionalText(latestCharge);
+    const chargeReference = stripeObjectReference(latestCharge);
     if (!chargeReference) {
-      return null;
+      return { liabilityShiftOutcome: null };
     }
-    const charge = await stripeRequest<StripeChargeResponse>(`/v1/charges/${encodeURIComponent(chargeReference)}`, {
-      method: "GET",
-    });
-    return liabilityShiftOutcomeFromCharge(charge, threeDSecureRequestedFromMetadata(intent.metadata));
+    const charge =
+      latestCharge && typeof latestCharge !== "string"
+        ? latestCharge
+        : await stripeRequest<StripeChargeResponse>(`/v1/charges/${encodeURIComponent(chargeReference)}`, {
+            method: "GET",
+          });
+    const returnedMoney = returnedMoneyFromCharge(charge);
+    return {
+      liabilityShiftOutcome: liabilityShiftOutcomeFromCharge(
+        charge,
+        threeDSecureRequestedFromMetadata(intent.metadata),
+      ),
+      ...(returnedMoney ? { returnedMoney } : {}),
+    };
   }
 
   async function retrieveSetupIntentPaymentMethod(
@@ -2170,12 +2197,7 @@ export function createStripePaymentProcessorGateway(
             )
           : null;
         const result = mapCheckoutSessionReconciliationResult(session, paymentIntent);
-        return result && paymentIntent
-          ? {
-              ...result,
-              liabilityShiftOutcome: await retrieveLiabilityShiftOutcomeForIntent(paymentIntent),
-            }
-          : result;
+        return result && paymentIntent ? { ...result, ...(await retrieveChargeFactsForIntent(paymentIntent)) } : result;
       }
 
       const intent = await stripeRequest<StripePaymentIntentResponse>(
@@ -2183,12 +2205,7 @@ export function createStripePaymentProcessorGateway(
         { method: "GET" },
       );
       const result = mapPaymentIntentReconciliationResult(intent);
-      return result
-        ? {
-            ...result,
-            liabilityShiftOutcome: await retrieveLiabilityShiftOutcomeForIntent(intent),
-          }
-        : null;
+      return result ? { ...result, ...(await retrieveChargeFactsForIntent(intent)) } : null;
     },
     async cancelPayment(processorPaymentReference: string, governance: ProviderCancelGovernance) {
       const reference = normalizeOptionalText(processorPaymentReference);
@@ -2379,12 +2396,37 @@ export function createStripePaymentProcessorGateway(
       );
       const intent = result.data?.[0] ?? null;
       const paymentResult = intent ? mapPaymentIntentReconciliationResult(intent) : null;
-      return paymentResult && intent
-        ? {
-            ...paymentResult,
-            liabilityShiftOutcome: await retrieveLiabilityShiftOutcomeForIntent(intent),
-          }
-        : null;
+      return paymentResult && intent ? { ...paymentResult, ...(await retrieveChargeFactsForIntent(intent)) } : null;
+    },
+    // Checkout Sessions cannot be searched by metadata, so this reads the ones created in the time range.
+    async findCheckoutSessionReferenceByPaymentId(paymentId, created) {
+      const matches: string[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 10; page += 1) {
+        const query = new URLSearchParams({
+          "created[gte]": String(Math.floor(created.from.getTime() / 1000)),
+          "created[lte]": String(Math.ceil(created.until.getTime() / 1000)),
+          limit: "100",
+        });
+        if (cursor) query.set("starting_after", cursor);
+        const result = await stripeRequest<
+          Readonly<{
+            data: readonly (StripeCheckoutSessionResponse & Readonly<{ client_reference_id?: string | null }>)[];
+            has_more: boolean;
+          }>
+        >(`/v1/checkout/sessions?${query}`, { method: "GET" });
+        if (!Array.isArray(result.data) || typeof result.has_more !== "boolean") return null;
+        for (const session of result.data) {
+          if (session.client_reference_id === paymentId || session.metadata?.payment_id === paymentId)
+            matches.push(session.id);
+        }
+        if (matches.length > 1) return null;
+        if (!result.has_more) return matches[0] ?? null;
+        const last = result.data.at(-1)?.id;
+        if (!last || last === cursor) return null;
+        cursor = last;
+      }
+      return null;
     },
     async createRefund(input: CreateProcessorRefundInput): Promise<CreatedProcessorRefund> {
       const amount = moneyToMinorUnits(normalizeMoneyAmount(input.amount, "Refund amount"));
@@ -2663,19 +2705,22 @@ export function createStripePaymentProcessorGateway(
         const liabilityShiftOutcome = charge
           ? liabilityShiftOutcomeFromCharge(charge, threeDSecureRequestedFromMetadata(object?.metadata))
           : liabilityShiftOutcomeFromCharge(object as StripeChargeResponse);
+        const returnedMoney = charge && returnedMoneyFromCharge(charge);
+        const captured = returnedMoney ? { ...mapped, returnedMoney } : mapped;
         if (consentId && paymentIntentReference) {
           return {
-            ...mapped,
+            ...captured,
             liabilityShiftOutcome,
             savedPaymentMethod: await retrievePaymentIntentPaymentMethod(paymentIntentReference),
           };
         }
         if (liabilityShiftOutcome) {
           return {
-            ...mapped,
+            ...captured,
             liabilityShiftOutcome,
           };
         }
+        return captured;
       }
 
       if (mapped.kind === "payment-failed") {

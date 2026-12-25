@@ -16,8 +16,9 @@ use super::{NONE, ids, kind, lifecycle, view_set, when};
 use crate::{
     evidence::{Choice, EvidenceScreen, KINDS, Posted, Row, Selectors, VIEW_SETS, url},
     text::{Ops, Pilot},
-    views::Here,
+    views::{Here, small, toned_by_name},
 };
+use platform::buttons::{outline, primary};
 
 /// The selector kinds whose values the API lists; a kind with no values listed is typed.
 const LISTED: [&str; 6] = ["catalog-item", "product", "blueprint", "category", "option", "seller-risk"];
@@ -40,7 +41,7 @@ fn VersionWrite<'a>(intent: &'a str, policy_id: &'a str, words: &'a str) -> impl
         <form method="post" action={url::Evidence::default()} data-patch>
             <input type="hidden" name={f.intent} value={intent}>
             <input type="hidden" name={f.policy_id} value={policy_id}>
-            <button class={(Button, Small, Secondary)} type="submit">{words}</button>
+            <button class={small::outline()} type="submit">{words}</button>
         </form>
     }
 }
@@ -125,7 +126,7 @@ fn RuleFields<'a>(o: Ops, p: Pilot, index: usize, row: &'a Row, selectors: &'a S
                     }
                 </div>
                 <button
-                    class={(Button, Small, Secondary)}
+                    class={small::outline()}
                     type="submit"
                     name={f.rerow}
                     value="refresh"
@@ -177,7 +178,7 @@ fn RuleFields<'a>(o: Ops, p: Pilot, index: usize, row: &'a Row, selectors: &'a S
                 </label>
             </fieldset>
             if removable {
-                <button class={(Button, Small, Danger)} type="submit" name={f.rerow} value={index} formnovalidate>
+                <button class={small::destructive()} type="submit" name={f.rerow} value={index} formnovalidate>
                     {o.lep_remove_rule()}
                 </button>
             }
@@ -224,7 +225,7 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
                             let (words, tone) = lifecycle(o, &document.lifecycle);
                             <li class={Version}>
                                 <div class={Line}>
-                                    <span class={Tag} data-tone={tone}>{words}</span>
+                                    <span class={toned_by_name(tone)} data-tone={tone}>{words}</span>
                                     <span class={Words}>{format!("{} v{}", document.policy_id, document.version)}</span>
                                 </div>
                                 <p class={(Muted, Words)}>{&document.hash}</p>
@@ -292,7 +293,7 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
                                 <input type="checkbox" name={f.impact_acknowledged} value="yes" required>
                                 {o.lep_impact_acknowledge()}
                             </label>
-                            <button class={Button} type="submit">{o.lep_activate()}</button>
+                            <button class={primary()} type="submit">{o.lep_activate()}</button>
                         </form>
                     }
                 </section>
@@ -311,10 +312,10 @@ pub fn ListingEvidencePage<'a>(o: Ops, p: Pilot, here: &'a Here, zone: &'a DrawZ
                             <RuleFields o={o} p={p} index={index} row={row} selectors={&screen.selectors} removable={removable} />
                         }
                         <div class={Line}>
-                            <button class={(Button, Secondary)} type="submit" name={f.rerow} value="add" formnovalidate>
+                            <button class={outline()} type="submit" name={f.rerow} value="add" formnovalidate>
                                 {o.lep_add_rule()}
                             </button>
-                            <button class={Button} type="submit">{o.lep_create_draft()}</button>
+                            <button class={primary()} type="submit">{o.lep_create_draft()}</button>
                         </div>
                     </form>
                 </section>

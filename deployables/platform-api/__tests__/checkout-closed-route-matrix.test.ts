@@ -608,6 +608,7 @@ describe("checkout-closed-agent-rails", () => {
       lines: [],
       inventory_holds: [],
       money_timeline: { refunds: [], support_cases: [], refunded_amount: "0.00", currency_code: "usd" },
+      payment_id: null,
     };
     const read = vi.spyOn(f.ordering.orders, "getPurchase").mockResolvedValue(order);
     for (const transport of ["rest", "mcp"] as const) {

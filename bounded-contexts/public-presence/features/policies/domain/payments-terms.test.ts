@@ -74,7 +74,7 @@ describe("payments terms artifact", () => {
       expect(section.draftText).not.toMatch(/does not itself hold|does not hold|does not.*custody, or transmit/);
       expect(section.reviewManifest.productTruthRefs).toEqual(
         expect.arrayContaining([
-          "infrastructure/stripe-payments/index.ts:1980-2000",
+          "infrastructure/stripe-payments/index.ts:2007-2027",
           "infrastructure/stripe-connect/index.ts:1100-1156",
         ]),
       );
@@ -220,7 +220,7 @@ describe("payments terms artifact", () => {
     );
     const refs = section?.reviewManifest.productTruthRefs.join(" ") ?? "";
     expect(refs).not.toContain("runtime.ts:495-513");
-    expect(refs).toContain("runtime.ts:2765-2810");
+    expect(refs).toContain("runtime.ts:2703-2748");
   });
 
   it("distinguishes Order creation, payment requests and recorded capture without promising statement display", () => {

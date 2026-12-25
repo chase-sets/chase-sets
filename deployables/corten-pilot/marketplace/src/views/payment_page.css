@@ -128,31 +128,6 @@
   border-color: var(--color-danger);
   background: var(--color-danger-soft);
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-align: center;
-  text-decoration: none;
-  cursor: pointer;
-}
-.button:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.secondary {
-  background: var(--color-surface);
-  color: var(--color-text);
-  border-color: var(--color-border-strong);
-}
 .wide {
   width: 100%;
 }
@@ -171,7 +146,7 @@
 .form > p {
   margin: 0;
 }
-.form .button {
+.form button {
   width: 100%;
 }
 .field {
@@ -295,6 +270,12 @@
   gap: var(--space-2);
   margin: 0;
   font-variant-numeric: tabular-nums;
+}
+/* Where the bar is drawn, its Confirm payment is the only one, so the page has a single button for it. */
+@media not (--md) {
+  .in-card {
+    display: none;
+  }
 }
 
 /* The payment's history: a dot per event in its tone. */

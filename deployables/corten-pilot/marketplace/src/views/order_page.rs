@@ -38,7 +38,7 @@ use super::{
 };
 use crate::{
     api::{InventorySyncHold, MoneyTimeline, OrderCard, OrderDetail, OrderLine, ReviewOpportunity, Side, SupportCase},
-    orders::{ListScreen, OrderScreen, cancel_href, list_href},
+    orders::{ListScreen, OrderScreen, Paid, cancel_href, list_href},
     text::{OrdersMsg, Pilot, pilot},
 };
 
@@ -142,11 +142,14 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
         Side::Seller => (t.sales_sales(), t.sales_seller(), t.sales_review_sales_created_by_checkout_and(), t.list_all_sales()),
     };
     let orders = &screen.orders;
-    let metrics = [
-        (orders.total, title),
-        (orders.summary.total_quantity, t.list_items()),
-        (orders.summary.pending_count, t.list_pending()),
-    ];
+    // The count is of orders not paid for yet (reserving, or waiting for payment), and a seller's tile
+    // says so: "pending" is also what money in their balance is called.
+    let unpaid = match side {
+        Side::Buyer => t.list_pending(),
+        Side::Seller => p.orders_not_paid(),
+    };
+    let metrics =
+        [(orders.total, title), (orders.summary.total_quantity, t.list_items()), (orders.summary.pending_count, unpaid)];
     html! {
         <div class={Page}>
             <platform::section::PageHeader eyebrow={eyebrow} title={title} description={description} />
@@ -272,6 +275,14 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, side: Side, order: &'a OrderCard) -
         .collect::<Vec<_>>()
         .join(" \u{b7} ");
     let href = crate::orders::order_href(side, &order.order_id, None);
+    // A payment exists from the moment it is started, so this is a card not yet entered as well as
+    // a bank payment that takes days. The order's page says which payment and links to it.
+    let confirming =
+        order.status == "pending-payment" && order.cancellation_unavailable_reason.as_deref() == Some("payment-unresolved");
+    let status = if confirming { p.order_status_confirming().to_owned() } else { status_words(p, side, &order.status) };
+    // A purchase that still needs paying leads with that: its page has Pay now, or says why not.
+    let to_pay = side == Side::Buyer && order.status == "pending-payment" && !confirming;
+    let deadline = order.payment_deadline_at.as_deref().filter(|_| to_pay).map(|at| date_time(t, at));
     html! {
         <article class={Card}>
             <div class={CardHead}>
@@ -280,7 +291,7 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, side: Side, order: &'a OrderCard) -
                     <h3 class={Strong}>{&headline(t, &order.item_titles)}</h3>
                     <p class={Muted}>{&caption}</p>
                     <span class={Badge { tone: tone(&order.status), emphasis: BadgeEmphasis::Soft }}>
-                        {&status_words(p, side, &order.status)}
+                        {&status}
                     </span>
                 </div>
             </div>
@@ -290,17 +301,25 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, side: Side, order: &'a OrderCard) -
                     <dd class={Strong}>{order.total_quantity}</dd>
                 </div>
                 <div>
-                    <dt class={Muted}>{t.list_total()}</dt>
+                    // On a sale the total is the buyer's, with their shipping and tax: not the seller's money.
+                    <dt class={Muted}>{if side == Side::Seller { p.orders_buyer_total() } else { t.list_total() }}</dt>
                     <dd class={Strong}>{&usd(t, &order.total_amount)}</dd>
                 </div>
                 if side == Side::Seller {
                     <div>
-                        <dt class={Muted}>{t.list_seller_payout()}</dt>
+                        <dt class={Muted}>{p.order_you_get()}</dt>
                         <dd class={Strong}>{&usd(t, &order.seller_payout_amount)}</dd>
                     </div>
                 }
             </dl>
-            <a class={(outline(), Wide)} href={&href}>{t.list_open_order()}</a>
+            if let Some(deadline) = &deadline {
+                <p class={Strong} data-order-deadline>{p.order_list_pay_by(deadline)}</p>
+            }
+            if to_pay {
+                <a class={(primary(), Wide)} href={&href}>{p.order_list_pay()}</a>
+            } else {
+                <a class={(outline(), Wide)} href={&href}>{t.list_open_order()}</a>
+            }
         </article>
     }
 }
@@ -330,6 +349,8 @@ enum State {
 struct Known<'a> {
     side: Side,
     order: &'a OrderDetail,
+    /// The payment that paid for a purchase, when Payments answered.
+    paid: Option<&'a Paid>,
     state: State,
     /// Whether the order can still be cancelled here and the caller may do it.
     can_cancel: bool,
@@ -373,6 +394,7 @@ impl<'a> Known<'a> {
         Known {
             side,
             order,
+            paid: screen.paid.as_ref(),
             state,
             can_cancel: cancellable && may_manage,
             verify_email: screen.verify_email.as_deref().filter(|_| cancellable && !may_manage),
@@ -429,6 +451,11 @@ impl<'a> Known<'a> {
 fn support_for(order: &str, flow: Option<&str>) -> String {
     let ask = crate::support_list::Ask { order_id: Some(order.to_owned()), flow: flow.map(str::to_owned), ..Default::default() };
     crate::app::url::SupportList { ask }.href()
+}
+
+/// A payment's page.
+fn payment_href(id: &str) -> String {
+    crate::app::url::BuyerPayment { id, place: Default::default() }.href()
 }
 
 fn market_href(path: &str) -> String {
@@ -527,7 +554,7 @@ fn OrderView<'a>(t: OrdersMsg, p: Pilot, facts: Known<'a>, notice: Option<&'a st
             <Items t={t} p={p} facts={facts} />
             <div class={Aside}>
                 match facts.side {
-                    Side::Buyer => { <Total t={t} p={p} order={order} /> }
+                    Side::Buyer => { <Total t={t} p={p} order={order} paid={facts.paid} /> }
                     Side::Seller => { <Payout t={t} p={p} facts={facts} /> }
                 }
                 <ShipTo p={p} order={order} />
@@ -641,7 +668,11 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
     // Pay now needs orders.manage, as Payments' start does; a buyer without it is told why
     // instead of being sent to a refusal.
     let awaiting_payment = facts.awaiting_payment();
+    let started = order.payment_id.as_deref().filter(|_| facts.state == State::Confirming);
     let pay = (awaiting_payment && facts.may_manage).then(|| {
+        if let Some(id) = started {
+            return payment_href(id);
+        }
         let place = crate::payment_start::StartPlace::of(std::slice::from_ref(&order.order_id));
         crate::app::url::BuyerPaymentNew { place }.href()
     });
@@ -704,14 +735,14 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
             }
             if held {
                 <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
-                    <strong>{t.money_hold_title()}</strong>
-                    <p>{t.money_hold_description(usd(t, &order.seller_payout_amount))}</p>
+                    <strong>{p.order_hold_title()}</strong>
+                    <p>{p.order_hold_text(usd(t, &order.seller_payout_amount))}</p>
                 </Alert>
             }
             <div class={Row}>
                 if let Some(pay) = &pay {
-                    // While a payment is being confirmed the next step is to wait. The start page does
-                    // not know that payment's choices, so this neither leads nor promises to resume it.
+                    // The payment may already be on its way, so this does not lead.
+                    // Without that payment's id it is the start page, which cannot resume it.
                     if facts.state == State::Confirming {
                         <a class={outline()} href={pay}>{p.order_go_to_payment()}</a>
                     } else {
@@ -871,9 +902,11 @@ fn Sums<'a>(lines: Vec<(&'a str, String)>, total: (&'a str, String)) -> impl Ren
     }
 }
 
-/// What the buyer pays.
+/// What the buyer pays, and once they have, what the payment came to and what they got back. Payments adds its fee to a
+/// payment, which may cover several orders, so no order's total has it, and the fee of a shared
+/// payment is never divided between them.
 #[component(css = OrderPage)]
-fn Total<'a>(t: OrdersMsg, p: Pilot, order: &'a OrderDetail) -> impl Render {
+fn Total<'a>(t: OrdersMsg, p: Pilot, order: &'a OrderDetail, paid: Option<&'a Paid>) -> impl Render {
     let lines = vec![
         (t.list_items(), usd(t, &order.item_subtotal_amount)),
         (t.detail_shipping(), usd(t, &order.shipping_charge_amount)),
@@ -883,15 +916,61 @@ fn Total<'a>(t: OrdersMsg, p: Pilot, order: &'a OrderDetail) -> impl Render {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-total">
             <h2 id="order-total" class={PartTitle}>{p.orders_summary()}</h2>
             <Sums lines={lines} total={(t.list_total(), usd(t, &order.total_amount))} />
+            if let Some(paid) = paid {
+                <PaidWith t={t} p={p} paid={paid} />
+            } else if order.status != "cancelled" {
+                <p class={Muted}>{p.order_total_without_fee()}</p>
+            }
+            if let Some(back) = order.money_timeline.as_ref().filter(|m| cents(&m.refunded_amount) > 0) {
+                <p class={Strong}>{p.order_you_refunded(money(t, &back.refunded_amount, &back.currency_code))}</p>
+            }
         </section>
+    }
+}
+
+/// The payment that paid for the purchase: its fee and what it came to, or, when it paid for others
+/// too, that it did.
+#[component(css = OrderPage)]
+fn PaidWith<'a>(t: OrdersMsg, p: Pilot, paid: &'a Paid) -> impl Render {
+    let amount = money(t, &paid.amount, &paid.currency_code);
+    let fee = (cents(&paid.fee_amount) > 0).then(|| money(t, &paid.fee_amount, &paid.currency_code));
+    let together = (paid.orders > 1).then(|| match &fee {
+        Some(fee) => p.order_paid_together(pilot::OrderPaidTogether { count: paid.orders, amount: &amount, fee }).to_string(),
+        None => p.order_paid_together_no_fee(pilot::OrderPaidTogetherNoFee { count: paid.orders, amount: &amount }).to_string(),
+    });
+    html! {
+        if let Some(together) = &together {
+            <p>{together}</p>
+        } else {
+            <dl class={Amounts}>
+                if let Some(fee) = &fee {
+                    <div>
+                        <dt>{p.order_checkout_fee()}</dt>
+                        <dd>{fee}</dd>
+                    </div>
+                }
+                <div class={Sum}>
+                    <dt>{p.order_you_paid()}</dt>
+                    <dd>{&amount}</dd>
+                </div>
+            </dl>
+        }
+        <p><a href={&payment_href(&paid.payment_id)}>{p.order_view_payment()}</a></p>
     }
 }
 
 /// What the seller is paid, in lines that add up to it. The seller agreement promises Order
 /// Protection and the shipping allowance each on their own; the allowance is what the buyer was not
 /// charged, so it is said beside the lines and not added to them.
+///
+/// The amount goes to the seller's balance, as pending, when the buyer's payment is captured, and is
+/// theirs to pay out once delivery is recorded and Settlement's clearance window has passed; a refund
+/// or a dispute can take it back even then. So the page says which of those this order has reached,
+/// and never calls the amount a payout, which is the transfer to the seller's bank.
 #[component(css = OrderPage)]
 fn Payout<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
+    let unpaid = matches!(facts.state, State::Reserving | State::AwaitingPayment | State::Confirming);
+    let paid = matches!(facts.state, State::Paid | State::Preparing | State::Started | State::Unshipped);
     let o = facts.order;
     let (items, fee) = (cents(&o.item_subtotal_amount), cents(&o.marketplace_sales_fee_amount));
     let protection = cents(&o.protection_allowance_amount);
@@ -904,17 +983,29 @@ fn Payout<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
     ];
     html! {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-total">
-            <h2 id="order-total" class={PartTitle}>{p.order_payout_title()}</h2>
+            <h2 id="order-total" class={PartTitle}>
+                {if unpaid { p.order_payout_title_unpaid() } else { p.order_payout_title() }}
+            </h2>
             if facts.state == State::Cancelled {
                 <p class={Muted}>{p.order_payout_cancelled()}</p>
             } else {
-                <Sums lines={lines} total={(t.list_seller_payout(), usd(t, &o.seller_payout_amount))} />
+                <Sums lines={lines} total={(p.order_you_get(), usd(t, &o.seller_payout_amount))} />
                 <p class={Muted}>
                     if cents(&o.shipping_allowance_amount) > 0 {
                         {p.order_payout_allowance(usd(t, &o.shipping_allowance_amount))}" "
                     }
                     {p.order_payout_postage()}
                 </p>
+                if unpaid {
+                    <p data-order-money="unpaid">{p.order_payout_unpaid()}</p>
+                } else if paid {
+                    <p data-order-money="pending">
+                        {p.order_payout_pending()}" "
+                        <a href={crate::app::url::Money::default()}>{p.order_payout_money()}</a>
+                        " \u{b7} "
+                        <a href={&market_href("/help/selling/getting-paid")}>{p.order_payout_how()}</a>
+                    </p>
+                }
             }
             if let Some(money) = facts.refunded() {
                 <p>

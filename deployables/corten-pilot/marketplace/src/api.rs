@@ -541,7 +541,8 @@ impl InventoryItemCalls for Caller<'_> {
 
 /// The inventory list's calls.
 pub trait InventoryList {
-    async fn inventory_items(&self, limit: u64, offset: u64) -> Result<InventoryItems, ApiError>;
+    /// A page of the account's items, or of those that match `search`.
+    async fn inventory_items(&self, search: Option<&str>, limit: u64, offset: u64) -> Result<InventoryItems, ApiError>;
     async fn inventory_item(&self, id: &str) -> Result<InventoryItem, ApiError>;
     /// The new item's id and the write's receipt.
     async fn create_item(&self, attempt: &str, body: &ItemCommand) -> Result<(String, Option<Receipt>), ApiError>;
@@ -549,8 +550,9 @@ pub trait InventoryList {
 }
 
 impl InventoryList for Caller<'_> {
-    async fn inventory_items(&self, limit: u64, offset: u64) -> Result<InventoryItems, ApiError> {
-        self.read(&format!("/api/inventory/items?limit={limit}&offset={offset}"), INVENTORY).await
+    async fn inventory_items(&self, search: Option<&str>, limit: u64, offset: u64) -> Result<InventoryItems, ApiError> {
+        let search = search.map(|text| format!("&search={}", segment(text))).unwrap_or_default();
+        self.read(&format!("/api/inventory/items?limit={limit}&offset={offset}{search}"), INVENTORY).await
     }
 
     async fn inventory_item(&self, id: &str) -> Result<InventoryItem, ApiError> {
@@ -3510,6 +3512,16 @@ pub struct SearchCategory {
     /// The home page features the first four by this order.
     #[serde(default)]
     pub display_order: i64,
+    /// The category it is under.
+    pub parent_category_id: Option<String>,
+    /// That category's name, which the list may not have: it leaves out one with no items.
+    pub parent_category: Option<ParentCategory>,
+}
+
+/// The category another is under, by its name.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ParentCategory {
+    pub name: String,
 }
 
 #[derive(Deserialize)]
@@ -4265,6 +4277,22 @@ pub trait Orders {
     async fn order(&self, side: Side, id: &str) -> Result<OrderDetail, ApiError>;
     /// Cancels the order; the answer's receipt is the cancellation's.
     async fn cancel_order(&self, side: Side, id: &str) -> Result<Option<Receipt>, ApiError>;
+    /// The purchase each of the buyer's accepted offers became, by offer; the API takes 1 to 100. An
+    /// offer whose order is not there yet is left out.
+    async fn accepted_offer_orders(&self, offers: &[&str]) -> Result<BTreeMap<String, String>, ApiError>;
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AcceptedOfferOrders {
+    items: Vec<AcceptedOfferOrder>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AcceptedOfferOrder {
+    offer_id: String,
+    order_id: String,
 }
 
 /// A page of orders (`ListResponse<PurchaseListItem>` with its `limit`, `offset` and `summary`).
@@ -4298,6 +4326,10 @@ pub struct OrderCard {
     pub total_amount: String,
     pub seller_payout_amount: String,
     pub item_titles: Vec<String>,
+    /// When an unpaid order is cancelled.
+    pub payment_deadline_at: Option<String>,
+    /// As [`OrderDetail::cancellation_unavailable_reason`].
+    pub cancellation_unavailable_reason: Option<String>,
 }
 
 /// An order as its page shows it (`PurchaseDetail` or `SaleDetail`, the fields shown). Each
@@ -4330,6 +4362,8 @@ pub struct OrderDetail {
     pub status: String,
     pub created_at: String,
     pub payment_deadline_at: Option<String>,
+    /// The buyer's: the payment last started for the order, which Payments reads.
+    pub payment_id: Option<String>,
     pub ready_for_fulfillment_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub self_service_cancellation_available: bool,
@@ -4480,6 +4514,13 @@ impl Orders for Caller<'_> {
         let path = format!("{}/{}/cancel", side.path(), segment(id));
         let req = self.request(Method::POST, &path, ORDERING).json(&serde_json::json!({}));
         Ok(self.write::<serde::de::IgnoredAny>(req).await?.1)
+    }
+
+    async fn accepted_offer_orders(&self, offers: &[&str]) -> Result<BTreeMap<String, String>, ApiError> {
+        let ids = segment(&offers.join(","));
+        let answer: AcceptedOfferOrders =
+            self.read(&format!("{}/accepted-offers?offerIds={ids}", Side::Buyer.path()), ORDERING).await?;
+        Ok(answer.items.into_iter().map(|item| (item.offer_id, item.order_id)).collect())
     }
 }
 
@@ -4724,8 +4765,12 @@ pub struct CommandCenterItem {
     pub buyer_display_name: Option<String>,
     pub current_exception_type: Option<String>,
     pub current_exception_notes: Option<String>,
+    /// The title of its first line, of `line_count`.
+    pub first_item_title: Option<String>,
     pub line_count: u64,
     pub total_quantity: u64,
+    /// When the shipment was created, which is when its order was paid.
+    pub observed_at: String,
     pub plan: ActionPlan,
 }
 
@@ -5681,6 +5726,8 @@ pub struct ReviewItem {
     pub rating: Option<u8>,
     pub feedback: Option<String>,
     pub status: String,
+    /// When it was written, which the lists and the review's page say.
+    pub submitted_at: Option<String>,
     pub revealed_at: Option<String>,
     pub held: bool,
     pub withdrawn_by_actor_type: Option<String>,
@@ -6252,13 +6299,25 @@ struct ActivityPage {
 }
 
 /// A grant's order-update webhook (`AgentGrantWebhook`). `signing_secret` is only in the answer
-/// to the save that made it.
+/// to the save that made it. `callback_url_accepted` is in a read's answer: `false` when updates
+/// are not sent to the saved address. `delivery_problem` too: why the last update sent there failed.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct GrantWebhook {
     pub callback_url: String,
+    pub callback_url_accepted: Option<bool>,
+    pub delivery_problem: Option<WebhookProblem>,
     pub signing_secret_preview: Option<String>,
     pub signing_secret: Option<String>,
+}
+
+/// Why the last order update to a webhook's address failed, and when.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct WebhookProblem {
+    pub reason: String,
+    pub response_status: Option<u16>,
+    pub at: String,
 }
 
 #[derive(Deserialize)]
@@ -10141,6 +10200,9 @@ pub struct ImportBatchDetail {
     /// Rows across the whole batch that wait on the TCGplayer listings review.
     #[serde(default)]
     pub held_count: u64,
+    /// Rows ready to import that add stock and have no price Inventory could read, so they start no draft.
+    #[serde(default)]
+    pub unpriced_count: u64,
     #[serde(default)]
     pub rows: Vec<ImportRow>,
 }
@@ -10871,7 +10933,6 @@ pub struct HealthGoal {
     pub goal_id: String,
     pub goal_version: u64,
     pub parameters: BTreeMap<String, f64>,
-    pub required_curve_features: Vec<String>,
 }
 
 /// A goal's candidate run (`CandidateMetrics`).
@@ -10932,7 +10993,6 @@ pub struct HealthGrade {
     pub goal_version: u64,
     pub closed_on: String,
     pub forecast_kind: String,
-    pub model: String,
     pub horizon_days: f64,
     /// `disclosed` or `undisclosed`.
     pub status: String,

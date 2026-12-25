@@ -27,7 +27,7 @@ use platform::{
 };
 
 use super::{
-    WriteForm,
+    Fold, WriteForm,
     inventory_page::{SaleForm, SaleOutcome, language},
     product_options::options,
 };
@@ -263,13 +263,8 @@ pub fn InventoryItemPage<'a>(
             </section>
             if screen.can_manage {
                 <div class={Aside}>
-                    <details id={ItemSaleId} class={Tool} open={drafts.sale.is_some()}>
-                        <summary>
-                            <Icon glyph={glyphs::DOLLAR} />
-                            <h2>{t.sale_title()}</h2>
-                            <Icon glyph={glyphs::CHEVRON_DOWN} />
-                        </summary>
-                        <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
+                    <div id={ItemSaleId}>
+                        <Fold title={t.sale_title()} note={None} open={drafts.sale.is_some()}>
                             <SaleForm
                                 t={t}
                                 p={p}
@@ -278,28 +273,14 @@ pub fn InventoryItemPage<'a>(
                                 can_honor={screen.can_honor}
                                 autofocus={false}
                             />
-                        </div>
-                    </details>
-                    <details class={Tool} open={drafts.adjust.is_some()}>
-                        <summary>
-                            <Icon glyph={glyphs::PLUS} />
-                            <h2>{t.item_adjust_quantity()}</h2>
-                            <Icon glyph={glyphs::CHEVRON_DOWN} />
-                        </summary>
-                        <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
-                            <AdjustForm t={t} p={p} m={m} viewer={viewer} screen={screen} drafts={drafts} />
-                        </div>
-                    </details>
-                    <details class={Tool} open={drafts.hold.is_some()}>
-                        <summary>
-                            <Icon glyph={glyphs::SHIELD} />
-                            <h2>{t.item_create_hold()}</h2>
-                            <Icon glyph={glyphs::CHEVRON_DOWN} />
-                        </summary>
-                        <div class={(Panel, Surface { elevation: Elevation::Tinted })} data-elevation-role="furniture">
-                            <HoldForm t={t} p={p} m={m} viewer={viewer} screen={screen} drafts={drafts} />
-                        </div>
-                    </details>
+                        </Fold>
+                    </div>
+                    <Fold title={t.item_adjust_quantity()} note={None} open={drafts.adjust.is_some()}>
+                        <AdjustForm t={t} p={p} m={m} viewer={viewer} screen={screen} drafts={drafts} />
+                    </Fold>
+                    <Fold title={t.item_create_hold()} note={None} open={drafts.hold.is_some()}>
+                        <HoldForm t={t} p={p} m={m} viewer={viewer} screen={screen} drafts={drafts} />
+                    </Fold>
                 </div>
             }
             <div class={Main}>

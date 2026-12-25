@@ -108,11 +108,11 @@ fn AgreementCard<'a>(t: ConsentsMsg, p: Pilot, consent: &'a Consent, said: &'a S
                 }
             </FactList>
             <RecordActions>
-                if in_force {
-                    <AskFirst id={&dialog} label={p.account_pages_agreements_withdraw()} />
-                }
                 if let Some(path) = path {
                     <a class={outline()} href={&on_marketplace(path)}>{p.account_pages_agreements_read()}</a>
+                }
+                if in_force {
+                    <AskFirst id={&dialog} label={p.account_pages_agreements_withdraw()} removes={true} />
                 }
             </RecordActions>
             if in_force {

@@ -298,6 +298,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/channels/features/outbound-sync/read-model/tracking-writeback-runner",
   "bounded-contexts/channels/features/tcgplayer-csv/read-model/sync-run-runner",
   "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner",
+  "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-picture-runner",
   "bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner",
   "bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner",
   "bounded-contexts/checkout/features/cart/integrations/marketplace/listing-options-runner",
@@ -462,6 +463,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/pricing/features/repricing-engine/read-model/evaluation-runner",
   "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-runner",
   "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner",
+  "bounded-contexts/pricing/support/runtime-support/native-js-math",
   "bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner",
   "bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner",
   "bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner",
@@ -501,6 +503,7 @@ const categoryHostImagePatterns = categoryHostImageCrates.map(
 // Keep the workspace exclusions in sync with the root .dockerignore, not the Corten image contexts.
 const incumbentImageExcludedPatterns = [
   /^(?:bounded-contexts|infrastructure)\/(?:[^/]+\/)*(?:[^/]*\.rs|Cargo\.(?:toml|lock)|target)(?:\/|$)/,
+  /^deployables\/platform-api\/native\//,
 ];
 const imageAssetPatterns = [
   /^\.dockerignore$/,

@@ -57,6 +57,7 @@
     "./ucp-contracts": "./ucp-contracts.ts",
     "./ucp-schema-test-support": "./ucp-schema-test-support.ts",
     "./mcp-widget-resources": "./mcp-widget-resources.ts",
+    "./outbound-destination": "./outbound-destination.ts",
     "./public-product-urls": "./public-product-urls.ts",
     "./ucp-tool-schemas": "./ucp-tool-schemas.ts",
     "./seo": "./seo.ts",

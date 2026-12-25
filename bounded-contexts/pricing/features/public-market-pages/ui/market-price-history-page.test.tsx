@@ -116,7 +116,7 @@ describe("MarketPriceHistoryPage", () => {
     expect([...rendered.querySelectorAll("h2")].map((heading) => heading.textContent)).toEqual([
       "Price history",
       "Market stats",
-      "Buy or sell this item",
+      "Follow this item",
     ]);
   });
 

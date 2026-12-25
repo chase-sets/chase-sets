@@ -8,6 +8,9 @@
 //! An applied create goes where marketplace's does: the `returnTo` it was given, else the new item's
 //! page, with the write's receipt.
 //!
+//! The search is a GET of the page too. It stays in the address through the pages, Record sale and a
+//! refused create, so the list comes back to the same matches.
+//!
 //! Record sale is the item's own dialog, drawn open by the list at `?sale=<item>` (one dialog, not
 //! one per row). The sale is sent with an idempotency key (the form's `SubmitKey`); its outcome
 //! goes back to the list in the address, and the item is read again after the write's receipt so
@@ -38,16 +41,20 @@ const UNPROCESSABLE: corten::http::StatusCode = corten::http::StatusCode::UNPROC
 pub const DEFAULT_LIMIT: u64 = 100;
 pub const MAX_LIMIT: u64 = 250;
 
+/// The longest search the box takes, which is all Inventory reads of one.
+pub const SEARCH_LENGTH: u64 = 100;
+
 /// The sale channels (`inventoryOfflineSaleChannels`).
 pub const CHANNELS: [&str; 3] = ["in-store", "card-show", "other"];
 
-/// What the list's address carries besides a write to confirm: the page, the item whose Record
+/// What the list's address carries besides a write to confirm: the search, the page, the item whose Record
 /// sale is open, and what the last sale did (marketplace keeps that in the history's state; the
 /// pilot keeps it in the address, so a reload still says it).
 #[derive(Clone, Debug, Default, Fields, Route)]
 #[serde(rename_all = "camelCase")]
 #[route(query)]
 pub struct Place {
+    pub search: Option<String>,
     pub limit: Option<String>,
     pub offset: Option<String>,
     pub sale: Option<String>,
@@ -67,23 +74,41 @@ impl Place {
         (limit, number(&self.offset).unwrap_or(0))
     }
 
-    /// The same page, at `offset`, with nothing else.
+    /// What the seller is looking for, when they are: as much of it as Inventory reads.
+    pub fn searching(&self) -> Option<&str> {
+        let text = self.search.as_deref()?.trim();
+        let end = text.char_indices().nth(SEARCH_LENGTH as usize).map_or(text.len(), |(end, _)| end);
+        Some(text[..end].trim_end()).filter(|text| !text.is_empty())
+    }
+
+    /// The same search and count of items, at `offset`, with nothing else.
     pub fn at(&self, offset: u64) -> url::Inventory {
         let (limit, _) = self.bounds();
         let limit = (limit != DEFAULT_LIMIT).then(|| limit.to_string());
         let offset = (offset > 0).then(|| offset.to_string());
-        url::Inventory { place: Place { limit, offset, ..Place::default() }, check: Check::default() }
+        let search = self.searching().map(str::to_owned);
+        url::Inventory { place: Place { search, limit, offset, ..Place::default() }, check: Check::default() }
+    }
+
+    /// This page, with nothing else.
+    pub fn here(&self) -> url::Inventory {
+        self.at(self.bounds().1)
+    }
+
+    /// The first page of everything in stock.
+    pub fn everything(&self) -> url::Inventory {
+        Place { search: None, ..self.clone() }.at(0)
     }
 
     /// The same page with `item`'s Record sale open.
     pub fn selling(&self, item: &str) -> url::Inventory {
-        let url::Inventory { place, check } = self.at(self.bounds().1);
+        let url::Inventory { place, check } = self.here();
         url::Inventory { place: Place { sale: Some(item.to_owned()), ..place }, check }
     }
 
     /// Where `item`'s Record sale posts from this page: the list comes back at the same page.
     pub fn sale_to<'a>(&self, item: &'a str) -> url::OfflineSale<'a> {
-        url::OfflineSale { id: item, place: Place { sale: Some(item.to_owned()), ..self.at(self.bounds().1).place } }
+        url::OfflineSale { id: item, place: Place { sale: Some(item.to_owned()), ..self.here().place } }
     }
 
     /// What the last sale did, when the address says.
@@ -133,7 +158,6 @@ pub struct ItemFields {
     pub storage_location_id: String,
     pub total_quantity: String,
     pub acquisition_cost_amount: String,
-    pub acquisition_cost_currency_code: String,
     pub certification_number: String,
     pub return_to: String,
 }
@@ -145,8 +169,8 @@ pub struct CreateItem {
     pub catalog: Catalog,
     pub storage_location_id: String,
     pub total_quantity: String,
+    /// What each one cost, in US dollars: the one currency Chase Sets takes, so the form does not ask.
     pub cost_amount: String,
-    pub cost_currency: String,
     /// A graded card's certification number, optional.
     pub certification_number: String,
     /// Where an applied create goes instead of the item's page (`safeAccountReturnTo`).
@@ -164,7 +188,6 @@ impl CreateItem {
             storage_location_id: get(f.storage_location_id),
             total_quantity: get(f.total_quantity),
             cost_amount: get(f.acquisition_cost_amount),
-            cost_currency: get(f.acquisition_cost_currency_code),
             certification_number: get(f.certification_number),
             return_to: safe_return_to(&get(f.return_to)),
             errors: Errors::new(),
@@ -314,6 +337,12 @@ pub struct InventoryScreen {
 }
 
 impl InventoryScreen {
+    /// Whether the account has nothing in stock, as far as this page knows: not a search that found
+    /// nothing, a page past the last one (which answers no count) or items that did not answer.
+    pub fn nothing_in_stock(&self) -> bool {
+        self.items.total == 0 && !self.items_unread && self.place.searching().is_none() && self.place.bounds().1 == 0
+    }
+
     /// The item whose Record sale is open.
     pub fn selling(&self) -> Option<&crate::api::InventoryItem> {
         let id = self.place.sale.as_deref()?;
@@ -373,7 +402,7 @@ async fn render(
     };
     let (limit, offset) = place.bounds();
     let (items, locations, status, catalog, fresh, unlisted) = tokio::join!(
-        caller.inventory_items(limit, offset),
+        caller.inventory_items(place.searching(), limit, offset),
         caller.locations(),
         status,
         listing_new::catalog(&plain, &create.draft),
@@ -537,7 +566,7 @@ pub(crate) async fn create(
             storage_location_id: create.storage_location_id.clone(),
             total_quantity: quantity,
             acquisition_cost_amount: optional(&create.cost_amount),
-            acquisition_cost_currency_code: optional(&create.cost_currency),
+            acquisition_cost_currency_code: optional(&create.cost_amount).map(|_| listing_new::USD.to_owned()),
             certification_number: graded.then(|| optional(&create.certification_number)),
         };
         match caller.create_item(&attempt, &command).await {
@@ -547,7 +576,7 @@ pub(crate) async fn create(
                 // The same attempt created the item before; the list confirms it.
                 Failed::AppliedBefore => {
                     let check = Check::applied(Family::ItemCreate, "draft", &attempt, None);
-                    return req.redirect(&url::Inventory { place: Place::default(), check });
+                    return req.redirect(&url::Inventory { place: place.here().place, check });
                 }
                 Failed::SignIn => return sign_in(&req),
                 Failed::Unknown(error) => return Err(error),
@@ -617,7 +646,7 @@ pub(crate) async fn sale(
 
 /// The list after a sale: the page it was on, what the sale did, and its receipt.
 fn sold(req: &Req, place: &Place, result: &SaleResult, receipt: Option<Receipt>) -> HtmlResult {
-    let url::Inventory { place: page, .. } = place.at(place.bounds().1);
+    let url::Inventory { place: page, .. } = place.here();
     let orders: Vec<&str> = result.collision.iter().flat_map(|c| c.affected_orders.iter()).map(|o| o.order_id.as_str()).collect();
     let place = Place {
         offline_sale_item_id: Some(result.item_id.clone()),
@@ -714,6 +743,21 @@ mod tests {
         assert_eq!(at(Some("25"), Some("50")), (25, 50));
         assert_eq!(at(Some("900"), Some("x")), (250, 0));
         assert_eq!(at(Some("0"), Some("-3")), (100, 0));
+    }
+
+    #[test]
+    fn a_search_stays_through_the_pages_and_a_sale_until_it_is_cleared() {
+        let place = Place {
+            search: Some("  base & set ".into()),
+            limit: Some("25".into()),
+            offset: Some("50".into()),
+            ..Place::default()
+        };
+        assert_eq!(place.at(75).href(), "/account/inventory?search=base%20%26%20set&limit=25&offset=75");
+        assert_eq!(place.selling("inv_1").place.search.as_deref(), Some("base & set"));
+        assert_eq!(place.sale_to("inv_1").place.search.as_deref(), Some("base & set"));
+        assert_eq!(place.everything().href(), "/account/inventory?limit=25");
+        assert_eq!(Place { search: Some("  ".into()), ..Place::default() }.at(0).href(), "/account/inventory");
     }
 
     #[test]
