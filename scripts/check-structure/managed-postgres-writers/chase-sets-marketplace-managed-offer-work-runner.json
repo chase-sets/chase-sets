@@ -4,11 +4,11 @@
   "manifest": "61a45511f7e7acd2cffba320ee7b3251e511f179086a500e560df7f05cdd519d",
   "consumers": {
     "examples/marketplace_managed_offer_work_runner_parity.rs": "e40c1be85ef9472eb14bbae068ffc903599e5e6dc3e54d038f5bef260d0ba5eb",
-    "src/lib.rs": "06ee5a907b20570691c0d4a2de84c97cfeebfd4ba2b6b8cc0b2df0f701a143b4",
+    "src/lib.rs": "dc72ecba65ca9fc56026b24c90141612fe02d463b736eedc8308cc9e52f37a25",
     "src/offer.rs": "bad3d87ea0407a498ce52e98261454bc399515fff53a7b5bb8ca8c51e1760399",
     "src/policy.rs": "7ccef2f0a1436e4c5b5540db5294ebdb65abc3fda4adaf87e72e826bda90a1e3",
-    "src/postgres.rs": "31435996782f824ee8eafd6c1179f6b0d27fd1a77861b22781dbda715a3f1910",
+    "src/postgres.rs": "5412958d2cf97ce49cc601de9ab2eefe9f7f55723b5910696796135d05ead858",
     "src/target.rs": "060a6c669238ab397a8766511e298de058a1f4a9ce484218cfa923ba001861f2",
-    "src/tests.rs": "6df8565a07be54209447095ef74844011ed3f681fe6b12a28f42cb583fca0546"
+    "src/tests.rs": "a6e6934c1f5d2b5ecaf962f13a140702cbc9bb5ea9d064f90daf3b6a56b98715"
   }
 }

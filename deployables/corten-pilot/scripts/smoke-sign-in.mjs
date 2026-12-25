@@ -50,7 +50,7 @@ for (const javaScriptEnabled of [true, false]) {
       page.url() === `${base}/sign-in?returnTo=%2Faccount%2Fpurchases`,
       `${label}: signed-out purchases are the pilot's sign-in (${page.url()})`,
     );
-    check((await page.locator("h1").textContent())?.trim() === "Sign In", `${label}: the sign-in page renders`);
+    check((await page.locator("h1").textContent())?.trim() === "Sign in", `${label}: the sign-in page renders`);
     let fit = await layout(page);
     check(
       fit.fits && fit.short.length === 0,
@@ -61,13 +61,13 @@ for (const javaScriptEnabled of [true, false]) {
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.waitForURL(/signInIdentifier=/);
     check(page.url().includes("signInMethod=password"), `${label}: the email step is an address (${page.url()})`);
-    check((await page.getByText(`Signing in with ${email}`).count()) === 1, `${label}: it names the email`);
-    const methods = await page.getByRole("navigation", { name: "Sign-in method" }).getByRole("link").allTextContents();
+    check((await page.getByText(`Signing in as ${email}`).count()) === 1, `${label}: it names the email`);
+    const methods = await page.getByRole("navigation", { name: "How to sign in" }).getByRole("link").allTextContents();
     check(
-      JSON.stringify(methods) === JSON.stringify(["Passkey", "Email me a sign-in link", "Password"]),
+      JSON.stringify(methods) === JSON.stringify(["Passkey", "Email link", "Password"]),
       `${label}: the email's methods ${JSON.stringify(methods)}`,
     );
-    const current = await page.locator('nav [aria-current="true"]').textContent();
+    const current = await page.locator('nav[aria-label="How to sign in"] [aria-current="page"]').textContent();
     check(current?.trim() === "Password", `${label}: the password is shown`);
     fit = await layout(page);
     check(
@@ -76,7 +76,7 @@ for (const javaScriptEnabled of [true, false]) {
     );
 
     await page.getByLabel("Password").fill(password);
-    await page.getByRole("button", { name: "Sign In", exact: true }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.waitForURL(`${base}/account/purchases**`);
     check(
       page.url().startsWith(`${base}/account/purchases`),
@@ -88,7 +88,7 @@ for (const javaScriptEnabled of [true, false]) {
       `${label}: the session cookie is HttpOnly, Lax and lasts`,
     );
     check(
-      (await page.locator("h1").count()) === 1 && !(await page.locator("h1").textContent())?.includes("Sign In"),
+      (await page.locator("h1").count()) === 1 && !(await page.locator("h1").textContent())?.includes("Sign in"),
       `${label}: the purchases render signed in`,
     );
 

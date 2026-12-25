@@ -27,6 +27,7 @@ import {
   NATIVE_JOBS,
   nativeEmail,
   nativeJobFurtherContexts,
+  nativeJobIncumbent,
   nativeJobSchedules,
   nativeJobSends,
   nativeJobVariable,
@@ -51,6 +52,7 @@ const BACKFILL = "marketplace.review-opportunity-backfill";
 const DIGEST = "customer-feedback.attention-digest";
 const LIABILITY = "settlement.liability-reconciliation";
 const DISPATCHER = "settlement.notification-dispatcher";
+const REMATCH = "inventory.channel-sku-rematch";
 const SWEEP = "fulfillment.return-shipment-deadline-sweep";
 const PURCHASES = "fulfillment.return-label-purchase-reconciliation";
 const VOIDS = "fulfillment.postage-label-void-reconciliation";
@@ -474,6 +476,8 @@ describe("native scheduled jobs", () => {
       SWEEP,
       PURCHASES,
       VOIDS,
+      // Up to 50 of a seller's cards a pass.
+      REMATCH,
     ]);
     expect(apart.filter(nativeJobSends)).toHaveLength(10);
   });
@@ -499,24 +503,36 @@ describe("native scheduled jobs", () => {
       const context = JSON.parse(
         readFileSync(new URL(`${job.targetContextName}/context.json`, contexts), "utf8"),
       ) as Readonly<{ scheduledJobs: readonly Readonly<{ id: string; schedule: unknown }>[] }>;
-      expect(context.scheduledJobs.find(({ id }) => id === name)?.schedule, name).toEqual(
+      const scheduled = context.scheduledJobs.find(({ id }) => id === name);
+      if ("lane" in job) {
+        // The one lane of durable work the host's runner stands in for.
+        expect(scheduled, name).toMatchObject({
+          schedule: { kind: "durable", laneCount: 1 },
+          lockScope: `job:${nativeJobIncumbent(name).replace(/1$/u, "{lane}")}`,
+        });
+        continue;
+      }
+      expect(nativeJobIncumbent(name)).toBe(name);
+      expect(scheduled?.schedule, name).toEqual(
         "intervalMs" in job
           ? { kind: "interval", intervalMs: job.intervalMs }
           : { kind: "configured-interval", configKey: job.intervalKey },
       );
     }
+    expect(nativeJobIncumbent(REMATCH)).toBe("job:inventory.channel-sku-rematch.lane-1");
   });
 
   it("asks a frequent job's own question before it takes the host", () => {
+    const flat = (text: string | undefined) => text?.replace(/\s+/gu, " ");
     const statement = (runner: string, name: string) =>
-      new RegExp(`const ${name}: &str = "([^"]+)";`, "u")
-        .exec(
+      flat(
+        new RegExp(`const ${name}: &str = "([^"]+)";`, "u").exec(
           readFileSync(
             new URL(`../../../bounded-contexts/marketplace/features/${runner}/src/postgres.rs`, import.meta.url),
             "utf8",
           ),
-        )?.[1]
-        ?.replace(/\s+/gu, " ");
+        )?.[1],
+      );
     const pending = statement(
       "reviews/integrations/opportunity-publication/review-opportunity-publication-runner",
       "PENDING",
@@ -529,6 +545,19 @@ describe("native scheduled jobs", () => {
         ?.replace(/^SELECT .* FROM /u, "SELECT 1 FROM ")
         .replace("$1::text::timestamptz", "now()")
         .replace(/ ORDER BY .* LIMIT /u, " LIMIT "),
+    );
+    const claim = flat(
+      readFileSync(
+        new URL(
+          "../../../bounded-contexts/inventory/features/channel-sku-links/api/channel-sku-rematch-runner/src/postgres.rs",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    const [, waiting] = /const CLAIM: &str = "[^"]*? AS clock WHERE ([^"]+?) ORDER BY/u.exec(claim!) ?? [];
+    expect(NATIVE_JOBS[REMATCH].pendingSql).toBe(
+      `SELECT 1 FROM inventory_channel_sku_links WHERE ${waiting?.replace("clock.now", "statement_timestamp()")} LIMIT 1`,
     );
     // Any other job due this often would hold the admission each time too.
     for (const [name, job] of Object.entries(NATIVE_JOBS))
@@ -1034,11 +1063,14 @@ describe("platform-worker native job wiring", () => {
   });
 
   it("runs a job in one lane only, apart from the TypeScript jobs and the pool budget", () => {
-    // Its native runner takes a composed runner's place, and that runner leaves the scheduled lane.
-    expect(flat).toContain("jobComposition.scheduled.some((incumbent)=>incumbent.name===runner.name)");
+    // Its native runner takes a composed runner's place, and that runner leaves its lane.
     expect(flat).toContain(
-      "constscheduledJobRunners=jobComposition.scheduled.filter((runner)=>!nativeJobRunners.some((native)=>native.name===runner.name),);",
+      '[...jobComposition.scheduled,...jobComposition["inventory-jobs"]].some((incumbent)=>incumbent.name===nativeJobIncumbent(runner.name),),',
     );
+    expect(flat).toContain("!nativeJobRunners.some((native)=>nativeJobIncumbent(native.name)===runner.name);");
+    expect(flat).toContain("constscheduledJobRunners=jobComposition.scheduled.filter(remainsInTypeScript);");
+    expect(flat).toContain('constinventoryJobRunners=jobComposition["inventory-jobs"].filter(remainsInTypeScript);');
+    expect(flat).toContain('createRunnerGroup("inventory-jobs",inventoryJobRunners,');
     // One slot for each of the host's admissions, so a long pass holds back no short job.
     expect(flat).toContain(
       "createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP,nativeJobRunners.filter((runner)=>!nativeJobRunsApart(runner.nameasNativeJobName)),1,),",
