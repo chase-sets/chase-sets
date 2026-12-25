@@ -6154,7 +6154,8 @@ pub struct GrantDetail {
     pub revocation_active: bool,
 }
 
-/// One call an agent made with its grant (`AgentGrantActivityRecord`).
+/// One call an agent made with its grant (`AgentGrantActivityRecord`). `reason_code` is one of Auth's
+/// closed set.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct GrantActivity {
@@ -6164,7 +6165,7 @@ pub struct GrantActivity {
     pub method: String,
     pub tool_name: Option<String>,
     pub resource_uri: Option<String>,
-    pub reason: Option<String>,
+    pub reason_code: Option<String>,
 }
 
 impl GrantActivity {
@@ -7283,6 +7284,8 @@ pub struct SubmittedOffer {
     pub quantity_requested: u64,
     /// `submitted` (open), `paused`, `withdrawn` or `accepted`.
     pub status: String,
+    /// The account's offers are switched off while it is away, so sellers see none of them.
+    pub offers_away: bool,
     pub last_stream_version: u64,
     pub accepted_seller_account_id: Option<String>,
     pub accepted_seller_average_rating: Option<String>,

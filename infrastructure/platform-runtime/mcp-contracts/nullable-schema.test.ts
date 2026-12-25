@@ -79,6 +79,7 @@ describe("nullable MCP input schema vocabulary", () => {
       "channels.get-sale-earnings.output.items[].fees",
       "channels.get-sale-earnings.output.items[].gross",
       "channels.get-sale-earnings.output.items[].postage",
+      "channels.get-sale-earnings.output.items[].refund",
       "channels.get-sale-earnings.output.items[].uncostedItemId",
       "channels.get-sale-earnings.output.next",
       "channels.get-sale-earnings.output.previous",

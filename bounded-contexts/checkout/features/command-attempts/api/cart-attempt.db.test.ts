@@ -3,6 +3,7 @@ import { createPgPool, createPostgresEventStore, type PgTransactionalPool } from
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -16,6 +17,7 @@ import { identitySeedIds } from "@chase-sets/identity-seed";
 import { module as checkoutModule } from "../../../index";
 import { seedCheckoutDatabase } from "../../../support/runtime-support/seed";
 import { createCheckoutCartRuntime } from "../../cart/api/runtime";
+import { buildCheckoutCatalogPictureProjectionHandlers } from "../../cart/integrations/catalog/catalog-picture";
 import {
   CHECKOUT_COMMAND_ATTEMPT_COMPLETED,
   checkoutCommandAttemptFingerprint,
@@ -55,11 +57,7 @@ function addCommand(catalogItemId: string, quantity = 1): CheckoutCartLineComman
     type: "add",
     catalogItemId,
     productId: `${catalogItemId}::`,
-    itemTitle: `Synthetic ${catalogItemId}`,
-    itemSubtitle: null,
-    itemImageUrl: null,
     selectedOptions: [],
-    productSummary: null,
     quantity,
   };
 }
@@ -280,6 +278,73 @@ describeDb("checkout cart attempts against real PostgreSQL", () => {
         expect(await attemptEvents(request)).toHaveLength(1);
       }
       expect(await cartLines(owner)).toEqual(new Map());
+    });
+  });
+
+  it("stores the catalog's words and picture on a new line, never the caller's", async () => {
+    const handlers = buildCheckoutCatalogPictureProjectionHandlers(pool);
+    const project = (type: string, data: Record<string, unknown>) =>
+      handlers[type]!(
+        buildTransportEvent(type, data, {
+          id: "evt_synthetic_picture",
+          streamId: "catalog.item-cat_synthetic_a",
+          tenantId: "tnt_test",
+          audit: { performedByUserId: "usr_synthetic_attempt", forAccountId: ACCOUNT },
+          timing: { occurredAt: "2026-05-09T00:00:00.000Z", recordedAt: "2026-05-09T00:00:00.000Z" },
+        }),
+      );
+    const forged = {
+      itemTitle: "Forged title",
+      itemSubtitle: "Forged subtitle",
+      itemImageUrl: "https://forged.example.test/picture.jpg",
+      productSummary: "Forged summary",
+    };
+    const added = async (ownerKey: string) => {
+      const line = { ...addCommand("cat_synthetic_a"), ...forged };
+      await instrumentedStore(pool).runtime.executeCartAttempt(
+        await attempt(ownerKey, "cart.add-line", "cart", [line]),
+        context,
+      );
+      return (await streamEvents(`checkout.cart-${ownerKey}`))[0]?.payload;
+    };
+    const catalogWords = { itemTitle: "Synthetic cat_synthetic_a", itemSubtitle: null, productSummary: null };
+
+    // Nothing projected yet: the line has no picture rather than the caller's.
+    expect(await added("anon_synthetic_no_picture")).toMatchObject({ ...catalogWords, itemImageUrl: null });
+
+    // A fallback used only while loading never stands in for the picture; a permanent one does.
+    const imageFallback = { url: "https://catalog.example.test/back.webp", alt: "Card back", variants: {} };
+    await project("catalog.catalog-item.image-fallback-set", {
+      imageFallback: { ...imageFallback, usage: "loading-only" },
+    });
+    expect(await added("anon_synthetic_loading")).toMatchObject({
+      ...catalogWords,
+      itemImageUrl: null,
+      itemImageLoadingUrl: imageFallback.url,
+      itemImageLoadingAlt: "Card back",
+    });
+    await project("catalog.catalog-item.image-fallback-set", {
+      imageFallback: { ...imageFallback, usage: "permanent" },
+    });
+    expect(await added("anon_synthetic_permanent")).toMatchObject({ ...catalogWords, itemImageUrl: imageFallback.url });
+
+    await project("catalog.catalog-item.image-urls-set", { imageUrls: ["https://catalog.example.test/first.jpg"] });
+    expect(await added("anon_synthetic_first")).toMatchObject({
+      ...catalogWords,
+      itemImageUrl: "https://catalog.example.test/first.jpg",
+    });
+
+    await project("catalog.catalog-item.product-asset-sets-set", {
+      productAssetSets: [
+        {
+          variants: [{ role: "thumbnail", publicUrl: "https://catalog.example.test/one.webp", width: 160, density: 1 }],
+        },
+      ],
+    });
+    expect(await added("anon_synthetic_asset")).toMatchObject({
+      ...catalogWords,
+      itemImageUrl: "https://catalog.example.test/one.webp",
+      itemImageSrcSet: "https://catalog.example.test/one.webp 160w",
     });
   });
 

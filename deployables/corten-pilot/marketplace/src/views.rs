@@ -110,7 +110,7 @@ mod team_page;
 mod turnaround_page;
 mod unlisted_stock_page;
 
-pub use account_frame::AccountHeader;
+pub use account_frame::{AccountHeader, to_account};
 pub use account_home_page::AccountHomePage;
 pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
 pub use address_page::AddressPage;
@@ -151,7 +151,7 @@ pub use listing_page::{
 };
 pub use listing_recovery_notice::ListingRecoveryNotice;
 pub use location_card::{ArchiveForm, CreateForm, LocationCard, UpdateForm};
-pub use market_following::MarketFollowing;
+pub use market_following::{AutomaticPricesId, MarketFollowing};
 pub use market_nav::{CartBadge, MarketNav, MarketPhoneNav};
 pub use money_page::{MoneyPage, PayoutPage, PayoutPreparing};
 pub use notification_page::{AlertsSection, FeedSection, NotificationPage, PreferenceSwitch, ProductAlertsId};
@@ -475,10 +475,18 @@ pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::S
 /// The seller's offer matches (`/account/offers/matches`), the list and a match's page, and the kit's
 /// notices, figures and empty list.
 pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage, platform::ui::stats::Stats, EmptyState];
-/// The buyer's submitted offers (`/account/offers/submitted`), with market following and the kit's
-/// Checkbox for its choices.
-pub const SUBMITTED_OFFERS: &[Component] =
-    &[SubmittedOffersPage, submitted_offers_page::handlers::COMPONENT, MarketFollowing, platform::ui::checkbox::Checkbox];
+/// The buyer's offers (`/account/offers/submitted`) and one offer's page, a card each, with their
+/// automatic prices. Each dialog opens with `command="show-modal"`, which needs no script.
+pub const SUBMITTED_OFFERS: &[Component] = &[
+    platform::ui::checkbox::Checkbox,
+    platform::ui::dialog::Dialog,
+    EmptyState,
+    RecordCard,
+    Fold,
+    SubmittedOffersPage,
+    submitted_offers_page::handlers::COMPONENT,
+    MarketFollowing,
+];
 
 /// The account's orders (`/account/purchases` and `/account/sales`), with the kit's notices and the
 /// dialog that asks before one is cancelled, and what the sales earned.

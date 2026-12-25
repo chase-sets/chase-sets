@@ -119,7 +119,7 @@ async fn misses_decode_the_reference_once_and_return_the_localized_404() {
     let read = Fixture::default();
     let references: Vec<(String, String)> =
         serde_json::from_str(include_str!("../../../../api/item-reference-fixture.json")).unwrap();
-    assert_eq!(references.len(), 16);
+    assert_eq!(references.len(), 21);
     for (wire, decoded) in references {
         let response = send(read.clone(), "GET", &format!("{wire}?ignored=1")).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);

@@ -54,11 +54,8 @@ import {
 } from "../domain/postage";
 import { letterWeightLimit, type ChannelShippingPreferences } from "../domain/shipping-preferences";
 import type { ChannelPackagePlanPorts } from "./package-plan-ports";
-<<<<<<< HEAD
 import type { PackageRules } from "./package-rules";
-=======
 import { readSlipLines } from "../read-model/card-details";
->>>>>>> 54ec7e029f
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
 import type { ChannelPackagePage } from "../read-model/package-projection";
 import type { PickAccess } from "../read-model/pick-queue";
@@ -2170,13 +2167,9 @@ export function createChannelPostage(deps: Deps) {
       const sources = deps.sources();
       const { entries } = await addressed(sources, access, recorded);
       const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
-<<<<<<< HEAD
       const recordedById = new Map(recorded.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
-=======
-      const origins = new Map(recorded.map(({ record }) => [record.channelFulfillmentRecordId, record.origins]));
       const ordered = recorded.map((entry) => entry.record);
       const cards = await (deps.slipLines?.(access.accountId, ordered) ?? readSlipLines(ordered, access.accountId, {}));
->>>>>>> 54ec7e029f
       const packageStates = deps.packageState
         ? await deps.packageState(frozen.packages.map((pkg) => pkg.recordId))
         : new Map<string, ChannelPackagePage>();

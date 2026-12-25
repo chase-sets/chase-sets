@@ -98,6 +98,7 @@ export function checkoutOwnerRuntimeFixture(ownerId = "acc_seller") {
   let payoutTimestamp: unknown = stamp;
   let offerAvailable = true;
   let offerStreamVersion: number | string = 1;
+  let offerQuantity: number | null = null;
   let listingEvidence: {
     listing_id: string;
     status: string;
@@ -148,8 +149,15 @@ export function checkoutOwnerRuntimeFixture(ownerId = "acc_seller") {
           rows: [{ account_id: ownerId, status: payoutStatus, missing_requirements: [], updated_at: payoutTimestamp }],
         };
       if (sql.includes("checkout_ship_from_addresses")) return { rows: [address] };
-      if (sql.includes("checkout_sell_list_line_pages"))
-        return { rows: lines.filter((row) => row.seller_account_id === args?.[0]) };
+      if (sql.includes("checkout_sell_list_line_pages")) {
+        const rows = lines.filter((row) => row.seller_account_id === args?.[0]);
+        // Only the read that joins the Offer sees its quantity; the line keeps the one it was stored with.
+        return sql.includes("checkout_sell_offer_pages") && offerQuantity !== null
+          ? {
+              rows: rows.map((row) => (row.line_type === "selected-offer" ? { ...row, quantity: offerQuantity } : row)),
+            }
+          : { rows };
+      }
       if (sql.includes("checkout_marketplace_seller_options") && !sql.includes("checkout_sell_offer_pages"))
         return { rows: listingEvidence ? [listingEvidence] : [] };
       if (sql.includes("checkout_sell_offer_pages") && offerAvailable)
@@ -164,15 +172,15 @@ export function checkoutOwnerRuntimeFixture(ownerId = "acc_seller") {
               price_amount: "10.00",
               price_currency_code: "USD",
               last_stream_version: offerStreamVersion,
-              quantity_requested: 1,
+              quantity_requested: offerQuantity ?? 1,
               status: "submitted",
               listing_id: "lst_fixture",
               listing_price_amount: "10.00",
               listing_price_currency_code: "USD",
               listing_stream_version: 1,
-              listing_quantity_cap: 1,
-              listing_visible_quantity: 1,
-              seller_available_quantity: 1,
+              listing_quantity_cap: offerQuantity ?? 1,
+              listing_visible_quantity: offerQuantity ?? 1,
+              seller_available_quantity: offerQuantity ?? 1,
               seller_listing_availability_status: "available",
               created_at: stamp,
               updated_at: stamp,
@@ -226,6 +234,9 @@ export function checkoutOwnerRuntimeFixture(ownerId = "acc_seller") {
     },
     setOfferAvailable: (value: boolean) => {
       offerAvailable = value;
+    },
+    setOfferQuantity: (value: number) => {
+      offerQuantity = value;
     },
     setOfferStreamVersion: (value: number | string) => {
       offerStreamVersion = value;
