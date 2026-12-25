@@ -10,7 +10,9 @@ import {
   databaseUrlForDatabase,
   discoverForkDatabaseChecks,
   parseDigitalOceanDatabaseRestoreDrillArgs,
+  parseRecoveredDatabaseValidationArgs,
   performDigitalOceanDatabaseRestoreDrill,
+  validateRecoveredDatabaseCluster,
 } from "./digitalocean-database-restore-drill.mjs";
 
 const SYNTHETIC_DOCTL_PATH = resolve("artifacts", "synthetic-provider-cli-issue-6497.exe");
@@ -33,6 +35,14 @@ const baseOptions = {
     { contextName: "control", databaseName: "chase_sets_staging_control", eventStoreTables: false },
   ],
 };
+
+const recoveredOptions = Object.freeze({
+  doctlPath: SYNTHETIC_DOCTL_PATH,
+  clusterId: "db-recovered",
+  digitalOceanToken: "token-value",
+  caPath: "/runner/temp/recovery-ca.pem",
+  environment: "production",
+});
 
 function trustedDependencies(overrides = {}) {
   const fakeExecFile = overrides.execFile;
@@ -728,6 +738,172 @@ describe("digitalocean database restore drill", () => {
       expect(config.connectionString).toContain("uselibpqcompat=true");
       expect(config.ssl).toEqual({ rejectUnauthorized: true, ca: expect.stringContaining("BEGIN CERTIFICATE") });
     }
+  });
+
+  it("discovers production context databases only when production is named", async () => {
+    const catalog = [
+      { database_name: "chase_sets_production_auth" },
+      { database_name: "chase_sets_production_control" },
+      { database_name: "chase_sets_production_platform_ops" },
+      { database_name: "chase_sets_staging_auth" },
+    ];
+    const discover = (environment) =>
+      discoverForkDatabaseChecks({
+        connectionUri: "postgresql://doadmin:super-secret@fork.example.com:25060/defaultdb?sslmode=require",
+        certificate: "test-ca",
+        environment,
+        ClientClass: fakeClientClass({ queryOverrides: { "FROM pg_database": catalog } }),
+      });
+
+    expect(await discover("production")).toEqual([
+      { contextName: "auth", databaseName: "chase_sets_production_auth", eventStoreTables: true },
+      { contextName: "control", databaseName: "chase_sets_production_control", eventStoreTables: false },
+      {
+        contextName: "platform-operations",
+        databaseName: "chase_sets_production_platform_ops",
+        eventStoreTables: true,
+      },
+    ]);
+    expect(await discover(undefined)).toEqual([
+      { contextName: "auth", databaseName: "chase_sets_staging_auth", eventStoreTables: true },
+    ]);
+    await expect(discover("preview")).rejects.toThrow("supports only staging and production");
+  });
+
+  it("validates an existing production recovery cluster over verified TLS without creating or deleting anything", async () => {
+    const doctlCalls = [];
+    const configs = [];
+    const caWrites = [];
+    const caRemovals = [];
+    const result = await validateRecoveredDatabaseCluster(
+      { ...recoveredOptions },
+      trustedDependencies({
+        fetchManagedPostgresCa: async (request) => {
+          expect(request).toEqual({ clusterId: "db-recovered", digitalOceanToken: "token-value" });
+          return "-----BEGIN CERTIFICATE-----\ntest-ca\n-----END CERTIFICATE-----\n";
+        },
+        writeManagedPostgresCa: async (caPath) => caWrites.push(caPath),
+        rm: async (caPath, options) => caRemovals.push([caPath, options]),
+        execFile: async (_command, args) => {
+          doctlCalls.push(args.slice(0, 2).join(" "));
+          if (args[1] === "connection") {
+            expect(args).toEqual(["databases", "connection", "db-recovered", "--format", "URI", "--no-header"]);
+            return { stdout: "postgresql://doadmin:super-secret@fork.example.com:25060/defaultdb?sslmode=require\n" };
+          }
+          throw new Error(`Unexpected command: ${args.join(" ")}`);
+        },
+        Client: fakeClientClass({
+          onConstruct: (config) => configs.push(config),
+          queryOverrides: {
+            "FROM pg_database": [
+              { database_name: "chase_sets_production_catalog" },
+              { database_name: "chase_sets_production_control" },
+            ],
+          },
+        }),
+      }),
+    );
+
+    expect(result.passesValidation).toBe(true);
+    expect(result.record).toEqual({
+      environment: "production",
+      clusterId: "db-recovered",
+      expectedDatabaseCount: 2,
+      checkedDatabaseCount: 2,
+      failures: [],
+      errors: [],
+      result: "success",
+    });
+    expect(doctlCalls).toEqual(["databases connection"]);
+    expect(caWrites).toEqual([recoveredOptions.caPath]);
+    expect(caRemovals).toEqual([[recoveredOptions.caPath, { force: true }]]);
+    expect(configs).toHaveLength(3);
+    for (const config of configs) {
+      expect(config.connectionString).toContain("sslmode=verify-full");
+      expect(config.connectionString).toContain("sslrootcert=%2Frunner%2Ftemp%2Frecovery-ca.pem");
+      expect(config.ssl).toEqual({ rejectUnauthorized: true, ca: expect.stringContaining("BEGIN CERTIFICATE") });
+    }
+    expect(JSON.stringify(result.record)).not.toContain("super-secret");
+  });
+
+  it("fails a recovered cluster whose database is missing event-store tables, and one with no context databases", async () => {
+    const execFile = async (_command, args) => {
+      if (args[1] === "connection") {
+        return { stdout: "postgresql://doadmin:super-secret@fork.example.com:25060/defaultdb?sslmode=require\n" };
+      }
+      throw new Error(`Unexpected command: ${args.join(" ")}`);
+    };
+    const missingTables = await validateRecoveredDatabaseCluster(
+      { ...recoveredOptions },
+      trustedDependencies({
+        execFile,
+        Client: fakeClientClass({
+          queryOverrides: {
+            "FROM pg_database": [{ database_name: "chase_sets_production_catalog" }],
+            to_regclass: [{ streams_table: "event_store_streams", events_table: null }],
+          },
+        }),
+      }),
+    );
+
+    expect(missingTables.passesValidation).toBe(false);
+    expect(missingTables.record.result).toBe("failure");
+    expect(missingTables.record.failures).toEqual([
+      {
+        contextName: "catalog",
+        databaseName: "chase_sets_production_catalog",
+        errors: [JSON.stringify({ classification: "restore-drill-database-validation-failed" })],
+      },
+    ]);
+
+    const stagingOnly = await validateRecoveredDatabaseCluster(
+      { ...recoveredOptions },
+      trustedDependencies({
+        execFile,
+        Client: fakeClientClass({
+          queryOverrides: { "FROM pg_database": [{ database_name: "chase_sets_staging_catalog" }] },
+        }),
+      }),
+    );
+
+    expect(stagingOnly.passesValidation).toBe(false);
+    expect(stagingOnly.record.errors).toEqual([JSON.stringify({ classification: "context-databases-not-discovered" })]);
+    expect(JSON.stringify(stagingOnly.record)).not.toContain("super-secret");
+  });
+
+  it("refuses recovered-cluster validation before any provider call when its inputs are incomplete", async () => {
+    const untouched = () => {
+      throw new Error("no provider call expected");
+    };
+    const result = await validateRecoveredDatabaseCluster(
+      { doctlPath: SYNTHETIC_DOCTL_PATH, environment: "preview" },
+      { execFile: untouched, fetchManagedPostgresCa: untouched, writeManagedPostgresCa: untouched, rm: untouched },
+    );
+
+    expect(result.passesValidation).toBe(false);
+    expect(result.record.errors).toEqual([
+      "--environment must be staging or production.",
+      "--cluster-id is required.",
+      "DIGITALOCEAN_ACCESS_TOKEN is required.",
+      "MANAGED_POSTGRES_CA_PATH or --ca-path is required.",
+    ]);
+  });
+
+  it("parses recovered-cluster validation options without defaulting the environment", () => {
+    expect(
+      parseRecoveredDatabaseValidationArgs(
+        ["--cluster-id", "db-recovered", "--environment", "production", "--ca-path", "/tmp/recovery-ca.pem"],
+        { DIGITALOCEAN_ACCESS_TOKEN: "token-value", DEPLOYMENT_ENVIRONMENT: "staging" },
+      ),
+    ).toEqual({
+      doctlPath: "doctl",
+      clusterId: "db-recovered",
+      digitalOceanToken: "token-value",
+      caPath: "/tmp/recovery-ca.pem",
+      environment: "production",
+      databaseChecks: null,
+    });
+    expect(parseRecoveredDatabaseValidationArgs([], {}).environment).toBeNull();
   });
 });
 

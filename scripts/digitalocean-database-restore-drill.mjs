@@ -25,8 +25,12 @@ export const DIGITALOCEAN_DATABASE_RESTORE_DRILL_VERSION = "digitalocean-databas
 export const STAGING_RESTORE_DRILL_PREFIX = "cs-stg-drill-";
 export const DEFAULT_STAGING_RESTORE_DRILL_FORK_TIMEOUT_MS = 75 * 60 * 1000;
 export const DEFAULT_STAGING_RESTORE_DRILL_FORK_POLL_INTERVAL_MS = 30 * 1000;
-const STAGING_CONTEXT_DATABASE_PREFIX = "chase_sets_staging_";
-const STAGING_DATABASE_CONTEXT_TOKEN_OVERRIDES = new Map([["platform_ops", "platform-operations"]]);
+// Terraform names every context database chase_sets_<environment>_<context token>.
+const CONTEXT_DATABASE_PREFIXES = Object.freeze({
+  staging: "chase_sets_staging_",
+  production: "chase_sets_production_",
+});
+const DATABASE_CONTEXT_TOKEN_OVERRIDES = new Map([["platform_ops", "platform-operations"]]);
 // godo formats API failures as "METHOD URL: <status> <message>"; retain only the matched status token.
 const DOCTL_STATUS_READ_FAILURE_MATCHES = Object.freeze([
   {
@@ -168,6 +172,80 @@ export function parseDigitalOceanDatabaseRestoreDrillArgs(argv, env = process.en
       readOption(argv, "--database-checks") ?? readEnv("RESTORE_DRILL_DATABASE_CHECKS", env),
     ),
   };
+}
+
+export function parseRecoveredDatabaseValidationArgs(argv, env = process.env) {
+  return {
+    doctlPath: readOption(argv, "--doctl") ?? readEnv("DOCTL_PATH", env) ?? "doctl",
+    clusterId: readOption(argv, "--cluster-id"),
+    digitalOceanToken: readEnv("DIGITALOCEAN_ACCESS_TOKEN", env),
+    caPath: readOption(argv, "--ca-path") ?? readEnv("MANAGED_POSTGRES_CA_PATH", env),
+    environment: readOption(argv, "--environment"),
+    databaseChecks: parseDatabaseChecks(readOption(argv, "--database-checks")),
+  };
+}
+
+// Read-only check of a cluster that already exists, such as a production
+// restore point or point-in-time fork. It creates and deletes nothing: it
+// reads the cluster's CA and connection, then runs the drill's per-database
+// checks over a verified TLS connection.
+export async function validateRecoveredDatabaseCluster(options, dependencies = {}) {
+  const exec = dependencies.execFile ?? execFile;
+  const ClientClass = dependencies.Client ?? Client;
+  const fetchCa = dependencies.fetchManagedPostgresCa ?? fetchDigitalOceanManagedPostgresCa;
+  const writeCa = dependencies.writeManagedPostgresCa ?? writeManagedPostgresCa;
+  const removeCa = dependencies.rm ?? rm;
+  const record = {
+    environment: options.environment ?? null,
+    clusterId: options.clusterId ?? null,
+    expectedDatabaseCount: 0,
+    checkedDatabaseCount: 0,
+    failures: [],
+    errors: validateRecoveredDatabaseOptions(options),
+  };
+
+  if (record.errors.length === 0) {
+    try {
+      const certificate = await fetchCa(
+        { clusterId: options.clusterId, digitalOceanToken: options.digitalOceanToken },
+        dependencies,
+      );
+      await writeCa(options.caPath, certificate);
+      const connectionUri = managedPostgresConnectionUrl(
+        await readConnectionUri(options.doctlPath, options.clusterId, exec),
+        options.caPath,
+      );
+      const databaseChecks =
+        options.databaseChecks ??
+        (await discoverForkDatabaseChecks({
+          connectionUri,
+          ClientClass,
+          certificate,
+          environment: options.environment,
+        }));
+      const validation = await validateForkDatabases({ connectionUri, databaseChecks, ClientClass, certificate });
+      record.expectedDatabaseCount = validation.expectedDatabaseCount;
+      record.checkedDatabaseCount = validation.checkedDatabaseCount;
+      record.failures = validation.checks
+        .filter((check) => check.status !== "success")
+        .map(({ contextName, databaseName, errors }) => ({ contextName, databaseName, errors }));
+    } catch (error) {
+      record.errors.push(JSON.stringify(recoveredDatabaseFailureFields(error)));
+    } finally {
+      try {
+        await removeCa(options.caPath, { force: true });
+      } catch (error) {
+        record.errors.push(...describeFailure(error, "managed-postgres-ca-cleanup-failed"));
+      }
+    }
+  }
+
+  const passesValidation =
+    record.errors.length === 0 &&
+    record.failures.length === 0 &&
+    record.expectedDatabaseCount > 0 &&
+    record.checkedDatabaseCount === record.expectedDatabaseCount;
+  return { record: { ...record, result: passesValidation ? "success" : "failure" }, passesValidation };
 }
 
 export async function runDigitalOceanDatabaseRestoreDrill(options, dependencies = {}) {
@@ -373,6 +451,13 @@ export async function validateForkDatabases(options) {
 }
 
 export async function discoverForkDatabaseChecks(options) {
+  const environment = options.environment ?? "staging";
+  if (!Object.hasOwn(CONTEXT_DATABASE_PREFIXES, environment)) {
+    throw Object.assign(new Error("Context database discovery supports only staging and production."), {
+      classification: "context-database-environment-unsupported",
+    });
+  }
+  const prefix = CONTEXT_DATABASE_PREFIXES[environment];
   const client = new options.ClientClass({
     ...postgresClientConfig(options.connectionUri, {}, () => options.certificate),
     application_name: "chase_sets_restore_drill_discovery",
@@ -382,11 +467,18 @@ export async function discoverForkDatabaseChecks(options) {
     await client.connect();
     const result = await client.query(
       "SELECT datname AS database_name FROM pg_database WHERE datname LIKE $1 ORDER BY datname ASC",
-      [`${STAGING_CONTEXT_DATABASE_PREFIX}%`],
+      [`${prefix}%`],
     );
-    const checks = result.rows.map((row) => stagingDatabaseCheckFromName(row.database_name)).filter(Boolean);
+    const checks = result.rows.map((row) => contextDatabaseCheckFromName(row.database_name, prefix)).filter(Boolean);
     if (checks.length === 0) {
-      throw new Error("No staging context databases were discovered on the restore drill fork.");
+      throw Object.assign(
+        new Error(
+          environment === "staging"
+            ? "No staging context databases were discovered on the restore drill fork."
+            : `No ${environment} context databases were discovered on the recovered cluster.`,
+        ),
+        { classification: "context-databases-not-discovered" },
+      );
     }
     return checks;
   } finally {
@@ -581,6 +673,23 @@ function validateOptions(options) {
   return errors;
 }
 
+function validateRecoveredDatabaseOptions(options) {
+  const errors = [];
+  if (!Object.hasOwn(CONTEXT_DATABASE_PREFIXES, options.environment ?? "")) {
+    errors.push("--environment must be staging or production.");
+  }
+  if (!isNonEmptyString(options.clusterId)) {
+    errors.push("--cluster-id is required.");
+  }
+  if (!isNonEmptyString(options.digitalOceanToken)) {
+    errors.push("DIGITALOCEAN_ACCESS_TOKEN is required.");
+  }
+  if (!isNonEmptyString(options.caPath)) {
+    errors.push("MANAGED_POSTGRES_CA_PATH or --ca-path is required.");
+  }
+  return errors;
+}
+
 function parsePositiveSecondsAsMs(value, name) {
   const seconds = Number(value);
   if (!Number.isFinite(seconds) || seconds <= 0) {
@@ -610,13 +719,13 @@ function parseDatabaseChecks(value) {
     });
 }
 
-function stagingDatabaseCheckFromName(databaseName) {
-  if (typeof databaseName !== "string" || !databaseName.startsWith(STAGING_CONTEXT_DATABASE_PREFIX)) {
+function contextDatabaseCheckFromName(databaseName, prefix) {
+  if (typeof databaseName !== "string" || !databaseName.startsWith(prefix)) {
     return null;
   }
 
-  const token = databaseName.slice(STAGING_CONTEXT_DATABASE_PREFIX.length);
-  const contextName = STAGING_DATABASE_CONTEXT_TOKEN_OVERRIDES.get(token) ?? token.replaceAll("_", "-");
+  const token = databaseName.slice(prefix.length);
+  const contextName = DATABASE_CONTEXT_TOKEN_OVERRIDES.get(token) ?? token.replaceAll("_", "-");
   return {
     contextName,
     databaseName,
@@ -626,6 +735,15 @@ function stagingDatabaseCheckFromName(databaseName) {
 
 function describeFailure(error, classification) {
   return [JSON.stringify(safeFailureFields(classification, error))];
+}
+
+// Keeps a named cause (CA trust, hostname, missing databases) and reports
+// anything else under this check's own name, never as a query failure.
+function recoveredDatabaseFailureFields(error) {
+  const fields = postgresFailureFields(error);
+  return fields.classification === "postgres-query-failed"
+    ? safeFailureFields("recovered-database-validation-failed", error)
+    : fields;
 }
 
 function classifyStatusReadFailure(error) {
@@ -686,6 +804,13 @@ function isPositiveNumber(value) {
 
 async function main(argv, env = process.env) {
   try {
+    if (argv[0] === "validate-recovered") {
+      const validation = await validateRecoveredDatabaseCluster(
+        parseRecoveredDatabaseValidationArgs(argv.slice(1), env),
+      );
+      console.log(JSON.stringify(validation.record, null, 2));
+      return validation.passesValidation ? 0 : 1;
+    }
     const result = await runDigitalOceanDatabaseRestoreDrill(parseDigitalOceanDatabaseRestoreDrillArgs(argv, env));
     console.log(JSON.stringify(result.record, null, 2));
     return result.passesRestoreDrillGate ? 0 : 1;
