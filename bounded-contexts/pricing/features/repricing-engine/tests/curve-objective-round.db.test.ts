@@ -204,8 +204,11 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
       points: statements.filter((sql) => sql.includes("pricing_demand_curve_points")).length,
     });
     const gateway: RepricingMarketplaceGateway = {
+      readListing: async () => null,
       applyBulkListingPriceUpdates: vi.fn<RepricingMarketplaceGateway["applyBulkListingPriceUpdates"]>(
-        async ({ updates }) => ({ items: updates.map((item) => ({ listingId: item.listingId, outcome: "applied" })) }),
+        async ({ updates }) => ({
+          items: updates.map((item) => ({ listingId: item.listingId, outcome: "applied", version: 3 })),
+        }),
       ),
       pauseListing: vi.fn(async () => undefined),
       publishListing: vi.fn(async () => undefined),

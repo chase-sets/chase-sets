@@ -96,6 +96,11 @@ async function inOrder(bench: Bench) {
     ["no whole list id", 400, { revision: 0, destination: onto("svl_1") }],
     ["an id of another kind", 400, { revision: 0, destination: onto(id("sll", 10)) }],
     ["a new list with no whole id", 400, { revision: 0, destination: { ...newList(40), listId: "svl_40" } }],
+    [
+      "a new list with no whole command id",
+      400,
+      { revision: 0, destination: { ...newList(40), createCommandId: "slc_40" } },
+    ],
     ["a blank title", 400, { revision: 0, destination: newList(40, " ") }],
     ["a title with NUL", 400, { revision: 0, destination: newList(40, "Binder\u0000") }],
     ["null", 400, "null"],
@@ -257,6 +262,11 @@ async function reserved(bench: Bench) {
   await compare.same("reserved with a quantity that is a text", 400, reserve(intent, { trackedQuantity: "3" }));
   await compare.same("reserved with no destination", 400, reserve(intent, { destination: undefined }));
   await compare.same("reserved with no whole list id", 400, reserve(intent, { destination: onto("svl_1") }));
+  await compare.same(
+    "reserved for a new list with no whole command id",
+    400,
+    reserve(intent, { destination: { ...newList(43), createCommandId: "slc_43" } }),
+  );
   await compare.same(
     "reserved with an id nobody has and no destination",
     400,

@@ -53,8 +53,8 @@ In the Catalog it needs what
 
 1. A body over 1 MiB is 413. Half a surrogate pair makes a body malformed, and a text that holds NUL,
    which PostgreSQL cannot keep, is 400.
-2. The list and line ids in a body are whole ids of their kind, as the hosts write them. Anything
-   else is 400.
+2. The list, line and command ids in a body are whole ids of their kind, as the hosts write them.
+   Anything else is 400. An operation kept with an older command id is still read.
 3. A new line brings an id of its own: 409 if its list has a line with that id, and 400 if another
    list has one.
 4. A cursor is read only if one of the hosts could have written it.

@@ -7461,7 +7461,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(platformStagingRollbackDrillWorkflow).toContain(
       "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
     );
-    expect(platformStagingRollbackDrillWorkflow).toContain("backend-config=key=doks/staging.tfstate");
+    expect(platformStagingRollbackDrillWorkflow).toContain("run: ./scripts/use-staging-cluster.sh");
     expect(revisionsStep).toContain('helm history "$CHASE_SETS_HELM_RELEASE"');
     expect(revisionsStep).toContain("original_revision=${current.revision}");
     expect(rollbackStep).toContain("platform:kubernetes-deployment -- rollback");
@@ -7504,8 +7504,7 @@ cat "$GITHUB_OUTPUT"`,
     expect(recoveryJob).toContain("CHASE_SETS_KUBERNETES_NAMESPACE: chase-sets-platform");
     expect(recoveryJob).toContain("RECOVERY_REFERENCE: ${{ inputs.recovery_reference }}");
     expect(recoveryJob).toContain("ROLLBACK_REVISION: ${{ inputs.rollback_revision }}");
-    expect(kubeconfigStep).toContain("infrastructure/digitalocean/doks");
-    expect(kubeconfigStep).toContain("-backend-config=key=doks/staging.tfstate");
+    expect(kubeconfigStep).toContain("run: ./scripts/use-staging-cluster.sh");
     expect(kubeconfigStep).toContain("DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}");
     expect(preDiagnosticsStep).toContain('helm status "$CHASE_SETS_HELM_RELEASE"');
     expect(preDiagnosticsStep).toContain("pnpm run platform:kubernetes-deployment -- diagnostics");

@@ -55,7 +55,7 @@ const registeredCallers = new Map([
   ],
   [
     "bounded-contexts/pricing/features/repricing-engine/api/runtime.ts",
-    ["priceCurrencyCode: entry.listing.priceCurrencyCode"],
+    ["listing.priceCurrencyCode === null) continue;", "priceCurrencyCode: listing.priceCurrencyCode"],
   ],
   ["bounded-contexts/pricing/support/request-support/marketplace-listings.ts", ["PricingMarketplaceListingGateway"]],
   ["contracts/catalog-seed/representative-commerce-state.ts", ["priceCurrencyCode: string"]],

@@ -13472,15 +13472,6 @@
             },
             {
               "id": null,
-              "name": "Set up Terraform",
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
               "name": "Set up doctl",
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
@@ -13523,10 +13514,10 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
     },
     {
       "file": ".github/workflows/platform-preview-wildcard-tls.yml",
@@ -13599,15 +13590,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -13642,10 +13624,10 @@
               "artifact": null
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
     },
     {
       "file": ".github/workflows/platform-production-cluster-addons.yml",
@@ -19649,15 +19631,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -19726,10 +19699,10 @@
               }
             }
           ],
-          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
         }
       ],
-      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"]
+      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN"]
     },
     {
       "file": ".github/workflows/platform-staging-mixed-version-wake-drills.yml",
@@ -21043,15 +21016,6 @@
             {
               "id": null,
               "name": null,
-              "uses": "hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
-              "run": false,
-              "if": null,
-              "outputReferences": [],
-              "artifact": null
-            },
-            {
-              "id": null,
-              "name": null,
               "uses": "digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f",
               "run": false,
               "if": null,
@@ -21207,22 +21171,10 @@
               "artifact": null
             }
           ],
-          "secretReferences": [
-            "DIGITALOCEAN_ACCESS_TOKEN",
-            "PLATFORM_ADMIN_EMAIL",
-            "PLATFORM_ADMIN_PASSWORD",
-            "SPACES_ACCESS_ID",
-            "SPACES_SECRET_KEY"
-          ]
+          "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
         }
       ],
-      "secretReferences": [
-        "DIGITALOCEAN_ACCESS_TOKEN",
-        "PLATFORM_ADMIN_EMAIL",
-        "PLATFORM_ADMIN_PASSWORD",
-        "SPACES_ACCESS_ID",
-        "SPACES_SECRET_KEY"
-      ]
+      "secretReferences": ["DIGITALOCEAN_ACCESS_TOKEN", "PLATFORM_ADMIN_EMAIL", "PLATFORM_ADMIN_PASSWORD"]
     },
     {
       "file": ".github/workflows/platform-staging-route-matrix-evidence.yml",
