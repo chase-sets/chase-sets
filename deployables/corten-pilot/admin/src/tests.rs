@@ -1038,7 +1038,7 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
             detail.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             Json(detail).into_response()
         }
-        (Method::GET, "/ops/req_done") => {
+        (Method::GET, "/ops/req_done" | "/ops/req_unconfirmed") => {
             let mut detail = row("req_done", "SUP-1001", "resolved", "normal", None);
             let more = json!({
                 "buyer_account_id": "acc_buyer", "seller_account_id": "acc_seller",
@@ -1049,6 +1049,9 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
                 "flow": { "allowedResolutions": ["full-refund"] },
             });
             detail.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            if rest == "/ops/req_unconfirmed" {
+                detail["return_shipping"]["failure_reason"] = json!("label-purchase-unconfirmed");
+            }
             detail["remedy_offer"] =
                 remedy_offer(offered("req_done:platform-remedy-proposal"), Value::Null, Value::Null, json!([]));
             Json(detail).into_response()
@@ -7432,6 +7435,8 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
     assert!(html.contains("<dt>Return label</dt>") && html.contains("refund a label that was bought for this return"), "{html}");
     let (_, _, other) = pilot.send(get("/support/requests?requestId=req_remedy", Some("support-agent"))).await;
     assert!(other.contains("Check in that account whether it was refunded, and request the refund if it"), "{other}");
+    let (_, _, other) = pilot.send(get("/support/requests?requestId=req_unconfirmed", Some("support-agent"))).await;
+    assert!(other.contains("Check in the account that was used then."), "{other}");
     assert!(html.contains(r#"value="close""#) && !html.contains(r#"value="cancel""#), "a resolved request: {html}");
     let origin = crate::app::admin_web_origin();
     assert!(html.contains(r#"value="preview-remedy""#), "a refund decision offers a remedy: {html}");

@@ -4,7 +4,7 @@ This glossary defines the canonical terminology for the Fulfillment bounded cont
 
 ## Channel Fulfillment Record
 
-A **Channel Fulfillment Record** is a seller-private packing obligation for a sale already recorded by Inventory. Its identity is the connection, provider and external order reference. It commits the accepted line and destination facts, each sale location's ship-from snapshot and the package plan once. A missing origin or measurement requires attention, not a guessed value.
+A **Channel Fulfillment Record** is a seller-private packing obligation for a sale already recorded by Inventory. Its identity is the connection, provider and external order reference. It commits the accepted line and destination facts, each sale location's ship-from snapshot and the package plan once. An order Channels reports in parts makes a record only from its complete, verified set of parts. A missing origin or measurement requires attention, not a guessed value.
 
 It is neither a Shipment nor a buyer Order. It grants no payment, inventory, settlement or review effect. A conflicting tenant or seller permanently quarantines its postage authority.
 
@@ -15,6 +15,14 @@ A **Channel Pick List** groups the exact products needed for a selection of read
 ## Channel Package
 
 A **Channel Package** is the seller's physical package for one or more Channel Fulfillment Records sharing a destination. Packing, the packing slip, the bought label and dispatch belong to the package, while each member record retains its own external reference and shipment write-back history.
+
+## Channel Shipping Preferences
+
+**Channel Shipping Preferences** are one seller account's choice of how its channel orders are packed and sent: the most cards in a letter, what an envelope and a parcel's packing weigh, and the service for expedited orders. Until a seller saves their own, the active postage policy decides. They never change a carrier or value rule: a package too thick, heavy or valuable for a letter ships as a parcel. A postage review pins the preferences it used, and a confirmed batch keeps them whatever is saved later.
+
+## Service Choice
+
+A **Service Choice** is the USPS service a seller picks for one Channel Package in its postage review, from those its size, value and the buyer's shipping choice allow. It belongs to that review and its purchase, not to later packages.
 
 ## Shipment
 
@@ -60,11 +68,11 @@ A **Postage Operation** is Fulfillment's durable provider-command receipt for a 
 Notes:
 
 - `ambiguous` means provider invocation may have occurred and no reissue is authorized. The reconciliation job asks the provider for a Shipment purchase's label by the operation's key: it attaches one it finds, and closes the operation when there is still none 30 minutes later. It asks how an `orphan-label-void` refund stands before it requests one.
-- `orphan-label-void` gives back a label bought for a Shipment that takes no label any more, because it was cancelled or already has another one. The label never becomes a Shipment fact, so the seller is not charged for it and its refund changes only the operation. It closes as `failed-safe` when the provider refuses the refund, when the postage account that bought the label is no longer the configured one, and when the Shipment uses the label after all.
+- `orphan-label-void` gives back a label bought for a Shipment that takes no label any more, because it was cancelled or already has another one. The label never becomes a Shipment fact, so the seller is not charged for it and its refund changes only the operation. It closes as `failed-safe` when the provider refuses the refund, when the postage account that bought the label has not been the configured one for 48 hours, and when the Shipment uses the label after all.
 - `failed-safe` means the operation no longer holds its label target, so a new one may start. A purchase closed this way bought nothing, or its label was voided since.
 - `confirming` is a client read-only state while a keyed owner receipt is absent or unavailable.
 - `effect-applied` means the matching subject fact is authoritative; it is the only provider-operation success state exposed by recovery.
-- The labels support asks for on a Return Shipment have a ledger of their own. A purchase whose answer was lost stays open for 30 minutes while its label is looked for. The ledger's `orphan-label-void` gives back a label found for a return that closed without it or already has another one. The purchase stays `succeeded`, because the label was bought. The void is asked about once a day until the provider decides, and a refused refund is recorded on the Return Shipment as `unused-label-refund-refused`. When another postage account is configured and the one that bought the label has not touched the void for 48 hours, the void closes unasked and the Return Shipment records `unused-label-account-changed`. A Return Shipment that has a label of its own, in use or voided, records neither. The void's row keeps the reason, and the job also logs an account change.
+- The labels support asks for on a Return Shipment have a ledger of their own. A purchase whose answer was lost stays open for 30 minutes after it was started while its label is looked for. One that another postage account started, or that names a label nobody can look up, stays open for 48 hours and then closes as `failed`, and the Return Shipment records `label-purchase-unconfirmed` for support to check. The ledger's `orphan-label-void` gives back a label found for a return that closed without it or already has another one. The purchase stays `succeeded`, because the label was bought. The void is asked about once a day until the provider decides, and a refused refund is recorded on the Return Shipment as `unused-label-refund-refused`. When another postage account is configured and the one that bought the label has not touched the void for 48 hours, the void closes unasked and the Return Shipment records `unused-label-account-changed`. A Return Shipment that has a label of its own, in use or voided, records none of these reasons. The row keeps the reason, and the job also logs one that has to be checked in another account.
 
 ## Package Plan
 

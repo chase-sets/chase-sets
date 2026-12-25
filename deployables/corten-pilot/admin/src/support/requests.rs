@@ -485,11 +485,12 @@ pub struct ReturnShipping {
 }
 
 impl ReturnShipping {
-    /// Why a label that was bought for the return, which closed without it, was not refunded here.
-    pub fn unused_label(&self, t: Sup) -> Option<&'static str> {
+    /// What support has to know or check about a label that stays paid for, or may.
+    pub fn unsettled_label(&self, t: Sup) -> Option<&'static str> {
         match self.failure_reason.as_deref()? {
             "unused-label-refund-refused" => Some(t.ops_return_label_refund_refused()),
             "unused-label-account-changed" => Some(t.ops_return_label_account_changed()),
+            "label-purchase-unconfirmed" => Some(t.ops_return_label_unconfirmed()),
             _ => None,
         }
     }

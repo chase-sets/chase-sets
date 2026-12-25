@@ -4410,6 +4410,252 @@
       }
     },
     {
+      "name": "fulfillment.get-channel-shipping-preferences",
+      "title": "Get Channel Shipping Preferences",
+      "description": "Read how a seller packs and sends channel orders: cards per letter, packing weights and the service for expedited orders, with the limits that always apply.",
+      "available": true,
+      "service": "fulfillment",
+      "risk": "read",
+      "scope": "account",
+      "permissions": [
+        "fulfillment.view"
+      ],
+      "scopes": [
+        "fulfillment:read"
+      ],
+      "usage": [
+        "Use before changing the preferences, or to explain why a channel order ships as a letter or a parcel."
+      ],
+      "confirmation": false,
+      "idempotency": "not-applicable",
+      "dry_run": false,
+      "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    }\n  }\n}",
+      "output_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"saved\",\n    \"version\",\n    \"preferences\",\n    \"standard\",\n    \"limits\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated seller account.\"\n    },\n    \"saved\": {\n      \"type\": \"boolean\",\n      \"description\": \"Whether the seller saved their own preferences. Until then the standard ones apply.\"\n    },\n    \"version\": {\n      \"type\": \"integer\",\n      \"description\": \"Version to send back with an update.\"\n    },\n    \"preferences\": {\n      \"type\": \"object\",\n      \"description\": \"The preferences in use now.\",\n      \"additionalProperties\": false,\n      \"properties\": {\n        \"maxLetterCards\": {\n          \"type\": \"integer\",\n          \"description\": \"The most cards sent in one letter.\"\n        },\n        \"envelopeWeightOunces\": {\n          \"type\": \"number\",\n          \"description\": \"What a letter weighs without its cards, in ounces, to a tenth.\"\n        },\n        \"parcelPackingWeightOunces\": {\n          \"type\": \"number\",\n          \"description\": \"What a parcel weighs without its contents, in ounces, to a tenth.\"\n        },\n        \"expeditedService\": {\n          \"type\": \"string\",\n          \"description\": \"USPS service for orders whose buyer chose expedited shipping.\",\n          \"enum\": [\n            \"Priority\",\n            \"GroundAdvantage\"\n          ]\n        }\n      },\n      \"required\": [\n        \"maxLetterCards\",\n        \"envelopeWeightOunces\",\n        \"parcelPackingWeightOunces\",\n        \"expeditedService\"\n      ]\n    },\n    \"standard\": {\n      \"type\": \"object\",\n      \"description\": \"The preferences used by a seller who saved none.\",\n      \"additionalProperties\": false,\n      \"properties\": {\n        \"maxLetterCards\": {\n          \"type\": \"integer\",\n          \"description\": \"The most cards sent in one letter.\"\n        },\n        \"envelopeWeightOunces\": {\n          \"type\": \"number\",\n          \"description\": \"What a letter weighs without its cards, in ounces, to a tenth.\"\n        },\n        \"parcelPackingWeightOunces\": {\n          \"type\": \"number\",\n          \"description\": \"What a parcel weighs without its contents, in ounces, to a tenth.\"\n        },\n        \"expeditedService\": {\n          \"type\": \"string\",\n          \"description\": \"USPS service for orders whose buyer chose expedited shipping.\",\n          \"enum\": [\n            \"Priority\",\n            \"GroundAdvantage\"\n          ]\n        }\n      },\n      \"required\": [\n        \"maxLetterCards\",\n        \"envelopeWeightOunces\",\n        \"parcelPackingWeightOunces\",\n        \"expeditedService\"\n      ]\n    },\n    \"limits\": {\n      \"type\": \"object\",\n      \"description\": \"What can be chosen, and the carrier and value rules that no preference changes.\",\n      \"additionalProperties\": false,\n      \"properties\": {\n        \"maxLetterCards\": {\n          \"type\": \"integer\",\n          \"description\": \"The highest letter card count that can be chosen.\"\n        },\n        \"envelopeWeightOunces\": {\n          \"type\": \"object\",\n          \"description\": \"Allowed envelope weight in ounces.\",\n          \"additionalProperties\": false,\n          \"properties\": {\n            \"min\": {\n              \"type\": \"number\",\n              \"description\": \"Lowest allowed.\"\n            },\n            \"max\": {\n              \"type\": \"number\",\n              \"description\": \"Highest allowed.\"\n            }\n          },\n          \"required\": [\n            \"min\",\n            \"max\"\n          ]\n        },\n        \"parcelPackingWeightOunces\": {\n          \"type\": \"object\",\n          \"description\": \"Allowed parcel packing weight in ounces.\",\n          \"additionalProperties\": false,\n          \"properties\": {\n            \"min\": {\n              \"type\": \"number\",\n              \"description\": \"Lowest allowed.\"\n            },\n            \"max\": {\n              \"type\": \"number\",\n              \"description\": \"Highest allowed.\"\n            }\n          },\n          \"required\": [\n            \"min\",\n            \"max\"\n          ]\n        },\n        \"letterWeightOunces\": {\n          \"type\": \"number\",\n          \"description\": \"A heavier package ships as a parcel.\"\n        },\n        \"letterThicknessInches\": {\n          \"type\": \"number\",\n          \"description\": \"A thicker package ships as a parcel.\"\n        },\n        \"trackedFromAmount\": {\n          \"type\": \"number\",\n          \"description\": \"Orders of this many US dollars or more ship tracked.\"\n        },\n        \"signatureFromAmount\": {\n          \"type\": [\n            \"number\",\n            \"null\"\n          ],\n          \"description\": \"Orders of this many US dollars or more need a signature, or null when none do.\"\n        },\n        \"insuranceFromAmount\": {\n          \"type\": [\n            \"number\",\n            \"null\"\n          ],\n          \"description\": \"Orders of this many US dollars or more are insured, or null when none are.\"\n        }\n      },\n      \"required\": [\n        \"maxLetterCards\",\n        \"envelopeWeightOunces\",\n        \"parcelPackingWeightOunces\",\n        \"letterWeightOunces\",\n        \"letterThicknessInches\",\n        \"trackedFromAmount\",\n        \"signatureFromAmount\",\n        \"insuranceFromAmount\"\n      ]\n    }\n  }\n}",
+      "manifest": {
+        "name": "fulfillment.get-channel-shipping-preferences",
+        "title": "Get Channel Shipping Preferences",
+        "description": "Read how a seller packs and sends channel orders: cards per letter, packing weights and the service for expedited orders, with the limits that always apply.",
+        "availability": "available",
+        "serviceId": "fulfillment",
+        "risk": "read",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "accountId"
+          ],
+          "properties": {
+            "accountId": {
+              "type": "string",
+              "description": "Authenticated account scope."
+            }
+          }
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "accountId",
+            "saved",
+            "version",
+            "preferences",
+            "standard",
+            "limits"
+          ],
+          "properties": {
+            "accountId": {
+              "type": "string",
+              "description": "Authenticated seller account."
+            },
+            "saved": {
+              "type": "boolean",
+              "description": "Whether the seller saved their own preferences. Until then the standard ones apply."
+            },
+            "version": {
+              "type": "integer",
+              "description": "Version to send back with an update."
+            },
+            "preferences": {
+              "type": "object",
+              "description": "The preferences in use now.",
+              "additionalProperties": false,
+              "properties": {
+                "maxLetterCards": {
+                  "type": "integer",
+                  "description": "The most cards sent in one letter."
+                },
+                "envelopeWeightOunces": {
+                  "type": "number",
+                  "description": "What a letter weighs without its cards, in ounces, to a tenth."
+                },
+                "parcelPackingWeightOunces": {
+                  "type": "number",
+                  "description": "What a parcel weighs without its contents, in ounces, to a tenth."
+                },
+                "expeditedService": {
+                  "type": "string",
+                  "description": "USPS service for orders whose buyer chose expedited shipping.",
+                  "enum": [
+                    "Priority",
+                    "GroundAdvantage"
+                  ]
+                }
+              },
+              "required": [
+                "maxLetterCards",
+                "envelopeWeightOunces",
+                "parcelPackingWeightOunces",
+                "expeditedService"
+              ]
+            },
+            "standard": {
+              "type": "object",
+              "description": "The preferences used by a seller who saved none.",
+              "additionalProperties": false,
+              "properties": {
+                "maxLetterCards": {
+                  "type": "integer",
+                  "description": "The most cards sent in one letter."
+                },
+                "envelopeWeightOunces": {
+                  "type": "number",
+                  "description": "What a letter weighs without its cards, in ounces, to a tenth."
+                },
+                "parcelPackingWeightOunces": {
+                  "type": "number",
+                  "description": "What a parcel weighs without its contents, in ounces, to a tenth."
+                },
+                "expeditedService": {
+                  "type": "string",
+                  "description": "USPS service for orders whose buyer chose expedited shipping.",
+                  "enum": [
+                    "Priority",
+                    "GroundAdvantage"
+                  ]
+                }
+              },
+              "required": [
+                "maxLetterCards",
+                "envelopeWeightOunces",
+                "parcelPackingWeightOunces",
+                "expeditedService"
+              ]
+            },
+            "limits": {
+              "type": "object",
+              "description": "What can be chosen, and the carrier and value rules that no preference changes.",
+              "additionalProperties": false,
+              "properties": {
+                "maxLetterCards": {
+                  "type": "integer",
+                  "description": "The highest letter card count that can be chosen."
+                },
+                "envelopeWeightOunces": {
+                  "type": "object",
+                  "description": "Allowed envelope weight in ounces.",
+                  "additionalProperties": false,
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "description": "Lowest allowed."
+                    },
+                    "max": {
+                      "type": "number",
+                      "description": "Highest allowed."
+                    }
+                  },
+                  "required": [
+                    "min",
+                    "max"
+                  ]
+                },
+                "parcelPackingWeightOunces": {
+                  "type": "object",
+                  "description": "Allowed parcel packing weight in ounces.",
+                  "additionalProperties": false,
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "description": "Lowest allowed."
+                    },
+                    "max": {
+                      "type": "number",
+                      "description": "Highest allowed."
+                    }
+                  },
+                  "required": [
+                    "min",
+                    "max"
+                  ]
+                },
+                "letterWeightOunces": {
+                  "type": "number",
+                  "description": "A heavier package ships as a parcel."
+                },
+                "letterThicknessInches": {
+                  "type": "number",
+                  "description": "A thicker package ships as a parcel."
+                },
+                "trackedFromAmount": {
+                  "type": "number",
+                  "description": "Orders of this many US dollars or more ship tracked."
+                },
+                "signatureFromAmount": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Orders of this many US dollars or more need a signature, or null when none do."
+                },
+                "insuranceFromAmount": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Orders of this many US dollars or more are insured, or null when none are."
+                }
+              },
+              "required": [
+                "maxLetterCards",
+                "envelopeWeightOunces",
+                "parcelPackingWeightOunces",
+                "letterWeightOunces",
+                "letterThicknessInches",
+                "trackedFromAmount",
+                "signatureFromAmount",
+                "insuranceFromAmount"
+              ]
+            }
+          }
+        },
+        "permissionBoundary": {
+          "scope": "account",
+          "requiredPermissions": [
+            "fulfillment.view"
+          ],
+          "requiredScopes": [
+            "fulfillment:read"
+          ],
+          "accountScoped": true,
+          "auditPrincipal": "actor"
+        },
+        "guardrails": {
+          "confirmation": {
+            "required": false
+          },
+          "idempotencyKey": "not-applicable",
+          "idempotencyAuthority": "platform",
+          "dryRunSupported": false,
+          "notes": [
+            "Return only account-scoped data that the actor can already view."
+          ]
+        },
+        "expectedUsage": [
+          "Use before changing the preferences, or to explain why a channel order ships as a letter or a parcel."
+        ]
+      }
+    },
+    {
       "name": "fulfillment.get-tracking",
       "title": "Get Tracking",
       "description": "Read tracking and delivery status for a purchase or sale shipment.",
@@ -4430,7 +4676,7 @@
       "idempotency": "not-applicable",
       "dry_run": false,
       "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"shipmentId\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"shipmentId\": {\n      \"type\": \"string\",\n      \"description\": \"Shipment identifier.\"\n    }\n  }\n}",
-      "output_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"shipmentId\",\n    \"status\",\n    \"providerEvents\",\n    \"resourceUri\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"shipmentId\": {\n      \"type\": \"string\",\n      \"description\": \"Shipment identifier.\"\n    },\n    \"status\": {\n      \"type\": \"string\",\n      \"description\": \"Current shipment status.\"\n    },\n    \"carrierName\": {\n      \"type\": \"string\",\n      \"description\": \"Carrier name when present.\"\n    },\n    \"trackingIdentifier\": {\n      \"type\": \"string\",\n      \"description\": \"Tracking identifier when present.\"\n    },\n    \"labelStatus\": {\n      \"type\": \"string\",\n      \"description\": \"Label status when present.\"\n    },\n    \"dispatchedAt\": {\n      \"type\": \"string\",\n      \"description\": \"Dispatch timestamp when present.\"\n    },\n    \"deliveredAt\": {\n      \"type\": \"string\",\n      \"description\": \"Delivery timestamp when present.\"\n    },\n    \"returnedAt\": {\n      \"type\": \"string\",\n      \"description\": \"Return timestamp when present.\"\n    },\n    \"exceptionRaisedAt\": {\n      \"type\": \"string\",\n      \"description\": \"Exception timestamp when present.\"\n    },\n    \"currentExceptionType\": {\n      \"type\": \"string\",\n      \"description\": \"Current exception type when present.\"\n    },\n    \"currentExceptionNotes\": {\n      \"type\": \"string\",\n      \"description\": \"Current exception notes when present.\"\n    },\n    \"providerEvents\": {\n      \"type\": \"array\",\n      \"description\": \"Provider tracking events.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"Postage provider event.\",\n        \"additionalProperties\": true,\n        \"properties\": {}\n      }\n    },\n    \"resourceUri\": {\n      \"type\": \"string\",\n      \"description\": \"MCP resource URI for the shipment.\"\n    }\n  }\n}",
+      "output_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"shipmentId\",\n    \"status\",\n    \"providerEvents\",\n    \"resourceUri\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"shipmentId\": {\n      \"type\": \"string\",\n      \"description\": \"Shipment identifier.\"\n    },\n    \"status\": {\n      \"type\": \"string\",\n      \"description\": \"Current shipment status.\"\n    },\n    \"carrierName\": {\n      \"type\": \"string\",\n      \"description\": \"Carrier name when present.\"\n    },\n    \"trackingIdentifier\": {\n      \"type\": \"string\",\n      \"description\": \"Tracking identifier when present.\"\n    },\n    \"labelStatus\": {\n      \"type\": \"string\",\n      \"description\": \"Label status when present.\"\n    },\n    \"dispatchedAt\": {\n      \"type\": \"string\",\n      \"description\": \"Dispatch timestamp when present.\"\n    },\n    \"deliveredAt\": {\n      \"type\": \"string\",\n      \"description\": \"Delivery timestamp when present.\"\n    },\n    \"returnedAt\": {\n      \"type\": \"string\",\n      \"description\": \"Return timestamp when present.\"\n    },\n    \"exceptionRaisedAt\": {\n      \"type\": \"string\",\n      \"description\": \"Exception timestamp when present.\"\n    },\n    \"currentExceptionType\": {\n      \"type\": \"string\",\n      \"description\": \"Current exception type when present.\"\n    },\n    \"currentExceptionNotes\": {\n      \"type\": \"string\",\n      \"description\": \"Current exception notes when present.\"\n    },\n    \"providerEvents\": {\n      \"type\": \"array\",\n      \"description\": \"Carrier scans for a purchase, or postage provider events for a sale.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"For a purchase, only status, status_detail (the carrier's status text) and occurred_at. A sale also has the provider's details.\",\n        \"additionalProperties\": true,\n        \"properties\": {}\n      }\n    },\n    \"resourceUri\": {\n      \"type\": \"string\",\n      \"description\": \"MCP resource URI for the shipment.\"\n    }\n  }\n}",
       "manifest": {
         "name": "fulfillment.get-tracking",
         "title": "Get Tracking",
@@ -4517,10 +4763,10 @@
             },
             "providerEvents": {
               "type": "array",
-              "description": "Provider tracking events.",
+              "description": "Carrier scans for a purchase, or postage provider events for a sale.",
               "items": {
                 "type": "object",
-                "description": "Postage provider event.",
+                "description": "For a purchase, only status, status_detail (the carrier's status text) and occurred_at. A sale also has the provider's details.",
                 "additionalProperties": true,
                 "properties": {}
               }
@@ -5090,6 +5336,307 @@
       }
     },
     {
+      "name": "fulfillment.update-channel-shipping-preferences",
+      "title": "Update Channel Shipping Preferences",
+      "description": "Save how a seller packs and sends channel orders. It applies to postage reviewed from now on, never to labels already bought.",
+      "available": true,
+      "service": "fulfillment",
+      "risk": "sensitive",
+      "scope": "account",
+      "permissions": [
+        "fulfillment.manage"
+      ],
+      "scopes": [
+        "fulfillment:write"
+      ],
+      "usage": [
+        "Use after reading the current preferences and confirming the change with the seller."
+      ],
+      "confirmation": true,
+      "idempotency": "required",
+      "dry_run": false,
+      "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"version\",\n    \"preferences\",\n    \"idempotencyKey\",\n    \"confirmationText\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"version\": {\n      \"type\": \"integer\",\n      \"description\": \"Version from fulfillment.get-channel-shipping-preferences.\"\n    },\n    \"preferences\": {\n      \"type\": \"object\",\n      \"description\": \"The whole set of preferences to save.\",\n      \"additionalProperties\": false,\n      \"properties\": {\n        \"maxLetterCards\": {\n          \"type\": \"integer\",\n          \"description\": \"The most cards sent in one letter.\"\n        },\n        \"envelopeWeightOunces\": {\n          \"type\": \"number\",\n          \"description\": \"What a letter weighs without its cards, in ounces, to a tenth.\"\n        },\n        \"parcelPackingWeightOunces\": {\n          \"type\": \"number\",\n          \"description\": \"What a parcel weighs without its contents, in ounces, to a tenth.\"\n        },\n        \"expeditedService\": {\n          \"type\": \"string\",\n          \"description\": \"USPS service for orders whose buyer chose expedited shipping.\",\n          \"enum\": [\n            \"Priority\",\n            \"GroundAdvantage\"\n          ]\n        }\n      },\n      \"required\": [\n        \"maxLetterCards\",\n        \"envelopeWeightOunces\",\n        \"parcelPackingWeightOunces\",\n        \"expeditedService\"\n      ]\n    },\n    \"idempotencyKey\": {\n      \"type\": \"string\",\n      \"description\": \"Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it.\"\n    },\n    \"confirmationText\": {\n      \"type\": \"string\",\n      \"description\": \"Exact user or policy confirmation text.\"\n    },\n    \"confirmed\": {\n      \"type\": \"boolean\",\n      \"description\": \"Confirm this exact action.\"\n    }\n  }\n}",
+      "output_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"saved\",\n    \"version\",\n    \"preferences\",\n    \"standard\",\n    \"limits\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated seller account.\"\n    },\n    \"saved\": {\n      \"type\": \"boolean\",\n      \"description\": \"Whether the seller saved their own preferences. Until then the standard ones apply.\"\n    },\n    \"version\": {\n      \"type\": \"integer\",\n      \"description\": \"Version to send back with an update.\"\n    },\n    \"preferences\": {\n      \"type\": \"object\",\n      \"description\": \"The preferences in use now.\",\n      \"additionalProperties\": false,\n      \"properties\": {\n        \"maxLetterCards\": {\n          \"type\": \"integer\",\n          \"description\": \"The most cards sent in one letter.\"\n        },\n        \"envelopeWeightOunces\": {\n          \"type\": \"number\",\n          \"description\": \"What a letter weighs without its cards, in ounces, to a tenth.\"\n        },\n        \"parcelPackingWeightOunces\": {\n          \"type\": \"number\",\n          \"description\": \"What a parcel weighs without its contents, in ounces, to a tenth.\"\n        },\n        \"expeditedService\": {\n          \"type\": \"string\",\n          \"description\": \"USPS service for orders whose buyer chose expedited shipping.\",\n          \"enum\": [\n            \"Priority\",\n            \"GroundAdvantage\"\n          ]\n        }\n      },\n      \"required\": [\n        \"maxLetterCards\",\n        \"envelopeWeightOunces\",\n        \"parcelPackingWeightOunces\",\n        \"expeditedService\"\n      ]\n    },\n    \"standard\": {\n      \"type\": \"object\",\n      \"description\": \"The preferences used by a seller who saved none.\",\n      \"additionalProperties\": false,\n      \"properties\": {\n        \"maxLetterCards\": {\n          \"type\": \"integer\",\n          \"description\": \"The most cards sent in one letter.\"\n        },\n        \"envelopeWeightOunces\": {\n          \"type\": \"number\",\n          \"description\": \"What a letter weighs without its cards, in ounces, to a tenth.\"\n        },\n        \"parcelPackingWeightOunces\": {\n          \"type\": \"number\",\n          \"description\": \"What a parcel weighs without its contents, in ounces, to a tenth.\"\n        },\n        \"expeditedService\": {\n          \"type\": \"string\",\n          \"description\": \"USPS service for orders whose buyer chose expedited shipping.\",\n          \"enum\": [\n            \"Priority\",\n            \"GroundAdvantage\"\n          ]\n        }\n      },\n      \"required\": [\n        \"maxLetterCards\",\n        \"envelopeWeightOunces\",\n        \"parcelPackingWeightOunces\",\n        \"expeditedService\"\n      ]\n    },\n    \"limits\": {\n      \"type\": \"object\",\n      \"description\": \"What can be chosen, and the carrier and value rules that no preference changes.\",\n      \"additionalProperties\": false,\n      \"properties\": {\n        \"maxLetterCards\": {\n          \"type\": \"integer\",\n          \"description\": \"The highest letter card count that can be chosen.\"\n        },\n        \"envelopeWeightOunces\": {\n          \"type\": \"object\",\n          \"description\": \"Allowed envelope weight in ounces.\",\n          \"additionalProperties\": false,\n          \"properties\": {\n            \"min\": {\n              \"type\": \"number\",\n              \"description\": \"Lowest allowed.\"\n            },\n            \"max\": {\n              \"type\": \"number\",\n              \"description\": \"Highest allowed.\"\n            }\n          },\n          \"required\": [\n            \"min\",\n            \"max\"\n          ]\n        },\n        \"parcelPackingWeightOunces\": {\n          \"type\": \"object\",\n          \"description\": \"Allowed parcel packing weight in ounces.\",\n          \"additionalProperties\": false,\n          \"properties\": {\n            \"min\": {\n              \"type\": \"number\",\n              \"description\": \"Lowest allowed.\"\n            },\n            \"max\": {\n              \"type\": \"number\",\n              \"description\": \"Highest allowed.\"\n            }\n          },\n          \"required\": [\n            \"min\",\n            \"max\"\n          ]\n        },\n        \"letterWeightOunces\": {\n          \"type\": \"number\",\n          \"description\": \"A heavier package ships as a parcel.\"\n        },\n        \"letterThicknessInches\": {\n          \"type\": \"number\",\n          \"description\": \"A thicker package ships as a parcel.\"\n        },\n        \"trackedFromAmount\": {\n          \"type\": \"number\",\n          \"description\": \"Orders of this many US dollars or more ship tracked.\"\n        },\n        \"signatureFromAmount\": {\n          \"type\": [\n            \"number\",\n            \"null\"\n          ],\n          \"description\": \"Orders of this many US dollars or more need a signature, or null when none do.\"\n        },\n        \"insuranceFromAmount\": {\n          \"type\": [\n            \"number\",\n            \"null\"\n          ],\n          \"description\": \"Orders of this many US dollars or more are insured, or null when none are.\"\n        }\n      },\n      \"required\": [\n        \"maxLetterCards\",\n        \"envelopeWeightOunces\",\n        \"parcelPackingWeightOunces\",\n        \"letterWeightOunces\",\n        \"letterThicknessInches\",\n        \"trackedFromAmount\",\n        \"signatureFromAmount\",\n        \"insuranceFromAmount\"\n      ]\n    }\n  }\n}",
+      "manifest": {
+        "name": "fulfillment.update-channel-shipping-preferences",
+        "title": "Update Channel Shipping Preferences",
+        "description": "Save how a seller packs and sends channel orders. It applies to postage reviewed from now on, never to labels already bought.",
+        "availability": "available",
+        "serviceId": "fulfillment",
+        "risk": "sensitive",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "accountId",
+            "version",
+            "preferences",
+            "idempotencyKey",
+            "confirmationText"
+          ],
+          "properties": {
+            "accountId": {
+              "type": "string",
+              "description": "Authenticated account scope."
+            },
+            "version": {
+              "type": "integer",
+              "description": "Version from fulfillment.get-channel-shipping-preferences."
+            },
+            "preferences": {
+              "type": "object",
+              "description": "The whole set of preferences to save.",
+              "additionalProperties": false,
+              "properties": {
+                "maxLetterCards": {
+                  "type": "integer",
+                  "description": "The most cards sent in one letter."
+                },
+                "envelopeWeightOunces": {
+                  "type": "number",
+                  "description": "What a letter weighs without its cards, in ounces, to a tenth."
+                },
+                "parcelPackingWeightOunces": {
+                  "type": "number",
+                  "description": "What a parcel weighs without its contents, in ounces, to a tenth."
+                },
+                "expeditedService": {
+                  "type": "string",
+                  "description": "USPS service for orders whose buyer chose expedited shipping.",
+                  "enum": [
+                    "Priority",
+                    "GroundAdvantage"
+                  ]
+                }
+              },
+              "required": [
+                "maxLetterCards",
+                "envelopeWeightOunces",
+                "parcelPackingWeightOunces",
+                "expeditedService"
+              ]
+            },
+            "idempotencyKey": {
+              "type": "string",
+              "description": "Stable unique string supplied by the agent host (for example, a UUID). Retried calls must reuse the same key so the action is applied at most once instead of repeating it."
+            },
+            "confirmationText": {
+              "type": "string",
+              "description": "Exact user or policy confirmation text."
+            },
+            "confirmed": {
+              "type": "boolean",
+              "description": "Confirm this exact action."
+            }
+          }
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "accountId",
+            "saved",
+            "version",
+            "preferences",
+            "standard",
+            "limits"
+          ],
+          "properties": {
+            "accountId": {
+              "type": "string",
+              "description": "Authenticated seller account."
+            },
+            "saved": {
+              "type": "boolean",
+              "description": "Whether the seller saved their own preferences. Until then the standard ones apply."
+            },
+            "version": {
+              "type": "integer",
+              "description": "Version to send back with an update."
+            },
+            "preferences": {
+              "type": "object",
+              "description": "The preferences in use now.",
+              "additionalProperties": false,
+              "properties": {
+                "maxLetterCards": {
+                  "type": "integer",
+                  "description": "The most cards sent in one letter."
+                },
+                "envelopeWeightOunces": {
+                  "type": "number",
+                  "description": "What a letter weighs without its cards, in ounces, to a tenth."
+                },
+                "parcelPackingWeightOunces": {
+                  "type": "number",
+                  "description": "What a parcel weighs without its contents, in ounces, to a tenth."
+                },
+                "expeditedService": {
+                  "type": "string",
+                  "description": "USPS service for orders whose buyer chose expedited shipping.",
+                  "enum": [
+                    "Priority",
+                    "GroundAdvantage"
+                  ]
+                }
+              },
+              "required": [
+                "maxLetterCards",
+                "envelopeWeightOunces",
+                "parcelPackingWeightOunces",
+                "expeditedService"
+              ]
+            },
+            "standard": {
+              "type": "object",
+              "description": "The preferences used by a seller who saved none.",
+              "additionalProperties": false,
+              "properties": {
+                "maxLetterCards": {
+                  "type": "integer",
+                  "description": "The most cards sent in one letter."
+                },
+                "envelopeWeightOunces": {
+                  "type": "number",
+                  "description": "What a letter weighs without its cards, in ounces, to a tenth."
+                },
+                "parcelPackingWeightOunces": {
+                  "type": "number",
+                  "description": "What a parcel weighs without its contents, in ounces, to a tenth."
+                },
+                "expeditedService": {
+                  "type": "string",
+                  "description": "USPS service for orders whose buyer chose expedited shipping.",
+                  "enum": [
+                    "Priority",
+                    "GroundAdvantage"
+                  ]
+                }
+              },
+              "required": [
+                "maxLetterCards",
+                "envelopeWeightOunces",
+                "parcelPackingWeightOunces",
+                "expeditedService"
+              ]
+            },
+            "limits": {
+              "type": "object",
+              "description": "What can be chosen, and the carrier and value rules that no preference changes.",
+              "additionalProperties": false,
+              "properties": {
+                "maxLetterCards": {
+                  "type": "integer",
+                  "description": "The highest letter card count that can be chosen."
+                },
+                "envelopeWeightOunces": {
+                  "type": "object",
+                  "description": "Allowed envelope weight in ounces.",
+                  "additionalProperties": false,
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "description": "Lowest allowed."
+                    },
+                    "max": {
+                      "type": "number",
+                      "description": "Highest allowed."
+                    }
+                  },
+                  "required": [
+                    "min",
+                    "max"
+                  ]
+                },
+                "parcelPackingWeightOunces": {
+                  "type": "object",
+                  "description": "Allowed parcel packing weight in ounces.",
+                  "additionalProperties": false,
+                  "properties": {
+                    "min": {
+                      "type": "number",
+                      "description": "Lowest allowed."
+                    },
+                    "max": {
+                      "type": "number",
+                      "description": "Highest allowed."
+                    }
+                  },
+                  "required": [
+                    "min",
+                    "max"
+                  ]
+                },
+                "letterWeightOunces": {
+                  "type": "number",
+                  "description": "A heavier package ships as a parcel."
+                },
+                "letterThicknessInches": {
+                  "type": "number",
+                  "description": "A thicker package ships as a parcel."
+                },
+                "trackedFromAmount": {
+                  "type": "number",
+                  "description": "Orders of this many US dollars or more ship tracked."
+                },
+                "signatureFromAmount": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Orders of this many US dollars or more need a signature, or null when none do."
+                },
+                "insuranceFromAmount": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "description": "Orders of this many US dollars or more are insured, or null when none are."
+                }
+              },
+              "required": [
+                "maxLetterCards",
+                "envelopeWeightOunces",
+                "parcelPackingWeightOunces",
+                "letterWeightOunces",
+                "letterThicknessInches",
+                "trackedFromAmount",
+                "signatureFromAmount",
+                "insuranceFromAmount"
+              ]
+            }
+          }
+        },
+        "permissionBoundary": {
+          "scope": "account",
+          "requiredPermissions": [
+            "fulfillment.manage"
+          ],
+          "requiredScopes": [
+            "fulfillment:write"
+          ],
+          "accountScoped": true,
+          "auditPrincipal": "actor"
+        },
+        "guardrails": {
+          "confirmation": {
+            "required": true,
+            "prompt": "Confirm the exact business action before invoking this tool.",
+            "matchInputField": "confirmationText"
+          },
+          "idempotencyKey": "required",
+          "idempotencyAuthority": "owner",
+          "dryRunSupported": false,
+          "notes": [
+            "Write through the owning bounded context and emit normal domain events."
+          ]
+        },
+        "expectedUsage": [
+          "Use after reading the current preferences and confirming the change with the seller."
+        ]
+      }
+    },
+    {
       "name": "fulfillment.void-label",
       "title": "Void Label",
       "description": "Void an unused postage label.",
@@ -5277,7 +5824,7 @@
       "confirmation": true,
       "idempotency": "required",
       "dry_run": false,
-      "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"storageLocationId\",\n    \"lines\",\n    \"idempotencyKey\",\n    \"confirmationText\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"storageLocationId\": {\n      \"type\": \"string\",\n      \"description\": \"Storage location that receives the cards (ULID).\"\n    },\n    \"lines\": {\n      \"type\": \"array\",\n      \"description\": \"1 to 100 cards. Graded cards are added one at a time instead.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"One card and how many copies to add.\",\n        \"additionalProperties\": false,\n        \"required\": [\n          \"catalogItemId\",\n          \"selectedOptions\",\n          \"quantity\"\n        ],\n        \"properties\": {\n          \"catalogItemId\": {\n            \"type\": \"string\",\n            \"description\": \"Catalog Item identifier.\"\n          },\n          \"selectedOptions\": {\n            \"type\": \"array\",\n            \"description\": \"Options from inventory.list-intake-cards.\",\n            \"items\": {\n              \"type\": \"object\",\n              \"description\": \"One chosen option.\",\n              \"additionalProperties\": false,\n              \"required\": [\n                \"dimensionId\",\n                \"optionId\"\n              ],\n              \"properties\": {\n                \"dimensionId\": {\n                  \"type\": \"string\",\n                  \"description\": \"Catalog dimension, such as condition.\"\n                },\n                \"optionId\": {\n                  \"type\": \"string\",\n                  \"description\": \"Chosen option of that dimension.\"\n                }\n              }\n            }\n          },\n          \"quantity\": {\n            \"type\": \"integer\",\n            \"description\": \"Copies to add, from 1 to 10,000.\"\n          }\n        }\n      }\n    },\n    \"acquisitionCostAmount\": {\n      \"type\": \"string\",\n      \"description\": \"What each copy cost, in decimal currency format. Send it with its currency.\"\n    },\n    \"acquisitionCostCurrencyCode\": {\n      \"type\": \"string\",\n      \"description\": \"Three-letter ISO-4217 currency code.\"\n    },\n    \"idempotencyKey\": {\n      \"type\": \"string\",\n      \"description\": \"Caller-created Inventory mutation attempt UUIDv4. Reuse only for the same normalized intent; after response loss read the original result.\"\n    },\n    \"confirmationText\": {\n      \"type\": \"string\",\n      \"description\": \"Exact user or policy confirmation text.\"\n    },\n    \"confirmed\": {\n      \"type\": \"boolean\",\n      \"description\": \"Confirm this exact action.\"\n    }\n  }\n}",
+      "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"storageLocationId\",\n    \"lines\",\n    \"idempotencyKey\",\n    \"confirmationText\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"storageLocationId\": {\n      \"type\": \"string\",\n      \"description\": \"Storage location that receives the cards (ULID).\"\n    },\n    \"lines\": {\n      \"type\": \"array\",\n      \"description\": \"1 to 100 cards. Graded cards are added one at a time instead.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"One card and how many copies to add.\",\n        \"additionalProperties\": false,\n        \"required\": [\n          \"catalogItemId\",\n          \"selectedOptions\",\n          \"quantity\"\n        ],\n        \"properties\": {\n          \"catalogItemId\": {\n            \"type\": \"string\",\n            \"description\": \"Catalog Item identifier.\"\n          },\n          \"selectedOptions\": {\n            \"type\": \"array\",\n            \"description\": \"Options from inventory.list-intake-cards.\",\n            \"items\": {\n              \"type\": \"object\",\n              \"description\": \"One chosen option.\",\n              \"additionalProperties\": false,\n              \"required\": [\n                \"dimensionId\",\n                \"optionId\"\n              ],\n              \"properties\": {\n                \"dimensionId\": {\n                  \"type\": \"string\",\n                  \"description\": \"Catalog dimension, such as condition.\"\n                },\n                \"optionId\": {\n                  \"type\": \"string\",\n                  \"description\": \"Chosen option of that dimension.\"\n                }\n              }\n            }\n          },\n          \"quantity\": {\n            \"type\": \"integer\",\n            \"description\": \"Copies to add, from 1 to 10,000.\"\n          },\n          \"marketUnitAmount\": {\n            \"type\": [\n              \"string\",\n              \"null\"\n            ],\n            \"description\": \"With cost: the market value inventory.preview-stock-cost returned, null when the card has none. A rate of market value needs it on every line; a card with null is added without a cost.\"\n          }\n        }\n      }\n    },\n    \"acquisitionCostAmount\": {\n      \"type\": \"string\",\n      \"description\": \"What each copy cost, in decimal currency format. Send it with its currency.\"\n    },\n    \"acquisitionCostCurrencyCode\": {\n      \"type\": \"string\",\n      \"description\": \"Three-letter ISO-4217 currency code.\"\n    },\n    \"cost\": {\n      \"type\": \"object\",\n      \"description\": \"One cost for all the cards: a total to share out, or a rate of each card's market value.\",\n      \"additionalProperties\": false,\n      \"required\": [\n        \"kind\"\n      ],\n      \"properties\": {\n        \"kind\": {\n          \"type\": \"string\",\n          \"description\": \"actual for a total that was paid, estimated for a total that is a guess, market-rate-v2 for a rate of market value.\",\n          \"enum\": [\n            \"actual\",\n            \"estimated\",\n            \"market-rate-v2\"\n          ]\n        },\n        \"totalAmount\": {\n          \"type\": \"string\",\n          \"description\": \"With actual or estimated: what all the cards cost together, in decimal currency format. It is shared by market value when every card has one, otherwise the same for every copy.\"\n        },\n        \"currencyCode\": {\n          \"type\": \"string\",\n          \"description\": \"With totalAmount: three-letter ISO-4217 currency code.\"\n        },\n        \"rateBps\": {\n          \"type\": \"integer\",\n          \"description\": \"With market-rate-v2: hundredths of a percent of market value, so 7000 is 70%.\"\n        },\n        \"deductionCents\": {\n          \"type\": \"integer\",\n          \"description\": \"With market-rate-v2: US cents taken off each copy. Send 0 for a plain percentage.\"\n        }\n      }\n    },\n    \"idempotencyKey\": {\n      \"type\": \"string\",\n      \"description\": \"Caller-created Inventory mutation attempt UUIDv4. Reuse only for the same normalized intent; after response loss read the original result.\"\n    },\n    \"confirmationText\": {\n      \"type\": \"string\",\n      \"description\": \"Exact user or policy confirmation text.\"\n    },\n    \"confirmed\": {\n      \"type\": \"boolean\",\n      \"description\": \"Confirm this exact action.\"\n    }\n  }\n}",
       "output_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"storageLocationId\",\n    \"quantityAdded\",\n    \"status\",\n    \"lines\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"storageLocationId\": {\n      \"type\": \"string\",\n      \"description\": \"Storage location the cards were counted into.\"\n    },\n    \"quantityAdded\": {\n      \"type\": \"integer\",\n      \"description\": \"Copies added in total.\"\n    },\n    \"status\": {\n      \"type\": \"string\",\n      \"description\": \"Always added: a refused request adds nothing.\",\n      \"enum\": [\n        \"added\"\n      ]\n    },\n    \"lines\": {\n      \"type\": \"array\",\n      \"description\": \"What each line added, in the order sent.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"One line.\",\n        \"additionalProperties\": false,\n        \"required\": [\n          \"catalogItemId\",\n          \"itemId\",\n          \"quantity\",\n          \"created\"\n        ],\n        \"properties\": {\n          \"catalogItemId\": {\n            \"type\": \"string\",\n            \"description\": \"Catalog Item identifier.\"\n          },\n          \"itemId\": {\n            \"type\": \"string\",\n            \"description\": \"Inventory item that holds the copies.\"\n          },\n          \"quantity\": {\n            \"type\": \"integer\",\n            \"description\": \"Copies added.\"\n          },\n          \"created\": {\n            \"type\": \"boolean\",\n            \"description\": \"Whether the inventory item is new.\"\n          }\n        }\n      }\n    }\n  }\n}",
       "manifest": {
         "name": "inventory.add-stock",
@@ -5348,6 +5895,13 @@
                   "quantity": {
                     "type": "integer",
                     "description": "Copies to add, from 1 to 10,000."
+                  },
+                  "marketUnitAmount": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "With cost: the market value inventory.preview-stock-cost returned, null when the card has none. A rate of market value needs it on every line; a card with null is added without a cost."
                   }
                 }
               }
@@ -5359,6 +5913,41 @@
             "acquisitionCostCurrencyCode": {
               "type": "string",
               "description": "Three-letter ISO-4217 currency code."
+            },
+            "cost": {
+              "type": "object",
+              "description": "One cost for all the cards: a total to share out, or a rate of each card's market value.",
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "description": "actual for a total that was paid, estimated for a total that is a guess, market-rate-v2 for a rate of market value.",
+                  "enum": [
+                    "actual",
+                    "estimated",
+                    "market-rate-v2"
+                  ]
+                },
+                "totalAmount": {
+                  "type": "string",
+                  "description": "With actual or estimated: what all the cards cost together, in decimal currency format. It is shared by market value when every card has one, otherwise the same for every copy."
+                },
+                "currencyCode": {
+                  "type": "string",
+                  "description": "With totalAmount: three-letter ISO-4217 currency code."
+                },
+                "rateBps": {
+                  "type": "integer",
+                  "description": "With market-rate-v2: hundredths of a percent of market value, so 7000 is 70%."
+                },
+                "deductionCents": {
+                  "type": "integer",
+                  "description": "With market-rate-v2: US cents taken off each copy. Send 0 for a plain percentage."
+                }
+              }
             },
             "idempotencyKey": {
               "type": "string",
@@ -6785,6 +7374,259 @@
         },
         "expectedUsage": [
           "Use before creating or updating listings, pricing recommendations, or stock holds."
+        ]
+      }
+    },
+    {
+      "name": "inventory.preview-stock-cost",
+      "title": "Preview Stock Cost",
+      "description": "Work out what each card costs from one total or a rate of market value, before adding stock. Nothing is added.",
+      "available": true,
+      "service": "inventory",
+      "risk": "read",
+      "scope": "account",
+      "permissions": [
+        "inventory.manage"
+      ],
+      "scopes": [
+        "inventory:write"
+      ],
+      "usage": [
+        "Use before adding stock with a cost, so the seller can check it. Send the same lines, cost and market values on."
+      ],
+      "confirmation": false,
+      "idempotency": "not-applicable",
+      "dry_run": false,
+      "input_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"lines\",\n    \"cost\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"lines\": {\n      \"type\": \"array\",\n      \"description\": \"1 to 100 cards, as inventory.add-stock takes them.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"One card and how many copies there are.\",\n        \"additionalProperties\": false,\n        \"required\": [\n          \"catalogItemId\",\n          \"selectedOptions\",\n          \"quantity\"\n        ],\n        \"properties\": {\n          \"catalogItemId\": {\n            \"type\": \"string\",\n            \"description\": \"Catalog Item identifier.\"\n          },\n          \"selectedOptions\": {\n            \"type\": \"array\",\n            \"description\": \"Options from inventory.list-intake-cards.\",\n            \"items\": {\n              \"type\": \"object\",\n              \"description\": \"One chosen option.\",\n              \"additionalProperties\": false,\n              \"required\": [\n                \"dimensionId\",\n                \"optionId\"\n              ],\n              \"properties\": {\n                \"dimensionId\": {\n                  \"type\": \"string\",\n                  \"description\": \"Catalog dimension, such as condition.\"\n                },\n                \"optionId\": {\n                  \"type\": \"string\",\n                  \"description\": \"Chosen option of that dimension.\"\n                }\n              }\n            }\n          },\n          \"quantity\": {\n            \"type\": \"integer\",\n            \"description\": \"Copies, from 1 to 10,000.\"\n          }\n        }\n      }\n    },\n    \"cost\": {\n      \"type\": \"object\",\n      \"description\": \"One cost for all the cards: a total to share out, or a rate of each card's market value.\",\n      \"additionalProperties\": false,\n      \"required\": [\n        \"kind\"\n      ],\n      \"properties\": {\n        \"kind\": {\n          \"type\": \"string\",\n          \"description\": \"actual for a total that was paid, estimated for a total that is a guess, market-rate-v2 for a rate of market value.\",\n          \"enum\": [\n            \"actual\",\n            \"estimated\",\n            \"market-rate-v2\"\n          ]\n        },\n        \"totalAmount\": {\n          \"type\": \"string\",\n          \"description\": \"With actual or estimated: what all the cards cost together, in decimal currency format. It is shared by market value when every card has one, otherwise the same for every copy.\"\n        },\n        \"currencyCode\": {\n          \"type\": \"string\",\n          \"description\": \"With totalAmount: three-letter ISO-4217 currency code.\"\n        },\n        \"rateBps\": {\n          \"type\": \"integer\",\n          \"description\": \"With market-rate-v2: hundredths of a percent of market value, so 7000 is 70%.\"\n        },\n        \"deductionCents\": {\n          \"type\": \"integer\",\n          \"description\": \"With market-rate-v2: US cents taken off each copy. Send 0 for a plain percentage.\"\n        }\n      }\n    }\n  }\n}",
+      "output_schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"accountId\",\n    \"splitBy\",\n    \"currencyCode\",\n    \"lines\"\n  ],\n  \"properties\": {\n    \"accountId\": {\n      \"type\": \"string\",\n      \"description\": \"Authenticated account scope.\"\n    },\n    \"splitBy\": {\n      \"type\": [\n        \"string\",\n        \"null\"\n      ],\n      \"description\": \"How a total is shared out: market-value, or quantity for the same on every copy. Null for a rate of market value.\"\n    },\n    \"currencyCode\": {\n      \"type\": \"string\",\n      \"description\": \"Currency of every cost.\"\n    },\n    \"lines\": {\n      \"type\": \"array\",\n      \"description\": \"What each line costs, in the order sent.\",\n      \"items\": {\n        \"type\": \"object\",\n        \"description\": \"One line.\",\n        \"additionalProperties\": false,\n        \"required\": [\n          \"catalogItemId\",\n          \"quantity\",\n          \"marketUnitAmount\",\n          \"status\",\n          \"totalAmount\",\n          \"units\"\n        ],\n        \"properties\": {\n          \"catalogItemId\": {\n            \"type\": \"string\",\n            \"description\": \"Catalog Item identifier.\"\n          },\n          \"quantity\": {\n            \"type\": \"integer\",\n            \"description\": \"Copies.\"\n          },\n          \"marketUnitAmount\": {\n            \"type\": [\n              \"string\",\n              \"null\"\n            ],\n            \"description\": \"Market value of one copy in US dollars, null when it has none. Send it back with the line when adding stock.\"\n          },\n          \"status\": {\n            \"type\": \"string\",\n            \"description\": \"Whether the cost was paid, is an estimate, or is not known.\",\n            \"enum\": [\n              \"actual\",\n              \"estimated\",\n              \"unknown\"\n            ]\n          },\n          \"totalAmount\": {\n            \"type\": [\n              \"string\",\n              \"null\"\n            ],\n            \"description\": \"Cost of the whole line.\"\n          },\n          \"units\": {\n            \"type\": \"array\",\n            \"description\": \"Cost of each copy. Copies differ by a cent when the total does not divide evenly.\",\n            \"items\": {\n              \"type\": \"object\",\n              \"description\": \"Copies that cost the same.\",\n              \"additionalProperties\": false,\n              \"required\": [\n                \"quantity\",\n                \"amount\"\n              ],\n              \"properties\": {\n                \"quantity\": {\n                  \"type\": \"integer\",\n                  \"description\": \"Copies.\"\n                },\n                \"amount\": {\n                  \"type\": \"string\",\n                  \"description\": \"Cost of each.\"\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}",
+      "manifest": {
+        "name": "inventory.preview-stock-cost",
+        "title": "Preview Stock Cost",
+        "description": "Work out what each card costs from one total or a rate of market value, before adding stock. Nothing is added.",
+        "availability": "available",
+        "serviceId": "inventory",
+        "risk": "read",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "accountId",
+            "lines",
+            "cost"
+          ],
+          "properties": {
+            "accountId": {
+              "type": "string",
+              "description": "Authenticated account scope."
+            },
+            "lines": {
+              "type": "array",
+              "description": "1 to 100 cards, as inventory.add-stock takes them.",
+              "items": {
+                "type": "object",
+                "description": "One card and how many copies there are.",
+                "additionalProperties": false,
+                "required": [
+                  "catalogItemId",
+                  "selectedOptions",
+                  "quantity"
+                ],
+                "properties": {
+                  "catalogItemId": {
+                    "type": "string",
+                    "description": "Catalog Item identifier."
+                  },
+                  "selectedOptions": {
+                    "type": "array",
+                    "description": "Options from inventory.list-intake-cards.",
+                    "items": {
+                      "type": "object",
+                      "description": "One chosen option.",
+                      "additionalProperties": false,
+                      "required": [
+                        "dimensionId",
+                        "optionId"
+                      ],
+                      "properties": {
+                        "dimensionId": {
+                          "type": "string",
+                          "description": "Catalog dimension, such as condition."
+                        },
+                        "optionId": {
+                          "type": "string",
+                          "description": "Chosen option of that dimension."
+                        }
+                      }
+                    }
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "description": "Copies, from 1 to 10,000."
+                  }
+                }
+              }
+            },
+            "cost": {
+              "type": "object",
+              "description": "One cost for all the cards: a total to share out, or a rate of each card's market value.",
+              "additionalProperties": false,
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "description": "actual for a total that was paid, estimated for a total that is a guess, market-rate-v2 for a rate of market value.",
+                  "enum": [
+                    "actual",
+                    "estimated",
+                    "market-rate-v2"
+                  ]
+                },
+                "totalAmount": {
+                  "type": "string",
+                  "description": "With actual or estimated: what all the cards cost together, in decimal currency format. It is shared by market value when every card has one, otherwise the same for every copy."
+                },
+                "currencyCode": {
+                  "type": "string",
+                  "description": "With totalAmount: three-letter ISO-4217 currency code."
+                },
+                "rateBps": {
+                  "type": "integer",
+                  "description": "With market-rate-v2: hundredths of a percent of market value, so 7000 is 70%."
+                },
+                "deductionCents": {
+                  "type": "integer",
+                  "description": "With market-rate-v2: US cents taken off each copy. Send 0 for a plain percentage."
+                }
+              }
+            }
+          }
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "accountId",
+            "splitBy",
+            "currencyCode",
+            "lines"
+          ],
+          "properties": {
+            "accountId": {
+              "type": "string",
+              "description": "Authenticated account scope."
+            },
+            "splitBy": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "How a total is shared out: market-value, or quantity for the same on every copy. Null for a rate of market value."
+            },
+            "currencyCode": {
+              "type": "string",
+              "description": "Currency of every cost."
+            },
+            "lines": {
+              "type": "array",
+              "description": "What each line costs, in the order sent.",
+              "items": {
+                "type": "object",
+                "description": "One line.",
+                "additionalProperties": false,
+                "required": [
+                  "catalogItemId",
+                  "quantity",
+                  "marketUnitAmount",
+                  "status",
+                  "totalAmount",
+                  "units"
+                ],
+                "properties": {
+                  "catalogItemId": {
+                    "type": "string",
+                    "description": "Catalog Item identifier."
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "description": "Copies."
+                  },
+                  "marketUnitAmount": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Market value of one copy in US dollars, null when it has none. Send it back with the line when adding stock."
+                  },
+                  "status": {
+                    "type": "string",
+                    "description": "Whether the cost was paid, is an estimate, or is not known.",
+                    "enum": [
+                      "actual",
+                      "estimated",
+                      "unknown"
+                    ]
+                  },
+                  "totalAmount": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Cost of the whole line."
+                  },
+                  "units": {
+                    "type": "array",
+                    "description": "Cost of each copy. Copies differ by a cent when the total does not divide evenly.",
+                    "items": {
+                      "type": "object",
+                      "description": "Copies that cost the same.",
+                      "additionalProperties": false,
+                      "required": [
+                        "quantity",
+                        "amount"
+                      ],
+                      "properties": {
+                        "quantity": {
+                          "type": "integer",
+                          "description": "Copies."
+                        },
+                        "amount": {
+                          "type": "string",
+                          "description": "Cost of each."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "permissionBoundary": {
+          "scope": "account",
+          "requiredPermissions": [
+            "inventory.manage"
+          ],
+          "requiredScopes": [
+            "inventory:write"
+          ],
+          "accountScoped": true,
+          "auditPrincipal": "actor"
+        },
+        "guardrails": {
+          "confirmation": {
+            "required": false
+          },
+          "idempotencyKey": "not-applicable",
+          "idempotencyAuthority": "platform",
+          "dryRunSupported": false,
+          "notes": [
+            "Return only account-scoped data that the actor can already view."
+          ]
+        },
+        "expectedUsage": [
+          "Use before adding stock with a cost, so the seller can check it. Send the same lines, cost and market values on."
         ]
       }
     },

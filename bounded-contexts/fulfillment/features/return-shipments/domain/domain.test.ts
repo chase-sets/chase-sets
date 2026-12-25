@@ -724,6 +724,15 @@ describe("ReturnShipment aggregate", () => {
       apply(state, { ...refused, reason: "unused-label-account-changed", failureDetail: null }).labelFailureReason,
     ).toBe("unused-label-account-changed");
 
+    // A purchase nobody can look up any more is told whether or not the return still waits for its label.
+    const unconfirmed = { ...refused, reason: "label-purchase-unconfirmed" } as const;
+    for (const before of [requestedState(), apply(requestedState(), cancel)]) {
+      const told = apply(before, unconfirmed);
+      expect(told).toMatchObject({ labelStatus: "failed", labelFailureReason: "label-purchase-unconfirmed" });
+      expect(decideReturnShipment(told, unconfirmed)).toEqual([]);
+    }
+    expect(decideReturnShipment(readyState(), unconfirmed)).toEqual([]);
+
     // The return's own label keeps its status.
     expect(decideReturnShipment(readyState(), refused)).toEqual([]);
     const voided = apply(readyState(), {

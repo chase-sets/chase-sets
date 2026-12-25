@@ -38,7 +38,7 @@ import {
   normalizeReturnShipmentLabelFailureReason,
   returnShipmentDeliveryStageRank,
   type ReturnShipmentCostPayer,
-  type UnusedReturnLabelReason,
+  type UnsettledReturnLabelReason,
   type ReturnShipmentExceptionType,
   type ReturnShipmentLabelFailureReason,
   type ReturnShipmentLabelStatus,
@@ -240,7 +240,7 @@ export type VoidReturnShipmentLabelCommand = Readonly<{
 
 export type RecordReturnShipmentUnusedLabelNotRefundedCommand = Readonly<{
   type: "RecordReturnShipmentUnusedLabelNotRefunded";
-  reason: UnusedReturnLabelReason;
+  reason: UnsettledReturnLabelReason;
   failureDetail: string | null;
   postageProviderName: string;
   postageProviderMode: string;
@@ -735,7 +735,10 @@ export const decideReturnShipment: AggregateDecider<ReturnShipmentState, ReturnS
     }
     case "RecordReturnShipmentUnusedLabelNotRefunded": {
       assert(state.returnShipmentId !== null, "Return shipment must be requested first.");
-      assert(state.status !== "requested", "A return shipment that awaits a label can still use this one.");
+      assert(
+        state.status !== "requested" || command.reason === "label-purchase-unconfirmed",
+        "A return shipment that awaits a label can still use this one.",
+      );
       // The return's own label, bought or given back, says more about it than one it never used.
       if (
         state.labelStatus === "ready" ||

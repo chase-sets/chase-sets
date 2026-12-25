@@ -1496,25 +1496,50 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
         expect(await stale()).toEqual([]);
       });
 
-      it.each([
-        ["reserved", { providerMode: "production" }],
-        ["ambiguous", { providerName: "another-postage" }],
-      ] as const)("closes a %s void when the postage account has changed", async (status, account) => {
-        const { eventStore, provider, voidId } = await openVoid(status);
+      /** An open void as a worker with another postage account finds it, untouched for some hours. */
+      async function openVoidOfAnotherAccount(
+        status: "reserved" | "ambiguous",
+        account: Readonly<{ providerName?: string; providerMode?: string }>,
+      ) {
+        const harness = await openVoid(status);
         const changed = createFulfillmentShipmentRuntime({
-          eventStore,
+          eventStore: harness.eventStore,
           checkpointStore: {} as never,
           db: pool,
-          postageLabelProvider: { ...provider, ...account } as unknown as PostageLabelProvider,
+          postageLabelProvider: { ...harness.provider, ...account } as unknown as PostageLabelProvider,
         });
-        expect(
-          await changed.reconcilePostageOperationLocator({
-            operationId: voidId,
+        const reconcileAfter = async (hours: number) => {
+          await pool.query(
+            `UPDATE fulfillment_postage_label_operations SET updated_at = now() - make_interval(hours => $2)
+             WHERE operation_id = $1`,
+            [harness.voidId, hours],
+          );
+          return changed.reconcilePostageOperationLocator({
+            operationId: harness.voidId,
             tenantId: "tnt_1",
             subjectKind: "shipment",
             subjectId: shipmentId,
-          }),
-        ).toEqual({ outcome: "closed" });
+          });
+        };
+        return { ...harness, reconcileAfter };
+      }
+
+      it.each([
+        ["reserved", { providerMode: "production" }],
+        ["ambiguous", { providerName: "another-postage" }],
+      ] as const)("closes a %s void when the postage account has changed for good", async (status, account) => {
+        const { provider, voidId, reconcileAfter } = await openVoidOfAnotherAccount(status, account);
+        expect(await reconcileAfter(47)).toEqual({ outcome: "pending" });
+        expect(await voids()).toMatchObject([{ status, refund: null }]);
+        // Looking at it does not start the wait again.
+        const { rows } = await pool.query(
+          `SELECT updated_at < now() - interval '46 hours' AS untouched
+           FROM fulfillment_postage_label_operations WHERE operation_id = $1`,
+          [voidId],
+        );
+        expect(rows).toEqual([{ untouched: true }]);
+
+        expect(await reconcileAfter(49)).toEqual({ outcome: "closed" });
         expect(await voids()).toMatchObject([
           { status: "failed-safe", closed_reason: "postage-account-changed", refund: null },
         ]);
@@ -1524,6 +1549,16 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
         expect(shipment!.postage_label_operations).toContainEqual(
           expect.objectContaining({ operation_kind: "orphan-label-void", closed_reason: "postage-account-changed" }),
         );
+      });
+
+      it("leaves a void to its own postage account when that is back within two days", async () => {
+        const { provider, reconcile, voidId, reconcileAfter } = await openVoidOfAnotherAccount("reserved", {
+          providerMode: "production",
+        });
+        expect(await reconcileAfter(47)).toEqual({ outcome: "pending" });
+        expect(await reconcile(voidId)).toMatchObject({ outcome: "effect-applied" });
+        expect(await voids()).toMatchObject([{ closed_reason: null, refund: "submitted" }]);
+        expect(provider.refundUspsShipment).toHaveBeenCalledOnce();
       });
 
       it("asks once when two workers find it together", async () => {
@@ -1656,7 +1691,7 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
       });
 
       it("gives nothing back that a repeated request attached meanwhile", async () => {
-        const { provider, purchase } = await sellerPurchase();
+        const { eventStore, provider, purchase } = await sellerPurchase();
         const attempt = "00000000-0000-4000-8000-000000000001";
         provider.purchaseUspsLabel.mockRejectedValueOnce(new Error("connection lost"));
         await expect(purchase(attempt, "GroundAdvantage")).rejects.toThrow("outcome is ambiguous");
@@ -1667,15 +1702,23 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
           [JSON.stringify(label)],
         );
         const claim = await claimPostageOperationForFinalization(pool, rows[0]!);
+        const giveBack = () =>
+          voidUnusedPurchasedLabel(pool, {
+            claim: claim!,
+            request: { purchaseOperationId: claim!.operation_id, ...label },
+          });
+        // The other worker tries while the repeated request attaches the label, and again after it.
+        const append = eventStore.appendToStream.bind(eventStore);
+        const during: unknown[] = [];
+        vi.spyOn(eventStore, "appendToStream").mockImplementationOnce(async (...attached) => {
+          during.push(await giveBack());
+          return append(...attached);
+        });
         expect(await purchase(attempt, "GroundAdvantage")).toMatchObject({
           trackingIdentifier: label.trackingIdentifier,
         });
-        expect(
-          await voidUnusedPurchasedLabel(pool, {
-            claim: claim!,
-            request: { purchaseOperationId: claim!.operation_id, ...label },
-          }),
-        ).toBeNull();
+        expect(during).toEqual([null]);
+        expect(await giveBack()).toBeNull();
         expect(await voids()).toEqual([]);
       });
 

@@ -8,7 +8,12 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import type { PostageLabelProvider, PurchasedPostageLabel, UspsShipmentRefund } from "@chase-sets/postage-labels";
+import {
+  PostageLabelProviderError,
+  type PostageLabelProvider,
+  type PurchasedPostageLabel,
+  type UspsShipmentRefund,
+} from "@chase-sets/postage-labels";
 import { module as fulfillmentModule } from "../../../index";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -181,9 +186,16 @@ describeDb("a return label found after its return moved on", () => {
     );
   const wait = (interval: string) =>
     pool.query(
-      "UPDATE fulfillment_return_shipment_label_operations SET updated_at = updated_at - $1::interval WHERE completed_at IS NULL",
+      `UPDATE fulfillment_return_shipment_label_operations
+       SET created_at = created_at - $1::interval, updated_at = updated_at - $1::interval
+       WHERE completed_at IS NULL`,
       [interval],
     );
+  /** The purchase was started just now, unlike the one the other tests find. */
+  const startPurchaseNow = () =>
+    pool.query("UPDATE fulfillment_return_shipment_label_operations SET created_at = $1, updated_at = $1", [
+      new Date().toISOString(),
+    ]);
   const operations = async () =>
     (
       await pool.query<{ operation: string }>(
@@ -376,16 +388,26 @@ describeDb("a return label found after its return moved on", () => {
   it("is no longer looked for once the carrier cannot have sold it", async () => {
     await pool.query("DELETE FROM fulfillment_return_shipment_label_operations");
     found.mockResolvedValue(null);
+    const repeatsAddress = "Unable to verify Jane Doe, 417 Montgomery Street";
     await issue(async () => {
-      throw new Error("connection lost");
+      throw new PostageLabelProviderError({
+        kind: "provider",
+        message: repeatsAddress,
+        providerCode: "SHIPMENT.PURCHASE.FAILURE",
+        httpStatus: 422,
+      });
     });
     await wait("29 minutes");
     expect(await reconcile()).toMatchObject({ checked: 1, failed: 0 });
     await wait("2 minutes");
     expect(await reconcile()).toMatchObject({ checked: 1, failed: 1, voided: 0 });
     expect(await operations()).toEqual(["purchase-label failed"]);
-    // The return is told what the carrier said at the time.
-    expect(await issue(vi.fn())).toMatchObject({ outcome: "failed", failureDetail: "connection lost" });
+    // The return is told what the carrier answered at the time, by its code: its text can repeat an address.
+    expect(await issue(vi.fn())).toMatchObject({
+      outcome: "failed",
+      failureDetail: "The postage provider answered SHIPMENT.PURCHASE.FAILURE, HTTP 422, and no label was found.",
+    });
+    expect(JSON.stringify(await recorded())).not.toContain("Montgomery");
     expect((await reconcile()).checked).toBe(0);
   });
 
@@ -448,14 +470,100 @@ describeDb("a return label found after its return moved on", () => {
 
   it("is given back by its own account when that returns in time", async () => {
     await cancel();
+    await startPurchaseNow();
+    await wait("6 minutes");
     // The worker that finds the purchase is set up with another account.
     expect(await reconcile(replaced())).toMatchObject({ checked: 1, voided: 0, refused: 0, problems: [] });
-    expect((await operations())[1]).toBe("orphan-label-void shp_found pending");
+    expect(found).not.toHaveBeenCalled();
+    expect(await operations()).toEqual(["purchase-label pending"]);
     await wait("47 hours");
-    expect((await reconcile(replaced())).checked).toBe(0);
+    expect(await reconcile(replaced())).toMatchObject({ checked: 1, failed: 0, problems: [] });
     expect(await recorded()).toEqual([]);
     expect(await reconcile()).toMatchObject({ checked: 1, voided: 1, refused: 0 });
     expect(requests).toEqual(["shp_found"]);
+  });
+
+  const unconfirmed = {
+    failureReason: "label-purchase-unconfirmed",
+    postageProviderName: "carrier",
+    postageProviderMode: "test",
+  };
+  const holdLabel = (id: string) =>
+    pool.query(
+      `UPDATE fulfillment_return_shipment_label_operations
+       SET status = 'provider-succeeded', provider_shipment_id = $1, provider_label_id = $2, tracking_identifier = $3`,
+      [`shp_${id}`, `pl_${id}`, `9400 ${id}`],
+    );
+
+  it.each([
+    ["still waits for it", async () => {}],
+    ["was cancelled", cancel],
+  ])("is for support to check when its purchase's account is replaced and the return %s", async (_, moves) => {
+    await moves();
+    await startPurchaseNow();
+    await wait("47 hours");
+    expect(await reconcile(replaced())).toMatchObject({ checked: 1, failed: 0, problems: [] });
+    expect(await operations()).toEqual(["purchase-label pending"]);
+    await wait("1 hour");
+    // A worker that stops before the purchase closes has told support already, and tells it once.
+    stopsAt = /SET status = 'failed'/u;
+    expect(await reconcile(replaced())).toMatchObject({ failed: 0, problems: [{ returnShipmentId: "rsh_1" }] });
+    expect(await reconcile(replaced())).toMatchObject({ checked: 1, failed: 1, problems: [] });
+    expect(await operations()).toEqual(["purchase-label failed"]);
+    const facts = await recorded();
+    expect(facts.map(({ event_type }) => event_type)).toEqual([refusal]);
+    expect(facts[0]!.payload).toMatchObject(unconfirmed);
+    expect(found).not.toHaveBeenCalled();
+    expect((await reconcile(replaced())).checked).toBe(0);
+  });
+
+  it("is for support to check when it was bought but nobody can look it up", async () => {
+    await startPurchaseNow();
+    await holdLabel("found");
+    found.mockResolvedValue(null);
+    await wait("47 hours");
+    expect(await reconcile()).toMatchObject({ checked: 1, failed: 0, problems: [] });
+    expect(await operations()).toEqual(["purchase-label shp_found provider-succeeded"]);
+    await wait("1 hour");
+    expect(await reconcile()).toMatchObject({ checked: 1, failed: 1, problems: [] });
+    expect((await recorded())[0]!.payload).toMatchObject(unconfirmed);
+  });
+
+  it("is given back without a lookup when the purchase says which label it bought", async () => {
+    await cancel();
+    await holdLabel("found");
+    found.mockResolvedValue(null);
+    expect(await reconcile()).toMatchObject({ checked: 1, failed: 0, voided: 1, problems: [] });
+    expect(requests).toEqual(["shp_found"]);
+  });
+
+  it("keeps the void for the account that bought it when another one finds the purchase", async () => {
+    await cancel();
+    await holdLabel("found");
+    expect(await reconcile(replaced())).toMatchObject({ checked: 1, failed: 0, voided: 0, problems: [] });
+    expect((await operations())[1]).toBe("orphan-label-void shp_found pending");
+    await wait("6 minutes");
+    expect(await reconcile()).toMatchObject({ checked: 1, voided: 1 });
+    expect(requests).toEqual(["shp_found"]);
+  });
+
+  it("closes the purchase of the return's own label with any account", async () => {
+    await attach("own");
+    await holdLabel("own");
+    expect(await reconcile(replaced())).toMatchObject({ checked: 1, attached: 1, problems: [] });
+    expect(await operations()).toEqual(["purchase-label shp_own succeeded"]);
+    expect(await recorded()).toEqual([]);
+  });
+
+  it("has its purchase named by the pass when the return has a label of its own", async () => {
+    await attach("own");
+    expect(await reconcile(replaced())).toMatchObject({
+      checked: 1,
+      failed: 1,
+      problems: [{ returnShipmentId: "rsh_1", detail: "label-purchase-unconfirmed carrier test" }],
+    });
+    expect(await operations()).toEqual(["purchase-label failed"]);
+    expect(await recorded()).toEqual([]);
   });
 
   it("is named by the pass when its account is replaced and the return has a label of its own", async () => {

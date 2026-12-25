@@ -122,12 +122,17 @@ export const returnShipmentLabelFailureReasons = [
   "unused-label-refund-refused",
   /** The return moved on without this label, and only the postage account that bought it can say how its refund stands. */
   "unused-label-account-changed",
+  /** A label may have been bought with a postage account that is not in use any more, so only support can check. */
+  "label-purchase-unconfirmed",
 ] as const;
 
 export type ReturnShipmentLabelFailureReason = (typeof returnShipmentLabelFailureReasons)[number];
 
-/** Why a label its return never used stays paid for, as far as this platform can tell. */
-export type UnusedReturnLabelReason = Extract<ReturnShipmentLabelFailureReason, `unused-label-${string}`>;
+/** Why a label stays paid for, or may, without its return using it, as far as this platform can tell. */
+export type UnsettledReturnLabelReason = Extract<
+  ReturnShipmentLabelFailureReason,
+  `unused-label-${string}` | "label-purchase-unconfirmed"
+>;
 
 export function isReturnShipmentLabelFailureReason(value: string): value is ReturnShipmentLabelFailureReason {
   return (returnShipmentLabelFailureReasons as readonly string[]).includes(value);

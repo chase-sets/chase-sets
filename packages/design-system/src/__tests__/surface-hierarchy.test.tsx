@@ -70,7 +70,10 @@ function scanFiles(directory: string): string[] {
 
 function discoverCardEmitters(root: string) {
   const directory = path.join(root, "packages/design-system/src");
-  const tracked = execFileSync("git", ["ls-files", "-z", "--", "packages/design-system/src"], { cwd: root })
+  const tracked = execFileSync("git", ["ls-files", "-z", "--", "packages/design-system/src"], {
+    cwd: root,
+    maxBuffer: 8 * 1024 * 1024,
+  })
     .toString()
     .split("\0")
     .filter(
@@ -251,7 +254,10 @@ function productionCardEmitters() {
 const directCardScanRoots = ["bounded-contexts", "deployables", "packages/design-system/src"];
 
 function directCardCandidates(root: string) {
-  const tracked = execFileSync("git", ["ls-files", "-z", "--", ...directCardScanRoots], { cwd: root })
+  const tracked = execFileSync("git", ["ls-files", "-z", "--", ...directCardScanRoots], {
+    cwd: root,
+    maxBuffer: 8 * 1024 * 1024,
+  })
     .toString()
     .split("\0")
     .filter((file) => file.endsWith(".tsx"));
