@@ -167,6 +167,9 @@ function storableMoneyOrNull(value: string | null): string | null {
 }
 
 const BULK_REPRICE_CANCELLED_ERROR = "Bulk reprice job was cancelled by the seller.";
+/** What the seller reads when a job stops. The error behind it is only logged. */
+const BULK_REPRICE_STOPPED_ERROR =
+  "We couldn't finish updating these prices. Download the results to see what changed, then upload the rest again.";
 const ACTIVE_JOB_INDEX_NAME = "pricing_bulk_reprice_jobs_one_active_per_account_idx";
 
 function isActiveJobUniqueConflict(error: unknown): boolean {
@@ -216,6 +219,8 @@ export type BulkRepriceIngestionServices = Readonly<{
     laneName?: string | null;
     marketplaceListingGatewayForAccount: (accountId: string) => BulkRepriceMarketplaceListingGateway;
     inventorySkuGatewayForAccount: (accountId: string) => BulkRepriceInventorySkuGateway;
+    /** Told the error that stopped a job, which the seller does not see. */
+    onJobFailed?: (error: unknown, job: Readonly<{ jobId: string }>) => void;
     signal?: AbortSignal;
     throwIfLeaseLost?: () => void;
   }) => Promise<number>;
@@ -515,8 +520,7 @@ export function createBulkRepriceIngestionRuntime(deps: BulkRepriceRuntimeDeps):
       if (isDurableJobHandoffError(error, input)) {
         return finishHandoff();
       }
-      const cause = error instanceof Error ? error.message : "Bulk reprice job failed.";
-      const message = unknown > 0 ? `${cause} ${unknownWarning()}` : cause;
+      const message = unknown > 0 ? `${BULK_REPRICE_STOPPED_ERROR} ${unknownWarning()}` : BULK_REPRICE_STOPPED_ERROR;
       const progress = { ...latestProgress, phase: "failed" as const, message };
       if (
         latestResult &&
@@ -530,6 +534,7 @@ export function createBulkRepriceIngestionRuntime(deps: BulkRepriceRuntimeDeps):
       ) {
         return finishHandoff();
       }
+      input.onJobFailed?.(error, { jobId: claimed.jobId });
       await jobStore.fail({
         jobId: claimed.jobId,
         claimOwnerId: input.claimOwnerId,

@@ -1188,6 +1188,8 @@ async fn host() -> Result<(), ()> {
     let mut config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
     let stripe = config.stripe.take();
     let easypost = config.easypost.take();
+    let voyage = config.voyage.take();
+    let google_shopping = config.google_shopping.take();
     let ses = config.ses.take();
     let path = Path::new(&config.socket);
     private_endpoint(path)?;
@@ -1323,6 +1325,14 @@ async fn host() -> Result<(), ()> {
         return Err(());
     }
     if easypost.is_some_and(|easypost| !chase_sets_easypost::keep(easypost)) {
+        return Err(());
+    }
+    if voyage.is_some_and(|voyage| !chase_sets_discovery_voyage::keep(voyage)) {
+        return Err(());
+    }
+    if google_shopping.is_some_and(|settings| {
+        !chase_sets_discovery_google_shopping_sync_runner::postgres::keep(settings)
+    }) {
         return Err(());
     }
     if ses.is_some_and(|ses| !chase_sets_ses_email::keep(ses)) {

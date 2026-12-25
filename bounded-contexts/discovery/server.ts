@@ -31,6 +31,10 @@ export { queryVocabularyPolicy } from "./features/search/domain/query-vocabulary
 export { createDiscoverySearchEmbeddingEnrichmentRunners } from "./support/runtime-support/worker-jobs";
 export { createDiscoverySearchHostPorts } from "./support/runtime-support/search-host-ports";
 export { aliasSearchContributionEnabled } from "./features/search/domain/alias-rollout";
+export {
+  DISCOVERY_SEARCH_EMBEDDINGS_ENV_VAR,
+  discoverySearchEmbeddingEnrichmentEnabled,
+} from "./features/search/domain/embedding-rollout";
 export { isGoogleShoppingMarketplaceIndexingEnabled } from "./features/google-shopping-operations/api/feed-row-projection";
 export {
   createGoogleShoppingJobRunners,
