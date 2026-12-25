@@ -59,7 +59,9 @@ pub fn Part<'a, C: Render>(title: &'a str, description: &'a str, children: C) ->
     html! {
         <section class={Part}>
             <h2 class={PartTitle}>{title}</h2>
-            <p class={Muted}>{description}</p>
+            if !description.is_empty() {
+                <p class={Muted}>{description}</p>
+            }
             {children}
         </section>
     }
@@ -95,7 +97,7 @@ pub fn LifecycleForm<'a, I: Id + AttrValue + Copy>(
                 if step.confirm {
                     let dialog = super::id_with(&id, &format!("-{}", step.action));
                     let title = t.lifecycle_confirm_action_title(step.label).to_string();
-                    <button type="button" class={small::destructive()} command="show-modal" commandfor={&dialog}>
+                    <button type="button" class={small::outline()} command="show-modal" commandfor={&dialog}>
                         {step.label}
                     </button>
                     <dialog class={Confirm} id={&dialog} role="alertdialog" aria-label={&title}>
@@ -169,7 +171,7 @@ pub fn Opener<'a>(action: &'a str, after_write: Option<&'a str>, label: &'a str)
             if let Some(after_write) = after_write {
                 <input type="hidden" name={f.after_write} value={after_write}>
             }
-            <button type="submit" class={small::primary()}>{label}</button>
+            <button type="submit" class={small::outline()}>{label}</button>
         </form>
     }
 }

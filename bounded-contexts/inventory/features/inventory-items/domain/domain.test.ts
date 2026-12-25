@@ -308,13 +308,37 @@ describe("inventory item domain", () => {
           source: "seller-supplied",
         },
       }),
-    ).toThrow(/cannot be later/);
+    ).toThrow("Purchase date is in the future. Check the date.");
+    expect(() =>
+      decideInventoryItem(initialInventoryItemState, {
+        ...create,
+        acquisitionOccurrence: {
+          kind: "occurred",
+          occurredAt: "0026-09-01T05:00:00Z",
+          source: "seller-supplied",
+        },
+      }),
+    ).toThrow("Purchase date is before 1900. Check the year.");
 
     const [created] = decideInventoryItem(initialInventoryItemState, {
       ...create,
       acquisitionOccurrence: { kind: "unknown" },
     });
     const state = evolveInventoryItem(initialInventoryItemState, created!);
+    expect(() =>
+      decideInventoryItem(state, {
+        type: "AdjustInventoryItemQuantity",
+        quantityDelta: 1,
+        heldQuantity: 0,
+        reason: "Intake",
+        acquisitionOccurrence: {
+          kind: "occurred",
+          occurredAt: "0026-09-01T05:00:00Z",
+          source: "import-supplied",
+        },
+        commandOccurredAt: "2026-09-07T06:00:00Z",
+      }),
+    ).toThrow("Purchase date is before 1900. Check the year.");
     expect(() =>
       decideInventoryItem(state, {
         type: "AdjustInventoryItemQuantity",

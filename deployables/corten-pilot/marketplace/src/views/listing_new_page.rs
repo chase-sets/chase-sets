@@ -15,7 +15,7 @@ use platform::{
     callout::Callout,
 };
 
-use super::{fold::Fold, on_marketplace, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
+use super::{Fold, on_marketplace, photo_checks::PhotoChecks, product_options::options_text, take_home_line::TakeHomeLine};
 use crate::{
     api::{SupplyItem, TermsPreview},
     app::url,

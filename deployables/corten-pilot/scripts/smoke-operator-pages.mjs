@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
+import { looseFolds } from "./closed-folds.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -105,6 +106,7 @@ const PAGES = [
   ["items", "/catalog/catalog-items", "staff"],
   ["items-job", "/catalog/catalog-items?job=job_edit", "staff"],
   ["item", "/catalog/catalog-items/cat_box", "staff"],
+  ["item-full", "/catalog/catalog-items/cat_full", "staff"],
   ["coverage", "/catalog/scope-coverage", "staff"],
   ["coverage-scope", "/catalog/scope-coverage/scp_paf", "staff"],
   ["scopes", "/catalog/scopes", "staff"],
@@ -241,6 +243,8 @@ async function review(browser, width, theme) {
     const wide = await page.evaluate(() => document.documentElement.scrollWidth);
     if (wide > width + 1) problems.push(`${at}: scrolls sideways to ${wide}`);
     for (const found of await page.evaluate(measure, { phone, scope })) problems.push(`${at}: ${found}`);
+    for (const [title, spare] of await looseFolds(page.locator(scope)))
+      problems.push(`${at}: ${spare}px left under a closed fold: ${title}`);
     const picture = fileURLToPath(new URL(`operator-page-${name}-${theme}-${width}.png`, folder));
     // A picture of the whole page would draw the phone's fixed bar across its middle.
     const fullPage = scope === "body";

@@ -22,8 +22,8 @@ use platform::{
 };
 
 use super::{
+    Fold,
     account_frame::{AskFirst, ConfirmDialog, Fact, FactList, RecordActions},
-    fold::Fold,
     form_fields::{FormBody, FormFields},
     record_card::{RecordCard, RecordCards},
     submitted_offers_page::money,

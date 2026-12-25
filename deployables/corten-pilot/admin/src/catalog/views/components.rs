@@ -212,7 +212,7 @@ pub fn component_page<'a>(
             <Part title={t.component_field_rules()} description="">
                 if editable {
                     <ActionBar>
-                        <Trigger dialog={ids::ADD_FIELD_RULE_DIALOG} label={t.component_add_field_rule()} secondary={false} />
+                        <Trigger dialog={ids::ADD_FIELD_RULE_DIALOG} label={t.component_add_field_rule()} secondary />
                     </ActionBar>
                 }
                 {field_rules(t, component, editable, removal.clone())}
@@ -223,7 +223,7 @@ pub fn component_page<'a>(
                         <Trigger
                             dialog={ids::ADD_DIMENSION_RULE_DIALOG}
                             label={t.component_add_dimension_rule()}
-                            secondary={false}
+                            secondary
                         />
                     </ActionBar>
                 }

@@ -726,6 +726,48 @@ describeDb("curve-objective rounds through live, preview and dry-run pages", () 
     ).toEqual([]);
   });
 
+  it("completes the round when a stored purchase date is far outside the observation window", async () => {
+    await seed();
+    const other = "acc_goal_round_other";
+    const otherListing = "lst_goal_d_other";
+    await pool.query(
+      `INSERT INTO pricing_market_listing_inputs
+         (listing_id, seller_account_id, inventory_item_id, catalog_catalog_item_id, product_id, price_amount,
+          price_currency_code, quantity_cap, status, updated_at, last_stream_version)
+       VALUES ($1, $2, 'inv_goal_other', $3, $4, 10, 'USD', 1, 'active', now(), 1)`,
+      [otherListing, other, product.catalogItemId, product.productId],
+    );
+    await pool.query(
+      `INSERT INTO pricing_repricing_policies
+         (policy_id, seller_account_id, name, status, scope_kind, rules, max_changes_per_day, created_at, updated_at)
+       VALUES ('rpp_goal_round_other', $1, 'Goals', 'active', 'all-listings', $2::jsonb, 100, now(), now())`,
+      [other, JSON.stringify(rules)],
+    );
+    await pool.query(
+      `INSERT INTO pricing_inventory_acquisition_lots
+         (account_id, inventory_item_id, event_stream_version, quantity, occurrence_kind, acquired_at,
+          occurrence_source, last_source_event_id, last_source_event_recorded_at)
+       VALUES ($1, 'inv_goal_profit', 1, 1, 'occurred', '0026-12-01T00:00:00Z', 'seller-supplied', 'evt_0026', now()),
+              ($1, 'inv_goal_profit', 2, 1, 'occurred', '0005-12-25T00:00:00Z', 'import-supplied', 'evt_0005', now()),
+              ($1, 'inv_goal_profit', 3, 1, 'occurred', '0044-03-15 00:00:00+00 BC', 'import-supplied', 'evt_bc', now()),
+              ($1, 'inv_goal_profit', 4, 1, 'occurred', now() - interval '3 days', 'seller-supplied', 'evt_recent', now())`,
+      [seller],
+    );
+    const { eventStore, resolve, runLive } = harness();
+
+    await expect(runLive()).resolves.toBe(1);
+    expect(await resolve.mock.results[0]!.value).toMatchObject({ kind: "resolved" });
+    const evaluated = (await eventStore.readAll())
+      .filter((event) => event.eventType === repricingPolicyEvaluatedEventType)
+      .flatMap((event) => (event.payload as RepricingPolicyEvaluatedEvent["data"]).listings);
+    expect(evaluated.map((trace) => [trace.listingId, trace.outcome]).sort()).toEqual([
+      [listings.noInventoryItem, "changed"],
+      [listings.percentile, "changed"],
+      [listings.profit, "changed"],
+      [otherListing, "changed"],
+    ]);
+  });
+
   it("requeues a round whose goal-curve read meets a previous-release round and runs that trigger after", async () => {
     await seed();
     const leaseKey = JSON.stringify(["pricing:product-round", product.catalogItemId, product.productId]);
