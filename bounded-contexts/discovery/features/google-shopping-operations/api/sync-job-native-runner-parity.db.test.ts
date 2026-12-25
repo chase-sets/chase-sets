@@ -8,7 +8,6 @@ import {
 import type { PgQueryable, PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createPostgresPlatformControlPlane } from "@chase-sets/platform-runtime/control-plane";
 import { module as discoveryModule } from "../../../index";
-import { createGoogleShoppingScheduledRunners } from "../../../support/runtime-support/google-shopping-worker-jobs";
 import {
   all,
   counts,
@@ -55,7 +54,7 @@ type Settings = typeof settings;
 
 /** The worker's own scheduled runner of the job, over these tables and control plane. */
 function incumbent(job: Job, tables: PgTransactionalPool, control: PgTransactionalPool, given: Settings) {
-  const runners = createGoogleShoppingScheduledRunners({
+  const runners = discoveryModule.workerJobFactories.createGoogleShoppingScheduledRunners({
     services: { discovery: discoveryModule.createServices(createProjectionAwarePool(tables), {}) },
     config: {
       googleMerchant: { syncEnabled: true, dryRun: given.mode === "dry-run" },
