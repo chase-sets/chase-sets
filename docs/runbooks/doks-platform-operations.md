@@ -376,16 +376,18 @@ doctl databases backups "$SOURCE_CLUSTER_ID"
 doctl databases list --format ID,Name,Status,Created --no-header | grep 'cs-prod-rp-' || true
 ```
 
-For PITR, create a new recovery cluster and wait for it to become online. `RECOVERY_TIMESTAMP` must use DigitalOcean's UTC form, for example `2026-07-19 14:35:00 +0000 UTC`:
+For PITR, create a new recovery cluster and wait for it to become online. `RECOVERY_TIMESTAMP` must use DigitalOcean's UTC form, for example `2026-07-19 14:35:00 +0000 UTC`. `doctl databases fork` has no `--format` option and its JSON output includes the new cluster's connection credentials, so discard its output and record named columns afterwards:
 
 ```bash
 RECOVERY_NAME="cs-prod-recovery-$(date -u +%Y%m%d%H%M%S)"
 doctl databases fork "$RECOVERY_NAME" \
   --restore-from-cluster-id "$SOURCE_CLUSTER_ID" \
   --restore-from-timestamp "$RECOVERY_TIMESTAMP" \
-  --wait --output json > artifacts/recovery/pitr-fork.json
+  --wait > /dev/null
 RECOVERY_CLUSTER_ID="$(doctl databases list --format ID,Name,Status --no-header | awk -v name="$RECOVERY_NAME" '$2 == name && $3 == "online" { print $1; exit }')"
 test -n "$RECOVERY_CLUSTER_ID"
+doctl databases get "$RECOVERY_CLUSTER_ID" --format ID,Name,Status,Created --no-header \
+  | tee artifacts/recovery/pitr-fork.txt
 ```
 
 For a retained restore point, set `RECOVERY_NAME` and `RECOVERY_CLUSTER_ID` from the reviewed artifact, then prove the live inventory matches it:
@@ -398,24 +400,33 @@ UPDATED_HOLDS="$(printf '%s\n%s\n' "$EXISTING_HOLDS" "$RECOVERY_NAME" | tr ',' '
 gh variable set PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES --env production --body "$UPDATED_HOLDS"
 ```
 
-For either source, compare the complete database inventory and run the repository-owned restore validation against the fork. The validation is read-only. It reads `DIGITALOCEAN_ACCESS_TOKEN` from the environment, verifies TLS against the fork's own CA certificate, checks every `chase_sets_production_*` context database, and never prints or persists the connection string:
+For either source, compare the complete database inventory and run the repository-owned restore validation against the fork. The validation is read-only. It reads `DIGITALOCEAN_ACCESS_TOKEN` from the environment, verifies TLS against the fork's own CA certificate, checks every `chase_sets_production_*` context database it finds, and never prints or persists the connection string. Run the whole block, including the parentheses: they stop it at the first failure without closing your shell.
 
 ```bash
-doctl databases db list "$SOURCE_CLUSTER_ID" --format Name --no-header | sort \
-  > artifacts/recovery/source-databases.txt
-doctl databases db list "$RECOVERY_CLUSTER_ID" --format Name --no-header | sort \
-  > artifacts/recovery/recovered-databases.txt
-diff --unified artifacts/recovery/source-databases.txt artifacts/recovery/recovered-databases.txt
+(
+  set -euo pipefail
+  doctl databases db list "$SOURCE_CLUSTER_ID" --format Name --no-header | sort \
+    > artifacts/recovery/source-databases.txt
+  doctl databases db list "$RECOVERY_CLUSTER_ID" --format Name --no-header | sort \
+    > artifacts/recovery/recovered-databases.txt
+  diff --unified artifacts/recovery/source-databases.txt artifacts/recovery/recovered-databases.txt
 
-RECOVERY_CA_DIR="$(mktemp -d)"
-node ./scripts/digitalocean-database-restore-drill.mjs validate-recovered \
-  --environment production \
-  --cluster-id "$RECOVERY_CLUSTER_ID" \
-  --ca-path "$RECOVERY_CA_DIR/recovery-ca.pem"
-rmdir "$RECOVERY_CA_DIR"
+  RECOVERY_CA_DIR="$(mktemp -d)"
+  trap 'rm -rf -- "$RECOVERY_CA_DIR"' EXIT
+  node ./scripts/digitalocean-database-restore-drill.mjs validate-recovered \
+    --environment production \
+    --cluster-id "$RECOVERY_CLUSTER_ID" \
+    --ca-path "$RECOVERY_CA_DIR/recovery-ca.pem"
+)
+echo "Recovery validation exit code: $?"
 ```
 
-The command prints the expected and checked database counts and a failure class for each database that did not validate. It exits non-zero with `"result": "failure"` when any database fails, when the counts differ, or when the fork has no production context database. It removes the CA file it wrote, so `rmdir` succeeds.
+Continue only when the exit code is `0` and the record says `"result": "success"`. A non-zero code without a record usually means a `doctl` or `diff` step stopped the block. The two checks cover different things:
+
+- `diff` is what catches a database missing from the fork. The validation counts only the context databases it finds there, so its counts still match when one is missing.
+- The validation connects to each database and, except for `control` and the retired `reputation` database, reads its event-store tables. The record names a failure class for each database that did not validate. It also fails when the fork has no production context database.
+
+The command refuses a `--ca-path` that already exists, and removes the CA file it wrote, also when interrupted.
 
 The official [PostgreSQL fork procedure](https://docs.digitalocean.com/products/databases/postgresql/how-to/fork-clusters/) and [`doctl databases fork` reference](https://docs.digitalocean.com/reference/doctl/reference/databases/fork/) define the provider restoration window and timestamp format. A fork copies the cluster-level databases and users. The monthly **Platform Database Restore Drill** is the supported rehearsal and its artifact is the expected validation shape.
 

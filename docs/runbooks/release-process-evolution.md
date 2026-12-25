@@ -166,13 +166,16 @@ The issue channel is a deduplicated **Production release lock** incident (`notif
 
 The platform ships through the DOKS Helm release, with optional Argo Rollouts proportional exposure when the protected environment enables it. After workloads become ready, the workflow runs synthetic, operator-safe post-deploy checks before advancing the `production` marker. When proportional exposure is disabled these checks protect an ordinary rolling update; when it is enabled, AnalysisTemplate evidence and rollout state add the traffic-split gate.
 
-The post-deploy checks are:
+The Deploy Production job runs these checks, in this order, before it advances the marker:
 
-- Stage 1 production URL smoke: landing host HEAD probe, admin host HEAD probe, and (only when public marketplace is enabled) marketplace host HEAD probe;
-- with proof mode enabled, the authenticated proof-mode [Buy Now Freshness Probe](./guest-buy-now-freshness-probe.md) and the Settlement provider-health probe against the gated proof topology;
-- the immutable release commit and production workflow run recorded in `release-health/v1`.
+1. when `PRODUCTION_DOKS_INGRESS_TARGET` is set, the live hosts answer and their certificates are issued;
+2. the production domains answer;
+3. the served marketplace returns its page but refuses an uninvited registration;
+4. the readiness gate waits until the audited contexts' projection checkpoints reach the event-store head;
+5. the platform smoke check passes and the catalog asset root stays protected;
+6. the `Stage 1 production canary` step gets an answer to a HEAD request from the public host, the admin host and, when one is configured, the first marketplace host.
 
-These checks are post-deploy verification, not random public traffic splitting. They run against the single rolled-out release. Unsafe outcomes (a host that fails its HEAD probe, or a freshness probe in a customer-failure state) block the production marker and leave the workflow evidence behind for fix-forward or rollback readiness. The SLO clause of the Buy Now freshness probe is advisory/warn-mode (issue #1323) until the #1237 numeric SLO/load proof ratifies the budget; see the probe runbook for the warn-versus-gate contract.
+These checks are post-deploy verification, not random public traffic splitting. A failed check blocks the production marker and leaves the workflow evidence behind for fix-forward or rollback readiness. No production check runs the [Buy Now Freshness Probe](./guest-buy-now-freshness-probe.md); Platform Deploy runs it against staging only.
 
 Post-deploy verification runs only when:
 
@@ -180,7 +183,7 @@ Post-deploy verification runs only when:
 - the release-health record names the release commit, workflow run, start, completion, and the recorded decision;
 - no active release lock is set unless this is an emergency release.
 
-When a check fails, recover by fix-forward or by rolling back to the last smoke-verified production release through the emergency-recovery and rollback-readiness workflows, and preserve the release-health record for investigation. Wider capability exposure stays governed by the deterministic rollout controls below, not by a deployment-time traffic split.
+When a check fails, recover by fix-forward or by rolling back to the last smoke-verified production release through the emergency-recovery and rollback-readiness workflows, and preserve the release-health record for investigation. Wider capability exposure is governed by the switches in [Feature Rollout Controls](#feature-rollout-controls).
 
 ## Rolling Delivery Health SLIs
 
@@ -391,17 +394,25 @@ Operators inspect release state from CI evidence, not an in-app dashboard. The `
 
 ## Feature Rollout Controls
 
-The per-subject rollout policy this section used to describe is not available. Nothing in the repository reads a `feature-policy.json` file, and there is no rollout evaluator, account allowlist, account opt-out, percentage cohort or `killSwitchActive` field to set. Do not plan on any of them to limit or abort exposure. [ADR 0019: Feature Flags And Rollout Boundaries](../adr/0019-feature-flags-rollout-boundaries.md) records the accepted direction for product-surface flags: they may gate surfaces at composition edges, but never domain decisions or event semantics. Its flag provider is not implemented either.
+The per-subject rollout policy this section used to describe is not available. Nothing in the repository reads a `feature-policy.json` file, and there is no shared rollout evaluator, account opt-out, percentage cohort or `killSwitchActive` field to set. Do not plan on any of them to limit or abort exposure. [ADR 0019: Feature Flags And Rollout Boundaries](../adr/0019-feature-flags-rollout-boundaries.md) records the accepted direction for product-surface flags: they may gate surfaces at composition edges, but never domain decisions or event semantics. Its flag provider is not implemented either.
 
-The switches that exist:
+These are the main switches, not a complete list. Before you conclude that a capability has none, read its own runbook and policy definitions.
+
+Switches that need no deploy:
+
+- **Outbound channel work.** The `channels.outbound-kill-switch` platform policy holds a whole provider or single connections; see [Channels Pilot Operations](./channels-pilot-operations.md#operator-kill-switch-for-outbound-work).
+- **Wallet adjustments.** `haltNewActions: true` in the `settlement.wallet-adjustment-limits` policy refuses new adjustment requests, approvals and reversals. It does not stop Wallet Funding; see [Money-operations kill switch](./money-operations.md#money-operations-kill-switch).
+- **Request limits.** The `platform-operations.rate-limits` policy tightens limits through an `incidentMultiplier` above 1 or a lower `max` for one surface. It cannot close a surface, and `disabled` turns that surface's limiter off, which loosens it; see [Rate Limit Operations](./rate-limit-operations.md).
+- **Beta admission.** The `public-presence.beta-waves` policy sets how many people each wave invites and the rollout weight paired with it. `abort` halts a paused rollout but withdraws no invitation; see [Beta Wave Exposure](./beta-wave-exposure.md).
+- **Production promotion.** The release lock in [Release Locks](#release-locks) holds production deploys. It does not change what already runs.
+
+Switches that take effect only after a deploy:
 
 - **Environment values.** A capability is opened or closed for a whole environment by a value in `infrastructure/helm/platform/runtime-values.json` or `scripts/render-platform-helm-values.mjs`, for example `CHASE_SETS_CHECKOUT_CLOSED` and `CHASE_SETS_OFFER_LIFECYCLE_OPEN`. Edit the source, re-render with `node scripts/render-platform-helm-values.mjs`, and ship through Platform Deploy; a source edit alone changes nothing at runtime. See [Deployment Transitions](./deployment-transitions.md).
 - **Push-wake kill switches.** See the [kill-switch matrix](./push-wake-rollout-controls.md#kill-switch-matrix).
-- **Outbound channel work.** The `channels.outbound-kill-switch` platform policy; see [Channels Pilot Operations](./channels-pilot-operations.md#operator-kill-switch-for-outbound-work).
-- **Beta admission.** The `public-presence.beta-waves` policy decides who enters beta; see [Beta Wave Exposure](./beta-wave-exposure.md).
-- **Production promotion.** The release lock in [Release Locks](#release-locks) holds production deploys.
+- **Wallet Funding.** Production refuses funding unless `PRODUCTION_WALLET_FUNDING_APPROVED` is `true` and `PRODUCTION_WALLET_FUNDING_REFERENCE` is set. `PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST` limits funding to the listed accounts, but an empty list allows every eligible account. To stop funding, withdraw the approval; do not empty the list. See [Wallet Funding](./money-operations.md#wallet-funding).
 
-None of these selects individual accounts or a percentage of traffic. To abort a rollout, use the switch that owns the capability. A capability without a switch is withdrawn by a release: revert the change, or follow the [rollback procedure](./doks-platform-operations.md#rollback).
+To abort a rollout, use the switch that owns the capability. A capability without a switch is withdrawn by a release: revert the change, or follow the [rollback procedure](./doks-platform-operations.md#rollback).
 
 ## Production Gate Categories
 
