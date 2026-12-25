@@ -55,9 +55,11 @@
   list-style: none;
 }
 
+/* Cards in a row are as tall as the tallest one, so a shorter card keeps its rows at the top. */
 .card {
   display: grid;
   gap: var(--space-3);
+  align-content: start;
   min-width: 0;
   padding: var(--space-4);
   border: 1px solid var(--color-border);
