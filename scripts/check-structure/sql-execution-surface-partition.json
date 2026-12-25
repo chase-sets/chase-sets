@@ -664,7 +664,7 @@
   ],
   "unprovableForm": ["infrastructure/platform-runtime/realtime-stream-limiter.ts"],
   "unresolvedMemberRoots": {
-    "count": 299,
+    "count": 300,
     "fileCounts": {
       "bounded-contexts/auth/features/sessions/api/route.ts": 1,
       "bounded-contexts/auth/support/ucp-support/connector-oauth.ts": 1,
@@ -727,7 +727,7 @@
       "bounded-contexts/inventory/features/channel-sku-links/api/route.ts": 3,
       "bounded-contexts/inventory/features/import-batches/api/ledger-route.ts": 3,
       "bounded-contexts/inventory/features/import-batches/api/route.ts": 4,
-      "bounded-contexts/inventory/features/inventory-items/api/route.ts": 2,
+      "bounded-contexts/inventory/features/inventory-items/api/route.ts": 3,
       "bounded-contexts/inventory/features/inventory-items/api/stock-intake-route.ts": 1,
       "bounded-contexts/inventory/features/recovered-items/api/route.ts": 3,
       "bounded-contexts/inventory/features/restock-decisions/api/route.ts": 2,

@@ -457,7 +457,7 @@ fn SearchForm<'a>(p: Pilot, screen: &'a InventoryScreen) -> impl Render {
             <span class={SearchBox {}}>
                 <SearchGlyph />
                 <input
-                    class={Input}
+                    class={Input {}}
                     id="inventory-search"
                     type="search"
                     name={f.search}
