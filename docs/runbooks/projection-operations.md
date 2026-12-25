@@ -331,3 +331,26 @@ Live production firing/routing and the original staging simulation remain **TODD
 - In production, use natural qualifying state or a separately approved telemetry-only synthetic series. Never inject poison or alter production projection data. Bind count evaluation, sustained firing and the actual received notification to the same rule instance/window; redact addresses, credentials, payloads and individual stream/event/customer identifiers.
 - In staging, approve a bounded simulated blocked condition isolated from customer streams. Record its synthetic identity, expiry, same-lifecycle counts/firing, actual receipt, cleanup and fresh-zero recovery followed by repeated healthy evaluations.
 - Link the redacted artifacts from the implementation PR. If rule, policy, firing, receipt or staging cleanup/recovery evidence is missing, report `INCOMPLETE` naming that leg. SMTP enablement, checked-in config and synthetic PASS are not live delivery evidence.
+
+## Missing Worker Alert
+
+Grafana rules `projection-worker-missing-production` and `projection-worker-missing-staging` fire when no worker in that environment has finished a projection pass for more than 20 minutes, sustained for `2m`. Each environment has its own rule, so one that still reports cannot hide the other. This is the production query:
+
+```promql
+(time() - max(max_over_time(chase_sets_projection_status_observed_timestamp_seconds{environment="production"}[1h]))) or vector(3600)
+```
+
+The value is the age in seconds of the last report. 3600 means there was none in the past hour, or never. Workers publish the metric after each successful pass, also when a group is caught up, so a quiet marketplace keeps reporting. A worker that runs but finishes no pass counts as missing.
+
+The limit must stay above the longest planned stop. In the runs of 2026-12-24 and 2026-12-25, the staging scenario seed held the workers at zero for up to about 9 minutes, and Helm releases took up to 6 minutes in staging and 3 in production. The bootstrap Job of a release may run for almost 15 minutes and the scenario seed for 13. Measure again before you lower the limit, and raise it if either deadline grows. For a longer planned stop, first add a Grafana silence for that alert name and `environment` that ends when the stop should end.
+
+When it fires:
+
+1. Check whether a release, staging advisory run or announced stop is still in progress in that environment.
+2. If API metrics from that environment have also stopped, check the telemetry pipeline first. The workers may be running.
+3. Otherwise read the worker Deployment, its pods and, in staging, its ScaledObject. Zero replicas with an `autoscaling.keda.sh/paused-replicas` annotation means that a seed or bootstrap stopped the workers and did not start them again.
+4. If pods run, look for `worker.runner.failed` and database errors in their logs.
+
+Collect evidence with [Diagnostics](./doks-platform-operations.md#diagnostics), then repair through a normal release or the approved [Rollback](./doks-platform-operations.md#rollback). This alert grants no authority to scale or restart workers by hand. It clears within about a minute of the first finished pass.
+
+The rules are live only after the manual [Shared Host Reconciliation](./observability.md#shared-host-reconciliation).
