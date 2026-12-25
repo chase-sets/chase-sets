@@ -103,6 +103,18 @@ export function normalizeCurrencyCode(value: string): CurrencyCode {
   return normalized;
 }
 
+/** Whether the processor holds exactly the amount this payment asked it for. No reported amount is no match. */
+export function isCapturedInFull(
+  captured: Readonly<{ amount?: string | null; currencyCode?: string | null }>,
+  expected: Readonly<{ amount: string; currencyCode: string }>,
+) {
+  return (
+    !!captured.amount &&
+    compareMoney(captured.amount, expected.amount) === 0 &&
+    captured.currencyCode?.toLowerCase() === expected.currencyCode.toLowerCase()
+  );
+}
+
 export function normalizePaymentStatus(value: string): PaymentStatus {
   switch (value.trim()) {
     case "provider-pending":
