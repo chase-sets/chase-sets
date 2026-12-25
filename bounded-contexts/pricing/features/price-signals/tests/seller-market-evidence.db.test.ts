@@ -13,7 +13,11 @@ import { module as pricingModule } from "../../../index";
 import { buildPricingSellerMarketEvidenceProjectionHandlers } from "../integrations/channels/seller-market-evidence-projection";
 import { readSellerMarketEvidence } from "../read-model/seller-market-evidence-queries";
 import { buildSellerMarketCurve } from "../../repricing-engine/read-model/seller-market-curve";
-import { loadRepricingRoundInputs } from "../../repricing-engine/read-model/queries";
+import {
+  loadRepricingRoundInputs,
+  loadRepricingRoundInputsPage,
+  repricingProductKey,
+} from "../../repricing-engine/read-model/queries";
 import { readSellerMarketNames, type OwnMarketNamesReader } from "../../repricing-engine/read-model/seller-market-names";
 import { economicsNeverResolved } from "../../repricing-engine/tests/round-capture-fixture";
 import { goalDirective } from "../../repricing-engine/tests/curve-objective-fixture";
@@ -582,6 +586,33 @@ describeDb("seller-private market evidence", () => {
     );
     expect(ownRound.sellerMarketCurves?.get("lst_round_ambiguous")?.providerCondition).toBe("Damaged");
     expect(asked).toEqual([{ accountId: "acc_seller_a", products: [ambiguous] }]);
+
+    // A condition the ladder does not order leaves that listing without a curve, and the page still loads.
+    await project(
+      admitted(
+        "acc_seller_a",
+        "req_round_unopened",
+        "2026-10-07T12:30:00.000Z",
+        [
+          { unit: "20.00", soldAt: "2026-10-06T10:00:00.000Z" },
+          { unit: "21.00", soldAt: "2026-10-06T11:00:00.000Z" },
+          { unit: "22.00", soldAt: "2026-10-06T12:00:00.000Z" },
+        ],
+        ["23.00"],
+        "Unopened",
+      ),
+    );
+    const page = await loadRepricingRoundInputsPage(pool, {
+      products: [ambiguous, product],
+      ...capture,
+      sellerMarketNames: async (input) =>
+        input.products.map((named) => ({ ...named, condition: "Unopened", printing: "Normal", language: "English" })),
+    });
+    expect(page.get(repricingProductKey(ambiguous))?.listings.map((row) => row.listingId)).toEqual([
+      "lst_round_ambiguous",
+    ]);
+    expect(page.get(repricingProductKey(ambiguous))?.sellerMarketCurves).toBeUndefined();
+    expect(page.get(repricingProductKey(product))?.sellerMarketCurves?.has("lst_round_a")).toBe(true);
 
     const baselineOnly = await loadRepricingRoundInputs(pool, {
       product,
