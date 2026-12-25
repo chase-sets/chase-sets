@@ -10,11 +10,7 @@ const OUTBOX: &str = include_str!("../../agent-webhook-outbox.ts");
 
 /// A made-up secret of so many characters.
 fn secret(length: usize) -> String {
-    (b'a'..=b'z')
-        .cycle()
-        .take(length)
-        .map(char::from)
-        .collect()
+    (b'a'..=b'z').cycle().take(length).map(char::from).collect()
 }
 
 /// What Node makes of the same secret, body and time. A secret longer than a block of the
@@ -645,7 +641,10 @@ mod sending {
         let (look_up, _) = look_ups(vec![Vec::new()]);
         let hasty = sender(Reach::Loopback, Duration::from_millis(300), &look_up);
         let url = format!("http://127.0.0.1:{port}/");
-        assert_eq!(hasty.post(webhook(&url), &secret(20)).await, Err(Fault::NoReply));
+        assert_eq!(
+            hasty.post(webhook(&url), &secret(20)).await,
+            Err(Fault::NoReply)
+        );
         assert!(told.recv().await.is_some() && told.try_recv().is_err());
         let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let url = format!("http://{}/", closed.local_addr().unwrap());
