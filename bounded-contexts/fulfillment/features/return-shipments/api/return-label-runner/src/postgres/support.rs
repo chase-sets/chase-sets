@@ -395,8 +395,9 @@ async fn request<'a>(
                 }
                 refuse(handler, work, "not-purchased").await
             }
-            // An earlier try may have bought it. The claim lapses, and by then the
-            // purchase reconciliation has attached that label or failed the purchase.
+            // An earlier try may have bought it. The claim lapses and the work is taken up
+            // again, until the purchase reconciliation has attached that label or failed
+            // the purchase.
             _ => Ok(Next::Ends(End::Settled(false))),
         };
     }

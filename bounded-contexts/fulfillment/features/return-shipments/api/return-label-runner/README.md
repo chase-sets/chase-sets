@@ -54,7 +54,10 @@ The support label job differs in these too:
 - A purchase fails at once only when it ended before the label was asked for: no rate for
   the service, or a refusal of the shipment (4xx, but not 408). After anything else, any
   refusal of the label itself included, the purchase stays pending, and the purchase
-  reconciliation finds out what became of it. The incumbent looks for the label at once.
+  reconciliation finds out what became of it: it attaches a label it finds and fails the
+  purchase once that is 30 minutes old. The incumbent looks for the label at once, and
+  fails the purchase at once for some of the label's refusals too, such as one for want of
+  funds.
 - A return and its purchase keep a general sentence about the failure.
 - A pass claims nothing after its first three seconds and asks nothing after five. What
   it did not reach waits for the next.

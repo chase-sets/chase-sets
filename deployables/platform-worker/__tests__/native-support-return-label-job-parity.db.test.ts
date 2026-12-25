@@ -684,7 +684,7 @@ it.skipIf(!config)(
         // An endpoint it could not trust kept it from asking anything.
         expect(easypost.asked()).toEqual([]);
         // The native job and the incumbent's over the same work, each asking EasyPost the same, except that the
-        // incumbent looks for a label whenever it was refused one.
+        // incumbent looks at once for a label it got no answer about.
         const both = async (tag: string) => {
           await comeDue();
           const ran = await probe("support");
@@ -919,7 +919,7 @@ it.skipIf(!config)(
         await turn();
         await alone("l-claimed");
         await native.query(
-          "UPDATE fulfillment_return_shipment_label_operations SET updated_at=now()-interval '10 minutes' WHERE status='pending' AND return_shipment_id IN ('rsh_lost','rsh_gone')",
+          "UPDATE fulfillment_return_shipment_label_operations SET created_at=now()-interval '31 minutes',updated_at=now()-interval '31 minutes' WHERE status='pending' AND return_shipment_id IN ('rsh_lost','rsh_gone')",
         );
         await alone("l-found", "reconciliation");
         await turn();
@@ -990,7 +990,7 @@ const RECEIPTS: string[] = [
   "k-incumbent=- | new back, POST eps_back/buy",
   "k-native-waits=not due",
   "l-unknown=ran 3 0 0 lost:issue:carrier-unreachable gone:issue:carrier-refused-402 unread:issue:context-unreadable | new lost, POST eps_lost/buy, new gone, POST eps_gone/buy | over+requested over+label-ready back+requested back+label-ready lost+requested gone+requested | gone:issue:1:1 lost:issue:1:1 unread:issue:1:1",
-  "l-incumbent=gone:issue:refused unread:issue:error | new lost, POST eps_lost/buy, GET lost, new gone, POST eps_gone/buy, GET gone, GET ?page_size=100",
+  "l-incumbent=unread:issue:error | new lost, POST eps_lost/buy, GET lost, new gone, POST eps_gone/buy, GET gone, GET ?page_size=100",
   "l-claimed=ran 2 2 0 |  |  | gone:issue:2:5 lost:issue:2:5",
   "l-found=ran 2 1 1 gone:not-purchased | GET gone, GET ?page_size=100, GET lost | lost+label-ready | gone:issue:2:5 lost:issue:2:5",
   "l-settled=ran 2 1 0 gone:issue:not-purchased |  | gone+label-purchase-failed | ",

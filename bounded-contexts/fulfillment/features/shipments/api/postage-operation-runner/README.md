@@ -106,6 +106,9 @@ It differs from the incumbent:
   no order, so that one the carrier never answers does not keep the others waiting. The incumbent takes all operations by age.
 - An `ambiguous` purchase that has no key, or that another EasyPost account or mode
   reserved, is not read at all. The incumbent reads it and leaves it.
+- A purchase whose label itself was refused stays `ambiguous` until looks have found no
+  label for 30 minutes. The incumbent closes it at once for some refusals, such as one for
+  want of funds.
 - A stored request that lacks something is closed with one message for all. The incumbent
   names the first thing it lacks, or says that EasyPost did not answer.
 - A shipment that EasyPost lists under the purchase's key but without an id is
