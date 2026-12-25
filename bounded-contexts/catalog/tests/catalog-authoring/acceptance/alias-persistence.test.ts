@@ -966,6 +966,111 @@ describe("Catalog Alias persistence (DB-backed)", () => {
     expect(await secondsFromFirstQueueing()).toBe(2 * 60);
   });
 
+  it("publishes the new words, not the old ones, when an item changes while a pass runs", async () => {
+    const itemId = "cat_display_changing";
+    const revise = (title: string) =>
+      services.items.commandHandler({
+        streamId: `catalog.item-${itemId}`,
+        command: { type: "ReviseCatalogItemMetadata", title: l10n(title) as never, subtitle: null },
+        context,
+      });
+    const publishedTitles = async () =>
+      (
+        await pool.query<{ title: string }>(
+          `SELECT payload->>'title' AS title FROM event_store_events
+           WHERE stream_id = $1 AND event_type = 'catalog.catalog-item.display-identity-resolved'
+           ORDER BY stream_version`,
+          [`catalog.item-${itemId}`],
+        )
+      ).rows.map((row) => row.title);
+    await createCatalogItem(itemId, "First");
+    await drainCatalogProjections();
+    await endDisplayIdentitySettleDelay();
+
+    // The change lands after the projection check, so the row still says "First".
+    await expect(
+      services.items.processDisplayIdentityRecomputeBatch(context, {
+        sourcesAreCurrent: async () => {
+          await revise("Second");
+          return true;
+        },
+      }),
+    ).resolves.toMatchObject({ processed: 0, postponed: 1, failed: 0 });
+    expect(await publishedTitles()).toEqual([]);
+
+    // The change lands after the item was read, just before the append.
+    await drainCatalogProjections();
+    await endDisplayIdentitySettleDelay();
+    await expect(
+      processCatalogItemDisplayIdentityRecomputeBatch(
+        pool,
+        async (input) => {
+          await revise("Third");
+          return services.items.commandHandler(input);
+        },
+        context,
+      ),
+    ).resolves.toMatchObject({ processed: 0, postponed: 1, failed: 0 });
+    expect(await publishedTitles()).toEqual([]);
+    const work = await pool.query<{ status: string; attempts: number; last_error: string | null }>(
+      `SELECT status, attempts, last_error FROM catalog_item_display_identity_recompute_work
+       WHERE catalog_item_id = $1`,
+      [itemId],
+    );
+    expect(work.rows).toEqual([{ status: "pending", attempts: 0, last_error: null }]);
+
+    await drainCatalogProjections();
+    await expect(processItemDisplayIdentityRecompute()).resolves.toMatchObject({ processed: 1, changed: 1 });
+    expect(await publishedTitles()).toEqual(["Third"]);
+  });
+
+  it("does not claim an item that was queued again after it was chosen", async () => {
+    await createCatalogItem("cat_display_requeued", "Requeued");
+    await drainCatalogProjections();
+    await endDisplayIdentitySettleDelay();
+
+    await expect(
+      services.items.processDisplayIdentityRecomputeBatch(context, {
+        sourcesAreCurrent: async () => {
+          await pool.query(`UPDATE catalog_item_display_identity_recompute_work SET updated_at = now()`);
+          return true;
+        },
+      }),
+    ).resolves.toMatchObject({ selected: 1, processed: 0, postponed: 0, failed: 0 });
+  });
+
+  it("keeps a failing item's retry delay when it is queued again, but not beyond 15 minutes", async () => {
+    const itemId = "cat_display_failing_again";
+    await createCatalogItem(itemId, "Failing");
+    await drainCatalogProjections();
+    const queueAgainWithRetryIn = async (retryDelay: string) => {
+      await pool.query(
+        `UPDATE catalog_item_display_identity_recompute_work
+         SET status = 'pending', attempts = 9, last_error = 'append refused',
+           available_at = now() + $2::interval, created_at = now() - interval '1 day'
+         WHERE catalog_item_id = $1`,
+        [itemId, retryDelay],
+      );
+      await enqueueCatalogItemDisplayIdentityRecomputeWork(pool, [itemId], "catalog-item-changed");
+      const work = await pool.query<{ minutes: number; attempts: number; last_error: string | null }>(
+        `SELECT ROUND(EXTRACT(EPOCH FROM available_at - updated_at) / 60)::int AS minutes, attempts, last_error
+         FROM catalog_item_display_identity_recompute_work WHERE catalog_item_id = $1`,
+        [itemId],
+      );
+      return work.rows[0];
+    };
+
+    const kept = { attempts: 9, last_error: "append refused" };
+    expect(await queueAgainWithRetryIn("8 minutes")).toEqual({ minutes: 8, ...kept });
+    expect(await queueAgainWithRetryIn("4 hours")).toEqual({ minutes: 15, ...kept });
+
+    // Finished work forgets the earlier failure.
+    await pool.query(`UPDATE catalog_item_display_identity_recompute_work SET status = 'completed'`);
+    await enqueueCatalogItemDisplayIdentityRecomputeWork(pool, [itemId], "catalog-item-changed");
+    const work = await pool.query(`SELECT attempts, last_error FROM catalog_item_display_identity_recompute_work`);
+    expect(work.rows).toEqual([{ attempts: 0, last_error: null }]);
+  });
+
   it("waits longer after each failure of an item, up to a limit", async () => {
     await createCatalogItem("cat_display_failing", "Failing");
     await drainCatalogProjections();
