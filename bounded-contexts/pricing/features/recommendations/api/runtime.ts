@@ -733,14 +733,23 @@ export function createPricingRecommendationRuntime(
       | Readonly<{ status: "failed"; errorMessage: string }>
       | Readonly<{ status: "unknown" }>
     >();
-    const bulkUpdates: Readonly<{
+    type PriceUpdate = Readonly<{
       recommendationId: string;
       listingId: string;
       priceAmount: string;
       priceCurrencyCode: string;
-    }>[] = [];
+      observedAt: number;
+    }>;
+    // A listing keeps an earlier suggestion of the other kind after it is published or unpublished, so one request
+    // can hold two for it. Only the newest is sent. Rows this request already applied count too, so a rerun
+    // cannot send the older price after the newer one.
+    const priceUpdates: PriceUpdate[] = [];
+    const newestByListingId = new Map<string, PriceUpdate>();
 
-    for (const row of selectedRows) {
+    for (const row of rows) {
+      if (row.status === "dismissed") {
+        continue;
+      }
       if (row.action_type !== "active-listing-price-update" && row.action_type !== "draft-listing-price-update") {
         continue;
       }
@@ -765,13 +774,23 @@ export function createPricingRecommendationRuntime(
         });
         continue;
       }
-      bulkUpdates.push({
+      const update: PriceUpdate = {
         recommendationId: row.recommendation_id,
         listingId: row.listing_id,
         priceAmount: moneyString(Number(row.recommended_list_amount)),
         priceCurrencyCode: row.current_price_currency_code,
-      });
+        observedAt: new Date(row.market_observed_at).getTime(),
+      };
+      priceUpdates.push(update);
+      const newest = newestByListingId.get(update.listingId);
+      if (!newest || update.observedAt > newest.observedAt) {
+        newestByListingId.set(update.listingId, update);
+      }
     }
+
+    const selectedIds = new Set(selectedRows.map((row) => row.recommendation_id));
+    const bulkUpdates = [...newestByListingId.values()].filter((update) => selectedIds.has(update.recommendationId));
+    const outcomeByListingId = new Map<string, PricingMarketplaceListingOutcome>();
 
     if (bulkUpdates.length > 0) {
       jobContext?.throwIfCancelled();
@@ -791,23 +810,31 @@ export function createPricingRecommendationRuntime(
           { signal },
         ),
       );
-      const outcomeByListingId = new Map(bulkResult.items.map((outcome) => [outcome.listingId, outcome] as const));
+      for (const outcome of bulkResult.items) {
+        outcomeByListingId.set(outcome.listingId, outcome);
+      }
+    }
 
-      for (const update of bulkUpdates) {
-        const outcome = outcomeByListingId.get(update.listingId);
-        if (outcome && (outcome.outcome === "applied" || outcome.outcome === "no_op")) {
-          priceUpdateOutcomeByRecommendationId.set(update.recommendationId, {
-            status: "applied",
-            appliedListingId: update.listingId,
-          });
-        } else if (!outcome || outcome.outcome === "unknown") {
-          priceUpdateOutcomeByRecommendationId.set(update.recommendationId, { status: "unknown" });
-        } else {
-          priceUpdateOutcomeByRecommendationId.set(update.recommendationId, {
-            status: "failed",
-            errorMessage: outcome.message ?? "Bulk listing price update did not apply.",
-          });
-        }
+    for (const update of priceUpdates) {
+      const newest = newestByListingId.get(update.listingId)!;
+      const outcome = outcomeByListingId.get(update.listingId);
+      if (update.priceAmount !== newest.priceAmount || update.priceCurrencyCode !== newest.priceCurrencyCode) {
+        priceUpdateOutcomeByRecommendationId.set(update.recommendationId, {
+          status: "failed",
+          errorMessage: "Another recommendation for this listing is newer, so only that one was used.",
+        });
+      } else if (!selectedIds.has(newest.recommendationId) || isSettledPriceOutcome(outcome)) {
+        priceUpdateOutcomeByRecommendationId.set(update.recommendationId, {
+          status: "applied",
+          appliedListingId: update.listingId,
+        });
+      } else if (!outcome || outcome.outcome === "unknown") {
+        priceUpdateOutcomeByRecommendationId.set(update.recommendationId, { status: "unknown" });
+      } else {
+        priceUpdateOutcomeByRecommendationId.set(update.recommendationId, {
+          status: "failed",
+          errorMessage: outcome.message ?? "Bulk listing price update did not apply.",
+        });
       }
     }
 
@@ -876,7 +903,7 @@ export function createPricingRecommendationRuntime(
           const listing = await params.marketplaceListings.readListing(appliedListingId);
           if (!listing || listing.status === "withdrawn") {
             throw new Error(
-              "The listing made from this suggestion was withdrawn. To sell this item, create a new listing.",
+              "The listing made from this recommendation was withdrawn. To sell this item, create a new listing.",
             );
           }
           if (!listingHasPrice(listing, price, row.market_currency) || listing.quantityCap !== quantityCap) {
@@ -1334,6 +1361,10 @@ function pricingRecommendationCommandSnapshot(
     publishedAt: state.publishedAt,
     version,
   };
+}
+
+function isSettledPriceOutcome(outcome: PricingMarketplaceListingOutcome | undefined): boolean {
+  return outcome?.outcome === "applied" || outcome?.outcome === "no_op";
 }
 
 function listingHasPrice(

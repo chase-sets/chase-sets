@@ -284,7 +284,7 @@ describe("applying price recommendations", () => {
     [
       "was withdrawn",
       { price: "17.99", currency: "USD", status: "withdrawn", quantity: 1 },
-      "The listing made from this suggestion was withdrawn. To sell this item, create a new listing.",
+      "The listing made from this recommendation was withdrawn. To sell this item, create a new listing.",
     ],
   ] as const)("does not report a draft that %s", async (_case, existing, lastError) => {
     const f = setup();
@@ -292,5 +292,51 @@ describe("applying price recommendations", () => {
     f.listings.set("lst_pricing_rec_create", { ...existing });
     await expect(f.apply("job_1", "rec_create")).resolves.toEqual({ appliedCount: 0, failedCount: 1 });
     expect(f.state("rec_create")).toMatchObject({ status: "failed", lastError });
+  });
+
+  describe("with two suggestions for one listing", () => {
+    const older = suggestion();
+    const newer = suggestion({
+      recommendationId: "rec_newer",
+      actionType: "draft-listing-price-update",
+      recommendedListAmount: 14.99,
+      observedAt: "2026-12-02T00:00:00.000Z",
+    });
+    const notUsed = "Another recommendation for this listing is newer, so only that one was used.";
+
+    it.each([
+      ["older first", ["rec_active", "rec_newer"]],
+      ["newer first", ["rec_newer", "rec_active"]],
+    ])("applies the newer one and says so on the older, %s", async (_case, selection) => {
+      const f = setup();
+      await f.suggest(older);
+      await f.suggest(newer);
+      await expect(f.apply("job_1", ...selection)).resolves.toEqual({ appliedCount: 1, failedCount: 1 });
+      expect(f.writes).toEqual(["lst_1 14.99 USD"]);
+      expect(f.state("rec_newer")).toMatchObject({ status: "applied", appliedListingId: "lst_1" });
+      expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: notUsed });
+
+      // A second run finds the newer one applied and still does not send the older price.
+      await f.apply("job_1", ...selection);
+      expect(f.writes).toEqual(["lst_1 14.99 USD"]);
+    });
+
+    it("applies both when they suggest the same price", async () => {
+      const f = setup();
+      await f.suggest(older);
+      await f.suggest({ ...newer, recommendedListAmount: 17.99 });
+      await expect(f.apply("job_1", "rec_active", "rec_newer")).resolves.toEqual({ appliedCount: 2, failedCount: 0 });
+      expect(f.writes).toEqual(["lst_1 17.99 USD"]);
+    });
+
+    it("keeps the refusal of the newer one on that row", async () => {
+      const f = setup();
+      await f.suggest(older);
+      await f.suggest(newer);
+      f.refusals.set("lst_1", "Listing not ready.");
+      await expect(f.apply("job_1", "rec_active", "rec_newer")).resolves.toEqual({ appliedCount: 0, failedCount: 2 });
+      expect(f.state("rec_newer").lastError).toBe("Listing not ready.");
+      expect(f.state("rec_active").lastError).toBe(notUsed);
+    });
   });
 });
