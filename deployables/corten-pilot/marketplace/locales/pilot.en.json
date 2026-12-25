@@ -1334,7 +1334,9 @@
     "category_games_unread": "We couldn't load which game each category is in. Reload this page before you choose between categories with the same name."
   },
   "recommendations": {
-    "pages": "Recommendation pages"
+    "pages": "Recommendation pages",
+    "prices_needed": "Check the prices below, then choose again.",
+    "unconfirmed": "We couldn't confirm this one. Check your listing, then try again."
   },
   "health": {
     "intro": "See what a repricing policy does for your listings, then compare it with other pricing goals.",

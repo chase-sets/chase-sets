@@ -47,7 +47,11 @@ const registeredCallers = new Map([
   ],
   [
     "bounded-contexts/pricing/features/recommendations/api/runtime.ts",
-    ["priceCurrencyCode: row.current_price_currency_code", "priceCurrencyCode: row.market_currency"],
+    [
+      "if (!row.current_price_currency_code) {",
+      "priceCurrencyCode: marketCurrency",
+      "listingHasPrice(listing, amount, update.priceCurrencyCode)",
+    ],
   ],
   [
     "bounded-contexts/pricing/features/repricing-engine/api/runtime.ts",
