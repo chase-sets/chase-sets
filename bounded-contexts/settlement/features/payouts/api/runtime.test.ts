@@ -1381,7 +1381,7 @@ describe("settlement payout runtime", () => {
           };
         }
 
-        if (sql.includes("COALESCE(SUM(entry.amount)")) {
+        if (sql.includes("FROM settlement_support_holds support_hold")) {
           return { rows: [{ amount: "12.00" }], rowCount: 1 };
         }
 
@@ -1439,7 +1439,7 @@ describe("settlement payout runtime", () => {
             ],
           };
         }
-        if (sql.includes("COALESCE(SUM(entry.amount)")) {
+        if (sql.includes("FROM settlement_support_holds support_hold")) {
           return { rows: [{ amount: "0.00" }] };
         }
         return { rows: [], rowCount: 0 };
