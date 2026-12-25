@@ -13,9 +13,25 @@ const health = {
   oldestPendingAt: "2026-12-24 12:00:00+00",
   latestFailureMessage: null as string | null,
 };
-const batch = { selected: 3, processed: 2, changed: 1, unchanged: 1, missing: 1, failed: 0 };
+const batch = { selected: 3, processed: 2, changed: 1, unchanged: 1, missing: 1, failed: 0, newFailures: 0 };
+const currentProjection = {
+  projectionName: "catalog-item-projection",
+  targetContextName: "catalog",
+  caughtUp: true,
+  revisionStale: false,
+  state: "caught-up",
+  outstandingEventCount: "0",
+  blockedStreamCount: 0,
+};
 
-function setup(options: Readonly<{ enabled?: boolean; batch?: typeof batch; health?: typeof health }> = {}) {
+function setup(
+  options: Readonly<{
+    enabled?: boolean;
+    batch?: typeof batch;
+    health?: typeof health;
+    projections?: readonly (typeof currentProjection)[];
+  }> = {},
+) {
   type Input = Parameters<typeof catalog.workerJobFactories.createCatalogDisplayIdentityRecomputeRunners>[0] &
     Parameters<typeof catalog.workerJobFactories.createCatalogProviderScopeRefreshRunners>[0] &
     Parameters<typeof catalog.workerJobFactories.createCatalogBulkJobRunners>[0];
@@ -31,8 +47,16 @@ function setup(options: Readonly<{ enabled?: boolean; batch?: typeof batch; heal
       },
     },
   };
+  const projectionGroups = (options.projections ?? [currentProjection]).map((status) => ({
+    projectionName: status.projectionName,
+    targetContextName: status.targetContextName,
+    subscriptionRunners: [],
+    refreshStatus: async () => status,
+    getStatus: () => status,
+  }));
   const input = {
     services,
+    runtime: { services, mountedContexts: [], projectionGroups, subscriptionRunners: [] },
     config: {
       catalogDisplayIdentityRecomputeEnabled: options.enabled ?? true,
       catalogProviderScopeRefreshIntervalMs: null,
@@ -83,13 +107,66 @@ describe("Catalog display identity recompute job", () => {
     expect(job.logger.info).toHaveBeenCalledTimes(3);
   });
 
+  it.each([
+    [
+      "is behind, as during a replay",
+      [{ ...currentProjection, caughtUp: false, state: "behind", outstandingEventCount: "12" }],
+      { state: "behind", outstandingEventCount: "12", blockedStreamCount: 0, revisionStale: false },
+    ],
+    [
+      "has a blocked item",
+      [{ ...currentProjection, caughtUp: false, state: "degraded", blockedStreamCount: 1 }],
+      { state: "degraded", outstandingEventCount: "0", blockedStreamCount: 1, revisionStale: false },
+    ],
+    [
+      "still has to be rebuilt for a new revision",
+      [{ ...currentProjection, revisionStale: true }],
+      { state: "caught-up", outstandingEventCount: "0", blockedStreamCount: 0, revisionStale: true },
+    ],
+    ["is not mounted here", [{ ...currentProjection, projectionName: "catalog-field-projection" }], null],
+  ])("skips the pass without failing while the item projection %s", async (_case, projections, projection) => {
+    const job = setup({ projections });
+
+    await expect(job.runnerFor("proof")!.runOnce()).resolves.toMatchObject({ processed: 0 });
+
+    expect(job.process).not.toHaveBeenCalled();
+    expect(job.logger.info.mock.calls).toEqual([
+      [
+        "Catalog display identity recompute skipped: the catalog item projection is not current.",
+        { type: JOB_ID, projection },
+      ],
+    ]);
+    expect(job.recordScheduledRunnerCompleted).toHaveBeenCalledWith({ runnerName: JOB_ID });
+  });
+
+  it("checks a projection group that Catalog declares", () => {
+    expect(contextManifest.projectionGroups.map(({ projectionName }) => projectionName)).toContain(
+      currentProjection.projectionName,
+    );
+  });
+
   it("is off unless switched on and never runs on the landing profile", () => {
     expect(setup({ enabled: false }).runnerFor("proof")).toBeUndefined();
     expect(setup().runnerFor("landing")).toBeUndefined();
   });
 
-  it("logs the outcome, then fails the runner when items failed", async () => {
-    const failedBatch = { ...batch, processed: 1, failed: 2 };
+  it("does not fail the runner again when items fail the way they did before", async () => {
+    const repeatedBatch = { ...batch, processed: 0, missing: 0, failed: 2 };
+    const failingHealth = { ...health, pendingWithError: 2, latestFailureMessage: "append refused" };
+    const job = setup({ batch: repeatedBatch, health: failingHealth });
+
+    await expect(job.runnerFor("proof")!.runOnce()).resolves.toMatchObject({ processed: 0 });
+
+    expect(job.logger.info).toHaveBeenLastCalledWith("Catalog display identity recompute sweep completed.", {
+      type: JOB_ID,
+      result: repeatedBatch,
+      health: failingHealth,
+    });
+    expect(job.recordScheduledRunnerCompleted).toHaveBeenCalledWith({ runnerName: JOB_ID });
+  });
+
+  it("logs the outcome, then fails the runner when items failed in a new way", async () => {
+    const failedBatch = { ...batch, processed: 1, failed: 3, newFailures: 2 };
     const job = setup({
       batch: failedBatch,
       health: { ...health, pendingWithError: 2, latestFailureMessage: "x".repeat(5000) },
@@ -103,7 +180,7 @@ describe("Catalog display identity recompute job", () => {
         (reason: unknown) => reason as Error,
       );
 
-    expect(error?.message).toContain("Catalog display identity recompute failed for 2 item(s). Latest failure: xxx");
+    expect(error?.message).toContain("Catalog display identity recompute has 2 new failure(s). Latest failure: xxx");
     expect(error!.message.length).toBeLessThan(700);
     const logged = job.logger.info.mock.lastCall?.[1];
     expect(logged).toMatchObject({ result: failedBatch, health: { pendingWithError: 2 } });
