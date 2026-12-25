@@ -10,13 +10,7 @@ export type ProcessorPaymentMethodCategory = "card" | "bank-account" | "platform
 export type ProcessorSavedPaymentReadiness = "ready" | "setup-required" | "removed";
 export type ProcessorThreeDSecureRequest = "automatic" | "any";
 export type ProcessorLiabilityShiftStatus =
-  | "not-requested"
-  | "requested"
-  | "shifted"
-  | "not-shifted"
-  | "attempted"
-  | "authentication-failed"
-  | "unknown";
+  "not-requested" | "requested" | "shifted" | "not-shifted" | "attempted" | "authentication-failed" | "unknown";
 
 export type ProcessorLiabilityShiftOutcome = Readonly<{
   threeDSecureRequested: ProcessorThreeDSecureRequest | null;
@@ -243,12 +237,7 @@ export type CreatedProcessorPayment = Readonly<{
 }>;
 
 export type ProcessorPaymentReconciliationOutcome =
-  | "pending"
-  | "authorized"
-  | "captured"
-  | "failed"
-  | "cancelled"
-  | "unknown";
+  "pending" | "authorized" | "captured" | "failed" | "cancelled" | "unknown";
 
 export type ProcessorPaymentReconciliationResult = Readonly<{
   processorName: PaymentProcessorName;
@@ -299,7 +288,35 @@ export type ProcessorRefundResult = Readonly<{
   amount: string;
   currencyCode: PaymentCurrencyCode;
   status: "succeeded" | "failed" | "cancelled" | "pending" | "unknown";
+  /** Why the processor says the refund failed, as its own code. Absent or null when it gave none. */
+  failureReason?: string | null;
+  /** The processor's record of the money coming back after a failure. Absent or null when it gave none. */
+  failureBalanceTransactionReference?: string | null;
 }>;
+/** One refund the processor lists for a payment, with the identity its metadata carries. */
+export type ProcessorListedRefund = Readonly<{
+  processorRefundReference: string;
+  status: string;
+  refundId: string | null;
+  paymentId: string | null;
+  purpose: string | null;
+}>;
+/**
+ * What the processor holds for one Wallet Funding Refund.
+ *
+ * - `found`: exactly one refund carries this refund's identity.
+ * - `absent`: the processor listed every refund of the payment, to the last page, and none carries
+ *   this refund's id. `refunds` is everything it listed and `evidenceId` names the answer that
+ *   completed the list.
+ * - `indeterminate`: anything else. It is never evidence that the refund does not exist.
+ */
+export type ProcessorRefundLookup =
+  | Readonly<{ outcome: "found"; refund: ProcessorRefundResult }>
+  | Readonly<{ outcome: "absent"; evidenceId: string; refunds: readonly ProcessorListedRefund[] }>
+  | Readonly<{
+      outcome: "indeterminate";
+      reason: "error" | "page-limit" | "malformed" | "duplicate" | "non-advancing" | "identity-mismatch";
+    }>;
 
 export type ProcessorDisputeEvidence = Readonly<{
   customerEmailAddress?: string | null;
@@ -361,6 +378,10 @@ export type PaymentProcessorWebhookEvent = Readonly<{
   processorStatus: string;
   failureCode: string | null;
   failureMessage: string | null;
+  /** Why the processor says a refund failed, as its own code. Only refund events carry it. */
+  refundFailureReason?: string | null;
+  /** The processor's record of a failed refund's money coming back. Only refund events carry it. */
+  refundFailureBalanceTransactionReference?: string | null;
   occurredAt: string;
   providerChargeReference?: string | null;
   chargeDisputed?: boolean | null;
@@ -423,7 +444,7 @@ export interface PaymentProcessorGateway {
     paymentId: ProcessorPaymentId,
   ): Promise<ProcessorPaymentReconciliationResult | null>;
   createRefund(input: CreateProcessorRefundInput): Promise<CreatedProcessorRefund>;
-  retrieveWalletFundingRefund?(input: ProcessorRefundLookupInput): Promise<ProcessorRefundResult | null>;
+  retrieveWalletFundingRefund?(input: ProcessorRefundLookupInput): Promise<ProcessorRefundLookup>;
   submitDisputeEvidence?(input: SubmitProcessorDisputeEvidenceInput): Promise<SubmittedProcessorDisputeEvidence>;
   parseWebhook(
     input: Readonly<{ rawBody: string; signatureHeader: string | null }>,

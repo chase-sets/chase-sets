@@ -12,6 +12,8 @@ export class ProviderAdapterError extends Error {
     public readonly category: ProviderFailureCategory,
     message: string,
     public readonly providerStatus?: number,
+    /** The provider's own machine-readable reason, when it gave one. */
+    public readonly providerCode?: string,
   ) {
     super(message);
     this.name = "ProviderAdapterError";
@@ -31,6 +33,37 @@ export class ProviderTimeoutError extends ProviderAdapterError {
   }
 }
 
+/**
+ * What a processor's answer said when it did not create a refund. Every field is a closed, bounded
+ * value copied from the answer or null; the answer's message text is never part of it.
+ */
+export type ProcessorRefundRejection = Readonly<{
+  httpStatus: number;
+  /** The processor's id for the request that got this answer. */
+  providerRequestId: string | null;
+  type: string | null;
+  code: string | null;
+  messageCode: string | null;
+  declineCode: string | null;
+  param: string | null;
+}>;
+
+/**
+ * The processor answered a refund creation with an error. It says what the answer was, not what it
+ * means: whether the refund will never be made is for the caller to decide from `rejection` and from
+ * what the processor then holds for the payment.
+ */
+export class ProcessorRefundRejectedError extends ProviderAdapterError {
+  public constructor(
+    category: ProviderFailureCategory,
+    message: string,
+    public readonly rejection: ProcessorRefundRejection,
+    providerCode?: string,
+  ) {
+    super(category, message, rejection.httpStatus, providerCode);
+  }
+}
+
 /** Whether the provider answered that it will not do this. Any other failure leaves the outcome unknown. */
 export function isProviderRefusal(error: unknown): boolean {
   const status = error instanceof ProviderAdapterError ? error.providerStatus : undefined;
@@ -40,11 +73,7 @@ export function isProviderRefusal(error: unknown): boolean {
 export type ProviderWebhookEndpoint = "payments" | "settlement" | "channels-ebay-account-deletion";
 
 export type ProviderWebhookFailureClass =
-  | "signature-invalid"
-  | "unknown-event"
-  | "schema-mismatch"
-  | "handler-failure"
-  | "inbox-conflict";
+  "signature-invalid" | "unknown-event" | "schema-mismatch" | "handler-failure" | "inbox-conflict";
 
 export type ProviderWebhookTelemetryEvent = Readonly<{
   endpoint: ProviderWebhookEndpoint;
