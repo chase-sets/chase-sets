@@ -1,7 +1,8 @@
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { describe, expect, it, vi } from "vitest";
-import { createPgPool } from "@chase-sets/event-core-postgres";
+import { createPgPool, createPostgresAggregateSnapshotStore, type PgQueryable } from "@chase-sets/event-core-postgres";
 import {
+  closeMultiContextTestPools,
   createAccountUserTestActor,
   createAdminTestActor,
   createAnonymousTestActor,
@@ -283,5 +284,41 @@ describe("resetMultiContextTestSchemas", () => {
 
     expect(catalogPoolA.resetQueries.length + catalogPoolB.resetQueries.length).toBe(1);
     expect(identityPool.resetQueries).toHaveLength(1);
+  });
+});
+
+describe("snapshot saves that a test left running", () => {
+  it.each([
+    ["resetMultiContextTestSchemas", resetMultiContextTestSchemas],
+    ["closeMultiContextTestPools", closeMultiContextTestPools],
+  ])("lets every save finish, also a refused one, before %s touches the database", async (_name, cleanUp) => {
+    const steps: string[] = [];
+    const finishSaves: (() => void)[] = [];
+    const db: PgQueryable = {
+      query: async () => {
+        const first = finishSaves.length === 0;
+        await new Promise<void>((resolve) => finishSaves.push(resolve));
+        steps.push("save finished");
+        if (first) throw new Error("refused");
+        return { rows: [] };
+      },
+    };
+    const store = createPostgresAggregateSnapshotStore<number>({ db });
+    const save = (streamId: string) => store.save({ streamId, streamVersion: 1, schemaVersion: 1, state: 1 });
+    const touch = async () => {
+      steps.push("database touched");
+      return { rows: [] };
+    };
+
+    const refused = expect(save("counter-1")).rejects.toThrow("refused");
+    const cleanedUp = cleanUp({ context: { query: touch, end: touch } });
+    const startedMeanwhile = save("counter-2");
+    finishSaves[0]!();
+    await refused;
+    finishSaves[1]!();
+    await startedMeanwhile;
+    await cleanedUp;
+
+    expect(steps).toEqual(["save finished", "save finished", "database touched"]);
   });
 });
