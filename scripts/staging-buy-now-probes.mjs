@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+// Runs the guest and account Buy Now probes against the release just deployed to staging and decides
+// whether that release may go on. It imports only Node built-ins because Platform Deploy extracts this
+// one file from the workflow's commit; the probe itself comes from the release in the workspace.
+import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const FLOWS = ["guest", "account"];
+
+function runProbe(args, { cwd }) {
+  const result = spawnSync("pnpm", ["run", "guest-buy-now:freshness-probe", "--", ...args], { cwd, stdio: "inherit" });
+  if (result.error) throw result.error;
+  return result.status ?? result.signal;
+}
+
+function timestamp(now) {
+  return now()
+    .toISOString()
+    .replace(/\.\d{3}Z$/, "Z");
+}
+
+export function runStagingBuyNowProbes(env, { root, probe = runProbe, now = () => new Date(), io = process } = {}) {
+  for (const [name, value] of Object.entries({
+    "the workspace of the deployed release": root,
+    ADMIN_DOMAIN: env.ADMIN_DOMAIN,
+    MARKETPLACE_DOMAIN: env.MARKETPLACE_DOMAIN,
+  })) {
+    if (!value) {
+      io.stderr.write(`Staging Buy Now freshness probes require ${name}.\n`);
+      return 1;
+    }
+  }
+
+  const runKey = `${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`;
+  const startedAt = timestamp(now);
+  // Both flows run before either is judged, so a stopped release still shows the state of each.
+  const runs = FLOWS.map((flow) => {
+    const correlationId = `github-${runKey}-${flow}`;
+    const out = `artifacts/release-health/${flow}-buy-now-freshness-probe.json`;
+    const exit = probe(
+      [
+        ...["--environment", "staging", "--flow", flow],
+        ...["--base-url", `https://${env.MARKETPLACE_DOMAIN}`, "--admin-base-url", `https://${env.ADMIN_DOMAIN}`],
+        ...(flow === "guest" ? ["--guest-email", `guest-buy-now-probe+${runKey}@chasesets.test`] : []),
+        ...["--diagnostic-correlation-id", correlationId, "--out", out],
+      ],
+      { cwd: root },
+    );
+    return { flow, correlationId, exit, path: join(root, out) };
+  });
+  const completedAt = timestamp(now);
+
+  const results = runs.map(({ path, ...run }) => {
+    const evidence = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {};
+    return {
+      ...run,
+      finalState: evidence.finalState ?? "unknown",
+      decision: evidence.promotionDecision ?? "abort",
+      failureReason: evidence.failureReason ?? "unknown",
+      readyLatencyMs: evidence.readyLatencyMs ?? "unknown",
+    };
+  });
+
+  const failed = results.some(({ exit, decision }) => exit !== 0 || decision === "abort");
+  const warned = !failed && results.some(({ decision }) => decision === "warn");
+  const outputs = {
+    started_at: startedAt,
+    completed_at: completedAt,
+    result: failed ? "failure" : "success",
+    promotion_decision: failed ? "abort" : warned ? "warn" : "promote",
+    ...Object.fromEntries(results.map(({ flow, failureReason }) => [`${flow}_failure_reason`, failureReason])),
+  };
+  appendFileSync(
+    env.GITHUB_OUTPUT,
+    Object.entries(outputs)
+      .map(([name, value]) => `${name}=${value}\n`)
+      .join(""),
+  );
+  appendFileSync(
+    env.GITHUB_STEP_SUMMARY,
+    [
+      "## Staging Buy Now freshness probes",
+      "",
+      "| Flow | Final state | Promotion decision | Failure reason | Ready latency (ms) | Correlation id |",
+      "| --- | --- | --- | --- | --- | --- |",
+      ...results.map(
+        ({ flow, finalState, decision, failureReason, readyLatencyMs, correlationId }) =>
+          `| ${[flow, finalState, decision, failureReason, readyLatencyMs, correlationId].join(" | ")} |`,
+      ),
+      "",
+      "How to read this: docs/runbooks/guest-buy-now-freshness-probe.md.",
+      ...(warned
+        ? [
+            "",
+            "WARNING: a flow became ready later than its limit but ended in a safe state. This does not stop the release.",
+          ]
+        : []),
+      "",
+    ].join("\n"),
+  );
+
+  if (failed) {
+    const exits = results.map(({ flow, exit }) => `${flow} exit ${exit}`).join(", ");
+    io.stderr.write(`Staging Buy Now freshness probes stopped the release (${exits}).\n`);
+    return 1;
+  }
+  return 0;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
+  process.exitCode = runStagingBuyNowProbes(process.env, { root: process.argv[2] });
+}
