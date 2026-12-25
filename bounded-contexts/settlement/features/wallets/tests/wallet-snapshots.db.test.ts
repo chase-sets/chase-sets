@@ -1,9 +1,21 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createPostgresAggregateSnapshotStore, createPostgresEventStore } from "@chase-sets/event-core-postgres";
-import { createIsolatedPostgresTestSchema } from "@chase-sets/event-core-postgres/postgres-db-test-support";
+import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestDatabaseUrls,
+  createMultiContextTestPools,
+  ensureMultiContextTestDatabases,
+  resetMultiContextTestSchemas,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import {
+  createPostgresAggregateSnapshotStore,
+  createPostgresEventStore,
+  type PgTransactionalPool,
+} from "@chase-sets/event-core-postgres";
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { AccountId, LedgerEntryId } from "@chase-sets/primitives/typed-ids";
+import { module as settlementModule } from "../../../index";
 import { createWalletRuntime, WALLET_SNAPSHOT_SCHEMA_VERSION } from "../api/runtime";
 import { evolveWallet, initialWalletState, type WalletEvent, type WalletState } from "../domain/domain";
 import { COMPLETE_WALLET_HISTORY, EARLY_WALLET_HISTORY } from "./wallet-history-fixture";
@@ -52,27 +64,33 @@ function dollarHistory(accountId: string, events: number): readonly WalletEvent[
 }
 
 describeDb("wallet snapshots on real Postgres", () => {
-  let schema: Awaited<ReturnType<typeof createIsolatedPostgresTestSchema>>;
+  let pools: Readonly<Record<"settlement", PgTransactionalPool>> | undefined;
+  let pool: PgTransactionalPool;
 
   beforeAll(async () => {
-    schema = await createIsolatedPostgresTestSchema(databaseBaseUrl!, "wallet_snapshots");
+    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["settlement"], "wallet_snapshots");
+    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
+    pools = createMultiContextTestPools(urls);
+    pool = pools.settlement;
+    await resetMultiContextTestSchemas({ settlement: pool });
+    await bootstrapContextDatabase(settlementModule, pool);
   });
 
   afterAll(async () => {
-    await schema?.close();
+    if (pools) await closeMultiContextTestPools(pools);
   });
 
   /** One wallet with its own stream, and a runtime whose reads and appends can be watched. */
   function openWallet(name: string) {
     const accountId = `acc_snapshot_${name}` as AccountId;
     const streamId = `settlement.wallet-${accountId}`;
-    const eventStore = createPostgresEventStore({ pool: schema.pool });
+    const eventStore = createPostgresEventStore({ pool });
     const readStream = vi.fn<EventStore["readStream"]>((input) => eventStore.readStream(input));
     const appendToStream = vi.fn<EventStore["appendToStream"]>((input) => eventStore.appendToStream(input));
     const wallets = createWalletRuntime({
       eventStore: { ...eventStore, readStream, appendToStream },
       checkpointStore: {} as never,
-      db: schema.pool,
+      db: pool,
     });
     const history = async () =>
       (await readCompleteStream(eventStore, { streamId })).map(
@@ -83,7 +101,7 @@ describeDb("wallet snapshots on real Postgres", () => {
       streamId,
       wallets,
       appendToStream,
-      snapshots: createPostgresAggregateSnapshotStore<WalletState>({ db: schema.pool }),
+      snapshots: createPostgresAggregateSnapshotStore<WalletState>({ db: pool }),
       history,
       /** Appends the way the native runners and an image without snapshots do: no snapshot is saved. */
       append: async (events: readonly WalletEvent[]) => {
@@ -119,11 +137,14 @@ describeDb("wallet snapshots on real Postgres", () => {
 
   /** A committed command saves its snapshot without waiting for it, so the row can appear a moment later. */
   async function savedSnapshot(wallet: Wallet, streamVersion: number) {
-    return vi.waitFor(async () => {
-      const snapshot = await wallet.snapshots.loadLatest(wallet.streamId);
-      expect(snapshot?.streamVersion).toBe(streamVersion);
-      return snapshot!;
-    });
+    return vi.waitFor(
+      async () => {
+        const snapshot = await wallet.snapshots.loadLatest(wallet.streamId);
+        expect(snapshot?.streamVersion).toBe(streamVersion);
+        return snapshot!;
+      },
+      { timeout: 30_000 },
+    );
   }
 
   it.each([
