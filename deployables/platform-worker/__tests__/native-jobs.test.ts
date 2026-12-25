@@ -30,8 +30,11 @@ import {
   nativeJobSchedules,
   nativeJobSends,
   nativeJobVariable,
+  nativeJobWaits,
+  validNativeEasyPostAccount,
   validNativeEmail,
   validNativeStripeAccount,
+  type NativeEasyPostAccount,
   type NativeEmail,
   type NativeJobName,
   type NativeJobSchedule,
@@ -48,6 +51,14 @@ const BACKFILL = "marketplace.review-opportunity-backfill";
 const DIGEST = "customer-feedback.attention-digest";
 const LIABILITY = "settlement.liability-reconciliation";
 const DISPATCHER = "settlement.notification-dispatcher";
+const SWEEP = "fulfillment.return-shipment-deadline-sweep";
+const PURCHASES = "fulfillment.return-label-purchase-reconciliation";
+const VOIDS = "fulfillment.postage-label-void-reconciliation";
+const EASYPOST: NativeEasyPostAccount = {
+  apiKey: "EZTK_fixture",
+  apiBaseUrl: "https://easypost.example.test/v2",
+  mode: "test",
+};
 const SES: Extract<NativeEmail, { provider: "amazon-ses" }> = {
   provider: "amazon-ses",
   region: "us-east-1",
@@ -62,6 +73,7 @@ const url = (name: string) =>
 const urls = { catalog: url("catalog"), discovery: url("discovery"), control: url("control") };
 const marketplace = url("marketplace");
 const settlement = url("settlement");
+const fulfillment = url("fulfillment");
 const build = "src-" + "a".repeat(40);
 const jobs = [{ name: RESTORES, intervalMs: 60_000 }] as const;
 const databasesOf = (listed: readonly NativeJobSchedule[]) =>
@@ -72,6 +84,7 @@ const databasesOf = (listed: readonly NativeJobSchedule[]) =>
           ...urls,
           marketplace,
           settlement,
+          fulfillment,
           notifications: url("notifications"),
           "customer-feedback": url("customer_feedback"),
         },
@@ -266,6 +279,52 @@ describe("native scheduled jobs", () => {
     );
   });
 
+  it("gives the host the EasyPost account with a job that asks EasyPost, and never without one", () => {
+    const environment = (name: NativeJobName, easyPost?: NativeEasyPostAccount) => {
+      const listed = [{ name, intervalMs: 300_000 }];
+      const env = categoryHostEnvironment(
+        "/tmp/x/host.sock",
+        categoryHostTargets({ ...urls, marketplace, fulfillment, settlement }, false, [], {}, listed),
+        {},
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        () => true,
+        listed.map((job) => ({ ...job, socket: "/tmp/x/job-0.sock" })),
+        undefined,
+        undefined,
+        easyPost,
+      );
+      return Object.fromEntries(Object.entries(env).filter(([key]) => key.includes("EASYPOST")));
+    };
+    const { apiKey, apiBaseUrl } = EASYPOST;
+    for (const name of [SWEEP, PURCHASES, VOIDS] as const) {
+      expect(environment(name, EASYPOST)).toEqual({
+        NATIVE_EASYPOST_API_KEY: apiKey,
+        NATIVE_EASYPOST_MODE: "test",
+        NATIVE_EASYPOST_API_BASE_URL: apiBaseUrl,
+      });
+      expect(environment(name, { apiKey, mode: "production" })).toEqual({
+        NATIVE_EASYPOST_API_KEY: apiKey,
+        NATIVE_EASYPOST_MODE: "production",
+      });
+      expect(() => environment(name)).toThrow("refused");
+      expect(() => environment(name, { ...EASYPOST, apiKey: "" })).toThrow("refused");
+    }
+    expect(environment(RESTORES, EASYPOST)).toEqual({});
+    // The names the host reads them by.
+    const registry = readFileSync(new URL("../native/src/projections/jobs.rs", import.meta.url), "utf8");
+    expect(registry).toContain('pub const EASYPOST_KEY: &str = "NATIVE_EASYPOST_API_KEY";');
+    expect(registry).toContain('pub const EASYPOST_MODE: &str = "NATIVE_EASYPOST_MODE";');
+    expect(registry).toContain('pub const EASYPOST_BASE: &str = "NATIVE_EASYPOST_API_BASE_URL";');
+    const postal = /pub const POSTAL: &\[&str\] = &\[([^\]]*)\];/u.exec(registry)?.[1];
+    expect([...postal!.matchAll(/"([^"]+)"/gu)].map((match) => match[1])).toEqual(
+      Object.entries(NATIVE_JOBS).flatMap(([name, job]) => ("asksEasyPost" in job ? [name] : [])),
+    );
+  });
+
   it("tells the host how to send email with a job that sends notifications, and never without one", () => {
     const further = { notifications: url("notifications"), "customer-feedback": url("customer_feedback") };
     const environment = (name: NativeJobName, email?: NativeEmail) => {
@@ -371,6 +430,41 @@ describe("native scheduled jobs", () => {
       expect(validNativeStripeAccount({ secretKey: key, apiBaseUrl }), apiBaseUrl).toBe(false);
     for (const secretKey of ["", "sk test", "sk:test", "sk\n", "sk\u00e9"])
       expect(validNativeStripeAccount({ secretKey }), secretKey).toBe(false);
+  });
+
+  it("knows an EasyPost account the host would refuse before it is given one", () => {
+    const valid = (changes: Partial<NativeEasyPostAccount>) => validNativeEasyPostAccount({ ...EASYPOST, ...changes });
+    for (const apiBaseUrl of [
+      undefined,
+      "https://api.easypost.com/v2",
+      "https://api.easypost.com/v2/",
+      "https://easypost.example.test:8443",
+      "http://localhost:4010/v2",
+      "http://127.0.0.1:4010",
+      "http://[::1]:4010/v2",
+    ])
+      expect(valid({ apiBaseUrl }), apiBaseUrl).toBe(true);
+    for (const apiBaseUrl of [
+      "",
+      "api.easypost.com/v2",
+      "http://api.easypost.com/v2",
+      "http://localhost.example.test/v2",
+      "https://user@api.easypost.com/v2",
+      "https://:word@api.easypost.com/v2",
+      "https://api.easypost.com/v2?a=b",
+      "https://api.easypost.com/v2?",
+      "https://api.easypost.com/v2#a",
+      "https://api.easypost.com/v2#",
+      "file:///etc/hosts",
+    ])
+      expect(valid({ apiBaseUrl }), apiBaseUrl).toBe(false);
+    for (const apiKey of ["", "a key", "a:key", "key\n", "k\u00e9y"]) expect(valid({ apiKey }), apiKey).toBe(false);
+  });
+
+  it("runs exactly the jobs that wait on another service beside the host's other passes", () => {
+    const waiting = (Object.keys(NATIVE_JOBS) as NativeJobName[]).filter(nativeJobWaits);
+    expect(waiting.filter((name) => !nativeJobSends(name))).toEqual([SWEEP, PURCHASES, VOIDS]);
+    expect(waiting.filter(nativeJobSends)).toHaveLength(10);
   });
 
   it("takes each job's interval from where its context's own schedule does", () => {
@@ -692,6 +786,7 @@ describe("a job on the native host at boot", () => {
       commitWakes?: boolean;
       jobs?: readonly NativeJobSchedule[];
       stripe?: NativeStripeAccount;
+      easyPost?: NativeEasyPostAccount;
       email?: NativeEmail;
     }>,
   ) => {
@@ -723,6 +818,7 @@ describe("a job on the native host at boot", () => {
         ...urls,
         marketplace: options.marketplaceUrl ?? marketplace,
         settlement,
+        fulfillment,
         notifications: url("notifications"),
         "customer-feedback": url("customer_feedback"),
       },
@@ -730,6 +826,7 @@ describe("a job on the native host at boot", () => {
       logger,
       jobs: listed,
       ...(options.stripe ? { stripe: options.stripe } : {}),
+      ...(options.easyPost ? { easyPost: options.easyPost } : {}),
       ...(options.email ? { email: options.email } : {}),
       ...(options.commitWakes === false ? {} : { commitWakes: () => true }),
       launch: {
@@ -820,6 +917,31 @@ describe("a job on the native host at boot", () => {
     }
   });
 
+  it("takes over a job that asks EasyPost only beside an account the host accepts, apart from the other passes", async () => {
+    if (process.platform === "win32") return;
+    const both = [...jobs, { name: SWEEP, intervalMs: 300_000 }] as const;
+    const served = await start({ jobs: both, easyPost: EASYPOST });
+    expect(served.errors).toEqual([]);
+    expect(Object.keys(served.started.jobRunners)).toEqual([RESTORES, SWEEP]);
+    expect(served.env).toMatchObject({
+      NATIVE_EASYPOST_API_KEY: EASYPOST.apiKey,
+      NATIVE_EASYPOST_MODE: EASYPOST.mode,
+      NATIVE_EASYPOST_API_BASE_URL: EASYPOST.apiBaseUrl,
+    });
+    // A pass that waits on EasyPost holds back no pass of another job, and the other way round.
+    await served.started.jobRunners[SWEEP]!.runOnce().catch(() => undefined);
+    await served.started.jobRunners[RESTORES]!.runOnce().catch(() => undefined);
+    const passes = served.acquired.slice(-2);
+    expect(passes).toEqual([NOTIFICATION_DISPATCH_ADMISSION_LEASE, DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE]);
+    for (const refused of [undefined, { ...EASYPOST, apiBaseUrl: "http://easypost.example.test" }]) {
+      const { started, env, errors } = await start({ jobs: both, ...(refused ? { easyPost: refused } : {}) });
+      expect(Object.keys(started.jobRunners)).toEqual([RESTORES]);
+      expect(Object.keys(env).filter((name) => /EASYPOST|FULFILLMENT/u.test(name))).toEqual([]);
+      expect(errors).toEqual(refusal("host", "easypost", SWEEP));
+      expect(JSON.stringify(errors)).not.toContain("fixture");
+    }
+  });
+
   it("takes over a job that sends notifications only beside a mail account the host accepts", async () => {
     if (process.platform === "win32") return;
     const both = [...jobs, { name: DISPATCHER, intervalMs: 1_000 }] as const;
@@ -878,6 +1000,7 @@ describe("platform-worker native job wiring", () => {
     expect(flat).toContain(
       '...(config.moneyMovement.kind==="stripe"?{stripe:{secretKey:config.moneyMovement.secretKey,',
     );
+    expect(flat).toContain('...(config.postage.kind==="easypost"?{easyPost:{apiKey:config.postage.apiKey,');
   });
 
   it("runs a hosted notification dispatcher in its incumbent's place", () => {

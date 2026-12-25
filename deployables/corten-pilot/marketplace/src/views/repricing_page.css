@@ -410,9 +410,18 @@
 .rules h3 {
   font-size: 1rem;
 }
-.table td .hint {
+.table tbody .hint {
   display: block;
   margin-block-start: var(--space-1);
+  font-weight: 400;
+}
+@media not (--md) {
+  /* A row's listing, at a finger's height. */
+  .listing-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height);
+  }
 }
 @media (--md) {
   .table thead th:first-child {

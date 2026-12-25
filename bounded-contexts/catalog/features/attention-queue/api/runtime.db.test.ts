@@ -123,7 +123,8 @@ async function seedScopes(db: PgQueryable, seed: Seed, lifecycleStatus = "active
   );
 }
 
-async function seedMerges(db: PgQueryable, seed: Seed, status: string) {
+// A stale candidate keeps its observations unless a repeat import superseded it.
+async function seedMerges(db: PgQueryable, seed: Seed, status: string, superseded = false) {
   await db.query(
     `INSERT INTO catalog_merge_candidates
      SELECT ${seedId(seed)}, 'scope-1', $4, NULL,
@@ -132,6 +133,12 @@ async function seedMerges(db: PgQueryable, seed: Seed, status: string) {
             ${seedAt(seed)}, ${seedAt(seed)}, CASE WHEN $4 = 'stale' THEN ${seedAt(seed)} ELSE NULL END
      FROM generate_series(1, $3) AS n`,
     [seed.prefix, seed.start, seed.count, status],
+  );
+  if (status !== "stale" || superseded) return;
+  await db.query(
+    `INSERT INTO catalog_merge_candidate_observations
+     SELECT candidate_id, 'obs-kept' FROM catalog_merge_candidates WHERE candidate_id LIKE $1`,
+    [`${seed.prefix}%`],
   );
 }
 
@@ -339,11 +346,12 @@ describeDb("catalog attention queue PostgreSQL sources", () => {
     await park(db, "unmapped-scope:map-p0002", DEFER_UNTIL);
     await seedMappings(db, { prefix: "map-x-accepted", count: 1, start: "2026-06-01T00:00:00Z" }, "accepted");
     await seedMappings(db, { prefix: "map-x-rejected", count: 1, start: "2026-06-01T00:00:00Z" }, "rejected");
-    // Merge candidates: 201 per queue status, one parked conflict, and every other status.
+    // Merge candidates: 201 per queue status, one parked conflict, one superseded, and every other status.
     await seedMerges(db, { prefix: "merge-c", count: 201, start: "2026-06-01T00:00:00Z" }, "has-conflicts");
     await seedMerges(db, { prefix: "merge-s", count: 201, start: "2026-06-01T00:00:00Z" }, "stale");
     await seedMerges(db, { prefix: "merge-p", count: 1, start: "2026-06-01T00:00:00Z" }, "has-conflicts");
     await park(db, "merge-conflict:merge-p0001");
+    await seedMerges(db, { prefix: "merge-x-superseded", count: 1, start: "2026-06-01T00:00:00Z" }, "stale", true);
     for (const status of ["ready", "promoted", "deferred", "rejected"]) {
       await seedMerges(db, { prefix: `merge-x-${status}`, count: 1, start: "2026-06-01T00:00:00Z" }, status);
     }

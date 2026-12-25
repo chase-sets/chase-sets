@@ -65,6 +65,8 @@ The EasyPost adapter creates shipments from sender and recipient addresses plus 
 
 USPS label refunds are modeled as label void requests. A voided label moves the shipment back to awaiting a label while preserving provider refund metadata on the shipment read model.
 
+EasyPost does not refund USPS First-Class letters and flats ([USPS support and FAQs](https://support.easypost.com/hc/en-us/articles/17409498201869-USPS-Support-and-FAQs)), and a test label can only be refunded within a minute of buying it. On TCGplayer and eBay orders a seller can still give up a label the carrier refuses. The page first says its postage does not come back, the wallet is not credited, and the postage still counts in what the sale earned.
+
 Rebuy after void must use the original Fulfillment shipment `shipping_plan_snapshot`; do not re-evaluate the active Ordering postage policy for the shipment. If the original snapshot required parcel, signature, or insurance, the rebuy path must continue enforcing those requirements even after operators activate a newer Admin postage policy.
 
 EasyPost can complete USPS refunds asynchronously after the void request. EasyPost's [shipping refund](https://docs.easypost.com/docs/shipments/shipping-refund) and [event](https://docs.easypost.com/docs/events) docs describe USPS refund processing as delayed and `refund.successful` as the Event created when a non-instantaneous refund completes. Fulfillment launch proof therefore needs both the synchronous void result and the later EasyPost refund lifecycle callback. The EasyPost adapter normalizes `refund.*` webhook events, including `refund.successful`, into `refund-status` rows in `fulfillment_postage_provider_events`; the launch gate is not satisfied by `label_refund_status` alone.
@@ -87,8 +89,9 @@ When diagnosing a failed label purchase:
 2. Compare buyer shipping option with the committed policy version, parcel-required result, signature-required result, insurance-required result, Shipping Evidence Tier, and policy reasons.
 3. Check the latest postage label operation. A `postage_policy_validation_failed` shipment label error means Fulfillment rejected a non-compliant label request before the provider was called.
 4. If the operation failed with `postage_provider_capability_failure`, confirm whether the provider mode supports the requested bounded capability, such as signature delivery confirmation.
-5. If the operation failed with another provider error, use the provider-neutral shipment id, label id, tracking identifier, provider event id, and redacted provider status fields to investigate in the provider console.
-6. Do not expose `request_json` address contents or `payload_json` provider payloads in tickets, logs, launch evidence, or GitHub issues. Redact provider account internals and private address data.
+5. A purchase the provider refused before buying, such as a bad address or a service without a rate, closes as `failed-safe` with `refused-before-buying`, and the shipment shows the provider's reason. The seller corrects it and buys again. A purchase whose answer never came stays `ambiguous` while the reconciliation job looks for its label. It closes with `provider-not-purchased` when there is none after 30 minutes.
+6. If the operation failed with another provider error, use the provider-neutral shipment id, label id, tracking identifier, provider event id, and redacted provider status fields to investigate in the provider console.
+7. Do not expose `request_json` address contents or `payload_json` provider payloads in tickets, logs, launch evidence, or GitHub issues. Redact provider account internals and private address data.
 
 Use this query shape for support diagnostics when a database check is necessary:
 

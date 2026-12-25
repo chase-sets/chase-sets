@@ -173,7 +173,7 @@ describe("EasyPost postage adapter", () => {
             {
               id: "rate_1",
               carrier: "USPS",
-              service: "USPS_GROUND_ADVANTAGE",
+              service: "GroundAdvantage",
               rate: "4.99",
               currency: "USD",
             },
@@ -187,7 +187,7 @@ describe("EasyPost postage adapter", () => {
         selected_rate: {
           id: "rate_1",
           carrier: "USPS",
-          service: "USPS_GROUND_ADVANTAGE",
+          service: "GroundAdvantage",
           rate: "4.99",
           currency: "USD",
         },
@@ -236,7 +236,7 @@ describe("EasyPost postage adapter", () => {
             {
               id: "rate_1",
               carrier: "USPS",
-              service: "USPS_GROUND_ADVANTAGE",
+              service: "GroundAdvantage",
               rate: "4.99",
               currency: "USD",
             },
@@ -252,7 +252,7 @@ describe("EasyPost postage adapter", () => {
         selected_rate: {
           id: "rate_1",
           carrier: "USPS",
-          service: "USPS_GROUND_ADVANTAGE",
+          service: "GroundAdvantage",
           rate: "4.99",
           currency: "USD",
         },
@@ -286,7 +286,7 @@ describe("EasyPost postage adapter", () => {
         return Response.json({
           id: "shp_provider_1",
           mode: "test",
-          rates: [{ id: "rate_1", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.99", currency: "USD" }],
+          rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" }],
         });
       }
       expect(JSON.parse(String(init?.body))).toEqual({ rate: { id: "rate_1" } });
@@ -296,7 +296,7 @@ describe("EasyPost postage adapter", () => {
         selected_rate: {
           id: "rate_1",
           carrier: "USPS",
-          service: "USPS_GROUND_ADVANTAGE",
+          service: "GroundAdvantage",
           rate: "4.99",
           currency: "USD",
         },
@@ -316,7 +316,7 @@ describe("EasyPost postage adapter", () => {
     const responseFor = (insurance: unknown) => ({
       id: "shp_provider_1",
       mode: "test",
-      selected_rate: { id: "rate_1", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.99", currency: "USD" },
+      selected_rate: { id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" },
       postage_label: { id: "pl_1", label_pdf_url: "https://labels.easypost.test/pl_1.pdf" },
       tracking_code: "940000000000000000",
       ...(insurance === undefined ? {} : { insurance }),
@@ -327,7 +327,7 @@ describe("EasyPost postage adapter", () => {
           return Response.json({
             id: "shp_provider_1",
             mode: "test",
-            rates: [{ id: "rate_1", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.99", currency: "USD" }],
+            rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" }],
           });
         expect(JSON.parse(String(init?.body))).toEqual({ rate: { id: "rate_1" }, insurance: "600.00" });
         return Response.json(responseFor(insurance));
@@ -346,9 +346,7 @@ describe("EasyPost postage adapter", () => {
           ? Response.json({
               id: "shp_provider_1",
               mode: "test",
-              rates: [
-                { id: "rate_1", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.99", currency: "USD" },
-              ],
+              rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" }],
             })
           : Response.json(responseFor(insurance)),
       );
@@ -367,7 +365,7 @@ describe("EasyPost postage adapter", () => {
         ? Response.json({
             id: "shp_provider_1",
             mode: "test",
-            rates: [{ id: "rate_1", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.99", currency: "USD" }],
+            rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" }],
           })
         : Response.json(responseFor(null)),
     );
@@ -382,7 +380,7 @@ describe("EasyPost postage adapter", () => {
         ? Response.json({
             id: "shp_provider_1",
             mode: "test",
-            rates: [{ id: "rate_1", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.99", currency: "USD" }],
+            rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" }],
           })
         : Response.json(responseFor(undefined)),
     );
@@ -511,7 +509,7 @@ describe("EasyPost postage adapter", () => {
         selected_rate: {
           id: "rate_1",
           carrier: "USPS",
-          service: "USPS_GROUND_ADVANTAGE",
+          service: "GroundAdvantage",
           rate: "4.99",
           currency: "USD",
         },
@@ -549,7 +547,7 @@ describe("EasyPost postage adapter", () => {
         selected_rate: {
           id: "rate_1",
           carrier: "USPS",
-          service: "USPS_GROUND_ADVANTAGE",
+          service: "GroundAdvantage",
           rate: "4.99",
           currency: "USD",
         },
@@ -585,7 +583,96 @@ describe("EasyPost postage adapter", () => {
       fetch: fetch as typeof globalThis.fetch,
     });
 
-    await expect(provider.purchaseUspsLabel(sampleRequest)).rejects.toThrow("Invalid address.");
+    await expect(provider.purchaseUspsLabel(sampleRequest)).rejects.toMatchObject({
+      message: "Invalid address.",
+      kind: "provider",
+      nothingBought: true,
+    });
+  });
+
+  it("says nothing was bought only when it failed before the buy", async () => {
+    const failing = (buys: boolean) =>
+      createEasyPostPostageLabelProvider({
+        apiKey: "EZTK_test",
+        fetch: (async (input: RequestInfo | URL) => {
+          if (!buys || String(input).endsWith("/buy")) throw new TypeError("fetch failed");
+          return Response.json({
+            id: "shp_provider_1",
+            mode: "test",
+            rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" }],
+          });
+        }) as typeof globalThis.fetch,
+      });
+    await expect(failing(false).purchaseUspsLabel(sampleRequest)).rejects.toMatchObject({
+      message: "EasyPost did not answer. Nothing was bought.",
+      nothingBought: true,
+    });
+    await expect(
+      failing(true).purchaseUspsLabel({ ...sampleRequest, sender: { ...sampleRequest.sender, city: " " } }),
+    ).rejects.toMatchObject({ message: "City is required.", nothingBought: true });
+    await expect(failing(true).purchaseUspsLabel(sampleRequest)).rejects.not.toHaveProperty("nothingBought", true);
+  });
+
+  it("never waits for a purchase or its lookup without an end", async () => {
+    const waits: [string, boolean][] = [];
+    const provider = createEasyPostPostageLabelProvider({
+      apiKey: "EZTK_test",
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input).split("/").at(-1)!;
+        waits.push([path, init?.signal instanceof AbortSignal]);
+        if (path === "cs_ful_1") return new Response("{}", { status: 404 });
+        return Response.json({
+          shipments: [],
+          id: "shp_provider_1",
+          mode: "test",
+          rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", rate: "4.99", currency: "USD" }],
+          postage_label: { id: "pl_1", label_pdf_url: "https://l.test/1.pdf" },
+          tracking_code: "9400",
+        });
+      }) as typeof globalThis.fetch,
+    });
+    await provider.purchaseUspsLabel(sampleRequest);
+    await provider.recoverPurchasedUspsLabel!({ idempotencyKey: "cs_ful_1" });
+    // A return label is looked up only once, so its purchase is never cut short.
+    await provider.purchaseUspsLabel({ ...sampleRequest, subjectKind: "return-shipment" });
+    expect(waits).toEqual([
+      ["shipments", true],
+      ["buy", true],
+      ["cs_ful_1", true],
+      ["shipments?page_size=100", true],
+      ["shipments", true],
+      ["buy", false],
+    ]);
+  });
+
+  it("finds no label only when the account can be read", async () => {
+    const recover = (list: Response, shipment = new Response("{}", { status: 404 })) =>
+      createEasyPostPostageLabelProvider({
+        apiKey: "EZTK_test",
+        fetch: (async (input: RequestInfo | URL) =>
+          String(input).endsWith("/shipments?page_size=100") ? list : shipment) as typeof globalThis.fetch,
+      }).recoverPurchasedUspsLabel!({ idempotencyKey: "cs_ful_1" });
+    await expect(recover(Response.json({ shipments: [] }))).resolves.toBeNull();
+    await expect(recover(new Response("{}", { status: 404 }))).rejects.toThrow("EasyPost request failed.");
+    await expect(recover(Response.json({}))).rejects.toThrow();
+    const label = { id: "pl_1", label_pdf_url: "https://l.test/1.pdf" };
+    const listed = { id: "shp_1", mode: "test", reference: "cs_ful_1", postage_label: label, tracking_code: "9400" };
+    const others = { ...listed, id: "shp_2", reference: "cs_ful_2" };
+    await expect(recover(Response.json({ shipments: [others] }))).resolves.toBeNull();
+    await expect(recover(Response.json({ shipments: [others, listed] }))).resolves.toMatchObject({
+      providerShipmentId: "shp_1",
+    });
+    const unread = new Response("{}", { status: 500 });
+    await expect(
+      recover(unread, Response.json({ id: "shp_1", mode: "test", postage_label: null })),
+    ).resolves.toBeNull();
+    // An answer that is cut off or is no shipment says nothing about the label.
+    for (const unreadable of [new Response('{"id":"shp_1","postage_'), Response.json(null), Response.json({})]) {
+      await expect(recover(unread, unreadable)).rejects.toThrow("could not be read");
+    }
+    // Bought, though its tracking number is not back yet.
+    const bought = { id: "shp_1", mode: "test", postage_label: label };
+    await expect(recover(unread, Response.json(bought))).rejects.toMatchObject({ capability: "tracking" });
   });
 
   it("fails closed when EasyPost cannot provide the requested USPS service level", async () => {
@@ -599,7 +686,7 @@ describe("EasyPost postage adapter", () => {
             {
               id: "rate_1",
               carrier: "USPS",
-              service: "MEDIA_MAIL",
+              service: "MediaMail",
               rate: "4.99",
               currency: "USD",
             },
@@ -632,8 +719,8 @@ describe("EasyPost postage adapter", () => {
         id: "shp_quote_1",
         mode: "test",
         rates: [
-          { id: "rate_g", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.71", currency: "USD" },
-          { id: "rate_p", carrier: "USPS", service: "PRIORITY", rate: "9.85", currency: "USD" },
+          { id: "rate_g", carrier: "USPS", service: "GroundAdvantage", rate: "4.71", currency: "USD" },
+          { id: "rate_p", carrier: "USPS", service: "Priority", rate: "9.85", currency: "USD" },
         ],
       });
     });
@@ -647,11 +734,42 @@ describe("EasyPost postage adapter", () => {
       providerName: "easypost",
       providerMode: "test",
       carrierName: "USPS",
-      serviceLevel: "USPS_GROUND_ADVANTAGE",
+      serviceLevel: "GroundAdvantage",
       postageAmountCents: 471,
       postageCurrency: "USD",
     });
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["USPS_GROUND_ADVANTAGE", "GroundAdvantage"],
+    ["usps_ground_advantage", "GroundAdvantage"],
+    ["GroundAdvantage", "GroundAdvantage"],
+    ["PRIORITY", "Priority"],
+    ["usps_priority", "Priority"],
+    ["PRIORITY_EXPRESS", "Express"],
+    ["MEDIA_MAIL", "MediaMail"],
+    ["First", "First"],
+    ["usps_first_class_mail", "First"],
+  ])("asks for %s by EasyPost's name %s", async (serviceLevel, service) => {
+    const provider = createEasyPostPostageLabelProvider({
+      apiKey: "EZTK_test",
+      fetch: (async () =>
+        Response.json({
+          id: "shp_quote_3",
+          mode: "test",
+          rates: ["First", "Priority", "Express", "GroundAdvantage", "MediaMail", "LibraryMail"].map((name) => ({
+            id: `rate_${name}`,
+            carrier: "USPS",
+            service: name,
+            rate: "4.71",
+            currency: "USD",
+          })),
+        })) as typeof globalThis.fetch,
+    });
+    await expect(provider.quoteUspsLabel!({ ...sampleRequest, serviceLevel })).resolves.toMatchObject({
+      serviceLevel: service,
+    });
   });
 
   it("never quotes with a live key, and refuses a quote whose shipment is not in test mode", async () => {
@@ -660,7 +778,7 @@ describe("EasyPost postage adapter", () => {
       Response.json({
         id: "shp_quote_2",
         ...(mode ? { mode } : {}),
-        rates: [{ id: "rate_g", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", rate: "4.71", currency: "USD" }],
+        rates: [{ id: "rate_g", carrier: "USPS", service: "GroundAdvantage", rate: "4.71", currency: "USD" }],
       });
     const live = vi.fn(async () => shipment("production"));
     const production = createEasyPostPostageLabelProvider({
@@ -703,7 +821,7 @@ describe("EasyPost postage adapter", () => {
           const shipment: Shipment = {
             id,
             ...(mode ? { mode } : {}),
-            rates: [{ id: "rate_1", carrier: "USPS", service: "USPS_GROUND_ADVANTAGE", ...rate }],
+            rates: [{ id: "rate_1", carrier: "USPS", service: "GroundAdvantage", ...rate }],
           };
           shipments.set(id, shipment);
           return Response.json(shipment);

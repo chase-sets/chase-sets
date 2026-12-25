@@ -216,7 +216,9 @@ pub fn BatchDocumentsPage<'a>(
                                                 <Fold title={t.postage_docs_void()} note={None} open={false}>
                                                     <div class={VoidBody}>
                                                         <p class={Muted}>
-                                                            {if slip.test_label {
+                                                            {if slip.void_without_refund {
+                                                                t.postage_docs_void_hint_no_refund()
+                                                            } else if slip.test_label {
                                                                 t.postage_docs_void_hint_test()
                                                             } else {
                                                                 t.postage_docs_void_hint()
@@ -227,11 +229,18 @@ pub fn BatchDocumentsPage<'a>(
                                                             action={url::PostageDocumentAction { package: package_id, action: "void" }}
                                                         >
                                                             <input type="hidden" name="batch" value={&documents.attempt}>
+                                                            if slip.void_without_refund {
+                                                                <input type="hidden" name="withoutRefund" value="true">
+                                                            }
                                                             <button
                                                                 class={outline()}
                                                                 type="submit"
                                                             >
-                                                                {t.postage_docs_void_confirm()}
+                                                                {if slip.void_without_refund {
+                                                                    t.postage_docs_void_confirm_no_refund()
+                                                                } else {
+                                                                    t.postage_docs_void_confirm()
+                                                                }}
                                                             </button>
                                                         </form>
                                                     </div>

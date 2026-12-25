@@ -1,5 +1,6 @@
 import {
   loadSubscriptionWriterReceipt,
+  restoreZeroSubscriptionRecoveryMarker,
   type ContextProjectionGroup,
   type RefreshedContextProjectionGroupStatus,
 } from "@chase-sets/bounded-context-runtime";
@@ -75,6 +76,8 @@ export type GroupBinding = Readonly<{
   projectionRevision: number;
   /** `reaction` when every member's handlers append to the target, which the host attests; absent means a projection. */
   handlerKind?: "projection" | "reaction";
+  /** The contexts the members' handlers read beside their sources and the target, attested after them in this order. */
+  furtherContextNames?: readonly string[];
   members: readonly ProjectionBinding[];
 }>;
 
@@ -192,7 +195,16 @@ export function writerReceiptCurrent(
   lastGlobalPosition: string,
 ): boolean {
   if (!writer || writer.position !== lastGlobalPosition) return false;
-  return writer.marker === writer.position || (writer.position === "0" && writer.marker === null);
+  return writer.marker === writer.position || zeroMarkerMissing(writer);
+}
+
+/**
+ * Whether a checkpoint still at 0 has lost its marker. The pass may run without it, but
+ * freshness reads that join the marker may not, and the native host writes none until the
+ * checkpoint moves. So the dispatcher restores it.
+ */
+export function zeroMarkerMissing(writer: Readonly<{ position: string; marker: string | null }>): boolean {
+  return writer.position === "0" && writer.marker === null;
 }
 
 /**
@@ -501,6 +513,8 @@ export function createProjectionDispatch(
     check();
     progress.stage = "before";
     const before = await read(true);
+    if (zeroMarkerMissing(before.writer))
+      await bounded(restoreZeroSubscriptionRecoveryMarker(pool, binding.checkpointKey), signal);
     check();
     if (admission.requiredPosition !== undefined && before.position >= admission.requiredPosition)
       return { kind: "satisfied" as const, before, after: before, processed: 0 };

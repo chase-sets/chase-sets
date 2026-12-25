@@ -1,6 +1,6 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { saleCost, saleEarnings, summarizeEarnings, type EarningsPart, type SaleEarnings } from "../domain/earnings";
-import { readSoldLines, readSoldOrders, readTcgplayerConnections } from "../read-model/sales";
+import { readSaleConnections, readSoldOrders } from "../read-model/sales";
 
 export const earningsPeriods = [7, 30, 90] as const;
 export type EarningsPeriod = (typeof earningsPeriods)[number];
@@ -8,6 +8,17 @@ export const defaultEarningsPeriod: EarningsPeriod = 30;
 const pageSize = 20;
 /** The most orders one period is added up from. Past it, the newest are used and the answer says so. */
 export const maxEarningsOrders = 10_000;
+
+/** Costs and fees together show the seller's margins, so the reader must be allowed to see each part. */
+export const saleEarningsPermissions = ["orders.view", "inventory.view", "payouts.view"] as const;
+
+/** The period and first sale a caller asked for, or null when either is not one that can be read. */
+export function earningsPage(asked: number, offset: number) {
+  const days = earningsPeriods.find((period) => period === asked);
+  return days === undefined || !Number.isSafeInteger(offset) || offset < 0 || offset > maxEarningsOrders
+    ? null
+    : { days, offset };
+}
 
 /** What Inventory and Fulfillment know about a sale. Without a host that has them, those parts are unknown. */
 export type SaleEarningsPorts = Readonly<{
@@ -47,7 +58,7 @@ export type SaleEarningsView = Readonly<{
 export type SaleEarningsItem = Omit<SaleEarnings, "gross" | "refund" | "fees" | "postage" | "cost" | "earned"> &
   Readonly<{
     gross: string | null;
-    refund: string;
+    refund: string | null;
     fees: string | null;
     postage: string | null;
     cost: string | null;
@@ -80,36 +91,35 @@ function item(sale: SaleEarnings): SaleEarningsItem {
 export function createSaleEarnings(db: PgQueryable, ports: SaleEarningsPorts): SaleEarningsServices {
   return {
     async read({ tenantId, accountId, days, offset }) {
-      const found = await readSoldOrders(db, accountId, days, maxEarningsOrders + 1);
+      const connections = await readSaleConnections(db, accountId);
+      const found = await readSoldOrders(db, accountId, connections, days, maxEarningsOrders + 1);
       const orders = found.slice(0, maxEarningsOrders);
-      const connections = await readTcgplayerConnections(db, accountId);
-      const sold = await readSoldLines(db, connections, orders);
       const [costs, postage] = await Promise.all([
         ports.readSoldStockCosts?.(
           accountId,
-          sold.flat().filter((line) => line !== null),
+          orders.flatMap(({ lines }) => lines.filter((line) => line !== null)),
         ),
         // A seller who connected again can have labels for one order under both connections.
         ports.readOrderPostage?.({
           tenantId,
           accountId,
-          orders: orders.flatMap((order) =>
-            connections.map((connectionId) => ({
+          orders: orders.flatMap(({ sale }) =>
+            connections[sale.channel].map((connectionId) => ({
               connectionId,
-              providerKey: "tcgplayer",
-              externalOrderReference: order.orderNumber,
+              providerKey: sale.channel,
+              externalOrderReference: sale.orderNumber,
             })),
           ),
         }),
       ]);
-      const sales = orders.map((order, index) => {
-        const paid = (postage?.slice(index * connections.length, (index + 1) * connections.length) ?? []).filter(
-          (cents) => cents !== null,
-        );
+      let asked = 0;
+      const sales = orders.map(({ sale, lines }) => {
+        const labels = postage?.slice(asked, (asked += connections[sale.channel].length)) ?? [];
+        const paid = labels.filter((cents) => cents !== null);
         return saleEarnings(
-          order,
+          sale,
           paid.length ? paid.reduce((total, cents) => total + cents, 0) : null,
-          saleCost(sold[index]!, costs ?? new Map()),
+          saleCost(lines, costs ?? new Map()),
         );
       });
       const total = summarizeEarnings(sales);

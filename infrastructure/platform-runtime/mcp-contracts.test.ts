@@ -189,6 +189,7 @@ describe("MCP service catalog", () => {
     // composition guard.
     const publishedToolNames = [
       "authenticity.get-case-status",
+      "channels.get-sale-earnings",
       "checkout.add-cart-line",
       "checkout.cancel-session",
       "checkout.get-cart",

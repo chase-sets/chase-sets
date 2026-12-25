@@ -233,6 +233,29 @@ describe("multi-source group dispatch", () => {
     } as HostDatabases,
   };
 
+  it("attests the contexts a group's handlers read after its target, and refuses one it cannot name once", () => {
+    const f = fixture();
+    const databases = { ...host.databases, marketplace: database("marketplace") } as HostDatabases;
+    const read = (furtherContextNames: readonly string[], given = databases) =>
+      groupHostFingerprint({ ...host, databases: given, binding: { ...binding, furtherContextNames } });
+    expect(read([])).toBe(f.fingerprint);
+    expect(read(["marketplace"])).toBe(
+      f.fingerprint.replace(" control=", " marketplace=marketplace.public.r@db:5432 control="),
+    );
+    // Not one it already binds, one named twice, or one the worker did not configure.
+    for (const names of [
+      ["ordering"],
+      ["platform-operations"],
+      ["discovery"],
+      ["control"],
+      ["marketplace", "marketplace"],
+      ["catalog"],
+      ["Marketplace"],
+    ])
+      expect(() => read(names), names.join()).toThrow("unavailable");
+    expect(() => read(["marketplace"], host.databases)).toThrow("unavailable");
+  });
+
   it("attests a group that is a reaction as one, and dispatches it only when the worker's group is one too", () => {
     const f = fixture();
     const reaction: GroupBinding = { ...binding, handlerKind: "reaction" };
@@ -289,6 +312,7 @@ describe("multi-source group dispatch", () => {
       token: 1n,
       marker: undefined as null | undefined,
     }));
+    const markerRestores: unknown[] = [];
     const status = (i: number) => ({
       checkpointKey: members[i]!.checkpointKey,
       initialized: true,
@@ -330,7 +354,21 @@ describe("multi-source group dispatch", () => {
       projectionRevision: 1,
       sourceContextNames: [...sources],
       subscriptionRunners: runners,
-      targetPool: { query },
+      targetPool: {
+        query,
+        // Only restoring a lost zero marker opens a transaction here.
+        connect: async () => ({
+          query: async (sql: string, params?: readonly unknown[]) => {
+            if (sql.startsWith("INSERT INTO event_projection_recovery_markers")) {
+              markerRestores.push(params?.[0]);
+              const s = state[members.findIndex((m) => m.checkpointKey === params?.[0])]!;
+              if (s.position === 0n) s.marker = undefined;
+            }
+            return { rows: [] };
+          },
+          release: () => {},
+        }),
+      },
       refreshStatus: async () => ({ storedProjectionRevision: 1, revisionSyncToken: { activeGeneration: "1" } }),
       getStatus: () => ({ subscriptions: members.map((_, i) => status(i)) }),
     } as unknown as ContextProjectionGroup;
@@ -360,7 +398,7 @@ describe("multi-source group dispatch", () => {
     };
     const publish = vi.fn(async () => true);
     const dispatch = createGroupProjectionDispatch({ projectionGroups: [group], binding: bound, port, publish, host });
-    return { state, group, query, fingerprint, apply, port, publish, dispatch };
+    return { state, markerRestores, group, query, fingerprint, apply, port, publish, dispatch };
   }
 
   it("attests the group's line and refuses a binding that is not the worker's own", () => {
@@ -504,10 +542,13 @@ describe("multi-source group dispatch", () => {
     Object.assign(f.state[1]!, { position: 0n, head: 0n, marker: null });
     f.port.run.mockImplementationOnce(async () => f.apply([9n, undefined]));
     await expect(f.dispatch.pass()).resolves.toMatchObject({ kind: "applied", processed: 4 });
+    // Freshness reads join the marker, so the pass restores that member's and no other.
+    expect(f.markerRestores).toEqual([members[1]!.checkpointKey]);
     // Past 0 a member's marker must cover its checkpoint.
-    Object.assign(f.state[1]!, { position: 5n, head: 9n });
+    Object.assign(f.state[1]!, { position: 5n, head: 9n, marker: null });
     await expect(f.dispatch.pass()).rejects.toThrow("handback");
     expect(f.port.run).toHaveBeenCalledTimes(1);
+    expect(f.markerRestores).toHaveLength(1);
   });
 
   it("accepts a member the host did not run only if it has not moved", async () => {
