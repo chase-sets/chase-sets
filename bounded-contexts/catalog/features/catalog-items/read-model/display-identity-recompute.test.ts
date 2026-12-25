@@ -65,7 +65,11 @@ describe("display identity recomputation work", () => {
     const hash = firstDb.persistedWrites[0]?.[7] as string;
 
     const published = commandHandler();
-    const db = recomputeDb({ existingHash: hash, lastPublishedHash: hash });
+    const db = recomputeDb({
+      existingHash: hash,
+      lastPublishedHash: hash,
+      lastPublishedCopy: { language_code: "en", title: "Pikachu 58/102", subtitle: "Base Set" },
+    });
 
     const result = await processCatalogItemDisplayIdentityRecomputeBatch(db, published, {} as never);
 
@@ -92,20 +96,83 @@ describe("display identity recomputation work", () => {
     expect(published).not.toHaveBeenCalled();
     expect(db.persistedWrites).toHaveLength(1);
     expect(queries.filter((sql) => sql.includes("FROM event_store_events") && sql.includes("LIMIT 1"))).toHaveLength(1);
-    // The new hash is recorded, so the next pass can tell without the event
-    // store. No publication time is given, because nothing was published.
+    // The new hash is recorded. No publication time is given, because nothing was published.
     const hash = db.persistedWrites[0]?.[7] as string;
     expect(publicationMarks).toEqual([["cat_1", "en", hash, null]]);
+  });
 
-    const laterQueries: string[] = [];
-    await processCatalogItemDisplayIdentityRecomputeBatch(
-      recomputeDb({ existingHash: hash, lastPublishedHash: hash, queries: laterQueries }),
-      published,
-      {} as never,
-    );
-    expect(published).not.toHaveBeenCalled();
-    expect(laterQueries.filter((sql) => sql.includes("'catalog.catalog-item.display-identity-resolved'"))).toHaveLength(
-      0,
+  it("publishes when other words are public, whatever hash is recorded as published", async () => {
+    const firstDb = recomputeDb({ existingHash: null });
+    await processCatalogItemDisplayIdentityRecomputeBatch(firstDb, commandHandler(), {} as never);
+    const hash = firstDb.persistedWrites[0]?.[7] as string;
+
+    // A slower worker published "Pikachu" later and could not record it.
+    const published = commandHandler();
+    const db = recomputeDb({
+      existingHash: hash,
+      lastPublishedHash: hash,
+      lastPublishedCopy: { language_code: "en", title: "Pikachu", subtitle: "Base Set" },
+    });
+
+    await expect(processCatalogItemDisplayIdentityRecomputeBatch(db, published, {} as never)).resolves.toMatchObject({
+      changed: 1,
+      unchanged: 0,
+    });
+    expect(published).toHaveBeenCalledTimes(1);
+  });
+
+  it("records what it published even when the stored row has taken newer words since", async () => {
+    const queries: string[] = [];
+    const db = recomputeDb({ existingHash: null, queries });
+
+    await processCatalogItemDisplayIdentityRecomputeBatch(db, commandHandler(), {} as never);
+
+    const record = queries.find((sql) => sql.includes("SET last_published_display_identity_hash"))!;
+    expect(record).not.toContain("AND display_identity_hash =");
+  });
+
+  it.each([
+    ["checks the item once more when it published after losing its claim", true, 1],
+    ["leaves the item alone when it lost its claim and published nothing", false, 0],
+  ])("%s", async (_case, publishes, requeues) => {
+    const queries: string[] = [];
+    const db = recomputeDb({
+      existingHash: null,
+      queries,
+      ...(publishes
+        ? {}
+        : { lastPublishedCopy: { language_code: "en", title: "Pikachu 58/102", subtitle: "Base Set" } }),
+    });
+
+    await processCatalogItemDisplayIdentityRecomputeBatch(db, commandHandler(), {} as never, {
+      afterPersist: async () => db.takeOver(),
+    });
+
+    const requeue = queries.filter((sql) => sql.includes("reason = 'repair'"));
+    expect(requeue).toHaveLength(requeues);
+    // An item that is already waiting keeps its place.
+    if (requeues) expect(requeue[0]).toContain("status <> 'pending'");
+  });
+
+  it.each([
+    [13, { postponed: 1, failed: 0, newFailures: 0 }],
+    [14, { postponed: 0, failed: 1, newFailures: 1 }],
+  ])("after %i postponements in its record, putting an item back again gives %o", async (postponements, outcome) => {
+    const writes: unknown[][] = [];
+    const db = recomputeDb({
+      existingHash: null,
+      postponements,
+      pendingWrites: writes,
+      versions: { row: "3", input: "4", stream: "4" },
+    });
+
+    await expect(
+      processCatalogItemDisplayIdentityRecomputeBatch(db, commandHandler(), {} as never),
+    ).resolves.toMatchObject(outcome);
+
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.[2]).toBe(
+      outcome.failed ? "Postponed too many times: the item's row has not taken its newest change." : undefined,
     );
   });
 
@@ -176,6 +243,7 @@ describe("display identity recomputation work", () => {
     // Waiting is not a failure: the attempt is not counted and no error is written.
     const postponed = queries.at(-1)!.replace(/\s+/g, " ");
     expect(postponed).toContain("attempts = GREATEST(attempts - 1, 0)");
+    expect(postponed).toContain("postponements = postponements + 1");
     expect(postponed).not.toContain("last_error");
   });
 
@@ -655,6 +723,9 @@ function recomputeDb(options: {
   queries?: string[];
   claimRowCount?: number;
   lastError?: string | null;
+  postponements?: number;
+  /** The values of each write that puts work back, whether postponed or failed. */
+  pendingWrites?: unknown[][];
   work?: { status: "pending" | "running"; ageMinutes: number };
   versions?: { row: string; input: string; stream: string };
 }) {
@@ -703,7 +774,12 @@ function recomputeDb(options: {
           return { rows: [], rowCount: 0 };
         }
         Object.assign(work, { status: "running", ageMinutes: 0, claimedAt: "claimed-by-this-worker" });
-        return { rows: [{ claimed_at: work.claimedAt, last_error: options.lastError ?? null }] as T[], rowCount: 1 };
+        const claim = {
+          claimed_at: work.claimedAt,
+          last_error: options.lastError ?? null,
+          postponements: options.postponements ?? 0,
+        };
+        return { rows: [claim] as T[], rowCount: 1 };
       }
 
       if (sql.includes("SET status = 'completed'")) {
@@ -715,6 +791,7 @@ function recomputeDb(options: {
 
       if (sql.includes("SET status = 'pending'")) {
         statusUpdates.push("failed");
+        options.pendingWrites?.push([...(params ?? [])]);
         const rowCount = holdsClaim(sql, params) ? 1 : 0;
         if (rowCount) work.status = "pending";
         return { rows: [], rowCount };

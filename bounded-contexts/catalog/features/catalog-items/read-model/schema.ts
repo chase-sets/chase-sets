@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS catalog_item_display_identity_recompute_work (
   source_recorded_at timestamptz NULL,
   status text NOT NULL DEFAULT 'pending',
   attempts integer NOT NULL DEFAULT 0,
+  postponements integer NOT NULL DEFAULT 0,
   last_error text NULL,
   available_at timestamptz NOT NULL DEFAULT now(),
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -180,6 +181,7 @@ ALTER TABLE catalog_item_display_identity_recompute_work
   ADD COLUMN IF NOT EXISTS source_stream_id text NULL,
   ADD COLUMN IF NOT EXISTS source_recorded_at timestamptz NULL,
   ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS postponements integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS last_error text NULL,
   ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT now(),
   ADD COLUMN IF NOT EXISTS completed_at timestamptz NULL;
