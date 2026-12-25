@@ -2268,12 +2268,10 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
     async reconcileSavedCheckoutInstruments(params, context) {
       const accountId = normalizeRequiredText(params.accountId, "Account is required.") as AccountId;
       const instruments = await listSavedCheckoutInstruments(deps.db, accountId);
+      const { answered, failure } = await lookUpSavedPaymentMethods(deps.processorGateway, instruments);
       let updated = 0;
       let removed = 0;
-      for (const instrument of instruments.filter(
-        (entry) => entry.provider_reference && entry.readiness !== "removed",
-      )) {
-        const providerMethod = await deps.processorGateway.retrieveSavedPaymentMethod(instrument.provider_reference);
+      for (const { instrument, providerMethod } of answered) {
         if (!providerMethod || providerMethod.removed) {
           await markSavedCheckoutInstrumentRemoved(deps.db, { accountId, instrumentId: instrument.instrument_id });
           removed += 1;
@@ -2302,6 +2300,8 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       if (updated > 0) {
         await publishCheckoutAffordances(accountId, context);
       }
+      // The methods that were answered are saved; the caller still learns the refresh was incomplete.
+      if (failure) throw failure.reason;
       return { checked: instruments.length, updated, removed };
     },
     async createAccountPayment(params, context) {
@@ -3425,6 +3425,13 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 const request = state.refundRequests.find((entry) => entry.refundId === refundId);
                 const refundStreamId = `payments.refund-${refundId}`;
                 const { state: refund } = await refundRepository.load(refundStreamId);
+                // The processor can report a refund before its request is recorded here.
+                if (!request && refund.refundId === null) {
+                  throw new PaymentsDomainError(
+                    "Payment webhook refund request was not found.",
+                    "payment_webhook_target_not_ready",
+                  );
+                }
                 // Order matters: the Payment allocates the refund in the supplied order.
                 if (
                   !request ||
@@ -3727,3 +3734,20 @@ type ReconcileOrderPaymentBeforeDeadline = (
   order: Readonly<{ orderId: string; buyerAccountId: string; paymentId?: string }>,
   context: EventStoreContext,
 ) => Promise<"captured" | "not-captured" | "capture-not-recorded">;
+
+/** Asks for all of an account's saved methods at once, so one without an answer does not hold up the rest. */
+async function lookUpSavedPaymentMethods(
+  gateway: PaymentProcessorGateway,
+  instruments: readonly SavedCheckoutInstrumentRow[],
+) {
+  const active = instruments.filter((entry) => entry.provider_reference && entry.readiness !== "removed");
+  const lookups = await Promise.allSettled(
+    active.map((entry) => gateway.retrieveSavedPaymentMethod(entry.provider_reference)),
+  );
+  return {
+    answered: lookups.flatMap((lookup, index) =>
+      lookup.status === "fulfilled" ? [{ instrument: active[index]!, providerMethod: lookup.value }] : [],
+    ),
+    failure: lookups.find((lookup) => lookup.status === "rejected"),
+  };
+}
