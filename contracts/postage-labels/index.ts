@@ -17,6 +17,9 @@ export class PostageLabelProviderError extends Error {
   readonly providerMode: PostageProviderMode | null;
   /** Whether it is certain that no label was bought. False when one may have been. */
   readonly nothingBought: boolean;
+  /** The provider's own error code. Unlike the message, which can repeat an address, it may be logged. */
+  readonly providerCode: string | null;
+  readonly httpStatus: number | null;
 
   constructor(input: {
     kind: PostageLabelProviderErrorKind;
@@ -25,6 +28,8 @@ export class PostageLabelProviderError extends Error {
     providerName?: string | null;
     providerMode?: PostageProviderMode | null;
     nothingBought?: boolean;
+    providerCode?: string | null;
+    httpStatus?: number | null;
     cause?: unknown;
   }) {
     super(input.message, { cause: input.cause });
@@ -39,6 +44,8 @@ export class PostageLabelProviderError extends Error {
     this.providerName = input.providerName ?? null;
     this.providerMode = input.providerMode ?? null;
     this.nothingBought = input.nothingBought ?? false;
+    this.providerCode = input.providerCode ?? null;
+    this.httpStatus = input.httpStatus ?? null;
   }
 }
 

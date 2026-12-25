@@ -47,8 +47,15 @@ export function createOrderingOrderRuntimeForTest(
       shippingRatesResolver?: () => Promise<ShippingRates>;
     }>,
 ) {
+  const { eventStore } = deps;
   return createOrderingOrderRuntime({
     ...deps,
+    // A store without transactions of its own appends directly; a Postgres store keeps its own methods.
+    eventStore: {
+      appendToStreamInTransaction: (_client, input) => eventStore.appendToStream(input),
+      readStreamInTransaction: (_client, input) => eventStore.readStream(input),
+      ...eventStore,
+    },
     inventoryCleanupAuthority: deps.inventoryCleanupAuthority ?? { kind: "not-mounted" },
     shippingRatesResolver: deps.shippingRatesResolver ?? (async () => defaultShippingRates),
   });
@@ -155,7 +162,7 @@ export function createSupplyDb(resolver: (params: readonly unknown[] | undefined
       source_reference_id: string;
       buyer_account_id: string;
       order_ids: string[];
-      status: "pending" | "created";
+      status: "pending" | "created" | "compensating";
     }
   >();
 
@@ -189,14 +196,14 @@ export function createSupplyDb(resolver: (params: readonly unknown[] | undefined
         sourceClaims.set(sourceClaimKey, {
           ...claim,
           order_ids: JSON.parse(String(params?.[3])) as string[],
-          status: "created",
+          status: sql.includes("SET status = 'compensating'") ? "compensating" : "created",
         });
         return { rows: [], rowCount: 1 };
       }
 
       if (sql.includes("DELETE FROM ordering_order_source_claims")) {
         const claim = sourceClaims.get(sourceClaimKey);
-        if (claim?.buyer_account_id === String(params?.[2]) && claim.status === "pending") {
+        if (claim?.buyer_account_id === String(params?.[2]) && claim.status === "compensating") {
           sourceClaims.delete(sourceClaimKey);
           return { rows: [], rowCount: 1 };
         }
@@ -207,7 +214,7 @@ export function createSupplyDb(resolver: (params: readonly unknown[] | undefined
         const claim = sourceClaims.get(sourceClaimKey);
         if (
           sql.includes("FOR UPDATE") &&
-          (claim?.status !== "pending" ||
+          (claim?.status !== (sql.includes("status = 'compensating'") ? "compensating" : "pending") ||
             claim.buyer_account_id !== String(params?.[2]) ||
             JSON.stringify(claim.order_ids) !== String(params?.[3]))
         ) {

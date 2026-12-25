@@ -15,18 +15,19 @@ import {
 } from "../domain/responsibility";
 import type { RemedyCasePresentation, RemedyExecution } from "../domain/remedy";
 import { remedyApprovalExpired, type RemedyApprovalWorkflow } from "../domain/remedy-approval";
-import { projectCustomerRemedyStatus, type CustomerRemedyStatusProjection } from "../domain/domain";
+import {
+  supportRequestDetailForParty,
+  supportRequestForParty,
+  type SupportParty,
+  type SupportRequestPartyDetailRow,
+  type SupportRequestPartyRow,
+} from "./party-request";
 
-export type CustomerSupportRequestListRow = SupportRequestListRow &
-  Readonly<{
-    customerRemedyStatus: CustomerRemedyStatusProjection | null;
-    nextDeadline: string | null;
-  }>;
+export type CustomerSupportRequestListRow = SupportRequestPartyRow & Readonly<{ nextDeadline: string | null }>;
 
-function customerListRow(row: SupportRequestListRow, role: "buyer" | "seller"): CustomerSupportRequestListRow {
+function customerListRow(row: SupportRequestListRow, role: SupportParty): CustomerSupportRequestListRow {
   return {
-    ...row,
-    customerRemedyStatus: projectCustomerRemedyStatus(row, role),
+    ...supportRequestForParty(row, role),
     nextDeadline: row.seller_response_due_at ?? row.support_review_due_at ?? row.seller_condition_attestation_due_at,
   };
 }
@@ -611,7 +612,11 @@ export async function getSupportRequestById(
   return result.rows[0] ?? null;
 }
 
-export async function getAccountSupportRequest(
+/**
+ * The whole stored case, once `accountId` is known to be its buyer or seller.
+ * For the server's own decisions; `getAccountSupportRequest` is what a party reads.
+ */
+export async function findAccountSupportRequestRecord(
   db: PgQueryable,
   supportRequestId: string,
   accountId: string,
@@ -624,11 +629,19 @@ export async function getAccountSupportRequest(
   );
 
   const row = result.rows[0];
+  return row ? withCompatibleResolution(row) : null;
+}
+
+export async function getAccountSupportRequest(
+  db: PgQueryable,
+  supportRequestId: string,
+  accountId: string,
+): Promise<SupportRequestPartyDetailRow | null> {
+  const row = await findAccountSupportRequestRecord(db, supportRequestId, accountId);
   if (!row) return null;
-  const compatible = withCompatibleResolution(row);
-  return compatible.seller_account_id === accountId && compatible.buyer_account_id !== accountId
-    ? withoutBuyerReturnLabel(compatible)
-    : compatible;
+  return row.seller_account_id === accountId && row.buyer_account_id !== accountId
+    ? supportRequestDetailForParty(withoutBuyerReturnLabel(row), "seller")
+    : supportRequestDetailForParty(row, "buyer");
 }
 
 export async function getSupportOperationsRequest(
