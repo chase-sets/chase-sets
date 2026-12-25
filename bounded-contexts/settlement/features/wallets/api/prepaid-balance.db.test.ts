@@ -817,6 +817,7 @@ describeDb("Prepaid Balance on real Postgres", () => {
         return real.creditPrepaidFunding(params, eventContext);
       }) as typeof real.creditPrepaidFunding,
       commitPrepaidRefund: real.commitPrepaidRefund,
+      creditPrepaidRefundFailure: real.creditPrepaidRefundFailure,
       recordPrepaidDisputeLost: real.recordPrepaidDisputeLost,
       loadWalletState: real.loadWalletState,
     };
