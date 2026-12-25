@@ -20,7 +20,7 @@ import type {
 import { policyControls } from "./policy-controls";
 import { repricingGoalLabel } from "./policy-copy";
 
-export type PolicyCategory = Readonly<{ id: string; name: string }>;
+export type PolicyCategory = Readonly<{ id: string; label: string }>;
 export const editorCopy = (key: string) => t(`pricing.features.repricingPolicies.ui.editor.${key}`);
 export const controlItems = (options: Record<string, { copyKey: string }>) =>
   Object.entries(options).map(([value, option]) => ({ value, label: t(option.copyKey) }));
@@ -131,7 +131,7 @@ export function PolicyScopeFields({
       {value.kind === "catalog-filter" ? (
         <CheckboxGroup
           label={editorCopy("scope.categories")}
-          items={categories.map(({ id, name }) => ({ value: id, label: name }))}
+          items={categories.map(({ id, label }) => ({ value: id, label }))}
           values={[...value.categoryIds]}
           onValuesChange={(categoryIds) => onChange({ ...value, categoryIds })}
         />
@@ -183,7 +183,7 @@ export function PolicyConditionFields({
         <Select
           label={label}
           placeholder={editorCopy("choose")}
-          items={categories.map(({ id, name }) => ({ value: id, label: name }))}
+          items={categories.map(({ id, label }) => ({ value: id, label }))}
           value={value.categoryId}
           onValueChange={(categoryId) => onChange({ ...value, categoryId })}
         />

@@ -1011,8 +1011,10 @@ describe("realtime outbox", () => {
     };
 
     await expect(pruneExpiredRealtimePatchesWithAdvisoryLock(db, "42")).resolves.toBe(3);
-    expect(calls[0].sql).toContain("pg_try_advisory_lock");
-    expect(calls[0].sql).toContain("pg_advisory_unlock");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].sql).toContain("pg_try_advisory_xact_lock($1::bigint)");
+    expect(calls[0].sql).not.toContain("pg_try_advisory_lock");
+    expect(calls[0].sql).not.toContain("pg_advisory_unlock");
     expect(calls[0].params).toEqual(["42"]);
   });
 
@@ -1036,6 +1038,45 @@ describe("realtime outbox", () => {
       contextName: "discovery",
       deletedCount: 2,
     });
+  });
+
+  it("keeps sweeping the other contexts when one fails, and retries the failed one next time", async () => {
+    const failure = new Error("delete failed");
+    let discoveryFails = true;
+    const healthy = { query: async () => ({ rows: [{ deleted_count: 2 }] }) };
+    const failing = {
+      query: async () => {
+        if (discoveryFails) throw failure;
+        return { rows: [{ deleted_count: 5 }] };
+      },
+    };
+    const pruned: string[] = [];
+    const errors: unknown[] = [];
+    const streamErrors: unknown[] = [];
+    const sweeper = createRealtimeRetentionSweeper({
+      stores: [
+        { contextName: "catalog", db: healthy },
+        { contextName: "discovery", db: failing },
+        { contextName: "inventory", db: healthy },
+      ],
+      intervalMs: 60_000,
+      onError: (error) => errors.push(error),
+      observer: {
+        retentionPruned: (event) => pruned.push(`${event.contextName}:${event.deletedCount}`),
+        streamError: (event) => streamErrors.push(event),
+      },
+    });
+    sweeper.stop();
+
+    await sweeper.sweep();
+    expect(pruned).toEqual(["catalog:2", "inventory:2"]);
+    expect(errors).toEqual([failure]);
+    expect(streamErrors).toEqual([{ connectionKey: "retention-sweeper:discovery", error: failure }]);
+
+    discoveryFails = false;
+    await sweeper.sweep();
+    expect(pruned).toEqual(["catalog:2", "inventory:2", "catalog:2", "discovery:5", "inventory:2"]);
+    expect(errors).toHaveLength(1);
   });
 
   it("can run projection updates and outbox writes in one transaction", async () => {

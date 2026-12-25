@@ -8,6 +8,7 @@ import type { MarketplaceListingFeeLock } from "../domain/fee-lock";
 import type { ListingEvidenceRequirementSnapshot } from "../domain/evidence-requirement-snapshot";
 import type { ListingEvidenceReadinessCode } from "../domain/listing-evidence-readiness";
 import type { InventoryCapacityRecoveryBlock, ListingPauseReason } from "../domain/domain";
+import type { MarketplaceCatalogPicture } from "../domain/catalog-picture";
 
 export type MarketplaceListingPhotoAssetRole = "source" | "thumbnail" | "search-card" | "catalog-detail";
 
@@ -99,6 +100,8 @@ export interface MarketplaceListingListItem {
   max_units_per_customer_account?: number | null;
   evidence_requirements: ListingEvidenceRequirementSnapshot | null;
   evidence: readonly MarketplaceListingPhoto[];
+  /** The catalog's reference picture of the item, never a photo of the seller's. */
+  catalog_picture?: MarketplaceCatalogPicture | null;
   status: string;
   pause_reason?: ListingPauseReason | null;
   inventory_capacity_recovery_block?: InventoryCapacityRecoveryBlock | null;

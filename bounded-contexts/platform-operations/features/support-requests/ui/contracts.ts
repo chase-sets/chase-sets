@@ -1,10 +1,10 @@
 import type { SupportFlowDefinition } from "../domain/flow-catalog";
 import type { SupportRemedyOffer } from "../domain/remedy-offer";
+import type { SupportRequestPartyDetailRow } from "../read-model/party-request";
 import type {
   CustomerSupportRequestListRow,
   SupportOperationsRequestDetailRow,
   SupportOperationsRequestListRow,
-  SupportRequestDetailRow,
   SupportRequestListRow,
 } from "../read-model/queries";
 import type { SupportFlowDetail, SupportParticipantPolicy } from "../api/support-flow-projection";
@@ -33,9 +33,9 @@ export type SupportOrderLookup = Readonly<{
 export type SupportRequestListItem = SupportRequestListRow;
 export type SupportOperationsRequestListItem = SupportOperationsRequestListRow;
 export type CustomerSupportRequestListItem = CustomerSupportRequestListRow;
-export type SupportRequestDetail = SupportRequestDetailRow;
+export type SupportRequestDetail = SupportRequestPartyDetailRow;
 export type SupportOperationsRequestDetail = SupportOperationsRequestDetailRow;
-export type SupportRequestDetailResponse = SupportRequestDetailRow & Readonly<{ flow: SupportFlowDetail }>;
+export type SupportRequestDetailResponse = SupportRequestPartyDetailRow & Readonly<{ flow: SupportFlowDetail }>;
 export type SupportOperationsRequestDetailResponse = SupportOperationsRequestDetailRow &
   Readonly<{ flow: SupportFlowDetail; remedy_offer: SupportRemedyOffer }>;
 export type SupportRequestParticipantDetailResponse = SupportRequestDetailResponse &

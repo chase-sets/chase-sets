@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
+import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { unreadableWhenHovered } from "./hovered-buttons.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
@@ -621,6 +622,9 @@ async function seller(width, theme, js, forcedColors = "none") {
         () => window.__hydratedAt && !document.querySelector("main")?.hasAttribute("aria-busy"),
       );
       await page.evaluate(() => navigation.transition?.finished);
+      // A Back before `load` can leave this page under the last one's address. That is the
+      // runtime's to fix; this step is about the dock.
+      await page.waitForLoadState("load");
     }
     await page.goBack();
     await expect(page).toHaveURL(origin + "/account/listings");
@@ -731,9 +735,12 @@ async function panels(width, theme) {
     colorScheme: theme,
     serviceWorkers: "block",
   });
-  await context.route("**/*", (route) =>
-    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
-  );
+  await context.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === origin) return route.continue();
+    const picture = fixturePicture(url);
+    return picture ? route.fulfill(picture) : route.abort();
+  });
   const page = await context.newPage();
   for (const [name, session, path, heading] of [
     ["payment", "payer", "/account/payments/pay_1"],
@@ -741,6 +748,18 @@ async function panels(width, theme) {
     ["pricing-health-checking", "pricer", "/account/desk/pricing-health?policyId=rpp_busy"],
     ["repricing", "pricer", "/account/desk/repricing"],
     ["repricing-create", "pricer", "/account/desk/repricing?create=1"],
+    [
+      "repricing-categories",
+      "pricer",
+      "/account/desk/repricing?create=1&scope=catalog-filter&categories=cat-1&categories=cat-8&categories=cat-9",
+      "Magic: The Gathering Singles",
+    ],
+    [
+      "repricing-categories-unread",
+      "pricer_unplaced",
+      "/account/desk/repricing?create=1&scope=catalog-filter&categories=cat-1",
+      "We couldn't load which game each category is in. Reload this page before you choose between categories with the same name.",
+    ],
     ["repricing-policy", "pricer", "/account/desk/repricing/pol_1"],
     ["repricing-activity", "pricer", "/account/desk/repricing/pol_1", "Charizard ex"],
     ["repricing-suggestions", "pricer", "/account/repricing"],
@@ -807,6 +826,12 @@ async function panels(width, theme) {
     ["listing", "lister", "/account/listings/lst_active"],
     ["listing-draft", "lister", "/account/listings/lst_draft"],
     ["listing-photos", "lister", "/account/listings/lst_draft", "Photos"],
+    [
+      "listing-no-photos",
+      "lister",
+      "/account/listings/lst_bare",
+      "This is the catalog's picture, not a photo of your item.",
+    ],
     ["listing-unpriced", "lister", "/account/listings/lst_unpriced"],
     ["listing-paused", "lister", "/account/listings/lst_paused"],
     ["listing-paused-stock", "lister", "/account/listings/lst_paused_stock"],
@@ -845,9 +870,14 @@ async function panels(width, theme) {
     }
     if (name === "labels-review") {
       await page.getByRole("button", { name: "Review labels", exact: true }).click();
-      const weights = page.locator("summary").filter({ hasText: "Package weights" });
-      await weights.click();
-      await expect(page.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
+      for (const title of ["Package weights", "Show each package and choose how it ships"]) {
+        const summary = page.locator("summary").filter({ hasText: title });
+        const fold = page.locator("details").filter({ has: summary });
+        if (!(await fold.evaluate((details) => details.open))) await summary.click();
+        await expect(fold.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
+      }
+      await page.locator("summary").filter({ hasText: "Show each package" }).scrollIntoViewIfNeeded();
+      await capture(page, "labels-packages", theme);
     }
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
@@ -1115,7 +1145,9 @@ async function cancelOrder(width, theme, forcedColors) {
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: action, exact: true })).toBeVisible();
     // The dialog fades in. Its text is judged once it has, not part way through.
-    await dialog.evaluate((box) => Promise.all(box.getAnimations({ subtree: true }).map((fade) => fade.finished)));
+    await dialog.evaluate((box) =>
+      Promise.allSettled(box.getAnimations({ subtree: true }).map((fade) => fade.finished)),
+    );
     await audit(page, dialog, theme);
     await capture(page, name + "-cancel", theme);
     await dialog.getByRole("button", { name: keep, exact: true }).click();
@@ -1290,6 +1322,23 @@ async function intake(width, theme, js) {
   await expect(main.getByText("Type a whole number, up to 10,000.")).toBeVisible();
   await capture(page, "stock-intake-error", theme, js);
   await main.getByRole("textbox", { name: "Copies of Card 1", exact: true }).fill("3");
+
+  // One total is shown for each card first; going back keeps it, and adding from there adds it.
+  await main.getByText("What you paid (optional)", { exact: true }).click();
+  await main.getByLabel("Enter it as").selectOption({ label: "One total" });
+  await main.getByLabel("Dollars or percent").fill("10");
+  await add.click();
+  const review = main.getByRole("heading", { name: "Check what each card costs", exact: true });
+  await expect(review).toBeVisible();
+  await expect(main.getByText("1 at $1.34, 2 at $1.33")).toBeVisible();
+  await expect(add).toBeInViewport({ ratio: 1 });
+  if (js) await audit(page, main, theme);
+  await capture(page, "stock-intake-cost", theme, js);
+  await main.getByRole("button", { name: "Go back", exact: true }).click();
+  await expect(main.getByLabel("Dollars or percent")).toHaveValue("10");
+  await expect(main.getByLabel("Enter it as")).toHaveValue("total");
+  await add.click();
+  await expect(review).toBeVisible();
   await add.click();
   await expect(page).toHaveURL(/after_write=/);
   await expect(main.getByText(/counted, not on this page$/)).toHaveCount(0);
@@ -1362,7 +1411,10 @@ async function saleEarnings(width, theme, js) {
   await page.waitForLoadState();
   if (js) await audit(page, main, theme);
   await capture(page, "earnings", theme, js);
-  await main.getByText("How this is worked out", { exact: true }).click();
+  // At a phone's width the fixed bottom navigation can cover it where it stands.
+  const how = main.getByText("How this is worked out", { exact: true });
+  await how.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await how.click();
   await expect(main.getByText("Your oldest stock counts as sold first.", { exact: false })).toBeVisible();
   await page.getByRole("link", { name: "Last 7 days", exact: true }).click();
   await expect(main.getByText("No TCGplayer or eBay sales in the last 7 days.", { exact: true })).toBeVisible();
@@ -1370,7 +1422,34 @@ async function saleEarnings(width, theme, js) {
   await context.close();
 }
 
+// Packing slips print on their own paper and nothing else: no page of another size, none left over.
+async function printedSlips() {
+  const context = await browser.newContext({ baseURL: origin, serviceWorkers: "block" });
+  const page = await context.newPage();
+  const labels = sales + "/postage/documents?batch=123e4567-e89b-42d3-a456-426614174000";
+  const shipments = sales + "/packing-slips?shipmentIds=shp_done,shp_two";
+  // Each prints two slips. The first label's cards do not fit on one 4x6 sheet, so it goes on to a second.
+  for (const [session, path, format, paper, sheets] of [
+    ["stock_shipper", labels, "letter", "612x792", 2],
+    ["stock_shipper", labels, "thermal-4x6", "288x432", 3],
+    ["shipper", shipments, "letter", "612x792", 2],
+    ["shipper", shipments, "thermal-4x6", "288x432", 2],
+  ]) {
+    await context.addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
+    await visit(page, `${path}&format=${format}`);
+    await expect(page.locator("main [data-format] > article")).toHaveCount(2);
+    // Chromium writes each page's size in points, 72 to an inch.
+    const pdf = (await page.pdf({ preferCSSPageSize: true })).toString("latin1");
+    const pages = Array.from(
+      pdf.matchAll(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/g),
+      ([, width, height]) => `${Math.round(width)}x${Math.round(height)}`,
+    );
+    assert.deepEqual(pages, Array(sheets).fill(paper), `${path} prints only its slips as ${format}`);
+  }
+  await context.close();
+}
 try {
+  await printedSlips();
   await saleEarnings(390, "dark", false);
   for (const width of [320, 390, 768, 1280]) {
     for (const theme of ["dark", "light"]) await saleEarnings(width, theme, true);

@@ -5381,6 +5381,219 @@ describe("worker runner loop", () => {
     await expect(operationRunner.runOnce({ ownerId: "worker-a" })).rejects.toThrow("projection apply exploded");
   });
 
+  describe("projection operations interrupted by something other than their own work", () => {
+    type Failure = Parameters<PlatformControlPlane["failProjectionOperation"]>[0];
+
+    function createContextRebuild(input: {
+      attemptCount: number;
+      firstGroupRun: (context?: ProjectionRunContext) => Promise<void>;
+      controlPlane?: Partial<PlatformControlPlane>;
+      leaseRenewIntervalMs?: number;
+    }) {
+      const failures: Failure[] = [];
+      const completed: string[] = [];
+      const touchedGroups: string[] = [];
+      const createGroup = (projectionName: string, run: (context?: ProjectionRunContext) => Promise<void>) => ({
+        ...createProjectionGroup({
+          subscriptionRunners: [
+            {
+              targetContextName: "inventory",
+              checkpointKey: `${projectionName}:catalog:v1`,
+              reset: async () => undefined,
+              runOnce: async (context?: ProjectionRunContext) => {
+                touchedGroups.push(projectionName);
+                await run(context);
+                return { processed: 0, lastGlobalPosition: "0" as never };
+              },
+            },
+          ],
+          refreshStatus: async () => ({ revisionStale: false }),
+        }),
+        projectionName,
+      });
+      const operation = createClaimedOperationRecord({
+        operationKind: "rebuild-context",
+        projectionName: null,
+        attemptCount: input.attemptCount,
+      });
+      let claimed = false;
+      const controlPlane = createAlwaysLeasedControlPlane({
+        claimProjectionOperation: async () => {
+          if (claimed) return null;
+          claimed = true;
+          return operation;
+        },
+        recordProjectionOperationProgress: async () => true,
+        getProjectionOperation: async () => operation,
+        completeProjectionOperation: async ({ operationId }) => {
+          completed.push(operationId);
+          return true;
+        },
+        failProjectionOperation: async (failure) => {
+          failures.push(failure);
+          return true;
+        },
+        ...input.controlPlane,
+      });
+      const [runner] = collectProjectionOperationRunners(
+        {
+          mountedContexts: [],
+          services: {},
+          projectors: [],
+          projectionGroups: [createGroup("group-a", input.firstGroupRun), createGroup("group-b", async () => {})],
+          subscriptionRunners: [],
+        } as never,
+        { controlPlane, maxAttempts: 5, leaseRenewIntervalMs: input.leaseRenewIntervalMs },
+      );
+      return { runner, controlPlane, failures, completed, touchedGroups };
+    }
+
+    it("hands a context rebuild back without using an attempt when the worker stops between groups", async () => {
+      let stopped: Promise<void> | undefined;
+      const rebuild = createContextRebuild({
+        // The last allowed attempt: a stop must not turn it into a permanent failure.
+        attemptCount: 5,
+        firstGroupRun: async () => {
+          stopped = loop.stop();
+        },
+      });
+      const loop = createWorkerRunnerLoop({
+        workerId: "worker-a",
+        controlPlane: rebuild.controlPlane,
+        runners: [rebuild.runner],
+        maxConcurrentRunners: 1,
+        leaseTtlMs: 60_000,
+        leaseRenewIntervalMs: 60_000,
+        pollIntervalMs: 5,
+      });
+
+      loop.start();
+      await vi.waitFor(() => expect(rebuild.failures).toHaveLength(1));
+      await stopped;
+
+      expect(rebuild.failures[0]).toMatchObject({ retryable: true, refundAttempt: true });
+      expect(rebuild.touchedGroups).toEqual(["group-a"]);
+      expect(rebuild.completed).toEqual([]);
+    });
+
+    const failWith = (error: Error) => ({
+      firstGroupRun: async () => {
+        throw error;
+      },
+    });
+    const interruptions: ReadonlyArray<
+      readonly [string, () => Omit<Parameters<typeof createContextRebuild>[0], "attemptCount">]
+    > = [
+      [
+        "a dropped database connection",
+        () => failWith(Object.assign(new Error("Connection terminated unexpectedly"), { code: "08006" })),
+      ],
+      [
+        "a write fenced after another worker took the group lease",
+        () => failWith(new Error("Projection transaction rejected stale lease fencing token.")),
+      ],
+      [
+        "an aborted projection transaction",
+        () => failWith(new DOMException("This operation was aborted", "AbortError")),
+      ],
+      [
+        "a lost group lease",
+        () => ({
+          leaseRenewIntervalMs: 1,
+          controlPlane: { renewLease: async () => false },
+          firstGroupRun: async (context) => {
+            await holderTestAbort(context);
+            context?.throwIfLeaseLost?.();
+          },
+        }),
+      ],
+    ];
+
+    it.each(interruptions)("retries %s, but only up to the attempt limit", async (_name, interruption) => {
+      for (const [attemptCount, retryable] of [
+        [1, true],
+        [4, true],
+        [5, false],
+      ] as const) {
+        const rebuild = createContextRebuild({ attemptCount, ...interruption() });
+
+        await expect(rebuild.runner.runOnce({ ownerId: "worker-a" })).rejects.toThrow();
+
+        expect(rebuild.failures).toHaveLength(1);
+        expect(rebuild.failures[0]).toMatchObject({ retryable, refundAttempt: false });
+        // Nothing after the interruption may run without the lease.
+        expect(rebuild.touchedGroups).toEqual(["group-a"]);
+        expect(rebuild.completed).toEqual([]);
+      }
+    });
+
+    it("charges the attempt when the operation runner loses its own lease without a stop", async () => {
+      const laneLease = new AbortController();
+      const rebuild = createContextRebuild({ attemptCount: 1, firstGroupRun: async () => laneLease.abort() });
+
+      await expect(rebuild.runner.runOnce({ ownerId: "worker-a", signal: laneLease.signal })).rejects.toThrow(
+        /^Lost lease/,
+      );
+
+      expect(rebuild.failures).toEqual([expect.objectContaining({ retryable: true, refundAttempt: false })]);
+      expect(rebuild.touchedGroups).toEqual(["group-a"]);
+    });
+
+    it("still fails a defect in the rebuild itself at once", async () => {
+      const rebuild = createContextRebuild({
+        attemptCount: 1,
+        ...failWith(Object.assign(new Error("duplicate key value"), { code: "23505" })),
+      });
+
+      await expect(rebuild.runner.runOnce({ ownerId: "worker-a" })).rejects.toThrow("duplicate key value");
+
+      expect(rebuild.failures).toEqual([expect.objectContaining({ retryable: false, refundAttempt: false })]);
+      expect(rebuild.touchedGroups).toEqual(["group-a"]);
+    });
+
+    it("keeps the work's own result or error when releasing the lease fails", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      try {
+        const releaseLease = async () => {
+          throw new Error("release connection dropped");
+        };
+        const lease = { leaseName: "synthetic", ownerId: "worker-a", ttlMs: 60_000, renewIntervalMs: 60_000 };
+        const controlPlane = createAlwaysLeasedControlPlane({ releaseLease });
+
+        await expect(tryRunWithRenewedLease(controlPlane, lease, async () => "done")).resolves.toMatchObject({
+          acquired: true,
+          result: "done",
+        });
+        await expect(
+          tryRunWithRenewedLease(controlPlane, lease, async () => {
+            throw new Error("the work failed");
+          }),
+        ).rejects.toThrow("the work failed");
+        expect(warn).toHaveBeenCalledTimes(2);
+        expect(warn).toHaveBeenLastCalledWith(
+          expect.any(String),
+          expect.objectContaining({
+            type: "worker_lease.release_failed",
+            leaseName: "synthetic",
+            error: "release connection dropped",
+          }),
+        );
+
+        const rebuild = createContextRebuild({
+          attemptCount: 1,
+          firstGroupRun: async () => {},
+          controlPlane: { releaseLease },
+        });
+        await expect(rebuild.runner.runOnce({ ownerId: "worker-a" })).resolves.toMatchObject({ processed: 1 });
+        expect(rebuild.touchedGroups).toEqual(["group-a", "group-b"]);
+        expect(rebuild.completed).toEqual(["projection-operation-1"]);
+        expect(rebuild.failures).toEqual([]);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+  });
+
   it("creates the configured number of projection operation runners with stable names", () => {
     const runners = collectProjectionOperationRunners(
       {

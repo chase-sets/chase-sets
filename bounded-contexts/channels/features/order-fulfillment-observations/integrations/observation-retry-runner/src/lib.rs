@@ -2,7 +2,9 @@
 //! recovery and the operator's blocked-stream retry. No bootstrap, wake or
 //! readiness. A recorded sale, a listing whose desired state changed or a
 //! decided mapping review interprets its connection's unsettled TCGplayer order
-//! reads again. See the README for what it does not cover.
+//! reads again. The leased job `channels-order-fulfillment-observations` does
+//! the same for each connection in turn, and accepts orders whose cards were
+//! never matched to stock. See the README for what it does not cover.
 use chase_sets_projection_runner::{Cascades, Fact, Replay};
 use icu_collator::{Collator, CollatorBorrowed, options::CollatorOptions};
 use icu_locale_core::locale;
@@ -19,6 +21,7 @@ pub mod page;
 pub mod postgres;
 #[cfg(test)]
 mod tests;
+pub mod unlinked;
 
 pub const SUBSCRIPTION: &str = "channels.channel-fulfillment-observation-retry";
 pub const PROJECTION: &str = "channel-fulfillment-observation-retry";

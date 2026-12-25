@@ -12,7 +12,7 @@ import { applyEvents, type DomainEvent } from "@chase-sets/event-core/domain";
 import { createEventStoreError, type EventStoreError } from "@chase-sets/event-core/event-store";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
-import type { EventStoreContext, GlobalPosition } from "@chase-sets/event-core/storage";
+import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createPostgresAggregateSnapshotStore } from "@chase-sets/event-core-postgres";
 import type { ProductKey } from "@chase-sets/primitives/catalog-identity";
 import {
@@ -125,6 +125,7 @@ import {
   type SellerOrderCapacityEvent,
   type SellerOrderCapacityState,
 } from "../domain/seller-order-capacity";
+import { readListingIdsCreatedForItems } from "../read-model/created-listings";
 import { buildMarketplaceListingProjectionHandlers } from "../read-model/projection";
 import type { MarketplaceListingMutationKind } from "../../mutation-recovery/domain/contracts";
 import { MarketplaceAttemptError } from "../../mutation-recovery/api/attempt";
@@ -375,7 +376,7 @@ type MarketplaceListingCoreServices = Readonly<{
       }>,
     context: EventStoreContext,
   ) => Promise<Readonly<{ listingId: ListingId; version: number }>>;
-  /** Every Listing ever created for these items. Reads all Listing creations once, however many items are asked. */
+  /** Every Listing ever created for these items, in one read however many items are asked. */
   findListingIdsByInventoryItem: (
     inventoryItemIds: readonly string[],
   ) => Promise<ReadonlyMap<string, readonly string[]>>;
@@ -1077,28 +1078,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     }
   }
 
-  async function findListingIdsByInventoryItem(
-    inventoryItemIds: readonly string[],
-  ): Promise<ReadonlyMap<string, readonly string[]>> {
-    const found = new Map(inventoryItemIds.map((inventoryItemId) => [inventoryItemId, new Set<string>()]));
-    let afterGlobalPosition: GlobalPosition | undefined;
-    for (;;) {
-      const events = await deps.eventStore.readAll({
-        ...(afterGlobalPosition === undefined ? {} : { afterGlobalPosition }),
-        eventTypes: ["marketplace.listing.created"],
-        streamPrefixes: ["marketplace.listing-"],
-        limit: 500,
-      });
-      for (const event of events) {
-        const { inventoryItemId } = event.payload as Readonly<{ inventoryItemId: string }>;
-        found.get(inventoryItemId)?.add(event.streamId.slice("marketplace.listing-".length));
-      }
-      if (events.length < 500) {
-        return new Map([...found].map(([inventoryItemId, listingIds]) => [inventoryItemId, [...listingIds].sort()]));
-      }
-      afterGlobalPosition = events[events.length - 1]?.globalPosition;
-    }
-  }
+  const findListingIdsByInventoryItem = (inventoryItemIds: readonly string[]) =>
+    readListingIdsCreatedForItems(deps.db, inventoryItemIds);
 
   async function discoverInventoryListingIds(inventoryItemId: string): Promise<readonly string[]> {
     return (await findListingIdsByInventoryItem([inventoryItemId])).get(inventoryItemId)!;
@@ -3476,7 +3457,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
 
       return { checked: candidates.length, started, skipped };
     },
-    listSellerListings: (params) => listSellerListings(deps.db, params),
+    listSellerListings: (params) =>
+      listSellerListings(deps.db, { ...params, photoDelivery: deps.listingPhotoStorage?.publicDelivery }),
     getSellerListingStatusCounts: (accountId) => getSellerListingStatusCounts(deps.db, accountId),
     listSellerInventoryItemSupply: (params) => listSellerInventoryItemSupply(deps.db, params),
     hasSellerSupplyLocationNamed: (params) => hasSellerSupplyLocationNamed(deps.db, params),
