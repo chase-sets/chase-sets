@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { refreshFixture, secretMarker } from "./refresh-test-support";
 import { parseRefreshResponse } from "../domain/oauth";
-import { signal } from "./db-support";
+import { keys, signal } from "./db-support";
 
 describe("ebay-credential-refresh-outcomes", () => {
   const f = refreshFixture("outcomes");
@@ -46,6 +46,76 @@ describe("ebay-credential-refresh-outcomes", () => {
       { outcome: "success", sourceAttempt: 2 },
     ]);
     expect(await f.rows()).toMatchObject([{ attempt: 0, last_outcome: "succeeded", schedule_generation: "2" }]);
+  });
+  describe("with one seller's connection in trouble", () => {
+    const other = "acc_synthetic_unrelated";
+    async function twoSellers() {
+      const r = f.runtime();
+      const troubled = (await f.connect(r)).connectionId;
+      r.provider.identity.mockResolvedValueOnce("synthetic-unrelated-seller");
+      const healthy = (await f.connect(r, other)).connectionId;
+      const row = async (connectionId: string) =>
+        (await f.rows()).find(({ connection_id }) => connection_id === connectionId);
+      return { ...r, troubled, healthy, row };
+    }
+    const spoil = (connectionId: string) =>
+      f
+        .db()
+        .query("UPDATE channels_connection_credentials SET ciphertext=decode('00','hex') WHERE connection_id=$1", [
+          connectionId,
+        ]);
+
+    it("renews the others when a credential without a schedule cannot be read", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const r = await twoSellers();
+      await spoil(r.troubled);
+      await f.db().query("DELETE FROM channels_ebay_credential_refresh WHERE connection_id=$1", [r.troubled]);
+      f.advance(5400);
+      await expect(r.maintenance.sweep()).rejects.toMatchObject({ code: "unavailable" });
+      expect(await r.row(r.healthy)).toMatchObject({ schedule_generation: "2", last_outcome: "succeeded" });
+      expect(warn.mock.calls).toEqual([
+        [expect.any(String), { connectionId: r.troubled, error: "ChannelCredentialError" }],
+      ]);
+      warn.mockRestore();
+    });
+
+    it("renews the others when an answer cannot be saved, and saves that one on a later sweep", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const r = await twoSellers();
+      const failure = new Error(`synthetic-health-failure-${secretMarker}`);
+      const submit = r.health.submitObservation;
+      const broken = vi.spyOn(r.health, "submitObservation").mockImplementation(async (observation, ...rest) => {
+        if (observation.connectionId === r.troubled) throw failure;
+        return submit(observation, ...rest);
+      });
+      f.advance(5400);
+      await expect(r.maintenance.sweep()).rejects.toBe(failure);
+      expect(await r.row(r.healthy)).toMatchObject({ schedule_generation: "2", last_outcome: "succeeded" });
+      expect(await r.row(r.troubled)).toMatchObject({ schedule_generation: "1", attempt: 1, last_outcome: "never" });
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(secretMarker);
+      broken.mockRestore();
+      warn.mockRestore();
+      f.advance(60);
+      expect(await r.maintenance.sweep()).toBe(1);
+      expect(await r.row(r.troubled)).toMatchObject({ schedule_generation: "2", last_outcome: "succeeded" });
+    });
+  });
+  it("keeps the attempt while the stored credential cannot be opened, and renews once it can", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const r = f.runtime();
+    await f.connect(r);
+    f.advance(5400);
+    const withoutKey = f.restart(r.provider, { ...keys("new"), keys: new Map([["new", Buffer.alloc(32, 2)]]) });
+    for (let sweep = 0; sweep < 8; sweep++) {
+      await expect(withoutKey.sweep()).rejects.toMatchObject({ code: "unavailable" });
+      f.advance(450);
+    }
+    expect(r.provider.refresh).not.toHaveBeenCalled();
+    expect(await f.observations()).toEqual([]);
+    expect(await f.rows()).toMatchObject([{ attempt: 1, schedule_generation: "1", last_outcome: "never" }]);
+    expect(await r.maintenance.sweep()).toBe(1);
+    expect(await f.rows()).toMatchObject([{ attempt: 0, schedule_generation: "2", last_outcome: "succeeded" }]);
+    warn.mockRestore();
   });
   it("synthetic unobserved terminal classification requires reconnect, never a fabricated eBay error mapping", async () => {
     const r = f.runtime({ terminal: true });
