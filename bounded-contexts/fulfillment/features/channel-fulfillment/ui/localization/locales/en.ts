@@ -180,14 +180,25 @@ export const channelFulfillmentEnglishTranslations = {
   "fulfillment.features.channelFulfillment.postage.anotherTrackingReplacement":
     "{channel} gets only the new label's tracking number, when you mark it shipped.",
   "fulfillment.features.channelFulfillment.postage.anotherTrackingBox":
-    "{channel} gets the tracking number of each box when you mark that box shipped, and keeps each one.",
-  "fulfillment.features.channelFulfillment.postage.anotherTrackingEbay":
-    "If eBay doesn't take the second number, the box's label says so and you can add it on eBay.",
+    "We add each box's tracking number to the order on {channel} when you mark that box shipped. If {channel} doesn't show a number, that box says so.",
   "fulfillment.features.channelFulfillment.postage.anotherLetter":
     "This label is for a letter, which has no tracking number. {channel} is told the order shipped when you mark it shipped.",
-  "fulfillment.features.channelFulfillment.postage.anotherMessageReplacement": "The buyer gets one shipping message.",
+  "fulfillment.features.channelFulfillment.postage.anotherMessageReplacement":
+    "The buyer gets at most one shipping message.",
   "fulfillment.features.channelFulfillment.postage.anotherMessageBox":
-    "The buyer gets one shipping message, for the first box you mark shipped.",
+    "The buyer gets at most one shipping message, for the first box you mark shipped.",
+  "fulfillment.features.channelFulfillment.postage.anotherSameAddress":
+    "It goes to the same address as the label the order has. To change the address, void that label first, then buy a new one.",
+  "fulfillment.features.channelFulfillment.postage.anotherBoxContents":
+    "We don't know which cards go in this box, so its label has no insurance and its packing slip lists no cards.",
+  "fulfillment.features.channelFulfillment.postage.anotherBoxWeight":
+    "The price is for the weight of the whole order. Enter this box's weight to see its own price.",
+  "fulfillment.features.channelFulfillment.postage.anotherEbayBox":
+    "A second box can't be bought here for an eBay order.",
+  "fulfillment.features.channelFulfillment.postage.anotherEbayBoxAction":
+    "A second tracking number sent to eBay would replace the first. Buy the second box's label on eBay.",
+  "fulfillment.features.channelFulfillment.postage.anotherAddressAction":
+    "To choose its address, void the label it has first, then buy a new one.",
   "fulfillment.features.channelFulfillment.postage.covers": "Your wallet covered {bought} of {total} labels.",
   "fulfillment.features.channelFulfillment.postage.coversAction": "Review the rest when your wallet covers them.",
   "fulfillment.features.channelFulfillment.postage.sheetUnavailable":

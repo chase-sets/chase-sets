@@ -34,6 +34,7 @@ import {
   findPostageOperationsByDigests,
   listOpenChannelLabelVoids,
   lockShippableChannelLabel,
+  lockUnshippedChannelLabel,
   recordChannelLabelVoided,
   reservePostageOperation,
   startChannelLabelVoid,
@@ -640,6 +641,169 @@ describeDb("channel package lifecycle (hosted DB)", () => {
       // The second box left, so its label is spent. The order's first label did not, and can be given back.
       expect(await startVoid(operation.operation_id)).toBeNull();
       expect(await startVoid(firstId)).toMatchObject({ operation_kind: "void-label", status: "reserved" });
+    });
+
+    /** A purchase recorded to replace a bought label, not yet sent to the carrier. */
+    const replacing = async (replaces: string) => {
+      const { operation, targetConflict } = await reservePostageOperation(pool, {
+        ...seller,
+        ...provider,
+        subjectKind: "channel-fulfillment-record",
+        subjectId: packageId,
+        keyDigest: "digest_replacement",
+        requestHash: "digest_replacement",
+        targetKey: "purchase:another:labels_1",
+        operationKind: "purchase-usps-label",
+        request: { batch: "batch_db_2", packageId: "cfp_db_2", another: "replacement", replaces },
+      });
+      expect(targetConflict).toBe(false);
+      return operation;
+    };
+    const dispatch = (id: string) =>
+      createPostgresEventStore({ pool }).appendToStream({
+        streamId: channelPackageStream(id),
+        expectedVersion: "no_stream",
+        wakeSourceContextName: "fulfillment",
+        context,
+        events: [{ eventType: "fulfillment.channel-package.dispatched", payload: {} } as never],
+      });
+
+    it("does not ship a label from the moment a purchase is recorded to replace it, until that purchase closes without buying", async () => {
+      const firstId = await buy();
+      const shippable = () => withPgTransaction(pool, (db) => lockShippableChannelLabel(db, purchaseKey));
+      expect(await shippable()).toBe(true);
+
+      const replacement = await replacing(firstId);
+      // Recorded and not sent yet: nobody knows whether there will be a second label.
+      expect(await shippable()).toBe(false);
+      const claim = (await claimReservedPostageOperation(pool, replacement))!;
+      expect(await shippable()).toBe(false);
+      // The carrier's answer was lost.
+      await transitionPostageOperation(pool, { claim, from: "reserved", to: "ambiguous", providerInvoked: true });
+      expect(await shippable()).toBe(false);
+      // It turns out nothing was bought, so the first label is the order's label again.
+      await transitionPostageOperation(pool, {
+        claim,
+        from: "ambiguous",
+        to: "failed-safe",
+        closedReason: "provider-not-found",
+        completedAt: at,
+      });
+      expect(await shippable()).toBe(true);
+    });
+
+    it("does not ship a label that a bought replacement stands for", async () => {
+      const firstId = await buy();
+      const replacement = await replacing(firstId);
+      await transitionPostageOperation(pool, {
+        claim: (await claimReservedPostageOperation(pool, replacement))!,
+        from: "reserved",
+        to: "effect-applied",
+        providerShipmentId: "shp_2",
+        completedAt: at,
+      });
+      expect(await withPgTransaction(pool, (db) => lockShippableChannelLabel(db, purchaseKey))).toBe(false);
+      // The replacement ships as its own package.
+      expect(
+        await withPgTransaction(pool, (db) =>
+          lockShippableChannelLabel(db, { ...seller, keyDigest: "digest_replacement" }),
+        ),
+      ).toBe(true);
+    });
+
+    it("tells a replacement whether the label it replaces still stands unshipped", async () => {
+      const firstId = await buy();
+      const unshipped = (purchaseOperationId: string) =>
+        withPgTransaction(pool, (db) => lockUnshippedChannelLabel(db, { ...seller, purchaseOperationId }));
+      expect(await unshipped(firstId)).toBe(true);
+      // Another seller's label, or one that is not there, never stands.
+      expect(
+        await withPgTransaction(pool, (db) =>
+          lockUnshippedChannelLabel(db, { ...seller, sellerAccountId: "acc_other", purchaseOperationId: firstId }),
+        ),
+      ).toBe(false);
+      expect(await unshipped("op_missing")).toBe(false);
+
+      // A further label is its own package: the first label leaving does not ship it.
+      const second = await replacing(firstId);
+      expect(await unshipped(second.operation_id)).toBe(false);
+      await transitionPostageOperation(pool, {
+        claim: (await claimReservedPostageOperation(pool, second))!,
+        from: "reserved",
+        to: "effect-applied",
+        providerShipmentId: "shp_2",
+        completedAt: at,
+      });
+      expect(await unshipped(second.operation_id)).toBe(true);
+      await dispatch(packageId);
+      expect(await unshipped(firstId)).toBe(false);
+      expect(await unshipped(second.operation_id)).toBe(true);
+      await dispatch("cfp_db_2");
+      expect(await unshipped(second.operation_id)).toBe(false);
+    });
+
+    it("does not let a label that was given up stand for a replacement", async () => {
+      const firstId = await buy();
+      const operation = (await startVoid(firstId))!;
+      await withPgTransaction(pool, async (db) =>
+        recordChannelLabelVoided(db, {
+          claim: (await claimReservedPostageOperation(db, operation))!,
+          refused: true,
+          providerResult: { status: "rejected" },
+          now: new Date().toISOString(),
+        }),
+      );
+      expect(
+        await withPgTransaction(pool, (db) =>
+          lockUnshippedChannelLabel(db, { ...seller, purchaseOperationId: firstId }),
+        ),
+      ).toBe(false);
+    });
+
+    it("lets a label ship or be replaced, never both, when both are asked for at once", async () => {
+      const firstId = await buy();
+      const store = createPostgresEventStore({ pool });
+      const dispatched = packageDispatchedEvent(packAllChannelPackage(packageFixture(), at), {
+        batchId: "batch_db_1",
+        at,
+        packageVersion: 1,
+        attemptKey: "attempt_db_1",
+      }).event;
+      // Chained here, so the replacement runs outside the shipment's transaction, as another request would.
+      let shipping!: () => void;
+      const replaced = new Promise<void>((resolve) => (shipping = resolve)).then(async () => {
+        // Recorded after the shipment looked for one, so the shipment goes ahead.
+        await replacing(firstId);
+        return withPgTransaction(pool, (db) =>
+          lockUnshippedChannelLabel(db, { ...seller, purchaseOperationId: firstId }),
+        );
+      });
+      await withPgTransaction(pool, async (db) => {
+        expect(await lockShippableChannelLabel(db, purchaseKey)).toBe(true);
+        shipping();
+        await vi.waitFor(
+          async () => {
+            // A transaction keeps the activity it read first.
+            await db.query("SELECT pg_stat_clear_snapshot()");
+            const { rows } = await db.query(
+              "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'",
+            );
+            expect(rows).toHaveLength(1);
+          },
+          { timeout: 20_000, interval: 50 },
+        );
+        await store.appendToStreamsInTransaction(db, [
+          {
+            streamId: channelPackageStream(packageId),
+            expectedVersion: "no_stream",
+            wakeSourceContextName: "fulfillment",
+            context,
+            events: [dispatched],
+          },
+        ]);
+      });
+      // The replacement waited for the shipment, then saw it, and is not bought.
+      expect(await replaced).toBe(false);
     });
 
     it("gives up a label the carrier refuses to refund, with every order it held", async () => {

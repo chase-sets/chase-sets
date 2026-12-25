@@ -580,6 +580,23 @@ async function closeGivenUpLabel(
 }
 
 /**
+ * Whether a bought channel label's package was marked shipped. An order's first label ships as the
+ * package the order names; another label for it names its own package.
+ */
+async function channelLabelShipped(
+  db: PgQueryable,
+  purchase: Pick<PostageOperationAuthority, "request_json" | "subject_id">,
+) {
+  const packageId = (purchase.request_json as { packageId?: unknown } | null)?.packageId;
+  const shipped = await db.query(
+    `SELECT 1 FROM event_store_events
+      WHERE stream_id = $1 AND event_type = 'fulfillment.channel-package.dispatched' LIMIT 1`,
+    [`fulfillment.channel-package-${typeof packageId === "string" ? packageId : purchase.subject_id}`],
+  );
+  return shipped.rows.length > 0;
+}
+
+/**
  * Starts voiding a bought channel label, or returns the void it already has. Null when the label is
  * not bought or its package was marked shipped. Runs in a transaction: the purchase's row lock makes
  * this and `lockShippableChannelLabel` take turns, so a label is never both voided and shipped.
@@ -600,15 +617,8 @@ export async function startChannelLabelVoid(
   );
   const purchase = rows[0];
   if (!purchase) return null;
-  // Read only after the lock is held, so a shipment that committed first is seen. An order's first
-  // label ships as the package the order names; another label for it names its own package.
-  const packageId = (purchase.request_json as { packageId?: unknown } | null)?.packageId;
-  const shipped = await db.query(
-    `SELECT 1 FROM event_store_events
-      WHERE stream_id = $1 AND event_type = 'fulfillment.channel-package.dispatched' LIMIT 1`,
-    [`fulfillment.channel-package-${typeof packageId === "string" ? packageId : purchase.subject_id}`],
-  );
-  if (shipped.rows.length) return null;
+  // Read only after the lock is held, so a shipment that committed first is seen.
+  if (await channelLabelShipped(db, purchase)) return null;
   const keyDigest = channelLabelVoidDigest(purchase.operation_id);
   const { operation } = await reservePostageOperation(db, {
     tenantId: purchase.tenant_id,
@@ -631,15 +641,18 @@ export async function startChannelLabelVoid(
 }
 
 /**
- * Whether a package's label can still ship: bought, and not voided or being voided. Runs in the
- * transaction that marks the package shipped, and holds the label until it ends.
+ * Whether a package's label can still ship: bought, not voided or being voided, and not replaced.
+ * A label is replaced from the moment a purchase that names it is recorded until that purchase
+ * closes without buying or its label is given up: while nobody knows whether the replacement was
+ * bought, the label it replaces does not ship either. Runs in the transaction that marks the
+ * package shipped, and holds the label until it ends.
  */
 export async function lockShippableChannelLabel(
   db: PgQueryable,
   input: Readonly<{ tenantId: string; sellerAccountId: string; keyDigest: string }>,
 ) {
-  const { rows } = await db.query<{ operation_id: string }>(
-    `SELECT operation_id FROM fulfillment_postage_label_operations
+  const { rows } = await db.query<{ operation_id: string; subject_id: string }>(
+    `SELECT operation_id, subject_id FROM fulfillment_postage_label_operations
       WHERE tenant_id = $1 AND seller_account_id = $2 AND key_digest = $3
         AND subject_kind = 'channel-fulfillment-record' AND operation_kind = 'purchase-usps-label'
         AND status = 'effect-applied'
@@ -647,13 +660,47 @@ export async function lockShippableChannelLabel(
     [input.tenantId, input.sellerAccountId, input.keyDigest],
   );
   if (!rows[0]) return false;
-  // Read only after the lock is held, so a void that committed first is seen.
+  // Read only after the lock is held, so a void or a replacement that committed first is seen.
   const voided = await db.query(
     `SELECT 1 FROM fulfillment_postage_label_operations
       WHERE tenant_id = $1 AND seller_account_id = $2 AND key_digest = $3 AND status <> 'failed-safe'`,
     [input.tenantId, input.sellerAccountId, channelLabelVoidDigest(rows[0].operation_id)],
   );
-  return !voided.rows.length;
+  if (voided.rows.length) return false;
+  const replaced = await db.query(
+    `SELECT 1 FROM fulfillment_postage_label_operations
+      WHERE tenant_id = $1 AND seller_account_id = $2
+        AND subject_kind = 'channel-fulfillment-record' AND subject_id = $3
+        AND operation_kind = 'purchase-usps-label'
+        AND status IN ('reserved', 'invoking', 'ambiguous', 'provider-succeeded', 'effect-applied')
+        AND request_json->>'replaces' = $4
+      LIMIT 1`,
+    [input.tenantId, input.sellerAccountId, rows[0].subject_id, rows[0].operation_id],
+  );
+  return !replaced.rows.length;
+}
+
+/**
+ * Whether a bought channel label still stands and its package is not marked shipped. Runs in a
+ * transaction: the label's row lock makes this and `lockShippableChannelLabel` take turns. A
+ * purchase that replaces the label asks this after it was recorded. Marking the label shipped is
+ * refused from that record on, so a shipment either committed before this reads, and is seen, or
+ * never happens while the replacement is open or stands.
+ */
+export async function lockUnshippedChannelLabel(
+  db: PgQueryable,
+  input: Readonly<{ tenantId: string; sellerAccountId: string; purchaseOperationId: string }>,
+) {
+  const { rows } = await db.query<Pick<PostageOperationAuthority, "request_json" | "subject_id">>(
+    `SELECT request_json, subject_id FROM fulfillment_postage_label_operations
+      WHERE operation_id = $1 AND tenant_id = $2 AND seller_account_id = $3
+        AND subject_kind = 'channel-fulfillment-record' AND operation_kind = 'purchase-usps-label'
+        AND status = 'effect-applied'
+      FOR UPDATE`,
+    [input.purchaseOperationId, input.tenantId, input.sellerAccountId],
+  );
+  if (!rows[0]) return false;
+  return !(await channelLabelShipped(db, rows[0]));
 }
 
 /**

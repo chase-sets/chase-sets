@@ -145,6 +145,15 @@ export function channelLabelPlan(
   };
 }
 
+/**
+ * A label plan for a box more of an order. Nobody has said which cards are in that box, so its
+ * label buys no insurance: the order's whole value would otherwise be insured, and paid for, once
+ * with every box.
+ */
+export function withoutInsurance(plan: ChannelLabelPlan): ChannelLabelPlan {
+  return plan.request.insuranceAmount ? { ...plan, request: { ...plan.request, insuranceAmount: null } } : plan;
+}
+
 /** The most a package may weigh, in ounces: USPS's 70 pound limit. */
 export const maxPackageWeightOunces = 1120;
 
@@ -415,6 +424,17 @@ export const anotherLabelReasons = ["replacement", "second-box"] as const satisf
  * reviewed it (`basis`). A replacement names the one label it replaces.
  */
 export type AnotherLabelIntent = Readonly<{ reason: AnotherLabelReason; basis: string; replaces?: string }>;
+
+/**
+ * Why another label may be asked for on a channel's order. An eBay order is not offered a second
+ * box: what eBay is sent for a shipped order names every line of it, and eBay keeps the latest
+ * tracking number it is sent for a line, so a second box's number would take the place of the
+ * first box's there. With replacements only, exactly one label of an eBay order can ever be marked
+ * shipped, so exactly one number is ever sent.
+ */
+export function anotherReasonsFor(providerKey: string): readonly AnotherLabelReason[] {
+  return providerKey === "ebay" ? ["replacement"] : anotherLabelReasons;
+}
 
 /** Names the labels an order has, by their purchases, as one value. */
 export function standingLabelsBasis(purchaseOperationIds: readonly string[]) {

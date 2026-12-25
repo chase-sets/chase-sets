@@ -98,9 +98,10 @@ export type PostageSelection = Readonly<{
  * Why another label cannot be bought for an order now: it has no label (`none`), a purchase for it
  * is not settled (`busy`), the carrier has not answered a void (`voiding`), its label is shared
  * with other orders (`shared`), it has several labels so a replacement would not say which one it
- * replaces (`several`), or it is already marked shipped (`shipped`).
+ * replaces (`several`), or it is already marked shipped (`shipped`). `ebay-second-box`: a second
+ * box for an eBay order, whose tracking number would take the place of the first box's on eBay.
  */
-export type AnotherLabelBlock = "none" | "busy" | "voiding" | "shared" | "several" | "shipped";
+export type AnotherLabelBlock = "none" | "busy" | "voiding" | "shared" | "several" | "shipped" | "ebay-second-box";
 export type PostageConfirmation = PostageSelection & Readonly<{ attempt: string; digest: string }>;
 
 export type PostageOrderRef = Readonly<{
@@ -253,6 +254,13 @@ export type PostageBatchPackage = PostagePackageView &
     void?: LabelVoid;
     /** A later label was bought in its place and still stands: this one does not ship. */
     replaced?: true;
+    /**
+     * A purchase that replaces this label is not settled: nobody knows yet whether it bought. This
+     * one does not ship until it is.
+     */
+    replacing?: true;
+    /** The attempt of the batch that replaces it or is replacing it, for the seller to open. */
+    replacedBy?: string;
     message?: string;
     nextAction?: string;
     trackingIdentifier?: string;
@@ -418,11 +426,22 @@ export type PackageSlip = Readonly<{
   another?: AnotherLabelReason;
   /** A later label was bought in its place and still stands, so this one cannot be marked shipped. */
   replaced?: true;
+  /** A purchase that replaces this label is not settled, so this one cannot be marked shipped yet. */
+  replacing?: true;
+  /** The attempt of the batch that replaces it or is replacing it, for the seller to open. */
+  replacedBy?: string;
+  /**
+   * It is a label for a box more of its order, bought without knowing which cards are in that box:
+   * its slip lists none, and it was bought with no insurance.
+   */
+  contentsNotListed?: true;
   /**
    * Another label can be asked for from here: its label stands, for one order not marked shipped.
    * The review of that label says whether it can be bought.
    */
   canBuyAnother?: true;
+  /** Why another label can be asked for: an eBay order is not offered a second box. */
+  anotherReasons?: readonly AnotherLabelReason[];
   /** Its label can be given up: it is not marked shipped, and no void of it is under way. */
   canVoid?: true;
   /** Giving it up does not return its postage, so the void has to say `withoutRefund`. */

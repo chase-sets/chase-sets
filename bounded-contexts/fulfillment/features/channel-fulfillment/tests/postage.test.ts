@@ -41,7 +41,7 @@ import {
 import { packageSources } from "../api/package-rules";
 import { createChannelPostageRoutes } from "../api/postage-route";
 import { labelSheet } from "../api/label-sheets";
-import { channelLabelPlan, combineKey, postageBatchId } from "../domain/postage";
+import { channelLabelPlan, combineKey, packageKeyDigest, postageBatchId } from "../domain/postage";
 import { identicalShipTo, shipToBasis } from "../domain/ship-to";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { PackageShippingError } from "../domain/package-shipping";
@@ -266,6 +266,17 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
           subjectIds.includes(row.subject_id) &&
           active.has(row.status),
       ),
+    async standsUnshipped({ tenantId, sellerAccountId, purchaseOperationId }) {
+      const purchase = rows.get(purchaseOperationId);
+      if (
+        !purchase ||
+        purchase.tenant_id !== tenantId ||
+        purchase.seller_account_id !== sellerAccountId ||
+        purchase.status !== "effect-applied"
+      )
+        return false;
+      return !(await shipped((purchase.request_json as { packageId?: string }).packageId ?? purchase.subject_id));
+    },
     async startVoid({ tenantId, request, now }) {
       const purchase = rows.get(request.purchaseOperationId);
       if (!purchase || purchase.tenant_id !== tenantId || purchase.status !== "effect-applied") return null;
@@ -319,7 +330,10 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
     operations,
     rows,
     at: (subjectId: string) => [...rows.values()].filter((row) => row.subject_id === subjectId),
-    /** Whether a package's label may ship: bought, and not voided or being voided. */
+    /**
+     * Whether a package's label may ship: bought, not voided or being voided, and not named by a
+     * purchase that replaces it, bought or not yet settled.
+     */
     shippable({ tenantId, sellerAccountId, keyDigest }: ShippedLabel) {
       const find = (digest: string) =>
         [...rows.values()].find(
@@ -328,7 +342,14 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
       const purchase = find(keyDigest);
       if (purchase?.status !== "effect-applied") return false;
       const voided = find(channelLabelVoidDigest(purchase.operation_id));
-      return !voided || voided.status === "failed-safe";
+      if (voided && voided.status !== "failed-safe") return false;
+      return ![...rows.values()].some(
+        (row) =>
+          row.operation_kind === "purchase-usps-label" &&
+          row.subject_id === purchase.subject_id &&
+          active.has(row.status) &&
+          (row.request_json as { replaces?: string }).replaces === purchase.operation_id,
+      );
     },
   };
 }
@@ -4422,6 +4443,43 @@ describe("a ship-to address the seller corrects", () => {
     expect(JSON.stringify([await store.readAll(), [...ledger.rows.values()]])).not.toMatch(/Corrected Ave/i);
   });
 
+  it("tells a seller who asks for another label to give up the one they have once the marketplace's address changed", async () => {
+    const market = marketplace();
+    const test = setup({ corrections: true, ...market.ports });
+    const id = await test.accept("letter", read);
+    await correct(test, id);
+    expect((await test.buyAll([id])).batch).toMatchObject({ boughtCount: 1 });
+    market.set(moved);
+    for (const reason of ["replacement", "second-box"] as const) {
+      const preview = (await test.postage.preview(
+        actor,
+        context,
+        [id],
+        [],
+        {},
+        undefined,
+        {},
+        {
+          reason,
+        },
+      )) as PostagePreview;
+      // The address cannot be chosen while the label stands, so the review never says to open it.
+      expect(preview).toMatchObject({
+        canBuy: false,
+        packages: [],
+        excluded: [
+          {
+            recordId: id,
+            code: "address-changed",
+            nextAction: "To choose its address, void the label it has first, then buy a new one.",
+          },
+        ],
+      });
+      expect(preview.excluded[0]).not.toHaveProperty("canCorrectAddress");
+    }
+    expect(test.provider.charges).toEqual([id]);
+  });
+
   it("holds preferences and a chosen service to the address the seller last chose", async () => {
     const market = marketplace();
     const test = setup({ combine: true, corrections: true, ...market.ports });
@@ -4623,8 +4681,11 @@ describe("another label for an order that already has one", () => {
     });
     expect(preview.another!.notes).toEqual([
       "This is a new purchase. The label order order-1 already has stays bought.",
-      "TCGplayer gets the tracking number of each box when you mark that box shipped, and keeps each one.",
-      "The buyer gets one shipping message, for the first box you mark shipped.",
+      "It goes to the same address as the label the order has. To change the address, void that label first, then buy a new one.",
+      "We don't know which cards go in this box, so its label has no insurance and its packing slip lists no cards.",
+      "The price is for the weight of the whole order. Enter this box's weight to see its own price.",
+      "We add each box's tracking number to the order on TCGplayer when you mark that box shipped. If TCGplayer doesn't show a number, that box says so.",
+      "The buyer gets at most one shipping message, for the first box you mark shipped.",
     ]);
     const batch = (await test.postage.buy(actor, context, confirm)) as PostageBatch;
     expect(batch).toMatchObject({ boughtCount: 1, paidCents: 499, another: { reason: "second-box" } });
@@ -4887,8 +4948,9 @@ describe("another label for an order that already has one", () => {
     const second = await buyAnother(test, id, "replacement");
     expect(second.preview.another!.notes).toEqual([
       "This is a new purchase. The label order order-1 already has stays bought until you void it.",
+      "It goes to the same address as the label the order has. To change the address, void that label first, then buy a new one.",
       "TCGplayer gets only the new label's tracking number, when you mark it shipped.",
-      "The buyer gets one shipping message.",
+      "The buyer gets at most one shipping message.",
     ]);
     real(test, id);
     const old = await slip(test, first.preview.attempt);
@@ -4917,6 +4979,386 @@ describe("another label for an order that already has one", () => {
       shipped: 1,
       left: [],
     });
+  });
+
+  it("never lets an older first-label batch buy beside another label that still stands", async () => {
+    const test = setup();
+    const id = await test.accept("parcel");
+    const older = await test.confirm([id]);
+    const newer = await test.confirm([id]);
+    // The older batch is confirmed, but its request ends before anything is bought.
+    const read = test.records.getMockImplementation()!;
+    test.records.mockImplementationOnce(read).mockImplementationOnce(async () => null);
+    expect(await test.postage.buy(actor, context, older.input)).toMatchObject({ boughtCount: 0, waitingCount: 1 });
+    expect(await test.postage.buy(actor, context, newer.input)).toMatchObject({ boughtCount: 1 });
+    await buyAnother(test, id, "second-box");
+    // The first label is given up. The second box's label still stands.
+    await test.postage.void(actor, context, newer.preview.attempt, id);
+    expect(standing(test, id)).toHaveLength(1);
+    // The older batch continues, as its open page does by itself.
+    expect(await test.postage.buy(actor, context, older.input)).toMatchObject({
+      boughtCount: 0,
+      packages: [{ state: "not-bought", reason: "elsewhere" }],
+    });
+    expect(test.provider.charges).toEqual([id, id]);
+    expect(standing(test, id)).toHaveLength(1);
+  });
+
+  it("never lets an older combined batch buy a label for an order whose other label still stands", async () => {
+    const test = setup({ combine: true });
+    const a = await test.accept();
+    const b = await test.accept();
+    const both = await test.confirm([a, b]);
+    expect(both.preview.packages).toMatchObject([{ recordId: a, combined: true }]);
+    const single = await test.confirm([b]);
+    const read = test.records.getMockImplementation()!;
+    test.records.mockImplementationOnce(read).mockImplementationOnce(async () => null);
+    expect(await test.postage.buy(actor, context, both.input)).toMatchObject({ boughtCount: 0, waitingCount: 1 });
+    expect(await test.postage.buy(actor, context, single.input)).toMatchObject({ boughtCount: 1 });
+    await buyAnother(test, b, "second-box");
+    await test.postage.void(actor, context, single.preview.attempt, b);
+    expect(standing(test, b)).toHaveLength(1);
+    // The combined batch continues: one of its orders has a label it never showed the seller.
+    expect(await test.postage.buy(actor, context, both.input)).toMatchObject({
+      boughtCount: 0,
+      packages: [{ state: "not-bought", reason: "elsewhere" }],
+    });
+    expect(test.provider.charges).toEqual([b, b]);
+    expect(standing(test, a)).toHaveLength(0);
+    expect(standing(test, b)).toHaveLength(1);
+    // Neither order is left held by the batch that bought nothing.
+    expect(test.ledger.at(a).filter((row) => row.status !== "failed-safe")).toEqual([]);
+  });
+
+  it("never ships a label while a purchase that replaces it is not settled", async () => {
+    const test = setup();
+    const id = await test.accept("parcel");
+    const first = await test.buyAll([id]);
+    test.provider.setBehavior(() => "lost");
+    const second = await buyAnother(test, id, "replacement");
+    expect(second.batch).toMatchObject({ boughtCount: 0, checkingCount: 1 });
+    test.provider.setBehavior(() => "buy");
+    real(test, id);
+    // Nobody knows yet whether the replacement was bought: the label it replaces does not ship.
+    const old = await slip(test, first.preview.attempt);
+    expect(old).toMatchObject({ state: "bought", replacing: true });
+    expect(old).not.toHaveProperty("canShip");
+    expect(old).not.toHaveProperty("canBuyAnother");
+    const shipOld = { attempt: first.preview.attempt, packageIds: [id] };
+    expect(await test.packages.ship(actor, context, shipOld)).toEqual({
+      shipped: 0,
+      left: [{ packageId: id, reason: "changed" }],
+    });
+    // The ledger itself refuses it, whatever a page read a moment ago.
+    expect(
+      test.ledger.shippable({
+        tenantId: tenant,
+        sellerAccountId: seller,
+        keyDigest: packageKeyDigest(postageBatchId(seller, first.preview.attempt), id),
+      }),
+    ).toBe(false);
+    expect(await test.check(second.preview.attempt, id)).toMatchObject({ boughtCount: 1 });
+    real(test, id);
+    expect(await slip(test, first.preview.attempt)).toMatchObject({ replaced: true });
+    expect(await test.packages.ship(actor, context, shipOld)).toMatchObject({ shipped: 0 });
+    const two = await slip(test, second.preview.attempt);
+    expect(
+      await test.packages.ship(actor, context, { attempt: second.preview.attempt, packageIds: [two.packageId!] }),
+    ).toEqual({ shipped: 1, left: [] });
+    const sent = (await test.store.readAll()).filter(
+      (event) => event.eventType === "fulfillment.channel-package.dispatched",
+    );
+    expect(sent.map((event) => event.streamId)).toEqual([channelPackageStream(two.packageId!)]);
+  });
+
+  it("ships the first label again once an unsettled replacement turns out not to be bought", async () => {
+    const test = setup();
+    const id = await test.accept("parcel");
+    const first = await test.buyAll([id]);
+    test.provider.setBehavior(() => "refuse-rate");
+    const second = await buyAnother(test, id, "replacement");
+    expect(second.batch).toMatchObject({ boughtCount: 0, packages: [{ state: "not-bought" }] });
+    real(test, id);
+    const old = await slip(test, first.preview.attempt);
+    expect(old).toMatchObject({ canShip: true });
+    expect(old).not.toHaveProperty("replacing");
+    expect(await test.packages.ship(actor, context, { attempt: first.preview.attempt, packageIds: [id] })).toEqual({
+      shipped: 1,
+      left: [],
+    });
+    expect(test.provider.charges).toEqual([id]);
+  });
+
+  it("does not buy a replacement for a label marked shipped just before its purchase began", async () => {
+    const test = setup();
+    const id = await test.accept("parcel");
+    const first = await test.buyAll([id]);
+    real(test, id);
+    const { confirm } = await reviewAnother(test, id, "replacement");
+    // The seller marks the first label shipped in another tab, after this purchase read the order
+    // and before it holds anything.
+    const reserve = test.ledger.operations.reserve;
+    const shipFirst = { attempt: first.preview.attempt, packageIds: [id] };
+    let shipped: unknown;
+    vi.spyOn(test.ledger.operations, "reserve").mockImplementationOnce(async (input) => {
+      shipped = await test.packages.ship(actor, context, shipFirst);
+      return reserve(input);
+    });
+    expect(await test.postage.buy(actor, context, confirm)).toMatchObject({
+      boughtCount: 0,
+      packages: [{ state: "not-bought", reason: "changed" }],
+    });
+    expect(shipped).toEqual({ shipped: 1, left: [] });
+    expect(test.provider.charges).toEqual([id]);
+    expect(test.provider.shipmentsFor(id)).toBe(1);
+  });
+
+  it("refuses to ship the first label once a replacement holds it, and buys the replacement", async () => {
+    const test = setup();
+    const id = await test.accept("parcel");
+    const first = await test.buyAll([id]);
+    real(test, id);
+    const { preview, confirm } = await reviewAnother(test, id, "replacement");
+    // Marked shipped from a page read before the replacement was confirmed, while it is claimed.
+    const claim = test.ledger.operations.claimReserved;
+    const label = {
+      tenantId: tenant,
+      sellerAccountId: seller,
+      keyDigest: packageKeyDigest(postageBatchId(seller, first.preview.attempt), id),
+    };
+    let shippable: unknown;
+    vi.spyOn(test.ledger.operations, "claimReserved").mockImplementationOnce(async (operation) => {
+      shippable = test.ledger.shippable(label);
+      return claim(operation);
+    });
+    expect(await test.postage.buy(actor, context, confirm)).toMatchObject({ boughtCount: 1 });
+    expect(shippable).toBe(false);
+    expect(test.provider.charges).toEqual([id, id]);
+    expect(preview.attempt).not.toBe(first.preview.attempt);
+  });
+
+  it("offers no second box for an eBay order, and sends exactly one number for one it replaces a label on", async () => {
+    const test = setup();
+    const id = await test.accept("parcel", { providerKey: "ebay", label: "tracked" });
+    const first = await test.buyAll([id]);
+    expect(first.batch).toMatchObject({ boughtCount: 1 });
+    const box = await reviewAnother(test, id, "second-box");
+    expect(box.preview).toMatchObject({
+      canBuy: false,
+      packageCount: 0,
+      blocker: {
+        code: "another-unavailable",
+        reason: "A second box can't be bought here for an eBay order.",
+        nextAction:
+          "A second tracking number sent to eBay would replace the first. Buy the second box's label on eBay.",
+      },
+    });
+    expect(await test.postage.buy(actor, context, box.confirm)).toMatchObject({ error: "cannot_buy" });
+    expect((await slip(test, first.preview.attempt)).anotherReasons).toEqual(["replacement"]);
+
+    const second = await buyAnother(test, id, "replacement");
+    expect(second.preview.another!.notes).toEqual([
+      "This is a new purchase. The label order order-1 already has stays bought until you void it.",
+      "It goes to the same address as the label the order has. To change the address, void that label first, then buy a new one.",
+      "eBay gets only the new label's tracking number, when you mark it shipped.",
+    ]);
+    expect(second.batch).toMatchObject({ boughtCount: 1 });
+    real(test, id);
+    // Of the two labels only the one that stands unreplaced can be marked shipped, whatever is asked.
+    const two = await slip(test, second.preview.attempt);
+    const shipOld = { attempt: first.preview.attempt, packageIds: [id] };
+    const shipNew = { attempt: second.preview.attempt, packageIds: [two.packageId!] };
+    expect(await test.packages.ship(actor, context, shipOld)).toMatchObject({ shipped: 0 });
+    expect(await test.packages.ship(actor, context, shipNew)).toEqual({ shipped: 1, left: [] });
+    expect(await test.packages.ship(actor, context, shipOld)).toMatchObject({ shipped: 0 });
+    // Neither label can be given up or replaced once the order is marked shipped with the new one.
+    expect(await test.postage.void(actor, context, second.preview.attempt, id)).toEqual({ error: "not_voidable" });
+    expect((await reviewAnother(test, id, "replacement")).preview).not.toMatchObject({ canBuy: true });
+    const sent = (await test.store.readAll()).filter(
+      (event) => event.eventType === "fulfillment.channel-package.dispatched",
+    );
+    expect(sent).toHaveLength(1);
+    expect((sent[0]!.payload as { trackingIdentifier: string }).trackingIdentifier).toBe(
+      second.batch.packages[0]!.trackingIdentifier,
+    );
+  });
+
+  it("leaves a replaced label out of its batch's sheet and count, and says which batch replaced it", async () => {
+    const test = setup();
+    const id = await test.accept("parcel");
+    const first = await test.buyAll([id]);
+    const before = (await test.postage.documents(actor, context, first.preview.attempt)) as PostageDocuments;
+    expect(before).toMatchObject({ sheets: [{ size: "4x6", mode: "test", count: 1 }], testLabelCount: 1 });
+    const second = await buyAnother(test, id, "replacement");
+    const after = (await test.postage.documents(actor, context, first.preview.attempt)) as PostageDocuments;
+    // The label keeps its own link for a seller who gives the replacement up, and prints nowhere else.
+    expect(after.packages[0]).toMatchObject({ replaced: true, replacedBy: second.preview.attempt });
+    expect(after.packages[0]!.labelUrl).toBeTruthy();
+    expect(after.sheets).toEqual([]);
+    expect(await test.postage.labels(actor, context, first.preview.attempt, "4x6", "test")).toEqual({
+      error: "no_labels",
+    });
+    expect(await test.postage.labels(actor, context, second.preview.attempt, "4x6", "test")).toMatchObject({
+      count: 1,
+    });
+    real(test, id);
+    expect(await test.postage.documents(actor, context, first.preview.attempt)).toMatchObject({
+      labelCount: 0,
+      labelsReady: false,
+    });
+    expect(await test.postage.documents(actor, context, second.preview.attempt)).toMatchObject({
+      labelCount: 1,
+      labelsReady: true,
+    });
+  });
+
+  it("buys a box more with no insurance and no cards on its slip, and a replacement insured as the first", async () => {
+    const insure = (test: Test) =>
+      test.resolvers.postagePolicyResolver.mockImplementation(async () => ({
+        ...defaultPostagePolicy,
+        insuranceRequiredDeclaredValueAmount: 1,
+      }));
+    const insured = (test: Test) =>
+      vi.mocked(test.provider.provider.buyUspsShipment!).mock.calls.map(([request]) => request.insuranceAmount ?? null);
+    const cards = {
+      channelSoldSkuResolver: (_: unknown, lines: readonly unknown[]) => lines.map(() => "101"),
+      channelPickProductResolver: async (_: unknown, products: readonly Record<string, unknown>[]) =>
+        products.map((product) => ({ ...product, setName: "Neo Discovery", number: "13/75" })),
+    } as never;
+    const test = setup({ cards });
+    insure(test);
+    const id = await test.accept("parcel");
+    const first = await test.buyAll([id]);
+    expect(insured(test)).toHaveLength(1);
+    expect(insured(test)[0]).toBeTruthy();
+    const second = await buyAnother(test, id, "second-box");
+    expect(second.batch).toMatchObject({ boughtCount: 1 });
+    // The order's value was insured with its first label. Nobody said what this box holds.
+    expect(insured(test)[1]).toBeNull();
+    const one = await slip(test, first.preview.attempt);
+    const two = await slip(test, second.preview.attempt);
+    expect(one.orders[0]!.lines).toHaveLength(1);
+    expect(one).not.toHaveProperty("contentsNotListed");
+    expect(two).toMatchObject({ contentsNotListed: true, orders: [{ lines: [] }] });
+    // Its slip still names the sender its label was bought with.
+    expect(two.shipFrom).toMatchObject({ line1: "2 Test St" });
+    // Sent again, the confirmed box buys nothing more and stays as it was reviewed.
+    expect(await test.postage.buy(actor, context, second.confirm)).toMatchObject({ boughtCount: 1 });
+    expect(insured(test)).toHaveLength(2);
+
+    const other = setup({ cards });
+    insure(other);
+    const again = await other.accept("parcel");
+    await other.buyAll([again]);
+    const replacement = await buyAnother(other, again, "replacement");
+    expect(insured(other)[1]).toBe(insured(other)[0]);
+    expect((await slip(other, replacement.preview.attempt)).orders[0]!.lines).toHaveLength(1);
+  });
+
+  it("promises no shipping message for a letter, which sends none", async () => {
+    const test = setup();
+    const id = await test.accept("letter");
+    await test.buyAll([id]);
+    for (const reason of ["replacement", "second-box"] as const) {
+      const { preview } = await reviewAnother(test, id, reason);
+      expect(preview).toMatchObject({ canBuy: true, packages: [{ mailpiece: "letter" }] });
+      expect(preview.another!.notes.join(" ")).not.toMatch(/shipping message/);
+      expect(preview.another!.notes).toContain(
+        "This label is for a letter, which has no tracking number. TCGplayer is told the order shipped when you mark it shipped.",
+      );
+    }
+  });
+
+  it("ships both boxes of an order when they are marked shipped at the same moment", async () => {
+    const test = setup();
+    const id = await test.accept("parcel");
+    const first = await test.buyAll([id]);
+    const second = await buyAnother(test, id, "second-box");
+    real(test, id);
+    const two = await slip(test, second.preview.attempt);
+    expect(
+      await Promise.all([
+        test.packages.ship(actor, context, { attempt: first.preview.attempt, packageIds: [id] }),
+        test.packages.ship(actor, context, { attempt: second.preview.attempt, packageIds: [two.packageId!] }),
+      ]),
+    ).toEqual([
+      { shipped: 1, left: [] },
+      { shipped: 1, left: [] },
+    ]);
+    const events = (await test.store.readAll()).map((event) => event.eventType);
+    expect(events.filter((type) => type === "fulfillment.channel-package.dispatched")).toHaveLength(2);
+    expect(events.filter((type) => type === "fulfillment.channel-fulfillment-record.dispatched")).toHaveLength(1);
+  });
+
+  it("plans another label with the seller's packing at its own review, and keeps it with the reason", async () => {
+    const test = setup({ combine: true });
+    const id = await test.accept("letter", { quantity: 20 });
+    const first = await test.buyAll([id]);
+    expect(first.preview.packages).toMatchObject([{ service: "GroundAdvantage" }]);
+    expect(first.preview).not.toHaveProperty("preferences");
+    // The seller then saves their own packing. One more label is planned with it, and says how it ships.
+    test.prefer(preferred);
+    const stale = await reviewAnother(test, id, "replacement");
+    expect(stale.preview).toMatchObject({
+      canBuy: true,
+      preferences: preferred,
+      packages: [{ service: "First", weightOunces: 2.6 }],
+    });
+    // A change saved after the review is one the seller did not review: nothing is bought.
+    test.prefer({ ...preferred, maxLetterCards: 19 });
+    expect(await test.postage.buy(actor, context, stale.confirm)).toMatchObject({ error: "rates_changed" });
+    expect(test.provider.charges).toEqual([id]);
+
+    test.prefer(preferred);
+    const { preview, confirm } = await reviewAnother(test, id, "replacement");
+    const batch = (await test.postage.buy(actor, context, confirm)) as PostageBatch;
+    expect(batch).toMatchObject({ boughtCount: 1, another: { reason: "replacement" }, preferences: preferred });
+    const [confirmed] = await readCompleteStream(test.store, {
+      streamId: `fulfillment.channel-postage-batch-${batch.batch}`,
+    });
+    expect(confirmed!.payload).toMatchObject({ another: { reason: "replacement" }, preferences: preferred });
+    // Whatever is saved later, the confirmed label stays the one reviewed, and is bought once.
+    test.prefer({ ...preferred, maxLetterCards: 1, envelopeWeightOunces: 2 });
+    expect(await test.postage.buy(actor, context, confirm)).toMatchObject({
+      boughtCount: 1,
+      done: true,
+      preferences: preferred,
+      packages: [{ service: "First", weightOunces: 2.6 }],
+    });
+    expect(test.provider.charges).toEqual([id, id]);
+    // Each batch names its sender by the packing it was bought with, not the other's or today's.
+    expect((await slip(test, preview.attempt)).shipFrom).toMatchObject({ name: "Synthetic Seller" });
+    expect((await slip(test, first.preview.attempt)).shipFrom).toMatchObject({ name: "Synthetic Seller" });
+  });
+
+  it("buys another label with the service the seller chose at its review, or not at all", async () => {
+    const test = setup();
+    const id = await test.accept("parcel");
+    await test.buyAll([id]);
+    const another = { reason: "replacement" as const };
+    const plain = await reviewAnother(test, id, "replacement");
+    expect(plain.preview.packages).toMatchObject([{ service: "GroundAdvantage", plannedService: "GroundAdvantage" }]);
+    expect(plain.preview.packages[0]!.serviceChoices).toContain("Priority");
+    const services = { [id]: "Priority" as const };
+    const chosen = (await test.postage.preview(
+      actor,
+      context,
+      [id],
+      [],
+      {},
+      undefined,
+      services,
+      another,
+    )) as PostagePreview;
+    expect(chosen.packages).toMatchObject([{ service: "Priority", chosen: true }]);
+    expect(chosen.digest).not.toBe(plain.preview.digest);
+    const confirm = { recordIds: [id], attempt: chosen.attempt, digest: chosen.digest, another };
+    // A confirmation that lost the choice is not the purchase the seller reviewed.
+    expect(await test.postage.buy(actor, context, confirm)).toMatchObject({ error: "rates_changed" });
+    expect(test.provider.charges).toEqual([id]);
+    const batch = (await test.postage.buy(actor, context, { ...confirm, services })) as PostageBatch;
+    expect(batch).toMatchObject({ boughtCount: 1, another, packages: [{ service: "Priority" }] });
+    expect(test.provider.charges).toEqual([id, id]);
   });
 
   it("is not offered for a package that holds more than one order", async () => {

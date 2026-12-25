@@ -29,6 +29,7 @@ import {
   findPostageOperationsByDigests,
   listOpenChannelLabelVoids,
   lockShippableChannelLabel,
+  lockUnshippedChannelLabel,
   recordChannelLabelVoided,
   releasePostageOperationClaim,
   reservePostageOperation,
@@ -56,6 +57,7 @@ function postgresPostageOperations(pool: PgTransactionalPool): PostageOperations
     expireInvoking: (operationId, tenantId) => expireInvokingPostageOperation(pool, operationId, tenantId),
     byDigests: (input) => findPostageOperationsByDigests(pool, { ...input, subjectKind }),
     active: (input) => findActivePostagePurchases(pool, { ...input, subjectKind }),
+    standsUnshipped: (input) => withPgTransaction(pool, (db) => lockUnshippedChannelLabel(db, input)),
     startVoid: (input) => withPgTransaction(pool, (db) => startChannelLabelVoid(db, input)),
     recordVoided: (input) => withPgTransaction(pool, (db) => recordChannelLabelVoided(db, input)),
     openVoids: (input) => listOpenChannelLabelVoids(pool, input),
@@ -112,7 +114,7 @@ export function createChannelFulfillmentRuntime(
     appendShipped: (label, inputs) =>
       withPgTransaction(pool, async (db) => {
         if (!(await lockShippableChannelLabel(db, label)))
-          throw new PackageShippingError("label-required", "The package's label was voided.");
+          throw new PackageShippingError("label-required", "The package's label was voided or is being replaced.");
         return store.appendToStreamsInTransaction(db, inputs);
       }),
   });
