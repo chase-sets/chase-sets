@@ -20,6 +20,7 @@ describe("Corten paint drift guard", () => {
   it("counts hex and functional color literals without counting ordinary numbers", () => {
     expect(countPaintLiterals("color: #fff; background: rgb(0 0 0 / .4); gap: 1rem;")).toBe(2);
     expect(countPaintLiterals("outline: 3px solid white; color: oklch(0.5 0.1 20); fill: color(srgb 1 0 0);")).toBe(3);
+    expect(countPaintLiterals("color: RGB(0 0 0); background: White; fill: #FFF;")).toBe(3);
   });
 
   it("counts neither comments nor names that only look like colors", () => {
@@ -28,6 +29,7 @@ describe("Corten paint drift guard", () => {
         "/* corten-run/corten#3670: a white sheet */ .a { white-space: nowrap; background: color-mix(in srgb, var(--color-text), transparent); }",
       ),
     ).toBe(0);
+    expect(countPaintLiterals("#add-stock, #fee-calculator { gap: 1rem; }")).toBe(0);
   });
 
   it("fails closed for a new governed file", () => {
@@ -86,6 +88,10 @@ describe("Corten paint drift guard", () => {
     expect(checkSurfaceRoles({ react: "", corten, language })).toEqual([
       "packages/design-system/src/primitives/layout.tsx: no surface roles found; keep the shape this guard reads, or teach it the new one.",
     ]);
+    // A variant that carries a value is a role too.
+    expect(
+      checkSurfaceRoles({ react, corten: corten.replace("    Flush,\n", "    Flush,\n    Glass(u8),\n"), language }),
+    ).toHaveLength(2);
   });
 
   it("holds a spotlight surface to the dark theme on the same element", () => {

@@ -11,7 +11,7 @@ const surfaceRolePath = "deployables/corten-pilot/platform/src/surface.rs";
 const reactSurfacePath = "packages/design-system/src/primitives/layout.tsx";
 const languagePath = "packages/design-system/INK_FOIL_LANGUAGE.md";
 const colorLiteralPattern =
-  /#[0-9a-fA-F]{3,8}\b|(?<![\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|(?<![\w-])(?:white|black)(?![\w-])/g;
+  /#[0-9a-f]{3,8}(?![\w-])|(?<![\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|(?<![\w-])(?:white|black)(?![\w-])/gi;
 
 function isGoverned(relativePath) {
   return (
@@ -80,14 +80,14 @@ export function checkSemanticPaintFiles(current) {
 export function checkSurfaceRoles({ react, corten, language }) {
   const roles = {
     [reactSurfacePath]: [
-      ...(/interface SurfaceOwnProps\b[^}]*?\belevation\?:([^;]*);/.exec(react)?.[1] ?? "").matchAll(/"([a-z-]+)"/g),
+      ...(/interface SurfaceOwnProps\b[^}]*?\belevation\?:([^;]*);/.exec(react)?.[1] ?? "").matchAll(/"([^"]+)"/g),
     ].map(([, role]) => role),
     [surfaceRolePath]: [
-      ...(/pub enum Elevation \{([\s\S]*?)\n\}/.exec(corten)?.[1] ?? "").matchAll(/^\s*([A-Z][A-Za-z]*),/gm),
+      ...(/pub enum Elevation \{([\s\S]*?)\n\}/.exec(corten)?.[1] ?? "").matchAll(/^\s*([A-Z]\w*)\s*[,({]/gm),
     ].map(([, role]) => role.replace(/(?<!^)[A-Z]/g, "-$&").toLowerCase()),
     [languagePath]: [
       ...(/^## Semantic Roles\r?\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(language)?.[1] ?? "").matchAll(
-        /^\| `([a-z-]+)` \|/gm,
+        /^\| `([^`]+)` \|/gm,
       ),
     ].map(([, role]) => role),
   };
