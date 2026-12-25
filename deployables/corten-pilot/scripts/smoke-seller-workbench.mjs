@@ -360,7 +360,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   await expect(page.getByRole("heading", { name: "Import summary" })).toBeVisible();
   await expect(art).toHaveCount(0);
   await expect(page.locator("#import-file")).toBeHidden();
-  await expect(page.getByRole("link", { name: "Fix", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: /^Fix row \d+/ })).toHaveCount(1);
   const commit = page.getByRole("button", { name: "Import ready rows" });
   await expect(commit).toBeVisible();
   await expect(page.getByRole("link", { name: "Upload CSV" })).toHaveAttribute("href", imports);

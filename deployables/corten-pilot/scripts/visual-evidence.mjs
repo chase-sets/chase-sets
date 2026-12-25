@@ -30,7 +30,7 @@ function renderedVisualState() {
  * before can hold up. Such a refusal writes no picture, so ask again until `within` ms have passed;
  * any other failure is the caller's at once.
  */
-async function screenshotOnceDrawn(page, options, within) {
+export async function screenshotOnceDrawn(page, options, within = 10_000) {
   const deadline = Date.now() + within;
   for (;;) {
     try {
