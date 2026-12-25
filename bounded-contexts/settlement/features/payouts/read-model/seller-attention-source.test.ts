@@ -147,7 +147,7 @@ describe("createBlockedPayoutAttentionSourceFromReadModel", () => {
     const items = await createBlockedPayoutAttentionSourceFromReadModel(readModel as never).load(CONTEXT);
 
     expect(items.map((item) => [item.id, item.summary.params])).toEqual([
-      ["settlement-blocked-payout:code-and-message", { reference: "PYO-CM", reason: CLOSED_MESSAGE }],
+      ["settlement-blocked-payout:code-and-message", { reference: "PYO-CM", reason: "Payout failed" }],
       ["settlement-blocked-payout:code-only", { reference: "PYO-C", reason: "Payout failed" }],
       ["settlement-blocked-payout:no-detail", { reference: "PYO-N", reason: "Payout failed" }],
     ]);
@@ -330,7 +330,7 @@ describe("selectBlockedPayoutAttentionRows", () => {
         provider_failure_code: "account_closed",
         provider_failure_message: CLOSED_MESSAGE,
       },
-      CLOSED_MESSAGE,
+      "Payout failed",
     ],
     [
       "a provider code only",
@@ -345,7 +345,7 @@ describe("selectBlockedPayoutAttentionRows", () => {
     [
       "a provider message only",
       { status: "failed", failure_reason: null, provider_failure_code: null, provider_failure_message: CLOSED_MESSAGE },
-      CLOSED_MESSAGE,
+      "Payout failed",
     ],
     [
       "no failure detail",

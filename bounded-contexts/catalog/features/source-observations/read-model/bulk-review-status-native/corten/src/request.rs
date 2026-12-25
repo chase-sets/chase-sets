@@ -1,6 +1,20 @@
 use catalog_observation_bulk_review_status::list::ListFilter;
-use percent_encoding::percent_decode_str;
+use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use std::borrow::Cow;
+
+// What a URL path setter encodes, plus the backslash Hono encodes before it.
+const URL_PATH: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'<')
+    .add(b'>')
+    .add(b'?')
+    .add(b'\\')
+    .add(b'^')
+    .add(b'`')
+    .add(b'{')
+    .add(b'}');
 
 #[derive(Default)]
 pub(crate) struct ListQuery<'a> {
@@ -65,12 +79,34 @@ fn query_component(value: &str) -> Cow<'_, str> {
 // Hono recognizes /%61ctive as the static list but /%2561ctive as a detail.
 // Preserve reserved escapes for route matching, including the literal percent
 // that Hono protects before decodeURI, then decode the parameter once more.
+//
+// A bare '%' can join the text decoded after it into a new escape. Hono writes
+// its first answer back as a URL path and, if that no longer decodes to the
+// same text, starts again with every bare '%' as an encoded percent sign.
 pub(crate) fn matched_segment(raw: &str) -> Cow<'_, str> {
-    if raw.contains("%25") {
-        Cow::Owned(decode_runs(&raw.replace("%25", "%2525"), true).into_owned())
-    } else {
-        decode_runs(raw, true)
+    let decoded = decode_runs(raw, true);
+    let escaped = escape_bare_percents(raw);
+    if escaped == raw {
+        return decoded;
     }
+    let rewritten = utf8_percent_encode(&decoded, URL_PATH).to_string();
+    if decode_runs(&rewritten, true) == decoded {
+        decoded
+    } else {
+        Cow::Owned(decode_runs(&escaped, true).into_owned())
+    }
+}
+
+fn escape_bare_percents(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for (index, character) in value.char_indices() {
+        escaped.push(character);
+        let hex = value.as_bytes().get(index + 1..index + 3);
+        if character == '%' && !hex.is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit)) {
+            escaped.push_str("25");
+        }
+    }
+    escaped
 }
 
 pub(crate) fn segment_id(matched: &str) -> Cow<'_, str> {
@@ -100,7 +136,7 @@ fn decode_runs(raw: &str, preserve_reserved: bool) -> Cow<'_, str> {
             Ok(decoded) if preserve_reserved => {
                 let mut byte_offset = 0;
                 for character in decoded.chars() {
-                    if ";/?:@&=+$,#".contains(character) {
+                    if ";/?:@&=+$,#%".contains(character) {
                         result.push_str(&run[byte_offset * 3..byte_offset * 3 + 3]);
                     } else {
                         result.push(character);
@@ -118,5 +154,29 @@ fn decode_runs(raw: &str, preserve_reserved: bool) -> Cow<'_, str> {
     } else {
         result.push_str(&raw[start..]);
         Cow::Owned(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{matched_segment, segment_id};
+
+    // The answers of Hono 4.13.28, the version the incumbent route runs on.
+    #[test]
+    fn segments_decode_as_the_incumbent_route_decodes_them() {
+        for (raw, matched, id) in [
+            ("%61ctive", "active", "active"),
+            ("%2561ctive", "%2561ctive", "%61ctive"),
+            ("job%2F%25+", "job%2F%25+", "job/%+"),
+            ("%FF%25%41", "%FF%25%41", "%FF%25%41"),
+            ("%41%25%FF", "%41%25%FF", "%41%25%FF"),
+            ("%FF-%41", "%FF-A", "%FF-A"),
+            ("100%", "100%", "100%"),
+            ("%4%31", "%2541", "%41"),
+            ("%2%46", "%2F", "/"),
+        ] {
+            assert_eq!(matched_segment(raw), matched, "{raw}");
+            assert_eq!(segment_id(&matched_segment(raw)), id, "{raw}");
+        }
     }
 }
