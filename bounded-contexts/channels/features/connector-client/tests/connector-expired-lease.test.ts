@@ -82,7 +82,8 @@ describe("work whose lease ran out while the browser slept", () => {
 
   it("work that never started runs when the server offers it again", async () => {
     const f = await coordinatorFixture();
-    f.prepare.mockRejectedValueOnce(new Error("synthetic-sleep-before-dispatch"));
+    // Interrupted, not failed: a preparation that fails hands its work back.
+    f.prepare.mockRejectedValueOnce(new OperationProtocolError("stale-fence"));
     expect((await tick(f)).outcome).toBe("unknown");
     f.setNow(leaseEnd(f));
     expect((await tick(f)).outcome).toBe("ok");

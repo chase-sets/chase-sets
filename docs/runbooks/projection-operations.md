@@ -99,6 +99,7 @@ Blocked-stream operations use those tiers:
 - If a projection needs destructive replacement, declare an explicit reset strategy. Prefer projection-specific generation/shadow cutover; use `truncate-owned-tables` only for operator-hidden read models where temporary emptiness is acceptable, or where every reader takes the strict decision while the rows can be missing (`projectionGroupRowsIncompleteSql`, as Payments' 3DS request does with its account risk source).
 - A replay or late retry of a group that enqueues notifications does not send a delivery whose fact is 30 days or more older than the enqueue: the outbox claim marks it `failed` instead (see the shared terminal notification outbox in `docs/architecture/postgres-retention-sweeps.md`). Retry a quarantined email stream or hand back a stalled email group within 30 days if its notifications should still go out.
 - A failed rebuild should leave the currently visible read model intact unless the projection has explicitly declared a safe generation or shadow-table cutover.
+- If a rebuild operation on a native group fails on a status read that took too long, check whether the group has finished since before requesting it again. The workers' own recovery may have completed it, and a second rebuild replays the group once more.
 - `generation-cutover` projections must write/read generation-scoped rows and should cut over only after replay catches up. Without a projection-specific adapter, generation cutover fails closed.
 - A rebuild of `platform-policy-document-projection` changes nothing a resolver sees for a row the projection wrote. The group is `replay-only` in every context that declares it: the rebuild keeps both policy tables, and the replay writes a document row only from an event with a higher stream version than the row holds, so each row stays at its latest revision throughout. The exception is a row whose `stream_version` is lower than the revision it holds: one inserted directly by a seed or a test sits at 0, and one written during a deploy by a process still on the build before the column existed keeps the version it had. A replay rewrites such a row revision by revision. To repair a row, truncate `platform_policy_documents` and `platform_policy_document_history` in that context's database and then rebuild the group. Until that replay ends every process resolves the compiled defaults and then each earlier revision in turn, so do not do this while a kill switch held in that context's policies is engaged. In Ordering the emptied tables charge buyers the compiled Shipping Rates, and an order created during the replay records the rates in force at that moment.
 
@@ -311,6 +312,32 @@ Workers also run `projection-generation-retention` as maintenance. It clears exp
 - During DigitalOcean shared-resource incidents, reduce projection/job/dispatch concurrency before increasing app size so the database pool remains the first-class capacity budget.
 - For critical read-after-write routes, use the [Projection Freshness Worker Capacity](../architecture/projection-freshness-worker-capacity.md) audit to verify worker heartbeat, runner status, exact dependency mode, source lag, applicable lag, and route-level freshness timeout evidence before changing route code.
 
+## Stalled Pass Alert
+
+Grafana rule UID `projection-pass-stalled` fires when, in the last 30 minutes, workers tried a projection group or reaction for more than 20 minutes and it made no progress, sustained for `5m`. Progress is a completed pass or a moved checkpoint. A pass that never ends counts as trying. The rule covers the groups the TypeScript worker runs and the groups it hands to the native host.
+
+```promql
+sum_over_time(max by (environment, target_context, projection) (chase_sets_projection_pass_unfinished{environment=~"production|staging"})[30m:1m]) and max by (environment, target_context, projection) (max_over_time(chase_sets_projection_pass_progress_timestamp_seconds[30m])) < time() - 1800
+```
+
+Each worker publishes both gauges per group. `chase_sets_projection_pass_unfinished` is 1 while the worker runs a TypeScript pass, and for four minutes after a pass or a native recovery failed. `chase_sets_projection_pass_progress_timestamp_seconds` is when that worker last saw progress, 0 if it has not. Prometheus keeps the clock, across workers and pods, so a release does not restart it.
+
+These stay silent:
+
+- a caught-up group waiting for its turn;
+- a group no worker hosts, and stopped workers;
+- a group whose lease another holder keeps, such as an operator rebuild;
+- a native group whose host is busy with other groups each time it asks. The worker cannot tell this from a held lease;
+- a native rebuild that a blocked stream holds open. The [Durable Stream Alert](#durable-stream-alert) covers it;
+- a replay that moves forward, even if every pass ends waiting for another projection;
+- a native group whose worker hangs while it writes checkpoint readiness, after a pass or during a recovery. Status reads during a native recovery are not in this list: they fail after 30 seconds and count as a failed attempt.
+
+An alert already firing stops within a minute or two of the first progress, and within 15 minutes of the start of an operator rebuild. After workers are stopped on purpose, their last values can remain for about five minutes before the collector drops them. In a group with several subscriptions only the first one that is behind counts, because those before it move with every new event.
+
+Triage the named group in Projection Operations: `last_error` on its runner, then `worker.runner.failed` or `pass_unconfirmed` in the worker logs. If the error is a wait for another projection, look at that projection first: a group that waits more than 30 minutes for the same event, for example while its source is rebuilt, does fire. This alert grants no repair authority.
+
+Alert rules do not deploy with a release. A changed rule is live only after the manual [Shared Host Reconciliation](./observability.md#shared-host-reconciliation). The first reconciliation that includes this rule also makes four latency alerts work for the first time: `projection-freshness-checkout-p95`, `projection-freshness-checkout-p99`, `projection-wake-hot-lane-queue-age-p95` and `reaction-append-lock-hold-p95` used to read metric names that are never stored.
+
 ## Durable Stream Alert
 
 Grafana rule UID `projection-durable-stream-attention` evaluates every minute, with threshold `> 0` sustained for `2m`. The checked-in query is:
@@ -319,11 +346,11 @@ Grafana rule UID `projection-durable-stream-attention` evaluates every minute, w
 max by (environment, target_context, projection) ((chase_sets_projection_blocked_streams{environment=~"production|staging"} + chase_sets_projection_poison_events) and (chase_sets_projection_status_observed_timestamp_seconds > time() - 120))
 ```
 
-Workers publish existing durable group counts after each successful leased pass, including idle/degraded passes and the first pass after restart. Counts include only active `blocked`/`retrying` rows, not resolved historical poison. The explicit `environment` metric label comes from the application's deployment configuration, not the shared stack's scrape environment; staging and production remain separate alert instances. Context and projection labels identify registered owners, never individual streams/events or customer data. The timestamp is observation time, not the last event/checkpoint change.
+Workers publish existing durable group counts after each successful leased pass, including idle/degraded passes and the first pass after restart. For a group on the native host, they publish the counts each pass reads, also when the lease or the host is busy, and those of a rebuild that a blocked stream holds open. While a native pass or recovery takes long they repeat the last counts every 30 seconds, for at most five minutes after reading them. Counts include only active `blocked`/`retrying` rows, not resolved historical poison. The explicit `environment` metric label comes from the application's deployment configuration, not the shared stack's scrape environment; staging and production remain separate alert instances. Context and projection labels identify registered owners, never individual streams/events or customer data. The timestamp is observation time, or the time of such a repeat, not the last event/checkpoint change.
 
 The reduce/threshold expressions retain environment/context/projection labels. The existing root notification policy routes to `chase-sets-platform-alert-email` and groups by environment. Terraform generates that contact/policy only when SMTP is enabled. This configuration proves wiring, not actual delivery. Verify the deployed active policy and actual operator inbox receipt in the approved observation window.
 
-Triage the matching environment/context/projection in Projection Operations and inspect active Blocked Streams and Poison Events. Distinguish transient handler errors with zero durable counts from repair-required streams. Use the owning context's authorized retry/repair/rebuild workflow; this alert grants no new repair authority. A fresh zero count resolves the alert and must stay silent across repeated evaluations. Samples older than 120 seconds are excluded, and missing-data/evaluation-error states are `Alerting`, not healthy zero. An individual series disappearing is missing telemetry (Grafana may evict its instance as `MissingSeries`), not proof of recovery; inspect heartbeat and export health before claiming resolution.
+Triage the matching environment/context/projection in Projection Operations and inspect active Blocked Streams and Poison Events. Distinguish transient handler errors with zero durable counts from repair-required streams. Use the owning context's authorized retry/repair/rebuild workflow; this alert grants no new repair authority. A fresh zero count resolves the alert and must stay silent across repeated evaluations. Samples older than 120 seconds are excluded, and missing-data/evaluation-error states are `Alerting`, not healthy zero. An individual series disappearing is missing telemetry (Grafana may evict its instance as `MissingSeries`), not proof of recovery; inspect heartbeat and export health before claiming resolution. A native group whose passes keep failing publishes no new counts and drops out this way; the [Stalled Pass Alert](#stalled-pass-alert) covers it. When another worker starts rebuilding a blocked group, this alert can last about seven minutes longer.
 
 ### Approved Observation Packet
 

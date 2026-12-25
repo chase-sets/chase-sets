@@ -6,29 +6,36 @@
 //! form is drawn again as it was typed. One that got no answer carries the key it was sent with until
 //! an answer comes, through any search in between, so sending it again adds nothing twice.
 //!
+//! What they cost is typed per copy, or once for all of them: a total or a percentage of market value.
+//! One cost for all of them is worked out by Inventory and shown for each card first. That page's form
+//! carries the market values it was worked out from, so the cost added is the cost that was shown.
+//!
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /account/inventory/add` | the search, and a page of its cards with a field for each |
-//! | `POST /account/inventory/add` | another search or page with the counts kept, or count everything in |
+//! | `POST /account/inventory/add` | another search or page with the counts kept, what each card costs, or count everything in |
 use corten::{
     http::{HeaderMap, StatusCode},
     i18n::Currency,
     prelude::*,
 };
-use platform::{money::MAX_CENTS, receipt::Receipt};
+use platform::{
+    money::{MAX_CENTS, decimal},
+    receipt::Receipt,
+};
 use std::collections::HashMap;
 
 use crate::{
     api::{
-        ApiError, IntakeCard, IntakeChoice, IntakeCommand, IntakeLine, Inventory as _, Location, Search as _, SearchItem,
-        StockIntakeCalls as _, segment,
+        ApiError, IntakeCard, IntakeChoice, IntakeCommand, IntakeCost, IntakeLine, IntakeUnits, Inventory as _, Location,
+        Search as _, SearchItem, StockIntakeCalls as _, segment,
     },
     app::{LISTINGS_MANAGE, LISTINGS_VIEW, MANAGE, Shared, read_failed, sign_in, url},
     auth::{Seller, Viewer},
     channels::noindex,
     recovery::{Failed, Family, attempt_text, failed, valid_attempt},
-    text::Pilot,
-    views::{Layout, StockIntakePage},
+    text::{Pilot, pilot},
+    views::{Layout, StockIntakePage, StockIntakeReview},
 };
 
 /// The cards on one page.
@@ -88,7 +95,8 @@ impl Place {
 }
 
 /// The page's form. `intent` is `find` or `add`, and `go` a page's start. `asked`, `asked_set` and
-/// `offset` are what the page was showing. `card`, `name` and `count` are one of each for every card, in order.
+/// `offset` are what the page was showing. `card`, `name` and `count` are one of each for every card, in order,
+/// and so are `market` and `shown` once the seller has been shown what each card costs.
 #[derive(Clone, Debug, Default, Fields)]
 #[serde(default)]
 pub struct IntakeForm {
@@ -106,9 +114,43 @@ pub struct IntakeForm {
     pub condition: String,
     pub location: String,
     pub cost: String,
+    /// What `cost` is (`CostBy`).
+    pub cost_by: String,
     pub card: Vec<String>,
     pub name: Vec<String>,
     pub count: Vec<String>,
+    /// The market value the card's cost was worked out from, blank when it has none.
+    pub market: Vec<String>,
+    /// The cost shown for the card, blank when it has none.
+    pub shown: Vec<String>,
+}
+
+/// What the amount typed as the cost is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CostBy {
+    /// Dollars for each copy.
+    #[default]
+    Each,
+    /// Dollars for all of them together.
+    Total,
+    /// A percentage of each card's market value.
+    Market,
+}
+
+impl CostBy {
+    pub const ALL: [Self; 3] = [Self::Each, Self::Total, Self::Market];
+
+    pub fn value(self) -> &'static str {
+        match self {
+            Self::Each => "each",
+            Self::Total => "total",
+            Self::Market => "market",
+        }
+    }
+
+    fn read(text: &str) -> Self {
+        Self::ALL.into_iter().find(|by| by.value() == text).unwrap_or_default()
+    }
 }
 
 /// How many copies of a card the seller typed.
@@ -134,6 +176,14 @@ impl IntakeForm {
                 copies: text.parse().ok().filter(|copies| *copies <= COPIES),
             })
             .collect()
+    }
+
+    /// The market value and the cost shown for each card of `counted`; none when the seller was not shown them.
+    fn reviewed(&self, counted: &[Counted]) -> Option<Vec<(Option<String>, Option<String>)>> {
+        let rows = [self.card.len(), self.market.len(), self.shown.len()];
+        let some = |text: &String| Some(text.clone()).filter(|text| !text.is_empty());
+        (!counted.is_empty() && rows == [counted.len(); 3])
+            .then(|| self.market.iter().zip(&self.shown).map(|(market, shown)| (some(market), some(shown))).collect())
     }
 
     /// The page the form asks for: another start, a new search, or the one it was drawn with.
@@ -171,9 +221,12 @@ pub enum Notice {
     Count,
     /// No count was typed.
     Nothing,
-    /// More different cards than one form adds.
-    TooMany,
-    Cost,
+    /// More different cards than one form adds, and what their cost was typed as.
+    TooMany(CostBy),
+    /// The cost typed is not one of its kind.
+    Cost(CostBy),
+    /// What each card costs could not be worked out.
+    Unpriced,
     Location,
     /// The API's reason, and the card it is about.
     Refused {
@@ -189,6 +242,7 @@ pub enum Notice {
 struct Typed {
     counted: Vec<Counted>,
     cost: String,
+    by: CostBy,
     /// The key of an add that got no answer.
     unsure: String,
 }
@@ -217,6 +271,7 @@ pub struct IntakeScreen {
     pub conditions: Vec<Pick>,
     pub locations: Vec<Pick>,
     pub cost: String,
+    pub by: CostBy,
     pub counted: Vec<Counted>,
     /// The key of an add that got no answer, blank when there is none.
     pub unsure: String,
@@ -225,6 +280,34 @@ pub struct IntakeScreen {
     pub manage: bool,
     /// Cards were just added, and the seller may put them on sale.
     pub sell: bool,
+}
+
+/// What one cost comes to for each card, for the seller to check before anything is added.
+pub struct ReviewScreen {
+    pub place: Place,
+    /// The cost as typed, and as understood.
+    pub cost: String,
+    pub said: AllCost,
+    pub rows: Vec<Reviewed>,
+    pub unsure: String,
+    pub notice: Option<Notice>,
+}
+
+/// One cost for all the cards, in words' terms.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AllCost {
+    /// Dollars to share out.
+    Total(String),
+    /// A percentage, such as `72.5`.
+    Market(String),
+}
+
+pub struct Reviewed {
+    pub counted: Counted,
+    /// The market value the cost was worked out from.
+    pub market: Option<String>,
+    /// What each copy costs, in words.
+    pub cost: Option<String>,
 }
 
 impl IntakeScreen {
@@ -342,6 +425,7 @@ async fn show(
         locations: locations.collect(),
         cards,
         cost: typed.cost,
+        by: typed.by,
         counted: typed.counted,
         unsure: typed.unsure,
         notice,
@@ -351,7 +435,7 @@ async fn show(
     };
     let status = match &screen.notice {
         None => StatusCode::OK,
-        Some(Notice::Unconfirmed) => StatusCode::BAD_GATEWAY,
+        Some(Notice::Unconfirmed | Notice::Unpriced) => StatusCode::BAD_GATEWAY,
         Some(_) => StatusCode::UNPROCESSABLE_ENTITY,
     };
     let p: Pilot = req.t();
@@ -366,14 +450,82 @@ async fn show(
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
 }
 
-/// What each copy cost: none when blank, an error when it is not a price.
-fn cost(text: &str, p: Pilot) -> Result<Option<String>, Notice> {
-    if text.trim().is_empty() {
-        return Ok(None);
+/// Shows what each card costs. The form it carries adds exactly that.
+fn show_review(req: &Req, viewer: &Viewer, screen: &ReviewScreen) -> HtmlResult {
+    let status = if screen.notice.is_some() { StatusCode::BAD_GATEWAY } else { StatusCode::OK };
+    let p: Pilot = req.t();
+    if let Some(script) = req.action() {
+        return script.patch_with_status(status, html! { <StockIntakeReview p={p} screen={screen} /> });
     }
-    let cents = p.parse_money(text.trim(), Currency::new("USD")).map(|cents| cents.0);
-    let cents = cents.filter(|cents| *cents <= MAX_CENTS.unsigned_abs()).ok_or(Notice::Cost)?;
-    Ok(Some(format!("{}.{:02}", cents / 100, cents % 100)))
+    let page = html! {
+        <Layout req={req} viewer={Some(viewer)} title={p.stock_intake_title()} head={noindex()}>
+            <StockIntakeReview p={p} screen={screen} />
+        </Layout>
+    };
+    if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
+}
+
+/// What the cards cost, as it is sent.
+#[derive(Debug)]
+enum Cost {
+    None,
+    /// Dollars for each copy.
+    Each(String),
+    All(IntakeCost),
+}
+
+/// The cost typed: none when a cost per copy is blank, an error when it is not one of its kind.
+fn cost(by: CostBy, text: &str, p: Pilot) -> Result<Cost, Notice> {
+    let text = text.trim();
+    if text.is_empty() && by == CostBy::Each {
+        return Ok(Cost::None);
+    }
+    let wrong = Notice::Cost(by);
+    // A percentage is written like an amount: two decimals are its hundredths.
+    let text = match by {
+        CostBy::Market if text.contains('$') => return Err(wrong),
+        CostBy::Market => text.strip_suffix('%').unwrap_or(text).trim_end(),
+        _ => text,
+    };
+    let cents = p.parse_money(text, Currency::new("USD")).map(|cents| cents.0);
+    let cents = cents.filter(|cents| *cents <= MAX_CENTS.unsigned_abs());
+    let dollars = |cents: u64| format!("{}.{:02}", cents / 100, cents % 100);
+    match (by, cents) {
+        (CostBy::Each, Some(cents)) => Ok(Cost::Each(dollars(cents))),
+        (CostBy::Total, Some(cents)) => {
+            Ok(Cost::All(IntakeCost::Total { total_amount: dollars(cents), currency_code: "USD".to_owned() }))
+        }
+        (CostBy::Market, Some(rate_bps @ 100..=10_000)) => Ok(Cost::All(IntakeCost::Rate { rate_bps, deduction_cents: 0 })),
+        _ => Err(wrong),
+    }
+}
+
+/// Dollars as the page writes them.
+fn dollars(p: Pilot, amount: &str) -> String {
+    decimal(amount).map_or_else(|| amount.to_owned(), |amount| p.money(amount, Currency::new("USD")).to_string())
+}
+
+fn all_cost(p: Pilot, cost: &IntakeCost) -> AllCost {
+    match cost {
+        IntakeCost::Total { total_amount, .. } => AllCost::Total(dollars(p, total_amount)),
+        IntakeCost::Rate { rate_bps, .. } => {
+            let percent = format!("{}.{:02}", rate_bps / 100, rate_bps % 100);
+            AllCost::Market(percent.trim_end_matches('0').trim_end_matches('.').to_owned())
+        }
+    }
+}
+
+/// What each copy costs in words, such as `2 at $1.34, 5 at $1.33`; none when it is not known.
+fn each(p: Pilot, units: &[IntakeUnits]) -> Option<String> {
+    let at = |run: &IntakeUnits| {
+        let price = dollars(p, &run.amount);
+        p.stock_intake_copies_at(pilot::StockIntakeCopiesAt { count: p.number(run.quantity), price: &price }).to_string()
+    };
+    match units {
+        [] => None,
+        [one] => Some(p.stock_intake_each(&dollars(p, &one.amount)).to_string()),
+        runs => Some(runs.iter().map(at).collect::<Vec<_>>().join(", ")),
+    }
 }
 
 pub(crate) async fn act(
@@ -386,21 +538,64 @@ pub(crate) async fn act(
     let p: Pilot = req.t();
     let place = form.place();
     let counted = form.counted();
+    let by = CostBy::read(&form.cost_by);
     if form.intent != "add" {
-        if counted.is_empty() && form.cost.trim().is_empty() {
+        if counted.is_empty() && form.cost.trim().is_empty() && by == CostBy::Each {
             return req.redirect(&url::AddStock { place });
         }
-        let typed = Typed { counted, cost: form.cost, unsure: form.unsure };
+        let typed = Typed { counted, cost: form.cost, by, unsure: form.unsure };
         return show(&req, &viewer, &config, &headers, place, None, typed).await;
     }
     let attempt = if form.unsure.is_empty() { attempt_text(&form.key).to_owned() } else { form.unsure.clone() };
     let caller = config.platform.caller(&headers, config.proto, None);
-    let command = match command(&caller, &form, &counted, &attempt, p).await {
+    let reviewed = form.reviewed(&counted);
+    let mut command = match command(&caller, &form, &counted, &attempt, p).await {
         Ok(command) => command,
         Err(Stopped::Read(error)) => return read_failed(&req, Some(&viewer), error, None),
         Err(Stopped::Refused(notice)) => {
-            let typed = Typed { counted, cost: form.cost, unsure: form.unsure };
+            let typed = Typed { counted, cost: form.cost, by, unsure: form.unsure };
             return show(&req, &viewer, &config, &headers, place, Some(notice), typed).await;
+        }
+    };
+    // One cost for all the cards is only added once the seller has seen what each card costs.
+    let review = match (&command.cost, reviewed) {
+        (None, _) => None,
+        (Some(cost), Some(shown)) => {
+            for (line, (market, _)) in command.lines.iter_mut().zip(&shown) {
+                line.market_unit_amount = Some(market.clone().into());
+            }
+            Some((all_cost(p, cost), shown))
+        }
+        (Some(cost), None) => {
+            let costs = match caller.intake_costs(&command.lines, cost).await {
+                Ok(costs) if costs.len() == counted.len() => costs,
+                answer => {
+                    let (card, message) = match answer {
+                        Err(refusal) if refusal.error.status() == Some(StatusCode::UNAUTHORIZED) => return sign_in(&req),
+                        Err(refusal) => (refusal.card, refusal.error.refusal().map(str::to_owned)),
+                        Ok(_) => (None, None),
+                    };
+                    let card = card.and_then(|card| counted.iter().find(|counted| counted.card == card));
+                    let card = card.map(|card| card.name.clone());
+                    let notice = message.map_or(Notice::Unpriced, |message| Notice::Refused { card, message });
+                    let typed = Typed { counted, cost: form.cost, by, unsure: form.unsure };
+                    return show(&req, &viewer, &config, &headers, place, Some(notice), typed).await;
+                }
+            };
+            let rows = counted.into_iter().zip(costs).map(|(counted, cost)| Reviewed {
+                counted,
+                cost: each(p, &cost.units),
+                market: cost.market_unit_amount,
+            });
+            let screen = ReviewScreen {
+                place,
+                cost: form.cost,
+                said: all_cost(p, cost),
+                rows: rows.collect(),
+                unsure: form.unsure,
+                notice: None,
+            };
+            return show_review(&req, &viewer, &screen);
         }
     };
     let refusal = match caller.add_stock(&attempt, &command).await {
@@ -421,7 +616,14 @@ pub(crate) async fn act(
             (Notice::Unconfirmed, attempt)
         }
     };
-    show(&req, &viewer, &config, &headers, place, Some(notice), Typed { counted, cost: form.cost, unsure }).await
+    // Sending it again must send the same costs, so what was shown stays as it was.
+    if let (Notice::Unconfirmed, Some((said, shown))) = (&notice, review) {
+        let rows = counted.into_iter().zip(shown).map(|(counted, (market, cost))| Reviewed { counted, market, cost });
+        let screen =
+            ReviewScreen { place, cost: form.cost, said, rows: rows.collect(), unsure, notice: Some(Notice::Unconfirmed) };
+        return show_review(&req, &viewer, &screen);
+    }
+    show(&req, &viewer, &config, &headers, place, Some(notice), Typed { counted, cost: form.cost, by, unsure }).await
 }
 
 /// Why nothing was sent.
@@ -447,13 +649,17 @@ async fn command(
     }
     match counted.len() {
         0 => return refused(Notice::Nothing),
-        cards if cards > LINES => return refused(Notice::TooMany),
+        cards if cards > LINES => return refused(Notice::TooMany(CostBy::read(&form.cost_by))),
         _ => {}
     }
     if form.location.is_empty() {
         return refused(Notice::Location);
     }
-    let cost = cost(&form.cost, p).map_err(Stopped::Refused)?;
+    let (each, cost) = match cost(CostBy::read(&form.cost_by), &form.cost, p).map_err(Stopped::Refused)? {
+        Cost::None => (None, None),
+        Cost::Each(amount) => (Some(amount), None),
+        Cost::All(cost) => (None, Some(cost)),
+    };
     let mut cards: HashMap<String, IntakeCard> = HashMap::new();
     // An id can be long, so a whole form's do not fit in one address.
     for chunk in counted.chunks(CARDS as usize) {
@@ -473,13 +679,15 @@ async fn command(
             catalog_item_id: counted.card.clone(),
             selected_options: choice.selected_options.clone(),
             quantity: counted.copies.unwrap_or_default(),
+            market_unit_amount: None,
         });
     }
     Ok(IntakeCommand {
         storage_location_id: form.location.clone(),
         lines,
-        acquisition_cost_currency_code: cost.is_some().then(|| "USD".to_owned()),
-        acquisition_cost_amount: cost,
+        acquisition_cost_currency_code: each.is_some().then(|| "USD".to_owned()),
+        acquisition_cost_amount: each,
+        cost,
     })
 }
 

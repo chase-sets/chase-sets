@@ -45,8 +45,8 @@ The application must continue serving traffic if telemetry export is unavailable
 
 ## Signals
 
-- Traces: Hono requests, Node HTTP/fetch/pg auto-instrumentation, event-store operations, projection/subscription runs, and worker loops.
-- Metrics: request count/duration, event-store operation count/duration, projection/subscription run count/duration, worker run count/duration, read-after-write projection freshness count/duration/pending lag, post-write consistency outcome counts, Catalog integration option-query/job counts, and UCP operation/security/idempotency counts.
+- Traces: Hono requests, Node HTTP/fetch/pg auto-instrumentation, event-store operations, and worker loops.
+- Metrics: request count/duration, event-store operation count/duration, whether a worker is trying to complete a pass of each projection group and when the group last progressed, worker run count/duration, read-after-write projection freshness count/duration/pending lag, post-write consistency outcome counts, Catalog integration option-query/job counts, and UCP operation/security/idempotency counts.
 - Logs: JSON stdout with `traceId` and `spanId` when an active span exists. The shared logger also exports sanitized structured logs to OTLP `/v1/logs` when observability is enabled. Local dev can also mirror logs to JSONL when `LOG_FILE_PATH` is set so the Collector can tail them into Loki.
 
 Do not log request bodies, cookies, authorization headers, provider secrets, emails, addresses, card data, or raw customer payloads.
@@ -59,7 +59,7 @@ When replacing a file-provisioned Grafana alert rule UID, keep a matching `delet
 Starter alerts intentionally stay low-noise:
 
 - elevated API 5xx rate;
-- projection or subscription failures;
+- projections and reactions that keep trying without progress ([Stalled Pass Alert](./projection-operations.md#stalled-pass-alert));
 - Checkout projection freshness p95/p99 SLO breaches;
 - Checkout projection freshness timeout-rate breaches;
 - missing read-after-write receipt or target-context regressions for critical Checkout session reads;
@@ -174,7 +174,7 @@ Also query one application metric, log stream, and trace from each environment u
 
 The retained host is Droplet `577048531` with volume `chase-sets-observability-data`. Its Terraform lifecycle ignores first-boot `user_data` so a config change cannot replace the host. Reconcile `/opt/chase-sets-observability` in place over the approved SSH path, preserve the existing `.env` and Caddy tokens, validate `docker compose config`, then run `docker compose up -d --remove-orphans`. Confirm the diagnostics endpoint and Grafana health after every reconciliation.
 
-Before planning `observability/shared.tfstate`, migrate the retained production resources and their production DNS records from the old production state, then import the three staging DNS records into the shared state. Pull and archive both source states before any state move. A shared-state plan is acceptable only when it retains Droplet `577048531`, retains its volume, changes staging aliases in place to the survivor address, and contains no replacement, detach, or deletion beyond an explicitly authorized post-acceptance cleanup.
+`observability/shared.tfstate` holds the retained production resources, their production DNS records and the three staging DNS records. A shared-state plan is acceptable only when it retains Droplet `577048531`, retains its volume, changes staging aliases in place to the survivor address, and contains no replacement, detach, or deletion beyond an explicitly authorized post-acceptance cleanup.
 
 After live telemetry and alert proof is complete, delete only the authorized staging Droplet and its attached staging volume, and verify backups are disabled on the survivor. If state access, SMTP credentials, recipient selection, or an API scope blocks proof, do not alter either stack; leave the remaining action on #4051 with the exact blocker.
 
@@ -184,10 +184,10 @@ Post-write consistency metrics use `chase_sets_post_write_consistency_events_tot
 
 ## Projection Freshness Queries
 
-Use the `Projection Freshness` dashboard first during guest Buy Now or other read-after-write incidents. These starter PromQL queries match the #1075 SLO contract:
+Use the `Projection Freshness` dashboard first during guest Buy Now or other read-after-write incidents. These starter PromQL queries match the #1075 SLO contract. The collector appends the unit to exported names, so a histogram recorded as `..._ms` is queried as `..._ms_milliseconds_bucket`:
 
 ```promql
-histogram_quantile(0.95, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_bucket{route_path="/account/checkout-sessions/:sessionId",target_context="checkout",projection="checkout.session-projection",source_context="checkout",outcome="fresh"}[30m])))
+histogram_quantile(0.95, sum by (le) (rate(chase_sets_projection_freshness_wait_duration_ms_milliseconds_bucket{route_path="/account/checkout-sessions/:sessionId",target_context="checkout",projection="checkout.session-projection",source_context="checkout",outcome="fresh"}[30m])))
 ```
 
 ```promql
