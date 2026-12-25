@@ -12,6 +12,8 @@ const roots = [];
 const assetSource = "bounded-contexts/platform-operations/features/support-requests/api/evidence-canonicalization.ts";
 const bundledDeployables = ["platform-api", "platform-worker"];
 const apiCommands = ["bootstrap", "representative-commerce-state", "admin-qa-actor-fixtures"];
+// The release script starts this one in the serving pod, so it has no package script.
+const revocationCommand = "activate-agent-grant-revocation";
 
 function commandSource(name, imports = "") {
   return `import { pathToFileURL } from "node:url";
@@ -44,6 +46,7 @@ async function fixture(name = "platform-api") {
   await put(root, `${service}/src/main.ts`, 'import "./observability-prelude";\nconsole.log("service started");\n');
   if (name === "platform-api") {
     for (const command of apiCommands) await put(root, `${service}/src/${command}.ts`, commandSource(command));
+    await put(root, `${service}/scripts/${revocationCommand}.mts`, commandSource(revocationCommand));
   }
   return { root, service, dist: path.join(root, service, "dist"), name };
 }
@@ -119,7 +122,20 @@ describe("bundle-node-service", () => {
     for (const name of apiCommands) {
       expect(start(f, `${name}.js`, "--selector")).toBe(`shared loaded\n${name} ran --selector\n`);
     }
+    expect(start(f, `${revocationCommand}.js`, "--status")).toBe(`${revocationCommand} ran --status\n`);
     expect(start(f, "main.js")).toBe("service started\n");
+  });
+
+  it("builds the revocation command where the release script looks for it in the serving pod", async () => {
+    const f = await fixture();
+    await bundleNodeService({ repoRoot: f.root, deployable: f.name });
+    const release = await readFile(path.join(repoRoot, "scripts/agent-grant-revocation-release.mjs"), "utf8");
+    const constant = (name) => new RegExp(`^const ${name} = "([^"]+)";$`, "m").exec(release)[1];
+    const bundle = path.join(f.root, constant("apiDirectory"), constant("activationBundle"));
+    expect(await readFile(bundle, "utf8")).toContain(`${revocationCommand} ran`);
+    expect(
+      await readFile(path.join(repoRoot, constant("apiDirectory"), constant("activationCommand")), "utf8"),
+    ).toMatch(/"--status"/);
   });
 
   it("refuses a command that the service imports", async () => {
@@ -297,6 +313,14 @@ console.log(html ?? "unavailable");`,
         `COPY --chown=node:node --from=build /app/deployables/${name}/dist ./deployables/${name}/dist`,
       );
     }
+  });
+
+  it("starts the revocation status bundle in the runtime image, because the next release depends on it", async () => {
+    const dockerfile = await readFile(path.join(repoRoot, "Dockerfile"), "utf8");
+    const runtime = dockerfile.split(" AS runtime")[1];
+    expect(runtime.slice(runtime.indexOf("ENV NODE_ENV=production"))).toContain(
+      "node --enable-source-maps dist/activate-agent-grant-revocation.js --support",
+    );
   });
 
   it("builds the product cards HTML before bundling Platform API in the image", async () => {

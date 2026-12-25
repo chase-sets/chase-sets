@@ -1,28 +1,33 @@
-//! The account's review pages (Reputation's `ReviewSummaryPage` and `ReviewListPage`): a header with the
-//! other pages' links; on the summary the account's ratings as a seller and as a buyer
-//! (`RatingDistribution`) and its newest reviews; on a list the role filter and each review, or the
-//! words that stand in for a withdrawn, paused or pending one. A review that may be reported has
-//! Report review (`ReviewReportAction`), a dialog that opens again when its report is refused. One
-//! column on a phone, every control at least 2.75rem tall; from 48rem the two ratings sit side by
-//! side and a review's head spreads across its card.
-use corten::prelude::*;
-
+//! The account's reviews: its ratings with the newest reviews, the reviews others left it and the ones it
+//! wrote (each by role), and a review's own page, where the account it is about can respond once. A
+//! card is named for the other person in the order; a review that cannot be shown says why.
+use corten::{form::HintId, prelude::*};
 use platform::{
-    theme::gap_2,
+    buttons::{outline, primary},
+    section::Section,
     ui::{
-        badge::{Badge, BadgeEmphasis, BadgeTone},
-        meter::Meter,
-        stack::{Gap, Stack as KitStack},
+        badge::BadgeTone,
+        empty_state::EmptyState,
+        field::Field,
+        segmented::{SegmentedLinks, SegmentedWidth},
+        stack::{Gap, Stack},
+        textarea::Textarea,
     },
 };
 
-use super::{account_page::Side, on_marketplace};
+use super::{
+    account_frame::{AccountHeader, to_account},
+    review_card::{
+        Guidance, NotPosted, RatingPanels, ReportReview, ReviewActions, ReviewBadge, ReviewCard, ReviewHead, ReviewList,
+        ReviewWords, Scored, someone, someone_in, unsettled,
+    },
+};
 use crate::{
-    accounts::{MOST_DETAILS, REASONS, ReviewNotice},
-    api::{ReviewItem, ReviewSummary},
+    accounts::Role,
+    api::ReviewItem,
     app::url,
-    marketplace_attempt::Locked,
-    review::{MOST_REPLY, ReviewPlace, ReviewScreen},
+    auth::Viewer,
+    review::{MOST_REPLY, ReplyRefused, ReviewPlace, ReviewScreen, other_name, owns, role_in},
     reviews::{ReportInput, ReviewsScreen, Which},
     text::{Pilot, ReviewsMsg},
 };
@@ -31,146 +36,70 @@ use crate::{
 #[derive(Id)]
 pub struct ReviewAnchorId<'a>(pub &'a str);
 
-/// A review's Report review dialog.
-#[derive(Id)]
-pub struct ReportReviewDialogId<'a>(pub &'a str);
-
-/// The reply's words, which a refused reply's summary links to.
+/// The reply's words, which a refused reply's notice links to.
 #[derive(Id)]
 pub struct ReplyFeedbackId;
 
 #[derive(Id)]
+struct ReviewTabId<'a>(&'a str);
+
+#[derive(Id)]
 struct ReviewRoleId<'a>(&'a str);
-
-/// A rating as the API writes it (`"4.50"`), when it is a number.
-fn rating(text: Option<&str>) -> Option<f64> {
-    text.and_then(|r| r.trim().parse::<f64>().ok()).filter(|r| r.is_finite())
-}
-
-/// A share of `total`, as a whole percent (`ratingPercent`).
-fn percent(count: u64, total: u64) -> u64 {
-    if total == 0 { 0 } else { ((count as f64 / total as f64) * 100.0).round() as u64 }
-}
-
-fn seller(s: &ReviewSummary) -> Side {
-    Side {
-        average: rating(s.average_rating_as_seller.as_deref()),
-        reviews: s.review_count_as_seller,
-        ratings: s.rating_count_as_seller,
-        counts: [
-            s.rating_5_count_as_seller,
-            s.rating_4_count_as_seller,
-            s.rating_3_count_as_seller,
-            s.rating_2_count_as_seller,
-            s.rating_1_count_as_seller,
-        ],
-    }
-}
-
-fn buyer(s: &ReviewSummary) -> Side {
-    Side {
-        average: rating(s.average_rating_as_buyer.as_deref()),
-        reviews: s.review_count_as_buyer,
-        ratings: s.rating_count_as_buyer,
-        counts: [
-            s.rating_5_count_as_buyer,
-            s.rating_4_count_as_buyer,
-            s.rating_3_count_as_buyer,
-            s.rating_2_count_as_buyer,
-            s.rating_1_count_as_buyer,
-        ],
-    }
-}
 
 /// The page.
 #[component(css)]
-pub fn ReviewsPage<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewsScreen) -> impl Render {
-    let (eyebrow, title, description) = match (screen.which, &screen.summary) {
-        (Which::Summary, summary) => (
-            t.summary_reviews(),
-            summary.as_ref().and_then(|s| s.account_display_name.as_deref()).unwrap_or(t.route_summary_your_reviews()),
-            t.summary_canonical_post_transaction_feedback_and_rating(),
-        ),
-        (Which::Received, _) => (
-            t.route_received_reviews(),
-            t.route_received_received_reviews(),
-            t.list_track_written_feedback_current_visibility_and(),
-        ),
-        (Which::Written, _) => {
-            (t.route_written_reviews(), t.route_written_written_reviews(), t.list_track_written_feedback_current_visibility_and())
-        }
-    };
+pub fn ReviewsPage<'a>(t: ReviewsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a ReviewsScreen) -> impl Render {
+    let tabs = [
+        ("overview", Which::Summary, p.reviews_overview()),
+        ("received", Which::Received, p.reviews_received()),
+        ("written", Which::Written, p.reviews_written()),
+    ];
+    let list = if screen.which == Which::Written { p.reviews_written_list() } else { p.reviews_received_list() };
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{eyebrow}</p>
-                <h1 class={Title}>{title}</h1>
-                <p class={Muted}>{description}</p>
-                <nav class={Links} aria-label={eyebrow}>
-                    match screen.which {
-                        Which::Summary => {
-                            <a class={Secondary} href={url::ReceivedReviews::default()}>{t.route_summary_received_reviews()}</a>
-                            <a class={Secondary} href={url::WrittenReviews::default()}>{t.route_summary_written_reviews()}</a>
-                        }
-                        Which::Received => {
-                            <a class={Secondary} href={url::Reviews::default()}>{t.route_received_summary()}</a>
-                            <a class={Secondary} href={url::WrittenReviews::default()}>{t.route_received_written_reviews()}</a>
-                        }
-                        Which::Written => {
-                            <a class={Secondary} href={url::Reviews::default()}>{t.route_written_summary()}</a>
-                            <a class={Secondary} href={url::ReceivedReviews::default()}>{t.route_written_received_reviews()}</a>
-                        }
-                    }
-                </nav>
-            </header>
+            <AccountHeader p={p} title={p.reviews_title()} description={p.reviews_about()} back={to_account(viewer, p)} />
+            <nav
+                class={(SegmentedLinks { width: SegmentedWidth::Fit }, Choice)}
+                aria-label={p.reviews_title()}
+                data-keep-place
+            >
+                for (id, which, word) in tabs {
+                    <a id={ReviewTabId(id)} href={which.path()} aria-current={(screen.which == which).then_some("page")}>
+                        {word}
+                    </a>
+                }
+            </nav>
             if let Some(summary) = &screen.summary {
-                <section class={Section} aria-labelledby="reviews-summary">
-                    <h2 id="reviews-summary" class={SectionTitle}>{t.summary_summary()}</h2>
-                    <div class={Sides}>
-                        <Distribution t={t} title={t.summary_as_seller()} side={&seller(summary)} />
-                        <Distribution t={t} title={t.summary_as_buyer()} side={&buyer(summary)} />
-                    </div>
+                <section class={Part} aria-labelledby="reviews-ratings">
+                    <h2 id="reviews-ratings" class={PartTitle}>{p.reviews_ratings()}</h2>
+                    <RatingPanels p={p} of={summary} />
                 </section>
-                <section class={Section} aria-labelledby="reviews-recent">
-                    <h2 id="reviews-recent" class={SectionTitle}>{t.summary_recent_reviews()}</h2>
-                    if screen.reviews.iter().all(|r| r.rating.is_none()) {
-                        <Empty
-                            title={t.summary_no_reviews_yet()}
-                            description={t.summary_completed_transactions_will_surface_here_once()}
-                        />
-                    } else {
-                        <ul class={Reviews}>
+                <section class={Part} aria-labelledby="reviews-recent">
+                    <h2 id="reviews-recent" class={PartTitle}>{p.reviews_recent()}</h2>
+                    if screen.reviews.iter().any(|r| r.rating.is_some()) {
+                        <ReviewList>
                             for review in screen.reviews.iter().filter(|r| r.rating.is_some()) {
-                                <ReviewCard t={t} p={p} screen={screen} review={review} open={None} />
+                                <Listed t={t} p={p} viewer={viewer} screen={screen} review={review} />
                             }
-                        </ul>
+                        </ReviewList>
+                    } else {
+                        <EmptyState title={p.reviews_none()}><p>{p.reviews_none_about()}</p></EmptyState>
                     }
                 </section>
             } else {
-                <section class={Section} aria-labelledby="reviews-role">
-                    <h2 id="reviews-role" class={SectionTitle}>{t.list_filter_by_role()}</h2>
-                    <RoleFilter t={t} screen={screen} />
-                </section>
-                <section class={Section} aria-labelledby="reviews-list">
-                    <h2 id="reviews-list" class={SectionTitle}>{t.list_reviews()}</h2>
+                <section class={Part} aria-labelledby="reviews-list">
+                    <div class={PartHead}>
+                        <h2 id="reviews-list" class={PartTitle}>{list}</h2>
+                        <RoleFilter t={t} p={p} screen={screen} />
+                    </div>
                     if screen.reviews.is_empty() {
-                        if screen.which == Which::Received {
-                            <Empty
-                                title={t.route_received_no_received_reviews_yet()}
-                                description={t.route_received_counterparty_feedback_about_your_completed_transactions()}
-                            />
-                        } else {
-                            <Empty
-                                title={t.route_written_no_written_reviews_yet()}
-                                description={t.route_written_reviews_you_leave_after_completed_transactions()}
-                            />
-                        }
+                        <NoReviews p={p} screen={screen} />
                     } else {
-                        <ul class={Reviews}>
+                        <ReviewList>
                             for review in &screen.reviews {
-                                <ListItem t={t} p={p} screen={screen} review={review} />
+                                <Listed t={t} p={p} viewer={viewer} screen={screen} review={review} />
                             }
-                        </ul>
+                        </ReviewList>
                     }
                 </section>
             }
@@ -178,578 +107,279 @@ pub fn ReviewsPage<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewsScreen) -> im
     }
 }
 
-/// The lists' role filter: All, As seller and As buyer, the current one marked.
+/// A list's role filter, the current one marked.
 #[component(css = ReviewsPage)]
-fn RoleFilter<'a>(t: ReviewsMsg, screen: &'a ReviewsScreen) -> impl Render {
-    use crate::accounts::Role;
-    let words = if screen.which == Which::Received {
-        [t.route_received_all_roles(), t.route_received_as_seller(), t.route_received_as_buyer()]
-    } else {
-        [t.route_written_all_roles(), t.route_written_as_seller(), t.route_written_as_buyer()]
-    };
-    let roles = [None, Some(Role::Seller), Some(Role::Buyer)];
+fn RoleFilter<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewsScreen) -> impl Render {
+    let roles = [(None, p.reviews_all()), (Some(Role::Seller), p.reviews_as_seller()), (Some(Role::Buyer), p.reviews_as_buyer())];
     html! {
-        <ul class={Links} data-keep-place>
-            for (role, word) in roles.into_iter().zip(words) {
-                <li>
-                    <a
-                        class={if screen.role == role { Primary } else { Secondary }}
-                        id={ReviewRoleId(role.map_or("all", Role::as_str))}
-                        href={&screen.href(role, None)}
-                        aria-current={(screen.role == role).then_some("page")}
-                    >
-                        {word}
-                    </a>
-                </li>
+        <nav
+            class={(SegmentedLinks { width: SegmentedWidth::Fit }, Choice)}
+            aria-label={t.list_filter_by_role()}
+            data-keep-place
+        >
+            for (role, word) in roles {
+                <a
+                    id={ReviewRoleId(role.map_or("all", Role::as_str))}
+                    href={&screen.href(role, None)}
+                    aria-current={(screen.role == role).then_some("page")}
+                >
+                    {word}
+                </a>
             }
-        </ul>
+        </nav>
     }
 }
 
-/// Words that stand in for reviews, or for one that cannot be shown (`MarketplaceEmptyState`).
+/// That a list has nothing, in the role it is filtered to, and when something shows up there.
 #[component(css = ReviewsPage)]
-fn Empty<'a>(title: &'a str, description: &'a str) -> impl Render {
-    html! {
-        <div class={Empty}>
-            <p class={Strong}>{title}</p>
-            <p class={Muted}>{description}</p>
-        </div>
-    }
-}
-
-/// One side's ratings (`RoleReputationDistribution`): the average, how many, and the share of each
-/// star rating.
-#[component(css = ReviewsPage)]
-fn Distribution<'a>(t: ReviewsMsg, title: &'a str, side: &'a Side) -> impl Render {
-    let count = if side.ratings != side.reviews {
-        t.summary_rating_and_review_count(crate::text::reviews_msg::SummaryRatingAndReviewCount {
-            rating_count: side.ratings,
-            review_count: side.reviews,
-        })
-        .to_string()
-    } else if side.reviews > 0 {
-        side.reviews.to_string()
-    } else {
-        side.average.map_or_else(|| t.summary_not_yet_rated().to_owned(), |a| format!("{a:.2}"))
+fn NoReviews<'a>(p: Pilot, screen: &'a ReviewsScreen) -> impl Render {
+    let written = screen.which == Which::Written;
+    let title = match screen.role {
+        Some(Role::Seller) => p.reviews_none_seller(),
+        Some(Role::Buyer) => p.reviews_none_buyer(),
+        None if written => p.reviews_none_written(),
+        None => p.reviews_none(),
     };
     html! {
-        <div class={Side}>
-            <h3 class={CardTitle}>{title}</h3>
-            <p class={Rating}>
-                <span class={Star} aria-hidden="true">"\u{2605}"</span>
-                <span class={Strong}>{format!("{:.1}", side.average.unwrap_or(0.0))}</span>
-                <span>{format!("({count})")}</span>
-            </p>
-            <ul class={Bars}>
-                for (n, stars) in side.counts.iter().zip([5, 4, 3, 2, 1]) {
-                    <li>
-                        <span>{stars}</span>
-                        <meter class={Meter {}} min="0" max="100" value={percent(*n, side.ratings)}>
-                            {format!("{}%", percent(*n, side.ratings))}
-                        </meter>
-                        <span class={Faint}>{format!("{}%", percent(*n, side.ratings))}</span>
-                    </li>
-                }
-            </ul>
-        </div>
+        <EmptyState title={title}>
+            <p>{if written { p.reviews_none_written_about() } else { p.reviews_none_about() }}</p>
+        </EmptyState>
     }
 }
 
-/// A list's review: the words for a withdrawn, paused or pending one, else its card and Open
-/// review.
+/// What the two were to each other in the order, said to the account.
+fn relation(p: Pilot, review: &ReviewItem, account: &str) -> &'static str {
+    match (owns(review, account), role_in(review, account)) {
+        (false, Role::Seller) => p.reviews_bought_from_you(),
+        (false, Role::Buyer) => p.reviews_sold_to_you(),
+        (true, Role::Buyer) => p.reviews_you_bought(),
+        (true, Role::Seller) => p.reviews_you_sold(),
+    }
+}
+
+/// Where a review stands, when it is not simply shown.
 #[component(css = ReviewsPage)]
-fn ListItem<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewsScreen, review: &'a ReviewItem) -> impl Render {
-    let open = url::Review { id: &review.review_id, place: ReviewPlace::default() }.href();
-    html! {
-        if review.status == "withdrawn" {
-            <li id={ReviewAnchorId(&review.review_id)} class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
-                <Empty title={t.list_review_withdrawn_title()} description={t.list_review_withdrawn_description()} />
-                if review.withdrawn_by_actor_type.as_deref() == Some("operator") {
-                    <p>
-                        <span class={Badge { tone: BadgeTone::Destructive, emphasis: BadgeEmphasis::Soft }}>
-                            {t.list_moderated_withdrawn()}
-                        </span>
-                    </p>
-                }
-            </li>
-        } else if review.held && review.rating.is_none() {
-            <li id={ReviewAnchorId(&review.review_id)} class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
-                <Empty title={t.list_feedback_on_hold_title()} description={t.list_feedback_on_hold_description()} />
-            </li>
-        } else if review.rating.is_none() {
-            <li id={ReviewAnchorId(&review.review_id)} class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
-                <Empty title={t.list_review_pending_title()} description={t.list_review_pending_description()} />
-            </li>
+fn Standing<'a>(p: Pilot, review: &'a ReviewItem) -> impl Render {
+    let badge = if review.status == "withdrawn" {
+        if review.withdrawn_by_actor_type.as_deref() == Some("operator") {
+            Some((BadgeTone::Destructive, p.reviews_removed()))
         } else {
-            <ReviewCard t={t} p={p} screen={screen} review={review} open={Some(&open)} />
+            Some((BadgeTone::Neutral, p.reviews_withdrawn()))
+        }
+    } else if review.held {
+        Some((BadgeTone::Warning, p.reviews_paused()))
+    } else if review.revealed_at.is_none() {
+        Some((BadgeTone::Neutral, p.reviews_not_public()))
+    } else if review.feedback_redacted_at.is_some() {
+        Some((BadgeTone::Destructive, p.reviews_text_removed()))
+    } else {
+        None
+    };
+    html! {
+        if let Some((tone, word)) = badge {
+            <ReviewBadge tone={tone} word={word} />
         }
     }
 }
 
-/// A review (`ReviewCard`): who wrote it, its rating, how it counts, what it says, the account's
-/// reply, and Report review while it may be reported. The summary names the author alone and says
-/// the order was verified; a list says who wrote it, whom it reviews and whether it is public yet.
+/// What a review says, or the one sentence that stands in for one that cannot be shown.
 #[component(css = ReviewsPage)]
-fn ReviewCard<'a>(
-    t: ReviewsMsg,
-    p: Pilot,
-    screen: &'a ReviewsScreen,
-    review: &'a ReviewItem,
-    open: Option<&'a str>,
-) -> impl Render {
-    let list = screen.which != Which::Summary;
-    let author = review.author_display_name.as_deref().unwrap_or(&review.author_account_id);
-    let subject = review.subject_display_name.as_deref().unwrap_or(&review.subject_account_id);
-    let context_only = review.scoring_disposition.as_deref() == Some("context-only");
-    let reply = if list {
-        review.reply()
+fn Said<'a>(t: ReviewsMsg, p: Pilot, account: &'a str, review: &'a ReviewItem) -> impl Render {
+    let hidden = if review.status == "withdrawn" {
+        Some(p.reviews_withdrawn_about())
+    } else if review.rating.is_some() {
+        None
+    } else if review.held {
+        Some(t.list_feedback_on_hold_description())
     } else {
-        review.reply_feedback.as_deref().filter(|_| review.reply_status.as_deref() == Some("active"))
+        Some(t.list_review_pending_description())
     };
-    let feedback =
-        review.feedback.as_deref().unwrap_or(if list { t.list_no_written_feedback() } else { t.summary_no_written_feedback() });
+    let from = if owns(review, account) {
+        p.reviews_response_from(someone_in(p, other_name(review, account), role_in(review, account).other())).to_string()
+    } else {
+        t.detail_reply_feedback().to_owned()
+    };
     html! {
-        <li id={ReviewAnchorId(&review.review_id)} class={Review}>
-            <div class={ReviewHead}>
-                <p class={Strong}>
-                    if list { {t.list_review_author()} }
-                    {author}
-                </p>
-                <div class={Inline}>
-                    <Stars value={f64::from(review.rating.unwrap_or(0))} />
-                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
-                        {p.account_verified_purchase()}
-                    </span>
-                </div>
-            </div>
-            if list {
-                <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
-                    <p class={Muted}>{t.list_reviewed_account()}{subject}</p>
-                    <p class={Inline}>
-                        if review.revealed_at.is_none() {
-                            <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
-                                {t.list_pending_reveal()}
-                            </span>
-                        }
-                        if review.held {
-                            <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
-                                {t.list_feedback_on_hold_badge()}
-                            </span>
-                        }
-                        if context_only {
-                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
-                                {t.context_only()}
-                            </span>
-                        }
-                    </p>
-                </div>
-            } else {
-                <p class={Muted}>{if context_only { t.context_only() } else { t.list_verified_order() }}</p>
-            }
-            <Scoring t={t} review={review} />
-            <p class={Body}>{feedback}</p>
-            if let Some(reply) = reply {
-                <p class={Reply}>
-                    <span class={Strong}>{if list { t.list_reply_label() } else { t.summary_reply_label() }}</span>
-                    " "{reply}
-                </p>
-            }
-            <div class={ReviewActions} role="group" aria-label={p.account_review_actions()}>
-                if review.reportable() {
-                    <ReportAction
-                        t={t}
-                        p={p}
-                        action={&screen.href(screen.role, None)}
-                        review={&review.review_id}
-                        notice={screen.notice(&review.review_id)}
-                        intent={false}
-                    />
-                }
-                if let Some(open) = open {
-                    <a class={Secondary} href={open}>{t.list_open_review()}</a>
-                }
-            </div>
+        if let Some(hidden) = hidden {
+            <p class={Hidden}>{hidden}</p>
+        } else {
+            <ReviewWords
+                p={p}
+                rating={review.rating.unwrap_or(0)}
+                feedback={review.feedback.as_deref()}
+                silent={review.feedback_redacted_at.is_none().then(|| t.list_no_written_feedback())}
+                outcome={review.score().words(p)}
+                reply={review.reply().map(|reply| (from, reply))}
+            />
+        }
+    }
+}
+
+/// A review in a list: whom it is with, what it says, Open review, and Report review on one that
+/// someone else wrote while it may be reported.
+#[component(css = ReviewsPage)]
+fn Listed<'a>(t: ReviewsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a ReviewsScreen, review: &'a ReviewItem) -> impl Render {
+    let account = viewer.actor.account_id.as_str();
+    let id = review.review_id.as_str();
+    let mine = owns(review, account);
+    let (name, other) = (other_name(review, account), role_in(review, account).other());
+    let named = someone_in(p, name, other);
+    let open = if mine { p.reviews_open_of(named).to_string() } else { p.reviews_open_from(named).to_string() };
+    html! {
+        <li>
+            <ReviewCard id={ReviewAnchorId(id)}>
+                <ReviewHead
+                    name={someone(p, name, other)}
+                    about={relation(p, review, account)}
+                    badges={html! { <Standing p={p} review={review} /> }}
+                />
+                <Said t={t} p={p} account={account} review={review} />
+                <ReviewActions>
+                    <a class={outline()} href={url::Review { id, place: ReviewPlace::default() }} aria-label={&open}>
+                        {p.reviews_open()}
+                    </a>
+                    if review.reportable() && !mine {
+                        <ReportReview
+                            t={t}
+                            p={p}
+                            action={&screen.href(screen.role, None)}
+                            review={id}
+                            notice={screen.notice(id)}
+                            intent={false}
+                        />
+                    }
+                </ReviewActions>
+            </ReviewCard>
         </li>
     }
 }
 
-/// A star and a rating with one decimal (`RatingSummary`).
-#[component(css = ReviewsPage)]
-fn Stars(value: f64) -> impl Render {
-    html! {
-        <span class={Rating}>
-            <span class={Star} aria-hidden="true">"\u{2605}"</span>
-            <span class={Strong}>{format!("{value:.1}")}</span>
-        </span>
-    }
-}
-
-/// How a review counts toward the rating (`ReviewScoringContext`): included or not, why, and the
-/// remedy; nothing for a review from before scoring.
-#[component(css = ReviewsPage)]
-fn Scoring<'a>(t: ReviewsMsg, review: &'a ReviewItem) -> impl Render {
-    let included = review.scoring_disposition.as_deref() == Some("included");
-    let outcome = match review.resolution_context.as_deref() {
-        Some("carrier") => Some(t.scoring_carrier()),
-        Some("platform") => Some(t.scoring_platform()),
-        Some("shared" | "undetermined") => Some(t.scoring_shared_or_undetermined()),
-        Some("seller" | "buyer") => Some(t.scoring_support_resolved()),
-        _ => {
-            review.disposition_reason_code.as_deref().filter(|c| *c != "normal-completion").map(|_| t.scoring_support_resolved())
-        }
-    };
-    let remedy = match review.remedy_kind.as_deref() {
-        Some("refund") => Some(t.scoring_remedy_refund()),
-        Some("replacement") => Some(t.scoring_remedy_replacement()),
-        Some("return") => Some(t.scoring_remedy_return()),
-        Some("cancellation") => Some(t.scoring_remedy_cancellation()),
-        _ => None,
-    };
-    html! {
-        if review.scoring_disposition.is_some() {
-            <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
-                <p class={Inline}>
-                    <span
-                        class={Badge { tone: if included { BadgeTone::Success } else { BadgeTone::Neutral }, emphasis: BadgeEmphasis::Soft }}
-                    >
-                        {if included { t.scoring_included() } else { t.scoring_excluded() }}
-                    </span>
-                    if let Some(outcome) = outcome {
-                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{outcome}</span>
-                    }
-                    if let Some(remedy) = remedy {
-                        <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>{remedy}</span>
-                    }
-                </p>
-                <p class={Muted}>{if included { t.scoring_included_description() } else { t.scoring_excluded_description() }}</p>
-            </div>
-        }
-    }
-}
-
-/// Report review (`ReviewReportAction`): its button opens a dialog with the reason and an
-/// explanation, posting to the page it is on (`action`, naming its `intent` where the page has
-/// another form). Once sent it says so and the button is off. A refused report draws the dialog
-/// open again with what was sent, modal once it joins the page.
-#[component(css = ReviewsPage)]
-fn ReportAction<'a>(
-    t: ReviewsMsg,
-    p: Pilot,
-    action: &'a str,
-    review: &'a str,
-    notice: Option<&'a ReviewNotice>,
-    intent: bool,
-) -> impl Render {
-    let labels = [
-        t.report_reason_harassment(),
-        t.report_reason_hate(),
-        t.report_reason_personal_information(),
-        t.report_reason_spam(),
-        t.report_reason_other(),
-    ];
-    let (sent, title, description) = match notice {
-        Some(ReviewNotice::Submitted) => (true, t.report_submitted(), t.report_submitted_description()),
-        Some(ReviewNotice::Already) => (true, t.report_already_submitted(), t.report_already_submitted_description()),
-        _ => (false, t.report_title(), ""),
-    };
-    let refused = match notice {
-        Some(ReviewNotice::Refused { message, reason, details }) => Some((message.as_str(), reason.as_str(), details.as_str())),
-        _ => None,
-    };
-    let locked = match notice {
-        Some(ReviewNotice::Locked { locked: Locked::Conflict, reason, details }) => {
-            Some((t.attempt_conflict(), t.attempt_changed_request(), reason.as_str(), details.as_str()))
-        }
-        Some(ReviewNotice::Locked { locked: Locked::Unconfirmed, reason, details }) => {
-            Some((t.attempt_ambiguous(), t.attempt_unconfirmed(), reason.as_str(), details.as_str()))
-        }
-        _ => None,
-    };
-    let (reason, details) = refused.map(|(_, r, d)| (r, d)).or(locked.map(|(_, _, r, d)| (r, d))).unwrap_or(("", ""));
-    let heading = format!("report-review-{review}-title");
-    let f = ReportInput::FIELDS;
-    let max = MOST_DETAILS.to_string();
-    html! {
-        <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
-            if sent {
-                <div class={Banner} data-tone="success" role="status">
-                    <p class={Strong}>{title}</p>
-                    <p>{description}</p>
-                </div>
-            }
-            <button type="button" class={Ghost} command="show-modal" commandfor={ReportReviewDialogId(review)} disabled={sent}>
-                <span aria-hidden="true">"\u{26a0}"</span>" "{title}
-            </button>
-            if !sent {
-                <dialog
-                    id={ReportReviewDialogId(review)}
-                    class={Dialog}
-                    aria-labelledby={&heading}
-                    open={refused.is_some() || locked.is_some()}
-                    on:connect={corten_ui::dialog::modal(target, signal)}
-                >
-                    <div class={DialogHead}>
-                        <h3 id={&heading} class={CardTitle}>{t.report_title()}</h3>
-                        <button type="button" class={Ghost} command="close" commandfor={ReportReviewDialogId(review)}>
-                            {p.account_report_close()}
-                        </button>
-                    </div>
-                    <p class={Muted}>{t.report_description()}</p>
-                    <form class={Form} method="post" action={action}>
-                        if intent {
-                            <input type="hidden" name={f.intent} value="report-review">
-                        }
-                        <input type="hidden" name={f.review_id} value={review}>
-                        if let Some((message, _, _)) = refused {
-                            <div class={Banner} data-tone="danger" role="alert">
-                                <p class={Strong}>{t.report_failed()}</p>
-                                <p>{message}</p>
-                            </div>
-                        }
-                        if let Some((title, description, _, _)) = locked {
-                            <div class={Banner} data-tone="danger" role="alert">
-                                <p class={Strong}>{title}</p>
-                                <p>{description}</p>
-                            </div>
-                        }
-                        {SubmitKey::field(f.attempt)}
-                        <label class={Field}>
-                            <span>{t.report_reason()}<span class={Required} aria-hidden="true">" *"</span></span>
-                            <select
-                                name={f.reason}
-                                required
-                                aria-invalid={refused.is_some_and(|_| !REASONS.contains(&reason)).then_some("true")}
-                            >
-                                for (value, label) in REASONS.iter().zip(labels) {
-                                    <option value={*value} selected={reason == *value}>{label}</option>
-                                }
-                            </select>
-                        </label>
-                        <label class={Field}>
-                            <span>{t.report_details()}</span>
-                            <textarea
-                                name={f.details}
-                                rows="4"
-                                maxlength={&max}
-                                aria-description={t.report_details_description()}
-                            >
-                                {details}
-                            </textarea>
-                            <span class={Faint}>{t.report_details_description()}</span>
-                        </label>
-                        <p>
-                            <button type="submit" class={Secondary} disabled={locked.is_some()}>{t.report_submit()}</button>
-                        </p>
-                    </form>
-                </dialog>
-            }
-        </div>
-    }
-}
-
-/// A review's own page (`ReviewDetailPage`): the header with View order outcome and Back; the
-/// review, or the words for a withdrawn, paused or pending one; and Respond to this review for the
-/// account it reviews.
+/// A review's own page: what it says, its order, Report review, and Respond to this review for the
+/// account it is about.
 #[component(css = ReviewsPage)]
 pub fn ReviewPage<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewScreen) -> impl Render {
     let review = &screen.review;
-    let action = url::Review { id: &review.review_id, place: ReviewPlace::default() }.href();
+    let account = screen.viewer_account.as_str();
+    let id = review.review_id.as_str();
+    let action = url::Review { id, place: ReviewPlace::default() }.href();
+    let named = someone_in(p, other_name(review, account), screen.role().other());
+    let title = if screen.owns() { p.reviews_of(named).to_string() } else { p.reviews_from(named).to_string() };
     html! {
         <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.detail_review()}</p>
-                <h1 class={Title}>{t.detail_review_details()}</h1>
-                <p class={Muted}>{t.detail_verified_order_feedback()}</p>
-                <nav class={Links} aria-label={t.detail_review()}>
-                    <a class={Primary} href={&screen.order_href()}>{t.detail_view_order_outcome()}</a>
-                    <a class={Secondary} href={&screen.back_href()}>{t.detail_back()}</a>
-                </nav>
-            </header>
-            <section class={Section} aria-labelledby="review-summary">
-                <h2 id="review-summary" class={SectionTitle}>{t.detail_summary()}</h2>
-                if review.status == "withdrawn" {
-                    <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
-                        <Empty title={t.detail_review_withdrawn_title()} description={t.detail_review_withdrawn_description()} />
-                        if review.withdrawn_by_actor_type.as_deref() == Some("operator") {
-                            <p>
-                                <span class={Badge { tone: BadgeTone::Destructive, emphasis: BadgeEmphasis::Soft }}>
-                                    {t.detail_moderated_withdrawn()}
-                                </span>
-                            </p>
-                        }
+            <AccountHeader
+                p={p}
+                title={&title}
+                description={p.reviews_from_orders()}
+                back={Some((screen.back_href(), p.reviews_back()))}
+            />
+            <div class={Reading}>
+                <ReviewCard id={ReviewAnchorId(id)}>
+                    <div class={PartHead}>
+                        <p class={Hidden}>{relation(p, review, account)}</p>
+                        <Standing p={p} review={review} />
                     </div>
-                } else if review.held && review.rating.is_none() {
-                    <Empty title={t.detail_feedback_on_hold_title()} description={t.detail_feedback_on_hold_description()} />
-                } else if review.rating.is_none() {
-                    <Empty title={t.detail_review_pending_title()} description={t.detail_review_pending_description()} />
-                } else {
-                    <DetailCard t={t} p={p} screen={screen} action={&action} />
+                    <Said t={t} p={p} account={account} review={review} />
+                    <ReviewActions>
+                        <a class={outline()} href={&screen.order_href()}>{p.reviews_view_order()}</a>
+                        if screen.can_report() {
+                            <ReportReview
+                                t={t}
+                                p={p}
+                                action={&action}
+                                review={id}
+                                notice={screen.report.as_ref()}
+                                intent={true}
+                            />
+                        }
+                    </ReviewActions>
+                </ReviewCard>
+                if screen.can_reply() {
+                    <Section title={t.detail_reply_title()}>
+                        <ReplyForm t={t} p={p} screen={screen} action={&action} />
+                    </Section>
+                } else if let Some(refused) = &screen.reply {
+                    <Section title={t.detail_reply_feedback()}>
+                        <ReplyTooLate t={t} p={p} refused={refused} />
+                    </Section>
                 }
-            </section>
-            if screen.can_reply() {
-                <section class={Section} aria-labelledby="review-reply">
-                    <h2 id="review-reply" class={SectionTitle}>{t.detail_reply_title()}</h2>
-                    <ReplyForm t={t} screen={screen} action={&action} />
-                </section>
-            }
+            </div>
         </div>
     }
 }
 
-/// The review's card on its own page: who wrote it in which role, whom it reviews, its badges
-/// (pending, paused, context only, redacted), how it counts, what it says, the reply, and
-/// Report review.
+/// Why a response was not posted.
 #[component(css = ReviewsPage)]
-fn DetailCard<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewScreen, action: &'a str) -> impl Render {
-    let review = &screen.review;
-    let author = review.author_display_name.as_deref().unwrap_or(&review.author_account_id);
-    let subject = review.subject_display_name.as_deref().unwrap_or(&review.subject_account_id);
+fn ReplyNotPosted<'a, C: Render>(p: Pilot, refused: &'a ReplyRefused, children: C) -> impl Render {
+    let (title, text) = match refused.locked {
+        Some(locked) => unsettled(p, locked),
+        None => (p.reviews_response_not_posted(), refused.message.as_str()),
+    };
+    html! { <NotPosted title={title} text={text}>{children}</NotPosted> }
+}
+
+/// A response sent to a review that stopped taking one meanwhile: why, and the words, to copy.
+#[component(css = ReviewsPage)]
+fn ReplyTooLate<'a>(t: ReviewsMsg, p: Pilot, refused: &'a ReplyRefused) -> impl Render {
     html! {
-        <article id={ReviewAnchorId(&review.review_id)} class={Review}>
-            <div class={ReviewHead}>
-                <p class={Strong}>{t.detail_review_author()}{author}</p>
-                <div class={Inline}>
-                    <Stars value={f64::from(review.rating.unwrap_or(0))} />
-                    <span class={Badge { tone: BadgeTone::Success, emphasis: BadgeEmphasis::Soft }}>
-                        {p.account_verified_purchase()}
-                    </span>
-                </div>
-            </div>
-            <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
-                <p class={Muted}>{t.detail_author_role()}{&review.author_role}</p>
-                <p class={Muted}>{t.detail_reviewed_account()}{subject}</p>
-                <p class={Inline}>
-                    if review.revealed_at.is_none() {
-                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
-                            {t.detail_pending_reveal()}
-                        </span>
-                    }
-                    if review.held {
-                        <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
-                            {t.detail_feedback_on_hold_badge()}
-                        </span>
-                    }
-                    if review.scoring_disposition.as_deref() == Some("context-only") {
-                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{t.context_only()}</span>
-                    }
-                    if review.feedback_redacted_at.is_some() {
-                        <span class={Badge { tone: BadgeTone::Destructive, emphasis: BadgeEmphasis::Soft }}>
-                            {t.detail_moderated_redacted()}
-                        </span>
-                    }
-                </p>
-            </div>
-            <Scoring t={t} review={review} />
-            <p class={Body}>{review.feedback.as_deref().unwrap_or(t.detail_no_written_feedback())}</p>
-            if let Some(reply) = screen.shown_reply() {
-                <p class={Reply}><span class={Strong}>{t.detail_reply_label()}</span>" "{reply}</p>
-            }
-            if screen.can_report() {
-                <div class={ReviewActions} role="group" aria-label={p.account_review_actions()}>
-                    <ReportAction
-                        t={t}
-                        p={p}
-                        action={action}
-                        review={&review.review_id}
-                        notice={screen.report.as_ref()}
-                        intent={true}
-                    />
-                </div>
-            }
-        </article>
+        <div class={Stack { gap: Gap::Md }}>
+            <ReplyNotPosted p={p} refused={refused}>{()}</ReplyNotPosted>
+            <textarea class={Textarea {}} rows="4" readonly aria-label={t.detail_reply_feedback()}>{&refused.draft}</textarea>
+        </div>
     }
 }
 
-/// Respond to this review: what a reply is, a refused reply's words (the closed authoring codes as
-/// `AuthoredTextRecoverySummary` with a link to the words, else a banner), the words as typed, and
-/// the community guidelines before Post response, which is off while a reply's result cannot be
-/// confirmed.
+/// Respond to this review: what a response is, why the last one was not posted, the words as typed,
+/// and Post response, which is off while a response's result is not known.
 #[component(css = ReviewsPage)]
-fn ReplyForm<'a>(t: ReviewsMsg, screen: &'a ReviewScreen, action: &'a str) -> impl Render {
+fn ReplyForm<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewScreen, action: &'a str) -> impl Render {
     let f = ReportInput::FIELDS;
     let refused = screen.reply.as_ref();
-    let draft = refused.map_or("", |r| r.draft.as_str());
-    let invalid = refused.is_some_and(|r| r.field).then_some("true");
     let locked = refused.and_then(|r| r.locked);
-    let title = match locked {
-        Some(Locked::Conflict) => t.attempt_conflict(),
-        Some(Locked::Unconfirmed) => t.attempt_ambiguous(),
-        None => t.detail_reply_title(),
-    };
     let max = MOST_REPLY.to_string();
     html! {
-        <div class={Card}>
-            <p class={Muted}>{t.detail_reply_description()}</p>
+        <form class={Stack { gap: Gap::Md }} method="post" action={action}>
             if let Some(refused) = refused {
-                <div class={Banner} data-tone="danger" role="alert" tabindex="-1">
-                    if refused.recovery {
-                        <p class={Strong}>{t.recovery_title()}</p>
-                        <p>{&refused.message}</p>
-                        <p>{t.recovery_draft_kept()}</p>
-                        if refused.field {
-                            <p><a href={ReplyFeedbackId.fragment()}>{t.detail_reply_feedback()}</a></p>
-                        }
-                    } else {
-                        <p class={Strong}>{title}</p>
-                        <p>{&refused.message}</p>
+                <ReplyNotPosted p={p} refused={refused}>
+                    if refused.field {
+                        <p><a href={ReplyFeedbackId.fragment()}>{t.detail_reply_feedback()}</a></p>
                     }
-                </div>
+                </ReplyNotPosted>
             }
-            <form class={Form} method="post" action={action}>
-                <input type="hidden" name={f.intent} value="reply">
-                {SubmitKey::field(f.attempt)}
-                <label class={Field}>
-                    <span>{t.detail_reply_feedback()}<span class={Required} aria-hidden="true">" *"</span></span>
-                    <textarea
-                        id={ReplyFeedbackId}
-                        name={f.feedback}
-                        rows="4"
-                        required
-                        maxlength={&max}
-                        aria-invalid={invalid}
-                        aria-description={t.detail_reply_feedback_description()}
-                    >
-                        {draft}
-                    </textarea>
-                    <span class={Faint}>{t.detail_reply_feedback_description()}</span>
-                </label>
-                <div class={(KitStack { gap: Gap::App }, gap_2(), Stack)}>
-                    <p class={Muted}>{t.guidance_description()}</p>
-                    <p class={Inline}>
-                        <a href={&on_marketplace("/help/buying/community-guidelines-and-enforcement")}>
-                            {t.guidance_community_guidelines()}
-                        </a>
-                        <a href={&on_marketplace("/contact")}>{t.guidance_contact_support()}</a>
-                    </p>
-                </div>
-                <p><button type="submit" class={Primary} disabled={locked.is_some()}>{t.detail_reply_submit()}</button></p>
-            </form>
-        </div>
+            <p>{t.detail_reply_description()}</p>
+            <input type="hidden" name={f.intent} value="reply">
+            {SubmitKey::field(f.attempt)}
+            <Field id={ReplyFeedbackId} label={t.detail_reply_feedback()} hint={t.detail_reply_feedback_description()} error="">
+                <textarea
+                    id={ReplyFeedbackId}
+                    class={Textarea {}}
+                    name={f.feedback}
+                    rows="4"
+                    required
+                    maxlength={&max}
+                    aria-invalid={refused.is_some_and(|r| r.field).then_some("true")}
+                    aria-describedby={HintId(&ReplyFeedbackId)}
+                >
+                    {refused.map_or("", |r| r.draft.as_str())}
+                </textarea>
+            </Field>
+            <Guidance t={t} />
+            <ReviewActions>
+                <button class={primary()} type="submit" disabled={locked.is_some()}>{t.detail_reply_submit()}</button>
+            </ReviewActions>
+        </form>
     }
 }
 
-/// A review not readable yet after its reply (`ReviewDetailRecoveryPage`): the words for it,
-/// Refresh review and Back.
+/// A review that is not readable yet after something was posted to it.
 #[component(css = ReviewsPage)]
-pub fn ReviewPreparing<'a>(t: ReviewsMsg, again: &'a str) -> impl Render {
+pub fn ReviewPreparing<'a>(p: Pilot, again: &'a str) -> impl Render {
     html! {
-        <div class={Page}>
-            <header class={Header}>
-                <p class={Eyebrow}>{t.detail_review()}</p>
-                <h1 class={Title}>{t.route_detail_review_preparing()}</h1>
-                <p class={Muted}>{t.route_detail_review_preparing_description()}</p>
-            </header>
-            <section class={Section} aria-labelledby="review-recover">
-                <h2 id="review-recover" class={SectionTitle}>{t.recover_recover_review()}</h2>
-                <div class={Empty} role="status">
-                    <p class={Strong}>{t.route_detail_review_preparing()}</p>
-                    <p class={Muted}>{t.recover_review_submission_saved()}</p>
-                    <p class={Links}>
-                        <a class={Primary} href={again}>{t.recover_refresh_review()}</a>
-                        <a class={Secondary} href={url::Reviews::default()}>{t.detail_back()}</a>
-                    </p>
-                </div>
-            </section>
-        </div>
+        <AccountHeader
+            p={p}
+            title={p.reviews_updating()}
+            description={p.reviews_updating_about()}
+            back={Some((url::Reviews::default().href(), p.reviews_back()))}
+        />
+        <p><a class={primary()} href={again}>{p.reviews_check_now()}</a></p>
     }
 }

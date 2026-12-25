@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventRecordToStore, EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import type { PickCount, PickSelection, ChannelPickList } from "./pick-contract";
+import { pickSorts, type PickCount, type PickSelection, type PickSort, type ChannelPickList } from "./pick-contract";
 import type { createChannelPickReader } from "../read-model/pick-orders";
 import type { PickAccess } from "../read-model/pick-queue";
 
@@ -10,6 +10,7 @@ const prefix = "fulfillment.channel-pick-session-";
 const updated = "fulfillment.channel-pick-session.counted";
 const linked = "fulfillment.channel-pick-session.joined";
 const part = "fulfillment.channel-pick-session.count-part";
+const sorted = "fulfillment.channel-pick-sort.chosen";
 // A saved list's first order in canonical order holds its counts and names its orders
 // (`records`). Each other order of the list names that first order (`first`).
 type Payload = {
@@ -77,6 +78,24 @@ async function restore(store: Store, head: Head) {
 
 function progress(list: ChannelPickList) {
   return list.rows.map(({ rowId, pickedQuantity, shortageQuantity }) => ({ rowId, pickedQuantity, shortageQuantity }));
+}
+
+const sortStream = (accountId: string, userId: string) => `fulfillment.channel-pick-sort-${accountId}-${userId}`;
+
+/** How this person last chose to sort this seller's pick lists. */
+export async function readPickSort(
+  db: PgQueryable,
+  access: PickAccess,
+  context: EventStoreContext,
+): Promise<PickSort | undefined> {
+  const { rows } = await db.query<{ sort: unknown }>(
+    `SELECT e.payload->>'sort' AS sort FROM event_store_streams stream
+      JOIN event_store_events e ON e.stream_id=stream.stream_id AND e.stream_version=stream.current_version
+     WHERE stream.stream_id=$1 AND e.for_account_id=$2 AND e.tenant_id=$3
+       AND e.event_type='fulfillment.channel-pick-sort.chosen'`,
+    [sortStream(access.accountId, context.audit.performedByUserId), access.accountId, context.tenantId],
+  );
+  return pickSorts.find((sort) => sort === rows[0]?.sort);
 }
 
 export function createPickSession(db: PgQueryable, store: Store, reader: Reader) {
@@ -151,13 +170,22 @@ export function createPickSession(db: PgQueryable, store: Store, reader: Reader)
     const involved = [...new Set([...ids, ...owners, ...members])].flatMap((id) => known.get(id) ?? []);
     const current = revision(involved);
     const writing = expected !== undefined;
+    const kept = await readPickSort(db, access, context);
     const list = await reader.select(
       access,
-      { recordIds: ids, counts: writing ? (input.counts ?? []) : [] },
+      { recordIds: ids, counts: writing ? (input.counts ?? []) : [], sort: input.sort ?? kept },
       saved,
       writing,
     );
     if (!list || "error" in list) return list;
+    // Only how this person sees their lists, so the last choice wins and no count depends on it.
+    if (input.sort && input.sort !== (kept ?? "set"))
+      await store.appendToStream({
+        streamId: sortStream(access.accountId, context.audit.performedByUserId),
+        expectedVersion: "any",
+        context,
+        events: [{ eventType: sorted, payload: { sort: input.sort } }],
+      });
     const result = (token: string, replacing = replaces) => ({
       ...list,
       revision: token,
@@ -169,15 +197,16 @@ export function createPickSession(db: PgQueryable, store: Store, reader: Reader)
     // Searching or changing the view of a list still at its defaults leaves nothing to resume.
     if (!same && list.rows.every((row) => !row.pickedQuantity && row.shortageQuantity === row.refusedQuantity))
       return result(current);
-    // A retry after an uncertain response is harmless. Never replace another device's edit.
+    // A retry after an uncertain response is harmless. Never replace another device's edit. The rows
+    // may be sorted another way than when they were saved, so each is compared by its id.
+    const before = new Map(saved.map((count) => [count.rowId, count]));
     if (
       same &&
       counts.length === saved.length &&
       counts.every(
-        (c, i) =>
-          c.rowId === saved[i]?.rowId &&
-          c.pickedQuantity === saved[i]?.pickedQuantity &&
-          c.shortageQuantity === saved[i]?.shortageQuantity,
+        (c) =>
+          c.pickedQuantity === before.get(c.rowId)?.pickedQuantity &&
+          c.shortageQuantity === before.get(c.rowId)?.shortageQuantity,
       )
     )
       return result(current);

@@ -51,6 +51,7 @@ export function bindCatalogProviderServices(
     enqueueBulkReviewJob: bind(services.enqueueBulkReviewJob),
     processNextBulkReviewJob: bind(services.processNextBulkReviewJob),
     enqueueCatalogMergeCandidateBulkJob: bind(services.enqueueCatalogMergeCandidateBulkJob),
+    cancelCatalogMergeCandidateBulkJob: bind(services.cancelCatalogMergeCandidateBulkJob),
     processNextCatalogMergeCandidateBulkJob: bind(services.processNextCatalogMergeCandidateBulkJob),
     previewCatalogSyncScope: bind(services.previewCatalogSyncScope),
     enqueueCatalogSyncRun: bind(services.enqueueCatalogSyncRun),
