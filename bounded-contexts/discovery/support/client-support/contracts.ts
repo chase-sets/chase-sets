@@ -398,10 +398,14 @@ export interface DiscoveryPublicAccount {
   rating_3_count_as_buyer: number;
   rating_4_count_as_buyer: number;
   rating_5_count_as_buyer: number;
-  active_listing_count: number;
+  /** Null when only a bounded count was asked for and the account has more than the bound. */
+  active_listing_count: number | null;
   updated_at: string;
   reviews: { items: DiscoveryPublicAccountReview[]; total: number };
+  /** One page of the account's visible Listings. */
   listings: DiscoveryPublicListing[];
+  /** `listingsAfter` for the next page of Listings; null on the last one. */
+  next_listing_cursor: string | null;
 }
 
 export interface DiscoveryPublicAccountReview {

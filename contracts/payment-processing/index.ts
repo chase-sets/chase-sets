@@ -461,6 +461,11 @@ function processorRefundStatus(processorStatus: string): ProcessorRefundUpdate["
   }
 }
 
+export type ProcessorPaymentClosure = Readonly<{
+  closed: boolean;
+  result: ProcessorPaymentReconciliationResult;
+}>;
+
 export interface PaymentProcessorGateway {
   getPublicConfiguration(): PaymentProcessorPublicConfig;
   createCustomer(input: CreateProcessorCustomerInput): Promise<CreatedProcessorCustomer>;
@@ -499,6 +504,11 @@ export interface PaymentProcessorGateway {
     governance: ProviderCancelGovernance,
   ): Promise<ProcessorPaymentReconciliationResult>;
   retrievePaymentResult(processorPaymentReference: string): Promise<ProcessorPaymentReconciliationResult | null>;
+  /**
+   * Ends a payment that still waits on the buyer and returns what the processor then holds. A payment the processor
+   * is already handling is left alone. `closed` means nothing can be captured on the payment any more.
+   */
+  closePayment(processorPaymentReference: string): Promise<ProcessorPaymentClosure | null>;
   retrieveCheckoutSessionPaymentIntentReference?(processorPaymentReference: string): Promise<string | null>;
   retrievePaymentResultByPaymentId?(
     paymentId: ProcessorPaymentId,

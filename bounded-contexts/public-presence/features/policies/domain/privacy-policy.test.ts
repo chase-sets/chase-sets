@@ -160,7 +160,7 @@ describe("Privacy Policy candidate", () => {
     );
     const [capture, strategy, onboarding] = section.reviewManifest.assumptions;
     expect(capture.assertion).toContain("records capture");
-    expect(capture.evidenceRef).toContain("runtime.ts:3362-3406");
+    expect(capture.evidenceRef).toContain("runtime.ts:3463-3507");
     expect(capture.evidenceRef).toContain("domain.ts:1091-1128");
     expect(capture.evidenceRef).not.toMatch(/1485-1515|0006-stripe-connect/);
     expect(strategy.evidenceRef).toBe("docs/adr/0006-stripe-connect-custom-account-experience.md:15");
@@ -430,14 +430,14 @@ describe(
     });
 
     it("adjacent-ref control: swapping one evidence ref for a resolving adjacent range fails as stale evidence", () => {
-      const adjacent = "bounded-contexts/checkout/support/request-support/guest-checkout.ts:43-49";
+      const adjacent = "bounded-contexts/checkout/support/request-support/guest-checkout.ts:26-32";
       expect(readCitedSourceSlice(repoRoot, adjacent).error).toBeUndefined();
       const mutantBindings = privacyProductTruthBindings.map((binding) =>
         binding.factId === "cookie-anonymous-cart"
           ? {
               ...binding,
               evidenceRefs: binding.evidenceRefs.map((ref) =>
-                ref === "bounded-contexts/checkout/support/request-support/guest-checkout.ts:50-56" ? adjacent : ref,
+                ref === "bounded-contexts/checkout/support/request-support/guest-checkout.ts:33-39" ? adjacent : ref,
               ),
             }
           : binding,

@@ -96,6 +96,7 @@ function createMissingProcessorGateway(): PaymentProcessorGateway {
     createPaymentSession: async () => fail(),
     cancelPayment: async () => fail(),
     retrievePaymentResult: async () => fail(),
+    closePayment: async () => fail(),
     createRefund: async () => fail(),
     submitDisputeEvidence: async () => fail(),
     parseWebhook: async () => fail(),
