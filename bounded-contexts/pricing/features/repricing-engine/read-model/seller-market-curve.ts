@@ -61,6 +61,8 @@ export function buildSellerMarketCurve(
     providerObservation: PROVIDER_OBSERVATION_LAUNCH_POLICY_VALUE,
   };
   if (!/^[A-Z]{3}$/.test(currencyCode)) return null;
+  // The curve scales sales between ordered conditions, so one outside the order has no curve.
+  if (!policies.demandCurve.conditionOrder.includes(input.condition)) return null;
   const asOfMs = Date.parse(input.asOf);
   const matching = input.evidence.sales.filter(
     (sale) =>
