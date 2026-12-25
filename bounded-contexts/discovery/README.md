@@ -108,9 +108,11 @@ availability, and market-activity Filters or Sort Orders while lexical and seman
 Search finds the items that hold a selected field, reference or dimension value through three expression indexes on
 `discovery_search_items`. `discovery_search_facet_tokens` turns a filter-value column into one text per stored id and
 value pair, and every statement of a search asks, once per filter group, whether those texts overlap the texts of the
-selected pairs. The function is part of the boot schema. It declares the measured planner cost of a call, well above
-the default, so the planner asks an index for the matching rows where it can. A ledgered migration builds the indexes
-concurrently, and a second one analyzes the table so the planner knows how common each text is.
+selected pairs. An index entry has a size limit, so the function leaves out a text longer than 512 characters; a group
+with a selected value that long compares the stored elements themselves, as every group did before. The function is
+part of the boot schema. It declares the measured planner cost of a call, well above the default, so the planner asks
+an index for the matching rows where it can. A ledgered migration builds the indexes concurrently, and a second one
+analyzes the table so the planner knows how common each text is.
 
 Results do not depend on the indexes. Without them, or while one is still being built or was left invalid by an
 interrupted build, PostgreSQL evaluates the same condition row by row; a bootstrap retry drops an invalid index and

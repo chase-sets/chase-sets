@@ -1096,6 +1096,50 @@ describe("searchDiscoveryItems cursor paging", () => {
     expect(filtered.some(({ sql }) => sql.includes("'field'::text AS kind"))).toBe(true);
   });
 
+  it("compares the stored elements of a group whose selected value is longer than the index keeps", async () => {
+    // "6:rarity" and the value: 512 characters is the longest text the index holds.
+    const longest = "\ud83d\ude00".repeat(504);
+    const tooLong = "\ud83d\ude00".repeat(505);
+    const read = async (value: string) => {
+      const { db, calls } = createCapturingDb();
+      await searchDiscoveryItems(
+        db,
+        {
+          fieldFilters: [
+            { fieldId: "rarity", value: "rare" },
+            { fieldId: "rarity", value },
+          ],
+          referenceFilters: [{ typeKey: "set", referenceId: "base" }],
+          includeTotal: true,
+          limit: 24,
+        },
+        { queryVocabulary },
+      );
+      return calls.filter(({ sql }) => sql.includes("discovery_search_items") && sql.includes("status = $1"));
+    };
+
+    const indexed = await read(longest);
+    expect(indexed.length).toBeGreaterThanOrEqual(4);
+    for (const call of indexed) {
+      expect(call.sql).not.toContain("facet.value->>'fieldId' = $2");
+      expect(call.values.slice(0, 3)).toEqual(["active", ["6:rarityrare", `6:rarity${longest}`], ["3:setbase"]]);
+    }
+
+    const compared = await read(tooLong);
+    expect(compared.length).toBeGreaterThanOrEqual(4);
+    for (const call of compared) {
+      const column = call.sql.includes("discovery_search_items AS item") ? "item." : "";
+      expect(call.sql).toContain(`jsonb_array_elements(${column}field_filter_values) AS facet(value)`);
+      expect(call.sql).toContain("facet.value->>'fieldId' = $2");
+      expect(call.sql).toContain("facet.value->>'value' = ANY($3::text[])");
+      expect(call.sql).not.toContain(`discovery_search_facet_tokens(${column}field_filter_values`);
+      expect(call.sql).toContain(
+        `discovery_search_facet_tokens(${column}reference_filter_values, 'typeKey', 'referenceId') && $4::text[]`,
+      );
+      expect(call.values.slice(0, 4)).toEqual(["active", "rarity", ["rare", tooLong], ["3:setbase"]]);
+    }
+  });
+
   it("filters listed items by selected product options when dimension filters are active", async () => {
     const { db, calls } = createCapturingDb();
 

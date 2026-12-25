@@ -285,10 +285,25 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
     id: string,
     selected: readonly string[],
   ) => {
+    const tokens = selected.map((value) => facetToken(id, value));
+    if (tokens.includes(null)) {
+      // The index holds no text this long, so compare the stored elements themselves.
+      conditions.push(
+        `EXISTS (
+         SELECT 1
+         FROM jsonb_array_elements(${itemColumn(column)}) AS facet(value)
+         WHERE facet.value->>'${idKey}' = $${paramIndex}
+           AND facet.value->>'${valueKey}' = ANY($${paramIndex + 1}::text[])
+       )`,
+      );
+      values.push(id, selected);
+      paramIndex += 2;
+      return;
+    }
     conditions.push(
       `discovery_search_facet_tokens(${itemColumn(column)}, '${idKey}', '${valueKey}') && $${paramIndex}::text[]`,
     );
-    values.push(selected.map((value) => facetToken(id, value)));
+    values.push(tokens);
     paramIndex++;
   };
   const hasPriceBounds = params.priceMin !== undefined || params.priceMax !== undefined;
@@ -579,12 +594,18 @@ function selectedOptionMatchValues(dimensionFilters: ReadonlyMap<string, readonl
   );
 }
 
+// The longest text, in characters, discovery_search_facet_tokens keeps. An index
+// entry has a size limit, so longer texts are left out of the index.
+const FACET_TOKEN_MAX_CHARACTERS = 512;
+
 // The text discovery_search_facet_tokens holds for one stored element: the id's
 // length in characters, a colon, the id, then the value. The length keeps two
 // different pairs from sharing a text. A string iterates by code point, which is
-// how PostgreSQL counts the characters.
-function facetToken(id: string, value: string): string {
-  return `${Array.from(id).length}:${id}${value}`;
+// how PostgreSQL counts the characters. Null when the text is longer than the
+// function keeps.
+function facetToken(id: string, value: string): string | null {
+  const token = `${Array.from(id).length}:${id}${value}`;
+  return Array.from(token).length <= FACET_TOKEN_MAX_CHARACTERS ? token : null;
 }
 
 function groupFieldFilters(filters: readonly DiscoveryFieldFilter[] | undefined): Map<string, string[]> {

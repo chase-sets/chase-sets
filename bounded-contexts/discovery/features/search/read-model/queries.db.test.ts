@@ -1059,6 +1059,19 @@ const FACET_SELECTION_EXTRAS = [
   "7.50",
   "false",
 ] as const;
+// Values around the longest text the index keeps for the id "rarity" (512
+// characters with the id's length and a colon), in one-byte and four-byte
+// characters, and one far longer that does not compress.
+const FACET_LONG_TEXTS = [
+  "x".repeat(504),
+  "x".repeat(505),
+  "\ud83d\ude00".repeat(504),
+  "\ud83d\ude00".repeat(505),
+  (() => {
+    const random = facetRandom(512);
+    return Array.from({ length: 6_000 }, () => facetPick(random, [..."abcdefghijklmnopqrstuvwxyz0123456789"])).join("");
+  })(),
+] as const;
 const FACET_TOKEN_INDEXES = FACET_KINDS.map(({ name }) => `discovery_search_items_${name}_tokens_idx`);
 const FACET_TOKEN_INDEX_MIGRATION = "20261226_discovery_search_facet_token_indexes";
 
@@ -1114,6 +1127,20 @@ function facetSelections(): FacetSelection[] {
         : { fields: [two[0]], references: [two[1]], dimensions: pairs(1) };
     }),
     ...Array.from({ length: 160 }, () => ({ fields: pairs(4), references: pairs(3), dimensions: pairs(3) })),
+    // Values longer than the index keeps, alone and beside one it holds.
+    ...FACET_LONG_TEXTS.flatMap((text): FacetSelection[] => [
+      { fields: [["rarity", text]], references: [], dimensions: [] },
+      { fields: [], references: [["rarity", text]], dimensions: [] },
+      { fields: [], references: [], dimensions: [["rarity", text]] },
+      {
+        fields: [
+          ["rarity", "rare"],
+          ["rarity", text],
+        ],
+        references: [["rarity", text]],
+        dimensions: [["Finish", "Rare"]],
+      },
+    ]),
     // Every value of one id at once, in each kind.
     {
       fields: texts.map((text): FacetPair => ["rarity", text]),
@@ -1264,6 +1291,13 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
         [{ dimensionId: "Finish", optionId: "Rare", optionLabel: "Rare", displayOrder: "1" }],
       ],
       ["facet_odd", "active", odd("fieldId", "value"), odd("typeKey", "referenceId"), odd("dimensionId", "optionId")],
+      [
+        "facet_long",
+        "active",
+        FACET_LONG_TEXTS.map((value) => ({ fieldId: "rarity", value })),
+        FACET_LONG_TEXTS.map((referenceId) => ({ typeKey: "rarity", referenceId })),
+        FACET_LONG_TEXTS.map((optionId) => ({ dimensionId: "rarity", optionId })),
+      ],
       // The same characters, split between id and value at different places.
       [
         "facet_boundary_a",
@@ -1315,6 +1349,20 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
     }
     expect(await found({ fields: [["rarity", "null"]] })).not.toContain("facet_odd");
     expect(await found({ fields: [["5", "rare"]] })).toContain("facet_odd");
+    // A value longer than the index keeps is stored beside the index and still found.
+    for (const text of FACET_LONG_TEXTS) {
+      expect(await found({ fields: [["rarity", text]] }), String(text.length)).toEqual(["facet_long"]);
+      expect(await found({ references: [["rarity", text]] }), String(text.length)).toEqual(["facet_long"]);
+      expect(await found({ dimensions: [["rarity", text]] }), String(text.length)).toEqual(["facet_long"]);
+    }
+    const kept = await filterPool.query<{ kept: number; stored: number; longest: number }>(
+      `SELECT cardinality(texts) AS kept, jsonb_array_length(field_filter_values) AS stored,
+              (SELECT max(length(text)) FROM unnest(texts) AS text) AS longest
+       FROM discovery_search_items,
+            LATERAL discovery_search_facet_tokens(field_filter_values, 'fieldId', 'value') AS texts
+       WHERE catalog_item_id = 'facet_long'`,
+    );
+    expect(kept.rows[0]).toEqual({ kept: 2, stored: FACET_LONG_TEXTS.length, longest: 512 });
     // The same characters with the boundary elsewhere are a different id and value.
     const boundaries: ReadonlyArray<readonly [Partial<FacetSelection>, holder: string, other: string]> = [
       [{ fields: [["1", "1:x"]] }, "facet_boundary_a", "facet_boundary_b"],

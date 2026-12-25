@@ -85,10 +85,25 @@ impl BaseFilter {
         // can use the token index on its column and the planner has the tokens'
         // statistics.
         for (id, selections) in groups {
-            let tokens = selections
+            let tokens: Option<Vec<String>> = selections
                 .iter()
                 .map(|selection| facet_token(id, selection))
                 .collect();
+            let Some(tokens) = tokens else {
+                // The index holds no text this long, so compare the stored
+                // elements themselves.
+                let key_index = self.text(id);
+                let value_index = self.array(selections.clone());
+                self.conditions.push(format!(
+                    "EXISTS (
+                   SELECT 1
+                   FROM jsonb_array_elements({column}) AS facet(value)
+                   WHERE facet.value->>'{name}' = ${key_index}
+                     AND facet.value->>'{value}' = ANY(${value_index}::text[])
+                 )"
+                ));
+                continue;
+            };
             let index = self.array(tokens);
             self.conditions.push(format!(
                 "discovery_search_facet_tokens({column}, '{name}', '{value}') && ${index}::text[]"
@@ -97,11 +112,17 @@ impl BaseFilter {
     }
 }
 
+/// The longest text, in characters, `discovery_search_facet_tokens` keeps. An
+/// index entry has a size limit, so longer texts are left out of the index.
+const FACET_TOKEN_MAX_CHARACTERS: usize = 512;
+
 /// The text `discovery_search_facet_tokens` holds for one stored element: the
 /// id's length in characters, a colon, the id, then the value. The length keeps
-/// two different pairs from sharing a text.
-fn facet_token(id: &str, value: &str) -> String {
-    format!("{}:{id}{value}", id.chars().count())
+/// two different pairs from sharing a text. `None` when the text is longer than
+/// the function keeps.
+fn facet_token(id: &str, value: &str) -> Option<String> {
+    let token = format!("{}:{id}{value}", id.chars().count());
+    (token.chars().count() <= FACET_TOKEN_MAX_CHARACTERS).then_some(token)
 }
 
 pub(super) fn build(

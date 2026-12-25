@@ -756,6 +756,59 @@ mod tests {
     }
 
     #[test]
+    fn a_group_with_a_value_longer_than_the_index_keeps_compares_stored_elements() {
+        // "6:rarity" and the value: 512 characters is the longest text the index holds.
+        let compile = |length: usize| {
+            let value = "\u{1f600}".repeat(length);
+            let request = request(&format!(
+                r#"{{"includeTotal":true,
+                   "fieldFilters":[
+                     {{"fieldId":"rarity","value":"rare"}},
+                     {{"fieldId":"rarity","value":"{value}"}}
+                   ],
+                   "referenceFilters":[{{"typeKey":"set","referenceId":"base"}}]}}"#
+            ));
+            let plan = LexicalPlan::compile(&request, None, None, true).unwrap();
+            (plan.list, value)
+        };
+
+        let (indexed, longest) = compile(504);
+        assert!(!indexed.sql.contains("facet.value->>'fieldId' = $2"));
+        assert_eq!(
+            indexed.bindings[..3],
+            [
+                Binding::Text("active".into()),
+                Binding::TextArray(vec!["6:rarityrare".into(), format!("6:rarity{longest}")]),
+                Binding::TextArray(vec!["3:setbase".into()]),
+            ]
+        );
+
+        let (compared, too_long) = compile(505);
+        for expected in [
+            "jsonb_array_elements(field_filter_values) AS facet(value)",
+            "facet.value->>'fieldId' = $2",
+            "facet.value->>'value' = ANY($3::text[])",
+            "discovery_search_facet_tokens(reference_filter_values, 'typeKey', 'referenceId') && $4::text[]",
+        ] {
+            assert!(compared.sql.contains(expected), "{expected}");
+        }
+        assert!(
+            !compared
+                .sql
+                .contains("discovery_search_facet_tokens(field_filter_values")
+        );
+        assert_eq!(
+            compared.bindings[..4],
+            [
+                Binding::Text("active".into()),
+                Binding::Text("rarity".into()),
+                Binding::TextArray(vec!["rare".into(), too_long]),
+                Binding::TextArray(vec!["3:setbase".into()]),
+            ]
+        );
+    }
+
+    #[test]
     fn selected_listing_visibility_needs_only_one_set_of_option_bindings() {
         let request = request(
             r#"{

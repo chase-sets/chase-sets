@@ -244,16 +244,21 @@ CREATE INDEX IF NOT EXISTS discovery_search_items_dimension_filter_values_idx ON
 -- indexes store them, so the texts must never change: a different encoding
 -- needs a new function and new indexes. A value that is not an array has no
 -- texts; the strict, silent path reads the stored value once and yields nothing
--- for it. The cost is the measured price of a call on a row, well above the
--- default, so the planner asks an index for the matching rows where it can
--- instead of calling the function on each row.
+-- for it. An index entry has a size limit, so a text longer than 512 characters
+-- is left out, and Search compares the stored elements themselves when a
+-- selected value is that long. The cost is the measured price of a call on a
+-- row, well above the default, so the planner asks an index for the matching
+-- rows where it can instead of calling the function on each row.
 CREATE OR REPLACE FUNCTION discovery_search_facet_tokens(elements jsonb, id_key text, value_key text)
 RETURNS text[]
 LANGUAGE sql IMMUTABLE PARALLEL SAFE COST 250
 RETURN ARRAY(
-  SELECT length(element.value->>id_key)::text || ':' || (element.value->>id_key) || (element.value->>value_key)
+  SELECT pair.token
   FROM jsonb_path_query(elements, 'strict $[*]', '{}'::jsonb, true) AS element(value)
-  WHERE element.value->>id_key IS NOT NULL AND element.value->>value_key IS NOT NULL
+  CROSS JOIN LATERAL (
+    SELECT length(element.value->>id_key)::text || ':' || (element.value->>id_key) || (element.value->>value_key) AS token
+  ) AS pair
+  WHERE length(pair.token) <= 512
 );
 
 CREATE TABLE IF NOT EXISTS discovery_search_product_contents (
