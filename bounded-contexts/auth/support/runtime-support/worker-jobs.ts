@@ -4,7 +4,7 @@ import { createActiveAgentGrantFence, type IdentityServices } from "@chase-sets/
 import type { RevokeAgentGrantPaymentInstruments } from "../../features/agent-grants/api/payment-instrument-revocation";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
 import { createAgentWebhookDispatcher } from "../../support/ucp-support/agent-webhooks";
-import { createFetchAgentWebhookSender } from "../../support/ucp-support/agent-webhooks";
+import { agentWebhookLoopbackAllowed, createPinnedAgentWebhookSender } from "../../support/ucp-support/agent-webhooks";
 import { createPostgresAgentWebhookOutbox } from "../../support/ucp-support/agent-webhooks";
 import { resolveAgentWebhookSigningSecret } from "../../support/ucp-support/agent-webhooks";
 import { resumeAgentGrantRevocation } from "../../features/agent-grants/api/revocation";
@@ -45,7 +45,7 @@ export function createAgentWebhookDispatchRunners({
     outbox,
     withActiveGrants,
     resolveSigningSecret: (clientId) => resolveAgentWebhookSigningSecret(authContext.pool, clientId),
-    send: createFetchAgentWebhookSender(),
+    send: createPinnedAgentWebhookSender({ allowLoopback: agentWebhookLoopbackAllowed() }),
     claimOwnerId: `${input.workerId}:auth-agent-webhooks`,
   });
 

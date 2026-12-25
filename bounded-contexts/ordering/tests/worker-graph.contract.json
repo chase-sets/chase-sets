@@ -153,6 +153,27 @@
       "order": 50
     },
     {
+      "subscriptionName": "ordering.unfinished-offer-batch",
+      "handlerKind": "reaction",
+      "projectionName": "ordering-unfinished-offer-batch",
+      "sourceContextName": "checkout",
+      "targetContextName": "ordering",
+      "subscriptionVersion": 1,
+      "checkpointKey": "ordering-unfinished-offer-batch:checkout:v1",
+      "handlers": {
+        "checkout.sell-list.checkout-confirmed": "<function>"
+      },
+      "inlineApply": false,
+      "errorPolicy": "strict-per-stream",
+      "checkpointBatchSize": 1,
+      "projectionCascadeChunkSize": "<undefined>",
+      "projectionTransactionTimeoutMs": "<undefined>",
+      "projectionStatementTimeoutMs": "<undefined>",
+      "eventTypes": ["checkout.sell-list.checkout-confirmed"],
+      "streamPrefixes": "<undefined>",
+      "order": 51
+    },
+    {
       "subscriptionName": "ordering.marketplace-supply-input-projection",
       "handlerKind": "projection",
       "projectionName": "ordering-marketplace-supply-input-projection",
@@ -711,6 +732,21 @@
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
       "order": 50
+    },
+    {
+      "subscriptionName": "ordering.unfinished-offer-batch",
+      "handlerKind": "reaction",
+      "sourceContextName": "checkout",
+      "projectionName": "ordering-unfinished-offer-batch",
+      "reactionName": "ordering-unfinished-offer-batch",
+      "subscriptionVersion": 1,
+      "handlers": {
+        "checkout.sell-list.checkout-confirmed": "<function>"
+      },
+      "eventTypes": ["checkout.sell-list.checkout-confirmed"],
+      "streamPrefixes": "<undefined>",
+      "errorPolicy": "<undefined>",
+      "order": 51
     },
     {
       "subscriptionName": "ordering.marketplace-supply-input-projection",

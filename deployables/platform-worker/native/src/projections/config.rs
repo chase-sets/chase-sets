@@ -1,8 +1,10 @@
 use crate::jobs::{self, HostedJob, JOBS};
 use crate::shared::{self, GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
+use chase_sets_discovery_google_shopping_sync_runner as google;
 use chase_sets_discovery_saved_list_picker_runner::postgres::Endpoints as PickerEndpoints;
 use chase_sets_discovery_search_runner::postgres::Endpoints as SearchEndpoints;
+use chase_sets_discovery_voyage::{self as voyage, Voyage};
 use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_projection_runner::postgres::Endpoints as SharedEndpoints;
 use chase_sets_ses_email::{Ses, Settings};
@@ -95,6 +97,10 @@ pub struct Config {
     pub stripe: Option<Stripe>,
     /// The account the jobs that ask EasyPost use: present exactly with one of them.
     pub easypost: Option<EasyPost>,
+    /// The account the job that asks Voyage uses: present exactly with it.
+    pub voyage: Option<Voyage>,
+    /// What the jobs that queue work for Google queue: present exactly with one of them.
+    pub google_shopping: Option<google::Settings>,
     /// The account the jobs that send notifications email with. None with one of
     /// them is a worker that sends no email.
     pub ses: Option<Ses>,
@@ -350,6 +356,44 @@ impl Config {
                 [None, None, None] if !postal => None,
                 _ => return None,
             };
+        let embeds = jobs.iter().any(|j| j.job.name() == jobs::EMBEDDING);
+        let voyage = match jobs::VOYAGE.map(&get) {
+            [
+                Some(key),
+                Some(model),
+                Some(batch),
+                Some(timeout),
+                Some(attempts),
+                Some(backoff),
+                Some(longest_backoff),
+            ] if embeds => {
+                let millis = |text: &str| Some(Duration::from_millis(jobs::whole(text)?.into()));
+                let settings = voyage::Settings {
+                    model,
+                    batch: jobs::whole(&batch)?.try_into().ok()?,
+                    timeout: millis(&timeout)?,
+                    attempts: jobs::whole(&attempts)?,
+                    backoff: millis(&backoff)?,
+                    longest_backoff: millis(&longest_backoff)?,
+                };
+                Some(Voyage::new(&key, None, settings)?)
+            }
+            settings if !embeds && settings.iter().all(Option::is_none) => None,
+            _ => return None,
+        };
+        let queues = jobs.iter().any(|j| jobs::QUEUING.contains(&j.job.name()));
+        let google_shopping = match jobs::GOOGLE_SHOPPING.map(&get) {
+            [Some(mode), Some(maintenance), Some(days), Some(diagnostics)] if queues => {
+                Some(google::Settings::new(
+                    google::Mode::named(&mode)?,
+                    jobs::number(&maintenance)?,
+                    jobs::number(&days)?,
+                    jobs::number(&diagnostics)?,
+                ))
+            }
+            settings if !queues && settings.iter().all(Option::is_none) => None,
+            _ => return None,
+        };
         let sends = jobs.iter().any(|j| jobs::sends(j.job.name()));
         let ses = match (get(jobs::EMAIL_PROVIDER).as_deref(), jobs::SES.map(&get)) {
             (None, settings) if !sends && settings.iter().all(Option::is_none) => None,
@@ -452,6 +496,8 @@ impl Config {
             jobs,
             stripe,
             easypost,
+            voyage,
+            google_shopping,
             ses,
             targets,
             contexts,

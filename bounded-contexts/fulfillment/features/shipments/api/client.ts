@@ -1,6 +1,11 @@
 import { parseJsonResponse, type FulfillmentClientTransport } from "../../../support/request-support/client";
 import type { ListResponse } from "@chase-sets/http/responses";
-import type { FulfillmentShipmentDetail, FulfillmentShipmentListItem, FulfillmentPackingSlipBatch } from "./contracts";
+import type {
+  FulfillmentBuyerShipmentDetail,
+  FulfillmentShipmentDetail,
+  FulfillmentShipmentListItem,
+  FulfillmentPackingSlipBatch,
+} from "./contracts";
 import type { FulfillmentCommandCenter } from "../read-model/command-center";
 
 export function createShipmentClient({ client, headers }: FulfillmentClientTransport) {
@@ -18,7 +23,7 @@ export function createShipmentClient({ client, headers }: FulfillmentClientTrans
         }),
       );
     },
-    async getBuyerShipment(shipmentId: string): Promise<FulfillmentShipmentDetail> {
+    async getBuyerShipment(shipmentId: string): Promise<FulfillmentBuyerShipmentDetail> {
       return parseJsonResponse(
         await client.account.shipments[":id"].$get({
           param: { id: shipmentId },

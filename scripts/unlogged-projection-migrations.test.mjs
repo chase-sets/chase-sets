@@ -35,6 +35,7 @@ const durableTables = [
   "fulfillment_postage_provider_events",
   "inventory_item_adjustment_idempotency",
   "ordering_offer_acceptance_inputs",
+  "ordering_ended_offer_batches",
   "ordering_payment_capture_inputs",
   "ordering_payment_deadline_inputs",
   "payments_order_cancellation_refund_effects",

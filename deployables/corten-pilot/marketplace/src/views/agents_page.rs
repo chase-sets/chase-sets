@@ -24,7 +24,7 @@ use crate::{
         ConsentAsk, ConsentScreen, DecideInput, GrantScreen, ListScreen, MandateInput, Place, Posted, RAILS, Revocation,
         RevokeInput, SwitchInput, WebhookInput, cap_field, cap_words, dollars, granted, said_words,
     },
-    api::{AgentGrant, GrantSpend},
+    api::{AgentGrant, GrantSpend, WebhookProblem},
     app::url,
     text::{AgentsMsg, Pilot},
 };
@@ -120,6 +120,17 @@ fn when(t: AgentsMsg, at: &str) -> String {
         || t.value_date_unavailable().to_owned(),
         |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string(),
     )
+}
+
+/// Why the last order update to the saved address failed and what to change, for a reason the page knows.
+fn problem_words(p: Pilot, problem: &WebhookProblem) -> Option<String> {
+    Some(match (problem.reason.as_str(), problem.response_status) {
+        ("redirected", _) => p.agents_webhook_redirected().to_owned(),
+        ("destination-refused", _) => p.agents_webhook_unreachable().to_owned(),
+        ("no-answer", _) => p.agents_webhook_no_answer().to_owned(),
+        ("error-status", Some(status)) => p.agents_webhook_error_status(&status.to_string()).to_string(),
+        _ => return None,
+    })
 }
 
 /// What a grant has spent, once it has: until then an agent cannot pay, whatever its limits say.
@@ -513,10 +524,23 @@ fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Rend
     };
     let current = screen.webhook.as_ref();
     let address = posted.map_or_else(|| current.map_or("", |w| w.callback_url.as_str()), |i| i.callback_url.as_str());
+    let paused = current.is_some_and(|w| w.callback_url_accepted == Some(false));
+    // A revoked connection gets no updates and its address cannot be changed here.
+    let problem = current
+        .filter(|_| !paused && screen.detail.authorization.status == "active")
+        .and_then(|w| w.delivery_problem.as_ref())
+        .and_then(|problem| Some((problem_words(p, problem)?, when(t, &problem.at))));
     html! {
         <section class={Part} aria-labelledby="webhook-title">
             <h2 id="webhook-title" class={PartTitle}>{t.detail_webhook()}</h2>
             <p class={Muted}>{t.detail_webhook_description()}</p>
+            if paused {
+                <p class={Error}>{p.agents_webhook_paused()}</p>
+            }
+            if let Some((words, at)) = &problem {
+                <p class={Error}>{words}</p>
+                <p class={Muted}>{p.agents_webhook_tried(at)}</p>
+            }
             // Sent by the runtime when it runs (`data-patch`): the answer, with the new secret, replaces
             // the page and the address stays the grant's, so a reload reads it again instead of posting
             // the save again, which would rotate the secret.

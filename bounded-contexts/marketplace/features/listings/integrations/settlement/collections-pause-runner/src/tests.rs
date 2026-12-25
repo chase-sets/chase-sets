@@ -135,7 +135,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../../../api/listing-attempt.ts"),
             "",
             "",
-            0x24a3_fb6e_ca71_01d7,
+            0xadf6_cb02_7d52_afb6,
         ),
         (
             include_str!("../../../../../../support/request-support/listing-attempt.ts"),

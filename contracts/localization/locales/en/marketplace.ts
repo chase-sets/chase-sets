@@ -150,6 +150,8 @@ export const marketplaceEnglishTranslations = {
   "marketplace.features.listings.api.listingBatch.target.recorded":
     "The batch already recorded this target as {outcome}.",
   "marketplace.features.listings.api.listingBatch.target.unknown": "The target's outcome is unknown; retry the batch.",
+  "marketplace.features.listings.api.listingBatch.target.noTerms":
+    "We couldn't work out the sales fee for this price, so nothing was changed. Check the price or contact support.",
   "marketplace.features.listings.api.listingBatch.target.changed":
     "The batch already recorded a different request for this target.",
   "marketplace.features.listings.api.listingGatePolicyRoute.error.invalid":
