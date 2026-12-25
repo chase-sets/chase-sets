@@ -487,6 +487,7 @@
     "bounded-contexts/payments/features/payments/read-model/queries.ts",
     "bounded-contexts/payments/features/refunds/integrations/ordering/order-cancellation-refund-effect-projection.ts",
     "bounded-contexts/payments/features/refunds/integrations/refund-effect-retry.ts",
+    "bounded-contexts/payments/features/refunds/integrations/refund-effect-waits.ts",
     "bounded-contexts/payments/features/refunds/integrations/support/support-refund-effect-projection.ts",
     "bounded-contexts/payments/features/refunds/integrations/transactional-email/transactional-email-projector.ts",
     "bounded-contexts/payments/features/refunds/read-model/projection.ts",
