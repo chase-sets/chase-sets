@@ -68,6 +68,7 @@ import {
   listImportBatches,
   listSharedStockRows,
   listStockEntries,
+  listUnlistedImportItemIds,
   type InventoryImportStockTarget,
   type InventoryImportBatchRow,
   type InventoryImportBatchDetail,
@@ -112,6 +113,7 @@ import {
 import {
   prepareInventoryImportSnapshot,
   stageInventoryImportSnapshot,
+  INVENTORY_IMPORT_SNAPSHOT_PAGE_SIZE,
   loadInventoryImportSnapshotPage,
   type InventoryImportSnapshotHeader,
 } from "./safe-snapshot";
@@ -712,6 +714,14 @@ function storageLocationLabelForRow(row: NormalizedInventoryImportRow): string |
   return rowValueForKey(row.values, keys) ?? rowValueForKey(row.rawRow, keys);
 }
 
+/** What two names of one location share in any script: their letters, marks and digits, without case. */
+function storageLocationNameKey(name: string): string {
+  return name
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
+}
+
 async function resolveStorageLocationIdByLabel(
   db: PgQueryable,
   accountId: AccountId,
@@ -719,15 +729,16 @@ async function resolveStorageLocationIdByLabel(
   errors: string[],
 ): Promise<string | null> {
   const locations = await listStorageLocations(db, { accountId, includeArchived: false });
-  const normalizedLabel = normalizeChoiceText(label);
-  const matches = locations.filter((location) => normalizeChoiceText(location.name) === normalizedLabel);
+  const labelKey = storageLocationNameKey(label);
+  const matches = locations.filter((location) => storageLocationNameKey(location.name) === labelKey);
   const validLocationNames = locations.map((location) => location.name).join(", ");
 
-  if (matches.length === 1) {
+  if (labelKey && matches.length === 1) {
     return matches[0].storage_location_id;
   }
 
-  if (matches.length > 1) {
+  // A name of symbols only says too little to tell one location from another.
+  if (!labelKey || matches.length > 1) {
     errors.push(`Storage location '${label}' is ambiguous. Use storageLocationId instead.`);
     return null;
   }
@@ -1716,6 +1727,34 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
   }
 
   /**
+   * The seller's entries of one stock as a row about to change it must see them: those in the stock list, then
+   * those an import created that the list doesn't show yet. Without the second kind, every row that comes
+   * before the list catches up would create an entry of its own. The lock makes rows for one stock take turns,
+   * so it must be taken in the transaction that writes the row's stock.
+   */
+  async function lockStockEntries(
+    accountId: AccountId,
+    target: InventoryImportStockTarget,
+    items: InventoryItemServices,
+    context: EventStoreContext,
+  ): Promise<Readonly<{ listed: readonly StockEntry[]; unlisted: readonly StockEntry[] }>> {
+    const key = stockTargetKey(target)!;
+    await deps.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      `inventory-import-stock/${accountId}/${key}`,
+    ]);
+    // Read first, so an item the list picks up in between is still in one of the two.
+    const unlistedIds = await listUnlistedImportItemIds(deps.db, accountId, target);
+    const listed = (await readStockEntries(deps.db, accountId, [target])).get(key) ?? [];
+    const unlisted: StockEntry[] = [];
+    for (const itemId of unlistedIds) {
+      if (listed.some((entry) => entry.item_id === itemId)) continue;
+      const stock = await items.readCurrentStock({ accountId, itemId }, context);
+      unlisted.push({ item_id: itemId, total_quantity: stock.totalQuantity, held_quantity: stock.heldQuantity });
+    }
+    return { listed, unlisted };
+  }
+
+  /**
    * Writes one row's stock. One row can empty several entries and the last of them can still refuse, so both
    * commit paths call this inside the row's transaction. Returns the entry and quantity a draft starts with.
    */
@@ -1736,7 +1775,10 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     }
     const target = { catalog_item_id, product_id, storage_location_id };
     const key = stockTargetKey(target)!;
-    const entries = (await readStockEntries(deps.db, params.accountId, [target])).get(key) ?? [];
+    const { listed, unlisted } = await lockStockEntries(params.accountId, target, write.items, write.context("item"));
+    // A row that names one card by its certificate never adds it to a card another row just created.
+    const addsOwnCard = row.quantity_mode === "add" && row.raw_row.namesOneCard === "true";
+    const entries = addsOwnCard ? listed : [...listed, ...unlisted];
 
     const create = async (totalQuantity: number) => {
       if (totalQuantity <= 0) return { inventoryItemId: null, listingQuantity: 0 };
@@ -2467,9 +2509,10 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     }
   }
 
+  /** One statement, so a worker that stops on the way leaves either every row's unit or none. */
   function enqueueCreateWorkUnits(
     jobId: string,
-    rows: readonly NormalizedInventoryImportRow[],
+    rows: readonly Pick<NormalizedInventoryImportRow, "rowNumber">[],
     unitKind = IMPORT_BATCH_JOB_KIND_SNAPSHOT,
   ) {
     return workUnitStore.enqueue({
@@ -2806,18 +2849,15 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
             )
           : null;
         if (stagedInput) {
-          let rows = stagedInput.normalizedRows ?? [];
-          while (rows.length > 0) {
-            await enqueueCreateWorkUnits(claimed.jobId, rows);
-            if (!stagedInput.snapshot || rows.length < 100) break;
-            const page = await loadInventoryImportSnapshotPage(
-              deps.db,
-              stagedInput.inputId,
-              stagedInput.accountId,
-              rows[rows.length - 1].rowNumber,
-            );
-            rows = page.rows;
+          let page = stagedInput.normalizedRows ?? [];
+          const rows = page.map(({ rowNumber }) => ({ rowNumber }));
+          while (stagedInput.snapshot && page.length === INVENTORY_IMPORT_SNAPSHOT_PAGE_SIZE) {
+            const after = page[page.length - 1].rowNumber;
+            page = (await loadInventoryImportSnapshotPage(deps.db, stagedInput.inputId, stagedInput.accountId, after))
+              .rows;
+            for (const { rowNumber } of page) rows.push({ rowNumber });
           }
+          await enqueueCreateWorkUnits(claimed.jobId, rows);
           await workUnitStore.reconcileTerminalParent({
             jobId: claimed.jobId,
             parentProgress: claimed.progress,

@@ -39,6 +39,7 @@ import {
 import {
   loadAuthoritativeInventoryStockSnapshot,
   type InventoryItemRepository,
+  type InventoryStockSnapshot,
 } from "../../../support/runtime-support/stock-snapshot";
 import { getStorageLocation } from "../../storage-locations/read-model/queries";
 import type { StorageLocationServices } from "../../storage-locations/api/runtime";
@@ -171,6 +172,11 @@ export type InventoryItemServices = Readonly<{
     context: EventStoreContext,
   ) => Promise<{ itemId: string; version: number; receiptEntryId?: string }>;
   listItems: (params: Parameters<typeof listInventoryItems>[1]) => ReturnType<typeof listInventoryItems>;
+  /** One item's stock from its own history, for a caller that can't wait for the stock list to show it. */
+  readCurrentStock: (
+    params: Readonly<{ accountId: AccountId; itemId: string }>,
+    context: EventStoreContext,
+  ) => Promise<InventoryStockSnapshot>;
   getItem: (
     itemId: string,
     accountId: string,
@@ -471,6 +477,15 @@ export function createInventoryItemRuntime(
       };
     },
     listItems: (params) => listInventoryItems(deps.db, params),
+    readCurrentStock: (params, context) =>
+      loadAuthoritativeInventoryStockSnapshot({
+        db: deps.db,
+        eventStore: deps.eventStore,
+        itemRepository: repository,
+        itemId: params.itemId,
+        accountId: params.accountId,
+        context,
+      }),
     getItem: async (itemId, accountId) => {
       const item = await getInventoryItem(deps.db, itemId, accountId);
       if (!item) return null;

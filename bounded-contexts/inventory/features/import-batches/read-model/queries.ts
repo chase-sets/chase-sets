@@ -726,6 +726,35 @@ export async function listStockEntries(
   return result.rows;
 }
 
+/**
+ * The items import rows wrote for one stock that the stock list doesn't show yet, oldest first. An item keeps
+ * its Product and location, so the rows that wrote it still say which stock it is.
+ */
+export async function listUnlistedImportItemIds(
+  db: PgQueryable,
+  accountId: string,
+  target: InventoryImportStockTarget,
+): Promise<readonly string[]> {
+  const result = await db.query<{ item_id: string }>(
+    `SELECT import_row.committed_inventory_item_id AS item_id
+     FROM inventory_import_batches AS batch
+     JOIN inventory_import_batch_rows AS import_row ON import_row.batch_id = batch.batch_id
+     WHERE batch.account_id = $1
+       AND import_row.storage_location_id = $2
+       AND import_row.catalog_item_id = $3
+       AND import_row.product_id = $4
+       AND import_row.status = 'committed'
+       AND import_row.committed_inventory_item_id IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM inventory_items AS item WHERE item.item_id = import_row.committed_inventory_item_id
+       )
+     GROUP BY import_row.committed_inventory_item_id
+     ORDER BY min(import_row.committed_at), import_row.committed_inventory_item_id`,
+    [accountId, target.storage_location_id, target.catalog_item_id, target.product_id],
+  );
+  return result.rows.map((row) => row.item_id);
+}
+
 export async function listImportBatches(
   db: PgQueryable,
   params: Readonly<{ accountId: string; limit?: number; offset?: number }>,

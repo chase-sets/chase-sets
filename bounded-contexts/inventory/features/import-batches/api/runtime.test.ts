@@ -307,6 +307,14 @@ class ImportBatchDb implements PgQueryable {
       return this.result(rows as Row[]);
     }
 
+    // The per-stock lock, and the items an import created that the stock list doesn't show: none here.
+    if (
+      sql.includes("pg_advisory_xact_lock") ||
+      sql.includes("AS import_row ON import_row.batch_id = batch.batch_id")
+    ) {
+      return this.result([]);
+    }
+
     if (sql.includes("JOIN inventory_items AS item")) {
       const targets = JSON.parse(String(values[1])) as readonly {
         catalog_item_id: string;
@@ -674,6 +682,9 @@ function itemServices(
     intakeStock: vi.fn(async () => undefined) as never,
     listItems: async () => ({ items: [], total: 0 }),
     getItem: async () => null,
+    readCurrentStock: async () => {
+      throw new Error("Not used by import batch tests.");
+    },
     projectors: [],
   };
 }
@@ -1876,6 +1887,61 @@ describe("inventory import batch runtime", () => {
       status: "rejected",
       storage_location_id: null,
       validation_errors: ["Storage location 'active-shelf' is ambiguous. Use storageLocationId instead."],
+    });
+  });
+
+  describe("storage location names in any script", () => {
+    const validateLocation = async (label: string, names: Readonly<Record<string, string>>) => {
+      const db = dbWithLocations();
+      for (const [id, name] of Object.entries(names)) {
+        db.locations.set(id, { ...db.locations.get("loc_active")!, storage_location_id: id, name });
+      }
+      const batch = await runtime(db).createBatch(
+        {
+          accountId: "acc_1" as AccountId,
+          csvText: `catalogItemId,Location,totalQuantity,option:condition\ncat_active,"${label}",2,near_mint`,
+        },
+        context,
+      );
+      const { status, storage_location_id, validation_errors } = batch.rows[0]!;
+      return { status, storage_location_id, validation_errors };
+    };
+
+    it.each([
+      ["a different name in the same script", "倉庫", { loc_shelf: "棚" }],
+      ["the same Latin part beside another name", "棚 A1", { loc_store: "倉庫 A1" }],
+      ["names that differ only in a mark", "が", { loc_plain: "か" }],
+      ["names that differ only in an accented letter", "Café", { loc_plain: "Caf" }],
+    ])("does not take %s for a match", async (_name, label, names) => {
+      expect(await validateLocation(label, names)).toEqual({
+        status: "rejected",
+        storage_location_id: null,
+        validation_errors: [expect.stringContaining(`Storage location '${label}' was not found.`)],
+      });
+    });
+
+    it.each([
+      ["its own name among others", "棚", "棚"],
+      ["full-width letters and digits", "ＢＯＸ　１２", "Box 12"],
+      ["another case and punctuation", "СКЛАД-2", "Склад 2"],
+      ["an accent written as a separate mark", "Cafe\u0301", "Café"],
+    ])("matches %s", async (_name, label, name) => {
+      expect(await validateLocation(label, { loc_other: "倉庫", loc_named: name })).toEqual({
+        status: "accepted",
+        storage_location_id: "loc_named",
+        validation_errors: [],
+      });
+    });
+
+    it.each([
+      ["that two locations share", "棚", { loc_one: "棚", loc_two: "棚!" }],
+      ["without a letter or digit", "---", { loc_symbols: "***" }],
+    ])("refuses a name %s", async (_name, label, names) => {
+      expect(await validateLocation(label, names)).toEqual({
+        status: "rejected",
+        storage_location_id: null,
+        validation_errors: [`Storage location '${label}' is ambiguous. Use storageLocationId instead.`],
+      });
     });
   });
 

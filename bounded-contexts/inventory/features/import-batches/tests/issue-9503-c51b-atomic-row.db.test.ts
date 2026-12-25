@@ -613,6 +613,136 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
     ]);
   });
 
+  describe("stock an import created that the stock list does not show yet", () => {
+    const card = "cat_unlisted";
+    const checkQuantities = (mode: "add" | "replace", quantities: readonly number[]) =>
+      checkRows(
+        mode,
+        quantities.map((quantity, index) => ({ rowNumber: index + 2, catalogItemId: card, quantity })),
+      );
+    const importRows = async (mode: "add" | "replace", quantities: readonly number[]) => {
+      const { inventory, batchId } = await checkQuantities(mode, quantities);
+      await commitRows(inventory, batchId);
+      expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(quantities.length);
+      return { inventory, rows: (await inventory.importBatches.getBatch(batchId, accountId))!.rows };
+    };
+    const readEntries = async (inventory: ReturnType<typeof createInventoryServices>) => {
+      await drainInventory(inventory);
+      const entries = await pools.inventory.query<{ total_quantity: number }>(
+        "SELECT total_quantity FROM inventory_items WHERE catalog_catalog_item_id = $1",
+        [card],
+      );
+      return entries.rows.map((entry) => entry.total_quantity);
+    };
+
+    it.each<{ name: string; files: readonly (readonly ["add" | "replace", readonly number[]])[]; total: number }>([
+      { name: "a second Add row of the same file", files: [["add", [2, 3]]], total: 5 },
+      {
+        name: "an Add row of the next file",
+        files: [
+          ["add", [2]],
+          ["add", [3]],
+        ],
+        total: 5,
+      },
+      {
+        name: "an Add row that takes stock away",
+        files: [
+          ["add", [5]],
+          ["add", [-2]],
+        ],
+        total: 3,
+      },
+      {
+        name: "a Replace row of the next file",
+        files: [
+          ["add", [5]],
+          ["replace", [2]],
+        ],
+        total: 2,
+      },
+      {
+        name: "the same Replace file again",
+        files: [
+          ["replace", [4]],
+          ["replace", [4]],
+        ],
+        total: 4,
+      },
+    ])("is what $name changes", async ({ files, total }) => {
+      const items = new Set<string | null>();
+      let last!: Awaited<ReturnType<typeof importRows>>;
+      for (const [mode, quantities] of files) {
+        last = await importRows(mode, quantities);
+        for (const row of last.rows) {
+          expect(row).toMatchObject({ status: "committed" });
+          items.add(row.committed_inventory_item_id);
+        }
+      }
+      expect(items.size).toBe(1);
+      expect(await readEntries(last.inventory)).toEqual([total]);
+    });
+
+    it("still refuses a row that takes away more than was just imported", async () => {
+      await importRows("add", [2]);
+      const second = await importRows("add", [-3]);
+      expect(second.rows).toMatchObject([
+        {
+          status: "rejected",
+          validation_errors: [
+            "This row takes away more than you have at this location. It was not imported. Check the quantity, then upload this row again.",
+          ],
+        },
+      ]);
+      expect(await readEntries(second.inventory)).toEqual([2]);
+    });
+
+    it("is waited for while another worker still creates it", async () => {
+      const first = await checkQuantities("add", [2]);
+      const second = await checkQuantities("add", [3]);
+      const { jobId } = await commitRows(first.inventory, first.batchId);
+      await commitRows(second.inventory, second.batchId);
+      let created!: () => void;
+      let resume!: () => void;
+      const itemCreated = new Promise<void>((resolve) => (created = resolve));
+      const resumed = new Promise<void>((resolve) => (resume = resolve));
+      const slowWorker = createInventoryImportBatchRuntime({
+        db: first.inventory.mutations.db,
+        items: first.inventory.items,
+        rowItems: {
+          ...first.inventory.items,
+          createItem: async (...args) => {
+            const item = await first.inventory.items.createItem(...args);
+            created();
+            await resumed;
+            return item;
+          },
+        },
+        catalogItems: first.inventory.catalogItems,
+        executeMutation: first.inventory.mutations.execute,
+      });
+      const slow = slowWorker.processNextImportBatchJob({ ...claim, claimOwnerId: "c51b-worker-slow" });
+      await itemCreated;
+      // Its claim runs out and the other file comes first, so a second worker starts on that one.
+      await pools.inventory.query(
+        "UPDATE inventory_import_batch_work_units SET claimed_until = now() - interval '1 second' WHERE job_id = $1",
+        [jobId],
+      );
+      await pools.inventory.query(
+        "UPDATE inventory_import_batch_jobs SET created_at = now() + interval '1 hour' WHERE job_id = $1",
+        [jobId],
+      );
+      let finished = false;
+      const other = second.inventory.importBatches.processNextImportBatchJob(claim).finally(() => (finished = true));
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const finishedEarly = finished;
+      resume();
+      await Promise.all([slow, other]);
+      expect(finishedEarly).toBe(false);
+      expect(await readEntries(second.inventory)).toEqual([5]);
+    });
+  });
+
   it("finishes an import whose every row is refused", async () => {
     const { inventory, batchId } = await checkRows("add", [{ rowNumber: 2, catalogItemId: "cat_none", quantity: -1 }]);
     const commitJob = await commitRows(inventory, batchId);
@@ -719,9 +849,14 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
       );
     });
 
-    async function checkFile(inventory: Inventory, sourceKey: "ebay-csv" | "native-csv", csvText: string) {
+    async function checkFile(
+      inventory: Inventory,
+      sourceKey: "ebay-csv" | "native-csv",
+      csvText: string,
+      quantityMode: "add" | "replace" = "replace",
+    ) {
       const job = await inventory.importBatches.enqueueCreateBatchJob(
-        { accountId, sourceKey, quantityMode: "replace", defaultStorageLocationId: "loc_c51b_synthetic", csvText },
+        { accountId, sourceKey, quantityMode, defaultStorageLocationId: "loc_c51b_synthetic", csvText },
         withInventoryMutationAttempt(context, randomUUID()),
       );
       for (const _row of csvText.split("\n").slice(1))
@@ -932,6 +1067,16 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
           rows.map(() => ["rejected", [severalReason]]),
         );
       }
+      expect(await totals()).toEqual([1, 1]);
+    });
+
+    it("gives each certificate of one Add file an entry of its own", async () => {
+      const inventory = createInventoryServices(pools.inventory);
+      const file = slabs([
+        [1, 1, "11111111"],
+        [2, 1, "22222222"],
+      ]);
+      await importChecked(inventory, (await checkFile(inventory, "ebay-csv", file, "add")).batch_id);
       expect(await totals()).toEqual([1, 1]);
     });
 
