@@ -18,6 +18,7 @@ use corten::{
 };
 use platform::{
     buttons::{outline, primary},
+    callout::Callout,
     numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
@@ -303,7 +304,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
             <AttemptBanner s={s} p={p} screen={screen} attempt={attempt} />
         }
         if let Some(recovery) = &screen.recovery {
-            <div class={Banner} data-tone="warning" role="status">
+            <div class={(Callout::WARNING, Apart)} role="status">
                 <p class={Strong}>{recovery_title(t, screen.account, recovery)}</p>
                 <p>{recovery_description(t, screen.account, recovery)}</p>
                 <p><a class={primary()} href={back}>{w.review_sell_list}</a></p>
@@ -327,7 +328,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                         value={screen.readiness.as_ref().map_or("", |r| r.source_revision.as_str())}
                     >
                     if let Some(message) = screen.errors.get("form") {
-                        <div class={Banner} data-tone="danger" role="alert">
+                        <div class={(Callout::DANGER, Apart)} role="alert">
                             <p class={Strong}>{w.fix_details}</p>
                             <p>{message}</p>
                         </div>
@@ -398,7 +399,7 @@ fn AttemptBanner<'a>(s: SellListMsg, p: Pilot, screen: &'a Screen, attempt: &'a 
     let title = if attempt.state == Attempted::Partial { s.attempt_partial() } else { s.attempt_ambiguous() };
     let item = |id: &'a str| -> &'a str { screen.lines.iter().find(|l| l.line_id == id).map_or(id, |l| l.item_title.as_str()) };
     html! {
-        <div class={Banner} data-tone="warning" role="alert" tabindex="-1" autofocus>
+        <div class={(Callout::WARNING, Apart)} role="alert" tabindex="-1" autofocus>
             <p class={Strong}>{title}</p>
             if !attempt.lines.is_empty() {
                 <dl class={Facts} aria-label={p.sell_list_results()}>

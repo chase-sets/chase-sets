@@ -12,6 +12,7 @@ use corten::prelude::*;
 use platform::{
     auth::{PASSKEY_LABEL, passkey},
     buttons::{outline, primary},
+    callout::Callout,
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
@@ -35,7 +36,7 @@ pub fn GuestClaimPage<'a>(t: PaymentMsg, p: Pilot, screen: &'a ClaimScreen) -> i
                 </div>
             </header>
             if let Some(sent) = &screen.sent {
-                <div class={Banner} role="status">
+                <div class={Callout::INFO} role="status">
                     <p>{sent}</p>
                 </div>
             }
@@ -47,7 +48,7 @@ pub fn GuestClaimPage<'a>(t: PaymentMsg, p: Pilot, screen: &'a ClaimScreen) -> i
                     <section class={Section} aria-label={t.account_options()}>
                         <div class={Card}>
                             if let Some(error) = &screen.error {
-                                <div class={Banner} data-tone="danger" role="alert">
+                                <div class={Callout::DANGER} role="alert">
                                     <p class={Strong}>{t.could_not_save_order()}</p>
                                     <p>{error}</p>
                                 </div>
@@ -85,7 +86,7 @@ fn Prompt<'a>(t: PaymentMsg, id: &'a str, claim: &'a Claim, error: Option<&'a st
                 <p><span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Soft }}>{t.recommended()}</span></p>
                 <p class={Muted}>{t.save_this_order_after_payment_with_a_passkey()}</p>
                 if let Some(error) = error {
-                    <div class={Banner} data-tone="danger" role="alert">
+                    <div class={Callout::DANGER} role="alert">
                         <p class={Strong}>{t.could_not_save_order()}</p>
                         <p>{error}</p>
                     </div>
@@ -116,7 +117,7 @@ fn Prompt<'a>(t: PaymentMsg, id: &'a str, claim: &'a Claim, error: Option<&'a st
                         >
                     </label>
                     <p class={Muted}>{t.we_will_save_this_order_to(&claim.contact_email)}</p>
-                    <div ref={warning} class={Banner} data-tone="warning" role="alert" tabindex="-1" hidden>
+                    <div ref={warning} class={Callout::WARNING} role="alert" tabindex="-1" hidden>
                         <p class={Strong}>{t.passkey_unavailable()}</p>
                         <p>{t.passkey_registration_failed()}</p>
                     </div>
@@ -130,7 +131,7 @@ fn Prompt<'a>(t: PaymentMsg, id: &'a str, claim: &'a Claim, error: Option<&'a st
                     <button class={outline()} type="submit">{t.email_me_a_claim_link()}</button>
                 </form>
                 if let Some(sent) = &claim.link_sent {
-                    <div class={Banner} role="status">
+                    <div class={Callout::INFO} role="status">
                         <p>{sent}</p>
                     </div>
                 }

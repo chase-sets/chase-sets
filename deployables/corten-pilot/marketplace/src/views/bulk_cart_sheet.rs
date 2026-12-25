@@ -5,6 +5,7 @@
 use corten::prelude::*;
 use platform::{
     buttons::{outline, primary},
+    callout::Callout,
     ui::{
         icon::Icon,
         motion::{Effect, Motion},
@@ -82,13 +83,13 @@ pub fn BulkCartSheet<'a>(t: SearchMsg, sheet: Option<&'a Sheet>, pairs: &'a [(St
                             }
                         </div>
                         if matches!(sheet, Sheet::Failed) {
-                            <div class={Banner} data-tone="danger" role="alert">
+                            <div class={Callout::DANGER} role="alert">
                                 <p class={Strong}>{t.page_bulk_error_title()}</p>
                                 <p>{t.page_bulk_error_description()}</p>
                             </div>
                         }
                         if let Some(p) = preview.filter(|p| review && p.over_limit) {
-                            <div class={Banner} data-tone="warning" role="status">
+                            <div class={Callout::WARNING} role="status">
                                 <p class={Strong}>{t.page_bulk_over_limit_title()}</p>
                                 <p>{t.page_bulk_over_limit_description(p.limit)}</p>
                             </div>
@@ -111,8 +112,7 @@ pub fn BulkCartSheet<'a>(t: SearchMsg, sheet: Option<&'a Sheet>, pairs: &'a [(St
                         }
                         if let Some((added, merged, not_added)) = partial {
                             <div
-                                class={Banner}
-                                data-tone={if not_added.is_empty() { "success" } else { "warning" }}
+                                class={if not_added.is_empty() { Callout::SUCCESS } else { Callout::WARNING }}
                                 role="status"
                             >
                                 <p class={Strong}>{t.page_bulk_added_summary(PageBulkAddedSummary { added, merged })}</p>

@@ -9,6 +9,7 @@
 use corten::{i18n::Currency, prelude::*};
 use platform::{
     buttons::{outline, primary},
+    callout::Callout,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         phone_summary::PhoneSummary,
@@ -145,7 +146,7 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
                 {t.payment_covers_purchases(crate::text::payment_start_msg::PaymentCoversPurchases { count: &count.to_string(), purchase_label: label })}
             </p>
             if withheld {
-                <div class={Banner} data-tone="warning" role="status">
+                <div class={Callout::WARNING} role="status">
                     <p class={Strong}>{t.wallet_unavailable()}</p>
                     <p>{withheld_says}</p>
                 </div>
@@ -167,12 +168,12 @@ fn StartCard<'a>(t: PaymentStartMsg, screen: &'a StartScreen) -> impl Render {
             }
             // Anything else Payments withholds from this quote, in its words.
             for reason in screen.quote.unavailable_reason_details.iter().filter(|r| screen.terms_reason().is_none_or(|terms| terms.code != r.code)) {
-                <div class={Banner} data-tone="warning" role="status">
+                <div class={Callout::WARNING} role="status">
                     <p>{&reason.message}</p>
                 </div>
             }
             if let Some(error) = &screen.error {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p>{error}</p>
                 </div>
             }
@@ -371,7 +372,7 @@ pub fn PaymentStartMissing(t: PaymentStartMsg) -> impl Render {
                 </div>
                 <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
             </header>
-            <div class={Banner} data-tone="warning" role="status">
+            <div class={Callout::WARNING} role="status">
                 <p>{t.purchase_not_found_description()}</p>
             </div>
         </div>

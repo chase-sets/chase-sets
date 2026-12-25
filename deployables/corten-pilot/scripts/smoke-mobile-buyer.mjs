@@ -439,6 +439,19 @@ async function storefront(page, js, theme) {
   await visit(page, "/search?q=orbit");
   const intents = await linesOf(page.locator(".search-page__intents > a"));
   assert(intents.length >= 6 && intents.every((lines) => lines === 1), "Buy, Sell and Watch keep their words whole");
+  await page.setViewportSize({ width: 768, height: 1024 });
+  const actions = page.locator(".search-page__card .search-page__intents");
+  await page
+    .locator(".search-page__card h3 a")
+    .first()
+    .evaluate((title) => title.append(" with a much longer printed name than its neighbor".repeat(2)));
+  const [first768, second768] = [await actions.nth(0).boundingBox(), await actions.nth(1).boundingBox()];
+  assert(first768.x < second768.x, "two results share a row at 768");
+  assert(
+    Math.abs(first768.y + first768.height - second768.y - second768.height) <= 1,
+    "Buy, Sell and Watch line up across a row whatever stands above them",
+  );
+  await page.setViewportSize({ width: 320, height: 640 });
   await visit(page, "/search?q=one-print");
   const summary = "1 result in All Categories";
   await expect(page.locator(".search-page__summary")).toHaveText(summary);
@@ -889,6 +902,14 @@ async function buyerStateEvidence(page, js, theme) {
     "href",
     "/search?q=broken",
   );
+  const failed = page.locator(".callout__callout").first();
+  const [box, retry, words] = [
+    await failed.boundingBox(),
+    await failed.getByRole("link").boundingBox(),
+    await failed.locator("p").last().boundingBox(),
+  ];
+  assert(retry.width < box.width / 2, "an action in a notice keeps its own width");
+  assert(retry.y - words.y - words.height >= 8, "an action in a notice stands clear of its text");
   // A failed read counted nothing: a category says its name, not that it is empty.
   await expect(page.locator("#search-filters")).not.toContainText("(0)");
   await expect(page.locator("#results")).toHaveCount(0);

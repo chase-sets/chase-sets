@@ -13,6 +13,7 @@ use corten::{
 };
 use platform::{
     buttons::{outline, primary},
+    callout::Callout,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         steps::{Step, StepState, Steps, StepsLayout},
@@ -124,7 +125,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                             </select>
                         </label>
                         if let Some(error) = &screen.connect_error {
-                            <div class={Banner} data-tone="danger" role="alert">
+                            <div class={Callout::DANGER} role="alert">
                                 <p class={Strong}>{t.connections_error_title()}</p>
                                 <p>{error}</p>
                             </div>
@@ -148,7 +149,7 @@ pub fn ChannelsPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a ChannelsScreen) ->
                 </nav>
                 match &screen.page {
                     None => {
-                        <div class={Banner} data-tone="danger" role="alert">
+                        <div class={Callout::DANGER} role="alert">
                             <p class={Strong}>{t.connections_error_title()}</p>
                             <p>{t.connections_action_failed()}</p>
                         </div>
@@ -248,14 +249,14 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen:
                 </nav>
             </header>
             if let Some(error) = &screen.error {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.connections_error_title()}</p>
                     <p>{error}</p>
                 </div>
             }
             if screen.sync_waits {
                 let channel = provider_word(t, &connection.provider_key);
-                <div class={Banner} role="status">
+                <div class={Callout::INFO} role="status">
                     <p class={Strong}>{t.publication_start_title(channel)}</p>
                     <p>{t.publication_start_prompt(channel)}</p>
                     <p class={Row}>
@@ -265,7 +266,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen:
             }
             if screen.differences > 0 {
                 let channel = provider_word(t, &connection.provider_key);
-                <div class={Banner} data-tone="warning" role="status">
+                <div class={Callout::WARNING} role="status">
                     <p class={Strong}>
                         {p.listing_differences_banner(pilot::ListingDifferencesBanner { count: screen.differences, channel })}
                     </p>
@@ -325,7 +326,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen:
                     <h2 id="channel-setup" class={PartTitle}>{t.connections_setup()}</h2>
                     match &screen.locations {
                         None => {
-                            <div class={Banner} data-tone="danger" role="alert">
+                            <div class={Callout::DANGER} role="alert">
                                 <p class={Strong}>{t.connections_error_title()}</p>
                                 <p>{t.connections_action_failed()}</p>
                             </div>
@@ -371,7 +372,7 @@ pub fn ChannelConnectionPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen:
                     />
                 }
                 None => {
-                    <div class={Banner} data-tone="danger" role="alert">
+                    <div class={Callout::DANGER} role="alert">
                         <p class={Strong}>{t.manual_sync_error_title()}</p>
                         <p>{t.manual_sync_error_description()}</p>
                     </div>
@@ -404,12 +405,12 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, clock: Clock, panel: &'a PairingPanel
             <h2 id="extension-pairing-title" class={PartTitle}>{p.extension_pairing_title()}</h2>
             <div class={Card}>
                 if let Some(error) = &panel.error {
-                    <div class={Banner} data-tone="danger" role="alert"><p>{error}</p></div>
+                    <div class={Callout::DANGER} role="alert"><p>{error}</p></div>
                 }
                 match &panel.pairing {
                     None => { <p class={Muted}>{p.extension_pairing_unavailable()}</p> }
                     Some(pairing) if pairing.orphaned() => {
-                        <div class={Banner} data-tone="warning" role="status">
+                        <div class={Callout::WARNING} role="status">
                             <p class={Strong}>{p.extension_pairing_orphaned()}</p>
                             if panel.active {
                                 <p>{p.extension_pairing_orphaned_next()}</p>
@@ -426,7 +427,7 @@ pub fn ExtensionPairingPanel<'a>(p: Pilot, clock: Clock, panel: &'a PairingPanel
                         </p>
                     }
                     Some(pairing) if pairing.state == "code" => {
-                        <div class={Banner} data-tone="info" role="status">
+                        <div class={Callout::INFO} role="status">
                             <p class={Strong}>{p.extension_pairing_waiting()}</p>
                             <p>
                                 match &pairing.code_expires_at {
@@ -529,7 +530,7 @@ pub fn AutomaticSalesPanel<'a>(p: Pilot, clock: Clock, panel: &'a SalesPanel) ->
             <h2 id="automatic-sales-title" class={PartTitle}>{p.automatic_sales_title()}</h2>
             <div class={Card}>
                 if let Some(SalesRefusal::Switch(words)) = &panel.refused {
-                    <div class={Banner} data-tone="danger" role="alert"><p>{words}</p></div>
+                    <div class={Callout::DANGER} role="alert"><p>{words}</p></div>
                 }
                 match &panel.sales {
                     None => { <p class={Muted}>{p.automatic_sales_unavailable()}</p> }
@@ -583,7 +584,7 @@ fn SalesReads<'a>(p: Pilot, clock: Clock, sales: &'a AutomaticSales) -> impl Ren
     let recovery = sales.recovery_url.as_deref().filter(|url| url.starts_with("https://"));
     html! {
         if let Some(sign_in) = &sales.sign_in {
-            <div class={Banner} data-tone="warning" role="status">
+            <div class={Callout::WARNING} role="status">
                 <p class={Strong}>
                     if sign_in == "wrong-seller" {
                         {p.automatic_sales_wrong_seller()}
@@ -648,7 +649,7 @@ pub fn OrdersToCheckPanel<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: &'a
     html! {
         <div id={OrdersToCheckId}>
             if failed {
-                <div class={Banner} data-tone="danger" role="alert"><p>{t.ebay_sales_failed()}</p></div>
+                <div class={Callout::DANGER} role="alert"><p>{t.ebay_sales_failed()}</p></div>
             }
             if let Some(to_check) = to_check {
                 let shown = to_check.orders.len() as u64;
@@ -818,7 +819,7 @@ fn EbaySetupPart<'a>(
         <section class={Section} aria-labelledby="ebay-setup">
             <h2 id="ebay-setup" class={PartTitle}>{t.ebay_setup_title()}</h2>
             if let Some(refused) = refused {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.ebay_setup_error()}</p>
                     <p>
                         {match refused {
@@ -837,14 +838,14 @@ fn EbaySetupPart<'a>(
                 </div>
             }
             if blocked {
-                <div class={Banner} data-tone="warning" role="status">
+                <div class={Callout::WARNING} role="status">
                     <p class={Strong}>{t.ebay_setup_incomplete()}</p>
                     <p>{t.ebay_setup_retry()}</p>
                 </div>
             }
             if let SetupState::Loaded { setup: read, locations, .. } = &setup.state {
                 if let Some(selection) = current {
-                    <div class={Banner} data-tone="success" role="status">
+                    <div class={Callout::SUCCESS} role="status">
                         <p class={Strong}>{t.ebay_setup_activated()}</p>
                         <p>{t.ebay_setup_saved()}</p>
                     </div>
@@ -1102,7 +1103,7 @@ pub fn EbaySalesPanel<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: Option<
                 <section class={Section} aria-labelledby="ebay-sales-title">
                     <h2 id="ebay-sales-title" class={PartTitle}>{t.ebay_sales_title()}</h2>
                     if panel.failed {
-                        <div class={Banner} data-tone="danger" role="alert"><p>{t.ebay_sales_failed()}</p></div>
+                        <div class={Callout::DANGER} role="alert"><p>{t.ebay_sales_failed()}</p></div>
                     }
                     if panel.needs_access() {
                         <EbaySalesAccess t={t} panel={panel} />
@@ -1123,7 +1124,7 @@ pub fn EbaySalesPanel<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, panel: Option<
 fn EbaySalesAccess<'a>(t: ChannelsMsg, panel: &'a EbaySalesScreen) -> impl Render {
     let f = EbayForm::FIELDS;
     html! {
-        <div class={Banner} data-tone="warning" role="status">
+        <div class={Callout::WARNING} role="status">
             <p class={Strong}>{t.ebay_sales_access_title()}</p>
             <p>{if panel.sales.access { t.ebay_sales_access_refused() } else { t.ebay_sales_access_needed() }}</p>
             if panel.renewable {
@@ -1254,13 +1255,13 @@ pub fn EbayPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen: &'a EbayScre
                     <p class={Row}><a class={outline()} href={url::EbayNewListings { id }}>{p.ebay_new_open()}</a></p>
                 }
                 if matches!(screen.state, EbayState::Failed | EbayState::Declined) {
-                    <div class={Banner} data-tone="warning" role="alert">
+                    <div class={Callout::WARNING} role="alert">
                         <p class={Strong}>{state}</p>
                         <p>{t.ebay_try_again()}</p>
                     </div>
                 }
                 if screen.state == EbayState::Disconnected {
-                    <div class={Banner} data-tone="warning" role="status">
+                    <div class={Callout::WARNING} role="status">
                         <p class={Strong}>{state}</p>
                         <p>{t.ebay_unconfirmed()}</p>
                     </div>
@@ -1394,7 +1395,7 @@ pub fn EbayMatchesPage<'a>(
                 <p class={Muted}>{t.ebay_matches_intro()}</p>
             </header>
             if let Some(words) = screen.and_then(|m| m.deferred.as_deref()).map(|reason| deferred_words(t, reason)) {
-                <p class={Banner} role="status">{words}</p>
+                <p class={Callout::INFO} role="status">{words}</p>
             }
             if let Some(check) = screen.filter(|m| !m.state.is_empty()) {
                 <EbayCheck t={t} id={id} check={check} compact={false} />
@@ -1412,13 +1413,13 @@ pub fn EbayMatchesPage<'a>(
                     </span>
                 </div>
                 if screen.summary && screen.held {
-                    <p class={Banner}>{t.ebay_matches_summary()}</p>
+                    <p class={Callout::INFO}>{t.ebay_matches_summary()}</p>
                 }
                 if !screen.summary && screen.found == 0 && screen.legacy.as_ref().is_none_or(|l| l.rows.is_empty()) {
                     <p class={Strong}>{t.ebay_matches_empty()}</p>
                 }
                 if screen.needs_access {
-                    <div class={Banner}>
+                    <div class={Callout::INFO}>
                         <p>{t.ebay_matches_read_only()}</p>
                         <a
                             href={url::EbayConnect { place: EbayPlace { publication: Some("true".to_owned()), ..EbayPlace::connection(id) } }}
@@ -1428,7 +1429,7 @@ pub fn EbayMatchesPage<'a>(
                     </div>
                 }
                 if screen.held && !screen.summary && !screen.can_review && !screen.needs_access {
-                    <p class={Banner}>{t.ebay_matches_unverified()}</p>
+                    <p class={Callout::INFO}>{t.ebay_matches_unverified()}</p>
                 }
                 if screen.can_review {
                     <form class={Section} method="post" action={&model} data-patch>
@@ -1542,7 +1543,7 @@ pub fn EbayMatchesPage<'a>(
                     <p class={Row}><a class={primary()} href={url::EbayNewListings { id }}>{p.ebay_new_open()}</a></p>
                 }
             } else {
-                <div class={Banner} role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p>{reason.unwrap_or(t.ebay_matches_failed())}</p>
                 </div>
             }
@@ -1585,7 +1586,7 @@ pub fn EbayNewListingsPage<'a>(
             </header>
             if let Some(listings) = listings {
                 if let Some(unsent) = unsent {
-                    <p class={Banner} data-tone="warning" role="alert">
+                    <p class={Callout::WARNING} role="alert">
                         {match unsent {
                             Unsent::Changed => p.ebay_new_unsent(),
                             Unsent::Unconfirmed => p.ebay_new_unconfirmed(),
@@ -1687,7 +1688,7 @@ pub fn EbayNewListingsPage<'a>(
                     </form>
                 }
                 if listings.without_photo > 0 {
-                    <div class={Banner}>
+                    <div class={Callout::INFO}>
                         <p>{p.ebay_new_photos(listings.without_photo)}</p>
                         <p><a href={url::SellerListings::default()}>{p.ebay_new_photos_action()}</a></p>
                     </div>
@@ -1702,7 +1703,7 @@ pub fn EbayNewListingsPage<'a>(
                     </Fold>
                 }
             } else {
-                <div class={Banner} data-tone="warning" role="alert"><p>{p.ebay_new_failed()}</p></div>
+                <div class={Callout::WARNING} role="alert"><p>{p.ebay_new_failed()}</p></div>
                 <p class={Row}><a class={primary()} href={&here}>{p.ebay_new_retry()}</a></p>
             }
             <p class={Row}><a href={url::EbayConnect { place: EbayPlace::connection(id) }}>{p.ebay_new_back()}</a></p>
@@ -1714,7 +1715,7 @@ pub fn EbayNewListingsPage<'a>(
 #[component(css = ChannelsPage, js = ChannelsPage)]
 fn EbayNewListingsNeed<'a>(p: Pilot, id: &'a str, needs: &'a str) -> impl Render {
     html! {
-        <div class={Banner} role="status">
+        <div class={Callout::INFO} role="status">
             match needs {
                 "access" => {
                     <p>{p.ebay_new_needs_access()}</p>
@@ -1860,7 +1861,7 @@ fn EbayLegacyPanel<'a>(
         <section class={Section}>
             <h2 class={PartTitle}>{t.ebay_matches_legacy_title()}</h2>
             if legacy.census == "needs-access" {
-                <div class={Banner} data-tone="warning">
+                <div class={Callout::WARNING}>
                     <p>{t.ebay_matches_legacy_needs_access()}</p>
                     <a
                         href={url::EbayConnect { place: EbayPlace { publication: Some("true".to_owned()), ..EbayPlace::connection(id) } }}
@@ -1869,9 +1870,9 @@ fn EbayLegacyPanel<'a>(
                     </a>
                 </div>
             } else if legacy.census == "unreadable" {
-                <p class={Banner} data-tone="warning">{t.ebay_matches_legacy_unreadable()}</p>
+                <p class={Callout::WARNING}>{t.ebay_matches_legacy_unreadable()}</p>
             } else if legacy.census == "deferred" {
-                <p class={Banner} data-tone="warning">{t.ebay_matches_legacy_deferred()}</p>
+                <p class={Callout::WARNING}>{t.ebay_matches_legacy_deferred()}</p>
             } else if legacy.rows.is_empty() {
                 <p class={Muted}>{t.ebay_matches_legacy_none()}</p>
             } else {
@@ -1885,7 +1886,7 @@ fn EbayLegacyPanel<'a>(
                     </span>
                 </div>
                 if let Some(adoption) = &screen.adoption {
-                    <div class={Banner} data-tone="success" role="status">
+                    <div class={Callout::SUCCESS} role="status">
                         if adoption.moved == 1 {
                             <p>{t.ebay_matches_legacy_moved_single()}</p>
                         } else if adoption.moved > 1 {
@@ -1980,7 +1981,7 @@ pub fn ChannelsPending<'a>(t: ChannelsMsg, p: Pilot, words: &'a str, refresh: &'
                 <p class={Eyebrow}>{t.connections_eyebrow()}</p>
                 <h1 class={Title}>{t.connections_connection_title()}</h1>
             </header>
-            <div class={Banner} role="status">
+            <div class={Callout::INFO} role="status">
                 <p>{words}</p>
             </div>
             <p class={Row}><a class={outline()} href={refresh}>{p.channels_refresh()}</a></p>
@@ -2084,10 +2085,10 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
                 match &screen.said {
                     PublicationSaid::Nothing => {}
                     PublicationSaid::Pending => {
-                        <div class={Banner}><p>{t.publication_loading()}</p></div>
+                        <div class={Callout::INFO}><p>{t.publication_loading()}</p></div>
                     }
                     PublicationSaid::Exhausted => {
-                        <div class={Banner} data-tone="warning">
+                        <div class={Callout::WARNING}>
                             <p class={Strong}>{t.publication_freshness_exhausted_title()}</p>
                             <p>{t.publication_freshness_exhausted_description()}</p>
                             <p class={Row}>
@@ -2101,13 +2102,13 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
                         </div>
                     }
                     PublicationSaid::Conflict => {
-                        <div class={Banner} data-tone="warning" tabindex="-1" autofocus>
+                        <div class={Callout::WARNING} tabindex="-1" autofocus>
                             <p class={Strong}>{t.publication_conflict_title()}</p>
                             <p>{t.publication_conflict_description()}</p>
                         </div>
                     }
                     PublicationSaid::Refused(words) => {
-                        <div class={Banner} data-tone="danger" tabindex="-1" autofocus>
+                        <div class={Callout::DANGER} tabindex="-1" autofocus>
                             <p class={Strong}>{t.publication_error_title()}</p>
                             <p>{words}</p>
                         </div>
@@ -2116,7 +2117,7 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
             </div>
             match &screen.detail {
                 None => {
-                    <div class={Banner} role="status">
+                    <div class={Callout::INFO} role="status">
                         <p class={Strong}>{t.publication_missing_title()}</p>
                         <p>{t.publication_missing_description()}</p>
                     </div>
@@ -2124,7 +2125,7 @@ pub fn ChannelPublicationPage<'a>(t: ChannelsMsg, p: Pilot, screen: &'a Publicat
                 Some(detail) => {
                     if !detail.connection.sync_available {
                         let channel = provider_word(t, &detail.connection.provider_key);
-                        <div class={Banner} role="status">
+                        <div class={Callout::INFO} role="status">
                             <p class={Strong}>{t.publication_unavailable_title(channel)}</p>
                             <p>{t.publication_unavailable_description(channel)}</p>
                         </div>
@@ -2248,7 +2249,7 @@ fn PublicationSettingsForm<'a>(
         <section class={Section} aria-labelledby="publication-settings">
             <h2 id="publication-settings" class={PartTitle}>{t.publication_settings_title()}</h2>
             if read.category_allowlist.as_ref().is_some_and(Vec::is_empty) {
-                <div class={Banner} data-tone="warning"><p>{t.publication_settings_category_allowlist_none()}</p></div>
+                <div class={Callout::WARNING}><p>{t.publication_settings_category_allowlist_none()}</p></div>
             }
             <form class={(Card, Form)} method="post" action={&here}>
                 <fieldset class={Choices} disabled={screen.disabled()}>
@@ -2460,7 +2461,7 @@ fn MappingReview<'a>(t: ChannelsMsg, p: Pilot, screen: &'a PublicationScreen, de
             <section class={Section} aria-labelledby="publication-mapping">
                 <h2 id="publication-mapping" class={PartTitle}>{t.publication_mapping_title()}</h2>
                 if incomplete {
-                    <div class={Banner} data-tone="warning">
+                    <div class={Callout::WARNING}>
                         <p class={Strong}>{t.publication_mapping_incomplete_title()}</p>
                         if let Some(reason) = &review.completeness.reason {
                             <p>{reason}</p>
@@ -2682,7 +2683,7 @@ fn ManualSync<'a>(
                         <Steps label={p.channels_sync_steps()} layout={StepsLayout::Row} steps={&steps} />
                     </div>
                     if recovery {
-                        <div class={Banner} data-tone="warning" role="status">
+                        <div class={Callout::WARNING} role="status">
                             <p class={Strong}>{t.manual_sync_recovery_title()}</p>
                             <p>
                                 if can("retry-clamp") {
@@ -2694,7 +2695,7 @@ fn ManualSync<'a>(
                         </div>
                     }
                     if paused {
-                        <div class={Banner} data-tone="warning" role="status" data-listings-paused>
+                        <div class={Callout::WARNING} role="status" data-listings-paused>
                             <p class={Strong}>{t.manual_sync_paused_title()}</p>
                             <p>
                                 if live {
@@ -2704,14 +2705,14 @@ fn ManualSync<'a>(
                                 }
                             </p>
                             if can("resume-listings") {
-                                <form class={Inline} method="post" action={&write}>
+                                <form method="post" action={&write}>
                                     <input type="hidden" name={f.intent} value="resume-listings">
                                     <button type="submit" class={primary()}>{t.manual_sync_action_resume_listings()}</button>
                                 </form>
                             }
                         </div>
                     }
-                    <div class={Banner} data-tone={if live { "success" } else { "warning" }}>
+                    <div class={if live { Callout::SUCCESS } else { Callout::WARNING }}>
                         if live {
                             <p class={Strong}>{t.manual_sync_coverage_live()}</p>
                             <p>{t.manual_sync_coverage_live_description()}</p>
@@ -2748,25 +2749,25 @@ fn ManualSync<'a>(
                     </dl>
                     match said {
                         ManualSaid::StagedBasis => {
-                            <div class={Banner} data-tone="warning" role="alert">
+                            <div class={Callout::WARNING} role="alert">
                                 <p class={Strong}>{t.manual_sync_compose_staged_basis_title()}</p>
                                 <p>{t.manual_sync_compose_staged_basis_description()}</p>
                             </div>
                         }
                         ManualSaid::StillPaused => {
-                            <div class={Banner} data-tone="danger" role="alert">
+                            <div class={Callout::DANGER} role="alert">
                                 <p class={Strong}>{t.manual_sync_paused_failed_title()}</p>
                                 <p>{t.manual_sync_paused_failed_description()}</p>
                             </div>
                         }
                         ManualSaid::Failed => {
-                            <div class={Banner} data-tone="danger" role="alert">
+                            <div class={Callout::DANGER} role="alert">
                                 <p class={Strong}>{t.manual_sync_action_failed()}</p>
                                 <p>{t.manual_sync_action_failed_description()}</p>
                             </div>
                         }
                         ManualSaid::Invalid => {
-                            <div class={Banner} data-tone="danger" role="alert">
+                            <div class={Callout::DANGER} role="alert">
                                 <p class={Strong}>{t.manual_sync_action_failed()}</p>
                                 <p>{t.manual_sync_action_invalid()}</p>
                             </div>
@@ -2915,7 +2916,7 @@ fn ManualSync<'a>(
                                     </form>
                                 }
                                 None => {
-                                    <div class={Banner} data-tone="info" role="status">
+                                    <div class={Callout::INFO} role="status">
                                         <p class={Strong}>{t.manual_sync_verify_none_title()}</p>
                                         <p>{t.manual_sync_verify_none_description()}</p>
                                     </div>
@@ -2965,9 +2966,12 @@ fn StagedStatus<'a>(t: ChannelsMsg, id: &'a str, status: &'a crate::api::SellerS
         <section class={Section} aria-labelledby="staged-status">
             <h2 id="staged-status" class={PartTitle}>{title}</h2>
             <div
-                class={Banner}
+                class={if matches!(status.kind.as_str(), "staged-applied" | "moving-live") {
+                    Callout::INFO
+                } else {
+                    Callout::WARNING
+                }}
                 data-staged-status={status.kind.as_str()}
-                data-tone={if matches!(status.kind.as_str(), "staged-applied" | "moving-live") { "info" } else { "warning" }}
                 role="status"
             >
                 if let Some(hold) = status.holds.first() {
@@ -3026,8 +3030,7 @@ fn Receipt<'a>(t: ChannelsMsg, p: Pilot, receipt: &'a IngestReceipt) -> impl Ren
     let received = outcome.kind == "ingested";
     html! {
         <div
-            class={Banner}
-            data-tone={if received { "success" } else { "danger" }}
+            class={if received { Callout::SUCCESS } else { Callout::DANGER }}
             role={if received { "status" } else { "alert" }}
         >
             <p class={Strong}>

@@ -14,6 +14,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    callout::Callout,
     theme::gap_3,
     ui::{
         alert::{Alert, AlertEmphasis, AlertVariant},
@@ -425,7 +426,7 @@ fn InventoryMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, screen: &'a OfferScreen)
         </header>
         <div class={Notes} role="status" aria-live="polite">
             if let Some(refusal) = &screen.refusal {
-                <div class={Banner} data-tone="danger" tabindex="-1">
+                <div class={Callout::DANGER} tabindex="-1">
                     <p>{refusal}</p>
                 </div>
             }
@@ -500,7 +501,7 @@ fn ListingMatchPage<'a>(t: OfferMatchesMsg, p: Pilot, clock: Clock, screen: &'a 
         </header>
         <div class={Notes} role="status" aria-live="polite">
             if let Some(refusal) = &screen.refusal {
-                <div class={Banner} data-tone="danger" tabindex="-1">
+                <div class={Callout::DANGER} tabindex="-1">
                     <p>{refusal}</p>
                 </div>
             }

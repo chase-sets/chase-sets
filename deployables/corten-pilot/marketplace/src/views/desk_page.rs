@@ -267,7 +267,7 @@ fn Unchecked<'a>(t: DeskMsg, missing: &'a [&'a AttentionSource], all: bool) -> i
         if all { (t.failed_title(), t.failed_description()) } else { (t.degraded_title(), t.degraded_description()) };
     html! {
         <div data-seller-desk-degraded="true">
-            <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Outline}>
+            <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
                 <strong>{title}</strong>
                 <p>{description}</p>
                 if !all {

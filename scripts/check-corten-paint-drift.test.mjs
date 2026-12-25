@@ -7,8 +7,10 @@ import {
   checkSpotlightTheme,
   checkTouchHover,
   collectLocalButtonCounts,
+  collectLocalNoticeCounts,
   compareCortenPaintCounts,
   compareLocalButtonCounts,
+  compareLocalNoticeCounts,
   countPaintLiterals,
 } from "./check-corten-paint-drift.mjs";
 
@@ -189,5 +191,22 @@ describe("Corten paint drift guard", () => {
       `${page}: 2 button rules, 1 allowed; use platform::ui::button::Button.`,
     ]);
     expect(compareLocalButtonCounts(counts, {})).toHaveLength(1);
+  });
+
+  it("lets the boxes pages fill with a status color only go down", () => {
+    const page = "deployables/corten-pilot/admin/src/views/page.css";
+    const counts = collectLocalNoticeCounts({
+      [page]:
+        "/* background: var(--color-info-soft) */\n.said {\n  color: var(--color-danger);\n  background: var(--color-danger-soft);\n}\n@media (width < 48rem) {\n  .tip { background-color: color-mix(in srgb, var(--color-info-soft) 38%, var(--color-surface)); }\n}\n.quiet { background: var(--color-surface-2); border-color: var(--color-warning-soft); }",
+      "deployables/corten-pilot/platform/src/section.css": ".banner { background: var(--color-info-soft); }",
+    });
+    expect(counts).toEqual({ [page]: 2 });
+    expect(compareLocalNoticeCounts(counts, { [page]: 2 })).toEqual([]);
+    expect(compareLocalNoticeCounts(counts, { [page]: 3 })).toEqual([
+      `${page}: 2 notice rules, 3 budgeted; run node scripts/check-corten-paint-drift.mjs --write.`,
+    ]);
+    expect(compareLocalNoticeCounts(counts, {})).toEqual([
+      `${page}: 2 notice rules, 0 allowed; use platform::callout::Callout.`,
+    ]);
   });
 });

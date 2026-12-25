@@ -4,6 +4,7 @@
 //! JavaScript; its list and page buttons keep the prices typed.
 use corten::{i18n::Currency, prelude::*};
 use platform::{
+    callout::Callout,
     glyphs,
     ui::{
         button::{Button, ButtonSize, ButtonVariant},
@@ -73,16 +74,16 @@ pub fn UnlistedStockPage<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen) ->
             </header>
             <div role="status">
                 match screen.notice {
-                    Some(Notice::Saved) => { <p class={Saved}>{p.unlisted_stock_saved()}</p> }
+                    Some(Notice::Saved) => { <p class={Callout::SUCCESS}>{p.unlisted_stock_saved()}</p> }
                     Some(Notice::Changed | Notice::Price) if screen.too_late() => {
-                        <p class={Warning}>{p.unlisted_stock_too_late()}</p>
+                        <p class={Callout::WARNING}>{p.unlisted_stock_too_late()}</p>
                     }
                     Some(Notice::Unconfirmed) if screen.too_late() => {
-                        <p class={Warning}>{p.unlisted_stock_unconfirmed_late()}</p>
+                        <p class={Callout::WARNING}>{p.unlisted_stock_unconfirmed_late()}</p>
                     }
-                    Some(Notice::Changed) => { <p class={Warning}>{p.unlisted_stock_changed()}</p> }
-                    Some(Notice::Price) => { <p class={Warning}>{p.unlisted_stock_wrong_price()}</p> }
-                    Some(Notice::Unconfirmed) => { <p class={Warning}>{p.unlisted_stock_unconfirmed()}</p> }
+                    Some(Notice::Changed) => { <p class={Callout::WARNING}>{p.unlisted_stock_changed()}</p> }
+                    Some(Notice::Price) => { <p class={Callout::WARNING}>{p.unlisted_stock_wrong_price()}</p> }
+                    Some(Notice::Unconfirmed) => { <p class={Callout::WARNING}>{p.unlisted_stock_unconfirmed()}</p> }
                     None => {}
                 }
             </div>

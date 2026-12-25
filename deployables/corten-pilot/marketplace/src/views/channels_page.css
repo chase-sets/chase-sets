@@ -156,21 +156,9 @@
   border-color: transparent;
   background: var(--color-surface-2);
 }
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-}
-.card > p,
-.banner p {
+.card > p {
   margin: 0;
   overflow-wrap: anywhere;
-}
-.banner[data-tone="danger"] {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
 }
 .badges {
   display: flex;
@@ -188,17 +176,6 @@
 .area {
   min-height: 6rem;
   resize: vertical;
-}
-.banner[data-tone="warning"] {
-  border-color: var(--color-warning, var(--color-border));
-  background: var(--color-warning-soft, var(--color-surface-2));
-}
-.banner[data-tone="success"] {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-}
-.banner[data-tone="info"] {
-  background: var(--color-info-soft, var(--color-surface-2));
 }
 .facts {
   display: grid;

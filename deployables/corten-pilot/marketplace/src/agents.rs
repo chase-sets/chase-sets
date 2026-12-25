@@ -37,6 +37,7 @@ use corten::{
     http::{Body, HeaderMap, HeaderName, StatusCode, Uri, header},
     prelude::*,
 };
+use platform::callout::Callout;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -668,14 +669,14 @@ pub fn cap_field(cents: Option<i64>) -> String {
 }
 
 /// The pilot's words for what the last write did.
-pub fn said_words(p: Pilot, said: Said) -> (&'static str, &'static str) {
+pub fn said_words(p: Pilot, said: Said) -> (Callout, &'static str) {
     match said {
-        Said::MandateSaved => ("info", p.agents_mandate_saved()),
-        Said::WebhookSaved => ("info", p.agents_webhook_saved()),
-        Said::WebhookDisabled => ("info", p.agents_webhook_disabled()),
-        Said::GrantRevoked => ("danger", p.agents_grant_revoked()),
-        Said::MandateUnsupported => ("warning", p.agents_mandate_unsupported()),
-        Said::Failed => ("warning", p.agents_failed()),
+        Said::MandateSaved => (Callout::SUCCESS, p.agents_mandate_saved()),
+        Said::WebhookSaved => (Callout::SUCCESS, p.agents_webhook_saved()),
+        Said::WebhookDisabled => (Callout::SUCCESS, p.agents_webhook_disabled()),
+        Said::GrantRevoked => (Callout::DANGER, p.agents_grant_revoked()),
+        Said::MandateUnsupported => (Callout::WARNING, p.agents_mandate_unsupported()),
+        Said::Failed => (Callout::WARNING, p.agents_failed()),
     }
 }
 

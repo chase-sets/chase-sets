@@ -13,6 +13,7 @@ use corten::prelude::*;
 use corten_ui::CopyButton;
 use platform::{
     buttons::{destructive, ghost, outline, primary},
+    callout::Callout,
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
@@ -324,7 +325,7 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScre
         </header>
         <div class={Status} role="status" aria-live="polite">
             if let Some((tone, text)) = banner {
-                <div class={Banner} data-tone={tone} tabindex="-1" autofocus>
+                <div class={tone} tabindex="-1" autofocus>
                     <p>{text}</p>
                 </div>
             }
@@ -475,7 +476,7 @@ fn MandateForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Rend
             <p class={Muted}>{p.agents_limits_about()}</p>
             <form class={Form} method="post" action={url::AgentMandate { id: &grant.id }}>
                 if refused {
-                    <p id={MandateErrorId} class={Error} tabindex="-1" autofocus>{p.agents_amount_invalid()}</p>
+                    <p id={MandateErrorId} class={Callout::DANGER} tabindex="-1" autofocus>{p.agents_amount_invalid()}</p>
                 }
                 <div class={Fields}>
                     for (name, label, invalid, value) in &caps {
@@ -554,10 +555,10 @@ fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScreen
             <h2 id="webhook-title" class={PartTitle}>{t.detail_webhook()}</h2>
             <p class={Muted}>{t.detail_webhook_description()}</p>
             if paused {
-                <p class={Error}>{p.agents_webhook_paused()}</p>
+                <p class={Callout::DANGER}>{p.agents_webhook_paused()}</p>
             }
             if let Some((words, at)) = &problem {
-                <p class={Error}>{words}</p>
+                <p class={Callout::DANGER}>{words}</p>
                 <p class={Muted}>{p.agents_webhook_tried(at)}</p>
             }
             // Sent by the runtime when it runs (`data-patch`): the answer, with the new secret, replaces
@@ -565,7 +566,7 @@ fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScreen
             // the save again, which would rotate the secret.
             <form class={Form} method="post" action={url::AgentPage { id, place: Default::default() }} data-patch>
                 if posted.is_some() {
-                    <p id={WebhookErrorId} class={Error} tabindex="-1" autofocus>{p.agents_webhook_invalid()}</p>
+                    <p id={WebhookErrorId} class={Callout::DANGER} tabindex="-1" autofocus>{p.agents_webhook_invalid()}</p>
                 }
                 <label class={Field}>
                     <span class={Label}>{t.detail_webhook_callback_url()}</span>
@@ -592,7 +593,7 @@ fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScreen
                 <p class={(Muted, Mono)}>{preview}</p>
             }
             if let Some(secret) = current.and_then(|w| w.signing_secret.as_deref()) {
-                <div class={Secret}>
+                <div class={(Callout::WARNING, Secret)}>
                     <p class={Label}>{t.detail_webhook_secret_once()}</p>
                     <p class={Label} id="secret-label">{t.detail_webhook_secret_label()}</p>
                     <pre class={Code} aria-labelledby="secret-label"><code id={SigningSecretId}>{secret}</code></pre>

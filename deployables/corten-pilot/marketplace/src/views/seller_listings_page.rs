@@ -17,6 +17,7 @@ use corten::{
 };
 use platform::{
     buttons::{outline, primary},
+    callout::Callout,
     glyphs,
     ink_foil::{Density, FoilPanel},
     surface::{Elevation, Surface},
@@ -202,7 +203,7 @@ pub fn SellerListingsPage<'a>(
                 <ListingRecoveryNotice t={r} recovery={recovery} names={&names} here={&here} clear={&clear} />
             }
             if screen.unsent {
-                <div class={Banner} data-tone="warning" role="status">
+                <div class={(Callout::WARNING, Apart)} role="status">
                     <p class={Strong}>{p.listing_page_unsent_title()}</p>
                     <p>{p.listing_page_unsent()}</p>
                 </div>
@@ -223,7 +224,7 @@ pub fn SellerListingsPage<'a>(
             </header>
             <div class={Notes} role="status" aria-live="polite">
                 if let Some(message) = screen.errors.form() {
-                    <div class={Banner} data-tone="danger" tabindex="-1">
+                    <div class={Callout::DANGER} tabindex="-1">
                         <p class={Strong}>{t.list_listings()}</p>
                         <p>{message}</p>
                     </div>
@@ -241,7 +242,7 @@ pub fn SellerListingsPage<'a>(
                 </Fold>
             </div>
             if screen.metrics.is_none() {
-                <div class={Banner} data-tone="warning">
+                <div class={(Callout::WARNING, Apart)}>
                     <p class={Strong}>{t.list_seller_reliability()}</p>
                     <p>{t.list_seller_reliability_unavailable()}</p>
                 </div>
@@ -322,7 +323,7 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a Listings
                 }
             </p>
             if !available && a.available_again_at.is_some() {
-                <div class={Banner}>
+                <div class={Callout::INFO}>
                     <p class={Strong}>{t.list_scheduled_restore_title()}</p>
                     <p>
                         {t.list_scheduled_restore_notice(&a.available_again_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at)))}
@@ -331,7 +332,7 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a Listings
             }
             <div class={Grid}>
                 if available {
-                    <div class={Banner}>
+                    <div class={Callout::INFO}>
                         <p class={Strong}>{t.list_impact_preview_title()}</p>
                         <p>{t.list_impact_preview_description(screen.page.status_counts.active)}</p>
                     </div>
@@ -427,7 +428,7 @@ fn AwayWindowPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a ListingsSc
                 <p class={Muted}>
                     {t.list_away_window_scheduled_description(crate::text::seller_listings_msg::ListAwayWindowScheduledDescription { reason: reason_label(t, a.away_window_reason_category.as_deref()), start_date: &clock.moment(starts_at), end_date: &a.away_window_ends_at.as_deref().map_or_else(|| t.list_no_return_date().to_owned(), |at| clock.moment(at)) })}
                 </p>
-                <div class={Banner}>
+                <div class={Callout::INFO}>
                     <p class={Strong}>{t.list_scheduled_restore_title()}</p>
                     <p>
                         if let Some(ends_at) = &a.away_window_ends_at {

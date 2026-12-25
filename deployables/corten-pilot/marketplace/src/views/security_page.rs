@@ -6,10 +6,11 @@ use corten::prelude::*;
 use corten_ui::CopyButton;
 use platform::{
     buttons::{outline, primary},
+    callout::Callout,
     section::Section,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
-        stack::{Gap, Stack, StackStart},
+        stack::{Gap, Stack},
     },
 };
 
@@ -117,8 +118,8 @@ pub fn SecurityPage<'a>(t: SecurityMsg, p: Pilot, viewer: &'a Viewer, screen: &'
 #[component(css = SecurityPage)]
 fn SecretReveal<'a>(p: Pilot, secret: &'a str) -> impl Render {
     html! {
-        <section class={(StackStart { gap: Gap::Md }, Reveal)} aria-labelledby="secret-title" tabindex="-1" autofocus>
-            <h2 id="secret-title" class={RevealTitle}>{p.account_pages_security_secret()}</h2>
+        <section class={(Callout::WARNING, Reveal)} aria-labelledby="secret-title" tabindex="-1" autofocus>
+            <h2 id="secret-title">{p.account_pages_security_secret()}</h2>
             <p>{p.account_pages_security_secret_about()}</p>
             <pre class={Secret} aria-label={p.account_pages_security_secret_label()}><code id={SecretId}>{secret}</code></pre>
             <RecordActions>

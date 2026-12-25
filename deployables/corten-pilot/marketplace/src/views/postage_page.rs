@@ -23,6 +23,7 @@ use corten::{
 };
 use platform::{
     buttons::{outline, primary},
+    callout::Callout,
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
         button::{Button, ButtonSize, ButtonVariant},
@@ -114,7 +115,7 @@ pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen, ca
                 }
                 Screen::Progress(batch) => { <Track t={t} batch={batch} can={can} /> }
                 Screen::Unconfirmed => {
-                    <div role="alert" class={Warning}><p>{t.postage_unconfirmed()}</p></div>
+                    <div role="alert" class={Callout::WARNING}><p>{t.postage_unconfirmed()}</p></div>
                     if !input.batch.is_empty() {
                         <form method="post" action={url::Postage{batch:None}} data-patch>
                             <Confirmation input={input} />
@@ -125,7 +126,7 @@ pub fn PostagePage<'a>(t: Pilot, input: &'a PostageInput, screen: &'a Screen, ca
                     }
                 }
                 Screen::Unavailable(message) => {
-                    <div role="alert" class={Warning}><p>{message}</p></div>
+                    <div role="alert" class={Callout::WARNING}><p>{message}</p></div>
                     <a href={url::Postage{batch:None}}>{t.postage_start_over()}</a>
                 }
             }
@@ -166,7 +167,7 @@ fn Rating<'a>(
     let status =
         t.postage_quoting(pilot::PostageQuoting { quoted: quoting.quoted_count, total: quoting.package_count }).to_string();
     html! {
-        if let Some(notice) = notice { <div role="alert" class={Warning}><p>{notice}</p></div> }
+        if let Some(notice) = notice { <div role="alert" class={Callout::WARNING}><p>{notice}</p></div> }
         <div class={Panel}>
             <strong role="status">{status}</strong>
             <progress
@@ -294,7 +295,7 @@ fn Choose<'a>(t: Pilot, input: &'a PostageInput, choice: &'a Choice, can_buy: bo
                         }
                     </div>
                 } else {
-                    <p class={Warning}>{t.postage_ask_owner()}</p>
+                    <p class={Callout::WARNING}>{t.postage_ask_owner()}</p>
                 }
             }
         </form>
@@ -329,9 +330,9 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
         t.postage_weights_contents().to_owned()
     };
     html! {
-        if let Some(notice) = notice { <div role="alert" class={Warning}><p>{notice}</p></div> }
+        if let Some(notice) = notice { <div role="alert" class={Callout::WARNING}><p>{notice}</p></div> }
         if let Some((covered, shortfall)) = short {
-            <div role="alert" class={(Warning, Funds)}>
+            <div role="alert" class={(Callout::WARNING, Funds)}>
                 <p>
                     {t.postage_covers_prompt(pilot::PostageCoversPrompt{covered,total:preview.package_count,amount:dollars(t,shortfall)})}
                 </p>
@@ -444,7 +445,7 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
             <input type="hidden" name={f.batch} value={&preview.attempt}>
             <input type="hidden" name={f.digest} value={&preview.digest}>
             if let Some(blocker) = &preview.blocker {
-                <p class={Warning}>{recovery(t,&blocker.reason,&blocker.next_action)}</p>
+                <p class={Callout::WARNING}>{recovery(t,&blocker.reason,&blocker.next_action)}</p>
             } else if preview.can_buy {
                 <div class={Confirm}>
                     <button
@@ -462,7 +463,7 @@ fn Review<'a>(t: Pilot, preview: &'a Preview, notice: Option<&'a str>, can: Abil
             <section class={Panel}>
                 <h2>{excluded}</h2>
                 for exclusion in &preview.excluded {
-                    <div class={Warning}>
+                    <div class={Callout::WARNING}>
                         <strong>{t.postage_order(&exclusion.external_order_reference)}</strong>
                         <p>{recovery(t,&exclusion.reason,&exclusion.next_action)}</p>
                     </div>
@@ -615,10 +616,10 @@ fn Track<'a>(t: Pilot, batch: &'a Batch, can: Abilities) -> impl Render {
             }
         </div>
         for notice in &notices {
-            <div role="alert" class={Warning}><p>{notice}</p></div>
+            <div role="alert" class={Callout::WARNING}><p>{notice}</p></div>
         }
         if let Some(notice) = funding {
-            <div role="alert" class={(Warning, Funds)}>
+            <div role="alert" class={(Callout::WARNING, Funds)}>
                 <p>{recovery(t, &notice.message, notice.next_action.as_deref().unwrap_or_default())}</p>
                 <p class={Muted}>{t.postage_funds_coming()}</p>
             </div>
