@@ -204,7 +204,7 @@ export function createPricingJobRunners({
                       updates: body.updates.map((update) =>
                         listingCommandInput("listing.update-price", {
                           ...update,
-                          idempotencyKey: update.idempotencyKey ?? body.batchId ?? "",
+                          idempotencyKey: update.idempotencyKey ?? "",
                         }),
                       ),
                     },
@@ -229,8 +229,8 @@ export function createPricingJobRunners({
                   };
                 },
                 readListing: async (listingId) => {
-                  const listing = await marketplace.listings!.loadListingState!(listingId);
-                  return listing.listingId !== null && listing.accountId === accountId ? listing : null;
+                  const listing = await marketplace.listings!.loadOwnedListing!({ listingId, accountId });
+                  return listing && { ...listing.state, version: listing.version };
                 },
               }),
               onUnconfirmed: (error) =>

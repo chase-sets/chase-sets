@@ -585,7 +585,8 @@ type MarketplaceListingCoreServices = Readonly<{
       accountId: string;
       /**
        * The batch identity whose terminal vector Marketplace persists; each update's attempt defaults to it.
-       * Omitted only by the exempt repricing engine (`repricing:` keys) and keyless internal callers.
+       * Omitted only by the exempt repricing engine (`repricing:` keys), by callers that judge every Listing again
+       * before each send and key each update themselves, and by keyless internal callers.
        */
       batchId?: string;
       updates: readonly MarketplaceBulkListingPriceUpdateInput[];
@@ -798,6 +799,10 @@ type MarketplaceListingCoreServices = Readonly<{
   listItemListings: (productId: string, listingId?: string) => ReturnType<typeof listItemListings>;
   getInventoryItemSupply: (itemId: string, accountId?: string) => ReturnType<typeof getInventoryItemSupply>;
   loadListingState: (listingId: string) => Promise<MarketplaceListingState>;
+  /** This seller's Listing and the version a command can name to apply only over it, or null when it has none. */
+  loadOwnedListing: (
+    params: Readonly<{ listingId: string; accountId: string }>,
+  ) => Promise<Readonly<{ state: MarketplaceListingState; version: number }> | null>;
   reconcileInventoryCapacity: (inventoryItemId: string) => Promise<void>;
   /** Raises an active Listing that offers everything in stock to the stock its item has now. */
   raiseListingFollowingStock: (listingId: string) => Promise<void>;
@@ -2859,7 +2864,7 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
       });
 
       if (params.batchId === undefined) {
-        // Exempt engine and keyless internal callers carry no batch vector.
+        // These callers carry no batch vector; a keyed update still replays its own receipt.
         const decided = await driveBulkPriceUpdates(params.accountId, runnable, context);
         return prepared.map((entry) =>
           entry.kind === "rejected"
@@ -3565,6 +3570,10 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
     getInventoryItemSupply: (itemId, accountId) => getInventoryItemSupply(deps.db, itemId, accountId),
     ...createListingTargetRuntime({ eventStore: deps.eventStore, authority: deps.listingTargetAuthority }),
     loadListingState: async (listingId) => (await repository.load(`marketplace.listing-${listingId}`)).state,
+    loadOwnedListing: async ({ listingId, accountId }) => {
+      const { state, version } = await repository.load(`marketplace.listing-${listingId}`);
+      return state.listingId !== null && state.accountId === accountId ? { state, version } : null;
+    },
     reconcileInventoryCapacity,
     raiseListingFollowingStock,
     raiseListingsFollowingStock,

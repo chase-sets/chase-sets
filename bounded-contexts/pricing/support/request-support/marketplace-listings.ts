@@ -1,4 +1,4 @@
-import { createMarketplaceRequestApiClient } from "@chase-sets/marketplace/server";
+import { createMarketplaceRequestApiClient, type MarketplaceApiClient } from "@chase-sets/marketplace/server";
 import type { PricingMarketplaceListingGateway } from "../../features/recommendations/api/runtime";
 
 export type {
@@ -21,7 +21,8 @@ function createdListingResponse(value: unknown) {
 
 export function createPricingMarketplaceListingGateway(
   request: Request,
-): Omit<PricingMarketplaceListingGateway, "readListing"> {
+): Pick<MarketplaceApiClient, "applyBulkListingPriceUpdates"> &
+  Pick<PricingMarketplaceListingGateway, "createListing"> {
   const marketplaceApi = createMarketplaceRequestApiClient(request);
 
   return {

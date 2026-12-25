@@ -58,21 +58,24 @@ describeDb("a queued price recommendation request", () => {
     });
     const calls: Parameters<PricingMarketplaceListingGateway["applyBulkListingPriceUpdates"]>[0][] = [];
     const answers: Error[] = [];
-    let listingPrice = "20.00";
+    const listing = { price: "20.00", version: 1 };
     const gateway: PricingMarketplaceListingGateway = {
       applyBulkListingPriceUpdates: async (body) => {
         calls.push(body);
         const failure = answers.shift();
         if (failure) throw failure;
-        listingPrice = body.updates[0]!.priceAmount;
-        return { items: [{ listingId: "lst_seller", outcome: "applied", version: 2 }] };
+        expect(body.updates[0]!.expectedVersion).toBe(listing.version);
+        listing.price = body.updates[0]!.priceAmount;
+        listing.version += 1;
+        return { items: [{ listingId: "lst_seller", outcome: "applied", version: listing.version }] };
       },
       createListing: async () => ({}),
       readListing: async () => ({
-        priceAmount: listingPrice,
+        priceAmount: listing.price,
         priceCurrencyCode: "USD",
         quantityCap: 1,
         status: "active",
+        version: listing.version,
       }),
     };
     let projected = 0;
@@ -85,6 +88,7 @@ describeDb("a queued price recommendation request", () => {
     return {
       calls,
       answers,
+      listing,
       services,
       project,
       suggest: async (recommendedListAmount: number) => {
@@ -101,7 +105,7 @@ describeDb("a queued price recommendation request", () => {
             marketPriceAmount: recommendedListAmount + 0.01,
             marketCurrency: "USD",
             marketSignalType: "competition",
-            currentPriceAmount: 20,
+            currentPriceAmount: Number(listing.price),
             recommendedListAmount,
             reason: "Priced one cent below the lowest competing active listing.",
             quantityCap: 1,
@@ -141,8 +145,23 @@ describeDb("a queued price recommendation request", () => {
     await f.request();
     await f.run();
     expect(f.calls.map(({ updates }) => updates[0]!.priceAmount)).toEqual(["17.99", "14.99"]);
-    expect(new Set(f.calls.map(({ batchId }) => batchId)).size).toBe(2);
     expect(new Set(f.calls.map(({ updates }) => updates[0]!.idempotencyKey)).size).toBe(2);
+  });
+
+  it("keeps a price the seller set after the first of two queued requests", async () => {
+    const f = await setup();
+    await f.suggest(17.99);
+    const requests = [await f.request(), await f.request()];
+    await f.run();
+    // The feed has not caught up, so the second request still finds the recommendation proposed.
+    f.listing.price = "25.00";
+    f.listing.version += 1;
+    await f.run();
+    expect(f.listing.price).toBe("25.00");
+    expect(f.calls).toHaveLength(1);
+    await expect(f.services.getRecommendationJob(requests[1]!.jobId)).resolves.toMatchObject({
+      result: { appliedCount: 0, failedCount: 1 },
+    });
   });
 
   it("keeps its attempt when another worker takes the job over", async () => {
@@ -158,6 +177,29 @@ describeDb("a queued price recommendation request", () => {
     await expect(f.run()).resolves.toBe(1);
     expect(f.calls).toHaveLength(2);
     expect(f.calls[1]).toEqual(f.calls[0]);
+  });
+
+  it("counts what its first worker applied when another worker finishes the job", async () => {
+    const f = await setup();
+    await f.suggest(17.99);
+    const job = await f.request();
+    await f.run();
+    await f.project();
+    // As if the first worker had stopped after recording the price and before completing the job.
+    await pools.pricing.query(
+      `UPDATE pricing_recommendation_jobs
+       SET status = 'running', result = NULL, completed_at = NULL,
+           claimed_until = now() - interval '1 second', next_eligible_at = now()
+       WHERE job_id = $1`,
+      [job.jobId],
+    );
+    await expect(f.run()).resolves.toBe(1);
+    expect(f.calls).toHaveLength(1);
+    await expect(f.services.getRecommendationJob(job.jobId)).resolves.toMatchObject({
+      status: "completed",
+      result: { appliedCount: 1, failedCount: 0 },
+      progress: { message: "1 recommendation applied." },
+    });
   });
 
   it("completes and says so when a price could not be confirmed", async () => {

@@ -22,60 +22,68 @@ const context: EventStoreContext = {
   audit: { performedByUserId: "usr_1" as never, forAccountId: "acc_1" as never },
 };
 
-type StandInListing = { price: string; currency: string; status: "draft" | "active" | "withdrawn"; quantity: number };
+type StandInListing = {
+  price: string;
+  currency: string;
+  status: "draft" | "active" | "withdrawn";
+  quantity: number;
+  version: number;
+};
 
 /**
- * Marketplace's rules for a keyed command, as its own tests prove them: a batch returns each target it has settled,
- * a key replays its first receipt on its target, and a changed request under a used key conflicts.
+ * Marketplace's rules for a keyed command, as its own tests prove them: a key replays its first receipt on its target,
+ * a changed request under a used key conflicts, and so does a price sent over a version the listing has moved on from.
  */
 function createMarketplaceStandIn(prices: Record<string, string>) {
   const listings = new Map<string, StandInListing>(
-    Object.entries(prices).map(([id, price]) => [id, { price, currency: "USD", status: "active", quantity: 1 }]),
+    Object.entries(prices).map(([id, price]) => [
+      id,
+      { price, currency: "USD", status: "active", quantity: 1, version: 1 },
+    ]),
   );
-  const receipts = new Map<string, string>();
-  const batches = new Map<string, Map<string, { request: string; outcome: "applied" | "error" }>>();
+  const receipts = new Map<string, { request: string; version: number }>();
   const refusals = new Map<string, string>();
-  /** What the next call to a port throws, before it does anything. */
-  const failures: { bulk?: Error; create?: Error; read?: Error } = {};
+  /** What the next call to a port throws, before it does anything; `answer` is lost after the prices are applied. */
+  const failures: { bulk?: Error; answer?: Error; create?: Error; read?: Error } = {};
   const failNext = (port: keyof typeof failures) => {
     const error = failures[port];
     delete failures[port];
     if (error) throw error;
   };
   const writes: string[] = [];
+  /** What the seller does after the listings were read and before the prices arrive, once for each call. */
+  const beforePrices: Array<() => void> = [];
   const priceCalls: Parameters<PricingMarketplaceListingGateway["applyBulkListingPriceUpdates"]>[0][] = [];
   const createCalls: Parameters<PricingMarketplaceListingGateway["createListing"]>[0][] = [];
 
   const gateway: PricingMarketplaceListingGateway = {
     applyBulkListingPriceUpdates: async (body) => {
       priceCalls.push(body);
+      beforePrices.shift()?.();
       failNext("bulk");
-      const batch = batches.get(body.batchId) ?? new Map();
-      batches.set(body.batchId, batch);
       const items = body.updates.map((update): PricingMarketplaceListingOutcome => {
         const { listingId } = update;
         const request = `${update.priceAmount} ${update.priceCurrencyCode}`;
         const receiptKey = `${update.idempotencyKey} ${listingId}`;
         const listing = listings.get(listingId)!;
-        const settled = batch.get(listingId);
-        const replayed = { listingId, outcome: "applied", version: 2 } as const;
-        if (settled && settled.request !== `${receiptKey} ${request}`)
-          return { listingId, outcome: "conflict", version: 0, message: "Changed target." };
-        if (settled) return settled.outcome === "applied" ? replayed : { listingId, outcome: "error", version: 0 };
         const receipt = receipts.get(receiptKey);
-        if (receipt && receipt !== request)
+        if (receipt && receipt.request !== request)
           return { listingId, outcome: "conflict", version: 0, message: "Used attempt." };
+        if (receipt) return { listingId, outcome: "applied", version: receipt.version };
         const refusal = refusals.get(listingId);
-        const outcome = refusal ? ("error" as const) : ("applied" as const);
-        batch.set(listingId, { request: `${receiptKey} ${request}`, outcome });
-        if (refusal) return { listingId, outcome, version: 0, message: refusal };
-        if (receipt) return replayed;
-        receipts.set(receiptKey, request);
+        if (refusal) return { listingId, outcome: "error", version: 0, message: refusal };
+        if (`${listing.price} ${listing.currency}` === request)
+          return { listingId, outcome: "no_op", version: listing.version };
+        if (update.expectedVersion !== undefined && update.expectedVersion !== listing.version)
+          return { listingId, outcome: "conflict", version: listing.version, message: "The Listing changed." };
         listing.price = update.priceAmount;
         listing.currency = update.priceCurrencyCode;
+        listing.version += 1;
+        receipts.set(receiptKey, { request, version: listing.version });
         writes.push(`${listingId} ${request}`);
-        return { listingId, outcome, version: 2 };
+        return { listingId, outcome: "applied", version: listing.version };
       });
+      failNext("answer");
       return { items };
     },
     createListing: async (body) => {
@@ -89,6 +97,7 @@ function createMarketplaceStandIn(prices: Record<string, string>) {
           currency: body.priceCurrencyCode,
           status: "draft",
           quantity: body.quantityCap!,
+          version: 1,
         } satisfies StandInListing);
       listings.set(id, listing);
       return { id, listing_id: id };
@@ -102,11 +111,17 @@ function createMarketplaceStandIn(prices: Record<string, string>) {
             priceCurrencyCode: listing.currency,
             status: listing.status,
             quantityCap: listing.quantity,
+            version: listing.version,
           }
         : null;
     },
   };
-  return { gateway, listings, refusals, failures, writes, priceCalls, createCalls };
+  /** The seller changes the listing by hand. */
+  const edit = (listingId: string, changes: Partial<Omit<StandInListing, "version">>) => {
+    const listing = listings.get(listingId)!;
+    Object.assign(listing, changes, { version: listing.version + 1 });
+  };
+  return { gateway, listings, edit, refusals, failures, writes, beforePrices, priceCalls, createCalls };
 }
 
 const suggestion = (overrides: Partial<ProposeRecommendationCommand> = {}): ProposeRecommendationCommand => ({
@@ -165,6 +180,7 @@ function setup(prices: Record<string, string> = { lst_1: "20.00" }) {
         } as unknown as PricingRecommendationEvent),
       initialPricingRecommendationState,
     );
+  const marketplace = createMarketplaceStandIn(prices);
   // The feed row each stream projects to, as the by-id read returns it.
   const db: PgQueryable = {
     query: async <T>(_sql: string, values?: readonly unknown[]) => ({
@@ -180,33 +196,47 @@ function setup(prices: Record<string, string> = { lst_1: "20.00" }) {
           market_currency: row.marketCurrency,
           market_observed_at: row.marketObservedAt,
           current_price_amount: row.currentPriceAmount,
-          current_price_currency_code: "USD",
+          // The feed takes this from the listing as it is now, not from the recommendation.
+          current_price_currency_code: marketplace.listings.get(row.listingId ?? "")?.currency ?? null,
           recommended_list_amount: row.recommendedListAmount,
           quantity_cap: row.quantityCap,
           lowest_listing_price_amount: null,
           highest_offer_price_amount: null,
+          updated_at: row.publishedAt,
         };
       }) as T[],
     }),
   };
   const services = createPricingRecommendationRuntime({ eventStore, checkpointStore: {} as never, db });
-  const marketplace = createMarketplaceStandIn(prices);
+  const unconfirmed: unknown[] = [];
+  const run = (requestId: string, recommendationIds: string[], firstRunAt?: string) =>
+    services.applyRecommendations(
+      {
+        accountId: "acc_1",
+        requestId,
+        firstRunAt,
+        recommendationIds,
+        marketplaceListings: marketplace.gateway,
+        onUnconfirmed: (error) => unconfirmed.push(error),
+      },
+      context,
+    );
   return {
     ...marketplace,
+    unconfirmed,
     staleStatuses,
     appends,
     state,
     suggest: (command: ProposeRecommendationCommand) =>
       services.commandHandler({ streamId: `pricing.recommendation-${command.recommendationId}`, command, context }),
-    apply: (requestId: string, ...recommendationIds: string[]) =>
-      services.applyRecommendations(
-        { accountId: "acc_1", requestId, recommendationIds, marketplaceListings: marketplace.gateway },
-        context,
-      ),
+    run,
+    apply: (requestId: string, ...recommendationIds: string[]) => run(requestId, recommendationIds),
   };
 }
 
 describe("applying price recommendations", () => {
+  const changed = "The listing's price has changed since this was recommended.";
+
   it("sends a selection again when the seller asks again after a refusal", async () => {
     const f = setup();
     await f.suggest(suggestion());
@@ -217,26 +247,14 @@ describe("applying price recommendations", () => {
     f.refusals.clear();
     await expect(f.apply("job_2", "rec_active")).resolves.toEqual({ appliedCount: 1, failedCount: 0 });
     expect(f.listings.get("lst_1")?.price).toBe("17.99");
-    expect(f.priceCalls[1]!.batchId).not.toBe(f.priceCalls[0]!.batchId);
-  });
-
-  it("keeps one batch for every run of the same request", async () => {
-    const f = setup({ lst_1: "20.00", lst_2: "20.00" });
-    await f.suggest(suggestion());
-    await f.suggest(suggestion({ recommendationId: "rec_other", listingId: "lst_2" }));
-    f.refusals.set("lst_2", "Listing not ready.");
-    await f.apply("job_1", "rec_active", "rec_other");
-    // The applied row is no longer selected, so a second run of the job sends a smaller set.
-    await f.apply("job_1", "rec_active", "rec_other");
-    expect(f.priceCalls.map(({ updates }) => updates.length)).toEqual([2, 1]);
-    expect(new Set(f.priceCalls.map(({ batchId }) => batchId)).size).toBe(1);
+    expect(f.priceCalls[1]!.updates[0]!.idempotencyKey).not.toBe(f.priceCalls[0]!.updates[0]!.idempotencyKey);
   });
 
   it("applies a later request at its new price", async () => {
     const f = setup();
     await f.suggest(suggestion());
     await f.apply("job_1", "rec_active");
-    await f.suggest(suggestion({ marketPriceAmount: 15, recommendedListAmount: 14.99 }));
+    await f.suggest(suggestion({ marketPriceAmount: 15, currentPriceAmount: 17.99, recommendedListAmount: 14.99 }));
     await expect(f.apply("job_2", "rec_active")).resolves.toEqual({ appliedCount: 1, failedCount: 0 });
     expect(f.listings.get("lst_1")?.price).toBe("14.99");
   });
@@ -245,7 +263,7 @@ describe("applying price recommendations", () => {
     const f = setup();
     await f.suggest(suggestion());
     await f.apply("job_1", "rec_active");
-    f.listings.get("lst_1")!.price = "25.00";
+    f.edit("lst_1", { price: "25.00" });
     await f.suggest(suggestion({ marketPriceAmount: 18.5, currentPriceAmount: 25 }));
     await expect(f.apply("job_2", "rec_active")).resolves.toEqual({ appliedCount: 1, failedCount: 0 });
     expect(f.listings.get("lst_1")?.price).toBe("17.99");
@@ -262,21 +280,159 @@ describe("applying price recommendations", () => {
     });
     await expect(f.apply("job_1", "rec_active")).resolves.toEqual({ appliedCount: 1, failedCount: 0 });
     expect(f.writes).toEqual(["lst_1 17.99 USD"]);
-    expect(new Set(f.priceCalls.map(({ updates }) => updates[0]!.idempotencyKey)).size).toBe(1);
+    expect(f.priceCalls).toHaveLength(1);
   });
 
-  it("does not report a price the seller has replaced since", async () => {
+  it("counts what an earlier run of the same request applied", async () => {
+    const f = setup({ lst_1: "20.00", lst_2: "20.00" });
+    const firstRunAt = new Date().toISOString();
+    await f.suggest(suggestion());
+    await f.suggest(suggestion({ recommendationId: "rec_other", listingId: "lst_2" }));
+    await f.run("job_1", ["rec_active"], firstRunAt);
+    await expect(f.run("job_1", ["rec_active", "rec_other"], firstRunAt)).resolves.toEqual({
+      appliedCount: 2,
+      failedCount: 0,
+    });
+    // A later request finds both applied before it first ran.
+    const later = new Date(Date.now() + 1_000).toISOString();
+    await expect(f.run("job_2", ["rec_active", "rec_other"], later)).resolves.toEqual({
+      appliedCount: 0,
+      failedCount: 0,
+    });
+  });
+
+  it.each([
+    ["another price", "25.00"],
+    ["the price it had before", "20.00"],
+  ])("does not apply again after the seller set %s", async (_case, price) => {
     const f = setup();
     await f.suggest(suggestion());
     f.appends.conflicts = 3;
     await f.apply("job_1", "rec_active");
-    f.listings.get("lst_1")!.price = "25.00";
+    f.edit("lst_1", { price });
     await expect(f.apply("job_1", "rec_active")).resolves.toEqual({ appliedCount: 0, failedCount: 1 });
+    expect(f.listings.get("lst_1")?.price).toBe(price);
+    expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: changed });
+  });
+
+  it("does not apply a second request over a price the seller set after the first", async () => {
+    const f = setup();
+    await f.suggest(suggestion());
+    f.staleStatuses.set("rec_active", "proposed");
+    await f.apply("job_1", "rec_active");
+    f.edit("lst_1", { price: "25.00" });
+    await expect(f.apply("job_2", "rec_active")).resolves.toEqual({ appliedCount: 0, failedCount: 1 });
     expect(f.listings.get("lst_1")?.price).toBe("25.00");
-    expect(f.state("rec_active")).toMatchObject({
-      status: "failed",
-      lastError: "This price was applied, but the listing's price has changed since.",
+  });
+
+  it("does not send an unrecorded price again under a later request", async () => {
+    const f = setup();
+    await f.suggest(suggestion());
+    f.appends.conflicts = 3;
+    await f.apply("job_1", "rec_active");
+    f.edit("lst_1", { price: "25.00" });
+    await expect(f.apply("job_2", "rec_active")).resolves.toEqual({ appliedCount: 0, failedCount: 1 });
+    expect(f.listings.get("lst_1")?.price).toBe("25.00");
+    expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: changed });
+  });
+
+  it.each(["active-listing-price-update", "draft-listing-price-update"] as const)(
+    "does not apply an %s over a price the seller set while the request was queued",
+    async (actionType) => {
+      const f = setup();
+      await f.suggest(suggestion({ actionType }));
+      f.edit("lst_1", { price: "25.00" });
+      await expect(f.apply("job_1", "rec_active")).resolves.toEqual({ appliedCount: 0, failedCount: 1 });
+      expect(f.priceCalls).toEqual([]);
+      expect(f.listings.get("lst_1")?.price).toBe("25.00");
+      expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: changed });
+    },
+  );
+
+  it("does not apply over a price the seller set after the listing was read", async () => {
+    const f = setup();
+    await f.suggest(suggestion());
+    f.beforePrices.push(() => f.edit("lst_1", { price: "25.00" }));
+    await expect(f.apply("job_1", "rec_active")).resolves.toEqual({ appliedCount: 0, failedCount: 1 });
+    expect(f.writes).toEqual([]);
+    expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: changed });
+  });
+
+  it("applies over a listing that changed in another way after it was read, and sends only that one again", async () => {
+    const f = setup({ lst_1: "20.00", lst_2: "20.00" });
+    await f.suggest(suggestion());
+    await f.suggest(suggestion({ recommendationId: "rec_other", listingId: "lst_2" }));
+    f.beforePrices.push(() => f.edit("lst_1", { quantity: 2 }));
+    await expect(f.apply("job_1", "rec_active", "rec_other")).resolves.toEqual({ appliedCount: 2, failedCount: 0 });
+    expect(
+      f.priceCalls.map(({ updates }) => updates.map(({ listingId, expectedVersion }) => [listingId, expectedVersion])),
+    ).toEqual([
+      [
+        ["lst_1", 1],
+        ["lst_2", 1],
+      ],
+      [["lst_1", 2]],
+    ]);
+  });
+
+  it("stops after three tries when the listing changes each time", async () => {
+    const f = setup();
+    await f.suggest(suggestion());
+    for (let quantity = 2; quantity < 12; quantity += 1) f.beforePrices.push(() => f.edit("lst_1", { quantity }));
+    await expect(f.apply("job_1", "rec_active")).resolves.toEqual({
+      appliedCount: 0,
+      failedCount: 0,
+      unconfirmedCount: 1,
     });
+    expect(f.priceCalls).toHaveLength(3);
+    expect(f.unconfirmed).toEqual([expect.objectContaining({ message: expect.stringContaining("lst_1 changed") })]);
+    expect(f.state("rec_active")).toMatchObject({ status: "proposed", lastError: null });
+  });
+
+  it("refuses a listing that is gone", async () => {
+    const f = setup();
+    await f.suggest(suggestion());
+    f.gateway.readListing = async () => null;
+    await expect(f.apply("job_1", "rec_active")).resolves.toEqual({ appliedCount: 0, failedCount: 1 });
+    expect(f.priceCalls).toEqual([]);
+    expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: "Listing not found." });
+  });
+
+  it("does not apply an older suggestion by itself after a newer one", async () => {
+    const f = setup();
+    await f.suggest(suggestion());
+    await f.suggest(
+      suggestion({
+        recommendationId: "rec_newer",
+        actionType: "draft-listing-price-update",
+        recommendedListAmount: 14.99,
+        observedAt: "2026-12-02T00:00:00.000Z",
+      }),
+    );
+    await f.apply("job_1", "rec_active", "rec_newer");
+    await expect(f.apply("job_2", "rec_active")).resolves.toEqual({ appliedCount: 0, failedCount: 1 });
+    expect(f.listings.get("lst_1")?.price).toBe("14.99");
+    expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: changed });
+  });
+
+  it("does not count the same amount in another currency as applied", async () => {
+    const f = setup({ lst_1: "17.99" });
+    await f.suggest(suggestion());
+    f.edit("lst_1", { currency: "CAD" });
+    await expect(f.apply("job_1", "rec_active")).resolves.toEqual({ appliedCount: 0, failedCount: 1 });
+    expect(f.writes).toEqual([]);
+    expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: changed });
+  });
+
+  it("keeps Marketplace's reason when the same request runs again", async () => {
+    const f = setup();
+    await f.suggest(suggestion());
+    f.refusals.set("lst_1", "Listing not ready.");
+    f.appends.conflicts = 3;
+    await f.apply("job_1", "rec_active");
+    expect(f.state("rec_active").status).toBe("proposed");
+    await expect(f.apply("job_1", "rec_active")).resolves.toEqual({ appliedCount: 0, failedCount: 1 });
+    expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: "Listing not ready." });
   });
 
   it("creates another draft when more stock is suggested after the first", async () => {
@@ -300,6 +456,15 @@ describe("applying price recommendations", () => {
     expect(f.createCalls).toHaveLength(1);
   });
 
+  it("applies a draft an earlier run created without sending anything", async () => {
+    const f = setup();
+    await f.suggest(draftSuggestion());
+    f.appends.conflicts = 3;
+    await f.apply("job_1", "rec_create");
+    await expect(f.apply("job_2", "rec_create")).resolves.toEqual({ appliedCount: 1, failedCount: 0 });
+    expect(f.createCalls).toHaveLength(1);
+  });
+
   it.each([
     [
       "has another price",
@@ -319,9 +484,10 @@ describe("applying price recommendations", () => {
   ] as const)("does not report a draft that %s", async (_case, existing, lastError) => {
     const f = setup();
     await f.suggest(draftSuggestion());
-    f.listings.set("lst_pricing_rec_create", { ...existing });
+    f.listings.set("lst_pricing_rec_create", { ...existing, version: 1 });
     await expect(f.apply("job_1", "rec_create")).resolves.toEqual({ appliedCount: 0, failedCount: 1 });
     expect(f.state("rec_create")).toMatchObject({ status: "failed", lastError });
+    expect(f.createCalls).toEqual([]);
   });
 
   describe("with two suggestions for one listing", () => {
@@ -404,23 +570,28 @@ describe("applying price recommendations", () => {
       expect(f.state("rec_create")).toMatchObject({ status: "failed", lastError: "Inventory item not found." });
     });
 
-    it("leaves a price ready to apply again after a conflict", async () => {
+    it("counts a price that was applied although its answer was lost", async () => {
       const f = setup();
       await f.suggest(suggestion());
-      await f.apply("job_1", "rec_active");
-      // The same request then finds another price, which Marketplace answers as a conflict.
-      f.listings.get("lst_1")!.price = "25.00";
-      await f.suggest(suggestion({ marketPriceAmount: 15, recommendedListAmount: 14.99 }));
-      await expect(f.apply("job_1", "rec_active")).resolves.toEqual(unconfirmed);
-      expect(f.state("rec_active")).toMatchObject({ status: "proposed", recommendedListAmount: 14.99 });
-      expect(f.listings.get("lst_1")?.price).toBe("25.00");
+      f.failures.answer = passing();
+      await expect(f.apply("job_1", "rec_active")).resolves.toEqual(applied);
+      expect(f.writes).toEqual(["lst_1 17.99 USD"]);
     });
 
-    it("counts a listing that already has the price as applied", async () => {
+    it("leaves only the listing it could not read unconfirmed", async () => {
+      const f = setup({ lst_1: "20.00", lst_2: "20.00" });
+      await f.suggest(suggestion());
+      await f.suggest(suggestion({ recommendationId: "rec_other", listingId: "lst_2" }));
+      f.failures.read = passing();
+      await expect(f.apply("job_1", "rec_active", "rec_other")).resolves.toEqual({ ...unconfirmed, appliedCount: 1 });
+      expect(f.writes).toHaveLength(1);
+    });
+
+    it("counts a listing that already has the price as applied and sends nothing", async () => {
       const f = setup({ lst_1: "17.99" });
       await f.suggest(suggestion());
-      f.refusals.set("lst_1", "Listing not ready.");
       await expect(f.apply("job_1", "rec_active")).resolves.toEqual(applied);
+      expect(f.priceCalls).toEqual([]);
     });
 
     it("records an applied price after a passing lock on the recommendation", async () => {
