@@ -241,6 +241,13 @@ function cleanupAuthorityResponseBody(report: OrderCleanupAuthorityReport) {
   };
 }
 
+const MAX_ACCEPTED_OFFER_IDS = 100;
+
+function parseOfferIds(value: string | undefined): readonly string[] {
+  const offerIds = (value ?? "").split(",").map((offerId) => offerId.trim());
+  return [...new Set(offerIds.filter((offerId) => offerId.length > 0))];
+}
+
 export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices) {
   const app = new Hono<OrderingApiEnv>();
 
@@ -425,6 +432,33 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
       offset,
       summary,
     });
+  });
+
+  app.get("/purchases/accepted-offers", async (c) => {
+    const access = requireOrderAccess(c, "orders.view");
+    if (access.response) {
+      return access.response;
+    }
+
+    const offerIds = parseOfferIds(c.req.query("offerIds"));
+    if (offerIds.length === 0 || offerIds.length > MAX_ACCEPTED_OFFER_IDS) {
+      return c.json(
+        {
+          error: {
+            code: "validation_failed",
+            message: t("ordering.features.orders.api.route.accepted.offers.count"),
+          },
+        },
+        400,
+      );
+    }
+
+    const items = await services.listAcceptedOfferOrders({
+      buyerAccountId: access.actor.accountId,
+      offerIds,
+    });
+
+    return c.json({ items, count: items.length });
   });
 
   app.get("/purchases/:id", async (c) => {

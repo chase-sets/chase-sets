@@ -38,7 +38,7 @@ use super::{
 };
 use crate::{
     api::{InventorySyncHold, MoneyTimeline, OrderCard, OrderDetail, OrderLine, ReviewOpportunity, Side, SupportCase},
-    orders::{ListScreen, OrderScreen, cancel_href, list_href},
+    orders::{ListScreen, OrderScreen, Paid, cancel_href, list_href},
     text::{OrdersMsg, Pilot, pilot},
 };
 
@@ -279,6 +279,9 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, side: Side, order: &'a OrderCard) -
     let confirming =
         order.status == "pending-payment" && order.cancellation_unavailable_reason.as_deref() == Some("payment-unresolved");
     let status = if confirming { p.order_status_confirming().to_owned() } else { status_words(p, side, &order.status) };
+    // A purchase that still needs paying leads with that: its page has Pay now, or says why not.
+    let to_pay = side == Side::Buyer && order.status == "pending-payment" && !confirming;
+    let deadline = order.payment_deadline_at.as_deref().filter(|_| to_pay).map(|at| date_time(t, at));
     html! {
         <article class={Card}>
             <div class={CardHead}>
@@ -308,8 +311,10 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, side: Side, order: &'a OrderCard) -
                     </div>
                 }
             </dl>
-            // A purchase that still needs paying leads with that: its page has Pay now, or says why not.
-            if side == Side::Buyer && order.status == "pending-payment" && !confirming {
+            if let Some(deadline) = &deadline {
+                <p class={Strong} data-order-deadline>{p.order_list_pay_by(deadline)}</p>
+            }
+            if to_pay {
                 <a class={(primary(), Wide)} href={&href}>{p.order_list_pay()}</a>
             } else {
                 <a class={(outline(), Wide)} href={&href}>{t.list_open_order()}</a>
@@ -343,6 +348,8 @@ enum State {
 struct Known<'a> {
     side: Side,
     order: &'a OrderDetail,
+    /// The payment that paid for a purchase, when Payments answered.
+    paid: Option<&'a Paid>,
     state: State,
     /// Whether the order can still be cancelled here and the caller may do it.
     can_cancel: bool,
@@ -386,6 +393,7 @@ impl<'a> Known<'a> {
         Known {
             side,
             order,
+            paid: screen.paid.as_ref(),
             state,
             can_cancel: cancellable && may_manage,
             verify_email: screen.verify_email.as_deref().filter(|_| cancellable && !may_manage),
@@ -442,6 +450,11 @@ impl<'a> Known<'a> {
 fn support_for(order: &str, flow: Option<&str>) -> String {
     let ask = crate::support_list::Ask { order_id: Some(order.to_owned()), flow: flow.map(str::to_owned), ..Default::default() };
     crate::app::url::SupportList { ask }.href()
+}
+
+/// A payment's page.
+fn payment_href(id: &str) -> String {
+    crate::app::url::BuyerPayment { id, place: Default::default() }.href()
 }
 
 fn market_href(path: &str) -> String {
@@ -540,7 +553,7 @@ fn OrderView<'a>(t: OrdersMsg, p: Pilot, facts: Known<'a>, notice: Option<&'a st
             <Items t={t} p={p} facts={facts} />
             <div class={Aside}>
                 match facts.side {
-                    Side::Buyer => { <Total t={t} p={p} order={order} /> }
+                    Side::Buyer => { <Total t={t} p={p} order={order} paid={facts.paid} /> }
                     Side::Seller => { <Payout t={t} p={p} facts={facts} /> }
                 }
                 <ShipTo p={p} order={order} />
@@ -654,7 +667,11 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
     // Pay now needs orders.manage, as Payments' start does; a buyer without it is told why
     // instead of being sent to a refusal.
     let awaiting_payment = facts.awaiting_payment();
+    let started = order.payment_id.as_deref().filter(|_| facts.state == State::Confirming);
     let pay = (awaiting_payment && facts.may_manage).then(|| {
+        if let Some(id) = started {
+            return payment_href(id);
+        }
         let place = crate::payment_start::StartPlace::of(std::slice::from_ref(&order.order_id));
         crate::app::url::BuyerPaymentNew { place }.href()
     });
@@ -723,8 +740,8 @@ fn Now<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
             }
             <div class={Row}>
                 if let Some(pay) = &pay {
-                    // While a payment is being confirmed the next step is to wait. The start page does
-                    // not know that payment's choices, so this neither leads nor promises to resume it.
+                    // While a payment is being confirmed the next step is to wait, so this does not lead.
+                    // Without that payment's id it is the start page, which cannot resume it.
                     if facts.state == State::Confirming {
                         <a class={outline()} href={pay}>{p.order_go_to_payment()}</a>
                     } else {
@@ -884,9 +901,11 @@ fn Sums<'a>(lines: Vec<(&'a str, String)>, total: (&'a str, String)) -> impl Ren
     }
 }
 
-/// What the buyer pays.
+/// What the buyer pays, and once they have, what the payment came to. Payments adds its fee to a
+/// payment, which may cover several orders, so no order's total has it, and the fee of a shared
+/// payment is never divided between them.
 #[component(css = OrderPage)]
-fn Total<'a>(t: OrdersMsg, p: Pilot, order: &'a OrderDetail) -> impl Render {
+fn Total<'a>(t: OrdersMsg, p: Pilot, order: &'a OrderDetail, paid: Option<&'a Paid>) -> impl Render {
     let lines = vec![
         (t.list_items(), usd(t, &order.item_subtotal_amount)),
         (t.detail_shipping(), usd(t, &order.shipping_charge_amount)),
@@ -896,11 +915,43 @@ fn Total<'a>(t: OrdersMsg, p: Pilot, order: &'a OrderDetail) -> impl Render {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-total">
             <h2 id="order-total" class={PartTitle}>{p.orders_summary()}</h2>
             <Sums lines={lines} total={(t.list_total(), usd(t, &order.total_amount))} />
-            // Payments adds its fee to a payment, which may cover several orders, so no order's total has it.
-            if order.status != "cancelled" {
+            if let Some(paid) = paid {
+                <PaidWith t={t} p={p} paid={paid} />
+            } else if order.status != "cancelled" {
                 <p class={Muted}>{p.order_total_without_fee()}</p>
             }
         </section>
+    }
+}
+
+/// The payment that paid for the purchase: its fee and what it came to, or, when it paid for others
+/// too, that it did.
+#[component(css = OrderPage)]
+fn PaidWith<'a>(t: OrdersMsg, p: Pilot, paid: &'a Paid) -> impl Render {
+    let amount = money(t, &paid.amount, &paid.currency_code);
+    let fee = (cents(&paid.fee_amount) > 0).then(|| money(t, &paid.fee_amount, &paid.currency_code));
+    let together = (paid.orders > 1).then(|| match &fee {
+        Some(fee) => p.order_paid_together(pilot::OrderPaidTogether { count: paid.orders, amount: &amount, fee }).to_string(),
+        None => p.order_paid_together_no_fee(pilot::OrderPaidTogetherNoFee { count: paid.orders, amount: &amount }).to_string(),
+    });
+    html! {
+        if let Some(together) = &together {
+            <p>{together}</p>
+        } else {
+            <dl class={Amounts}>
+                if let Some(fee) = &fee {
+                    <div>
+                        <dt>{p.order_checkout_fee()}</dt>
+                        <dd>{fee}</dd>
+                    </div>
+                }
+                <div class={Sum}>
+                    <dt>{p.order_you_paid()}</dt>
+                    <dd>{&amount}</dd>
+                </div>
+            </dl>
+        }
+        <p><a href={&payment_href(&paid.payment_id)}>{p.order_view_payment()}</a></p>
     }
 }
 

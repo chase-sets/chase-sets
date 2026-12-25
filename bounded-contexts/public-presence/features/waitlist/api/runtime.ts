@@ -35,7 +35,12 @@ import {
 } from "../read-model/queries";
 import { betaWavePolicy } from "../domain/wave-policy";
 import { selectWaveCohort } from "../read-model/wave-cohort-policy";
-import type { CampaignChannelAttributionRow, CampaignQualityMetrics, WaitlistCounter } from "./contracts";
+import type {
+  CampaignChannelAttributionRow,
+  CampaignQualityMetrics,
+  WaitlistCounter,
+  WaitlistReferralSummary,
+} from "./contracts";
 import {
   PUBLIC_PRESENCE_WAITLIST_TRANSACTIONAL_EMAIL_PROJECTION,
   buildWaitlistTransactionalEmailProjectionHandlers,
@@ -111,7 +116,8 @@ export type WaitlistServices = Readonly<{
   ) => Promise<{ signupId: string; version: number }>;
   listWaitlistSignups: (params: Parameters<typeof listWaitlistSignups>[1]) => ReturnType<typeof listWaitlistSignups>;
   getWaitlistMetrics: () => ReturnType<typeof getWaitlistMetrics>;
-  getWaitlistReferralSummary: (signupId: string) => ReturnType<typeof getWaitlistReferralSummary>;
+  /** Null when no signup with this id was ever recorded. */
+  getWaitlistReferralSummary: (signupId: string) => Promise<WaitlistReferralSummary | null>;
   getWaitlistCounter: () => Promise<WaitlistCounter>;
   getCampaignQualityMetrics: () => Promise<CampaignQualityMetrics>;
   getCampaignChannelAttribution: () => Promise<readonly CampaignChannelAttributionRow[]>;
@@ -323,7 +329,16 @@ export function createWaitlistRuntime(deps: WaitlistRuntimeDeps): WaitlistServic
       const resolved = await deps.policies.resolvePolicy(betaWavePolicy, { at: now().toISOString() });
       return getWaitlistMetrics(deps.db, resolved.value.waves);
     },
-    getWaitlistReferralSummary: (signupId) => getWaitlistReferralSummary(deps.db, signupId),
+    async getWaitlistReferralSummary(signupId) {
+      const summary = await getWaitlistReferralSummary(deps.db, signupId);
+      if (summary.queuePosition !== null) {
+        return summary;
+      }
+      // The projection can lag a signup that has just been recorded, so only the
+      // signup's own stream can say that it does not exist.
+      const { state } = await repository.load(`public-presence.waitlist-signup-${signupId}`);
+      return state.signupId === null ? null : summary;
+    },
     getCampaignQualityMetrics: () => getCampaignQualityMetrics(deps.db),
     getCampaignChannelAttribution: () => getCampaignChannelAttribution(deps.db),
     async getWaveOneAdmissionBarStatus() {

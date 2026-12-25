@@ -23,6 +23,7 @@ export const orderingEnglishTranslations = {
   "ordering.routes.accountNotifications.notifications.description":
     "Review marketplace updates from orders and shipments.",
   "ordering.routes.accountNotifications.notifications.marketplace": "Notifications | Marketplace",
+  "ordering.features.orders.api.route.accepted.offers.count": "Ask about 1 to 100 offers at a time.",
   "ordering.features.orders.api.route.authentication.context.missing": "Authentication context missing.",
   "ordering.features.orders.api.route.authentication.context.missing.2": "Authentication context missing.",
   "ordering.features.orders.api.route.authentication.context.missing.3": "Authentication context missing.",

@@ -116,8 +116,8 @@ static COHORTS: Mutex<Vec<(serde_json::Value, Option<String>)>> = Mutex::new(Vec
 /// Public Presence: live fee terms (card 3.25% + $0.30, bank 0%), two titled promo messages and an
 /// untitled one, a counter of 1200, and a waitlist that refuses `refused@`, limits `limited@`
 /// and fails `down@`; `wls_01`'s referral summary (12th of 40, one of three referrals) and
-/// cohort-quality saves, and `wls_goal`'s summary (the goal reached, the place not caught up);
-/// any other signup's reads fail.
+/// cohort-quality saves, `wls_goal`'s summary (the goal reached, the place not caught up),
+/// `wls_other`'s (just signed up) and `wls_down`'s, which fails; any other signup is not found.
 fn presence(path: &str, headers: &HeaderMap, body: &[u8]) -> Response {
     match path {
         "/api/public-presence/policy-values" => Json(policy_values()).into_response(),
@@ -136,6 +136,11 @@ fn presence(path: &str, headers: &HeaderMap, body: &[u8]) -> Response {
             Json(json!({ "referralCount": 4, "referralGoal": 3, "queuePosition": null, "totalSignups": 40, "positionsAdvanced": 0 }))
                 .into_response()
         }
+        "/api/public-presence/waitlist/wls_other/referral-summary" => {
+            Json(json!({ "referralCount": 0, "referralGoal": 3, "queuePosition": null, "totalSignups": 40, "positionsAdvanced": 0 }))
+                .into_response()
+        }
+        "/api/public-presence/waitlist/wls_down/referral-summary" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         "/api/public-presence/waitlist/wls_01/cohort-quality" => {
             let client = headers.get("x-forwarded-for").map(|v| v.to_str().unwrap().to_owned());
             COHORTS.lock().unwrap().push((serde_json::from_slice(body).unwrap(), client));
@@ -1056,13 +1061,20 @@ async fn the_welcome_page_says_where_the_signup_stands_and_asks_a_seller_the_wav
     let (_, _, page) = site.get("/welcome?signup=wls_goal", None).await;
     assert!(page.contains("Referral goal reached.") && page.contains(r#"max="3" value="3""#), "{page}");
     assert!(page.contains("Your place in line is updating."), "{page}");
-    let (status, _, page) = site.get("/welcome?signup=wls_gone", None).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("Your place in line is updating.") && page.contains("0 of 3"), "{page}");
-    // No signup, or one that is not a signup's id, is not found.
-    for path in ["/welcome", "/welcome?signup=", "/welcome?signup=wls_A!", "/welcome?signup=abc"] {
-        let (status, _, _) = site.get(path, None).await;
+    // Someone who has only just signed up, and someone whose summary fails, are welcomed all the same.
+    for path in ["/welcome?signup=wls_other&fresh=1", "/welcome?signup=wls_down&fresh=1"] {
+        let (status, _, page) = site.get(path, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(page.contains(">You are on the list</h1>"), "{path}: {page}");
+        assert!(page.contains("Your place in line is updating.") && page.contains("0 of 3"), "{path}: {page}");
+    }
+    // No signup, one that is not a signup's id, or one that was never recorded, is not found.
+    for path in
+        ["/welcome", "/welcome?signup=", "/welcome?signup=wls_A!", "/welcome?signup=abc", "/welcome?signup=wls_gone&fresh=1"]
+    {
+        let (status, _, page) = site.get(path, None).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert!(!page.contains("You are on the list"), "{path}: {page}");
     }
 }
 
@@ -1128,7 +1140,11 @@ async fn the_pages_after_signup_call_the_founders_offer_a_draft_and_access_by_in
     }
 
     // Help: the questions, the fees page and the press sheet.
-    assert!(faq.contains("Trading isn&#39;t open yet. When it opens, it starts by invitation.") && faq.contains(r#"href="/founders""#), "{faq}");
+    assert!(
+        faq.contains("Trading isn&#39;t open yet. When it opens, it starts by invitation.")
+            && faq.contains(r#"href="/founders""#),
+        "{faq}"
+    );
     assert!(faq.contains("The Founders offer is a draft under review and is not a current discount"), "{faq}");
     assert!(fees.contains(">Founders offer (draft)</h2>") && fees.contains("It is not in effect"), "{fees}");
     assert!(fees.contains("joining the waitlist does not guarantee an invitation"), "{fees}");

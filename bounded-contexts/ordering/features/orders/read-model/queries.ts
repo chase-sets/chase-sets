@@ -137,6 +137,17 @@ export type OrderingOrderDetailRow = OrderingOrderListRow &
     money_timeline: OrderingOrderMoneyTimeline;
   }>;
 
+export type OrderingPurchaseDetailRow = OrderingOrderDetailRow &
+  Readonly<{
+    /** The latest payment started for this order. It may still be unconfirmed, or have failed. */
+    payment_id: string | null;
+  }>;
+
+export type OrderingAcceptedOfferOrderRow = Readonly<{
+  offer_id: string;
+  order_id: string;
+}>;
+
 type BaseOrderPageRow = Readonly<{
   order_id: string;
   display_reference: string;
@@ -457,7 +468,7 @@ export async function getPurchase(
   buyerAccountId: string,
   /** Where Listing photos are served from now; without it the order's photo galleries are empty. */
   photoDelivery?: ListingPhotoDelivery,
-): Promise<OrderingOrderDetailRow | null> {
+): Promise<OrderingPurchaseDetailRow | null> {
   const result = await db.query<BaseOrderPageRow>(
     `${baseOrderSelect}
      WHERE page.order_id = $1
@@ -469,7 +480,7 @@ export async function getPurchase(
     return null;
   }
 
-  const [linesResult, holdsResult, moneyTimeline] = await Promise.all([
+  const [linesResult, holdsResult, moneyTimeline, paymentResult] = await Promise.all([
     db.query<OrderLinePageRow>(
       `SELECT
          line_id,
@@ -512,6 +523,12 @@ export async function getPurchase(
       [orderId],
     ),
     getOrderMoneyTimeline(db, orderId),
+    db.query<{ payment_id: string | null }>(
+      `SELECT payment_id
+       FROM ordering_payment_deadline_inputs
+       WHERE order_id = $1`,
+      [orderId],
+    ),
   ]);
 
   return {
@@ -519,7 +536,51 @@ export async function getPurchase(
     lines: linesResult.rows.map((line) => mapOrderLine(line, photoDelivery)),
     inventory_holds: holdsResult.rows,
     money_timeline: moneyTimeline,
+    payment_id: paymentResult.rows[0]?.payment_id ?? null,
   };
+}
+
+/**
+ * The order each of the buyer's accepted offers became.
+ *
+ * Offers accepted together share one source reference, so the offer is matched
+ * to the order holding its own Listing and product. An offer that matches no
+ * order yet, or more than one, is left out.
+ */
+export async function listAcceptedOfferOrders(
+  db: PgQueryable,
+  params: Readonly<{ buyerAccountId: string; offerIds: readonly string[] }>,
+): Promise<OrderingAcceptedOfferOrderRow[]> {
+  if (params.offerIds.length === 0) {
+    return [];
+  }
+
+  const result = await db.query<OrderingAcceptedOfferOrderRow>(
+    `SELECT
+       accepted.offer_id,
+       MIN(page.order_id) AS order_id
+     FROM ordering_offer_acceptance_inputs AS accepted
+     JOIN ordering_order_pages AS page
+       ON page.buyer_account_id = accepted.buyer_account_id
+       AND page.seller_account_id = accepted.seller_account_id
+       AND page.source_type = 'offer-acceptance'
+       AND page.source_reference_id IN (accepted.offer_id, accepted.acceptance_batch_id)
+     WHERE accepted.buyer_account_id = $1
+       AND accepted.offer_id = ANY($2::text[])
+       AND EXISTS (
+         SELECT 1
+         FROM ordering_order_line_pages AS line
+         WHERE line.order_id = page.order_id
+           AND line.listing_id = accepted.listing_id
+           AND line.product_id = accepted.product_id
+       )
+     GROUP BY accepted.offer_id
+     HAVING COUNT(*) = 1
+     ORDER BY accepted.offer_id ASC`,
+    [params.buyerAccountId, params.offerIds],
+  );
+
+  return result.rows;
 }
 
 export async function listSales(
