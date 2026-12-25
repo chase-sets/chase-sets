@@ -138,6 +138,18 @@ pairing, as it does when a current member opens a pairing request from the
 connection page, that wake's answer revokes it locally and Pair proceeds.
 If the platform still refuses or accepts its work, or does not answer, the
 pairing stays and Pair does nothing.
+When the extension cannot finish its last piece of work it keeps a closed
+failure kind, the time and the connection in session storage, and nothing else:
+no page content, credential or order. The toolbar title says it in words, and so
+does the platform build's popup. The next success of that sort ends it: any
+accepted request ends "Chase Sets couldn't be reached", while a failed
+TCGplayer read stays until TCGplayer answers one, and an unconfirmed change
+until later work finishes. Pausing hides it; pairing again and unpairing remove
+it. Recording one never asks TCGplayer or the platform for anything sooner.
+Work whose preparation fails before anything is sent is reported `abandoned`
+at once, so the platform offers it again instead of waiting out its lease, and
+the rest of that wake asks for no more work of that kind. A change that may have reached
+TCGplayer is never handed back this way.
 The extension composes the background and real retention factories with
 Chrome-only adapters. The Channels manifest builder closes the MV3 graph: one module worker,
 identity/storage/alarms, a pinned public key, and the configured platform host.

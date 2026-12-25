@@ -5,6 +5,7 @@ import {
 } from "../../outbound-sync/domain/validation";
 import { rawExportLifetime, RetentionError } from "./raw-export-record";
 import { parseHistoryWork, readHistory, type HistoryCache } from "./history-read";
+import { readEvent, reportEvent, type ConnectorEvent } from "./connector-failure";
 import { admittedSkuRead, readSkus } from "./sku-read";
 import type { ConnectorRequestOptions } from "./connector-background-contract";
 import { parseSkuReadClaim, skuReadLeaseSeconds, skuReadsAnswered } from "../../connector-feed/domain/sku-reads";
@@ -72,6 +73,8 @@ export type CoordinatorInput = Readonly<{
   authority?: () => Promise<"paired-idle" | "report-only" | "absent">;
   /** Changes with every new pairing, so nothing seller-local carries over to it. */
   pairing?: number;
+  /** Told, in order, what this run finished or could not finish: a closed word, never what was worked on. */
+  observe?: (event: ConnectorEvent) => void;
 }>;
 export type CoordinatorResult = Readonly<{
   outcome:
@@ -188,6 +191,11 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     }
   };
   const historyCache: HistoryCache = {};
+  // What a request to Chase Sets failed with, so it is told apart from an error of this extension's own.
+  const unanswered = new WeakSet<object>();
+  const isUnanswered = (error: unknown) => typeof error === "object" && error !== null && unanswered.has(error);
+  // The kinds of work a run gave back because it could not be prepared. The rest of the run asks for no more of them.
+  const handedBack = new WeakMap<CoordinatorInput, ReadonlySet<string>>();
   /** A point in time on both clocks. */
   const mark = () => ({ wall: ports.clock.now(), monotonic: ports.clock.monotonic?.() });
   /**
@@ -347,7 +355,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     signal?: AbortSignal,
     headers: Readonly<Record<string, string>> = {},
   ) {
-    const response = await ports.request(
+    const sent = ports.request(
       new Request(
         `${origin.origin}/channel-connector/oauth/connections/${encodeURIComponent(input.connectionId)}/${action === "heartbeat" ? "claim" : action}`,
         {
@@ -365,6 +373,11 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         },
       ),
     );
+    const response = await sent.catch((error: unknown) => {
+      if (typeof error === "object" && error !== null) unanswered.add(error);
+      throw error;
+    });
+    if (response.ok) input.observe?.("answered");
     const time = serverTime(response);
     if (time) platformClock = { time: Date.parse(time), received: mark() };
     return response;
@@ -412,7 +425,11 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     const response = await control("begin", writePauseMs);
     if (response.status === 401) return { outcome: "invalid-credential" } as const;
     if (response.status === 403) return { outcome: "authorization-refused" } as const;
-    if (!response.ok) throw new OperationProtocolError("incomplete-authority");
+    if (!response.ok) {
+      const error = new OperationProtocolError("incomplete-authority");
+      unanswered.add(error);
+      throw error;
+    }
     if (response.headers.get("X-Channel-Provider-Window") !== nonce)
       return { outcome: "ok", waitingForWindow: true } as const;
     // Missing completion deliberately leaves the server's lease-length fence in place.
@@ -720,6 +737,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       response = await request(input, "report", reservation.reportEnvelope!, signal);
     } catch {
       await write(input, state, revise(reservation, { lastRefusal: "transport" }), []);
+      input.observe?.("result-not-confirmed");
       return { outcome: "unknown" };
     }
     if (!response.ok || (await response.text()) !== "{}" || signal?.aborted) {
@@ -731,6 +749,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         }),
         [],
       );
+      // A refused pairing has its own words.
+      if (response.status !== 401 && response.status !== 403) input.observe?.("result-not-confirmed");
       return {
         outcome:
           response.status === 401
@@ -749,6 +769,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       revise(reservation, { phase: "acked", ackedAt: instant(), ...(serverAckedAt ? { serverAckedAt } : {}) }),
       exact.members.map((member) => revise(member, { state: "acked" })),
     );
+    input.observe?.(reportEvent(reservation.reportEnvelope!.outcomes) ?? "reported");
     return { outcome: "ok" };
   }
   async function envelope(
@@ -1048,7 +1069,8 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         // No dispatch protocol header: renew liveness without taking work or
         // extending the exhausted generation's provider budget.
         const heartbeat = await request(input, "heartbeat", {});
-        if (!heartbeat.ok)
+        if (!heartbeat.ok) {
+          if (heartbeat.status !== 401 && heartbeat.status !== 403) input.observe?.("chase-sets-unavailable");
           return {
             outcome:
               heartbeat.status === 401
@@ -1058,6 +1080,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   : "unknown",
             waitingForWindow: true,
           };
+        }
         const body = record(await heartbeat.json(), ["reservation", "pollWindowSeconds"]);
         if (body.reservation !== null) refuse();
         return { outcome: "ok", waitingForWindow: true, pollWindowSeconds: pollSeconds(body.pollWindowSeconds) };
@@ -1257,7 +1280,35 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       }
       run = basis.run;
     }
-    const prepared = run ? await executor.prepare(stagedPorts.unit, run) : await executor.prepare(stagedPorts.unit);
+    let prepared: Awaited<ReturnType<ConnectorExecutor["prepare"]>>;
+    try {
+      prepared = run ? await executor.prepare(stagedPorts.unit, run) : await executor.prepare(stagedPorts.unit);
+    } catch (error) {
+      // A record this version refuses, or a removal that failed, pauses the connector as before.
+      if (error instanceof OperationProtocolError || error instanceof RetentionError || reservation.stagedImport)
+        throw error;
+      // Nothing was sent for it, so it goes back at once instead of holding its lease until it runs out.
+      await completeBasis?.(false);
+      handedBack.set(
+        input,
+        new Set([...(handedBack.get(input) ?? []), ...preparedMembers.map((member) => member.operationKind)]),
+      );
+      state = await envelope(input, state, reservation, {
+        outcomes: [
+          ...outcome(preparedMembers, "abandoned").outcomes,
+          ...exact.members
+            .filter((member) => member.state === "receipt-captured")
+            .map((member) => member.receipt!.outcomes[0]),
+        ],
+      });
+      const reported = await report(
+        input,
+        state,
+        state.reservations.find((row) => row.reservationId === reservation.reservationId)!,
+      );
+      input.observe?.("work-not-started");
+      return reported;
+    }
     if (!prepared.ready) {
       await completeBasis?.(false);
       const result = parseExecutorResult(prepared.result);
@@ -1443,6 +1494,12 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             revise(member, { state: "outcome-unknown", unknownReason: "unprovable-response" }),
           ),
         );
+        // An export or an order pull only reads, so it left no change to confirm.
+        const reads = dispatched.every(
+          (member) =>
+            member.operationKind === "tcgplayer-live-export" || member.operationKind === "tcgplayer-order-pull",
+        );
+        input.observe?.(!reads ? "change-not-confirmed" : isUnanswered(error) ? "result-not-confirmed" : "read-failed");
         // The journaled handoff stays recoverable; the connector must still pause for the failed cleanup.
         return {
           outcome: error instanceof RetentionError && error.code === "cleanup-failed" ? "cleanup-failed" : "unknown",
@@ -1638,11 +1695,13 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             processed.has(row.reservationId) &&
             row.reportEnvelope?.outcomes.some(({ outcome }) => outcome.kind === "not-attempted"),
         );
-        const wanted = updateWaits
-          ? capabilities.filter(
-              (kind) => kind !== "tcgplayer-tracking-writeback" && kind !== "tcgplayer-ship-without-tracking",
-            )
-          : capabilities;
+        // Work just handed back would be offered again at once. It waits for the next wake, and other work goes on.
+        const spent = handedBack.get(input);
+        const wanted = capabilities.filter(
+          (kind) =>
+            !spent?.has(kind) &&
+            !(updateWaits && (kind === "tcgplayer-tracking-writeback" || kind === "tcgplayer-ship-without-tracking")),
+        );
         if ((await authority(input)) !== "paired-idle") break;
         const held = unfinished(state);
         const idle = available > 0 && offerReads && !held;
@@ -1676,13 +1735,16 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             ...(marketEvidence ? { marketEvidence } : {}),
             ...(buyerMessages ? { buyerMessages } : {}),
             ...((available || unconfirmed) && wanted.length ? { capabilities: wanted } : {}),
-            ...(available && readyToShipCanary ? { readyToShipCanary: true } : {}),
+            ...(available && readyToShipCanary && !spent?.has("tcgplayer-order-pull")
+              ? { readyToShipCanary: true }
+              : {}),
             ...(available < journalLimit ? { maxOperations: available } : {}),
           },
           undefined,
           sellerSignIn(input).header(),
         );
-        if (!response.ok)
+        if (!response.ok) {
+          if (response.status !== 401 && response.status !== 403) input.observe?.("chase-sets-unavailable");
           return {
             outcome:
               response.status === 401
@@ -1691,6 +1753,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                   ? "authorization-refused"
                   : "unknown",
           };
+        }
         const body = record(await response.json(), ["reservation", "pollWindowSeconds"]);
         pollWindowSeconds = pollSeconds(body.pollWindowSeconds);
         const time = serverTime(response);
@@ -1722,6 +1785,11 @@ export function createConnectorOperationCoordinator(transport: Ports) {
             response.headers.get("X-Channel-Connection-State") === "active"
           )
             serverAuthority.confirmed(input.connectionId, claimStarted);
+          // A read that failed is the failure, whether or not Chase Sets took that answer.
+          const readEnded = (taken: boolean, success: "read" | "read-public", failed: string | null) =>
+            input.observe?.(failed !== null ? readEvent(failed) : taken ? success : "result-not-confirmed");
+          const readThrew = (error: unknown) =>
+            input.observe?.(isUnanswered(error) ? "result-not-confirmed" : "work-not-started");
           // Each provider read confirms with the server again before it asks for a budget slot once
           // the confirmation is getting old, so heartbeat time is never charged to provider spacing.
           // In the slot only local checks run, then the read; the transport checks the confirmation's
@@ -1802,9 +1870,11 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 // Refused authorization ends this claim's remaining reads and answers, as an invalid credential does.
                 if (admitted.status === 403) return { outcome: "authorization-refused", inboundOnly: true };
                 if (admitted.ok && historyReadAnswered(result)) readAgain = true;
+                readEnded(admitted.ok, "read", historyReadAnswered(result) ? null : result.kind);
               }
-            } catch {
+            } catch (error) {
               /* A bad history header or lost reply must not suppress an inventory hold. The lease expires on the server. */
+              readThrew(error);
             }
           }
           if (skuReads === "granted" && skuHeader && time) {
@@ -1872,9 +1942,11 @@ export function createConnectorOperationCoordinator(transport: Ports) {
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
                 if (admitted.status === 403) return { outcome: "authorization-refused", inboundOnly: true };
                 if (admitted.ok && skuReadsAnswered(results)) readAgain = true;
+                readEnded(admitted.ok, "read-public", skuReadsAnswered(results) ? null : "incomplete");
               }
-            } catch {
+            } catch (error) {
               /* Like history: never suppress an inventory hold. Unanswered SKUs are claimed again after their lease. */
+              readThrew(error);
             }
           }
           const answerable = async () =>
@@ -1913,9 +1985,11 @@ export function createConnectorOperationCoordinator(transport: Ports) {
               if (result.kind === "submission" && (await answerable())) {
                 const admitted = await request(input, "ingest", result.submission, AbortSignal.timeout(10_000));
                 if (admitted.status === 401) return { outcome: "invalid-credential" };
-              }
-            } catch {
+                readEnded(admitted.ok, "read", null);
+              } else if (result.kind !== "submission" && (await answerable())) readEnded(false, "read", result.kind);
+            } catch (error) {
               /* Like history: never suppress an inventory hold. An unanswered request expires on the server. */
+              readThrew(error);
             }
           }
           const inventory = response.headers.get("X-Channel-Inventory-Hold");
@@ -1974,7 +2048,20 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     } catch (error) {
       if (error instanceof RetentionError && error.code === "upgrade-required") return { outcome: "upgrade-required" };
       if (error instanceof RetentionError && error.code === "cleanup-failed") return { outcome: "cleanup-failed" };
-      if (error instanceof StagedImportDispatchError) return { outcome: "unknown", refusal: error.code };
+      if (error instanceof StagedImportDispatchError) {
+        // An unconfirmed import was already said when it happened. It only keeps new work waiting here.
+        if (error.code !== "staged-import-outcome-unknown")
+          input.observe?.(error.code === "staged-import-read-failed" ? "read-failed" : "stopped");
+        return { outcome: "unknown", refusal: error.code };
+      }
+      if (isUnanswered(error)) input.observe?.("chase-sets-unavailable");
+      // A cooldown is a wait, a refused or newer record has its own state, and a stale fence means the run was
+      // superseded. Anything else, such as a browser journal that cannot be read, ended it.
+      else if (
+        !(error instanceof TcgplayerCoolingDown) &&
+        !(error instanceof OperationProtocolError && error.code !== "incomplete-authority")
+      )
+        input.observe?.("stopped");
       return {
         outcome:
           error instanceof OperationProtocolError

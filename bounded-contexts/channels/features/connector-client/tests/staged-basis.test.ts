@@ -251,6 +251,23 @@ describe("automatic Staged reservation preparation", () => {
     await f.alarm("connector-work");
     expect((await f.background.status()).stagedHold).toBeUndefined();
   });
+  it("hands a reservation back once when preparation fails after its reads, and closes the provider window", async () => {
+    const f = await fixture();
+    f.prepare.mockRejectedValueOnce(new Error("private preparation detail"));
+    await f.run();
+    expect(f.prepare).toHaveBeenCalledTimes(1);
+    expect(f.dispatchOnce).not.toHaveBeenCalled();
+    expect(f.starts).toEqual([]);
+    expect(f.windows.map(({ phase }) => phase)).toEqual(["begin", "complete"]);
+    expect(f.reports.map((report) => JSON.parse(report))).toEqual([
+      {
+        reservationId: f.claim.reservationId,
+        outcomes: f.members.map(({ operationId }) =>
+          expect.objectContaining({ operationId, outcome: { kind: "abandoned", reason: "claimant-cancelled" } }),
+        ),
+      },
+    ]);
+  });
   // A held connection whose next readback answers `readback` (a status, or a 200 body), then two more ordinary polls.
   async function afterHold(readback: number | string, create = createConnectorOperationCoordinator) {
     const f = await fixture(records, false, create);

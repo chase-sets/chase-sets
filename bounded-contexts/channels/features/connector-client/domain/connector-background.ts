@@ -23,6 +23,7 @@ import {
 import {
   authorizationFlowFailure,
   createPairingSession,
+  lastFailureSessionKey,
   pairingCode,
   pairingRefusal,
   pairingSessionKey,
@@ -31,7 +32,15 @@ import {
   workRefusedSessionKey,
 } from "./connector-pairing";
 import { createExternalPairing } from "./connector-external-pairing";
+import {
+  parseKeptFailure,
+  standingFailure,
+  type ConnectorEvent,
+  type ConnectorFailure,
+  type KeptConnectorFailure,
+} from "./connector-failure";
 import { TCGPLAYER_CONNECTOR_EXTENSION_ID, TCGPLAYER_CONNECTOR_REDIRECT_URI } from "./identity";
+import type { CoordinatorResult } from "./operation-coordinator";
 
 const workAlarm = "connector-work";
 const refreshAlarm = "connector-token-refresh";
@@ -82,6 +91,8 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
   // The connection whose pairing the platform last refused a claim or report, kept in the session so
   // a restarted worker still says so. Undefined until it is read from there.
   let workRefused: string | null | undefined;
+  // Why the last piece of work was not finished, kept in the session the same way.
+  let lastFailure: KeptConnectorFailure | null | undefined;
   let retrySeconds = 30;
   let retentionDeadline: number | null = null;
   let revoking = false;
@@ -158,7 +169,33 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       // The marker only words the status. A lost write is recorded again by the next claim's answer.
     }
   }
-  function dto(profile: ExtensionProfile | null, refused = false): ConnectorStatus {
+  async function keptFailure(): Promise<KeptConnectorFailure | null> {
+    if (lastFailure !== undefined) return lastFailure;
+    try {
+      lastFailure = parseKeptFailure((await ports.session.get([lastFailureSessionKey]))[lastFailureSessionKey]);
+      return lastFailure;
+    } catch {
+      return null;
+    }
+  }
+  /** Keeps the last failure's kind and time, or nothing once a success or the end of the pairing ends it. */
+  async function recordFailure(failure: KeptConnectorFailure | null) {
+    const kept = await keptFailure();
+    // Undefined means unreadable, not clear, so it is written rather than assumed.
+    if (lastFailure !== undefined && kept === failure) return;
+    lastFailure = failure;
+    try {
+      if (failure === null) await ports.session.remove([lastFailureSessionKey]);
+      else await ports.session.set({ [lastFailureSessionKey]: failure });
+    } catch {
+      // It only words the status, so a lost write never fails the run. This worker still says it.
+    }
+  }
+  async function recordEvents(connectionId: string, events: readonly ConnectorEvent[]) {
+    const at = new Date(ports.clock.now()).toISOString();
+    await recordFailure(standingFailure(await keptFailure(), events, connectionId, at));
+  }
+  function dto(profile: ExtensionProfile | null, refused = false, failure?: ConnectorFailure): ConnectorStatus {
     return {
       state: profile?.state ?? "upgrade-required",
       connectionId: profile?.connectionId ?? null,
@@ -171,6 +208,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         : {}),
       ...(pairingFailure && profile && failureStates.includes(profile.state) ? { pairingFailure } : {}),
       ...(refused ? { workRefused: true as const } : {}),
+      ...(failure ? { lastFailure: failure } : {}),
     };
   }
   async function status() {
@@ -179,7 +217,9 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       profile?.state === "paired-idle" &&
       profile.connectionId !== null &&
       (await refusedConnection()) === profile.connectionId;
-    return dto(profile, refused);
+    const kept = profile?.state === "paired-idle" ? await keptFailure() : null;
+    const failure = kept && kept.connectionId === profile?.connectionId ? { kind: kept.kind, at: kept.at } : undefined;
+    return dto(profile, refused, failure);
   }
   async function display() {
     const value = await status();
@@ -297,8 +337,9 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     try {
       // Custody removes a failed deletion's null tombstone without restoring authority.
       await custody.inspect();
-      await ports.session.remove([pairingSessionKey, workRefusedSessionKey]);
+      await ports.session.remove([pairingSessionKey, workRefusedSessionKey, lastFailureSessionKey]);
       workRefused = null;
+      lastFailure = null;
     } catch {
       await retention(null, true);
       return;
@@ -484,6 +525,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
         clamped = false;
         // A new pairing starts with nothing refused, whatever the last one to this connection was told.
         await recordWorkRefused(null);
+        await recordFailure(null);
         await work((await read())!);
         await display();
       });
@@ -627,6 +669,7 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     await stopWork();
     await ports.alarms.clear(retryAlarm);
     await recordWorkRefused(null);
+    await recordFailure(null);
     await display();
     const next = await read();
     if (next?.state === "re-pair-required") await sweep(next, "unpair", true);
@@ -749,20 +792,36 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
     reason: "boot" | "update" | "work" | "unpair",
     retained?: ExtensionFence,
     retryLease = false,
+    events: ConnectorEvent[] = [],
   ): Promise<void> {
     const captured = await readyCredential(retryLease ? "lease" : "work", retained);
     if (!captured?.credential || !ports.transport.coordinate) return;
-    const result = await ports.transport.coordinate({
-      connectionId: captured.credential.connectionId,
-      accessToken: captured.credential.accessToken,
-      reason,
-      pairing,
-      authority: async () => {
+    let result: CoordinatorResult;
+    try {
+      result = await ports.transport.coordinate({
+        connectionId: captured.credential.connectionId,
+        accessToken: captured.credential.accessToken,
+        reason,
+        pairing,
+        authority: async () => {
+          const profile = await current(captured.fence);
+          if (!profile) return "absent";
+          return profile.state === "paired-idle" && reason !== "unpair" ? "paired-idle" : "report-only";
+        },
+        observe: (event) => {
+          events.push(event);
+        },
+      });
+    } catch (error) {
+      // Saying so must never replace the error that ended the run.
+      await serial(async () => {
         const profile = await current(captured.fence);
-        if (!profile) return "absent";
-        return profile.state === "paired-idle" && reason !== "unpair" ? "paired-idle" : "report-only";
-      },
-    });
+        if (profile?.state !== "paired-idle" || profile.connectionId === null) return;
+        await recordEvents(profile.connectionId, [...events, "stopped"]);
+        await display();
+      }).catch(() => {});
+      throw error;
+    }
     if (
       result.outcome === "ok" &&
       result.requiredLeaseMs !== undefined &&
@@ -770,10 +829,13 @@ export function createConnectorBackground(ports: ConnectorBackgroundPorts) {
       Date.parse(captured.credential.accessExpiresAt) - Date.parse(captured.credential.rotatedAt) >
         result.requiredLeaseMs + claimMarginMs
     )
-      return runCoordinator(reason, captured.fence, true);
+      return runCoordinator(reason, captured.fence, true, events);
     await serial(async () => {
       const profile = await current(captured.fence);
       if (!profile) return;
+      // A pause or an unpair during the run changed the fence, so work it interrupted is not a failure.
+      if (profile.state === "paired-idle" && profile.connectionId !== null)
+        await recordEvents(profile.connectionId, events);
       if (result.needsHistoryAccess !== undefined)
         historyPromptFor = result.needsHistoryAccess ? profile.connectionId : null;
       if (!result.waitingForWindow && (result.stagedHold || result.inventoryClear))
