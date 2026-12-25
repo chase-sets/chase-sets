@@ -22429,10 +22429,12 @@ const ADD_FUNDS: &str = "/account/desk/money/add";
 /// not accepted Payments Terms, `funder_standing` is not in good standing, `funder_limit` has reached its
 /// limit, and `funder_down`'s cannot be told. Prepaid Balance is off for everyone else.
 ///
-/// The fee is $1.00 for any amount, and its fingerprint names the amount. Starting `wfp_new` at
+/// The fee is $1.00 for any amount, and its fingerprint names the amount. Starting a payment at
 /// another quote is refused as stale, $13.00 for the limit, and $14.00's answer is lost. A payment's
 /// id names where it stands (`wfp_ready`, `wfp_declined`, ...); `wfp_adding` is paid and not in the
 /// balance yet, `wfp_added` is in it, `wfp_refunded` was sent back in part, `wfp_lost`'s check fails.
+/// `wfp_retried` was declined and is being confirmed again, `wfp_quoted` was never started, and
+/// `wfp_unanswered`'s creation got no answer. Payments has no payment by any other id.
 /// `wfp_new` moves along as it is read: to pay, being confirmed once checked again, paid at the second
 /// read after that, and in the balance at the second read of it.
 fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: &str) -> Option<Response> {
@@ -22512,13 +22514,30 @@ fn funding_api(stand: &Stand, session: &str, method: &Method, path: &str, body: 
                 "fundingId": id, "requestedAmount": "50.00", "feeAmount": "1.00", "grossAmount": "51.00",
                 "refundedAmount": if state == "refunded" { "20.00" } else { "0.00" },
                 "capturedAt": paid.then_some("2026-12-24T10:00:00.000Z"),
-                "status": match state { "refunded" => "refunded", "closed" => "cancelled", _ if paid => "captured", _ => "pending-confirmation" },
+                "status": match state {
+                    "refunded" => "refunded",
+                    "closed" => "cancelled",
+                    "declined" | "retried" => "failed",
+                    "quoted" | "unanswered" => "quoted",
+                    _ if paid => "captured",
+                    _ => "pending-confirmation",
+                },
+                "paymentStarted": state != "quoted",
             });
-            if !matches!(state, "ready" | "declined" | "processing" | "closed" | "unavailable" | "unknown") && !paid {
+            if !matches!(
+                state,
+                "ready" | "declined" | "retried" | "processing" | "closed" | "unavailable" | "unknown" | "quoted" | "unanswered"
+            ) && !paid
+            {
                 return Some(refused(StatusCode::NOT_FOUND, "funding_not_found"));
             }
             if check {
-                funding["paymentState"] = json!(if paid { "captured" } else { state });
+                funding["paymentState"] = json!(match state {
+                    _ if paid => "captured",
+                    "retried" => "processing",
+                    "quoted" | "unanswered" => "unknown",
+                    _ => state,
+                });
                 if matches!(state, "ready" | "declined") {
                     funding["confirmation"] =
                         json!({ "processorClientSecret": format!("pi_{id}_secret"), "publishableKey": "pk_stand_in_funds" });
@@ -23174,7 +23193,7 @@ async fn adding_funds_shows_the_fee_and_total_before_a_payment_is_started() {
     assert!(shown.contains("The card fee changed Check the new total before you continue. Your card wasn’t charged."), "{shown}");
     assert_eq!((&*hidden(&html, "funding"), &*hidden(&html, "quote")), ("wfp_kept", "fq_50.00"));
     // The limit is the amount's own error.
-    let (status, _, html) = pilot.send(post(&at, "funder", "funding=wfp_new&amount=13.00&quote=fq_13.00", false)).await;
+    let (status, _, html) = pilot.send(post(&at, "funder", "funding=wfp_fresh&amount=13.00&quote=fq_13.00", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     assert!(text(&html).contains("Enter $250.00 or less.") && html.contains(r#"value="13.00""#), "{html}");
     // A form nobody drew starts nothing.
@@ -23207,12 +23226,36 @@ async fn an_account_that_cannot_add_funds_is_told_why_and_never_sent_to_pay() {
         assert!(shown.contains("Back to Money"), "{session}: {shown}");
         // A form left open from before is refused by Payments, and the page says nothing was charged.
         if session != "funder_down" {
-            let form = "funding=wfp_new&amount=50.00&quote=fq_50.00";
-            let (status, _, html) = pilot.send(post(ADD_FUNDS, session, form, false)).await;
-            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{session}: {html}");
-            let shown = text(main_of(&html));
-            assert!(shown.contains(says) && shown.contains("Your card wasn’t charged."), "{session}: {shown}");
+            for id in ["wfp_fresh", "wfp_quoted"] {
+                let form = format!("funding={id}&amount=50.00&quote=fq_50.00");
+                let (status, _, html) = pilot.send(post(ADD_FUNDS, session, &form, false)).await;
+                assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{session}: {html}");
+                let shown = text(main_of(&html));
+                assert!(shown.contains(says) && shown.contains("Your card wasn’t charged."), "{session}: {shown}");
+            }
         }
+    }
+}
+
+#[tokio::test]
+async fn an_old_form_sent_again_never_says_a_started_payment_was_not_charged() {
+    let pilot = Pilot::new().await;
+    // Paid, or possibly paid, then Back to the review and Continue: whatever Payments refuses now, the
+    // seller gets the payment's page, not an invitation to pay again.
+    for (session, id, form) in [
+        ("funder_off", "wfp_added", "amount=50.00&quote=fq_50.00"),
+        ("funder_standing", "wfp_processing", "amount=50.00&quote=fq_50.00"),
+        ("funder", "wfp_added", "amount=50.00&quote=fq_old"),
+        ("funder", "wfp_added", "amount=13.00&quote=fq_13.00"),
+        ("funder_off", "wfp_unanswered", "amount=50.00&quote=fq_50.00"),
+        // Nobody could say whether it was started.
+        ("funder_off", "wfp_lost", "amount=50.00&quote=fq_50.00"),
+        ("funder", "wfp_lost", "amount=50.00&quote=fq_old"),
+    ] {
+        let at = format!("{ADD_FUNDS}?checkout=chk_1&need=50.00");
+        let (status, headers, html) = pilot.send(post(&at, session, &format!("funding={id}&{form}"), false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{session} {id} {form}: {}", text(&html));
+        assert_eq!(headers[header::LOCATION], format!("{ADD_FUNDS}/{id}?checkout=chk_1"), "{session} {id} {form}");
     }
 }
 
@@ -23317,6 +23360,15 @@ async fn a_confirmed_payment_is_watched_until_the_balance_has_it() {
         assert!(!html.contains("funding-content"), "nothing is drawn again: {html}");
     }
     assert_eq!(checks(&pilot), before);
+    // A card that fails while it settles is said at once, with the fields to try another.
+    let (_, _, html) = pilot.send(part("wfp_declined", "processing", until)).await;
+    assert!(text(&html).contains("Your card was declined") && html.contains("data-payment-confirm"), "{html}");
+    // A second try after a decline stays on Payments' record as failed, so the provider is asked, and
+    // the page is left alone while the provider has it.
+    let (_, _, html) = pilot.send(part("wfp_retried", "processing", until)).await;
+    assert!(html.contains(r#"id="payment-watch""#) && html.contains("data-corten-read-again"), "{html}");
+    assert!(!html.contains("funding-content"), "nothing is drawn again: {html}");
+    assert_eq!(checks(&pilot), before + 2);
     // Once it is there, or the watch's time is up, the page is drawn from a fresh check.
     let (_, _, html) = pilot.send(part("wfp_added", "adding", until)).await;
     let shown = text(&html);
@@ -33648,7 +33700,7 @@ async fn labels_the_balance_is_short_for_go_to_add_funds_and_back_to_the_same_re
     // One who may not add funds is told who can; an account that cannot is told nothing about it, and
     // pressing a button from an older page only reviews again.
     let (_, _, clerk) = pilot.send(post(uri, "label_clerk", &format!("step=review&{chosen}"), false)).await;
-    assert!(text(&clerk).contains("Ask the account owner to add funds.") && !clerk.contains(ADD_FUNDS), "{clerk}");
+    assert!(text(&clerk).contains("Ask an account owner or manager to add funds.") && !clerk.contains(ADD_FUNDS), "{clerk}");
     assert!(!clerk.contains(r#"value="funds""#), "{clerk}");
     let (status, _, page) = pilot.send(post(uri, "label_clerk", &format!("step=funds&{chosen}"), false)).await;
     assert_eq!(status, StatusCode::OK, "{page}");

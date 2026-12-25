@@ -364,7 +364,9 @@ fn denied(error: &ApiError) -> bool {
 }
 
 /// Continue to card payment: starts the payment the seller was quoted, then goes to it. It charges
-/// nothing. No answer goes there too: the page asks Payments what became of it.
+/// nothing. No answer goes there too: the page asks Payments what became of it. So does a refusal,
+/// unless Payments says the payment was never started: the form may be an old one, sent again after
+/// its payment went through.
 pub(crate) async fn start(
     req: Req,
     Caller(Funder(viewer)): Caller<Funder>,
@@ -378,19 +380,33 @@ pub(crate) async fn start(
         return req.redirect(&url::AddFunds { place });
     };
     let caller = config.platform.caller(&headers, config.proto, None);
-    let refused = match caller.start_funding(&input.funding, &amount, input.quote.trim()).await {
+    let error = match caller.start_funding(&input.funding, &amount, input.quote.trim()).await {
         Ok(()) => return req.redirect(&url::AddedFunds { id: &input.funding, place: place.back() }),
         Err(error) if denied(&error) => return read_failed(&req, Some(&viewer), error, None),
-        Err(error) => match error.status() {
-            Some(StatusCode::CONFLICT) => Refused { funding: Some(input.funding), error: None },
-            Some(status) if status.is_client_error() => Refused { funding: None, error: Some(error) },
-            _ => {
-                tracing::warn!("starting a payment into the prepaid balance got no answer: {error}");
-                return req.redirect(&url::AddedFunds { id: &input.funding, place: place.back() });
-            }
-        },
+        Err(error) => error,
+    };
+    let refused = error.status().is_some_and(|status| status.is_client_error());
+    if !refused || !never_started(&caller, &input.funding).await {
+        tracing::warn!("a payment into the prepaid balance may have been started before: {error}");
+        return req.redirect(&url::AddedFunds { id: &input.funding, place: place.back() });
+    }
+    let refused = match error.status() {
+        Some(StatusCode::CONFLICT) => Refused { funding: Some(input.funding), error: None },
+        _ => Refused { funding: None, error: Some(error) },
     };
     render(&req, &viewer, &config, &headers, place, Some(refused)).await
+}
+
+/// Whether Payments says no card payment was ever started by `id`. Not knowing is no.
+async fn never_started(caller: &crate::api::Caller<'_>, id: &str) -> bool {
+    match caller.funding(id).await {
+        Ok(None) => true,
+        Ok(Some(funding)) => funding.payment_started == Some(false),
+        Err(error) => {
+            tracing::warn!("whether a payment into the prepaid balance was started could not be read: {error}");
+            false
+        }
+    }
 }
 
 /// A funding's id as Payments makes them: `wfp_` and letters and digits.
@@ -539,7 +555,9 @@ pub(crate) async fn funding(
 
 /// The status part: while nothing changed and the watch has time left, an empty part read again
 /// shortly; otherwise the page's content, drawn again. The provider is asked when the seller has
-/// just confirmed and when something changed, not on every read. Without JavaScript, the page.
+/// just confirmed and when something changed, not on every read. The one exception is a second try
+/// after a decline: Payments' record says failed until it settles, so each read asks the provider.
+/// Without JavaScript, the page.
 pub(crate) async fn status(
     req: Req,
     Caller(Funder(viewer)): Caller<Funder>,
@@ -556,7 +574,9 @@ pub(crate) async fn status(
     let settled = match since {
         "adding" => added(&config, &headers, &id).await,
         "processing" => match config.platform.caller(&headers, config.proto, None).funding(&id).await {
-            Ok(Some(funding)) => funding.captured_at.is_some() || funding.status.as_deref() == Some("cancelled"),
+            Ok(Some(funding)) => {
+                funding.captured_at.is_some() || matches!(funding.status.as_deref(), Some("cancelled" | "failed"))
+            }
             Ok(None) => true,
             Err(error) if denied(&error) => return Err(corten::Error::status(StatusCode::FORBIDDEN)),
             Err(error) => {
@@ -566,8 +586,8 @@ pub(crate) async fn status(
         },
         _ => true,
     };
+    let from = WatchRoute::Funds(url::AddedFundsStatus { id: &id, watch: Watch { until: Some(until), ..watch.clone() } });
     if !settled && now() < until {
-        let from = WatchRoute::Funds(url::AddedFundsStatus { id: &id, watch: Watch { until: Some(until), ..watch.clone() } });
         return req.patch_or(views::PaymentWatch { again: Some(&from) }, whole).await;
     }
     let screen = match look(&config, &headers, &id, back.clone(), until, since != "adding").await {
@@ -577,6 +597,9 @@ pub(crate) async fn status(
             return req.patch_or(views::PaymentWatch { again: None }, || async { failed }).await;
         }
     };
+    if since == "processing" && screen.stage == Stage::Processing && now() < until {
+        return req.patch_or(views::PaymentWatch { again: Some(&from) }, whole).await;
+    }
     let (t, p): (PaymentMsg, Pilot) = (req.t(), req.t());
     req.patch_or(views::FundingContent { t, p, screen: &screen }, whole).await
 }

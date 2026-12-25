@@ -8755,6 +8755,9 @@ pub struct Funding {
     pub refunded_amount: String,
     pub captured_at: Option<String>,
     pub status: Option<String>,
+    /// Whether a card payment was started. The status can still say `quoted` for one whose start got
+    /// no answer.
+    pub payment_started: Option<bool>,
     /// What the provider says now, only from a check: `ready`, `declined`, `processing`,
     /// `captured`, `closed`, `unavailable` or `unknown`.
     pub payment_state: Option<String>,
@@ -8777,7 +8780,8 @@ pub trait FundingCalls {
     /// The fee for adding `amount` by card, under `id` when the seller was already quoted. It starts nothing.
     async fn quote_funding(&self, id: Option<&str>, amount: &str) -> Result<FundingQuote, ApiError>;
     /// Start the payment `id` at the quote `fingerprint`. Sent again it is the same payment, and
-    /// nothing is charged until the seller confirms with Stripe. A `409` is a fee that changed.
+    /// nothing is charged until the seller confirms with Stripe. A `409` is a fee that changed. A
+    /// refusal does not say that `id` was never started: `funding` does.
     async fn start_funding(&self, id: &str, amount: &str, fingerprint: &str) -> Result<(), ApiError>;
     /// Ask the provider where the payment stands; `None` when the account has none by `id`.
     async fn check_funding(&self, id: &str) -> Result<Option<Funding>, ApiError>;

@@ -1910,7 +1910,7 @@
     "test_funding": "Test labels. No money is charged.",
     "balance_after": "Wallet balance after: {amount}",
     "covers_prompt": "Your wallet covers {covered} of {total} labels. You need {amount} more to buy them all.",
-    "funds_ask": "Ask the account owner to add funds.",
+    "funds_ask": "Ask an account owner or manager to add funds.",
     "review_missing": "Your choice of orders is no longer saved. Choose them again.",
     "funds_again": "Review with my new balance",
     "weigh": "Package weights",
