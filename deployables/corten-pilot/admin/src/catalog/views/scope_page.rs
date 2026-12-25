@@ -544,7 +544,9 @@ pub fn CoveragePart<'a>(
                             <input type="hidden" name={f.mapping_ids} value={&available.join(",")}>
                             <input type="hidden" name={f.all} value="1">
                             // A draft's one filled action is the publish that has to come first.
-                            <button type="submit" class={if draft { small::outline() } else { small::primary() }}>{&accept_all}</button>
+                            <button type="submit" class={if draft { small::outline() } else { small::primary() }}>
+                                {&accept_all}
+                            </button>
                         </form>
                     }
                     <Trigger dialog={ScopeProposeDialogId} label={t.coverage_propose_mapping()} secondary={true} />
