@@ -95,9 +95,9 @@ describeDb("ordering order read-model queries against live Postgres", () => {
     await closeMultiContextTestPools(pools);
   });
 
-  it("excludes recorded captures before the deadline limit and pages past tied effective deadlines", async () => {
+  it("marks received captures and pages past tied effective deadlines", async () => {
     const db = pools.ordering;
-    const capturedOrderIds = Array.from({ length: 105 }, (_, index) => `ord_captured_${index}`);
+    const capturedOrderIds = ["ord_captured_0", "ord_captured_1"];
     for (const orderId of [...capturedOrderIds, "ord_unpaid_1", "ord_unpaid_2", "ord_unpaid_3"]) {
       await insertOrderPage(db, { orderId, buyerAccountId: "acc_buyer", sellerAccountId: "acc_seller" });
     }
@@ -117,8 +117,13 @@ describeDb("ordering order read-model queries against live Postgres", () => {
     );
 
     const now = "2026-03-31T02:00:00.000Z";
-    const first = await listPendingPaymentOrdersPastDeadline(db, { now, limit: 1 });
-    expect(first.candidates.map(({ order_id }) => order_id)).toEqual(["ord_unpaid_1"]);
+    const first = await listPendingPaymentOrdersPastDeadline(db, { now, limit: 3 });
+    expect(first.candidates.map(({ order_id, capture_received }) => [order_id, capture_received])).toEqual([
+      ["ord_captured_0", true],
+      ["ord_captured_1", true],
+      // Another buyer's capture does not count.
+      ["ord_unpaid_1", false],
+    ]);
     expect(first.nextCursor).not.toBeNull();
 
     const rest = await listPendingPaymentOrdersPastDeadline(db, { now, limit: 2, after: first.nextCursor });
@@ -132,9 +137,12 @@ describeDb("ordering order read-model queries against live Postgres", () => {
       order_id: "ord_unpaid_3",
       buyer_account_id: "acc_buyer",
       payment_id: "pay_pending",
+      capture_received: false,
     });
-    // Captured, not due yet, and no longer pending payment.
-    await expect(getPendingPaymentOrderPastDeadline(db, { now, orderId: "ord_captured_0" })).resolves.toBeNull();
+    await expect(getPendingPaymentOrderPastDeadline(db, { now, orderId: "ord_captured_0" })).resolves.toMatchObject({
+      capture_received: true,
+    });
+    // Not due yet, and no longer pending payment.
     await expect(
       getPendingPaymentOrderPastDeadline(db, { now: "2026-03-31T01:29:59.999Z", orderId: "ord_unpaid_3" }),
     ).resolves.toBeNull();

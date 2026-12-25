@@ -2423,7 +2423,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       if (retry) return retry;
 
       const currencyCode = normalizeCurrencyCode(requestedCurrencyCode);
-      const orders = await loadAccountOrders(deps.db, orderIds, accountId);
+      const orders = await loadOrdersForNewPayment(deps.db, orderIds, accountId);
       const amount = sumOrderAmounts(orders);
       const balanceCredit = deps.balanceCreditResolver
         ? await deps.balanceCreditResolver.resolveBalanceCredit({
@@ -3629,6 +3629,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       // The reservation can precede both the Payment page and Ordering's payment-created reaction.
       let paymentIds: Set<string>;
       let unverified = false;
+      let unreachable = false;
       try {
         paymentIds = new Set(await listPaymentIdsForOrderDeadline(deps.db, orderId, buyerAccountId));
       } catch {
@@ -3662,6 +3663,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
 
       let open = false;
       for (const payment of payments) {
+        if (unreachable) break;
         const reference = payment.processor_payment_reference;
         if (reference === null) {
           unverified = true;
@@ -3695,8 +3697,9 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           } else if ((await applyProviderPaymentResult(payment, current, context)).attention) {
             unverified = true;
           }
-        } catch {
+        } catch (error) {
           unverified = true;
+          unreachable = isProcessorUnreachable(error);
         }
 
         // A webhook or the background reconciler can append a capture during the lookup or command.
@@ -3720,6 +3723,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         unverified = true;
       }
 
+      if (unreachable) return "processor-unreachable";
       if (unverified) throw new Error("Payment for the order deadline is not yet verifiable.");
       return open ? "payment-open" : "not-captured";
     },
@@ -3758,10 +3762,29 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
 type ReconcileOrderPaymentBeforeDeadline = (
   order: Readonly<{ orderId: string; buyerAccountId: string; paymentId?: string }>,
   context: EventStoreContext,
-) => Promise<"captured" | "not-captured" | "capture-not-recorded" | "payment-open">;
+) => Promise<"captured" | "not-captured" | "capture-not-recorded" | "payment-open" | "processor-unreachable">;
 
 /** How long a new payment may take to reach Ordering before the deadline decides without it. */
 const PAYMENT_UNSEEN_BY_ORDERING_MS = 15 * 60 * 1000;
+
+/** The processor did not answer or cannot serve anyone now, unlike an answer about one payment. */
+function isProcessorUnreachable(error: unknown) {
+  if (!(error instanceof ProviderAdapterError)) return error instanceof TypeError; // `fetch` lost its connection.
+  const status = error.providerStatus;
+  return status === undefined ? error.category === "provider_unavailable" : status === 429 || status >= 500;
+}
+
+/** The orders of a payment about to start. One whose payment deadline passed is about to be cancelled. */
+async function loadOrdersForNewPayment(db: PgQueryable, orderIds: readonly OrderId[], accountId: AccountId) {
+  const orders = await loadAccountOrders(db, orderIds, accountId);
+  for (const order of orders) {
+    if (!order.payment_deadline_at || Date.now() < new Date(order.payment_deadline_at).getTime()) continue;
+    // An earlier payment can have moved the deadline, which only Ordering knows.
+    const earlier = await listPaymentIdsForOrderDeadline(db, order.order_id, accountId, true);
+    if (earlier.length === 0) throw new PaymentsDomainError("The time to pay for this order has passed.");
+  }
+  return orders;
+}
 
 function verifiedProviderResult(payment: PaymentDetailRow, result: ProcessorPaymentReconciliationResult | null) {
   return result &&

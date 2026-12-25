@@ -92,6 +92,15 @@ describeDb("payment order lookup plan", () => {
       "pay_unprojected",
     ]);
     await expect(listPaymentIdsForOrderDeadline(pools.payments, "ord_4242", "acc_other")).resolves.toEqual([]);
+    // Every payment ever started, whatever became of it.
+    expect((await listPaymentIdsForOrderDeadline(pools.payments, "ord_4242", "acc_2", true)).sort()).toEqual([
+      "pay_4242",
+      "pay_4243",
+      "pay_4244",
+      "pay_4245",
+      "pay_4246",
+      "pay_unprojected",
+    ]);
   });
 });
 

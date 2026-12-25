@@ -340,11 +340,15 @@ export async function getPaymentById(db: PgQueryable, paymentId: string): Promis
   return row ? mapPaymentRow(row) : null;
 }
 
-/** Payments of the order that were captured or that the processor could still capture, a declined one included. */
+/**
+ * Payments of the order that were captured or that the processor could still capture, a declined one included.
+ * `includeEnded` adds the cancelled ones and the ones whose creation was rejected.
+ */
 export async function listPaymentIdsForOrderDeadline(
   db: PgQueryable,
   orderId: string,
   buyerAccountId: string,
+  includeEnded = false,
 ): Promise<string[]> {
   const result = await db.query<{ payment_id: string }>(
     `SELECT payment_id
@@ -356,10 +360,11 @@ export async function listPaymentIdsForOrderDeadline(
      JOIN payments_payment_pages AS payment ON payment.payment_id = link.payment_id
      WHERE link.order_id = $1 AND payment.buyer_account_id = $2
        AND (
-         payment.status = ANY($3::text[])
+         $4::boolean
+         OR payment.status = ANY($3::text[])
          OR (payment.status = 'failed' AND payment.failure_code IS DISTINCT FROM 'payment_creation_rejected')
        )`,
-    [orderId, buyerAccountId, activePaymentStatuses],
+    [orderId, buyerAccountId, activePaymentStatuses, includeEnded],
   );
   return result.rows.map((row) => row.payment_id);
 }

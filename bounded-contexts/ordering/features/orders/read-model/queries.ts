@@ -689,22 +689,24 @@ export type PaymentDeadlineCancellationCandidate = PaymentDeadlineCursor &
   Readonly<{
     buyer_account_id: string;
     payment_id: string | null;
+    /** Ordering received a capture for the order and has not applied it yet. */
+    capture_received: boolean;
   }>;
 
 const pastDeadlineCandidateSelect = `SELECT
        page.order_id,
        page.buyer_account_id,
        payment_deadline.payment_id,
-       COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at)::text AS payment_deadline_at
+       COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at)::text AS payment_deadline_at,
+       EXISTS (
+         SELECT 1 FROM ordering_payment_capture_inputs AS capture
+         WHERE capture.buyer_account_id = page.buyer_account_id AND capture.order_ids ? page.order_id
+       ) AS capture_received
      FROM ordering_order_pages AS page
      LEFT JOIN ordering_payment_deadline_inputs AS payment_deadline
        ON payment_deadline.order_id = page.order_id
      WHERE page.status = 'pending-payment'
-       AND COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at) <= $1::timestamptz
-       AND NOT EXISTS (
-         SELECT 1 FROM ordering_payment_capture_inputs AS capture
-         WHERE capture.buyer_account_id = page.buyer_account_id AND capture.order_ids ? page.order_id
-       )`;
+       AND COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at) <= $1::timestamptz`;
 
 export async function listPendingPaymentOrdersPastDeadline(
   db: PgQueryable,
@@ -732,7 +734,7 @@ export async function listPendingPaymentOrdersPastDeadline(
   return { candidates, nextCursor };
 }
 
-/** The same order as it is now, or null once it is paid, cancelled or no longer past its deadline. */
+/** The same order as it is now, or null once it left pending payment or is no longer past its deadline. */
 export async function getPendingPaymentOrderPastDeadline(
   db: PgQueryable,
   params: Readonly<{ now: string; orderId: string }>,

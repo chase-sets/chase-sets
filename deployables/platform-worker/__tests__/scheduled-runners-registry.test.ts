@@ -155,10 +155,19 @@ describe("static worker job registry", () => {
     const reconcileOrderPaymentBeforeDeadline = vi.fn();
     const result = {
       checked: 3,
+      notReached: 0,
       progressed: 1,
       cancelled: 0,
       deferred: 2,
-      deferredByReason: { "payment-unverified": 1, "capture-not-recorded": 1, "payment-open": 0 },
+      deferredByReason: {
+        "payment-unverified": 1,
+        "processor-unreachable": 0,
+        "payment-open": 0,
+        "capture-not-recorded": 1,
+        "capture-not-received": 0,
+        "capture-not-applied": 0,
+        "cancel-failed": 0,
+      },
       deferredOrders: [
         { orderId: "ord_1", reason: "payment-unverified" },
         { orderId: "ord_2", reason: "capture-not-recorded" },

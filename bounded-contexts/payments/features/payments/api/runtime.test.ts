@@ -4644,7 +4644,21 @@ describe("payment runtime", () => {
     ["is authorized", { closed: false, outcome: "authorized" }, "payment-open", []],
     ["is paid just then", { closed: false, outcome: "captured" }, "captured", ["payments.payment-captured"]],
     ["gets an answer about another payment", { closed: true, outcome: "cancelled", other: true }, null, []],
-    ["cannot be reached", null, null, []],
+    ["does not close", null, null, []],
+    ["cannot be reached", { unreachable: new ProviderTimeoutError(10_000) }, "processor-unreachable", []],
+    [
+      "gets a server error",
+      { unreachable: new ProviderAdapterError("configuration", "Unavailable", 503) },
+      "processor-unreachable",
+      [],
+    ],
+    ["loses its connection", { unreachable: new TypeError("fetch failed") }, "processor-unreachable", []],
+    [
+      "is refused by itself",
+      { unreachable: new ProviderAdapterError("configuration", "No such payment", 404) },
+      null,
+      [],
+    ],
   ] as const)("ends an unpaid payment at the deadline: one that %s", async (_, closing, decision, recorded) => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const processorGateway = createProcessorGateway();
@@ -4693,6 +4707,7 @@ describe("payment runtime", () => {
     processorGateway.retrievePaymentResult.mockResolvedValue({ ...result, outcome: "pending" } as never);
     processorGateway.closePayment.mockImplementation(async () => {
       if (!closing) throw new Error("processor unavailable");
+      if ("unreachable" in closing) throw closing.unreachable;
       return {
         closed: closing.closed,
         result: {
@@ -4710,7 +4725,7 @@ describe("payment runtime", () => {
 
     expect(processorGateway.closePayment).toHaveBeenCalledExactlyOnceWith(payment.processor_payment_reference);
     expect(readAllEvents().map((event) => event.eventType)).toEqual([...attachedCreationEvents, ...recorded]);
-    if (closing?.outcome === "cancelled" && decision) {
+    if (closing && "outcome" in closing && closing.outcome === "cancelled" && decision) {
       await expect(services.reconcileOrderPaymentBeforeDeadline(order, context)).resolves.toBe("not-captured");
       expect(processorGateway.closePayment).toHaveBeenCalledTimes(1);
     }
@@ -4790,6 +4805,51 @@ describe("payment runtime", () => {
     await expect(services.reconcileOrderPaymentBeforeDeadline(order, context)).rejects.toThrow("not yet verifiable");
     await expect(services.reconcileOrderPaymentBeforeDeadline(order, context)).resolves.toBe("not-captured");
     expect(processorGateway.retrievePaymentResult).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["before the deadline", "2026-04-29T01:00:00.001Z", [], true],
+    ["at the deadline", "2026-04-29T01:00:00.000Z", [], false],
+    ["after the deadline", new Date("2026-04-29T00:59:00.000Z"), [], false],
+    // An earlier payment can have given the order more time, which only Ordering knows.
+    ["after the deadline of an order paid for before", "2026-04-29T00:59:00.000Z", ["pay_earlier"], true],
+    ["for an order without a deadline", null, [], true],
+  ] as const)("starts a payment %s only while the order can still be paid", async (_, deadline, earlier, starts) => {
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    const processorGateway = createProcessorGateway();
+    const orderInputDb = createOrderInputDb({ orderInputOverrides: { payment_deadline_at: deadline } });
+    const services = createPaymentRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: {
+        query: async (sql: string, params?: readonly unknown[]) =>
+          sql.includes("order_ids ? $1")
+            ? { rows: earlier.map((payment_id) => ({ payment_id })) }
+            : orderInputDb.query(sql, params),
+      } as never,
+      processorGateway,
+    });
+    const input = {
+      accountId: "acc_buyer" as never,
+      orderIds: ["ord_1" as never],
+      paymentMethodCategory: "card" as const,
+    };
+    vi.useFakeTimers({ now: Date.parse("2026-04-29T01:00:00.000Z"), toFake: ["Date"] });
+    try {
+      const status = await services.getCheckoutStatus(input);
+      const payment = services.createAccountPayment(
+        { ...input, marketplaceCheckoutFeeQuoteFingerprint: status.marketplace_checkout_fee.quote_fingerprint },
+        context,
+      );
+      if (starts) await expect(payment).resolves.toMatchObject({ order_ids: ["ord_1"] });
+      else {
+        await expect(payment).rejects.toThrow("The time to pay for this order has passed.");
+        expect(processorGateway.createPaymentSession).not.toHaveBeenCalled();
+        expect(readAllEvents()).toEqual([]);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("cancels direct PaymentIntent payments from Stripe webhooks and ignores session-owned intent cancellations", async () => {
