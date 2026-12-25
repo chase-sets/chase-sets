@@ -11721,14 +11721,14 @@ async fn a_label_is_bought_from_its_page_with_the_service_addresses_and_package_
         )
     };
     let form = format!(
-        "attempt={ATTEMPT}&intent=buy-label&service_level=PRIORITY{}{}&override_reason=Suite\
+        "attempt={ATTEMPT}&intent=buy-label&service_level=Priority{}{}&override_reason=Suite\
          &package_length_inches=8.5&package_width_inches=&package_height_inches=2&package_weight_ounces=x",
         address("sender"),
         address("recipient"),
     );
     pilot.send(post("/account/sales/shipments/shp_lbl", "shipper", &form, false)).await;
     let body: Value = serde_json::from_str(&center_writes(&pilot)[1].2).unwrap();
-    assert_eq!(body["serviceLevel"], "PRIORITY");
+    assert_eq!(body["serviceLevel"], "Priority");
     assert_eq!((body["senderName"].as_str(), body["senderCountry"].as_str()), (Some("Chase Sets"), Some("US")));
     assert_eq!(body["recipientStreet1"], "1 Seller Way");
     assert_eq!(body["recipientStreet2"], "", "an empty field is sent as typed");
@@ -11767,7 +11767,7 @@ async fn a_parcels_label_form_is_filled_from_the_shipments_addresses() {
     ] {
         assert!(html.contains(&format!(r#"name="{name}" value="{value}""#)), "{name}: {html}");
     }
-    assert!(html.contains(r#"<option value="USPS_GROUND_ADVANTAGE" selected>"#), "{html}");
+    assert!(html.contains(r#"<option value="GroundAdvantage" selected>"#), "{html}");
 }
 
 #[tokio::test]
@@ -11784,13 +11784,13 @@ async fn a_refused_action_on_its_page_says_why_and_keeps_what_was_typed() {
 
     // A refused label keeps every field, with the addresses open to correct.
     let form = format!(
-        "attempt={ATTEMPT}&intent=buy-label&service_level=PRIORITY&recipient_street1=9+New+Road&override_reason=Moved\
+        "attempt={ATTEMPT}&intent=buy-label&service_level=Priority&recipient_street1=9+New+Road&override_reason=Moved\
          &package_weight_ounces=12"
     );
     let (status, _, html) = pilot.send(post("/account/sales/shipments/shp_parcel", "shipper", &form, false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
     for kept in [
-        r#"<option value="PRIORITY" selected>"#,
+        r#"<option value="Priority" selected>"#,
         r#"name="recipient_street1" value="9 New Road""#,
         r#"name="package_weight_ounces" value="12""#,
         ">Moved</textarea>",
@@ -32312,6 +32312,9 @@ fn postage_api(action: &str, body: &str) -> Response {
         // Package 5 shipped a moment ago; package 6's void is not answered.
         "void" => {
             assert_eq!(sent["attempt"], "123e4567-e89b-42d3-a456-426614174666");
+            // Only a label whose page said its postage is lost is given up that way.
+            let agreed = matches!(sent["recordId"].as_str(), Some("pkg_7" | "pkg_8"));
+            assert_eq!(sent.get("withoutRefund"), agreed.then_some(&json!(true)), "{sent}");
             match sent["recordId"].as_str().expect("the package") {
                 "pkg_5" => (
                     StatusCode::CONFLICT,
@@ -32461,13 +32464,16 @@ fn postage_api(action: &str, body: &str) -> Response {
                 package
             };
             Json(json!({
-                "attempt":"123e4567-e89b-42d3-a456-426614174666","packageCount":4,"labelCount":1,"testLabelCount":1,"labelsReady":false,
+                "attempt":"123e4567-e89b-42d3-a456-426614174666","packageCount":8,"labelCount":3,"testLabelCount":1,"labelsReady":false,
                 "omittedCount":0,"sheets":[{"size":"4x6","mode":"production","count":2,"testCount":0}],
                 "packages":[
                     slip(1, json!({"canShip":true,"canVoid":true})),
                     slip(2, json!({"testLabel":true,"canVoid":true})),
                     slip(3, json!({"labelUrl":null,"void":"asking","voidNote":"We have not heard back about voiding order SHOP-83's label."})),
-                    slip(4, json!({"state":"not-bought","labelUrl":null,"void":"refunding","voidNote":"Order SHOP-84's label was voided."}))
+                    slip(4, json!({"state":"not-bought","labelUrl":null,"void":"refunding","voidNote":"Order SHOP-84's label was voided."})),
+                    slip(7, json!({"canShip":true,"canVoid":true,"voidWithoutRefund":true})),
+                    slip(8, json!({"canShip":true,"canVoid":true,"voidWithoutRefund":true,"void":"refused",
+                        "voidNote":"USPS did not take back order SHOP-88's label. You can still ship with it."}))
                 ]
             }))
             .into_response()
@@ -33025,6 +33031,16 @@ async fn a_label_the_seller_will_not_use_is_given_back_from_its_place_in_the_lis
     let gone = row(4);
     assert!(text(&gone).contains("label was voided.") && text(&gone).contains("Buy a new label"), "{gone}");
     assert!(gone.contains(&format!("/account/sales/shipments/postage?batch={batch}")) && !gone.contains("<form"), "{gone}");
+    // A letter, or a label USPS refused, is given up only after saying its postage does not come back.
+    for (number, id) in [(5, 7), (6, 8)] {
+        let lost = row(number);
+        assert!(lost.contains(&action(id)) && lost.contains(&format!("https://labels.test/{id}.pdf")), "{lost}");
+        assert_eq!(hidden(&lost, "withoutRefund"), "true");
+        let words = text(&lost);
+        assert!(words.contains("You will not get its postage back.") && words.contains("Void without a refund"), "{lost}");
+        assert!(!words.contains("wallet") && words.contains("Mark shipped"), "{lost}");
+    }
+    assert!(!live.contains("withoutRefund") && !test.contains("withoutRefund"), "{live}{test}");
     let folded = page.split("<details").find(|part| part.contains("https://labels.test/1.pdf")).expect("the packages");
     assert!(folded.split('>').next().unwrap().contains(" open"), "what became of a label is shown: {folded}");
 
@@ -33035,6 +33051,12 @@ async fn a_label_the_seller_will_not_use_is_given_back_from_its_place_in_the_lis
     let (path, anchor) = headers["location"].to_str().unwrap().split_once('#').expect("the package's place");
     assert_eq!(path, uri);
     assert!(live.contains(&format!(r#"id="{anchor}""#)), "{anchor}: {live}");
+
+    for package in ["pkg_7", "pkg_8"] {
+        let agreed = format!("{form}&withoutRefund=true");
+        let (status, _, sent) = pilot.send(post(&to(package), "shipper", &agreed, false)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{sent}");
+    }
 
     let (status, _, late) = pilot.send(post(&to("pkg_5"), "shipper", &form, false)).await;
     assert_eq!(status, StatusCode::CONFLICT, "{late}");

@@ -434,6 +434,21 @@ function mapAddressVerification(
   };
 }
 
+/** EasyPost's names, in lower case, for the USPS services Fulfillment asks for by another name. */
+const uspsServices: Readonly<Record<string, string>> = {
+  usps_ground_advantage: "groundadvantage",
+  usps_priority: "priority",
+  priority_express: "express",
+  media_mail: "mediamail",
+  usps_first: "first",
+  usps_first_class_mail: "first",
+};
+
+function uspsService(serviceLevel: string): string {
+  const name = serviceLevel.trim().toLowerCase();
+  return uspsServices[name] ?? name;
+}
+
 export function createEasyPostPostageLabelProvider(
   options: Readonly<{
     apiKey: string;
@@ -459,8 +474,31 @@ export function createEasyPostPostageLabelProvider(
     return parseEasyPostResponse<T>(response, providerMode);
   }
 
+  /** Runs a step that buys nothing, so whatever stops it leaves nothing bought. */
+  async function beforeBuying<T>(step: () => Promise<T>): Promise<T> {
+    try {
+      return await step();
+    } catch (error) {
+      const known = error instanceof PostageLabelProviderError ? error : null;
+      // A plain Error is this adapter's own check of the request; anything else is a failed connection.
+      const explained = known ?? (error instanceof Error && error.name === "Error" ? error : null);
+      throw new PostageLabelProviderError({
+        kind: known?.kind ?? "provider",
+        capability: known?.capability,
+        message: explained?.message ?? "EasyPost did not answer. Nothing was bought.",
+        providerName: "easypost",
+        providerMode,
+        nothingBought: true,
+        cause: error,
+      });
+    }
+  }
+
   /** A refund is asked for under a one-minute claim, so its calls end well inside it. */
   const refundTimeout = () => AbortSignal.timeout(15_000);
+
+  /** One lookup that never answers must not hold up the job that settles the other labels. */
+  const recoveryTimeout = () => AbortSignal.timeout(15_000);
 
   function liveModeError() {
     return new PostageLiveModeError({
@@ -473,9 +511,11 @@ export function createEasyPostPostageLabelProvider(
   async function createRatedShipment(
     request: Omit<Parameters<PostageLabelProvider["purchaseUspsLabel"]>[0], "idempotencyKey"> &
       Readonly<{ idempotencyKey: string | null }>,
+    signal?: AbortSignal,
   ) {
     const shipment = await easyPostRequest<EasyPostShipment>("/shipments", {
       method: "POST",
+      signal,
       body: JSON.stringify({
         shipment: {
           ...(request.idempotencyKey ? { reference: request.idempotencyKey } : {}),
@@ -490,9 +530,9 @@ export function createEasyPostPostageLabelProvider(
         },
       }),
     });
-    const normalizedService = request.serviceLevel.trim().toLowerCase();
+    const service = uspsService(request.serviceLevel);
     const uspsRates = (shipment.rates ?? []).filter((rate) => rate.carrier.toLowerCase() === "usps");
-    const selectedRate = uspsRates.find((rate) => rate.service.toLowerCase() === normalizedService) ?? null;
+    const selectedRate = uspsRates.find((rate) => rate.service.toLowerCase() === service) ?? null;
 
     if (!selectedRate) {
       throw providerCapabilityError(
@@ -543,10 +583,16 @@ export function createEasyPostPostageLabelProvider(
       };
     },
     async purchaseUspsLabel(request) {
-      const { shipment, selectedRate } = await createRatedShipment(request);
+      const { shipment, selectedRate } = await beforeBuying(() =>
+        createRatedShipment(request, AbortSignal.timeout(15_000)),
+      );
 
+      // Ends inside the caller's one-minute claim. Whether it bought is then for the recovery to find
+      // out. A return label is looked up only once, straight away, so its purchase waits for the answer.
+      const signal = request.subjectKind === "return-shipment" ? undefined : AbortSignal.timeout(40_000);
       const purchased = await easyPostRequest<EasyPostShipment>(`/shipments/${shipment.id}/buy`, {
         method: "POST",
+        signal,
         body: JSON.stringify({
           rate: { id: selectedRate.id },
           ...(request.insuranceAmount ? { insurance: request.insuranceAmount } : {}),
@@ -559,16 +605,34 @@ export function createEasyPostPostageLabelProvider(
     async recoverPurchasedUspsLabel(request) {
       const response = await fetchImpl(`${apiBaseUrl}/shipments/${encodeURIComponent(request.idempotencyKey)}`, {
         method: "GET",
+        signal: recoveryTimeout(),
         headers: {
           Authorization: authorization,
           "Content-Type": "application/json",
         },
       });
+      let shipment: EasyPostShipment | undefined;
       if (response.status === 404) {
-        return null;
+        // A wrong address answers 404 as well, so the account's latest purchases have to be readable
+        // and must not hold it either.
+        const recent = await easyPostRequest<{ shipments: readonly EasyPostShipment[] }>("/shipments?page_size=100", {
+          method: "GET",
+          signal: recoveryTimeout(),
+        });
+        shipment = recent.shipments.find((candidate) => candidate.reference === request.idempotencyKey);
+      } else {
+        shipment = await parseEasyPostResponse<EasyPostShipment>(response, providerMode);
+        // An answer that is no shipment, such as one cut off, does not say that nothing was bought.
+        if (typeof shipment?.id !== "string") {
+          throw new PostageLabelProviderError({
+            kind: "provider",
+            message: "EasyPost's answer about this label could not be read.",
+            providerName: "easypost",
+            providerMode,
+          });
+        }
       }
-      const shipment = await parseEasyPostResponse<EasyPostShipment>(response, providerMode);
-      if (!shipment.postage_label || !shipment.tracking_code) {
+      if (!shipment?.postage_label) {
         return null;
       }
       validateProviderInsurance(request.insuranceAmount, shipment.insurance, providerMode);
@@ -587,10 +651,9 @@ export function createEasyPostPostageLabelProvider(
       // Everything below is checked before /buy, so a refusal here has bought nothing.
       if (providerMode !== "test" || shipment.mode !== "test") throw liveModeError();
       if (shipment.postage_label) return mapBoughtShipment(shipment, providerMode);
-      const normalizedService = request.serviceLevel.trim().toLowerCase();
+      const service = uspsService(request.serviceLevel);
       const rate = (shipment.rates ?? []).find(
-        (candidate) =>
-          candidate.carrier.toLowerCase() === "usps" && candidate.service.toLowerCase() === normalizedService,
+        (candidate) => candidate.carrier.toLowerCase() === "usps" && candidate.service.toLowerCase() === service,
       );
       if (!rate) {
         throw providerCapabilityError(

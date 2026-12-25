@@ -377,31 +377,10 @@ export const browserE2eRateLimitEnv = Object.freeze({
   CHASE_SETS_RATE_LIMITS_DISABLED: "true",
 });
 
-const defaultBrowserE2ePlatformAdminEnv = Object.freeze({
+export const browserE2ePlatformAdminEnv = Object.freeze({
   PLATFORM_ADMIN_EMAIL: "browser-e2e-platform-admin@chasesets.test",
   PLATFORM_ADMIN_PASSWORD: "browser-e2e-platform-admin-password",
 });
-
-export function resolveBrowserE2ePlatformAdminEnv(environment = process.env) {
-  if (environment.CHASE_SETS_BROWSER_E2E_SYSTEM !== "corten-admin") {
-    return defaultBrowserE2ePlatformAdminEnv;
-  }
-  const shard = String(environment.BROWSER_E2E_ADMIN_SHARD ?? "").trim();
-  if (!/^\d+$/.test(shard) || Number(shard) < 1) {
-    return defaultBrowserE2ePlatformAdminEnv;
-  }
-  const suffix = `s${Number(shard)}`;
-  return Object.freeze({
-    PLATFORM_ADMIN_EMAIL: `browser-e2e-platform-admin-${suffix}@chasesets.test`,
-    PLATFORM_ADMIN_PASSWORD: `browser-e2e-platform-admin-password-${suffix}`,
-    PLATFORM_ADMIN_USER_ID: `usr_browser_e2e_${suffix}`,
-    PLATFORM_ADMIN_ACCOUNT_ID: `acc_browser_e2e_${suffix}`,
-    PLATFORM_ADMIN_MEMBERSHIP_ID: `mbr_browser_e2e_${suffix}`,
-    PLATFORM_ADMIN_CREDENTIAL_ID: `crd_browser_e2e_${suffix}`,
-  });
-}
-
-export const browserE2ePlatformAdminEnv = defaultBrowserE2ePlatformAdminEnv;
 
 export const browserE2eReadConsistencyEnv = Object.freeze({
   READ_CONSISTENCY_WAKE_BEFORE_WAIT_ENABLED: "true",
@@ -412,6 +391,9 @@ export const browserE2eProductionIngressEnv = Object.freeze({
 });
 
 export const browserE2ePlatformWorkerEnv = Object.freeze({
+  // At worker startup this refresh fetches every provider's set list from the internet and proposes a
+  // mapping for each set. The tests seed the mappings they read, and would wait for all of them to project.
+  CATALOG_PROVIDER_SCOPE_REFRESH_INTERVAL_MS: "0",
   // The support shard invokes this sweep explicitly and asserts its result.
   // Running the scheduled copy at worker startup consumes the fixtures first.
   SUPPORT_REQUEST_DEADLINE_SWEEP_INTERVAL_MS: "0",
@@ -579,7 +561,7 @@ export function applyDevTargetEnvOverrides(
         env: {
           ...definition.env,
           ...browserE2eRateLimitEnv,
-          ...resolveBrowserE2ePlatformAdminEnv(environment),
+          ...browserE2ePlatformAdminEnv,
           ...browserE2eReadConsistencyEnv,
           ...browserE2eProductionIngressEnv,
           PLATFORM_INTERNAL_AUTH_SECRET: browserE2eCortenInternalAuthSecret,

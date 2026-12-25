@@ -210,15 +210,16 @@ function collectChannelsSurfaceViolations(candidate, relativeFiles) {
   ) {
     violations.push("manual-sync-buckets");
   }
-  const absentManifestFields = [
-    "sourceRuntimeDeployables",
-    "sourceRuntimeProfiles",
-    "mcpCapabilities",
-    "accountCapabilities",
-  ];
+  const absentManifestFields = ["sourceRuntimeDeployables", "sourceRuntimeProfiles", "accountCapabilities"];
 
   for (const field of absentManifestFields) {
     if (field in candidate) violations.push(field);
+  }
+  if (
+    JSON.stringify(candidate.mcpCapabilities) !==
+    JSON.stringify({ tools: [{ name: "channels.get-sale-earnings", ownerSlice: "sale-earnings" }], resources: [] })
+  ) {
+    violations.push("mcpCapabilities");
   }
   if (
     JSON.stringify((candidate.readAfterWriteRouteInventory ?? []).map((entry) => entry.id)) !==
@@ -402,7 +403,7 @@ describe("channels-context-foundation", () => {
   it("partitions every channels DB file exactly once and excludes the same union from unit runs", () => {
     const scripts = readJson(packagePath).scripts;
     const partitions = workspaceScriptNames({ packageJson: { scripts } }, "test:db*");
-    expect(partitions).toEqual(["test:db:1", "test:db:2", "test:db:3", "test:db:4"]);
+    expect(partitions).toEqual(["test:db:1", "test:db:2"]);
     expect(scripts["test:db"]).toBe(partitions.map((name) => `pnpm run ${name}`).join(" && "));
     const dbFiles = databaseTestArguments(scripts).filter((argument) => argument.endsWith(".db.test.ts"));
     expect(dbFiles).toHaveLength(new Set(dbFiles).size);

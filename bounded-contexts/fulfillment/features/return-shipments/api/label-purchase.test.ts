@@ -220,7 +220,7 @@ function buildService(
     loadLinkageSource,
     now: () => "2026-06-02T00:00:00.000Z",
   });
-  return { service, db, provider, loadLinkageSource, readAllEvents };
+  return { service, eventStore, db, provider, loadLinkageSource, readAllEvents };
 }
 
 function eventTypes(readAllEvents: () => readonly { eventType: string }[]) {
@@ -402,6 +402,32 @@ describe("return-shipment label purchase", () => {
       context,
     );
     expect(result).toMatchObject({ outcome: "failed", failureReason: "invalid-buyer-address" });
+  });
+
+  it("leaves a request it could not store to be tried again, instead of calling it a duplicate", async () => {
+    const { service, eventStore, provider, readAllEvents } = buildService();
+    vi.spyOn(eventStore, "appendToStream").mockRejectedValueOnce(new Error("connection lost"));
+
+    await expect(service.issueReturnLabel(directive(), context)).rejects.toThrow("connection lost");
+    expect(readAllEvents()).toEqual([]);
+    expect(provider.purchaseUspsLabel).not.toHaveBeenCalled();
+
+    expect(await service.issueReturnLabel(directive(), context)).toMatchObject({ outcome: "label-ready" });
+    expect(provider.purchaseUspsLabel).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers a request the return shipment itself refuses, since trying again would not help", async () => {
+    const { service, provider } = buildService();
+    const shipByDeadlineAt = "2026-06-20T00:00:00.000Z";
+    const returnByDeadlineAt = "2026-06-10T00:00:00.000Z";
+
+    expect(await service.issueReturnLabel(directive({ shipByDeadlineAt, returnByDeadlineAt }), context)).toEqual({
+      outcome: "failed",
+      returnShipmentId: null,
+      failureReason: "duplicate-authorization",
+      failureDetail: "Return-by deadline cannot precede the ship-by deadline.",
+    });
+    expect(provider.purchaseUspsLabel).not.toHaveBeenCalled();
   });
 
   it("records a machine-readable failure fact when the provider rejects the purchase", async () => {

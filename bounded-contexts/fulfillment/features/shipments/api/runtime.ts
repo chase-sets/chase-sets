@@ -95,6 +95,7 @@ import {
 import { assertShipmentActionAllowed } from "../domain/shipment-action";
 import { buildFulfillmentCommandCenter, type FulfillmentCommandCenter } from "../read-model/command-center";
 import {
+  claimAmbiguousPostageOperation,
   claimPostageOperationForFinalization,
   claimReservedPostageOperation,
   expireInvokingPostageOperation,
@@ -106,9 +107,17 @@ import {
   recordPostageVoidOperationTerminal,
   reservePostageOperation,
   transitionPostageOperation,
+  type ClaimedPostageOperation,
   type PostageOperationAuthority,
   type PostageOperationLocator,
 } from "../read-model/postage-operation-authority";
+
+/** How long a purchase the carrier shows no label for stays open: well past any request still on its way. */
+const unknownPurchaseWaitMs = 30 * 60 * 1000;
+
+const refusedBeforeBuying = "refused-before-buying";
+const providerNotPurchased = "provider-not-purchased";
+const unboughtReasons: ReadonlySet<string> = new Set([refusedBeforeBuying, providerNotPurchased]);
 
 type ShipmentRuntimeDeps = Readonly<{
   eventStore: EventStore;
@@ -1360,6 +1369,9 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     if (operation.status === "ambiguous") {
       return new FulfillmentDomainError(`Postage label ${action} outcome is ambiguous; reconciliation is required.`);
     }
+    if (operation.status === "failed-safe" && unboughtReasons.has(operation.closed_reason ?? "")) {
+      return new FulfillmentDomainError("The carrier sold no label for this purchase. Start a new one.");
+    }
     if (operation.status === "failed-safe" && !operation.provider_invoked) {
       return new FulfillmentDomainError(
         `Postage label ${action} was closed before it reached the carrier. Start a new one.`,
@@ -1506,6 +1518,41 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
     return operation.request_json as Record<string, unknown>;
   }
 
+  /** The request keeps the addresses the label was bought with, and the shipment the ones they replaced. */
+  function addressOverrideAuditForOperation(
+    operation: PostageOperationAuthority,
+    state: FulfillmentShipmentState,
+  ): ShipmentLabelAddressOverrideAudit | null {
+    const request = postageOperationRequestRecord(operation);
+    const override = request.addressOverride;
+    if (!override || typeof override !== "object" || Array.isArray(override)) return null;
+    const { changedSide, reason, actor, timestamp } = override as Pick<
+      ShipmentLabelAddressOverrideAudit,
+      "changedSide" | "reason" | "actor" | "timestamp"
+    >;
+    const originalSenderSnapshot = normalizeAddressSnapshot(state.shippingOriginSnapshot, "Shipping origin");
+    const originalRecipientSnapshot = normalizeAddressSnapshot(
+      state.shippingDestinationSnapshot,
+      "Shipping destination",
+    );
+    return {
+      originalSenderSnapshot,
+      submittedSenderAddress:
+        changedSide === "recipient"
+          ? originalSenderSnapshot
+          : addressSnapshotFromPostage(request.sender as PostageAddress),
+      originalRecipientSnapshot,
+      submittedRecipientAddress:
+        changedSide === "sender"
+          ? originalRecipientSnapshot
+          : addressSnapshotFromPostage(request.recipient as PostageAddress),
+      changedSide,
+      reason,
+      actor,
+      timestamp,
+    };
+  }
+
   function postageProviderLabelIdForOperation(operation: PostageOperationAuthority) {
     const request = postageOperationRequestRecord(operation);
     const postageProviderLabelId = operation.provider_label_id ?? request.providerLabelId;
@@ -1547,12 +1594,6 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         loaded.state.postageProviderLabelId !== label.providerLabelId &&
         loaded.state.trackingIdentifier !== label.trackingIdentifier
       ) {
-        const request = postageOperationRequestRecord(operation);
-        const addressOverride = request.addressOverride;
-        const addressOverrideAudit =
-          addressOverride && typeof addressOverride === "object" && !Array.isArray(addressOverride)
-            ? (addressOverride as ShipmentLabelAddressOverrideAudit)
-            : null;
         await commandHandler({
           streamId: `fulfillment.shipment-${operation.subject_id}`,
           command: {
@@ -1570,7 +1611,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             postageServiceLevel: label.serviceLevel,
             postageAmountCents: label.postageAmountCents,
             postageCurrency: label.postageCurrency,
-            addressOverrideAudit,
+            addressOverrideAudit: addressOverrideAuditForOperation(operation, loaded.state),
             attachedAt: label.purchasedAt,
           },
           context,
@@ -1625,6 +1666,102 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
       completedAt: new Date().toISOString(),
     });
     return Boolean(completed);
+  }
+
+  /**
+   * Closes a purchase that is certain to have bought nothing, so the shipment can have another, and
+   * leaves the reason on the shipment. False when the claim lapsed first and nothing changed.
+   */
+  async function closeUnboughtPurchase(
+    claim: ClaimedPostageOperation,
+    from: "invoking" | "ambiguous",
+    closed: Readonly<{ reason: string; errorCode: string; message: string }>,
+    context: EventStoreContext,
+  ) {
+    const now = new Date().toISOString();
+    const operation = await transitionPostageOperation(deps.db, {
+      claim,
+      from,
+      to: "failed-safe",
+      providerInvoked: false,
+      closedReason: closed.reason,
+      completedAt: now,
+    });
+    if (!operation) return false;
+    try {
+      await commandHandler({
+        streamId: `fulfillment.shipment-${claim.subject_id}`,
+        command: {
+          type: "RecordShipmentLabelPurchaseFailed",
+          postageProviderName: claim.provider_name,
+          postageProviderMode: claim.provider_mode,
+          errorCode: closed.errorCode,
+          errorMessage: closed.message,
+          failedAt: now,
+        },
+        context,
+      });
+    } catch (error) {
+      // A shipment that no longer waits for a label has no use for the reason.
+      if (!(error instanceof FulfillmentDomainError)) throw error;
+    }
+    return true;
+  }
+
+  /** The error of a purchase that failed before anything was bought, or null when a label may exist. */
+  function unboughtPurchaseError(error: unknown) {
+    return error instanceof PostageLabelProviderError && error.nothingBought ? error : null;
+  }
+
+  /**
+   * Finds out what became of a purchase whose answer never came, by asking the carrier for the label
+   * bought with its key. It never buys: a label found is attached, and none closes the purchase once
+   * a late answer is out of the question.
+   */
+  async function settleUnknownPurchase(operation: PostageOperationAuthority) {
+    if (
+      operation.operation_kind !== "purchase-usps-label" ||
+      !operation.provider_idempotency_key ||
+      !postageLabelProvider.recoverPurchasedUspsLabel ||
+      // Another account knows nothing of it.
+      operation.provider_name !== postageLabelProvider.providerName ||
+      operation.provider_mode !== postageLabelProvider.providerMode
+    ) {
+      return "ambiguous";
+    }
+    const { insuranceAmount } = postageOperationRequestRecord(operation);
+    const label = await postageLabelProvider.recoverPurchasedUspsLabel({
+      idempotencyKey: operation.provider_idempotency_key,
+      insuranceAmount: typeof insuranceAmount === "string" ? insuranceAmount : null,
+    });
+    if (!label && Date.now() - new Date(operation.updated_at).getTime() < unknownPurchaseWaitMs) return "ambiguous";
+    const claim = await claimAmbiguousPostageOperation(deps.db, operation);
+    if (!claim) return "pending";
+    if (!label) {
+      const closed = await closeUnboughtPurchase(
+        claim,
+        "ambiguous",
+        {
+          reason: providerNotPurchased,
+          errorCode: "postage_not_purchased",
+          message: "The carrier sold no label for this purchase. You can try again.",
+        },
+        systemContextForOperation(operation),
+      );
+      return closed ? "closed" : "pending";
+    }
+    const succeeded = await transitionPostageOperation(deps.db, {
+      claim,
+      from: "ambiguous",
+      to: "provider-succeeded",
+      providerInvoked: true,
+      providerShipmentId: label.providerShipmentId,
+      providerLabelId: label.providerLabelId,
+      trackingIdentifier: label.trackingIdentifier,
+      providerResult: label,
+    });
+    if (!succeeded) return "pending";
+    return (await finalizeAuthoritativePostageOperation(succeeded, succeeded as never)) ? "effect-applied" : "pending";
   }
 
   async function invokeReservedPostageOperation(operation: PostageOperationAuthority, state: FulfillmentShipmentState) {
@@ -1688,7 +1825,19 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             : String(request.trackingIdentifier),
         providerResult,
       });
-    } catch {
+    } catch (error) {
+      const unbought = operation.operation_kind === "purchase-usps-label" ? unboughtPurchaseError(error) : null;
+      if (
+        unbought &&
+        (await closeUnboughtPurchase(
+          claim,
+          "invoking",
+          { reason: refusedBeforeBuying, errorCode: unbought.name, message: unbought.message },
+          systemContextForOperation(operation),
+        ))
+      ) {
+        return null;
+      }
       await transitionPostageOperation(deps.db, {
         claim,
         from: "invoking",
@@ -2314,7 +2463,17 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           sellerAccountId: params.sellerAccountId,
           shipmentId: params.shipmentId,
           target: targetKey,
-          request: authoritativeRequest,
+          // The override's time is this attempt's. The same purchase asked again is not another one.
+          request: {
+            ...authoritativeRequest,
+            addressOverride: addressOverrideAudit
+              ? {
+                  changedSide: addressOverrideAudit.changedSide,
+                  reason: addressOverrideAudit.reason,
+                  actor: addressOverrideAudit.actor,
+                }
+              : null,
+          },
         });
         const priorOperation = await findPostageOperationByDigest(deps.db, {
           tenantId,
@@ -2374,7 +2533,7 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
                   postageServiceLevel: label.serviceLevel,
                   postageAmountCents: label.postageAmountCents,
                   postageCurrency: label.postageCurrency,
-                  addressOverrideAudit,
+                  addressOverrideAudit: addressOverrideAuditForOperation(operation, loaded.state),
                   attachedAt: label.purchasedAt,
                 },
                 context,
@@ -2429,7 +2588,19 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
             recipient,
             package: labelPackage,
           });
-        } catch {
+        } catch (error) {
+          const unbought = unboughtPurchaseError(error);
+          if (
+            unbought &&
+            (await closeUnboughtPurchase(
+              claim,
+              "invoking",
+              { reason: refusedBeforeBuying, errorCode: unbought.name, message: unbought.message },
+              context,
+            ))
+          ) {
+            throw new FulfillmentDomainError(unbought.message);
+          }
           await transitionPostageOperation(deps.db, {
             claim,
             from: "invoking",
@@ -2641,7 +2812,8 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           const applied = await finalizeAuthoritativePostageOperation(claim, claim);
           return { outcome: applied ? "effect-applied" : "pending" };
         }
-        return { outcome: operation.status === "ambiguous" ? "ambiguous" : "effect-applied" };
+        if (operation.status === "ambiguous") return { outcome: await settleUnknownPurchase(operation) };
+        return { outcome: "effect-applied" };
       } catch (error) {
         if (error instanceof ShipmentHistoryPoisonedError) {
           await quarantineShipmentTenantBinding(deps.db, {

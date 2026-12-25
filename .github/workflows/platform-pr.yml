@@ -683,7 +683,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ac4-playwright
           PLAYWRIGHT_INSTALL_SITE: platform-pr-synthetic-capture
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
         run: |
           set -euo pipefail
           test -n "$AC4_SOURCE_SHA"
@@ -747,7 +746,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/catalog-uat-playwright
           PLAYWRIGHT_INSTALL_SITE: platform-pr-catalog-uat-synthetic
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run the spec's synthetic tests
@@ -850,7 +848,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
           PLAYWRIGHT_INSTALL_SITE: platform-pr-corten-marketplace-browser
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run the kept marketplace specs against the Corten marketplace
@@ -895,20 +892,17 @@ jobs:
             done
 
   # The kept admin browser specs against the Corten admin, which serves production admin: the Corten admin
-  # binary behind the same ingress shape as production, with the platform API, worker and seed. Sharded
-  # three ways, since the specs run serially in CI. Same image and Rust cache key as the pilot check.
+  # binary behind the same ingress shape as production, with the platform API, worker and seed. One job
+  # with no shards: building and booting the stack takes several times as long as running the specs.
+  # Same image and Rust cache key as the pilot check.
   corten-admin-browser:
-    name: Corten Admin Browser Tests (${{ matrix.shard }}/3)
+    name: Corten Admin Browser Tests
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     permissions:
       contents: read
     needs: change-scope
     if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_admin_browser_required == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -978,7 +972,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
           PLAYWRIGHT_INSTALL_SITE: platform-pr-corten-admin-browser
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run the kept admin specs against the Corten admin
@@ -987,7 +980,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
           CHASE_SETS_BROWSER_E2E_SYSTEM: corten-admin
-          BROWSER_E2E_ADMIN_SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
           pnpm exec playwright test \
@@ -1012,7 +1004,7 @@ jobs:
             deployables/corten-pilot/e2e/admin/platform-projection-operations.spec.ts \
             deployables/corten-pilot/e2e/admin/support-platform-feedback.spec.ts \
             deployables/corten-pilot/e2e/admin/support-requests.spec.ts \
-            --project=admin-web-chromium --project=admin-web-tablet --shard=${{ matrix.shard }}/3
+            --project=admin-web-chromium --project=admin-web-tablet
 
       - name: Publish Playwright flake report
         if: ${{ !cancelled() && steps.specs.outcome != 'skipped' }}
@@ -1021,7 +1013,7 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/publish-playwright-flake-report
         with:
-          lane: corten-admin-${{ matrix.shard }}
+          lane: corten-admin
 
       # The job uploads no raw Playwright artifacts (scripts/playwright-artifact-upload-fence.mjs), so a
       # failed run prints each failed test's page snapshot instead: what the pilot drew, by role and text.
@@ -1112,7 +1104,6 @@ jobs:
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-cache.outputs.path }}
           PLAYWRIGHT_INSTALL_SITE: platform-pr-corten-public-browser
-          PLAYWRIGHT_INSTALL_POLICY: single-attempt
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run the kept public specs against the Corten public app
@@ -1178,7 +1169,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      actions: read
     timeout-minutes: 25
     needs: change-scope
     if: needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.e2e_tests_required == 'true'
@@ -1234,10 +1224,7 @@ jobs:
         timeout-minutes: 10
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ steps.e2e-browser-cache.outputs.path }}
-          PLAYWRIGHT_INSTALL_POLICY: e2e-acquisition
-          PLAYWRIGHT_INSTALL_JOB_NAME: E2E Tests (${{ matrix.suite_batch }})
-          GH_TOKEN: ${{ github.token }}
-          BOUNDARY_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PLAYWRIGHT_INSTALL_SITE: platform-pr-e2e
         run: node scripts/playwright-chromium-install.mjs
 
       - name: Run marketplace e2e suites
