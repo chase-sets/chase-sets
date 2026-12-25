@@ -91,13 +91,11 @@
   }
 }
 
-/* Update totals and its notice show once the page's script marks a changed field. The banner's
-   own selector is named so it outranks `.banner`'s display, which comes later in this file. */
-.stale-only,
-.banner.stale-only {
+/* Update totals and its notice show once the page's script marks a changed field. */
+.stale-only {
   display: none;
 }
-[data-stale] .banner.stale-only {
+[data-stale] .stale-only {
   display: grid;
 }
 [data-stale] button.stale-only {
@@ -133,41 +131,6 @@
 .lost {
   justify-items: start;
   max-width: 40rem;
-}
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-2);
-}
-.banner p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-/* A result notice's heading (marketplace's `CheckoutAttemptResultNotice`), sized as the banner's
-   other strong line. */
-.banner h2 {
-  margin: 0;
-  font-size: 1rem;
-  overflow-wrap: anywhere;
-}
-.banner[data-tone="info"] {
-  background: var(--color-info-soft, var(--color-surface-2));
-}
-.banner[data-tone="success"] {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-}
-.banner[data-tone="warning"] {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-.banner[data-tone="danger"] {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
 }
 .drawn {
   min-width: 0;

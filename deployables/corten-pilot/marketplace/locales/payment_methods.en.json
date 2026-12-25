@@ -51,7 +51,7 @@
   "step.payment.marketplace": "Payment | Marketplace",
   "step.payment.needs.attention": "Payment needs attention",
   "step.payment.has.not.started": "Your payment has not started.",
-  "step.payment.not.found": "Payment not found.",
+  "step.payment.not.found": "Payment not found",
   "step.payment.not.found.description": "We could not find this payment. It may have expired, moved to another account, or already been replaced.",
   "step.payment.preparing": "Preparing payment",
   "step.payment.preparing.description": "We are getting your secure payment ready. Refresh in a moment and your payment details should appear.",

@@ -3,7 +3,10 @@
 //! the ids the addition is made with. Its own stylesheet, so a page that patches it in from another
 //! area's handler (search, from `POST /items/{slug}`) has its rules.
 use corten::prelude::*;
-use platform::buttons::{outline, primary};
+use platform::{
+    buttons::{outline, primary},
+    callout::Callout,
+};
 
 use crate::{
     saving::{self, SaveInput, SaveState},
@@ -80,8 +83,8 @@ pub fn SaveDialog<'a>(
                                     <input type="hidden" name={saving::field::FROM} value={from}>
                                 }
                                 if let Some(message) = message {
-                                    <div class={Banner} role="alert">
-                                        <p class={(Strong, Error)}>{t.saved_error_title()}</p>
+                                    <div class={Callout::DANGER} role="alert">
+                                        <p class={Strong}>{t.saved_error_title()}</p>
                                         <p>{message}</p>
                                     </div>
                                 }
@@ -157,8 +160,8 @@ pub fn SaveDialog<'a>(
                             </form>
                         }
                         _ => {
-                            <div class={Banner} role="alert">
-                                <p class={(Strong, Error)}>{t.saved_error_title()}</p>
+                            <div class={Callout::WARNING} role="alert">
+                                <p class={Strong}>{t.saved_error_title()}</p>
                                 <p>{t.saved_error_description()}</p>
                             </div>
                         }

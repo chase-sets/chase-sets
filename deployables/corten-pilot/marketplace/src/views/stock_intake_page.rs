@@ -4,6 +4,7 @@
 //! moves to the next one. One cost for all the cards is checked on a page of its own before they are added.
 use corten::prelude::*;
 use platform::{
+    callout::Callout,
     glyphs,
     ui::{
         button::{Button, ButtonSize, ButtonVariant},
@@ -66,7 +67,7 @@ pub fn StockIntakePage<'a>(p: Pilot, screen: &'a IntakeScreen) -> impl Patch {
                 <p class={Muted}>{p.stock_intake_hint()}</p>
             </header>
             <div role="status">
-                if let Some(said) = said(p, screen.notice.as_ref(), &screen.unsure) { <p class={Warning}>{said}</p> }
+                if let Some(said) = said(p, screen.notice.as_ref(), &screen.unsure) { <p class={Callout::WARNING}>{said}</p> }
             </div>
             if screen.sell {
                 <p>
@@ -120,7 +121,7 @@ pub fn StockIntakeReview<'a>(p: Pilot, screen: &'a ReviewScreen) -> impl Patch {
                 if screen.unsure.is_empty() { <p class={Muted}>{p.stock_intake_not_yet()}</p> }
             </header>
             <div role="status">
-                if let Some(said) = said(p, screen.notice.as_ref(), &screen.unsure) { <p class={Warning}>{said}</p> }
+                if let Some(said) = said(p, screen.notice.as_ref(), &screen.unsure) { <p class={Callout::WARNING}>{said}</p> }
             </div>
             <form class={Form} method="post" action={url::AddStock::default()} data-patch>
                 {SubmitKey::field(f.key)}

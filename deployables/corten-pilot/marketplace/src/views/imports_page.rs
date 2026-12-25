@@ -33,6 +33,7 @@ use crate::{
     text::{ImportsMsg, InventoryMsg, Pilot},
 };
 use platform::{
+    callout::Callout,
     glyphs,
     surface::{Elevation, Surface},
     ui::{
@@ -183,7 +184,7 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
             </header>
             <div class={Notices} role="status" aria-live="polite">
                 if let Some(error) = &screen.upload.error {
-                    <div class={Notice} data-tone="danger" role="alert">
+                    <div class={Callout::DANGER} role="alert">
                         <p class={Strong}>
                             {if screen.upload.ebay_conflict { t.page_ebay_conflict() } else { t.page_import_failed() }}
                         </p>
@@ -218,13 +219,13 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                     </div>
                 }
                 if screen.pending {
-                    <div class={Notice} data-tone="info">
+                    <div class={Callout::INFO}>
                         <p class={Strong}>{t.page_import_still_updating()}</p>
                         <p class={Muted}>{t.route_import_batch_still_updating()}</p>
                     </div>
                 }
                 if let Some(job) = &screen.job {
-                    <div class={Notice} data-tone={if job.failed { "danger" } else { "info" }}>
+                    <div class={if job.failed { Callout::DANGER } else { Callout::INFO }}>
                         <p class={Strong}>{if job.failed { t.page_import_failed() } else { t.page_import_job_running() }}</p>
                         <p class={Muted}>{job_message(t, p, job, detail.is_some())}</p>
                         // A failed job's address keeps every write waiting, so the way on leaves it.
@@ -264,7 +265,7 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                     </div>
                 }
                 if screen.locations_unavailable {
-                    <div class={Notice} data-tone="warning">
+                    <div class={Callout::WARNING}>
                         <p class={Strong}>{m.list_storage_location()}</p>
                         <p class={Muted}>{p.imports_locations_unavailable()}</p>
                         <p>
@@ -275,7 +276,7 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                     </div>
                 }
                 if screen.batches_unavailable {
-                    <div class={Notice} data-tone="warning">
+                    <div class={Callout::WARNING}>
                         <p class={Strong}>{t.page_recent_imports()}</p>
                         <p class={Muted}>{p.imports_batches_unavailable()}</p>
                         <p>
@@ -287,7 +288,7 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                 }
             </div>
             if expired {
-                <div class={Notice} data-tone="warning">
+                <div class={Callout::WARNING}>
                     <p class={Strong}>{t.import_expired_title()}</p>
                     <p class={Muted}>{t.import_expired_description()}</p>
                 </div>
@@ -531,7 +532,7 @@ fn Review<'a>(
         >
             <h2 id="import-review-title" class={PartTitle}>{t.page_review_batch()}</h2>
             if let Some(first) = open.first() {
-                <div class={(Notice, Attention)} data-tone="warning">
+                <div class={(Callout::WARNING, Attention)}>
                     <p class={Strong}>
                         if open.len() == 1 { {p.imports_row_needs_you()} } else { {t.page_rows_need_you(open.len())} }
                     </p>
@@ -844,12 +845,12 @@ fn LiveCheck<'a>(
                 <h2 id="import-check-title" class={PartTitle}>{p.imports_shadow_title()}</h2>
                 <span class={Small}>{p.imports_shadow_checked(&clock.moment(&shadow.captured_at))}</span>
             </div>
-            <div class={Notice} data-tone="info">
+            <div class={Callout::INFO}>
                 <p class={Strong}>{p.imports_shadow_nothing_applied()}</p>
                 <p class={Muted}>{p.imports_shadow_explain()}</p>
             </div>
             if !live {
-                <div class={Notice} data-tone="warning">
+                <div class={Callout::WARNING}>
                     <p class={Strong}>{p.imports_shadow_replaced()}</p>
                     <p>
                         <a
@@ -862,7 +863,7 @@ fn LiveCheck<'a>(
                 </div>
             }
             if let Some((title, hint)) = incomplete {
-                <div class={Notice} data-tone="warning" data-check="incomplete">
+                <div class={Callout::WARNING} data-check="incomplete">
                     <p class={Strong}>{title}</p>
                     <p class={Muted}>{hint}</p>
                     // A later check is a new batch: the recent imports are where it shows up.
@@ -878,7 +879,7 @@ fn LiveCheck<'a>(
                     }
                 </div>
             } else if !done && live {
-                <div class={Notice} data-tone="info">
+                <div class={Callout::INFO}>
                     <p class={Muted}>{p.imports_shadow_checking()}</p>
                 </div>
             }
@@ -894,7 +895,7 @@ fn LiveCheck<'a>(
             }
         </section>
         if done && live && held > 0 {
-            <div class={(Notice, Attention, Stacked)} data-tone="warning">
+            <div class={(Callout::WARNING, Attention, Stacked)}>
                 <p class={Strong}>{p.imports_shadow_held(held)}</p>
                 <p class={Muted}>{p.imports_shadow_held_hint()}</p>
                 <p>
@@ -905,7 +906,7 @@ fn LiveCheck<'a>(
             </div>
         }
         if done && live && errors > 0 {
-            <div class={Notice} data-tone="danger" data-check="errors">
+            <div class={Callout::DANGER} data-check="errors">
                 <p class={Strong}>{p.imports_shadow_errors_title(errors)}</p>
                 <p class={Muted}>{p.imports_shadow_errors_hint()}</p>
                 if !listed {

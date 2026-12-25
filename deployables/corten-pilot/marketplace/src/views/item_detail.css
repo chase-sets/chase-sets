@@ -70,7 +70,7 @@
   gap: var(--space-1);
   min-width: 0;
 }
-.summary .banner,
+.added,
 .summary .save:has(.error) {
   grid-column: 1/-1;
 }
@@ -277,10 +277,11 @@
     color: var(--foreground);
   }
 }
+/* The others keep a 1px border here, so the chosen one needs more than the kit's 1px outline. */
 @media (forced-colors: active) {
-  .market-col > .intent-links > a[aria-current="page"] {
-    outline: 1px solid CanvasText;
-    outline-offset: -1px;
+  .market-col > .intent-links > a[aria-current="page"]:not(:focus-visible) {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
   }
 }
 .market-col {
@@ -392,15 +393,6 @@
   margin: 0;
   font-size: 0.875rem;
   font-weight: 600;
-}
-.banner {
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-warning);
-  border-radius: var(--radius-md);
-  background: var(--color-warning-soft);
-}
-.banner p {
-  margin: 0;
 }
 .card {
   display: grid;
@@ -737,12 +729,6 @@
   color: var(--color-danger);
   font-weight: 600;
   overflow-wrap: anywhere;
-}
-.added {
-  display: grid;
-  gap: var(--space-2);
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
 }
 .resend {
   display: flex;

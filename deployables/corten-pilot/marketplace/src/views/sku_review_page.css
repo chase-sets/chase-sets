@@ -81,17 +81,6 @@
 .pending {
   color: var(--color-primary);
 }
-.saved,
-.warning {
-  border-radius: var(--radius-md);
-  padding: var(--space-3);
-}
-.saved {
-  background: var(--color-success-soft);
-}
-.warning {
-  background: var(--color-warning-soft);
-}
 .card-title,
 .part-title {
   font: 600 1.1875rem/1.25 var(--font-display);

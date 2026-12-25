@@ -230,6 +230,7 @@ pub const COMPONENTS: &[Component] = &[
     Badge,
     platform::ui::card::Card,
     platform::ui::alert::Alert,
+    platform::callout::Callout,
     platform::ui::field::Field,
     RecoveryState,
     platform::ui::orientation::OrientationRail,

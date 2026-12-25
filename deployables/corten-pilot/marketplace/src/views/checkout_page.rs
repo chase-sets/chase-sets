@@ -34,6 +34,7 @@ use crate::{
 };
 use platform::{
     buttons::{outline, primary},
+    callout::Callout,
     ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
@@ -246,23 +247,23 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                             <Stepper t={t} p={p} screen={screen} />
                         }
                         if let Some(error) = &screen.error {
-                            <div class={Banner} data-tone="danger" role="alert" data-checkout-error>
+                            <div class={Callout::DANGER} role="alert" data-checkout-error>
                                 <p class={Strong}>{t.page_checkout_issue()}</p>
                                 <p>{error}</p>
                             </div>
                         } else if screen.expired {
-                            <div class={Banner} data-tone="danger" role="alert" data-checkout-error>
+                            <div class={Callout::DANGER} role="alert" data-checkout-error>
                                 <p class={Strong}>{t.recovery_checkout_handoff_expired()}</p>
                                 <p>{t.recovery_checkout_handoff_expired_description()}</p>
                             </div>
                         } else if screen.preview_missing {
-                            <div class={Banner} data-tone="danger" role="alert" data-checkout-error>
+                            <div class={Callout::DANGER} role="alert" data-checkout-error>
                                 <p class={Strong}>{t.page_checkout_issue()}</p>
                                 <p>{t.route_fulfillment_preview_temporarily_unavailable()}</p>
                             </div>
                         }
                         if screen.ambiguous {
-                            <section class={Banner} data-tone="warning" aria-labelledby="checkout-confirmation-result">
+                            <section class={Callout::WARNING} aria-labelledby="checkout-confirmation-result">
                                 <h2 class={Strong} id="checkout-confirmation-result">{t.page_confirmation_ambiguous_title()}</h2>
                                 <p role="status">{t.page_confirmation_ambiguous_description()}</p>
                                 <p>
@@ -366,19 +367,21 @@ fn step_state(p: Pilot, status: &str) -> StepState<'static> {
 /// script shows once a field changes.
 #[component(css = CheckoutPage)]
 fn PageNotice<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
-    let notice: Option<(&str, String, &str)> = screen.notice.as_ref().map(|n| match n {
-        Notice::CartReview(count) => {
-            (t.page_checkout_needs_cart_review(), t.page_checkout_needs_cart_review_items(*count as u64).to_string(), "warning")
-        }
+    let notice: Option<(&str, String, Callout)> = screen.notice.as_ref().map(|n| match n {
+        Notice::CartReview(count) => (
+            t.page_checkout_needs_cart_review(),
+            t.page_checkout_needs_cart_review_items(*count as u64).to_string(),
+            Callout::WARNING,
+        ),
         Notice::FulfillmentChanged(reasons) => (
             t.page_fulfillment_changed(),
             reasons.clone().unwrap_or_else(|| t.page_fulfillment_changed_description().to_owned()),
-            "warning",
+            Callout::WARNING,
         ),
         Notice::QuoteRequired => {
-            (t.page_payment_quote_required(), t.page_payment_quote_required_description().to_owned(), "info")
+            (t.page_payment_quote_required(), t.page_payment_quote_required_description().to_owned(), Callout::INFO)
         }
-        Notice::ReviewUpdated => (t.page_review_updated(), t.page_review_updated_description().to_owned(), "success"),
+        Notice::ReviewUpdated => (t.page_review_updated(), t.page_review_updated_description().to_owned(), Callout::SUCCESS),
         Notice::FastCheckout { address, method } => (
             t.page_fast_checkout_ready(),
             t.page_fast_checkout_ready_description(crate::text::checkout_msg::PageFastCheckoutReadyDescription {
@@ -386,7 +389,7 @@ fn PageNotice<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                 payment_method_category: method,
             })
             .to_string(),
-            "success",
+            Callout::SUCCESS,
         ),
         Notice::SavedPayment { address, method } => (
             t.page_saved_payment_step_ready(),
@@ -395,15 +398,15 @@ fn PageNotice<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                 payment_method_category: method,
             })
             .to_string(),
-            "info",
+            Callout::INFO,
         ),
         Notice::SavedAddress(address) => {
-            (t.page_saved_address_ready(), t.page_saved_address_ready_description(address).to_string(), "info")
+            (t.page_saved_address_ready(), t.page_saved_address_ready_description(address).to_string(), Callout::INFO)
         }
     });
     html! {
         if let Some((title, description, tone)) = notice {
-            <div class={(Banner, Drawn)} data-tone={tone} role="status" data-checkout-notice>
+            <div class={(tone, Drawn)} role="status" data-checkout-notice>
                 <p class={Strong}>{title}</p>
                 <p>{description}</p>
                 if matches!(screen.notice, Some(Notice::CartReview(_))) {
@@ -412,7 +415,7 @@ fn PageNotice<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
             </div>
         }
         if !screen.offer {
-            <div class={(Banner, StaleOnly)} data-tone="warning" role="status" data-checkout-stale>
+            <div class={(Callout::WARNING, StaleOnly)} role="status" data-checkout-stale>
                 <p class={Strong}>{t.page_totals_need_refresh()}</p>
                 <p>{t.page_totals_need_refresh_description()}</p>
             </div>
@@ -599,13 +602,13 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, pm: PaymentMsg, screen: &'a Screen) -> i
                     </label>
                     match estimate(t, screen) {
                         Some(summary) => {
-                            <div class={Banner} data-tone="info">
+                            <div class={Callout::INFO}>
                                 <p class={Strong}>{t.page_delivery_estimate()}</p>
                                 <p>{summary}</p>
                             </div>
                         }
                         None => {
-                            <div class={Banner} data-tone="info">
+                            <div class={Callout::INFO}>
                                 <p class={Strong}>{t.page_shipping_after_address()}</p>
                                 <p>{t.page_shipping_after_address_description()}</p>
                             </div>
@@ -678,7 +681,7 @@ fn PaymentPart<'a>(t: CheckoutMsg, pm: PaymentMsg, screen: &'a Screen) -> impl R
     let f = CheckoutForm::FIELDS;
     let retry = html! {
         if screen.wallet_unavailable {
-            <div class={Banner} data-tone="warning" role="status">
+            <div class={Callout::WARNING} role="status">
                 <p class={Strong}>{t.page_wallet_unavailable()}</p>
                 <p>{t.page_wallet_unavailable_description()}</p>
                 <p>
@@ -738,7 +741,7 @@ fn PaymentPart<'a>(t: CheckoutMsg, pm: PaymentMsg, screen: &'a Screen) -> impl R
                 }
                 // With a quote the total is on the page, so there is nothing more to say.
                 if screen.payment.is_none() {
-                    <div class={Banner} data-tone="info">
+                    <div class={Callout::INFO}>
                         <p class={Strong}>{t.page_payment_review_next()}</p>
                         if let Some(w) = &screen.wallet {
                             <p>
@@ -777,7 +780,7 @@ fn CardEntry<'a>(pm: PaymentMsg, card: &'a DeferredCard) -> impl Render {
                 ></div>
             </div>
             <noscript><p class={Muted}>{pm.stripe_can_only_load_in_the()}</p></noscript>
-            <div ref={error} class={Banner} data-tone="danger" role="alert" hidden>
+            <div ref={error} class={Callout::DANGER} role="alert" hidden>
                 <p class={Strong}>{pm.payment_issue()}</p>
                 <p ref={error_text}></p>
             </div>
@@ -977,7 +980,7 @@ fn Contact<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
     };
     html! {
         if screen.contact_unavailable() {
-            <div class={Banner} data-tone="warning" role="status" data-checkout-contact-unavailable>
+            <div class={Callout::WARNING} role="status" data-checkout-contact-unavailable>
                 <p class={Strong}>{t.page_contact_unavailable_title()}</p>
                 <p>{t.page_contact_unavailable_description()}</p>
             </div>
@@ -1017,7 +1020,7 @@ fn Contact<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                     <a class={outline()} href={href}>{t.page_contact_sign_in()}</a>
                 }
                 if problem == Some(ContactProblem::RetryLater) {
-                    <div class={Banner} data-tone="warning" role="status">
+                    <div class={Callout::WARNING} role="status">
                         <p>{t.page_contact_retry_later()}</p>
                     </div>
                 }
@@ -1025,7 +1028,7 @@ fn Contact<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
         } else {
             <input type="hidden" name={f.shipping_email} value={email}>
             if screen.contact_locked {
-                <div class={Banner} data-tone="info" role="status">
+                <div class={Callout::INFO} role="status">
                     <p>{t.page_contact_locked()}</p>
                 </div>
             }
@@ -1089,7 +1092,7 @@ fn Confirmation<'a>(t: CheckoutMsg, screen: &'a Screen, payment: &'a str, copy: 
             if screen.contact_unavailable() {
                 // As marketplace's page withholds the handoff (`paymentHandoffAvailable`): the payment
                 // stays where it is until the guest's contact can be read again.
-                <div class={Banner} data-tone="warning" role="status" data-checkout-contact-unavailable>
+                <div class={Callout::WARNING} role="status" data-checkout-contact-unavailable>
                     <p class={Strong}>{t.page_contact_unavailable_title()}</p>
                     <p>{t.page_contact_unavailable_description()}</p>
                 </div>
