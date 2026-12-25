@@ -4940,6 +4940,11 @@ export const helpArticles = [
       },
       {
         level: 2,
+        id: "rows-that-have-sold-out",
+        text: "Rows that have sold out",
+      },
+      {
+        level: 2,
         id: "reprice-listings-in-bulk",
         text: "Reprice listings in bulk",
       },
@@ -5092,7 +5097,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ", ",
+              value: " and ",
             },
             {
               type: "code",
@@ -5100,7 +5105,8 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ", and ",
+              value:
+                ". An unedited TCGplayer pricing export brings in stock only. To start draft listings too, use a file with ",
             },
             {
               type: "code",
@@ -5108,7 +5114,39 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " when you want stock, condition, and a starting listing price carried into review.",
+              value: " and a ",
+            },
+            {
+              type: "code",
+              value: "Currency",
+            },
+            {
+              type: "text",
+              value: " column with a code such as ",
+            },
+            {
+              type: "code",
+              value: "USD",
+            },
+            {
+              type: "text",
+              value: ", and without the export's ",
+            },
+            {
+              type: "code",
+              value: "TCGplayer Id",
+            },
+            {
+              type: "text",
+              value: " and ",
+            },
+            {
+              type: "code",
+              value: "Add to Quantity",
+            },
+            {
+              type: "text",
+              value: " columns.",
             },
           ],
           [
@@ -5184,7 +5222,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ". If a row includes a listing price, its currency and a quantity cap, the import can create a ",
+              value: ". A row with stock, a price and its currency also gets a ",
             },
             {
               type: "strong",
@@ -5192,7 +5230,8 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " listing alongside the inventory item. Publishing is a separate action in ",
+              value:
+                " listing. A row without a price changes stock only. A row with stock and a price but no currency is not imported, and the review shows why. Publishing is a separate action in ",
             },
             {
               type: "link",
@@ -5300,6 +5339,14 @@ export const helpArticles = [
             },
             {
               type: "text",
+              value: ", ",
+            },
+            {
+              type: "code",
+              value: "Currency",
+            },
+            {
+              type: "text",
               value: ", and ",
             },
             {
@@ -5308,7 +5355,15 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: ".",
+              value: ". A price needs its currency, such as ",
+            },
+            {
+              type: "code",
+              value: "USD",
+            },
+            {
+              type: "text",
+              value: "; a row without a price brings in stock only.",
             },
           ],
           [
@@ -5372,6 +5427,36 @@ export const helpArticles = [
               value: ". The import does not silently publish an eBay row as a Chase Sets listing.",
             },
           ],
+        ],
+      },
+      {
+        type: "heading",
+        level: 2,
+        id: "rows-that-have-sold-out",
+        text: "Rows that have sold out",
+        content: [
+          {
+            type: "text",
+            value: "Rows that have sold out",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "With ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              ", a row with quantity 0 sets that item's stock to 0, with or without a price, unless an order or hold is using some of it. It never creates a draft listing. If you already have a listing for that stock, buyers can no longer buy it.",
+          },
         ],
       },
       {

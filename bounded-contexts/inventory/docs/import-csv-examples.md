@@ -60,6 +60,27 @@ tcg_sku_pikachu_jungle_nm,Pikachu,Jungle,Near Mint,5,8.50,USD,box-a-002
 
 `TCGplayer SKU` maps to a Chase Sets product, including the selected options. `Product ID` maps only to the Catalog Item, so rows resolved by Product ID still need option values from the file or review before they can become inventory.
 
+## Marketplace Files: Stock, Price And Drafts
+
+These rules apply to TCGplayer, eBay, Shopify, Whatnot and CardTrader files, except a TCGplayer Live export, which only ever changes stock. A Chase Sets CSV asks for a draft with its own listing columns, so it keeps requiring `listingPriceAmount`, `listingPriceCurrencyCode` and `listingQuantityCap` together.
+
+| Row | Result |
+| --- | --- |
+| Stock, a price and a currency | Changes stock and creates a draft listing. The file's quantity is the listing's quantity cap. |
+| No price | Changes stock only. A currency on its own is ignored. |
+| Quantity 0 with `replace`, with or without a price | Sets stock to 0 and creates no draft. The price stays as source evidence. |
+| A negative quantity with `add`, with or without a price | Removes stock and creates no draft. The price stays as source evidence. |
+| Stock and a price, but a missing or invalid currency | Rejected. The message names the currency; imports never guess one. |
+
+```csv
+Item number,Available quantity,Current price,Currency
+123456789012,3,10.00,USD
+123456789013,4,,
+123456789014,0,10.00,USD
+```
+
+With `replace`, the first row creates a draft, the second changes stock only, and the third sets stock to 0.
+
 ## Quantity Modes
 
 - `add` treats `totalQuantity` as a signed adjustment.

@@ -60,6 +60,7 @@ import {
   type InventoryImportSourceKey,
   type NormalizedInventoryImportRow,
 } from "../domain/import-source-adapters";
+import { getInventoryImportSourceProfile } from "../domain/import-source-profiles";
 import {
   censusImportCommitParent,
   type InventoryImportCommitCensusRow,
@@ -917,6 +918,7 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
     accountId: AccountId,
     row: NormalizedInventoryImportRow,
     quantityMode: InventoryImportQuantityMode,
+    sourceKey: InventoryImportSourceKey | undefined,
     manualSelection?: readonly InventorySelectedOptionEntry[],
   ): Promise<ValidatedImportRow> {
     const errors: string[] = [];
@@ -1115,9 +1117,15 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
       errors.push("acquisitionCostCurrencyCode must be an uppercase three-letter ISO-4217 code.");
     }
     const acquisitionOccurredAt = optionalAcquisitionOccurredAt(clean(values.acquisitionOccurredAt), errors);
-    const listingPriceValue = clean(values.listingPriceAmount);
-    const listingCurrencyValue = clean(values.listingPriceCurrencyCode) ?? "";
-    const listingCapValue = clean(values.listingQuantityCap);
+    // Only a Chase Sets file asks for a draft with the listing fields themselves. A marketplace file always
+    // carries a currency column and gets its cap from the quantity, so there a draft needs a price and stock
+    // to sell; any other row changes stock only and keeps its price as source evidence.
+    const isMarketplaceFile = !getInventoryImportSourceProfile(sourceKey)?.nativePassthrough;
+    const isStockOnly =
+      isMarketplaceFile && (!clean(values.listingPriceAmount) || (imported.displayQuantity ?? 0) <= 0);
+    const listingPriceValue = isStockOnly ? null : clean(values.listingPriceAmount);
+    const listingCurrencyValue = isStockOnly ? "" : (clean(values.listingPriceCurrencyCode) ?? "");
+    const listingCapValue = isStockOnly ? null : clean(values.listingQuantityCap);
     const hasListingDraftFields = Boolean(listingPriceValue || listingCurrencyValue || listingCapValue);
     const listingPriceAmount = moneyAmount(listingPriceValue, "listingPriceAmount", errors);
     const listingPriceCurrencyCode = /^[A-Za-z]{3}$/.test(listingCurrencyValue)
@@ -1136,9 +1144,17 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
         errors.push("listingQuantityCap is required when listingPriceAmount is set.");
       }
       if (!listingCurrencyValue) {
-        errors.push("listingPriceCurrencyCode is required when listingPriceAmount is set.");
+        errors.push(
+          isMarketplaceFile
+            ? "This price needs a currency. Put a code such as USD in the file's Currency column."
+            : "listingPriceCurrencyCode is required when listingPriceAmount is set.",
+        );
       } else if (!listingPriceCurrencyCode) {
-        errors.push("listingPriceCurrencyCode must be a three-letter ISO-4217 code.");
+        errors.push(
+          isMarketplaceFile
+            ? "The currency for this price isn't valid. Put a three-letter code such as USD in the file's Currency column."
+            : "listingPriceCurrencyCode must be a three-letter ISO-4217 code.",
+        );
       }
       if (
         listingQuantityCap !== null &&
@@ -1402,6 +1418,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
         params.accountId,
         rowForManualResolution(detail, row, params),
         row.quantity_mode,
+        detail.source_key,
         params.selectedOptions,
       );
       if (validated.validationErrors.length > 0 || !validated.catalogItemId || !validated.productId) {
@@ -2950,7 +2967,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
       const previous = retained.rows[0];
       const validated = previous
         ? null
-        : await validateRow(stagedInput.accountId, row, stagedInput.quantityMode ?? "add");
+        : await validateRow(stagedInput.accountId, row, stagedInput.quantityMode ?? "add", stagedInput.sourceKey);
       throwIfImportBatchJobCancelled(input);
       const batch = await finishCreateBatchWorkUnit({
         jobId: claim.job.jobId,

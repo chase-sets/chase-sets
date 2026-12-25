@@ -425,6 +425,7 @@ export const marketplaceListingCallerPartition = new Map([
     "bounded-contexts/marketplace/features/listings/tests/seller-away-window-sweep-sql.db.test.ts",
     "typed-owner-fixture",
   ],
+  ["bounded-contexts/marketplace/features/listings/tests/sold-out-import.db.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/features/unlisted-stock/api/runtime.ts", "caller-identity"],
   ["bounded-contexts/marketplace/features/unlisted-stock/tests/unlisted-stock.db.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/support/runtime-support/seed.ts", "authoritative-stream"],

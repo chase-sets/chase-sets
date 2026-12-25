@@ -69,19 +69,23 @@ The seller-facing flow is [Inventory imports](/account/inventory/imports). You c
 
 ## Move TCGplayer inventory
 
-1. Export your TCGplayer inventory as CSV and keep the provider's `TCGplayer SKU` or `Product ID` columns in the file. Include `Condition`, `Quantity`, and `TCG Marketplace Price` when you want stock, condition, and a starting listing price carried into review.
+1. Export your TCGplayer inventory as CSV and keep the provider's `TCGplayer SKU` or `Product ID` columns in the file. Include `Condition` and `Quantity`. An unedited TCGplayer pricing export brings in stock only. To start draft listings too, use a file with `TCG Marketplace Price` and a `Currency` column with a code such as `USD`, and without the export's `TCGplayer Id` and `Add to Quantity` columns.
 2. Open [Inventory imports](/account/inventory/imports), choose **TCGplayer CSV**, choose **Replace stock** for an exact inventory export, select a storage location, and upload the file.
 3. Review the rows. Chase Sets tries `TCGplayer SKU` first and falls back to `Product ID`. A `Product ID` row still needs an inferable condition or another option choice before it can pass. An unmapped reference stays in review instead of being guessed.
-4. Choose **Import ready rows**. If a row includes a listing price, its currency and a quantity cap, the import can create a **draft** listing alongside the inventory item. Publishing is a separate action in [your listings](/account/listings), so inspect the draft before it goes live.
+4. Choose **Import ready rows**. A row with stock, a price and its currency also gets a **draft** listing. A row without a price changes stock only. A row with stock and a price but no currency is not imported, and the review shows why. Publishing is a separate action in [your listings](/account/listings), so inspect the draft before it goes live.
 
 The importer also carries a `Seller SKU` when present. When it is absent in a TCGplayer row, the source SKU is used as the account SKU candidate; keep your own SKU scheme stable if you plan to reprice by SKU later.
 
 ## Move eBay inventory
 
-1. Export the eBay inventory or active-listing rows you want to migrate as CSV. Keep any identifiers your export provides: `Item ID`, `Variation ID`, `Custom label`, `ePID`, `GTIN`, `Quantity`, `Current price`, and `Condition`.
+1. Export the eBay inventory or active-listing rows you want to migrate as CSV. Keep any identifiers your export provides: `Item ID`, `Variation ID`, `Custom label`, `ePID`, `GTIN`, `Quantity`, `Current price`, `Currency`, and `Condition`. A price needs its currency, such as `USD`; a row without a price brings in stock only.
 2. In [Inventory imports](/account/inventory/imports), choose **eBay CSV**, choose **Replace stock** for an exact snapshot, choose a storage location, and upload the file.
 3. Review the rows. The eBay profile tries listing and variation references, then seller SKU, catalog identifiers, and GTIN candidates. Condition is used for selected-option inference when available. Rows that do not match stay in review for correction.
 4. Choose **Import ready rows**, then review any resulting drafts in [your listings](/account/listings). The import does not silently publish an eBay row as a Chase Sets listing.
+
+## Rows that have sold out
+
+With **Replace stock**, a row with quantity 0 sets that item's stock to 0, with or without a price, unless an order or hold is using some of it. It never creates a draft listing. If you already have a listing for that stock, buyers can no longer buy it.
 
 ## Reprice listings in bulk
 

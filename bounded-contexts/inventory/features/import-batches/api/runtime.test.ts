@@ -129,6 +129,10 @@ type StoredAccountSkuMapping = Readonly<{
 
 const now = "2026-05-09T00:00:00.000Z";
 
+const missingCurrency = "This price needs a currency. Put a code such as USD in the file's Currency column.";
+const invalidCurrency =
+  "The currency for this price isn't valid. Put a three-letter code such as USD in the file's Currency column.";
+
 /** Mirrors the `to_char(... 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')` row_version projection. */
 function rowVersionOf(updatedAt: string) {
   return new Date(updatedAt).toISOString().replace(/Z$/, "000Z");
@@ -645,7 +649,12 @@ function runtime(
       const snapshot = prepareInventoryImportSnapshot(params);
       const batchId = `imb_unit_${db.batches.size + 1}`;
       for (const sourceRow of snapshot.rows) {
-        const row = await validateRow(params.accountId, sourceRow, snapshot.header.quantityMode);
+        const row = await validateRow(
+          params.accountId,
+          sourceRow,
+          snapshot.header.quantityMode,
+          snapshot.header.sourceKey,
+        );
         db.rows.push({
           row_id: `imr_${batchId.slice(4)}_${sourceRow.rowNumber}`,
           batch_id: batchId,
@@ -2823,6 +2832,242 @@ describe("inventory import batch runtime", () => {
       listing_price_amount: "9.50",
       listing_price_currency_code: "USD",
       listing_quantity_cap: 2,
+    });
+  });
+
+  describe("marketplace rows that change stock without a listing draft", () => {
+    const accountId = "acc_1" as AccountId;
+    const marketplaceFiles = [
+      { sourceKey: "tcgplayer-csv", id: "TCGplayer SKU", quantity: "Quantity", price: "TCG Marketplace Price" },
+      { sourceKey: "ebay-csv", id: "Item number", quantity: "Available quantity", price: "Current price" },
+      { sourceKey: "shopify-csv", id: "Variant ID", quantity: "Variant Inventory Qty", price: "Variant Price" },
+      { sourceKey: "whatnot-csv", id: "Listing ID", quantity: "Quantity", price: "Price" },
+      { sourceKey: "cardtrader-csv", id: "Article ID", quantity: "Quantity", price: "Price" },
+    ] as const;
+    type MarketplaceFile = (typeof marketplaceFiles)[number];
+    const noDraft = {
+      listing_price_amount: null,
+      listing_price_currency_code: null,
+      listing_quantity_cap: null,
+    };
+
+    function workspace(options: Readonly<{ mapped?: boolean }> = {}) {
+      const db = dbWithLocations();
+      db.items.set("inv_existing", {
+        item_id: "inv_existing",
+        account_id: accountId,
+        catalog_catalog_item_id: "cat_active",
+        product_id: "cat_active::condition:near_mint",
+        storage_location_id: "loc_active",
+        total_quantity: 5,
+        selected_options: [{ dimensionId: "condition", optionId: "near_mint" }],
+        acquisition_cost_amount: null,
+        acquisition_cost_currency_code: null,
+        updated_at: now,
+      });
+      const adjustments: Array<Parameters<InventoryItemServices["adjustItem"]>[0]> = [];
+      const services = runtime(db, [], adjustments, [], {
+        ...catalogServices(),
+        getExternalProductReference: async (providerKey, externalKey) =>
+          options.mapped === false
+            ? null
+            : {
+                provider_key: providerKey,
+                external_key: externalKey,
+                catalog_item_id: "cat_active",
+                selected_options: [{ dimensionId: "condition", optionId: "near_mint" }],
+                updated_at: now,
+              },
+      });
+      return {
+        services,
+        adjustments,
+        drafts: () =>
+          db.queries
+            .filter((query) => query.sql.includes("INSERT INTO inventory_import_draft_listing_outbox"))
+            .map((query) => inventoryDraftListingMessageSchema.parse(JSON.parse(String(query.values[6]))).snapshot),
+        importRow: (
+          file: MarketplaceFile,
+          quantityMode: "add" | "replace",
+          row: Readonly<{ quantity: string; price?: string; currency?: string }>,
+        ) => {
+          const columns = [
+            [file.id, "123456"],
+            [file.quantity, row.quantity],
+            ...(row.price === undefined ? [] : [[file.price, row.price]]),
+            ...(row.currency === undefined ? [] : [["Currency", row.currency]]),
+          ];
+          return services.createBatch(
+            {
+              accountId,
+              sourceKey: file.sourceKey,
+              quantityMode,
+              defaultStorageLocationId: "loc_active",
+              csvText: [columns.map(([name]) => name).join(","), columns.map(([, value]) => value).join(",")].join(
+                "\n",
+              ),
+            },
+            context,
+          );
+        },
+      };
+    }
+
+    it("covers every marketplace file", () => {
+      expect(marketplaceFiles.map(({ sourceKey }) => sourceKey)).toEqual(
+        inventoryImportSourceProfiles
+          .filter((profile) => !("nativePassthrough" in profile))
+          .map(({ sourceKey }) => sourceKey),
+      );
+    });
+
+    describe.each(marketplaceFiles)("$sourceKey", (file) => {
+      it.each([
+        { name: "no price column", row: { quantity: "8" } },
+        { name: "no price column but a currency", row: { quantity: "8", currency: "USD" } },
+        { name: "an empty price", row: { quantity: "8", price: "", currency: "USD" } },
+        { name: "an empty price and currency", row: { quantity: "8", price: "", currency: "" } },
+      ])("imports stock only from a row with $name", async ({ row }) => {
+        const { services, adjustments, drafts, importRow } = workspace();
+        const batch = await importRow(file, "replace", row);
+        expect(batch.rows).toMatchObject([
+          { status: "accepted", validation_errors: [], set_quantity: 8, source_price_amount: null, ...noDraft },
+        ]);
+
+        const committed = await services.commitBatch({ accountId, batchId: batch.batch_id }, context);
+        expect(committed.rows).toMatchObject([{ status: "committed", committed_listing_id: null }]);
+        expect(adjustments.map(({ quantityDelta }) => quantityDelta)).toEqual([3]);
+        expect(drafts()).toEqual([]);
+      });
+
+      it.each([
+        { name: "a sold-out Replace row", quantityMode: "replace", quantity: "0", stockChange: -5 },
+        { name: "an Add row that removes stock", quantityMode: "add", quantity: "-2", stockChange: -2 },
+      ] as const)("changes stock without a draft for $name", async ({ quantityMode, quantity, stockChange }) => {
+        const { services, adjustments, drafts, importRow } = workspace();
+        for (const currency of ["USD", ""]) {
+          const batch = await importRow(file, quantityMode, { quantity, price: "10.00", currency });
+          expect(batch.rows).toMatchObject([
+            {
+              status: "accepted",
+              validation_errors: [],
+              total_quantity: Number(quantity),
+              source_price_amount: "10.00",
+              ...noDraft,
+            },
+          ]);
+          if (!currency) continue;
+          const committed = await services.commitBatch({ accountId, batchId: batch.batch_id }, context);
+          expect(committed.rows).toMatchObject([{ status: "committed", committed_listing_id: null }]);
+        }
+        expect(adjustments.map(({ quantityDelta }) => quantityDelta)).toEqual([stockChange]);
+        expect(drafts()).toEqual([]);
+      });
+
+      it.each(["add", "replace"] as const)("still drafts a stocked %s row with a price and currency", async (mode) => {
+        const { services, drafts, importRow } = workspace();
+        const batch = await importRow(file, mode, { quantity: "4", price: "10.00", currency: "usd" });
+        expect(batch.rows).toMatchObject([
+          {
+            status: "accepted",
+            source_price_amount: "10.00",
+            listing_price_amount: "10.00",
+            listing_price_currency_code: "USD",
+            listing_quantity_cap: 4,
+          },
+        ]);
+        await services.commitBatch({ accountId, batchId: batch.batch_id }, context);
+        expect(drafts()).toMatchObject([
+          { priceAmount: "10.00", priceCurrencyCode: "USD", quantityCap: 4, totalQuantity: 4 },
+        ]);
+      });
+
+      it.each([
+        { name: "missing", currency: undefined, message: missingCurrency },
+        { name: "empty", currency: "", message: missingCurrency },
+        { name: "invalid", currency: "US", message: invalidCurrency },
+      ])("rejects a stocked price whose currency is $name", async ({ currency, message }) => {
+        const batch = await workspace().importRow(file, "replace", { quantity: "4", price: "10.00", currency });
+        expect(batch.rows).toMatchObject([{ status: "rejected", validation_errors: [message] }]);
+      });
+
+      it.each([
+        { name: "a sold-out", row: { quantity: "0", price: "10.00", currency: "USD" }, price: "10.00" },
+        { name: "an unpriced", row: { quantity: "8" }, price: null },
+      ])("lets the seller fix the product of $name row", async ({ row, price }) => {
+        const { services, importRow } = workspace({ mapped: false });
+        const batch = await importRow(file, "replace", row);
+        expect(batch.rows).toMatchObject([{ status: "rejected", resolution_status: "unresolved" }]);
+        const rowId = batch.rows[0]!.row_id;
+        const fixed = await services.resolveRow(
+          {
+            accountId,
+            batchId: batch.batch_id,
+            rowId,
+            ...rowFacts(batch, rowId),
+            catalogItemId: "cat_active",
+            storageLocationId: "loc_active",
+            selectedOptions: [{ dimensionId: "condition", optionId: "near_mint" }],
+          },
+          context,
+        );
+        expect(fixed.rows).toMatchObject([
+          {
+            status: "accepted",
+            set_quantity: Number(row.quantity),
+            source_price_amount: price,
+            listing_price_amount: null,
+            listing_quantity_cap: null,
+          },
+        ]);
+      });
+    });
+
+    it("keeps the listing rules of a Chase Sets CSV", async () => {
+      const batch = await runtime(dbWithLocations()).createBatch(
+        {
+          accountId,
+          quantityMode: "replace",
+          csvText: [
+            "catalogItemId,storageLocationId,totalQuantity,option:condition,listingPriceAmount,listingPriceCurrencyCode,listingQuantityCap",
+            "cat_active,loc_active,0,near_mint,10.00,USD,",
+            "cat_active,loc_active,0,near_mint,10.00,USD,1",
+            "cat_active,loc_active,4,near_mint,,USD,",
+            "cat_active,loc_active,4,near_mint,10.00,,4",
+          ].join("\n"),
+        },
+        context,
+      );
+      expect(batch.rows.map((row) => row.validation_errors)).toEqual([
+        ["listingQuantityCap is required when listingPriceAmount is set."],
+        ["listingQuantityCap cannot exceed totalQuantity."],
+        [
+          "listingPriceAmount is required when listingQuantityCap is set.",
+          "listingQuantityCap is required when listingPriceAmount is set.",
+        ],
+        ["listingPriceCurrencyCode is required when listingPriceAmount is set."],
+      ]);
+    });
+
+    it("keeps unedited TCGplayer pricing exports as stock with a source price", async () => {
+      const batch = await runtime(dbWithLocations()).createBatch(
+        {
+          accountId,
+          sourceKey: "tcgplayer-csv",
+          quantityMode: "replace",
+          defaultStorageLocationId: "loc_active",
+          csvText: [
+            "TCGplayer Id,Product ID,Condition,Total Quantity,Add to Quantity,TCG Marketplace Price",
+            "99999,12345,Near Mint,3,0,4.26",
+            "99999,12345,Near Mint,0,0,4.26",
+          ].join("\n"),
+        },
+        context,
+      );
+      expect(batch.rows).toMatchObject([
+        { status: "accepted", set_quantity: 3, source_price_amount: "4.26", ...noDraft },
+        { status: "accepted", set_quantity: 0, source_price_amount: "4.26", ...noDraft },
+      ]);
     });
   });
 
