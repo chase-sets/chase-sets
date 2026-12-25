@@ -10,12 +10,14 @@ import { type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as settlementModule } from "../../../index";
 import { buildPayoutSummary } from "./payout-summary";
 import {
+  CLOSED_PAYOUT_TRANSFER_NOT_RETURNED,
   FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY,
   getAccountPayoutRiskSummary,
   listPayouts,
   listPayoutsNeedingReconciliation,
   listPayoutSummaryRows,
   recordSettlementProviderOperationPending,
+  renewPayoutReconciliationWorkClaim,
 } from "./queries";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
@@ -130,7 +132,7 @@ describeDb("settlement payout summary SQL", () => {
     ]);
   });
 
-  it("reconciles a failed payout only while its money is unaccounted for, after payouts that can still move", async () => {
+  it("reconciles a failed payout only while its money is unaccounted for", async () => {
     // The wallet still holds this one's debit.
     await insertPayout("held", "acct-1", "failed", "2026-10-29T01:00:00.000Z");
     await insertWalletEntry("held", "debit");
@@ -160,7 +162,8 @@ describeDb("settlement payout summary SQL", () => {
       accountId: "acct-1",
       claimOwnerId: "worker-failed-payouts",
     });
-    expect(claimed.map((row) => row.payout_id)).toEqual(["moving", "held", "unreturned"]);
+    // A pass alternates between failed payouts and payouts that can still move, so a slow one reaches both.
+    expect(claimed.map((row) => row.payout_id)).toEqual(["held", "moving", "unreturned"]);
   });
 
   /** `count` payouts in one status, written at the same time. */
@@ -176,10 +179,16 @@ describeDb("settlement payout summary SQL", () => {
     );
   }
 
-  const pass = (limit = 100) =>
-    listPayoutsNeedingReconciliation(pool, { limit, claimOwnerId: "worker-pass" }).then((rows) =>
-      rows.map((row) => row.payout_id),
-    );
+  /** One pass as a worker runs it: it takes up to 100 payouts and gets to the first `reaches` of them. */
+  async function pass(reaches = 100, claimOwnerId = "worker-pass") {
+    const claimTtlMs = 60_000;
+    const taken = await listPayoutsNeedingReconciliation(pool, { limit: 100, claimOwnerId, claimTtlMs });
+    const reached = taken.slice(0, reaches).map((row) => row.payout_id);
+    for (const payoutId of reached) {
+      expect(await renewPayoutReconciliationWorkClaim(pool, { payoutId, claimOwnerId, claimTtlMs })).toBe(true);
+    }
+    return reached;
+  }
 
   it("reaches a payout whose money is unaccounted for on the next pass, however many payouts are in transit", async () => {
     await insertPayouts("moving_", 120, "in-transit", "2026-10-29T01:00:00.000Z");
@@ -195,6 +204,39 @@ describeDb("settlement payout summary SQL", () => {
     const second = await pass();
     expect(second).toContain("held");
     expect(new Set([...first, ...second].filter((payoutId) => payoutId.startsWith("moving_"))).size).toBe(120);
+  });
+
+  it("gives a payout a slow pass did not get to its turn on the next one, and reaches failed payouts each time", async () => {
+    await insertPayouts("moving_", 20, "in-transit", "2026-10-29T01:00:00.000Z");
+    await insertPayout("held", "acct-1", "failed", "2026-10-29T05:00:00.000Z");
+    await insertWalletEntry("held", "debit");
+
+    const reached = new Set<string>();
+    for (let run = 0; run < 10; run += 1) {
+      const payoutIds = await pass(3);
+      expect(payoutIds).toContain("held");
+      payoutIds.forEach((payoutId) => reached.add(payoutId));
+    }
+
+    // Two payouts in transit on each of ten passes: all twenty, none of them twice.
+    expect(reached.size).toBe(21);
+  });
+
+  it("leaves the payouts a pass still holds to it, and gives another worker the ones after them", async () => {
+    await insertPayouts("moving_", 130, "in-transit", "2026-10-29T01:00:00.000Z");
+
+    const first = await pass(2, "worker-a");
+    const second = await pass(100, "worker-b");
+
+    expect(first).toEqual(["moving_001", "moving_002"]);
+    expect(second).toHaveLength(30);
+    expect(second[0]).toBe("moving_101");
+
+    // The first worker stopped. What it never got to comes before what either of them has reached.
+    await pool.query(`UPDATE settlement_work_claims SET claim_expires_at = NOW() - INTERVAL '1 second'`);
+    const third = await pass(100, "worker-b");
+    expect(third[0]).toBe("moving_003");
+    expect(new Set([...first, ...second, ...third]).size).toBe(130);
   });
 
   it("gives payouts in transit their turn while more failed payouts wait than one pass takes", async () => {
@@ -267,24 +309,35 @@ describeDb("settlement payout summary SQL", () => {
       });
     await insertPayout("unmatched", "acct-1", "failed", "2026-10-29T01:00:00.000Z");
     await insertWalletEntry("unmatched", "debit");
-    // The same, with a transfer that was not returned: a pass still has that to do.
+    // The same, with a transfer that was not returned.
     await insertPayout("unmatched_unreturned", "acct-1", "failed", "2026-10-29T02:00:00.000Z");
     await insertWalletEntry("unmatched_unreturned", "debit");
     await insertProviderOperation("unmatched_unreturned", "platform-transfer-create", "succeeded", "tr_unreturned");
     // Reviewed for another reason: a pass can still return its money.
     await insertPayout("refused_return", "acct-1", "failed", "2026-10-29T03:00:00.000Z");
     await insertWalletEntry("refused_return", "debit");
+    // Credited while its transfer stands: a pass can only report it.
+    await insertPayout("credited_unreturned", "acct-1", "failed", "2026-10-29T04:00:00.000Z");
+    await insertWalletEntry("credited_unreturned", "debit");
+    await insertWalletEntry("credited_unreturned", "credit");
+    await insertProviderOperation("credited_unreturned", "platform-transfer-create", "succeeded", "tr_credited");
+    const all = ["unmatched", "unmatched_unreturned", "refused_return", "credited_unreturned"];
 
-    expect(await pass()).toEqual(["unmatched", "unmatched_unreturned", "refused_return"]);
+    expect(await pass()).toEqual(all);
 
     await review("unmatched", FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY);
     await review("unmatched_unreturned", FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY);
     await review("refused_return", "The provider did not return a failed payout's transfer.");
 
-    expect(await pass()).toEqual(["unmatched_unreturned", "refused_return"]);
-    // It still needs a person, so the list of payouts needing attention keeps it.
+    expect(await pass()).toEqual(["unmatched_unreturned", "refused_return", "credited_unreturned"]);
+
+    await review("unmatched_unreturned", CLOSED_PAYOUT_TRANSFER_NOT_RETURNED);
+    await review("credited_unreturned", CLOSED_PAYOUT_TRANSFER_NOT_RETURNED);
+
+    expect(await pass()).toEqual(["refused_return"]);
+    // They still need a person, so the list of payouts needing attention keeps them.
     const listed = await listPayoutsNeedingReconciliation(pool, { accountId: "acct-1" });
-    expect(listed.map((row) => row.payout_id)).toEqual(["unmatched", "unmatched_unreturned", "refused_return"]);
+    expect(listed.map((row) => row.payout_id)).toEqual(all);
   });
 
   it("gives the end of the pause after the latest failed payout of the last week", async () => {

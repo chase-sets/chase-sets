@@ -300,23 +300,36 @@ export const FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY =
   "A failed payout still holds wallet money that could not be matched to its debit.";
 
 /**
- * The failed payouts a pass still has something to do for. Wallet money already under review as unmatched is not
- * one of them: taking the payout again would ask the provider and read the wallet on every pass for nothing.
+ * Why a payout that a pass has no credit left to post for is reviewed while a transfer for it was not returned. The
+ * seller may have the money twice, so a pass returns nothing by itself and only a person can settle it.
+ */
+export const CLOSED_PAYOUT_TRANSFER_NOT_RETURNED = "A closed payout still has a transfer that was not returned.";
+
+/** Whether a payout was sent to review for `reason`, one of the fixed texts above. */
+const payoutReviewedFor = (reason: string) => `EXISTS (
+        SELECT 1
+        FROM settlement_provider_operations review
+        WHERE review.payout_id = settlement_payout_pages.payout_id
+          AND review.operation_kind = 'payout-review-required'
+          AND review.request_json->>'reason' = '${reason}'
+      )`;
+
+/**
+ * The failed payouts a pass still has something to do for. Money already under review for a reason only a person can
+ * settle is not one of them: taking the payout again would ask the provider and read the wallet on every pass for
+ * nothing.
  */
 const failedPayoutAPassCanSettle = `(
   status = 'failed'
   AND (
     (
       0 < ${payoutWalletHolding}
-      AND NOT EXISTS (
-        SELECT 1
-        FROM settlement_provider_operations review
-        WHERE review.payout_id = settlement_payout_pages.payout_id
-          AND review.operation_kind = 'payout-review-required'
-          AND review.request_json->>'reason' = '${FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY}'
-      )
+      AND NOT ${payoutReviewedFor(FAILED_PAYOUT_HOLDS_UNMATCHED_WALLET_MONEY)}
     )
-    OR ${payoutTransferNotReturned}
+    OR (
+      ${payoutTransferNotReturned}
+      AND NOT ${payoutReviewedFor(CLOSED_PAYOUT_TRANSFER_NOT_RETURNED)}
+    )
   )
 )`;
 
@@ -326,13 +339,20 @@ const reconciliationOrder = `ORDER BY
   settlement_payout_pages.updated_at ASC,
   payout_id ASC`;
 
-/** When a reconciliation pass last took the payout. Null for a payout no pass has taken. */
-const lastTakenByAPass = `(
+/**
+ * When a reconciliation pass last got to the payout. Null for a payout no pass has got to: a claim with no attempts
+ * was taken by a pass that ended, or ran out of time, before this payout.
+ */
+const lastReachedByAPass = `(
   SELECT taken.updated_at
   FROM settlement_work_claims taken
   WHERE taken.work_kind = 'payout-reconciliation'
     AND taken.entity_id = settlement_payout_pages.payout_id
+    AND taken.attempts > 0
 )`;
+
+/** How long a pass holds the payouts it takes when its caller does not say. */
+export const PAYOUT_RECONCILIATION_CLAIM_TTL_MS = 120_000;
 
 /** How long after the provider reported a payout paid a pass still asks about it, because a bank can return it. */
 const PAID_PAYOUT_RECHECK_FOR_MS = 10 * 24 * 60 * 60 * 1000;
@@ -367,48 +387,68 @@ export async function listPayoutsNeedingReconciliation(
   })();
   if (params.claimOwnerId) {
     const result = await db.query<SettlementPayoutRow>(
-      // A pass takes the payouts no pass has taken for longest, so each one has its turn however many are due. Half of
-      // a pass is kept for payouts whose money is neither with the seller nor on its way: those are reached on every
-      // pass while fewer of them wait than that half. A paid payout is asked about again once a day for a while.
+      // A pass takes the payouts no pass has got to for longest, so each one has its turn however many are due. Half
+      // of a pass is kept for payouts whose money is neither with the seller nor on its way. The rows alternate
+      // between those and the others, longest waiting first, so a pass that runs out of time has served both. A
+      // payout keeps its place until a pass gets to it, which renewing its claim records. Payouts another pass holds
+      // are left to it. A paid payout is asked about again once a day for a while.
       `WITH candidates AS (
-         SELECT payout_id
+         SELECT
+           payout_id,
+           row_number() OVER (ORDER BY place ASC, reserved DESC) AS position
          FROM (
            SELECT
              payout_id,
-             updated_at,
-             taken_at,
-             unaccounted,
+             reserved,
              row_number() OVER (
-               PARTITION BY unaccounted
-               ORDER BY taken_at ASC NULLS FIRST, updated_at ASC, payout_id ASC
-             ) AS turn
+               PARTITION BY reserved
+               ORDER BY reached_at ASC NULLS FIRST, updated_at ASC, payout_id ASC
+             ) AS place
            FROM (
              SELECT
                payout_id,
                updated_at,
-               ${lastTakenByAPass} AS taken_at,
-               status IN ('failed', 'requested') AS unaccounted
-             FROM settlement_payout_pages
-             WHERE (
-               status = 'in-transit'
-               OR ${failedPayoutAPassCanSettle}
-               OR (
-                 status = 'requested'
-                 AND updated_at < NOW() - INTERVAL '15 minutes'
+               reached_at,
+               unaccounted AND row_number() OVER (
+                 PARTITION BY unaccounted
+                 ORDER BY reached_at ASC NULLS FIRST, updated_at ASC, payout_id ASC
+               ) <= $5 AS reserved
+             FROM (
+               SELECT
+                 payout_id,
+                 updated_at,
+                 ${lastReachedByAPass} AS reached_at,
+                 status IN ('failed', 'requested') AS unaccounted
+               FROM settlement_payout_pages
+               WHERE (
+                 status = 'in-transit'
+                 OR ${failedPayoutAPassCanSettle}
+                 OR (
+                   status = 'requested'
+                   AND updated_at < NOW() - INTERVAL '15 minutes'
+                 )
+                 OR (
+                   status = 'completed'
+                   AND provider_payout_reference IS NOT NULL
+                   AND completed_at > now() - ($6::text || ' milliseconds')::interval
+                   AND COALESCE(${lastReachedByAPass} < now() - ($7::text || ' milliseconds')::interval, true)
+                 )
                )
-               OR (
-                 status = 'completed'
-                 AND provider_payout_reference IS NOT NULL
-                 AND completed_at > now() - ($6::text || ' milliseconds')::interval
-                 AND COALESCE(${lastTakenByAPass} < now() - ($7::text || ' milliseconds')::interval, true)
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM settlement_work_claims held
+                 WHERE held.work_kind = 'payout-reconciliation'
+                   AND held.entity_id = settlement_payout_pages.payout_id
+                   AND held.owner_id <> $2
+                   AND held.claim_expires_at > now()
                )
-             )
-             AND ($4::text IS NULL OR account_id = $4)
-             ${filterSql}
-           ) due
-         ) waiting
-         ORDER BY (unaccounted AND turn <= $5) DESC, taken_at ASC NULLS FIRST, updated_at ASC, payout_id ASC
-         LIMIT $1
+               AND ($4::text IS NULL OR account_id = $4)
+               ${filterSql}
+             ) due
+           ) ranked
+           ORDER BY reserved DESC, place ASC
+           LIMIT $1
+         ) taken
        ),
        claimed AS (
          INSERT INTO settlement_work_claims (
@@ -424,26 +464,28 @@ export async function listPayoutsNeedingReconciliation(
            payout_id,
            $2,
            now() + ($3::text || ' milliseconds')::interval,
-           1,
+           0,
            now()
          FROM candidates
          ON CONFLICT (work_kind, entity_id)
          DO UPDATE SET
            owner_id = EXCLUDED.owner_id,
-           claim_expires_at = EXCLUDED.claim_expires_at,
-           attempts = settlement_work_claims.attempts + 1,
-           updated_at = EXCLUDED.updated_at
+           claim_expires_at = EXCLUDED.claim_expires_at
          WHERE settlement_work_claims.claim_expires_at <= now()
             OR settlement_work_claims.owner_id = EXCLUDED.owner_id
          RETURNING entity_id
        )
        ${payoutSelect}
        WHERE payout_id IN (SELECT entity_id FROM claimed)
-       ${reconciliationOrder}`,
+       ORDER BY (
+         SELECT candidates.position
+         FROM candidates
+         WHERE candidates.payout_id = settlement_payout_pages.payout_id
+       ) ASC`,
       [
         limit,
         params.claimOwnerId,
-        params.claimTtlMs ?? 120_000,
+        params.claimTtlMs ?? PAYOUT_RECONCILIATION_CLAIM_TTL_MS,
         params.accountId ?? null,
         Math.ceil(limit / 2),
         PAID_PAYOUT_RECHECK_FOR_MS,
@@ -474,6 +516,10 @@ export async function listPayoutsNeedingReconciliation(
   return result.rows;
 }
 
+/**
+ * Extends a pass's claim on a payout it has got to, which gives the payout its turn. Answers false when the claim ran
+ * out or was taken: the pass then leaves the payout, and the payout keeps its place.
+ */
 export async function renewPayoutReconciliationWorkClaim(
   db: PgQueryable,
   params: Readonly<{ payoutId: string; claimOwnerId: string; claimTtlMs: number }>,
@@ -481,6 +527,7 @@ export async function renewPayoutReconciliationWorkClaim(
   const result = await db.query(
     `UPDATE settlement_work_claims
      SET claim_expires_at = now() + ($3::text || ' milliseconds')::interval,
+         attempts = attempts + 1,
          updated_at = now()
      WHERE work_kind = 'payout-reconciliation'
        AND entity_id = $1
@@ -852,7 +899,7 @@ export async function recordSettlementProviderOperationSucceeded(
   db: PgQueryable,
   operation: Readonly<{
     operationKey: string;
-    providerObjectReference: string;
+    providerObjectReference: string | null;
     completedAt?: string;
   }>,
 ) {
