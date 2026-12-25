@@ -26,12 +26,12 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface);
 }
-.panel summary {
+.upload-form summary {
   font-weight: 600;
   cursor: pointer;
 }
-.panel summary + * {
-  margin-top: var(--space-3);
+.upload-form summary ~ * {
+  margin-top: var(--space-2);
 }
 .heading,
 .group-row {
@@ -51,9 +51,11 @@
 .group-row span:first-child {
   flex: 1 1 18rem;
 }
+/* A name that wraps to two lines leaves its number level with the one beside it. */
 .metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
   gap: var(--space-3);
   padding: var(--space-3) 0;
 }
@@ -70,12 +72,14 @@
 .row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: center;
+  align-items: end;
   gap: var(--space-2);
   font-variant-numeric: tabular-nums;
 }
+/* On a phone the item and what to do about it have the card's width, over the three numbers. */
+.row > :first-child,
 .action {
-  grid-column: span 2;
+  grid-column: 1 / -1;
 }
 .upload-form {
   justify-items: start;
@@ -89,7 +93,9 @@
   }
   .row {
     grid-template-columns: 1.4fr 1.6fr 1fr 1fr 1fr;
+    align-items: center;
   }
+  .row > :first-child,
   .action {
     grid-column: auto;
   }
