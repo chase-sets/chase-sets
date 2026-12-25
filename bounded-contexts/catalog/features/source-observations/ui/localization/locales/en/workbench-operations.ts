@@ -453,10 +453,10 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.active.jobs": "Active jobs",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.blockers": "Blockers",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.changed": "{count} changed",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.metric.fail.closed": "fail closed",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.job.view": "{freshness} job view",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.observed": "Observed",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.promotion.candidates": "promotion candidates",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.metric.promotion.preview": "in the promotion preview",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.ready.for.preview": "Ready for preview",
   "catalog.features.sourceObservations.ui.primaryWorkbench.module.description":
     "Provider context, durable import, review status, promotion preview, and command safety are shown as one cohesive workflow.",

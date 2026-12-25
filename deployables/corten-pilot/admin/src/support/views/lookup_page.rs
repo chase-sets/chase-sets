@@ -3,8 +3,9 @@
 //! a phone and beside it from 40rem) with a link to its admin page, "no record" when there is
 //! none, or the error banner when the lookup failed.
 use corten::prelude::*;
+use platform::{buttons::primary, ui::badge::BadgeTone};
 
-use crate::{support::LookupScreen, text::Sup};
+use crate::{support::LookupScreen, text::Sup, views::toned};
 
 #[component(css)]
 pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {
@@ -30,7 +31,7 @@ pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {
                         autofocus
                     />
                 </label>
-                <button type="submit" class={Button}>{t.lookup_search_submit()}</button>
+                <button type="submit" class={primary()}>{t.lookup_search_submit()}</button>
             </form>
         </section>
         if screen.failed {
@@ -60,12 +61,12 @@ pub fn LookupPage<'a>(t: Sup, screen: &'a LookupScreen) -> impl Render {
                             if let Some(status) = &found.status {
                                 <div>
                                     <dt>{t.lookup_result_status()}</dt>
-                                    <dd><span class={Pill}>{status}</span></dd>
+                                    <dd><span class={toned(BadgeTone::Neutral)}>{status}</span></dd>
                                 </div>
                             }
                         </dl>
                         if let Some(href) = &screen.href {
-                            <a class={Button} href={href}>{t.lookup_result_open()}</a>
+                            <a class={primary()} href={href}>{t.lookup_result_open()}</a>
                         }
                     </div>
                 } else {

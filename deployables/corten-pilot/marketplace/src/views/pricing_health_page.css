@@ -40,11 +40,7 @@
 .muted {
   color: var(--color-text-secondary);
 }
-.small {
-  color: var(--color-text-secondary);
-  font-size: 0.8125rem;
-  font-weight: 400;
-}
+
 .code {
   font-family: var(--font-mono, monospace);
   font-size: 0.8125rem;

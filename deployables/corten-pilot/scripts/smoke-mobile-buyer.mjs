@@ -172,13 +172,19 @@ async function checkCheckoutInset(page) {
   const actions = bar.locator("button:visible");
   assert((await actions.count()) > 0);
   for (const button of await actions.all()) {
-    assert(
-      await button.evaluate((el) => {
-        const rect = el.getBoundingClientRect();
-        return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-      }),
-      "checkout action receives taps",
-    );
+    // What is at the button's middle instead of it, so a failure names what covers it. Pay now is off
+    // until Stripe's fields load, and a kit button that is off lets the pointer through, so it is held
+    // solid while asking what is on top there.
+    const over = await button.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      el.style.pointerEvents = "auto";
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      el.style.pointerEvents = "";
+      if (el.contains(hit)) return null;
+      const at = `${Math.round(rect.y)} to ${Math.round(rect.bottom)} of ${innerHeight}`;
+      return hit ? `${hit.localName}.${hit.className} at ${at}` : `nothing at ${at}`;
+    });
+    assert.equal(over, null, "checkout action receives taps");
   }
   await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: {} });
   await cdp.detach();
@@ -473,6 +479,99 @@ async function emptyCatalog(page, js, theme) {
   if (js) await capture(page, "catalog-product-unlisted", theme);
 }
 
+// An outline button is filled with `--background`. In the page that is a card's color, in both modes
+// and also in the feature that is always dark, where the theme sets the name again.
+async function outlineFill(page, theme) {
+  await visit(page, "/");
+  const [main, dark] = await page.evaluate(() =>
+    ["main", 'main [data-theme="dark"]'].map((at) => {
+      const style = getComputedStyle(document.querySelector(at));
+      return ["--background", "--color-surface"].map((name) => style.getPropertyValue(name).trim());
+    }),
+  );
+  for (const [fill, card] of [main, dark]) assert(fill && fill === card, "outline fill " + fill + ", card " + card);
+  if (theme === "light") assert.notEqual(dark[0], main[0], "the dark feature keeps a dark fill on a light page");
+}
+
+const WIDTHS = [
+  [320, 640],
+  [390, 844],
+  [768, 1024],
+  [1280, 900],
+];
+
+// Games name their categories alike ("Singles"), so each place says which game's one is.
+async function categoryNames(page, js, theme) {
+  const sheet = page.locator("#search-filters");
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+  for (const [width, height] of WIDTHS) {
+    await page.setViewportSize({ width, height });
+    const at = async (name) => {
+      assert(await fits(), name + " fits at " + width);
+      if (js) await capture(page, name + "-" + width, theme);
+    };
+    await visit(page, "/");
+    await at("category-home");
+    const featured = page.getByRole("region", { name: "Featured categories" });
+    await expect(featured.getByRole("heading", { level: 3 })).toHaveText([
+      /^\s*Pokemon TCG\s+Singles\s*$/,
+      /^\s*Magic: The Gathering\s+Singles\s*$/,
+      /^\s*Pokemon TCG\s*$/,
+      /^\s*Pokemon TCG\s+Booster Packs\s*$/,
+    ]);
+    await featured.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    const cut = await featured
+      .locator("li a")
+      .evaluateAll((links) => links.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+    assert.deepEqual(cut, [], "a featured category's link is whole at " + width);
+    await at("category-featured");
+
+    await visit(page, "/categories/singles-magic");
+    await expect(page.locator("main h1")).toHaveText("Search results in Magic: The Gathering Singles");
+    await at("category-page");
+    if (width < 1024) await page.locator("#search-filter-trigger").click();
+    const games = sheet.locator("ul[aria-labelledby^=game-name]:visible");
+    await expect(games).toHaveCount(6);
+    await expect(games.nth(1).locator("[aria-current=page]")).toHaveText(/Magic: The Gathering\s+Singles \(602\)/);
+    const heights = await sheet
+      .locator("p[id^=game-name]:visible")
+      .evaluateAll((names) => names.map((el) => Math.round(el.getBoundingClientRect().height)));
+    assert.equal(heights.length, 6);
+    assert.equal(new Set(heights).size, 1, "game names with and without a page take the same space: " + heights);
+    await expect(sheet.getByRole("link", { name: "Pokemon TCG Sealed Products (3)", exact: true })).toBeHidden();
+    await at("category-filters");
+    await sheet.getByText("Show more", { exact: true }).first().click();
+    await expect(sheet.getByRole("link", { name: "Pokemon TCG Sealed Products (3)", exact: true })).toBeVisible();
+    await games.nth(0).evaluate((el) => el.parentElement.scrollIntoView({ block: "start", behavior: "instant" }));
+    await at("category-filters-all");
+    if (width < 1024) await sheet.locator('[command="close"]').click();
+
+    // A typed name that games share asks which.
+    await visit(page, "/search?category=singles");
+    assert.equal(new URL(page.url()).pathname, "/categories/Singles");
+    const which = page.getByRole("list", { name: "There's more than one Singles category" });
+    await expect(which.getByRole("link")).toHaveCount(5);
+    await at("category-shared");
+
+    await visit(page, "/search?q=absent-print");
+    await expect(page.getByRole("list", { name: "Browse categories" }).getByRole("link")).toHaveCount(3);
+    await at("category-none-empty");
+
+    await visit(page, "/items/charizard?book=details");
+    await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("listitem")).toHaveText([
+      "Home",
+      "Pokemon TCG",
+      "Singles",
+      "Charizard",
+    ]);
+    await at("category-item");
+    const named = page.getByText("Pokemon TCG Singles, Fire", { exact: true });
+    await named.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await at("category-item-details");
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+}
+
 // Inspect the public gallery independently of the catalog and the purchase form.
 async function listingEvidence(page, js, theme) {
   await visit(page, "/listings/halo-signal");
@@ -529,6 +628,9 @@ async function listingEvidence(page, js, theme) {
   }
   await page.goBack({ waitUntil: "commit" });
   await expect(page).toHaveURL(origin + "/listings/halo-signal");
+  // Reporting waits at the foot of the page behind its title: the form shows once the buyer opens it.
+  const report = page.locator('section[aria-label="Report Listing"]');
+  await expect(report.locator("form")).toBeHidden();
   for (const width of [320, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     if (width === 1280) await expect(jump).toBeHidden();
@@ -537,12 +639,19 @@ async function listingEvidence(page, js, theme) {
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       "Listing overflow at " + width,
     );
+    if (js) {
+      await report.scrollIntoViewIfNeeded();
+      await capture(page, "listing-report-" + width, theme);
+    }
     if (js && width === 1280) {
       await page.evaluate(() => scrollTo(0, 0));
       await capture(page, "listing-evidence-wide", theme);
     }
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  await report.locator("summary").tap();
+  await expect(report.locator("form")).toBeVisible();
+  if (js) await capture(page, "listing-report-open", theme);
   await visit(page, "/listings/luna-pair");
   await expect(panel).toContainText("Yours may differ");
   await expect(panel.locator(".listing-evidence__grade")).toHaveCount(0);
@@ -1063,6 +1172,8 @@ async function mixedCart(page, js, theme) {
   // The warning and merged lines extend below the short viewport. Pan as a buyer
   // would, then verify the real target is reachable above the fixed phone tabs.
   const submit = merged.getByRole("button", { name: js ? "Increase" : "Update quantity" });
+  // With the script a change sends itself, so the plain Update quantity is put away; without it, it is the way to send.
+  await expect(merged.getByRole("button", { name: "Update quantity" })).toHaveCount(js ? 0 : 1);
   const before = await submit.boundingBox();
   assert(before);
   await swipe(page, merged.locator("[data-reason]"), 0, -Math.min(360, before.y - 300), undefined, js);
@@ -1510,6 +1621,12 @@ async function foldedSummaries(js, theme, forcedColors = "none") {
     await page.context().addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
     await page.setViewportSize({ width: 320, height: 740 });
     await visit(page, path);
+    // A phone has one Confirm payment, the bar's. From 48rem the bar goes and the card's own is the one.
+    const confirm = page.getByRole("button", { name: "Confirm payment" });
+    if (name === "payment") {
+      await expect(page.locator("[data-payment-confirm]")).toHaveCount(2);
+      await expect(confirm).toHaveCount(1);
+    }
     const fold = page.locator("main [data-phone-summary]");
     const toggle = fold.locator(":scope > summary");
     const body = fold.locator(".phone-summary__body");
@@ -1540,6 +1657,7 @@ async function foldedSummaries(js, theme, forcedColors = "none") {
     await page.setViewportSize({ width: 1280, height: 900 });
     await expect(fold).toBeHidden();
     await expect(page.locator("main aside").first()).toBeVisible();
+    if (name === "payment") await expect(confirm).toHaveCount(1);
   }
   await page.context().close();
 }
@@ -1702,13 +1820,28 @@ async function accountPages(js, theme, forcedColors = "none") {
     await visit(page, path);
     await expect(page.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
     await audit(main, name);
-    for (const width of [320, 390, 1280]) {
-      await page.setViewportSize({ width, height: width === 1280 ? 900 : 844 });
+    for (const [width, height] of [
+      [320, 844],
+      [390, 844],
+      [768, 1024],
+      [1280, 900],
+    ]) {
+      await page.setViewportSize({ width, height });
       assert(await fits(), name + " fits at " + width);
-      if (width !== 320) await capture(page, name + "-" + width, theme, js);
+      await capture(page, name + "-" + width, theme, js);
     }
   }
   await page.setViewportSize({ width: 390, height: 844 });
+
+  // What removes access or a record is the last thing its card offers.
+  await visit(page, "/account/team");
+  for (const card of await main
+    .getByRole("listitem")
+    .filter({ has: page.locator("[commandfor^='revoke-member-dialog-']") })
+    .all()) {
+    const last = card.locator("a[href], button:not(dialog button), summary").last();
+    await expect(last).toHaveText("Remove");
+  }
 
   await visit(page, "/account");
   const hub = main.getByRole("navigation", { name: "Manage your account" });
@@ -1909,8 +2042,13 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
       await visit(page, path);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading);
       await audit(main, name);
-      for (const width of [320, 390, 1280]) {
-        await page.setViewportSize({ width, height: width === 1280 ? 900 : 844 });
+      for (const [width, height] of [
+        [320, 844],
+        [390, 844],
+        [768, 1024],
+        [1280, 900],
+      ]) {
+        await page.setViewportSize({ width, height });
         assert(await fits(), name + " fits at " + width);
         await capture(page, name + "-" + width, theme, js);
       }
@@ -1951,6 +2089,19 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
     ["review-paused", "/account/purchases/ord_held/review", "Review Card Shop"],
   ]);
 
+  // One who may open the orders gets the way to each from its review.
+  await as("review_seller");
+  await look([
+    ["reviews-received-orders", "/account/reviews/received", "Your reviews"],
+    ["review-order", "/account/reviews/rev_good", "Review from Binder Bob"],
+  ]);
+  await visit(page, "/account/reviews/received?role=seller");
+  await expect(main.getByRole("link", { name: "View order with Binder Bob" })).toHaveAttribute(
+    "href",
+    "/account/sales/ord_rev_good",
+  );
+  await as("reviewer");
+
   // No star is chosen for the person, and a low one asks a buyer to have the order looked at first.
   await visit(page, "/account/purchases/ord_rev/review");
   const stars = main.getByRole("radio");
@@ -1965,7 +2116,7 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
   await main.getByRole("button", { name: "Submit review" }).tap();
   const first = main.getByRole("group", { name: "Resolve this order first?" });
   await expect(first.getByRole("heading")).toBeInViewport({ ratio: 1 });
-  await expect(first.getByRole("link", { name: "Open an order issue" })).toBeVisible();
+  await expect(first.getByRole("link", { name: "Report a problem" })).toBeVisible();
   await audit(main, "Resolve this order first");
   await capture(page, "review-write-resolve", theme, js);
 
@@ -1997,6 +2148,36 @@ async function reviewsAndSignIn(js, theme, forcedColors = "none") {
     ["notifications", "/account/notifications", "Notifications"],
     ["notifications-settings", "/account/notifications?view=settings", "Notifications"],
   ]);
+  // Deleting a watched item asks first, and says how to watch it again.
+  await visit(page, "/account/notifications?view=settings");
+  const watched = main.locator("#product-alerts").getByRole("listitem").first();
+  await show(watched);
+  await watched.getByRole("button", { name: "Delete", exact: true }).tap();
+  const stop = page.getByRole("dialog", { name: "Stop watching Charizard \u00b7 PSA 8?" });
+  await expect(stop).toBeVisible();
+  assert(await stop.evaluate((el) => el.matches(":modal")), "Delete asks in a modal");
+  await expect(stop).toContainText("To watch it again, open the item and choose Watch.");
+  await audit(stop, "Stop watching");
+  await capture(page, "notifications-delete", theme, js);
+  await stop.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await expect(stop).toBeHidden();
+
+  await as("buyer");
+  await look([
+    ["account-agents", "/account/agents", "Connected agents"],
+    ["account-agent", "/account/agents/lpa_one", "Synthetic Assistant"],
+  ]);
+  // With an assistant connected, how to connect one is folded: the connected one is on a phone's
+  // first screen, and the steps open where they were.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await visit(page, "/account/agents");
+  const howTo = main.locator("details").filter({ hasText: "Connect an AI assistant" });
+  assert(!(await howTo.evaluate((el) => el.open)), "how to connect is folded once one is connected");
+  const connected = await main.getByRole("link", { name: /Synthetic Assistant/ }).boundingBox();
+  assert(connected && connected.y + connected.height <= 844, "a connected assistant is on the first screen");
+  await howTo.locator("summary").tap();
+  await expect(howTo.getByText("Connector URL", { exact: true })).toBeVisible();
+  await capture(page, "account-agents-how", theme, js);
   await as("payer");
   await look([["payment-methods", "/account/payment-methods", "Payment methods"]]);
   await as("card_none");
@@ -2061,7 +2242,7 @@ try {
       assert(await filters.evaluate((el) => el.open));
       const content = filters.locator(".search-page__facet").first();
       assert(await filters.evaluate((el) => el.scrollHeight > el.clientHeight));
-      await swipe(page, content.locator("summary"), 0, -140);
+      await swipe(page, content.locator("summary").first(), 0, -140);
       await page.waitForFunction(() => document.querySelector("#search-filters").scrollTop > 0);
       assert(await filters.evaluate((el) => el.open));
       await swipe(page, grip, 0, 150);
@@ -2097,6 +2278,8 @@ try {
     await photos.first().press("ArrowRight");
     assert(await photos.nth(1).isChecked());
     await emptyCatalog(page, js, theme);
+    await outlineFill(page, theme);
+    await categoryNames(page, js, theme);
     await visit(page, "/items/luna-plush");
     await expect(page.getByText("Catalog reference, not seller photos")).toBeVisible();
     assert.equal(await page.locator("h1").innerText(), "Luna plush");

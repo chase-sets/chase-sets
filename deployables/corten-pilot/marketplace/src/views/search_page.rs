@@ -3,15 +3,19 @@
 //! filters are one GET form: a rail beside the results from 64rem, and below that a dialog the
 //! Filters button opens. The words box and the sort are in the form by its id, so changing any
 //! of them sends every choice.
+use std::collections::BTreeSet;
+
 use corten::prelude::*;
 use corten::script::ElementId;
 use platform::ui::motion::{Effect, Motion, SheetGrip};
 use platform::{
+    buttons::{ghost, outline, primary},
     numeric_value::MoneyDisplay,
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
+        button::{Button, ButtonSize, ButtonVariant},
         icon::Icon,
         input::Input,
         missing_picture::MissingPicture,
@@ -26,9 +30,10 @@ use super::{
     on_marketplace,
 };
 use crate::{
-    api::{Facet, SearchCategory, SearchItem, SearchResults},
+    api::{Facet, SearchItem, SearchResults},
     app::url,
     bulk_cart::Asked,
+    category_names::{Game, NamedCategory, by_game},
     items::{Address, Market},
     saving,
     search::{
@@ -40,6 +45,16 @@ use crate::{
 };
 
 corten::script::script!(pub mod handlers = "search.js");
+
+/// A shelf's way on, as text a button's height.
+const fn link() -> Button {
+    Button { variant: ButtonVariant::Link, size: ButtonSize::Md }
+}
+
+/// One mark in a square, without a fill of its own.
+const fn mark() -> Button {
+    Button { variant: ButtonVariant::Ghost, size: ButtonSize::Icon }
+}
 
 /// The form every choice is in.
 #[derive(Id)]
@@ -69,6 +84,16 @@ pub struct SearchFiltersId;
 
 #[derive(Id)]
 pub struct FiltersTitleId;
+
+/// A game's name over its categories in the filters, by the game's id.
+#[derive(Id)]
+struct GameNameId<'a>(&'a str);
+
+#[derive(Id)]
+struct ChooseCategoryId;
+
+#[derive(Id)]
+struct TryCategoriesId;
 
 /// A result, so Load more without JavaScript can bring the browser to the first one it adds.
 #[derive(Id)]
@@ -182,10 +207,12 @@ fn filter_label(t: SearchMsg, facets: &[Facet], filter: &Filter) -> String {
     }
 }
 
-/// An applied filter: its words and the address without it.
+/// Something asked of the search: its words and the address without it.
 struct Chip {
     label: String,
     href: String,
+    /// It narrows the results, unlike the words typed and the sort.
+    narrows: bool,
 }
 
 fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Chip> {
@@ -194,49 +221,55 @@ fn chips(t: SearchMsg, screen: &SearchScreen, facets: &[Facet]) -> Vec<Chip> {
     let without = |edit: &dyn Fn(&mut Terms)| place.href(&terms.change(|next| edit(next)));
     let mut chips = Vec::new();
     if !terms.q.trim().is_empty() {
-        chips.push(Chip { label: t.page_search_filter_label(&terms.q).to_string(), href: without(&|n| n.q.clear()) });
+        let label = t.page_search_filter_label(&terms.q).to_string();
+        chips.push(Chip { label, href: without(&|n| n.q.clear()), narrows: false });
     }
     if !screen.category.is_empty() {
         let href = category_href("", &terms.change(|_| {}));
-        chips.push(Chip { label: t.page_category_filter_label(screen.category_label(t)).to_string(), href });
+        let label = t.page_category_filter_label(&screen.category_label(t)).to_string();
+        chips.push(Chip { label, href, narrows: true });
     }
     if !terms.language.is_empty() {
         let label = language(t, &terms.language);
-        chips.push(Chip { label: t.page_language_filter_label(&label).to_string(), href: without(&|n| n.language.clear()) });
+        let label = t.page_language_filter_label(&label).to_string();
+        chips.push(Chip { label, href: without(&|n| n.language.clear()), narrows: true });
     }
     if terms.activity != Activity::Any {
         let label = activities(t).iter().find(|(a, _)| *a == terms.activity).map_or("", |(_, l)| l);
         chips.push(Chip {
             label: t.page_market_activity_filter_label(label).to_string(),
             href: without(&|n| n.activity = Activity::Any),
+            narrows: true,
         });
     }
     if !terms.price_min.is_empty() {
         let price = money(t, &terms.price_min, "USD");
-        chips
-            .push(Chip { label: t.page_minimum_price_filter_label(&price).to_string(), href: without(&|n| n.price_min.clear()) });
+        let label = t.page_minimum_price_filter_label(&price).to_string();
+        chips.push(Chip { label, href: without(&|n| n.price_min.clear()), narrows: true });
     }
     if !terms.price_max.is_empty() {
         let price = money(t, &terms.price_max, "USD");
-        chips
-            .push(Chip { label: t.page_maximum_price_filter_label(&price).to_string(), href: without(&|n| n.price_max.clear()) });
+        let label = t.page_maximum_price_filter_label(&price).to_string();
+        chips.push(Chip { label, href: without(&|n| n.price_max.clear()), narrows: true });
     }
     if terms.in_stock {
-        chips.push(Chip { label: t.page_in_stock().to_owned(), href: without(&|n| n.in_stock = false) });
+        chips.push(Chip { label: t.page_in_stock().to_owned(), href: without(&|n| n.in_stock = false), narrows: true });
     }
     if !terms.tag.is_empty() {
-        chips.push(Chip { label: t.page_tag_filter_label(&terms.tag).to_string(), href: without(&|n| n.tag.clear()) });
+        let label = t.page_tag_filter_label(&terms.tag).to_string();
+        chips.push(Chip { label, href: without(&|n| n.tag.clear()), narrows: true });
     }
     if terms.sort != RELEVANCE {
         let label = sorts(t).iter().find(|(v, _)| *v == terms.sort).map_or(terms.sort.as_str(), |(_, l)| l).to_owned();
         chips.push(Chip {
             label: t.page_sort_filter_label(&label).to_string(),
             href: without(&|n| n.sort = RELEVANCE.to_owned()),
+            narrows: false,
         });
     }
     for filter in &terms.filters {
         let href = without(&|n| n.filters.retain(|f| f != filter));
-        chips.push(Chip { label: filter_label(t, facets, filter), href });
+        chips.push(Chip { label: filter_label(t, facets, filter), href, narrows: true });
     }
     chips
 }
@@ -248,7 +281,7 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
     let focused = terms.focused(&screen.category);
     let results = screen.results.as_ref().unwrap_or(&NO_RESULTS);
     let facets = results.facets.as_slice();
-    let category = screen.category_label(t);
+    let category = &screen.category_label(t);
     let total = results.total.unwrap_or(results.items.len() as u64);
     let summary = (!failed).then(|| {
         if results.items.len() as u64 != total {
@@ -298,7 +331,7 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                     home={screen.home}
                     placeholder={t.page_search_catalog_items()}
                 />
-                <div class={FilterBar}><FiltersButton t={t} count={chips.len()} /></div>
+                <div class={FilterBar}><FiltersButton t={t} count={chips.iter().filter(|c| c.narrows).count()} /></div>
             </div>
             if focused {
                 <h1 class={VisuallyHidden {}}>{&heading}</h1>
@@ -322,11 +355,11 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                             for (name, value) in &bulk_pairs {
                                 <input type="hidden" name={name} value={value}>
                             }
-                            <button type="submit" class={Secondary}>{t.page_add_matching_to_cart()}</button>
+                            <button type="submit" class={outline()}>{t.page_add_matching_to_cart()}</button>
                         </form>
                     }
                     <a
-                        class={Secondary}
+                        class={outline()}
                         href={&url::Search { terms: Terms::default() }.href()}
                         data-keep-place
                         on:click={handlers::refine(event, target, fallback.clone())}
@@ -366,16 +399,19 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                         <div class={Banner} data-tone="danger" role="alert">
                             <h2 id="search-results-heading" class={BannerTitle}>{t.page_results_error_title()}</h2>
                             <p>{t.page_results_error_description()}</p>
-                            <a class={Secondary} href={&screen.place().href(terms)}>{t.page_results_error_retry()}</a>
+                            <a class={outline()} href={&screen.place().href(terms)}>{t.page_results_error_retry()}</a>
                         </div>
                     }
                     if !marked.is_empty() {
                         <div class={Banner} data-tone="info">
                             <p class={BannerTitle}>{t.page_interpretation_applied(&marked.join(", "))}</p>
-                            <button type="button" class={Secondary} on:click={handlers::dismiss(target)}>
+                            <button type="button" class={outline()} on:click={handlers::dismiss(target)}>
                                 {t.page_interpretation_dismiss()}
                             </button>
                         </div>
+                    }
+                    if focused {
+                        <ChooseCategory p={p} screen={screen} />
                     }
                     if let Some(shelf) = &screen.shelf {
                         <Shelf t={t} shelf={shelf} />
@@ -415,7 +451,7 @@ fn DiscoveryOrientation(t: SearchMsg) -> impl Render {
             cta: Some("discovery_orientation_sell"),
         },
         OrientationPath {
-            glyph: platform::glyphs::HEART,
+            glyph: platform::glyphs::BELL,
             label: t.page_start_watch_title(),
             detail: t.page_watch_description(),
             action: t.page_watch_alerts(),
@@ -442,7 +478,7 @@ fn FiltersButton(t: SearchMsg, count: usize) -> impl Render {
         <button
             id={SearchFilterTriggerId}
             type="button"
-            class={Secondary}
+            class={(ghost(), Opener)}
             commandfor={SearchFiltersId}
             command="show-modal"
         >
@@ -497,7 +533,7 @@ fn WordsBox<'a>(t: SearchMsg, terms: &'a Terms, home: bool, placeholder: &'a str
                 type="submit"
                 form={SearchFormId}
                 formaction={home.then(|| Place::Search.href(&Terms::default()))}
-                class={Primary}
+                class={(mark(), Submit)}
                 data-keep-place
             >
                 <span class={SubmitIcon} aria-hidden="true"><Icon glyph={platform::glyphs::CHEVRON_RIGHT} /></span>
@@ -596,9 +632,9 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
                 </li>
                 for category in screen.categories.iter().take(FEATURED) {
                     <li>
-                        <a class={Chip} href={&category_destination(&category.slug, terms)}>
+                        <a class={Chip} href={&category_destination(&category.category.slug, terms)}>
                             <platform::ui::icon::Icon glyph={platform::glyphs::TAG} />
-                            {&category.name}
+                            <ToldApart category={category} />
                         </a>
                     </li>
                 }
@@ -634,6 +670,43 @@ fn Hero<'a>(req: &'a Req, t: SearchMsg, screen: &'a SearchScreen) -> impl Render
     }
 }
 
+/// A category's name in a chip, after its game (or the path to it) where others have the name too.
+/// One box, so a chip with an icon does not space the two apart.
+#[component(css = SearchPage)]
+fn ToldApart<'a>(category: &'a NamedCategory) -> impl Render {
+    html! {
+        <span>
+            if let Some(lead) = category.name.lead() {
+                <span class={Lead}>{lead}</span>
+            }
+            {&category.name.name}
+        </span>
+    }
+}
+
+/// Which category, when the address has a name several of them share: the results are from them
+/// all until one is chosen.
+#[component(css = SearchPage)]
+fn ChooseCategory<'a>(p: Pilot, screen: &'a SearchScreen) -> impl Render {
+    let sharing = screen.sharing();
+    html! {
+        if let Some(first) = sharing.first() {
+            <div class={Choose}>
+                <p id={ChooseCategoryId}>{p.search_shared_category(&first.category.name)}</p>
+                <ul class={Chips} aria-labelledby={ChooseCategoryId}>
+                    for category in &sharing {
+                        <li>
+                            <a class={Chip} href={&category_destination(&category.category.slug, &screen.terms)}>
+                                <ToldApart category={category} />
+                            </a>
+                        </li>
+                    }
+                </ul>
+            </div>
+        }
+    }
+}
+
 /// The filters: the categories (links, each its own path), then price and availability,
 /// language, market activity and the results' own facets, in the one form.
 #[component(css = SearchPage)]
@@ -642,6 +715,9 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
     // A failed read counted nothing, which is not none.
     let counts =
         |slug: &str| screen.results.as_ref().map(|r| r.category_counts.iter().find(|c| c.slug == slug).map_or(0, |c| c.count));
+    let games = by_game(&screen.categories);
+    let in_view = in_view(&games, &screen.category);
+    let waiting = more(screen.categories.iter().map(|c| !in_view.contains(c.category.slug.as_str())));
     let action = screen.place().href(&Terms::default());
     let price_summary = [
         (!terms.price_min.is_empty()).then(|| format!("{}: {}", t.page_minimum_price(), money(t, &terms.price_min, "USD"))),
@@ -673,7 +749,7 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
                     if let Some(summary) = summary {
                         <p class={Muted}>{summary}</p>
                     }
-                    <button type="button" class={Close} commandfor={SearchFiltersId} command="close">
+                    <button type="button" class={(ghost(), Close)} commandfor={SearchFiltersId} command="close">
                         {t.page_close_filters()}
                     </button>
                 </div>
@@ -697,17 +773,47 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
                                 {t.page_all_categories()}
                             </a>
                         </li>
-                        for (n, category) in screen.categories.iter().enumerate() {
-                            <CategoryChoice
-                                t={t}
-                                category={category}
-                                terms={terms}
-                                current={category.slug == screen.category}
-                                count={counts(&category.slug)}
-                                waits={waits(n, category.slug == screen.category)}
-                            />
+                        for game in &games {
+                            if let (Some(category), true) = (game.category, game.under.is_empty()) {
+                                <CategoryChoice
+                                    t={t}
+                                    category={category}
+                                    terms={terms}
+                                    current={category.category.slug == screen.category}
+                                    count={counts(&category.category.slug)}
+                                    waits={!in_view.contains(category.category.slug.as_str())}
+                                />
+                            } else {
+                                <li class={GameGroup} data-waits={!game_in_view(game, &in_view)}>
+                                    <p id={GameNameId(game.id)} class={GameName}>
+                                        match game.category.map(|c| c.category.slug.as_str()) {
+                                            Some(slug) => {
+                                                <a
+                                                    href={&category_destination(slug, terms)}
+                                                    aria-current={(slug == screen.category).then_some("page")}
+                                                >
+                                                    {game.name}
+                                                </a>
+                                            }
+                                            None => { {game.name} }
+                                        }
+                                    </p>
+                                    <ul class={GameChoices} aria-labelledby={GameNameId(game.id)}>
+                                        for category in &game.under {
+                                            <CategoryChoice
+                                                t={t}
+                                                category={category}
+                                                terms={terms}
+                                                current={category.category.slug == screen.category}
+                                                count={counts(&category.category.slug)}
+                                                waits={!in_view.contains(category.category.slug.as_str())}
+                                            />
+                                        }
+                                    </ul>
+                                </li>
+                            }
                         }
-                        if more(screen.categories.iter().enumerate().map(|(n, c)| waits(n, c.slug == screen.category))) {
+                        if waiting {
                             <li><ShowMore t={t} /></li>
                         }
                     </ul>
@@ -807,14 +913,14 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
                 <div class={FiltersFoot}>
                     <a
                         id={SearchRailClearId}
-                        class={Secondary}
+                        class={outline()}
                         href={&url::Search { terms: Terms::default() }.href()}
                         data-keep-place
                         on:click={handlers::clearRail(event, target, ElementId::of(&SearchSubmitId))}
                     >
                         {t.page_clear_all()}
                     </a>
-                    <button id={SearchRailApplyId} type="submit" class={Primary}>{t.page_show_results()}</button>
+                    <button id={SearchRailApplyId} type="submit" class={primary()}>{t.page_show_results()}</button>
                 </div>
             </form>
         </dialog>
@@ -825,6 +931,40 @@ fn Filters<'a>(t: SearchMsg, screen: &'a SearchScreen, facets: &'a [Facet], summ
 /// past the first six, unless it is chosen, which stays in view.
 fn waits(index: usize, chosen: bool) -> bool {
     index >= SHOWN_CHOICES && !chosen
+}
+
+/// The categories in view before Show more, by slug: six taken from the games in turn, the first
+/// of each and then the second, so a game with many does not hide the rest; and the one chosen. A
+/// game's own category is its name, in view with any of those under it.
+fn in_view<'a>(games: &[Game<'a>], chosen: &str) -> BTreeSet<&'a str> {
+    let slug = |c: &'a NamedCategory| c.category.slug.as_str();
+    let offered: Vec<Vec<&str>> = games
+        .iter()
+        .map(|game| {
+            if game.under.is_empty() {
+                game.category.map(slug).into_iter().collect()
+            } else {
+                game.under.iter().copied().map(slug).collect()
+            }
+        })
+        .collect();
+    let turns = offered.iter().map(Vec::len).max().unwrap_or(0);
+    let mut in_view: BTreeSet<&str> =
+        (0..turns).flat_map(|turn| offered.iter().filter_map(move |o| o.get(turn).copied())).take(SHOWN_CHOICES).collect();
+    in_view.extend(offered.iter().flatten().copied().filter(|slug| *slug == chosen));
+    for game in games {
+        if let Some(own) = game.category.map(slug)
+            && (own == chosen || game.under.iter().copied().any(|c| in_view.contains(slug(c))))
+        {
+            in_view.insert(own);
+        }
+    }
+    in_view
+}
+
+/// Whether anything of a game is in view before Show more.
+fn game_in_view(game: &Game<'_>, in_view: &BTreeSet<&str>) -> bool {
+    game.category.iter().chain(&game.under).any(|c| in_view.contains(c.category.slug.as_str()))
 }
 
 /// Whether a group has a choice waiting behind Show more, so it draws one.
@@ -847,23 +987,33 @@ fn ShowMore(t: SearchMsg) -> impl Render {
     }
 }
 
+/// A category among the filters' choices. Under its game's name it needs only what tells it from
+/// others there; its link still says the game to a screen reader listing links.
 #[component(css = SearchPage)]
 fn CategoryChoice<'a>(
     t: SearchMsg,
-    category: &'a SearchCategory,
+    category: &'a NamedCategory,
     terms: &'a Terms,
     current: bool,
     count: Option<u64>,
     waits: bool,
 ) -> impl Render {
+    let name = &category.name;
+    let game = name.beside().and(name.game());
     html! {
-        <li data-waits={waits}>
-            <a href={&category_destination(&category.slug, terms)} aria-current={current.then_some("page")}>
+        <li data-waits={waits} data-nested={name.ancestors.len() > 1}>
+            <a href={&category_destination(&category.category.slug, terms)} aria-current={current.then_some("page")}>
+                if let Some(game) = game {
+                    <span class={VisuallyHidden {}}>{&game.name}" "</span>
+                }
+                if let Some(path) = name.below_game() {
+                    <span class={Lead}>{path}" / "</span>
+                }
                 match count {
                     Some(count) => {
-                        {t.page_category_count_label(crate::text::search_msg::PageCategoryCountLabel { category: &category.name, count })}
+                        {t.page_category_count_label(crate::text::search_msg::PageCategoryCountLabel { category: &name.name, count })}
                     }
-                    None => { {&category.name} }
+                    None => { {&name.name} }
                 }
             </a>
         </li>
@@ -955,20 +1105,23 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
                 }
             </p>
             if !screen.categories.is_empty() {
-                <ul class={Chips}>
-                    for category in screen.categories.iter().take(FEATURED).take(3) {
-                        <li>
-                            <a class={Chip} href={&category_destination(&category.slug, &Terms::default())}>
-                                {&category.name}
-                            </a>
-                        </li>
-                    }
-                </ul>
+                <div class={Choose}>
+                    <p id={TryCategoriesId} class={Strong}>{t.page_browse_categories()}</p>
+                    <ul class={Chips} aria-labelledby={TryCategoriesId}>
+                        for category in screen.categories.iter().take(FEATURED).take(3) {
+                            <li>
+                                <a class={Chip} href={&category_destination(&category.category.slug, &Terms::default())}>
+                                    <ToldApart category={category} />
+                                </a>
+                            </li>
+                        }
+                    </ul>
+                </div>
             }
             <p class={Actions}>
                 if !words.is_empty() {
                     <a
-                        class={Secondary}
+                        class={outline()}
                         href={&clear_words}
                         data-keep-place
                         on:click={handlers::refine(event, target, fallback.clone())}
@@ -978,7 +1131,7 @@ fn NoResults<'a>(t: SearchMsg, screen: &'a SearchScreen) -> impl Render {
                 }
                 if terms.narrowed() || !screen.category.is_empty() {
                     <a
-                        class={Secondary}
+                        class={outline()}
                         href={&clear_filters}
                         data-keep-place
                         on:click={handlers::refine(event, target, fallback.clone())}
@@ -1005,7 +1158,7 @@ fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
                         <h2 id="home-arrivals-heading" class={ResultsTitle}>{t.home_new_arrivals()}</h2>
                         <p class={Muted}>{t.home_new_arrivals_description()}</p>
                     </div>
-                    <a class={Secondary} href={&newest}>{t.home_browse_all_new_arrivals()}</a>
+                    <a class={link()} href={&newest}>{t.home_browse_all_new_arrivals()}</a>
                 </div>
                 <ItemCards t={t} items={&shelf.arrivals} action={t.home_view_item()} from={Some(t.home_from())} />
             </section>
@@ -1019,16 +1172,21 @@ fn Shelf<'a>(t: SearchMsg, shelf: &'a HomeShelf) -> impl Render {
                     </div>
                 </div>
                 <ul class={Featured}>
-                    for category in &shelf.featured {
+                    for NamedCategory { category, name } in &shelf.featured {
                         <li class={Feature}>
                             <span class={FeatureIcon}><platform::ui::icon::Icon glyph={platform::glyphs::GRID} /></span>
-                            <h3 class={CardTitle}>{&category.name}</h3>
+                            <h3 class={CardTitle}>
+                                if let Some(place) = name.place() {
+                                    <span class={PlaceName}>{place}" "</span>
+                                }
+                                {&category.name}
+                            </h3>
                             if let Some(description) = category.description.as_deref().filter(|d| !d.trim().is_empty()) {
                                 <p class={Description}>{description}</p>
                             }
                             <p class={Muted}>{t.home_item_count(category.item_count)}</p>
-                            <a class={Secondary} href={&category_destination(&category.slug, &Terms::default())}>
-                                {t.home_browse_category(&category.name)}
+                            <a class={outline()} href={&category_destination(&category.slug, &Terms::default())}>
+                                {t.home_browse_category(&name.label())}
                             </a>
                         </li>
                     }
@@ -1083,7 +1241,7 @@ fn ItemCard<'a>(t: SearchMsg, item: &'a SearchItem, index: usize, action: &'a st
                         <span class={Strong}>{price}</span>
                     </p>
                 }
-                <p class={Intents}><a class={Primary} href={&href}>{action}</a></p>
+                <p class={Intents}><a class={link()} href={&href}>{action}</a></p>
             </div>
         </li>
     }
@@ -1120,7 +1278,7 @@ fn Found<'a>(t: SearchMsg, i: ItemMsg, screen: &'a SearchScreen, results: &'a Se
             <div class={Promo}>
                 <p class={BannerTitle}>{t.page_watch_prompt()}</p>
                 <p>{t.page_watch_description()}</p>
-                <a class={Secondary} href={&on_marketplace(ALERTS)}>{t.page_watch_alerts()}</a>
+                <a class={outline()} href={&on_marketplace(ALERTS)}>{t.page_watch_alerts()}</a>
             </div>
         }
         <LoadMore t={t} place={screen.place()} terms={terms} shown={shown} cursor={cursor} failed={false} kept={None} />
@@ -1191,7 +1349,7 @@ pub fn LoadMore<'a>(
                     <p>{t.page_load_more_error_description()}</p>
                 </div>
             }
-            <button class={Secondary}>
+            <button class={outline()}>
                 if failed { {t.page_retry_loading_results()} } else { {t.page_load_more_results()} }
             </button>
         </form>
@@ -1278,7 +1436,8 @@ fn CatalogArt<'a>(t: SearchMsg, image: Option<&'a super::item_detail::Image>, pr
 }
 
 /// A result's market (`applyDiscoverySearchPatch`'s part of the card): its lowest price when it
-/// has listings, the market intents (Buy first when it has listings, else Sell), and Add to List
+/// has listings, the market intents (Buy, Sell and Watch in that order on every card, Buy filled
+/// only when there is something to buy), and Add to List
 /// (`prepare-saved-list`). Add to List posts the item's address as the search's option filters
 /// make it, and `from`, the search page it is on; with a script its answer is the dialog
 /// (`saving::save`). Its own element, by the item, so the results' live stream can draw it again;
@@ -1310,14 +1469,11 @@ pub fn ResultMarket<'a>(t: SearchMsg, i: ItemMsg, item: &'a SearchItem, terms: &
                 <p class={Unavailable} role="status">{t.page_no_active_listings()}</p>
             }
             <div class={Intents}>
-                if listings > 0 {
-                    <a class={Primary} href={&buy} aria-label={t.page_buy()}>{t.page_buy_intent()}</a>
-                    <a class={Ghost} href={&sell} aria-label={t.page_sell()}>{t.page_sell_intent()}</a>
-                } else {
-                    <a class={Primary} href={&sell} aria-label={t.page_sell()}>{t.page_sell_intent()}</a>
-                    <a class={Ghost} href={&buy} aria-label={t.page_buy()}>{t.page_buy_intent()}</a>
-                }
-                <a class={Ghost} href={&watch} aria-label={t.page_watch()}>{t.page_watch_intent()}</a>
+                <a class={if listings > 0 { primary() } else { outline() }} href={&buy} aria-label={t.page_buy()}>
+                    {t.page_buy_intent()}
+                </a>
+                <a class={outline()} href={&sell} aria-label={t.page_sell()}>{t.page_sell_intent()}</a>
+                <a class={outline()} href={&watch} aria-label={t.page_watch()}>{t.page_watch_intent()}</a>
                 <SaveItem i={i} identity={&identity} action={&save} address={&address} from={from} />
             </div>
         </div>
@@ -1334,7 +1490,7 @@ fn SaveItem<'a>(i: ItemMsg, identity: &'a str, action: &'a str, address: &'a [(S
             }
             <input type="hidden" name={saving::field::PREPARE} value="1">
             <input type="hidden" name={saving::field::FROM} value={from}>
-            <button type="submit" class={Ghost} aria-label={&i.saved_accessible(identity).to_string()}>
+            <button type="submit" class={mark()} aria-label={&i.saved_accessible(identity).to_string()}>
                 <Icon glyph={platform::glyphs::HEART} />
                 <span class={VisuallyHidden {}}>{i.saved_button()}</span>
             </button>
