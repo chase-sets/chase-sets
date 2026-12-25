@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { isTransientProjectionError } from "@chase-sets/event-core/projector";
 import { PaymentsDomainError } from "../../../../support/runtime-support/common";
-import { buildPaymentsOrderCancellationRefundEffectHandlers } from "./order-cancellation-refund-effect-projection";
+import { buildPaymentsOrderCancellationRefundEffectHandlers as buildHandlers } from "./order-cancellation-refund-effect-projection";
+
+/** The handlers as these tests run them: a decision that waits is kept without pausing between tries. */
+const buildPaymentsOrderCancellationRefundEffectHandlers = (...[db, refunds]: Parameters<typeof buildHandlers>) =>
+  buildHandlers(db, refunds, { retryDelaysMs: [] });
 
 const paymentRow = {
   payment_id: "pay_1",
@@ -36,6 +40,16 @@ const paymentRow = {
   failed_at: null,
   cancelled_at: null,
 };
+
+type KeptWaiting = Readonly<{ key: unknown; events: Array<{ id: string; type: string; reason: string }> }>;
+
+/** The events deliveries kept waiting, by the order each waits on, in the order they were kept. */
+function keptWaiting(db: { query: { mock: { calls: unknown[][] } } }): KeptWaiting[] {
+  return db.query.mock.calls
+    .map(([sql, values]) => [String(sql), values as readonly unknown[]] as const)
+    .filter(([sql]) => /INSERT|UPDATE/.test(sql) && sql.includes("$2::jsonb"))
+    .map(([, values]) => ({ key: values[0], events: JSON.parse(String(values[1])) }));
+}
 
 function cancellationEvent(data: Readonly<{ orderId: string; reason?: string }> = { orderId: "ord_1" }) {
   return {
@@ -576,7 +590,7 @@ describe("payments order cancellation refund effect projection", () => {
     ).toBe(false);
   });
 
-  it("asks to be delivered again when the payment is not ready for a refund yet", async () => {
+  it("keeps the cancellation waiting when the payment is not ready for a refund yet", async () => {
     const notReady = new PaymentsDomainError("Payment is not captured yet.", "refund_payment_not_ready");
     const issueRefund = vi.fn(async () => {
       throw notReady;
@@ -600,13 +614,20 @@ describe("payments order cancellation refund effect projection", () => {
     };
     const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
 
-    const failure = await Promise.resolve(handlers["ordering.order.cancelled"]?.(cancellationEvent())).then(
-      () => null,
-      (error: unknown) => error,
-    );
+    await expect(handlers["ordering.order.cancelled"]?.(cancellationEvent())).resolves.toBeUndefined();
 
-    expect(isTransientProjectionError(failure)).toBe(true);
-    expect((failure as Error).cause).toBe(notReady);
+    expect(issueRefund).toHaveBeenCalledTimes(1);
+    expect(keptWaiting(db)).toEqual([
+      {
+        key: "ord_1",
+        events: [
+          expect.objectContaining({
+            type: "ordering.order.cancelled",
+            reason: "payments-payment-projection has not caught up with this refund: Payment is not captured yet.",
+          }),
+        ],
+      },
+    ]);
   });
 
   it("does not ask for redelivery when the refund is invalid", async () => {
@@ -727,13 +748,14 @@ describe("payments order cancellation refund effect projection", () => {
       );
   }
 
-  const wroteAnEffect = (db: { query: { mock: { calls: unknown[][] } } }) =>
-    db.query.mock.calls.some(([sql]) => /INSERT|UPDATE/.test(String(sql)));
+  /** Whether a delivery wrote anything other than the events it keeps waiting. */
+  const decidedAnEffect = (db: { query: { mock: { calls: unknown[][] } } }) =>
+    db.query.mock.calls.some(([sql]) => /INSERT|UPDATE/.test(String(sql)) && !String(sql).includes("waiting_events"));
 
   it.each([
     ["has not been read", []],
     ["is read without its cancellation", [{ order_id: "ord_1", total_amount: "10.00", status: "pending-payment" }]],
-  ])("asks for the cancellation again while the order %s", async (_state, orderInputs) => {
+  ])("keeps the cancellation waiting while the order %s", async (_state, orderInputs) => {
     const issueRefund = vi.fn();
     const db = {
       query: vi.fn(async (sql: string) => {
@@ -744,12 +766,16 @@ describe("payments order cancellation refund effect projection", () => {
     };
     const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
 
-    const failure = await failureOf(() => handlers["ordering.order.cancelled"]?.(cancellationEvent()));
+    await expect(handlers["ordering.order.cancelled"]?.(cancellationEvent())).resolves.toBeUndefined();
 
-    expect(isTransientProjectionError(failure)).toBe(true);
-    expect((failure as Error).message).toContain("payments-order-input-projection");
+    expect(keptWaiting(db)).toEqual([
+      {
+        key: "ord_1",
+        events: [expect.objectContaining({ reason: expect.stringContaining("payments-order-input-projection") })],
+      },
+    ]);
     expect(issueRefund).not.toHaveBeenCalled();
-    expect(wroteAnEffect(db)).toBe(false);
+    expect(decidedAnEffect(db)).toBe(false);
   });
 
   /** A cancelled order with a payment that its payment page does not show as captured. */
@@ -773,17 +799,20 @@ describe("payments order cancellation refund effect projection", () => {
     return { db, refunds, handlers: buildPaymentsOrderCancellationRefundEffectHandlers(db as never, refunds as never) };
   }
 
-  it("asks for the cancellation again while a recorded capture is not on the payment page", async () => {
+  it("keeps the cancellation waiting while a recorded capture is not on the payment page", async () => {
     const { db, refunds, handlers } = paymentNotOnPage(true);
 
-    const failure = await failureOf(() => handlers["ordering.order.cancelled"]?.(cancellationEvent()));
+    await expect(handlers["ordering.order.cancelled"]?.(cancellationEvent())).resolves.toBeUndefined();
 
-    expect(isTransientProjectionError(failure)).toBe(true);
-    expect((failure as Error).message).toContain("payments-payment-projection");
-    expect((failure as Error).message).toContain("pay_1");
+    const [{ events }, ...others] = keptWaiting(db);
+    expect(others).toEqual([]);
+    expect(events).toEqual([
+      expect.objectContaining({ reason: expect.stringContaining("payments-payment-projection") }),
+    ]);
+    expect(events[0]?.reason).toContain("pay_1");
     expect(refunds.paymentCaptureIsRecorded).toHaveBeenCalledWith("pay_1");
     expect(refunds.issueRefund).not.toHaveBeenCalled();
-    expect(wroteAnEffect(db)).toBe(false);
+    expect(decidedAnEffect(db)).toBe(false);
     const lookup = db.query.mock.calls.find(([sql]) => sql.includes("FROM payments_payment_creation_reservations"));
     expect(lookup?.[1]).toEqual(["ord_1", "acc_buyer"]);
   });
@@ -831,7 +860,7 @@ describe("payments order cancellation refund effect projection", () => {
     );
   });
 
-  it("asks for the capture again when an order with a decided cancellation has not been read", async () => {
+  it("keeps the capture waiting when an order with a decided cancellation has not been read", async () => {
     const issueRefund = vi.fn();
     const db = {
       query: vi.fn(async (sql: string) => {
@@ -841,12 +870,21 @@ describe("payments order cancellation refund effect projection", () => {
     };
     const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
 
-    const failure = await failureOf(() => handlers["payments.payment-captured"]?.(paymentCapturedEvent()));
+    await expect(handlers["payments.payment-captured"]?.(paymentCapturedEvent())).resolves.toBeUndefined();
 
-    expect(isTransientProjectionError(failure)).toBe(true);
-    expect((failure as Error).message).toContain("payments-order-input-projection");
+    expect(keptWaiting(db)).toEqual([
+      {
+        key: "ord_1",
+        events: [
+          expect.objectContaining({
+            type: "payments.payment-captured",
+            reason: expect.stringContaining("payments-order-input-projection"),
+          }),
+        ],
+      },
+    ]);
     expect(issueRefund).not.toHaveBeenCalled();
-    expect(wroteAnEffect(db)).toBe(false);
+    expect(decidedAnEffect(db)).toBe(false);
   });
 
   it.each([
@@ -910,5 +948,249 @@ describe("payments order cancellation refund effect projection", () => {
       [true, "ord_1"],
       [false, "ord_2"],
     ]);
+  });
+
+  describe("a decision that waits on a read model", () => {
+    const withId = (event: unknown, id: string) => ({ ...(event as object), id }) as never;
+    type Db = { query: { mock: { calls: unknown[][] } } };
+    /** The statements that keep or clear the events waiting on an effect. */
+    const keeping = (db: Db) =>
+      db.query.mock.calls
+        .map(([sql, values]) => [String(sql), values as readonly unknown[]] as const)
+        .filter(([sql]) => sql.includes("waiting_events") && /INSERT|UPDATE|DELETE/.test(sql));
+    const waitingCancellation = {
+      id: "evt_cancel_waits",
+      type: "ordering.order.cancelled",
+      data: { orderId: "ord_1", cancelledAt: "2026-04-02T00:02:00.000Z", reason: "buyer-cancelled" },
+      tenantId: "tnt_test",
+      audit: { performedByUserId: "usr_buyer", forAccountId: "acc_buyer" },
+      trace: null,
+      occurredAt: "2026-04-02T00:02:00.000Z",
+      recordedAt: "2026-04-02T00:02:00.000Z",
+      reason: "payments-order-input-projection has not applied the cancellation of order ord_1 yet.",
+      since: "2026-04-02T00:02:05.000Z",
+    };
+
+    it("keeps the event on the order and ends normally", async () => {
+      const issueRefund = vi.fn();
+      const db = {
+        query: vi.fn(async (sql: string, _values?: readonly unknown[]) => {
+          if (sql.includes("FROM payments_payment_pages")) return { rows: [paymentRow] };
+          return { rows: [] };
+        }),
+      };
+      const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
+      const event = withId(cancellationEvent(), "evt_cancel_waits");
+
+      await expect(handlers["ordering.order.cancelled"]?.(event)).resolves.toBeUndefined();
+
+      const [[sql, values], ...others] = keeping(db);
+      expect(others).toEqual([]);
+      expect(sql).toContain("INSERT INTO payments_order_cancellation_refund_effects");
+      expect(sql).toContain("'awaiting-source'");
+      expect(values[0]).toBe("ord_1");
+      expect(JSON.parse(String(values[1]))).toEqual([
+        expect.objectContaining({
+          id: "evt_cancel_waits",
+          type: "ordering.order.cancelled",
+          data: expect.objectContaining({ orderId: "ord_1" }),
+          tenantId: "tnt_test",
+          reason: expect.stringContaining("payments-order-input-projection"),
+        }),
+      ]);
+      // The wait is never recorded as a decision that there is nothing to refund.
+      expect(db.query.mock.calls.some(([, params]) => params?.includes("skipped"))).toBe(false);
+      expect(issueRefund).not.toHaveBeenCalled();
+    });
+
+    it("decides a waiting event once its read model has caught up, and keeps nothing", async () => {
+      const issueRefund = vi.fn(async () => ({ outcome: "reserved", refundId: "rfd_1", version: 1, amount: "10.33" }));
+      const db = {
+        query: vi.fn(async (sql: string, _values?: readonly unknown[]) => {
+          if (sql.includes("SELECT waiting_events")) return { rows: [{ waiting_events: [waitingCancellation] }] };
+          if (sql.includes("FROM payments_payment_pages")) return { rows: [paymentRow] };
+          if (sql.includes("WHERE order_id = ANY($1)")) {
+            return {
+              rows: [
+                { order_id: "ord_1", total_amount: "10.00", status: "cancelled" },
+                { order_id: "ord_2", total_amount: "20.00", status: "paid" },
+              ],
+            };
+          }
+          if (sql.includes("INSERT INTO payments_order_cancellation_refund_effects")) {
+            return { rowCount: 1, rows: [{ order_id: "ord_1", refund_id: "rfd_1" }] };
+          }
+          return { rows: [] };
+        }),
+      };
+      const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
+
+      await handlers["ordering.order.cancelled"]?.(withId(cancellationEvent(), "evt_cancel_waits"));
+
+      expect(issueRefund).toHaveBeenCalledTimes(1);
+      expect(issueRefund).toHaveBeenCalledWith(
+        expect.objectContaining({ refundId: "rfd_1", paymentId: "pay_1", orderIds: ["ord_1"], amount: "10.33" }),
+        expect.objectContaining({ tenantId: "tnt_test", audit: waitingCancellation.audit }),
+      );
+      const statements = keeping(db).map(([sql]) => sql);
+      expect(statements.some((sql) => sql.includes("SET waiting_events = NULL"))).toBe(true);
+      expect(statements.some((sql) => sql.includes("SET waiting_events = $2"))).toBe(false);
+    });
+
+    it("keeps a later event of the order behind one that still waits", async () => {
+      const issueRefund = vi.fn();
+      const db = {
+        query: vi.fn(async (sql: string, _values?: readonly unknown[]) => {
+          if (sql.includes("SELECT waiting_events")) return { rows: [{ waiting_events: [waitingCancellation] }] };
+          if (sql.includes("WHERE order_id = ANY($1::text[])")) return { rows: [{ order_id: "ord_1" }] };
+          return { rows: [] };
+        }),
+      };
+      const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
+
+      await expect(
+        handlers["payments.payment-captured"]?.(
+          withId(paymentCapturedEvent({ orderIds: ["ord_1"] }), "evt_capture_later"),
+        ),
+      ).resolves.toBeUndefined();
+
+      const [[sql, values], ...others] = keeping(db);
+      expect(others).toEqual([]);
+      expect(sql).toContain("SET waiting_events = $2");
+      expect(
+        JSON.parse(String(values[1])).map((entry: { id: string; type: string }) => [entry.id, entry.type]),
+      ).toEqual([
+        ["evt_cancel_waits", "ordering.order.cancelled"],
+        ["evt_capture_later", "payments.payment-captured"],
+      ]);
+      expect(issueRefund).not.toHaveBeenCalled();
+    });
+
+    it("goes on to a payment's other cancelled orders when one of them waits", async () => {
+      const issueRefund = vi.fn(async (params: { refundId: string }) => ({
+        outcome: "reserved",
+        refundId: params.refundId,
+        version: 1,
+        amount: "20.99",
+      }));
+      const db = {
+        query: vi.fn(async (sql: string, values: readonly unknown[] = []) => {
+          // The first order's cancellation was decided before and the order is being read again.
+          if (sql.includes("WHERE order_id = ANY($1::text[])")) return { rows: [{ order_id: "ord_1" }] };
+          if (sql.includes("WHERE order_id = ANY($1)")) {
+            return { rows: [{ order_id: "ord_2", total_amount: "20.00", status: "cancelled" }] };
+          }
+          if (sql.includes("INSERT INTO payments_order_cancellation_refund_effects") && values[4] === "processing") {
+            return { rowCount: 1, rows: [{ order_id: values[0], refund_id: values[2] }] };
+          }
+          return { rows: [] };
+        }),
+      };
+      const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
+      const event = withId(paymentCapturedEvent(), "evt_capture_two_orders");
+
+      await expect(handlers["payments.payment-captured"]?.(event)).resolves.toBeUndefined();
+
+      const kept = keeping(db);
+      expect(kept.map(([, values]) => values[0])).toEqual(["ord_1"]);
+      expect(JSON.parse(String(kept[0]![1][1]))).toEqual([
+        expect.objectContaining({ id: "evt_capture_two_orders", type: "payments.payment-captured" }),
+      ]);
+      // The second order was decided in the same delivery.
+      expect(issueRefund.mock.calls.map(([params]) => (params as unknown as { orderIds: string[] }).orderIds)).toEqual([
+        ["ord_2"],
+      ]);
+    });
+
+    it("decides on delivery when the read model catches up between tries, and keeps nothing", async () => {
+      const issueRefund = vi.fn(async () => ({ outcome: "reserved", refundId: "rfd_1", version: 1, amount: "10.33" }));
+      let orderReads = 0;
+      const db = {
+        query: vi.fn(async (sql: string, _values?: readonly unknown[]) => {
+          if (sql.includes("FROM payments_payment_pages")) return { rows: [paymentRow] };
+          // The order is read with its cancellation from the third try on.
+          if (sql.includes("WHERE order_id = ANY($1)")) {
+            orderReads += 1;
+            return {
+              rows: orderReads < 3 ? [] : [{ order_id: "ord_1", total_amount: "10.00", status: "cancelled" }],
+            };
+          }
+          if (sql.includes("INSERT INTO payments_order_cancellation_refund_effects")) {
+            return { rowCount: 1, rows: [{ order_id: "ord_1", refund_id: "rfd_1" }] };
+          }
+          return { rows: [] };
+        }),
+      };
+      const handlers = buildHandlers(db as never, { issueRefund } as never, { retryDelaysMs: [0, 0, 0] });
+
+      await expect(
+        handlers["ordering.order.cancelled"]?.(withId(cancellationEvent(), "evt_cancel_waits")),
+      ).resolves.toBeUndefined();
+
+      expect(issueRefund).toHaveBeenCalledTimes(1);
+      expect(keeping(db)).toEqual([]);
+    });
+
+    it("keeps the events that follow a wait in vain at once, without trying them again", async () => {
+      const refunds = { issueRefund: vi.fn() };
+      let orderReads = 0;
+      const db = {
+        query: vi.fn(async (sql: string, _values?: readonly unknown[]) => {
+          if (sql.includes("FROM payments_payment_pages")) return { rows: [paymentRow] };
+          if (sql.includes("WHERE order_id = ANY($1)")) orderReads += 1;
+          return { rows: [] };
+        }),
+      };
+      const handlers = buildHandlers(db as never, refunds as never, { retryDelaysMs: [0, 0] });
+      const cancelled = (orderId: string) => withId(cancellationEvent({ orderId }), `evt_cancel_${orderId}`);
+
+      await handlers["ordering.order.cancelled"]?.(cancelled("ord_1"));
+      expect(orderReads).toBe(3);
+
+      await handlers["ordering.order.cancelled"]?.(cancelled("ord_2"));
+      expect(orderReads).toBe(4);
+      expect(keeping(db).map(([, values]) => values[0])).toEqual(["ord_1", "ord_2"]);
+    });
+
+    it("keeps a waiting event whose refund cannot be reserved, with the reason, instead of failing the delivery", async () => {
+      const issueRefund = vi.fn(async () => {
+        throw new PaymentsDomainError("Only captured payments can be refunded.");
+      });
+      const db = {
+        query: vi.fn(async (sql: string, _values?: readonly unknown[]) => {
+          if (sql.includes("SELECT waiting_events")) return { rows: [{ waiting_events: [waitingCancellation] }] };
+          if (sql.includes("FROM payments_payment_pages")) return { rows: [paymentRow] };
+          if (sql.includes("WHERE order_id = ANY($1)")) {
+            return { rows: [{ order_id: "ord_1", total_amount: "10.00", status: "cancelled" }] };
+          }
+          if (sql.includes("INSERT INTO payments_order_cancellation_refund_effects")) {
+            return { rowCount: 1, rows: [{ order_id: "ord_1", refund_id: "rfd_1" }] };
+          }
+          return { rows: [] };
+        }),
+      };
+      const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
+
+      await expect(
+        handlers["ordering.order.cancelled"]?.(withId(cancellationEvent(), "evt_cancel_waits")),
+      ).resolves.toBeUndefined();
+
+      const [[sql, values]] = keeping(db);
+      expect(sql).toContain("SET waiting_events = $2");
+      expect(JSON.parse(String(values[1]))).toEqual([
+        expect.objectContaining({
+          id: "evt_cancel_waits",
+          since: waitingCancellation.since,
+          reason: "The refund could not be reserved: Only captured payments can be refunded.",
+        }),
+      ]);
+      // The half-made decision is undone before the event is kept.
+      const statements = db.query.mock.calls.map(([statement]) => String(statement));
+      expect(statements.indexOf("ROLLBACK TO SAVEPOINT refund_effect_decision")).toBeGreaterThan(
+        statements.findIndex((statement) =>
+          statement.includes("INSERT INTO payments_order_cancellation_refund_effects"),
+        ),
+      );
+    });
   });
 });

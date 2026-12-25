@@ -326,6 +326,7 @@ type EffectRow = {
 function createRefundDb(effects: EffectRow[] = [], options: { payment?: () => Record<string, unknown> | null } = {}) {
   const operations = new Map<string, OperationRow>();
   const delays: string[] = [];
+  const delayReasons: string[] = [];
   const runs: Array<{ kind: string; summary: Record<string, unknown> }> = [];
   const query = vi.fn(async (sql: string, params: readonly unknown[] = []) => {
     if (sql.includes("INSERT INTO payments_provider_operations")) {
@@ -355,7 +356,10 @@ function createRefundDb(effects: EffectRow[] = [], options: { payment?: () => Re
       return { rows: [] };
     }
     if (sql.includes("UPDATE payments_work_claims")) {
-      if (sql.includes("power(2")) delays.push(String(params[0]));
+      if (sql.includes("power(2")) {
+        delays.push(String(params[0]));
+        delayReasons.push(String(params[1]));
+      }
       return { rows: [] };
     }
     if (sql.includes("SELECT status FROM payments_provider_operations")) {
@@ -435,7 +439,7 @@ function createRefundDb(effects: EffectRow[] = [], options: { payment?: () => Re
     const payment = options.payment ? options.payment() : capturedPaymentRowFresh();
     return { rows: payment ? [payment] : [] };
   });
-  return { db: { query } as never, operations, effects, delays, runs };
+  return { db: { query } as never, operations, effects, delays, delayReasons, runs };
 }
 
 function refundParams(refundId: string, amount = "10.00") {
@@ -655,7 +659,9 @@ function durabilityRuntime(
   );
   const retrievePaymentRefunds = vi.fn(async (): Promise<ProcessorPaymentRefunds | null> => null);
   const eventStore = createInMemoryEventStore(capturedPaymentEvents());
-  const { db, operations, effects, delays, runs } = createRefundDb(options.effects, { payment: options.payment });
+  const { db, operations, effects, delays, delayReasons, runs } = createRefundDb(options.effects, {
+    payment: options.payment,
+  });
   const deps = { eventStore, db, processorGateway: { createRefund, retrievePaymentRefunds } as never };
   const deferred: Array<(retrying: boolean) => Promise<void>> = [];
   const services = createRefundRuntime({
@@ -684,6 +690,7 @@ function durabilityRuntime(
     operations,
     effects,
     delays,
+    delayReasons,
     runs,
     deferred,
     services,
@@ -843,15 +850,20 @@ describe("refund reservation durability", () => {
 
     const reason = await submit("rfd_refused");
 
-    expect(reason).toBe(
-      "Refund rfd_refused was refused by the payment processor and needs manual review: Charge has already been refunded.",
-    );
+    const recorded =
+      "The payment processor refused this refund (processor-refused, processor code charge_already_refunded).";
+    expect(reason).toBe(`Refund rfd_refused was refused by the payment processor and needs manual review: ${recorded}`);
     expect(effects[0]).toMatchObject({ status: "manual-review", attempts: 1, failure_message: reason });
     expect(operations.get("payments:refund:rfd_refused")).toMatchObject({ status: "failed", error_message: reason });
     expect(delays).toEqual([]);
     expect(await refundEvents("rfd_refused")).toEqual(["payments.refund-requested", "payments.refund-failed"]);
     const { state } = await refundAggregate(eventStore).repository.load("payments.refund-rfd_refused");
-    expect(state).toMatchObject({ status: "failed", failureCode: "charge_already_refunded", amount: "10.00" });
+    expect(state).toMatchObject({
+      status: "failed",
+      failureCode: "charge_already_refunded",
+      failureMessage: recorded,
+      amount: "10.00",
+    });
 
     // A later delivery reports the parked refund and sends nothing.
     await expect(services.issueRefund(refundParams("rfd_refused"), refundContext)).resolves.toEqual({
@@ -863,6 +875,95 @@ describe("refund reservation durability", () => {
     });
     expect(createRefund).toHaveBeenCalledTimes(1);
   });
+
+  it("does not send a refund already recorded as refused again under the key it was refused with", async () => {
+    const { createRefund, operations, effects, services, submit, refundEvents } = runtime({
+      effects: [processingEffect("rfd_refused_once")],
+      defer: true,
+    });
+    createRefund.mockRejectedValueOnce(
+      new ProviderDefinitiveRefusalError("Charge has already been refunded.", 400, "charge_already_refunded"),
+    );
+    await services.issueRefund(refundParams("rfd_refused_once"), refundContext);
+    await submit("rfd_refused_once");
+    // The refusal is recorded on the refund, and the submission ended before it was parked.
+    const operation = operations.get("payments:refund:rfd_refused_once")!;
+    operation.status = "pending";
+    operation.error_message = null;
+    effects[0]!.status = "processing";
+
+    const reason = await submit("rfd_refused_once");
+
+    expect(reason).toMatch(/^Refund rfd_refused_once was refused by the payment processor and needs manual review: /);
+    expect(createRefund).toHaveBeenCalledTimes(1);
+    expect(operations.get("payments:refund:rfd_refused_once")).toMatchObject({
+      status: "failed",
+      idempotency_key: "payments:refund:rfd_refused_once",
+      error_message: reason,
+    });
+    expect(effects[0]).toMatchObject({ status: "manual-review", failure_message: reason });
+    expect(await refundEvents("rfd_refused_once")).toEqual(["payments.refund-requested", "payments.refund-failed"]);
+  });
+
+  it.each([
+    [
+      "is not answered in time",
+      new ProviderTimeoutError(10_000),
+      "The payment processor did not answer in time (processor-no-answer).",
+    ],
+    [
+      "meets a rejected API key",
+      new ProviderAdapterError("authentication", "Invalid API Key provided for account acct_synthetic.", 401),
+      "The payment processor did not accept our access to it (processor-access).",
+    ],
+    [
+      "meets a balance that is too low",
+      new ProviderAdapterError(
+        "balance_insufficient",
+        "Insufficient funds in account acct_synthetic.",
+        400,
+        false,
+        "balance_insufficient",
+      ),
+      "The balance at the payment processor could not cover the refund (processor-balance, processor code balance_insufficient).",
+    ],
+    [
+      "meets an outage",
+      new ProviderAdapterError("provider_unavailable", "An error occurred with our connection to ch_synthetic.", 503),
+      "The payment processor could not take the request (processor-unavailable).",
+    ],
+    [
+      "is rejected with a reason that is not a code",
+      new ProviderAdapterError(
+        "configuration",
+        "No such charge: ch_synthetic",
+        400,
+        false,
+        "No such charge: ch_synthetic",
+      ),
+      "The payment processor rejected the request (processor-rejected).",
+    ],
+    [
+      "never reaches the processor",
+      new Error("connect ECONNREFUSED 10.0.0.1:443"),
+      "The request to the payment processor did not complete (request-failed).",
+    ],
+  ])(
+    "records its own reason and none of the processor's wording when a submission %s",
+    async (_case, failure, recorded) => {
+      const { createRefund, effects, delayReasons, services, submit } = runtime({
+        effects: [processingEffect("rfd_reason_kept")],
+        defer: true,
+      });
+      createRefund.mockRejectedValueOnce(failure);
+      await services.issueRefund(refundParams("rfd_reason_kept"), refundContext);
+
+      await expect(submit("rfd_reason_kept")).rejects.toBe(failure);
+
+      expect(effects[0]).toMatchObject({ status: "processing", attempts: 1, failure_message: recorded });
+      expect(delayReasons).toEqual([recorded]);
+    },
+  );
 
   it("gives the processor the support request a refund belongs to, and keeps what was written on the refund", async () => {
     const { createRefund, eventStore, deferred, services } = runtime({ defer: true });
@@ -1667,6 +1768,19 @@ describe("a refund the processor reports as failed after accepting it", () => {
       status: "succeeded",
       provider_object_reference: "re_2",
     });
+  });
+
+  it("keeps a processor failure reason only when it is a machine-readable code", async () => {
+    const harness = await accepted("rfd_worded");
+
+    await report(harness, "rfd_worded", { failureCode: "The card ending 4242 was reported lost." }).result;
+
+    const reason =
+      "Refund rfd_worded was accepted by the payment processor, which then failed it. It did not reach the buyer and needs manual review.";
+    const { state } = await refundAggregate(harness.eventStore).repository.load("payments.refund-rfd_worded");
+    expect(state).toMatchObject({ status: "failed", failureCode: null, failureMessage: reason });
+    expect(harness.effects[0]).toMatchObject({ status: "manual-review", failure_message: reason });
+    expect(harness.runs[0]!.summary).toMatchObject({ failure_reason: null, reason });
   });
 
   it("takes a cancelled refund the same way, and a second report of the same refund changes nothing", async () => {

@@ -900,6 +900,7 @@ function createReconciliationDb(options: {
   paymentsNeedingReconciliation?: () => readonly Record<string, unknown>[];
   providerOperationsNeedingReconciliation?: () => readonly Record<string, unknown>[];
   parkedRefundOperations?: () => readonly Record<string, unknown>[];
+  unconfirmedRefundOperations?: () => readonly Record<string, unknown>[];
   paymentById?: (paymentId: string) => Record<string, unknown> | null;
   activePaymentIdsForOrder?: () => readonly string[];
 }) {
@@ -967,6 +968,10 @@ function createReconciliationDb(options: {
 
       if (sql.includes("UPDATE payments_work_claims")) {
         return { rows: [], rowCount: 0 };
+      }
+
+      if (sql.includes("JOIN payments_refund_pages refund")) {
+        return { rows: [...(options.unconfirmedRefundOperations?.() ?? [])] };
       }
 
       if (sql.includes("FROM payments_provider_operations") && sql.includes("WHERE status = 'failed'")) {
@@ -5146,6 +5151,168 @@ describe("payment runtime", () => {
         reason: "102 more parked refunds are waiting for an operator and are not listed here.",
       },
     ]);
+  });
+
+  describe("a refund handed to the processor whose completion was never recorded", () => {
+    const handedOver = (age: number) => ({
+      operation_key: "payments:refund:rfd_synthetic_unreported",
+      refund_id: "rfd_synthetic_unreported",
+      payment_id: "pay_synthetic_refund",
+      amount: "10.00",
+      processor_payment_reference: "pi_synthetic_refund",
+      completed_at: new Date(Date.now() - age).toISOString(),
+    });
+    const hours = 60 * 60 * 1000;
+    const atProcessor = (amount: string, processorStatus: string) => ({
+      refunds: [
+        { refundId: "rfd_synthetic_unreported", processorRefundReference: "re_synthetic", amount, processorStatus },
+      ],
+    });
+
+    async function pass(age: number, answer: () => Promise<unknown>, row: Record<string, unknown> = {}) {
+      const { db, succeededProviderOperations } = createReconciliationDb({
+        unconfirmedRefundOperations: () => [{ ...handedOver(age), ...row }],
+      });
+      const retrievePaymentRefunds = vi.fn(answer);
+      const processorGateway = { ...createProcessorGateway(), retrievePaymentRefunds };
+      const services = createPaymentRuntime({
+        eventStore: createUnusedEventStore(),
+        checkpointStore: createCheckpointStore(),
+        db: db as never,
+        processorGateway: processorGateway as never,
+      });
+      const result = await services.scanPaymentsNeedingReconciliation({ claimOwnerId: "synthetic_worker" }, context);
+      return { result, retrievePaymentRefunds, processorGateway, checked: succeededProviderOperations };
+    }
+
+    it.each([
+      ["no longer holds it", async () => ({ refunds: [] }), /no longer holds it, so it did not reach the buyer/],
+      [
+        "holds it for another amount",
+        async () => atProcessor("4.00", "succeeded"),
+        /for an amount other than the one recorded/,
+      ],
+      [
+        "has completed it",
+        async () => atProcessor("10.00", "succeeded"),
+        /is completed at the payment processor and is not recorded as issued/,
+      ],
+    ])("lists it for an operator when the processor %s", async (_case, answer, reason) => {
+      const { result, retrievePaymentRefunds, processorGateway, checked } = await pass(2 * hours, answer);
+
+      expect(retrievePaymentRefunds).toHaveBeenCalledExactlyOnceWith({
+        refundId: "rfd_synthetic_unreported",
+        paymentId: "pay_synthetic_refund",
+        processorPaymentReference: "pi_synthetic_refund",
+      });
+      expect(result.attention_items).toEqual([
+        {
+          kind: "provider-operation",
+          payment_id: "pay_synthetic_refund",
+          operation_key: "payments:refund:rfd_synthetic_unreported",
+          reason: expect.stringMatching(reason),
+        },
+      ]);
+      // Asking is all the pass does: nothing is sent, and the refund is only noted as checked.
+      expect(processorGateway.createRefund).not.toHaveBeenCalled();
+      expect(checked.map((values) => values[0])).toEqual(["payments:refund:rfd_synthetic_unreported"]);
+    });
+
+    it("does not list it while the processor is still carrying it out", async () => {
+      const { result } = await pass(2 * hours, async () => atProcessor("10.00", "pending"));
+
+      expect(result).toMatchObject({ attention: 0, attention_items: [] });
+    });
+
+    it.each([
+      ["did not answer", async () => Promise.reject(new Error("The payment processor did not answer.")), {}],
+      ["could not be asked", async () => null, {}],
+      ["has no payment to be asked about", async () => ({ refunds: [] }), { processor_payment_reference: null }],
+    ])("waits a day before listing it when the processor %s", async (_case, answer, row) => {
+      const early = await pass(2 * hours, answer, row);
+      expect(early.result).toMatchObject({ attention: 0, attention_items: [] });
+
+      const late = await pass(25 * hours, answer, row);
+      expect(late.result.attention_items).toEqual([
+        expect.objectContaining({
+          kind: "provider-operation",
+          operation_key: "payments:refund:rfd_synthetic_unreported",
+          reason: expect.stringMatching(/more than a day ago and is not recorded as issued/),
+        }),
+      ]);
+    });
+
+    it("says how many it did not check in the pass", async () => {
+      const { result } = await pass(2 * hours, async () => atProcessor("10.00", "pending"), { total: "13" });
+
+      expect(result.attention_items).toEqual([
+        {
+          kind: "provider-operation",
+          reason:
+            "12 more refunds handed to the payment processor are not recorded as issued and were not checked in this pass.",
+        },
+      ]);
+    });
+  });
+
+  describe("refund decisions that wait on a read model", () => {
+    const waiting = {
+      order_id: "ord_synthetic_waiting",
+      payment_id: null,
+      reason: "The refund decision for order ord_synthetic_waiting has been waiting since 2026-10-04T12:00:00.000Z.",
+    };
+    const unlisted = { order_id: null, payment_id: null, reason: "3 more refund decisions are waiting." };
+
+    function passWith(takeUp: () => Promise<void>) {
+      const order: string[] = [];
+      const { db } = createReconciliationDb({
+        providerOperationsNeedingReconciliation: () => {
+          order.push("submissions");
+          return [];
+        },
+      });
+      const services = createPaymentRuntime({
+        eventStore: createUnusedEventStore(),
+        checkpointStore: createCheckpointStore(),
+        db: db as never,
+        processorGateway: createProcessorGateway(),
+        refundEffectWaits: {
+          takeUp: async () => {
+            order.push("take-up");
+            await takeUp();
+          },
+          listOverdue: async () => ({ listed: [waiting], unlisted }),
+        },
+      });
+      return {
+        order,
+        scan: () => services.scanPaymentsNeedingReconciliation({ claimOwnerId: "synthetic_worker" }, context),
+      };
+    }
+
+    it("takes them up before it submits, and lists the ones that have waited too long on every pass", async () => {
+      const { order, scan } = passWith(async () => {});
+
+      const first = await scan();
+      const second = await scan();
+
+      expect(order).toEqual(["take-up", "submissions", "take-up", "submissions"]);
+      for (const result of [first, second]) {
+        expect(result).toMatchObject({ attention: 2 });
+        expect(result.attention_items).toEqual([
+          { kind: "refund-effect", ...waiting },
+          { kind: "refund-effect", ...unlisted },
+        ]);
+      }
+    });
+
+    it("finishes the pass when taking them up fails", async () => {
+      const { scan } = passWith(async () => {
+        throw new Error("The database connection was lost.");
+      });
+
+      await expect(scan()).resolves.toMatchObject({ attention: 2 });
+    });
   });
 
   it("reports a refund once on the pass that parks it", async () => {

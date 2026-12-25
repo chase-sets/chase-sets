@@ -67,6 +67,8 @@ describe("refund reservations survive a processor that fails or does not answer 
   /** What the processor says it holds when asked about a payment's refunds; null when it cannot say. */
   let heldByProcessor: ProcessorPaymentRefunds | null;
   let reports: PaymentProcessorWebhookEvent[];
+  /** Runs before the processor says what it holds, so a test can hold the answer back. */
+  let beforeProcessorAnswers: () => Promise<void>;
   const noAnswer = async () => {
     throw new Error("The payment processor did not answer.");
   };
@@ -85,6 +87,7 @@ describe("refund reservations survive a processor that fails or does not answer 
     answer = async () => {};
     heldByProcessor = null;
     reports = [];
+    beforeProcessorAnswers = async () => {};
     await resetMultiContextTestSchemas(pools);
     await bootstrapContextDatabase(paymentsModule, pools.payments);
     for (const name of contextNames.filter((name) => name !== "payments")) {
@@ -107,7 +110,10 @@ describe("refund reservations survive a processor that fails or does not answer 
           processorStatus: "pending",
         };
       },
-      retrievePaymentRefunds: async () => heldByProcessor,
+      retrievePaymentRefunds: async () => {
+        await beforeProcessorAnswers();
+        return heldByProcessor;
+      },
       parseWebhook: async () => reports.shift() ?? null,
     };
     const module = {
@@ -139,6 +145,10 @@ describe("refund reservations survive a processor that fails or does not answer 
     return {
       services: runtime.services.payments as PaymentsServices,
       runner,
+      /** The reader that keeps the page of each refund, which no refund effect decides from. */
+      refundPage: runtime.subscriptionRunners.find(
+        (candidate) => candidate.projectionName === "payments-refund-projection",
+      )!,
       /**
        * One pass of each named reader, in the order given, as the worker runs them: a pass that asks
        * for its event again is tried again later and does not stop the readers after it.
@@ -317,6 +327,28 @@ describe("refund reservations survive a processor that fails or does not answer 
   }
   const cancellationEffect = (orderId: string) => effect("payments_order_cancellation_refund_effects", orderId);
   const supportEffect = (orderId: string) => effect("payments_support_refund_effects", orderId);
+
+  /** How many events an order's effect is keeping until it can decide them, and why the first still waits. */
+  async function waitingOn(table: string, orderId: string) {
+    const result = await pools.payments.query<{ status: string; waiting: number; reason: string | null }>(
+      `SELECT status,
+              COALESCE(jsonb_array_length(waiting_events), 0)::int AS waiting,
+              waiting_events->0->>'reason' AS reason
+       FROM ${table}
+       WHERE order_id = $1`,
+      [orderId],
+    );
+    return result.rows[0];
+  }
+
+  /** Makes a waiting decision look as if it had waited longer than a read model normally takes. */
+  const ageWait = (table: string, orderId: string) =>
+    pools.payments.query(
+      `UPDATE ${table}
+       SET waiting_events = jsonb_set(waiting_events, '{0,since}', to_jsonb($2::text))
+       WHERE order_id = $1`,
+      [orderId, new Date(Date.now() - 11 * 60 * 1000).toISOString()],
+    );
 
   async function operation(refundId: string) {
     const result = await pools.payments.query(
@@ -548,7 +580,7 @@ describe("refund reservations survive a processor that fails or does not answer 
       requested_amount: "10.00",
       status: "processing",
       attempts: 1,
-      failure_message: "The payment processor did not answer.",
+      failure_message: "The request to the payment processor did not complete (request-failed).",
     });
     expect(await operation(refundId)).toMatchObject({ status: "pending" });
     expect(await eventTypes(`payments.refund-${refundId}`)).toEqual(["payments.refund-requested"]);
@@ -631,7 +663,10 @@ describe("refund reservations survive a processor that fails or does not answer 
     await drainSubscriptionRunners([runner(cancellationKey)]);
 
     const first = await schedule(refundId);
-    expect(first).toMatchObject({ attempts: 1, last_error: "The payment processor did not answer." });
+    expect(first).toMatchObject({
+      attempts: 1,
+      last_error: "The request to the payment processor did not complete (request-failed).",
+    });
     expect(first!.minutes).toBeGreaterThan(4);
     expect(first!.minutes).toBeLessThanOrEqual(5);
 
@@ -1130,19 +1165,23 @@ describe("refund reservations survive a processor that fails or does not answer 
     const refundId = refundIdForCancelledOrder(orderId);
     const applyCapture = await prepareOrder(orderId, "10.00", false);
     await pools.payments.query("UPDATE payments_order_inputs SET status = 'cancelled' WHERE order_id = $1", [orderId]);
-    const { runner } = mount();
+    const { runner, services } = mount();
 
-    // The capture is delivered again later, so a failed pass is expected here and is not an error of the test.
-    await drainSubscriptionRunners([runner(capturedPaymentKey)]).catch(() => undefined);
+    // The capture is kept waiting, so the pass ends normally with nothing decided.
+    await drainSubscriptionRunners([runner(capturedPaymentKey)]);
 
     expect(sends).toEqual([]);
-    expect(await cancellationEffect(orderId)).toBeUndefined();
+    expect(await cancellationEffect(orderId)).toMatchObject({
+      refund_id: null,
+      requested_amount: null,
+      status: "awaiting-source",
+    });
     expect(await operation(refundId)).toBeUndefined();
     expect(await eventTypes(`payments.refund-${refundId}`)).toEqual([]);
     expect(await errors(capturedPaymentKey)).toEqual({ poison: [], blocked: [] });
 
     await applyCapture();
-    await drainSubscriptionRunners([runner(capturedPaymentKey)]);
+    await scan(services);
 
     expect(sends).toEqual([
       expect.objectContaining({ refundId, amount: "10.00", idempotencyKey: operationKeyFor(refundId) }),
@@ -1232,19 +1271,20 @@ describe("refund reservations survive a processor that fails or does not answer 
     const orderId = "ord_synthetic_page_behind";
     const refundId = refundIdForCancelledOrder(orderId);
     await recordOrder(orderId, "10.00");
-    const { pass } = mount();
+    const { pass, services } = mount();
 
-    // The capture is decided while the order is not cancelled. The cancellation is then decided
+    // The capture is decided while the order is not cancelled. The cancellation is then delivered
     // after Payments has read it, and before the payment page has the capture.
     await pass("order-input", "capture");
     await recordCancellation(orderId);
     await pass("order-input", "cancellation");
 
-    expect(await cancellationEffect(orderId)).toBeUndefined();
+    expect(await cancellationEffect(orderId)).toMatchObject({ refund_id: null, status: "awaiting-source" });
     expect(sends).toEqual([]);
     expect(await errors(cancellationKey)).toEqual(noneHeld);
 
     await pass("payment-page", "cancellation", "capture");
+    await scan(services);
 
     expect(sends).toEqual(refundedOnce(refundId));
     expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
@@ -1256,19 +1296,26 @@ describe("refund reservations survive a processor that fails or does not answer 
     const orderId = "ord_synthetic_cancellation_unread";
     const refundId = refundIdForCancelledOrder(orderId);
     await recordOrder(orderId, "10.00");
-    const { pass } = mount();
+    const { pass, services } = mount();
 
     // The cancellation is delivered while Payments has read neither it nor the capture. The capture
-    // is then decided while the order still reads as not cancelled.
+    // is then delivered while the order still reads as not cancelled, and waits behind it.
     await pass("order-input");
     await recordCancellation(orderId);
     await pass("cancellation");
-    expect(await cancellationEffect(orderId)).toBeUndefined();
+    expect(await waitingOn("payments_order_cancellation_refund_effects", orderId)).toMatchObject({
+      status: "awaiting-source",
+      waiting: 1,
+    });
     await pass("payment-page", "capture");
-    expect(await cancellationEffect(orderId)).toBeUndefined();
+    expect(await waitingOn("payments_order_cancellation_refund_effects", orderId)).toMatchObject({
+      status: "awaiting-source",
+      waiting: 2,
+    });
     expect(sends).toEqual([]);
 
     await pass("order-input", "cancellation", "capture");
+    await scan(services);
 
     expect(sends).toEqual(refundedOnce(refundId));
     expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
@@ -1280,13 +1327,14 @@ describe("refund reservations survive a processor that fails or does not answer 
     const refundId = refundIdForCancelledOrder(orderId);
     await recordOrder(orderId, "10.00");
     await recordCancellation(orderId);
-    const { pass } = mount();
+    const { pass, services } = mount();
 
     await pass("payment-page", "capture", "cancellation");
-    expect(await cancellationEffect(orderId)).toBeUndefined();
+    expect(await cancellationEffect(orderId)).toMatchObject({ refund_id: null, status: "awaiting-source" });
     expect(sends).toEqual([]);
 
     await pass("order-input", "cancellation", "capture");
+    await scan(services);
 
     expect(sends).toEqual(refundedOnce(refundId));
     expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
@@ -1386,16 +1434,17 @@ describe("refund reservations survive a processor that fails or does not answer 
     const supportRequestId = "sup_synthetic_page_behind";
     const refundId = refundIdForSupportRequest(supportRequestId);
     await recordOrder(orderId, "10.00");
-    const { pass } = mount();
+    const { pass, services } = mount();
     await pass("order-input");
     await resolveSupportRequest(supportRequestId, orderId);
 
     await pass("support");
-    expect(await supportEffect(orderId)).toBeUndefined();
+    expect(await supportEffect(orderId)).toMatchObject({ refund_id: null, status: "awaiting-source" });
     expect(sends).toEqual([]);
     expect(await errors(supportKey)).toEqual(noneHeld);
 
     await pass("payment-page", "support");
+    await scan(services);
 
     expect(sends).toEqual(refundedOnce(refundId));
     expect(await supportEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
@@ -1407,15 +1456,16 @@ describe("refund reservations survive a processor that fails or does not answer 
     const supportRequestId = "sup_synthetic_order_unread";
     const refundId = refundIdForSupportRequest(supportRequestId);
     await recordOrder(orderId, "10.00");
-    const { pass } = mount();
+    const { pass, services } = mount();
     await pass("payment-page");
     await resolveSupportRequest(supportRequestId, orderId);
 
     await pass("support");
-    expect(await supportEffect(orderId)).toBeUndefined();
+    expect(await supportEffect(orderId)).toMatchObject({ refund_id: null, status: "awaiting-source" });
     expect(sends).toEqual([]);
 
     await pass("order-input", "support");
+    await scan(services);
 
     expect(sends).toEqual(refundedOnce(refundId));
     expect(await supportEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
@@ -1522,5 +1572,278 @@ describe("refund reservations survive a processor that fails or does not answer 
     expect(sends[0]).toMatchObject({ refundId, amount: "10.00", idempotencyKey: operationKeyFor(refundId) });
     expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
     expect(await operation(refundId)).toMatchObject({ status: "succeeded" });
+  });
+
+  /** Where a refund is asked for, with the reader that decides it and the table its effect is kept in. */
+  const refundSources = [
+    {
+      name: "order cancellation",
+      key: cancellationKey,
+      reader: "cancellation",
+      table: "payments_order_cancellation_refund_effects",
+      ask: (orderId: string) => cancelOrder(orderId),
+      refundId: (orderId: string) => refundIdForCancelledOrder(orderId),
+    },
+    {
+      name: "support resolution",
+      key: supportKey,
+      reader: "support",
+      table: "payments_support_refund_effects",
+      ask: (orderId: string) => resolveSupportRequest(orderId.replace(/^ord_/, "sup_"), orderId),
+      refundId: (orderId: string) => refundIdForSupportRequest(orderId.replace(/^ord_/, "sup_")),
+    },
+  ] as const;
+  const waitingAttention = (orderId: string) => expect.objectContaining({ kind: "refund-effect", order_id: orderId });
+
+  /**
+   * Two paid orders whose refunds are asked for one after the other. The payment page never gets
+   * the capture of the first one's payment unless the returned function applies it.
+   */
+  async function oneBehindOneCurrent(source: (typeof refundSources)[number]) {
+    const behind = "ord_synthetic_page_stuck";
+    const current = "ord_synthetic_page_current";
+    const applyCapture = await prepareOrder(behind, "10.00", false);
+    await prepareOrder(current, "10.00");
+    await source.ask(behind);
+    await source.ask(current);
+    return { behind, current, applyCapture };
+  }
+
+  it.each(refundSources)(
+    "refunds the next buyer while an earlier refund waits on a payment page that does not catch up: $name",
+    async (source) => {
+      const { behind, current } = await oneBehindOneCurrent(source);
+      const { pass, services } = mount();
+
+      // The delivery keeps the event that waits and goes on to the next one.
+      await pass(source.reader);
+
+      expect(sends.map((send) => send.refundId)).toEqual([source.refundId(current)]);
+      expect(await effect(source.table, current)).toMatchObject({ status: "refund-requested" });
+      // The waiting refund is kept as undecided: it is not recorded as skipped, failed or refunded.
+      expect(await effect(source.table, behind)).toMatchObject({
+        refund_id: null,
+        requested_amount: null,
+        status: "awaiting-source",
+      });
+      expect(await waitingOn(source.table, behind)).toMatchObject({
+        waiting: 1,
+        reason: `payments-payment-projection has not applied the capture of payment ${paymentIdFor(behind)} yet.`,
+      });
+      expect(await operation(source.refundId(behind))).toBeUndefined();
+      expect(await eventTypes(`payments.refund-${source.refundId(behind)}`)).toEqual([]);
+      expect(await errors(source.key)).toEqual(noneHeld);
+
+      // A wait this short is not an operator's concern yet. One that goes on is listed on every pass, with why.
+      expect((await scan(services)).attention_items).not.toContainEqual(waitingAttention(behind));
+      await ageWait(source.table, behind);
+      for (let round = 0; round < 2; round += 1) {
+        await pass(source.reader);
+        const listed = (await scan(services)).attention_items.filter((item) => item.kind === "refund-effect");
+        expect(listed).toEqual([
+          {
+            kind: "refund-effect",
+            order_id: behind,
+            payment_id: null,
+            reason: expect.stringMatching(
+              new RegExp(
+                `^The refund decision for order ${behind} has been waiting since .+: payments-payment-projection has not applied the capture of payment ${paymentIdFor(behind)} yet\\.$`,
+              ),
+            ),
+          },
+        ]);
+      }
+      expect(sends.map((send) => send.refundId)).toEqual([source.refundId(current)]);
+      expect(await effect(source.table, behind)).toMatchObject({ refund_id: null, status: "awaiting-source" });
+    },
+  );
+
+  it.each(refundSources)(
+    "refunds a waiting order without a person once the payment page has caught up: $name",
+    async (source) => {
+      const { behind, current, applyCapture } = await oneBehindOneCurrent(source);
+      const { pass, services } = mount();
+      await pass(source.reader);
+      await ageWait(source.table, behind);
+      expect((await scan(services)).attention_items).toContainEqual(waitingAttention(behind));
+
+      await applyCapture();
+      const taken = await scan(services);
+
+      const refundId = source.refundId(behind);
+      expect(sends.map((send) => [send.refundId, send.amount, send.idempotencyKey])).toEqual([
+        [source.refundId(current), "10.00", operationKeyFor(source.refundId(current))],
+        [refundId, "10.00", operationKeyFor(refundId)],
+      ]);
+      expect(await effect(source.table, behind)).toMatchObject({
+        refund_id: refundId,
+        requested_amount: "10.00",
+        status: "refund-requested",
+      });
+      expect(await waitingOn(source.table, behind)).toMatchObject({ waiting: 0, reason: null });
+      expect(await operation(refundId)).toMatchObject({ status: "succeeded" });
+      expect(taken.attention_items).not.toContainEqual(waitingAttention(behind));
+
+      // Nothing is left to take up, and the event is not decided a second time.
+      await pass(source.reader);
+      await scan(services);
+      expect(sends).toHaveLength(2);
+      expect(await errors(source.key)).toEqual(noneHeld);
+    },
+  );
+
+  it("ends a release's projection sync normally while refund decisions still wait", async () => {
+    const behind = "ord_synthetic_sync_page_stuck";
+    const unread = "ord_synthetic_sync_order_unread";
+    const supported = "ord_synthetic_sync_support";
+    await prepareOrder(behind, "10.00", false);
+    await cancelOrder(behind);
+    // A captured payment whose order Payments has not read yet.
+    await recordOrder(unread, "10.00");
+    await prepareOrder(supported, "10.00", false);
+    await resolveSupportRequest("sup_synthetic_sync", supported);
+    const { runner, pass, services } = mount();
+    const sync = () =>
+      drainSubscriptionRunners([runner(cancellationKey), runner(capturedPaymentKey), runner(supportKey)]);
+
+    await expect(sync()).resolves.toBeUndefined();
+
+    expect(sends).toEqual([]);
+    expect(await waitingOn("payments_order_cancellation_refund_effects", behind)).toMatchObject({
+      status: "awaiting-source",
+    });
+    // The capture of an order that is not known to be cancelled decides nothing and keeps nothing.
+    expect(await cancellationEffect(unread)).toBeUndefined();
+    expect(await waitingOn("payments_support_refund_effects", supported)).toMatchObject({
+      status: "awaiting-source",
+      waiting: 1,
+    });
+    for (const key of [cancellationKey, capturedPaymentKey, supportKey]) expect(await errors(key)).toEqual(noneHeld);
+
+    // A second sync has nothing left to deliver and ends normally too.
+    await expect(sync()).resolves.toBeUndefined();
+    expect(sends).toEqual([]);
+
+    // The order that was only unread was never cancelled: reading it leaves nothing to refund.
+    await pass("order-input");
+    await scan(services);
+    expect(await cancellationEffect(unread)).toBeUndefined();
+    expect(sends).toEqual([]);
+  });
+
+  it("refunds a waiting order once when two workers take it up at the same time", async () => {
+    const source = refundSources[0];
+    const { behind, current, applyCapture } = await oneBehindOneCurrent(source);
+    const first = mount();
+    const second = mount();
+    await first.pass(source.reader);
+    expect(await waitingOn(source.table, behind)).toMatchObject({ status: "awaiting-source", waiting: 1 });
+    await applyCapture();
+
+    await Promise.all(
+      [first, second].map(({ services }, worker) =>
+        services.payments.scanPaymentsNeedingReconciliation(
+          { limit: 10, claimOwnerId: `wrk_synthetic_refunds_${worker}` },
+          context,
+        ),
+      ),
+    );
+    await scan(first.services);
+
+    const refundId = source.refundId(behind);
+    expect(sends.map((send) => send.refundId).sort()).toEqual([source.refundId(current), refundId].sort());
+    expect(await effect(source.table, behind)).toMatchObject({
+      refund_id: refundId,
+      requested_amount: "10.00",
+      status: "refund-requested",
+    });
+    expect(await waitingOn(source.table, behind)).toMatchObject({ waiting: 0 });
+    expect(
+      (await eventsOf(`payments.payment-${paymentIdFor(behind)}`))
+        .filter((event) => event.event_type === "payments.payment-refund-requested")
+        .map((event) => event.amount),
+    ).toEqual(["10.00"]);
+  });
+
+  it.each([
+    ["holds no refund for it", false, "resumed"],
+    ["already holds it", true, "at-processor"],
+  ] as const)(
+    "lets only one of two operators who resume a parked refund at the same time decide it, when the processor %s",
+    async (_case, heldAlready, outcome) => {
+      const orderId = "ord_synthetic_two_resumes";
+      const { services, refundId } = await parkUnanswered(orderId);
+      heldByProcessor = { refunds: heldAlready ? [held(refundId, `re_synthetic_${refundId}`, "10.00")] : [] };
+      // Both operators have the processor's answer before either takes a decision.
+      let asked = 0;
+      let answerBoth!: () => void;
+      const both = new Promise<void>((resolve) => {
+        answerBoth = resolve;
+      });
+      beforeProcessorAnswers = async () => {
+        asked += 1;
+        if (asked === 2) answerBoth();
+        await both;
+      };
+
+      const outcomes = await Promise.all([resume(services, refundId), resume(services, refundId)]);
+      beforeProcessorAnswers = async () => {};
+
+      expect(outcomes.map((decision) => decision.outcome).sort()).toEqual([outcome, "not-parked"].sort());
+      expect(await resumeRuns()).toEqual([expect.objectContaining({ status: "completed", outcome })]);
+      if (heldAlready) {
+        expect(await operation(refundId)).toMatchObject({ status: "succeeded" });
+        expect(sends).toHaveLength(1);
+        return;
+      }
+      // One new key was recorded, and the refund is sent once more under it.
+      const reopened = await operation(refundId);
+      expect(reopened).toMatchObject({ status: "pending" });
+      expect(reopened?.idempotency_key).toMatch(new RegExp(`^${operationKeyFor(refundId)}:resumed:\\d+$`));
+      await reconcile(services, refundId);
+      expect(sends.map((send) => send.idempotencyKey)).toEqual([operationKeyFor(refundId), reopened?.idempotency_key]);
+      expect(await operation(refundId)).toMatchObject({ status: "succeeded" });
+    },
+  );
+
+  it("lists a refund the processor was handed when its completion is never reported", async () => {
+    const orderId = "ord_synthetic_unreported";
+    const refundId = refundIdForCancelledOrder(orderId);
+    await prepareOrder(orderId, "10.00");
+    const { runner, refundPage, services } = mount();
+    await cancelOrder(orderId);
+    await drainSubscriptionRunners([runner(cancellationKey), refundPage]);
+    expect(await operation(refundId)).toMatchObject({ status: "succeeded" });
+    const unreported = async () =>
+      (await scan(services)).attention_items.filter((item) => item.operation_key === operationKeyFor(refundId));
+
+    // The processor's report normally follows within moments, so nobody is asked this soon.
+    heldByProcessor = { refunds: [] };
+    expect(await unreported()).toEqual([]);
+
+    await pools.payments.query(
+      `UPDATE payments_provider_operations SET completed_at = now() - interval '2 hours' WHERE operation_key = $1`,
+      [operationKeyFor(refundId)],
+    );
+    expect(await unreported()).toEqual([
+      expect.objectContaining({
+        kind: "provider-operation",
+        reason: expect.stringContaining("no longer holds it, so it did not reach the buyer"),
+      }),
+    ]);
+
+    heldByProcessor = {
+      refunds: [{ ...held(refundId, `re_synthetic_${refundId}`, "10.00"), processorStatus: "pending" }],
+    };
+    expect(await unreported()).toEqual([]);
+
+    heldByProcessor = { refunds: [held(refundId, `re_synthetic_${refundId}`, "10.00")] };
+    expect(await unreported()).toEqual([
+      expect.objectContaining({ reason: expect.stringContaining("is not recorded as issued here") }),
+    ]);
+
+    // Asking sends nothing and records nothing as issued.
+    expect(sends).toHaveLength(1);
+    expect(await eventTypes(`payments.refund-${refundId}`)).toEqual(["payments.refund-requested"]);
   });
 });

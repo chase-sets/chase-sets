@@ -1,7 +1,11 @@
-import { createProjectionDependencyWaitError } from "@chase-sets/bounded-context-runtime";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import {
+  ProviderAdapterError,
+  ProviderIdempotencyConflictError,
+  ProviderTimeoutError,
+} from "@chase-sets/http/provider-errors";
 import { processorRefundUpdate, type PaymentProcessorWebhookEvent } from "@chase-sets/payment-processing";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import { PaymentsDomainError } from "../../../support/runtime-support/common";
@@ -21,6 +25,7 @@ import {
   type PaymentDetailRow,
 } from "../../payments/read-model/queries";
 import type { RefundCommand, RefundEvent, RefundState } from "../domain/domain";
+import { RefundEffectSourceWait } from "./refund-effect-waits";
 
 const refundOperationKeyPrefix = "payments:refund:";
 /** The provider operation that submits a refund reserved by a refund effect. It is also the refund's first processor idempotency key. */
@@ -150,12 +155,58 @@ export async function parkRefundEffectFailedAtProcessor(
 export const refundDidNotReachBuyer = (processorStatus: string) =>
   processorStatus === "failed" || processorStatus === "canceled" || processorStatus === "cancelled";
 
+/**
+ * The processor's own machine-readable code, when what it gave is one. Anything else it says is
+ * free text, which is never recorded: it can name things that do not belong in our records.
+ */
+export const processorMachineCode = (value: string | null | undefined): string | null =>
+  value && /^[a-z][a-z0-9_]{0,63}$/.test(value) ? value : null;
+
+const refundSubmissionFailures = {
+  "processor-refused": "The payment processor refused this refund",
+  "processor-key-conflict": "The payment processor holds the request key for a different request",
+  "processor-no-answer": "The payment processor did not answer in time",
+  "processor-unavailable": "The payment processor could not take the request",
+  "processor-access": "The payment processor did not accept our access to it",
+  "processor-balance": "The balance at the payment processor could not cover the refund",
+  "processor-rejected": "The payment processor rejected the request",
+  "request-failed": "The request to the payment processor did not complete",
+} as const;
+
+/** Why a refund submission did not complete, in the closed set of reasons recorded here. */
+export type RefundSubmissionFailureCode = keyof typeof refundSubmissionFailures;
+
+function refundSubmissionFailureCode(error: unknown): RefundSubmissionFailureCode {
+  if (!(error instanceof ProviderAdapterError)) return "request-failed";
+  if (error instanceof ProviderIdempotencyConflictError) return "processor-key-conflict";
+  if (error.definiteRefusal) return "processor-refused";
+  if (error instanceof ProviderTimeoutError) return "processor-no-answer";
+  if (error.category === "authentication") return "processor-access";
+  if (error.category === "balance_insufficient") return "processor-balance";
+  if (error.category === "provider_unavailable") return "processor-unavailable";
+  return "processor-rejected";
+}
+
+/**
+ * What is recorded about a refund submission that did not complete: one of our own reasons, with
+ * the processor's machine-readable code when it gave one. The processor's wording is left out.
+ */
+export function refundSubmissionFailure(
+  error: unknown,
+): Readonly<{ code: RefundSubmissionFailureCode; processorCode: string | null; message: string }> {
+  const code = refundSubmissionFailureCode(error);
+  const processorCode = error instanceof ProviderAdapterError ? processorMachineCode(error.providerCode) : null;
+  const detail = processorCode ? `${code}, processor code ${processorCode}` : code;
+  return { code, processorCode, message: `${refundSubmissionFailures[code]} (${detail}).` };
+}
+
 /** Why a refund the processor accepted and then failed or cancelled is parked for an operator. */
 export function refundFailedAtProcessorReason(
   refund: Readonly<{ refundId: string; processorStatus: string; failureReason: string | null; issued?: boolean }>,
 ): string {
   const outcome = refund.processorStatus === "failed" ? "failed" : "cancelled";
-  const reason = refund.failureReason ? ` (${refund.failureReason})` : "";
+  const failureReason = processorMachineCode(refund.failureReason);
+  const reason = failureReason ? ` (${failureReason})` : "";
   const before = refund.issued
     ? "was recorded as issued and the payment processor then"
     : "was accepted by the payment processor, which then";
@@ -235,7 +286,7 @@ export async function refundFailedAtProcessor(
       command: {
         type: "RecordRefundFailure",
         processorStatus: event.processorStatus,
-        failureCode: update.failureReason,
+        failureCode: processorMachineCode(update.failureReason),
         failureMessage: reason,
         failedAt: update.occurredAt,
       },
@@ -266,7 +317,7 @@ export async function refundFailedAtProcessor(
       payment_id: paymentId,
       processor_refund_reference: update.processorRefundReference,
       processor_status: event.processorStatus,
-      failure_reason: update.failureReason,
+      failure_reason: processorMachineCode(update.failureReason),
       recorded_as: issued ? "issued" : "failed",
       parked: operation !== null,
       reason,
@@ -302,17 +353,12 @@ export const REFUND_PAYMENT_NOT_READY = "refund_payment_not_ready";
 const PAYMENT_PAGE_PROJECTION = "payments-payment-projection";
 const ORDER_INPUT_PROJECTION = "payments-order-input-projection";
 
-/** The event a refund effect is deciding on. */
-type RefundEffectEvent = Readonly<{ id: unknown }>;
-
 /**
- * Asks for the event to be delivered again because what it needs to read has not been written yet.
- * The projections that write it run on their own, so the same event is decided once they have.
+ * Puts the decision off because what it needs to read has not been written yet. The projections
+ * that write it run on their own, so the same event is decided once they have.
  */
-function awaitRefundEffectRead(event: RefundEffectEvent, message: string, cause?: unknown): never {
-  const wait = createProjectionDependencyWaitError(message, String(event.id));
-  if (cause !== undefined) wait.cause = cause;
-  throw wait;
+function awaitRefundEffectRead(message: string, cause?: unknown): never {
+  throw new RefundEffectSourceWait(message, cause === undefined ? undefined : { cause });
 }
 
 /**
@@ -328,9 +374,9 @@ export async function decideOrderRefundEffectsInTurn(db: PgQueryable, orderIds: 
   }
 }
 
-/** Asks for the event again until Payments has read the order it is about. */
-export function awaitOrderInputForRefundEffect(event: RefundEffectEvent, orderId: string, awaiting: string): never {
-  return awaitRefundEffectRead(event, `${ORDER_INPUT_PROJECTION} has not applied ${awaiting} of order ${orderId} yet.`);
+/** Puts the decision off until Payments has read the order it is about. */
+export function awaitOrderInputForRefundEffect(orderId: string, awaiting: string): never {
+  return awaitRefundEffectRead(`${ORDER_INPUT_PROJECTION} has not applied ${awaiting} of order ${orderId} yet.`);
 }
 
 /** What a refund effect asks of the Payment records themselves, which no projection has to catch up with. */
@@ -341,24 +387,20 @@ export type RecordedPaymentCaptures = Readonly<{
 /**
  * The captured payment of an order, as a refund effect may act on it. The payment page follows the
  * Payment's own events, a moment behind in normal running and further while it is rebuilt. A capture
- * that is recorded and not on the page yet asks for the event to be delivered again, so a refund
- * effect is told there is no captured payment only when none is recorded. A payment captured after
- * that answer is refunded when its capture is delivered.
+ * that is recorded and not on the page yet puts the decision off, so a refund effect is told there
+ * is no captured payment only when none is recorded. A payment captured after that answer is
+ * refunded when its capture is delivered.
  */
 export async function readCapturedPaymentForRefundEffect(
   db: PgQueryable,
   payments: RecordedPaymentCaptures,
-  event: RefundEffectEvent,
   order: Readonly<{ orderId: string; buyerAccountId: string | null }>,
 ): Promise<PaymentDetailRow | null> {
   const payment = await getCapturedPaymentByOrderId(db, order.orderId);
   if (payment) return payment;
   for (const paymentId of await listPaymentsOfOrderNotCapturedOnPaymentPage(db, order)) {
     if (await payments.paymentCaptureIsRecorded(paymentId)) {
-      awaitRefundEffectRead(
-        event,
-        `${PAYMENT_PAGE_PROJECTION} has not applied the capture of payment ${paymentId} yet.`,
-      );
+      awaitRefundEffectRead(`${PAYMENT_PAGE_PROJECTION} has not applied the capture of payment ${paymentId} yet.`);
     }
   }
   // The page may have caught up between the reads above; this one is taken after them.
@@ -366,19 +408,15 @@ export async function readCapturedPaymentForRefundEffect(
 }
 
 /**
- * Reserves a refund for an effect projection. A payment that is not recorded or captured yet asks
- * for the event to be delivered again; every other refusal is final for the event as it stands.
+ * Reserves a refund for an effect projection. A payment that is not recorded or captured yet puts
+ * the decision off; every other refusal is final for the event as it stands.
  */
-export async function reserveRefundForEffect<T>(event: RefundEffectEvent, reserve: () => Promise<T>): Promise<T> {
+export async function reserveRefundForEffect<T>(reserve: () => Promise<T>): Promise<T> {
   try {
     return await reserve();
   } catch (error) {
     if (error instanceof PaymentsDomainError && error.code === REFUND_PAYMENT_NOT_READY) {
-      awaitRefundEffectRead(
-        event,
-        `${PAYMENT_PAGE_PROJECTION} has not caught up with this refund: ${error.message}`,
-        error,
-      );
+      awaitRefundEffectRead(`${PAYMENT_PAGE_PROJECTION} has not caught up with this refund: ${error.message}`, error);
     }
     throw error;
   }

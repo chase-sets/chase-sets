@@ -43,6 +43,7 @@ import {
 } from "../integrations/transactional-email/transactional-email-projector";
 import {
   parkRefundEffect,
+  processorMachineCode,
   recordRefundEffectAtProcessor,
   recordRefundEffectAttemptFailed,
   recordRefundEffectSubmitted,
@@ -51,6 +52,7 @@ import {
   refundEffectOperationKey,
   refundFailedAtProcessorReason,
   refundIdOfEffectOperation,
+  refundSubmissionFailure,
   resumeParkedRefundEffect,
 } from "../integrations/refund-effect-retry";
 import { buildRefundProjectionHandlers } from "../read-model/projection";
@@ -463,8 +465,8 @@ export async function submitRefundEffectOperation(
     });
     return reason;
   };
-  const refused = (message: string | null) =>
-    `Refund ${refundId} was refused by the payment processor and needs manual review: ${message ?? "no reason was given"}`;
+  const refused = (recorded: string | null) =>
+    `Refund ${refundId} was refused by the payment processor and needs manual review: ${recorded ?? "no reason was recorded."}`;
 
   if (state.status === "issued") {
     await recordRefundEffectSubmitted(deps.db, { ...effect, amount: state.amount, now: new Date().toISOString() });
@@ -495,7 +497,8 @@ export async function submitRefundEffectOperation(
       idempotencyKey: operation.idempotency_key,
     });
   } catch (error) {
-    const failureMessage = error instanceof Error ? error.message : "Refund failed.";
+    // Only our own reason is kept, with the processor's machine-readable code; its wording is not.
+    const { message: failureMessage, processorCode } = refundSubmissionFailure(error);
     const failedAt = new Date().toISOString();
     await recordRefundEffectAttemptFailed(deps.db, { ...effect, failureMessage, now: failedAt });
     // Repeating a request under a key the processor holds for other contents can never succeed, and
@@ -519,7 +522,7 @@ export async function submitRefundEffectOperation(
       command: {
         type: "RecordRefundFailure",
         processorStatus: "failed",
-        failureCode: error.providerCode ?? null,
+        failureCode: processorCode,
         failureMessage,
         failedAt,
       },
@@ -541,7 +544,7 @@ export async function submitRefundEffectOperation(
       command: {
         type: "RecordRefundFailure",
         processorStatus: created.processorStatus,
-        failureCode: created.failureReason ?? null,
+        failureCode: processorMachineCode(created.failureReason),
         failureMessage: reason,
         failedAt: new Date().toISOString(),
       },

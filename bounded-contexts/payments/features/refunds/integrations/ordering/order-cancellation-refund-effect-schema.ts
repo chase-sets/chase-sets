@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS payments_order_cancellation_refund_effects (
   failure_message text NULL,
   attempts integer NOT NULL DEFAULT 0,
   created_at timestamptz NOT NULL,
-  updated_at timestamptz NOT NULL
+  updated_at timestamptz NOT NULL,
+  waiting_events jsonb NULL
 );
 
 CREATE INDEX IF NOT EXISTS payments_order_cancellation_refund_effects_payment_idx
@@ -22,6 +23,13 @@ export const paymentsOrderCancellationRefundEffectSchemaMigrations = [
     description: "Track cancellation refund effect retry attempts for bounded automatic retries",
     statements: [
       "ALTER TABLE payments_order_cancellation_refund_effects ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0;",
+    ],
+  },
+  {
+    migrationId: "20261225_payments_cancellation_refund_effect_waiting_events",
+    description: "Keep the events a cancellation refund effect has not been able to decide yet",
+    statements: [
+      "ALTER TABLE payments_order_cancellation_refund_effects ADD COLUMN IF NOT EXISTS waiting_events jsonb NULL;",
     ],
   },
 ] as const;

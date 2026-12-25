@@ -1743,6 +1743,63 @@ export async function listParkedRefundEffectOperations(
   };
 }
 
+/** A refund that was handed to the payment processor and is not recorded as issued yet. */
+export type UnconfirmedRefundEffectOperation = Readonly<{
+  operation_key: string;
+  refund_id: string;
+  payment_id: string;
+  amount: string;
+  processor_payment_reference: string | null;
+  completed_at: string;
+}>;
+
+/**
+ * Refunds handed to the processor at least `olderThanMs` ago whose completion is still not recorded
+ * here, least recently checked first. `more` says how many were left for a later pass.
+ */
+export async function listUnconfirmedRefundEffectOperations(
+  db: PgQueryable,
+  options: Readonly<{ olderThanMs: number; limit: number }>,
+): Promise<Readonly<{ operations: readonly UnconfirmedRefundEffectOperation[]; more: number }>> {
+  const result = await db.query<UnconfirmedRefundEffectOperation & { total: number | string }>(
+    `SELECT operation.operation_key,
+            refund.refund_id,
+            refund.payment_id,
+            refund.amount::text AS amount,
+            payment.processor_payment_reference,
+            operation.completed_at,
+            count(*) OVER () AS total
+     FROM payments_provider_operations operation
+     JOIN payments_refund_pages refund
+       ON operation.operation_key = 'payments:refund:' || refund.refund_id
+     LEFT JOIN payments_payment_pages payment
+       ON payment.payment_id = refund.payment_id
+     WHERE operation.operation_kind = 'refund-effect'
+       AND operation.status = 'succeeded'
+       AND operation.completed_at <= now() - ($1::double precision * interval '1 millisecond')
+       AND refund.status = 'requested'
+     ORDER BY operation.updated_at ASC, operation.operation_key ASC
+     LIMIT $2`,
+    [options.olderThanMs, Math.max(1, Math.min(options.limit, 100))],
+  );
+  return {
+    operations: result.rows.map(({ total: _total, ...operation }) => operation),
+    more: Number(result.rows[0]?.total ?? 0) - result.rows.length,
+  };
+}
+
+/** Notes that a refund handed to the processor was just checked there, so the ones not checked yet come first next time. */
+export async function markRefundEffectOperationChecked(db: PgQueryable, operationKey: string) {
+  await db.query(
+    `UPDATE payments_provider_operations
+     SET updated_at = now()
+     WHERE operation_key = $1
+       AND operation_kind = 'refund-effect'
+       AND status = 'succeeded'`,
+    [operationKey],
+  );
+}
+
 /**
  * Parks a refund's provider operation after the processor accepted the refund and then failed it.
  * The operation points at the payment again, so a resumed submission is sent against the payment.

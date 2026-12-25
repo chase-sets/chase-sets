@@ -13,6 +13,11 @@ import {
   reserveRefundForEffect,
 } from "../refund-effect-retry";
 import {
+  deliverRefundEffectEvent,
+  type RefundEffectDecider,
+  type RefundEffectDecisionEvent,
+} from "../refund-effect-waits";
+import {
   listOrderPaymentInputs,
   orderCancellationIsRead,
   type OrderPaymentInputRow,
@@ -124,8 +129,9 @@ async function claimCancellationRefundEffect(
          status = EXCLUDED.status,
          failure_message = EXCLUDED.failure_message,
          updated_at = EXCLUDED.updated_at
-     WHERE payments_order_cancellation_refund_effects.status IN ('skipped', 'failed')
-       AND EXCLUDED.status = 'processing'
+     WHERE (payments_order_cancellation_refund_effects.status IN ('skipped', 'failed')
+            AND EXCLUDED.status = 'processing')
+        OR payments_order_cancellation_refund_effects.status = 'awaiting-source'
      RETURNING order_id, refund_id`,
     [
       params.orderId,
@@ -149,7 +155,6 @@ async function issueCancellationRefund(
     orderId: string;
     orderInput: Readonly<{ total_amount: string }>;
     now: string;
-    event: Readonly<{ id: unknown }>;
     tenantId: EventStoreContext["tenantId"];
     audit: EventStoreContext["audit"];
     trace: EventStoreContext["trace"];
@@ -192,10 +197,10 @@ async function issueCancellationRefund(
     return;
   }
 
-  // A refund that cannot be reserved fails this event as a whole, so nothing half-recorded is
-  // left behind. A payment that is not ready yet is delivered again; any other refusal stops the
-  // order's events until an operator has looked at it.
-  const result = await reserveRefundForEffect(params.event, () =>
+  // A refund that cannot be reserved fails this decision as a whole, so nothing half-recorded is
+  // left behind. A payment that is not ready yet puts the decision off; any other refusal stops
+  // the order's events until an operator has looked at it.
+  const result = await reserveRefundForEffect(() =>
     refunds.issueRefund(
       {
         refundId: claimed,
@@ -270,62 +275,124 @@ async function issueCancellationRefund(
   );
 }
 
+const CANCELLED = "ordering.order.cancelled";
+const CAPTURED = "payments.payment-captured";
+
+type PaymentCapturedData = Readonly<{
+  paymentId: string;
+  orderIds?: string[];
+  marketplaceCheckoutFeeAmount: string;
+  capturedAt: string;
+  orderRefundCaps?: CapturedPaymentForCancellationRefund["order_refund_caps"];
+}>;
+
+/**
+ * Decides the refund of a cancelled order from what Payments has read of the order and of its
+ * payment. Both are written by projections that run on their own, so each is waited for instead of
+ * being taken as absent: an order whose cancellation is not read yet, or a capture that is recorded
+ * and not on the payment page yet, puts the decision off.
+ */
+async function decideCancelledOrderRefund(db: PgQueryable, refunds: RefundServices, event: RefundEffectDecisionEvent) {
+  const data = event.data as { orderId: string; cancelledAt: string };
+  const orderInput = (await listOrderPaymentInputs(db, [data.orderId])).get(data.orderId);
+  if (!orderInput || !orderCancellationIsRead(orderInput)) {
+    return awaitOrderInputForRefundEffect(data.orderId, "the cancellation");
+  }
+  const payment = await readCapturedPaymentForRefundEffect(db, refunds, {
+    orderId: data.orderId,
+    buyerAccountId: orderInput.buyer_account_id ?? null,
+  });
+  if (!payment) {
+    // No capture is recorded for the order. One recorded later finds the order cancelled and
+    // takes this claim over, so an order that was never paid ends here.
+    await claimCancellationRefundEffect(db, {
+      orderId: data.orderId,
+      paymentId: null,
+      amount: null,
+      status: "skipped",
+      failureMessage: "Captured payment was not found for self-service cancellation.",
+      now: data.cancelledAt,
+    });
+    return;
+  }
+
+  await issueCancellationRefund(db, refunds, {
+    payment,
+    orderId: data.orderId,
+    orderInput,
+    now: data.cancelledAt,
+    tenantId: event.tenantId,
+    audit: event.audit,
+    trace: event.trace,
+  });
+}
+
+/** Decides the refund of one cancelled order of a payment whose capture is delivered. */
+async function decideCapturedPaymentRefund(
+  db: PgQueryable,
+  refunds: RefundServices,
+  event: RefundEffectDecisionEvent,
+  orderId: string,
+) {
+  const data = event.data as PaymentCapturedData;
+  const orderInput = (await listOrderPaymentInputs(db, [orderId])).get(orderId);
+  if (!orderInput) {
+    return awaitOrderInputForRefundEffect(orderId, "the creation");
+  }
+  await issueCancellationRefund(db, refunds, {
+    payment: {
+      payment_id: data.paymentId,
+      order_ids: data.orderIds ?? [],
+      marketplace_checkout_fee_amount: data.marketplaceCheckoutFeeAmount,
+      order_refund_caps: data.orderRefundCaps ?? [],
+      order_refunded_amounts: [],
+    },
+    orderId,
+    orderInput,
+    now: data.capturedAt,
+    tenantId: event.tenantId,
+    audit: event.audit,
+    trace: event.trace,
+  });
+}
+
+/** How cancellation refund effects decide an event for one order, on delivery and when a waiting one is taken up. */
+export function createPaymentsOrderCancellationRefundEffectDecider(
+  db: PgQueryable,
+  refunds: RefundServices,
+  options: Pick<RefundEffectDecider, "retryDelaysMs"> = {},
+): RefundEffectDecider {
+  return {
+    ...options,
+    kind: "cancellation",
+    owner: refunds,
+    async decide(orderId, event) {
+      if (event.type === CANCELLED) return decideCancelledOrderRefund(db, refunds, event);
+      if (event.type === CAPTURED) return decideCapturedPaymentRefund(db, refunds, event, orderId);
+      throw new Error(`Cancellation refund effects do not decide on ${event.type}.`);
+    },
+  };
+}
+
 export function buildPaymentsOrderCancellationRefundEffectHandlers(
   db: PgQueryable,
   refunds: RefundServices,
+  options: Pick<RefundEffectDecider, "retryDelaysMs"> = {},
 ): ProjectorHandlerMap {
+  const decider = createPaymentsOrderCancellationRefundEffectDecider(db, refunds, options);
   return {
-    "ordering.order.cancelled": async (event) => {
-      const data = event.data as {
-        orderId: string;
-        cancelledAt: string;
-      };
-
-      // The refund is decided from what Payments has read of the order and of its payment. Both are
-      // written by projections that run on their own, so each is waited for instead of being taken
-      // as absent: an order whose cancellation is not read yet, or a capture that is recorded and
-      // not on the payment page yet, asks for this event again.
-      await decideOrderRefundEffectsInTurn(db, [data.orderId]);
-      const orderInput = (await listOrderPaymentInputs(db, [data.orderId])).get(data.orderId);
-      if (!orderInput || !orderCancellationIsRead(orderInput)) {
-        return awaitOrderInputForRefundEffect(event, data.orderId, "the cancellation");
-      }
-      const payment = await readCapturedPaymentForRefundEffect(db, refunds, event, {
-        orderId: data.orderId,
-        buyerAccountId: orderInput.buyer_account_id ?? null,
-      });
-      if (!payment) {
-        // No capture is recorded for the order. One recorded later finds the order cancelled and
-        // takes this claim over, so an order that was never paid ends here.
-        await claimCancellationRefundEffect(db, {
-          orderId: data.orderId,
-          paymentId: null,
-          amount: null,
-          status: "skipped",
-          failureMessage: "Captured payment was not found for self-service cancellation.",
-          now: data.cancelledAt,
-        });
-        return;
-      }
-
-      await issueCancellationRefund(db, refunds, {
-        payment,
-        orderId: data.orderId,
-        orderInput,
-        now: data.cancelledAt,
-        event,
-        tenantId: event.tenantId,
-        audit: event.audit,
-        trace: event.trace,
-      });
+    [CANCELLED]: async (event) => {
+      const data = event.data as { orderId: string };
+      const askAgain = await deliverRefundEffectEvent(
+        db,
+        decider,
+        { kind: "cancellation", key: data.orderId },
+        { ...event, type: CANCELLED },
+      );
+      if (askAgain) throw askAgain;
     },
-    "payments.payment-captured": async (event) => {
-      const data = event.data as {
-        paymentId: string;
-        orderIds: string[];
-        marketplaceCheckoutFeeAmount: string;
-        capturedAt: string;
-      };
+    [CAPTURED]: async (event) => {
+      const data = event.data as PaymentCapturedData;
       const orderIds = data.orderIds ?? [];
       await decideOrderRefundEffectsInTurn(db, orderIds);
       const [orderInputs, decidedOrders] = await Promise.all([
@@ -341,30 +408,18 @@ export function buildPaymentsOrderCancellationRefundEffectHandlers(
         return decidedOrders.has(orderId) || (orderInput !== undefined && orderCancellationIsRead(orderInput));
       });
 
-      for (const orderId of cancelledOrderIds) {
-        const orderInput = orderInputs.get(orderId);
-        if (!orderInput) {
-          return awaitOrderInputForRefundEffect(event, orderId, "the creation");
-        }
-        await issueCancellationRefund(db, refunds, {
-          payment: {
-            payment_id: data.paymentId,
-            order_ids: orderIds,
-            marketplace_checkout_fee_amount: data.marketplaceCheckoutFeeAmount,
-            order_refund_caps:
-              (data as { orderRefundCaps?: CapturedPaymentForCancellationRefund["order_refund_caps"] })
-                .orderRefundCaps ?? [],
-            order_refunded_amounts: [],
-          },
-          orderId,
-          orderInput,
-          now: data.capturedAt,
-          event,
-          tenantId: event.tenantId,
-          audit: event.audit,
-          trace: event.trace,
-        });
+      // Each order is decided on its own, so one that has to wait does not hold the others.
+      let askAgain: Error | null = null;
+      for (const orderId of new Set(cancelledOrderIds)) {
+        const again = await deliverRefundEffectEvent(
+          db,
+          decider,
+          { kind: "cancellation", key: orderId },
+          { ...event, type: CAPTURED },
+        );
+        askAgain ??= again;
       }
+      if (askAgain) throw askAgain;
     },
   };
 }
