@@ -1,13 +1,16 @@
 {
   "dir": "bounded-contexts/channels/features/order-fulfillment-observations/integrations/observation-retry-runner",
-  "holds": "Binds Channels' fulfillment observation retry to the shared runner, which writes a connection's reads, orders and issues and appends each order's fulfillment facts, and reads the shared Fact.",
-  "manifest": "7c3ad322e1c908349d60628b45a78ef6df4a44820c4d77c1a1562e62692dc5f3",
+  "holds": "Binds Channels' fulfillment observation retry and its scheduled job over every TCGplayer connection to the shared runner, which writes a connection's reads, orders and issues and appends each order's fulfillment facts, and reads the shared Fact.",
+  "manifest": "d69568b04927772d33bab08fabd67833563c0e7455612eb0277e45f75b3af3a9",
   "consumers": {
     "examples/channel_observation_retry_runner_parity.rs": "f9dfa02866db066f7af42badceb39e0f124d044dd7d5af4ec6f00c1249921ca2",
-    "src/lib.rs": "b10e0ab56e19aacc3d9882c8e71673a6dbe249d65c65438385327e6d80cffceb",
-    "src/observation.rs": "3431c7a914329011ee22f3e44882fded795c0d347880717c79b57228123f3501",
+    "examples/channels_order_observations_parity.rs": "f5f750ab1fe222b371bd55cdf43b1c5e3b8d6adbbbeb0edd32e2328239e80b12",
+    "src/lib.rs": "b50f47d54199710e3ab306fa1be4ff56c364000d559636106652732a36545e92",
+    "src/observation.rs": "c32ebbbba9b7fe6f5ec0d00ea4862cf5530cc4188baee6eab47a61cf43b965da",
     "src/page.rs": "112d4a6f41686ccfedca1c94d7f9b05181dbb65b9cadeeafe00197ade9a68254",
-    "src/postgres.rs": "ce21c7d27198cc06fe63876dd9828bc5516678b6d26aa7368f6f6281e8cf30e8",
-    "src/tests.rs": "0f8f31b9a0cab0308f012e3d94bb4d0c00e5ade4535e771f1b14d04b9bb1bce3"
+    "src/postgres.rs": "5037a7a13f73392a160e67555e2cf1d706305588605e61afe888abda3b8f1e98",
+    "src/postgres/due.rs": "3df76b3458cfd1060494d1e24004723effc1c84d19bdbacdd8aeb8865a54797a",
+    "src/tests.rs": "85ad800892857992d2d40bb6f87c2d04f48d594fc87470a9893402d1936bda1f",
+    "src/unlinked.rs": "3db57a5990ad49787d9f498e76c6e2d278ad876db695118657c753ad6df705b7"
   }
 }

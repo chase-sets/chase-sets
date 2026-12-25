@@ -23,6 +23,8 @@ import { listContextManifests } from "./lib/repo.mjs";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
 import { classifyPlatformDeployRun, parsePlatformDeployIncidentOptions } from "./platform-deploy-incident.mjs";
 import { platformDeployRunScope, stagingRecoveryEvidence } from "./release-dispatch-contract.mjs";
+import { DEFAULT_MIN_AGE_HOURS } from "./production-db-restore-point-cleanup.mjs";
+import { DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS } from "./production-db-restore-point.mjs";
 import {
   assertNoDestructiveChanges,
   destructiveChangeApprovalFromText,
@@ -577,6 +579,7 @@ async function executeAdvisoryPostWindow({
   shortNonfinalPage = false,
   completedOverlap = false,
   mutator = false,
+  shortJobReads = 0,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "advisory-post-window-"));
   const script = join(root, "advisory-post-window.mjs");
@@ -630,6 +633,7 @@ async function executeAdvisoryPostWindow({
     };
   });
   let deployCensusRequests = 0;
+  let jobReads = 0;
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const route = `${url.pathname}${url.search}`.replace("/repos/synthetic/chase-sets/", "");
@@ -806,7 +810,8 @@ async function executeAdvisoryPostWindow({
       if (skippedOverlapFixture && jobs[1] === "49050475652") {
         return send(skippedOverlapJobsFixture);
       }
-      if (caJob) return send({ total_count: 1, jobs: [caJob] });
+      jobReads += 1;
+      if (caJob) return send({ total_count: 1, jobs: jobReads > shortJobReads ? [caJob] : [] });
       if (attemptJobs) {
         const attemptJobList = attemptJobs[Number(jobs[2]) - 1] ?? [];
         return send({ total_count: attemptJobList.length, jobs: attemptJobList });
@@ -896,6 +901,7 @@ async function executeAdvisoryPostWindow({
       GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
       GITHUB_OUTPUT: output,
       HELM_STUB: helm,
+      ADVISORY_JOB_REREAD_MS: "1",
     };
     const result = await new Promise((resolveChild, rejectChild) => {
       const child = spawn(process.execPath, [script, "post-window"], { cwd: resolve("."), env });
@@ -917,7 +923,7 @@ async function executeAdvisoryPostWindow({
           return [line.slice(0, separator), line.slice(separator + 1)];
         }),
     );
-    return { ...result, evidence, outputs, deployCensusRequests };
+    return { ...result, evidence, outputs, deployCensusRequests, jobReads };
   } finally {
     server.close();
     rmSync(root, { recursive: true, force: true });
@@ -1115,6 +1121,8 @@ async function executeAdvisoryWait({
   helmHook = false,
   identityMismatch = false,
   oversizedCensus = false,
+  shortJobReads = 0,
+  uncountableJobs = false,
   source = null,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "advisory-wait-"));
@@ -1194,6 +1202,9 @@ async function executeAdvisoryWait({
       if (jobs[1] === "1001") {
         jobReads += 1;
         const done = jobReads > dispatcherDoneAfter;
+        if (uncountableJobs) return send({ total_count: 101, jobs: [] });
+        // The listing GitHub gave while a running deploy was adding its next job: a job counted but not listed.
+        if (jobReads <= shortJobReads) return send({ total_count: 2, jobs: [] });
         return send({
           total_count: 2,
           jobs: [
@@ -1294,6 +1305,7 @@ async function executeAdvisoryWait({
     ...declared,
     GITHUB_API_URL: apiUrl,
     ADVISORY_WAIT_POLL_MS: "1",
+    ADVISORY_JOB_REREAD_MS: "1",
     HELM_STUB_JSON: image,
     KUBECTL_STUB: kubectl,
     ...(identityMismatch ? { PLATFORM_IMAGE_DIGEST: "sha256:" + "c".repeat(64) } : {}),
@@ -4534,8 +4546,105 @@ describe("DigitalOcean platform configuration", () => {
     );
     expect(restorePointStep).toContain("Using production database cluster id from Terraform plan.");
     expect(restorePointStep).toContain("git fetch origin production");
-    expect(restorePointStep).toContain('pre_migrate_state_key="production-marker:${production_marker_commit}"');
     expect(restorePointStep).toContain('--pre-migrate-state-key "$pre_migrate_state_key"');
+  });
+
+  it("keys the restore point to the live Helm revision, not the production marker alone", () => {
+    const steps = parse(platformProductionWorkflow).jobs["deploy-production"].steps;
+    const position = (name) => {
+      const index = steps.findIndex((step) => step.name === name);
+      expect(index, name).toBeGreaterThan(-1);
+      return index;
+    };
+    const restorePoint = position("Create production database restore point");
+    // Reading Helm needs the production Kubernetes context. The fork must still come before the add-ons, the marker
+    // recovery, Terraform apply and the Helm upgrade that migrates.
+    expect(position("Configure production marker recovery context")).toBeLessThan(restorePoint);
+    expect(restorePoint).toBeLessThan(position("Install production DOKS ingress and certificate add-ons"));
+    expect(restorePoint).toBeLessThan(position("Capture production rollback target"));
+    expect(restorePoint).toBeLessThan(position("Terraform apply"));
+    expect(restorePoint).toBeLessThan(position("Deploy production Kubernetes release"));
+
+    const { run } = steps[restorePoint];
+    expect(run).toContain('--production-marker-commit "$production_marker_commit"');
+    expect(run).toContain('--helm-release "$CHASE_SETS_HELM_RELEASE"');
+    expect(run).toContain('--helm-namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"');
+    expect(run).not.toContain('"production-marker:');
+  });
+
+  it("takes the restore point with the workflow commit's script, so an older release can still be deployed", () => {
+    const { run } = parse(platformProductionWorkflow).jobs["deploy-production"].steps.find(
+      (step) => step.name === "Create production database restore point",
+    );
+    const root = mkdtempSync(join(tmpdir(), "restore-point-release-"));
+    try {
+      // The release checkout holds an older script that must not run.
+      mkdirSync(join(root, "scripts"));
+      writeFileSync(join(root, "scripts/production-db-restore-point.mjs"), "process.exit(96);\n");
+      const stepDirectory = join(root, "infrastructure/digitalocean/platform");
+      mkdirSync(stepDirectory, { recursive: true });
+      mkdirSync(join(root, "runner-temp"));
+      const result = spawnSync(operatorBash, ["-s"], {
+        // The git stand-in serves the working tree's files, and only for the workflow commit the step must name.
+        input: [
+          "terraform() { printf 'db-prod-1'; }",
+          "git() {",
+          '  [ "$1" = archive ] && [ "$2" = "$GITHUB_SHA" ] || return 97',
+          "  shift 2",
+          '  (cd "$TOOL_SOURCE" && tar -cf - "$@")',
+          "}",
+          run,
+        ].join("\n"),
+        cwd: stepDirectory,
+        env: {
+          ...process.env,
+          TOOL_SOURCE: resolve(".").replaceAll("\\", "/"),
+          GITHUB_SHA: "c".repeat(40),
+          GITHUB_RUN_ID: "100",
+          GITHUB_RUN_ATTEMPT: "1",
+          GITHUB_OUTPUT: join(root, "github-output"),
+          GITHUB_WORKSPACE: root.replaceAll("\\", "/"),
+          RUNNER_TEMP: join(root, "runner-temp").replaceAll("\\", "/"),
+          RELEASE_COMMIT: "a".repeat(40),
+          RELEASE_MODE: "normal",
+          CHASE_SETS_HELM_RELEASE: "chase-sets-platform",
+          CHASE_SETS_KUBERNETES_NAMESPACE: "chase-sets-platform",
+          // Without a key or a marker, a PITR release keeps the real script away from Helm and DigitalOcean.
+          PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY: "",
+          PRODUCTION_DB_RESTORE_POINT_BYPASS: "false",
+          PRODUCTION_DB_RESTORE_POINT_SKIP: "true",
+          PRODUCTION_DB_RESTORE_POINT_SKIP_REASON: "synthetic",
+        },
+        encoding: "utf8",
+      });
+      expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+      const record = JSON.parse(
+        readFileSync(join(root, "artifacts/release-health/production-db-restore-point.json"), "utf8"),
+      );
+      expect(record).toMatchObject({
+        result: "skipped",
+        releaseCommit: "a".repeat(40),
+        preMigrateState: { key: null },
+      });
+      expect(readFileSync(join(root, "github-output"), "utf8")).toContain("restore_point_result=skipped\n");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("renews the registry login between a long restore-point wait and a retry's marker reconcile", () => {
+    const steps = parse(platformProductionWorkflow).jobs["deploy-production"].steps;
+    const position = (name) => steps.findIndex((step) => step.name === name);
+    const renewal = position("Renew registry login for retry marker reconcile");
+    expect(renewal).toBeGreaterThan(position("Create production database restore point"));
+    expect(renewal).toBeLessThan(position("Capture production rollback target"));
+    // A failed renewal must not become a second failed step: retry admission allows only the capture step's failure.
+    expect(steps[renewal]).toEqual({
+      name: "Renew registry login for retry marker reconcile",
+      if: "env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'true'",
+      "continue-on-error": true,
+      run: "doctl registry login --expiry-seconds 3600",
+    });
   });
 
   it("gives an audited emergency restore-point bypass precedence over the routine PITR skip (#6270)", () => {
@@ -4569,6 +4678,27 @@ describe("DigitalOcean platform configuration", () => {
     );
     expect(platformProductionRestorePointCleanupWorkflow).toContain('--min-age-hours "$MIN_AGE_HOURS"');
     expect(platformProductionRestorePointCleanupWorkflow).toContain("PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES");
+  });
+
+  it("never reaps a reused restore point before its deploy job must have ended, plus an hour to hold it", () => {
+    const deploy = parse(platformProductionWorkflow).jobs["deploy-production"];
+    const sweep = deploy.steps.find((step) => step.name === "Clean up expired restore-point forks");
+    const cleanup = parse(platformProductionRestorePointCleanupWorkflow);
+    const scheduled = Object.values(cleanup.jobs)
+      .flatMap((job) => job.steps)
+      .find((step) => step.env?.MIN_AGE_HOURS);
+    const cleanupAges = [
+      DEFAULT_MIN_AGE_HOURS,
+      Number(/--min-age-hours (\d+) /.exec(sweep.run)[1]),
+      Number(cleanup.on.workflow_dispatch.inputs.min_age_hours.default),
+      Number(/\|\| '(\d+)' }}$/.exec(scheduled.env.MIN_AGE_HOURS)[1]),
+    ];
+    const latestNeed =
+      DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS * 60 + Number(deploy["timeout-minutes"]) + 60;
+    expect(latestNeed).toBeGreaterThan(60);
+    for (const hours of cleanupAges) {
+      expect(hours * 60).toBeGreaterThanOrEqual(latestNeed);
+    }
   });
 
   it("resets context data without disabling protection or replacing the managed staging cluster", () => {
@@ -7902,6 +8032,24 @@ cat "$GITHUB_OUTPUT"`,
     expect(oversized.outputs.freshness_status).toBe("unknown");
     expect(oversized.outputs.admission_outcome).toBe("unknown");
 
+    const incompleteJobs =
+      "advisory preflight authority unknown: GitHub authority job census is incomplete for platform-production.yml run 1001";
+    const reread = await executeAdvisoryWait({ shortJobReads: 3 });
+    expect(reread.status, reread.stderr).toBe(0);
+    expect(reread.outputs.admission_outcome).toBe("admitted");
+    expect(reread.jobReads).toBe(4);
+
+    const short = await executeAdvisoryWait({ shortJobReads: Number.POSITIVE_INFINITY });
+    expect(short.status, short.stderr).not.toBe(0);
+    expect(short.outputs.admission_outcome).toBe("unknown");
+    expect(short.outputs.freshness_reason).toBe(incompleteJobs);
+    expect(short.jobReads).toBe(4);
+
+    const uncountable = await executeAdvisoryWait({ uncountableJobs: true });
+    expect(uncountable.status, uncountable.stderr).not.toBe(0);
+    expect(uncountable.outputs.freshness_reason).toBe(incompleteJobs);
+    expect(uncountable.jobReads).toBe(1);
+
     const timeout = await executeAdvisoryWait({ dispatcherDoneAfter: Number.POSITIVE_INFINITY, anchorMinutesAgo: 46 });
     expect(timeout.status, timeout.stderr).not.toBe(0);
     expect(timeout.evidence).toContain("freshness_status=stale");
@@ -7982,6 +8130,19 @@ cat "$GITHUB_OUTPUT"`,
       "advisory post-window authority unknown: GitHub authority census is incomplete for platform-production.yml",
     );
     expect(census.deployCensusRequests).toBe(80);
+  });
+
+  it("reads a post-window job listing again when GitHub lists fewer jobs than it counts", async () => {
+    const steady = await executeAdvisoryPostWindow({ caJob: caReconcileJob() });
+    const reread = await executeAdvisoryPostWindow({ caJob: caReconcileJob(), shortJobReads: 3 });
+    expect(reread.outputs.freshness_status, reread.stderr).toBe(steady.outputs.freshness_status);
+    expect(reread.outputs.freshness_reason).toBe(steady.outputs.freshness_reason);
+    expect(reread.jobReads).toBe(steady.jobReads + 3);
+
+    const short = await executeAdvisoryPostWindow({ caJob: caReconcileJob(), shortJobReads: Number.POSITIVE_INFINITY });
+    expect(short.status).not.toBe(0);
+    expect(short.outputs.freshness_status).toBe("unknown");
+    expect(short.outputs.freshness_reason).toContain("GitHub authority job census is incomplete");
   });
 
   it("executes each post-window guard against the declared YAML environment", async () => {

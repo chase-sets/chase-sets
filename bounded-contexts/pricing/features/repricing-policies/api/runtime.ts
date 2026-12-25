@@ -8,6 +8,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { LoadedAggregate } from "@chase-sets/event-core/aggregate-repository";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { PgPoolClient, PgQueryable, PostgresEventStore } from "@chase-sets/event-core-postgres";
+import { runWithRuntimeLifecycleTimeout } from "@chase-sets/platform-runtime/runtime-lifecycle";
 import type { RepricingConfigurationWriter } from "./configuration";
 import {
   RepricingConfigurationConflict,
@@ -51,11 +52,17 @@ import { buildRepricingHaltProjectionHandlers } from "../read-model/halt-project
 import type { GoalAdoption } from "../../forecast-ledger/domain/adoption-gate";
 import { repricingEditorDefaults, repricingPresetControls } from "../domain/authoring-intent";
 import {
+  labelCategories,
+  type CatalogCategoryAncestryReader,
+  type CatalogCategoryNode,
+} from "../domain/category-labels";
+import {
   getRepricingAuthoringFacts,
   getRepricingBudget,
   listRepricingCategories,
   previewRepricingScope,
   type RepricingAuthoringPrerequisites,
+  type RepricingCategory,
 } from "../read-model/controls";
 
 type RepricingPolicyRuntimeDeps = Readonly<{
@@ -65,9 +72,13 @@ type RepricingPolicyRuntimeDeps = Readonly<{
   /** The Adoption Gate over the registered goal versions, owned by the Forecast Ledger. */
   goalAdoptions: () => Promise<readonly GoalAdoption[]>;
   configuration: RepricingConfigurationWriter;
+  catalogCategoryAncestry?: CatalogCategoryAncestryReader;
 }>;
 
 export class PolicyControlValidationError extends Error {}
+
+/** How long the category list waits for Catalog to say where each category is. */
+const CATEGORY_ANCESTRY_TIMEOUT_MS = 2_000;
 
 export type RepricingPolicyServices = Readonly<{
   commandHandler: CommandHandler<RepricingPolicyCommand, RepricingPolicyState, RepricingPolicyEvent>;
@@ -110,7 +121,7 @@ export type RepricingPolicyServices = Readonly<{
   ) => Promise<RepricingPolicyReceipt | null>;
   listConfigurationRequests: RepricingConfigurationWriter["list"];
   getBudget: (accountId: string, day: string) => ReturnType<typeof getRepricingBudget>;
-  listCategories: (accountId: string) => ReturnType<typeof listRepricingCategories>;
+  listCategories: (accountId: string) => Promise<readonly RepricingCategory[]>;
   shippingCoverage: (seller: string, currencies: string[]) => ReturnType<typeof readShippingEvidencePage>;
   getAuthoringPrerequisites: (accountId: string) => Promise<RepricingAuthoringPrerequisites>;
   previewScope: (input: Parameters<typeof previewRepricingScope>[1]) => ReturnType<typeof previewRepricingScope>;
@@ -164,6 +175,23 @@ export function createRepricingPolicyRuntime(deps: RepricingPolicyRuntimeDeps): 
     key: repricingHaltConfigurationKey(accountId),
     allowsInstallation: async (client: PgPoolClient) => !(await loadHalt(accountId, client)).state.engaged,
   });
+  // Only the labels need Catalog, so the list still answers, with bare names, when Catalog does not in time.
+  const readCategoryAncestry = async (
+    categoryIds: readonly string[],
+  ): Promise<readonly CatalogCategoryNode[] | null> => {
+    const read = deps.catalogCategoryAncestry;
+    if (!read) return null;
+    if (categoryIds.length === 0) return [];
+    const result = await runWithRuntimeLifecycleTimeout(
+      "pricing.repricing-categories.ancestry-read",
+      () => read(categoryIds),
+      { timeoutMs: CATEGORY_ANCESTRY_TIMEOUT_MS },
+    );
+    if (result.status === "stopped" && result.value) return result.value;
+    const { name, code } = ((result.status === "failed" && result.error) || {}) as { name?: unknown; code?: unknown };
+    console.warn("pricing.repricing-categories.ancestry-read-failed", { status: result.status, name, code });
+    return null;
+  };
 
   return {
     commandHandler: policy.commandHandler,
@@ -285,7 +313,10 @@ export function createRepricingPolicyRuntime(deps: RepricingPolicyRuntimeDeps): 
         requireHaltReleased(accountId),
       ),
     getBudget: (accountId, day) => getRepricingBudget(deps.db, accountId, day),
-    listCategories: (accountId) => listRepricingCategories(deps.db, accountId),
+    listCategories: async (accountId) => {
+      const categories = await listRepricingCategories(deps.db, accountId);
+      return labelCategories(categories, await readCategoryAncestry(categories.map(({ id }) => id)));
+    },
     shippingCoverage: async (seller, currencies) =>
       readShippingEvidencePage(
         deps.db,
