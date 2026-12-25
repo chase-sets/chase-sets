@@ -1,8 +1,9 @@
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { captureResponsiveEvidence } from "@chase-sets/playwright-evidence";
 import { signInWithPassword } from "./support/auth";
+import { expectEarlyBackShowsItsPage } from "./support/early-back";
 import { marketplaceBrowserE2eSeedContract, marketplaceBrowserE2eSellerCredentials } from "./support/seed-contract";
-import { onCortenMarketplace } from "./support/system";
+import { onCortenMarketplace, onDeployedMarketplace } from "./support/system";
 
 // #9551: owner-manifest navigation for the seeded owner seller, whose permissions cover every
 // Marketplace contribution. The unit parity and active matrices live in app/routes/layout.test.tsx.
@@ -173,6 +174,17 @@ test.describe("marketplace page wait", () => {
     await expect(page).toHaveURL(new URL(routePath, page.url()).href);
     await expect(detail).toHaveCount(0);
     await expect.poll(wait).toBe("none");
+  });
+});
+
+test.describe("marketplace early Back", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("Back before the next page has loaded shows the page it names @marketplace-seller @browser-e2e-seed", async ({
+    page,
+  }) => {
+    test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
+    await expectEarlyBackShowsItsPage(page);
   });
 });
 

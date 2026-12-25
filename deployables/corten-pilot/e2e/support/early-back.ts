@@ -1,7 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { expect, test, type Route } from "@playwright/test";
-import { withLocalMarketplace } from "./support/local-marketplace";
-import { onCortenMarketplace, onDeployedMarketplace } from "./support/system";
+import { expect, type Page, type Route } from "@playwright/test";
+import { withLocalMarketplace } from "./local-marketplace";
 
 // Back pressed while the next page is still loading. Browse has another shell than the selling
 // pages, so the visit ends in a full load of an address written in the old document, and Back is a
@@ -47,12 +46,7 @@ function sellerApi() {
   });
 }
 
-test.use({ viewport: { width: 390, height: 844 } });
-
-test("Back before the next page has loaded shows the page it names @marketplace-seller @browser-e2e-seed", async ({
-  page,
-}) => {
-  test.skip(!onCortenMarketplace || onDeployedMarketplace, "Uses only the local Corten marketplace binary.");
+export async function expectEarlyBackShowsItsPage(page: Page) {
   await withLocalMarketplace(page, sellerApi(), async (origin) => {
     const waiting: Route[] = [];
     await page.route("**" + held, (route) => void waiting.push(route));
@@ -79,4 +73,4 @@ test("Back before the next page has loaded shows the page it names @marketplace-
     await expect(page).toHaveTitle(/differ/i);
     await Promise.all(waiting.map((route) => route.abort().catch(() => undefined)));
   });
-});
+}
