@@ -900,7 +900,7 @@ function createReconciliationDb(options: {
   paymentsNeedingReconciliation?: () => readonly Record<string, unknown>[];
   providerOperationsNeedingReconciliation?: () => readonly Record<string, unknown>[];
   paymentById?: (paymentId: string) => Record<string, unknown> | null;
-  activePaymentIdsForOrder?: () => readonly string[];
+  activePaymentIdsForOrder?: () => readonly string[] | Promise<readonly string[]>;
 }) {
   const reconciliationSummaries: unknown[] = [];
   const succeededProviderOperations: readonly unknown[][] = [];
@@ -926,7 +926,8 @@ function createReconciliationDb(options: {
 
       if (sql.includes("order_ids ? $1")) {
         expect(params?.slice(0, 2)).toEqual(["ord_1", "acc_buyer"]);
-        return { rows: (options.activePaymentIdsForOrder?.() ?? []).map((payment_id) => ({ payment_id })) };
+        const paymentIds = (await options.activePaymentIdsForOrder?.()) ?? [];
+        return { rows: paymentIds.map((payment_id) => ({ payment_id })) };
       }
 
       if (
@@ -4498,6 +4499,7 @@ describe("payment runtime", () => {
     ["a recorded linked capture while reservation lookup is unavailable", "before-with-unavailable-lookup"],
     ["webhook during lookup despite a stale unpaid response", "during-pending"],
     ["webhook during lookup with a captured response", "during-captured"],
+    ["webhook while the order's payments are listed again", "during-recheck"],
     ["webhook winning the concurrent capture append", "during-append"],
     ["a confirmed capture whose first append fails", "failed-append"],
   ] as const)("records one deadline capture with %s", async (_, delivery) => {
@@ -4506,10 +4508,13 @@ describe("payment runtime", () => {
     let beforeCaptureAppend: (() => Promise<void>) | undefined;
     let projectedPayment: Record<string, unknown> | null = null;
     let activePaymentIds: string[] = [];
+    let paymentLists = 0;
     const { db } = createReconciliationDb({
       paymentById: () => projectedPayment,
-      activePaymentIdsForOrder: () => {
+      activePaymentIdsForOrder: async () => {
         if (delivery === "before-with-unavailable-lookup") throw new Error("payment lookup unavailable");
+        paymentLists += 1;
+        if (delivery === "during-recheck" && paymentLists === 2) await deliverCapture();
         return activePaymentIds;
       },
     });
@@ -4575,7 +4580,7 @@ describe("payment runtime", () => {
     processorGateway.retrievePaymentResult.mockImplementation(async () => {
       if (delivery === "during-pending" || delivery === "during-captured") await deliverCapture();
       return (
-        delivery === "during-pending"
+        delivery === "during-pending" || delivery === "during-recheck"
           ? { ...result, processorStatus: "requires_confirmation", outcome: "pending" }
           : { ...result, outcome: "captured" }
       ) as never;
@@ -4620,6 +4625,24 @@ describe("payment runtime", () => {
         payment.processor_payment_reference,
       );
     expect(processorGateway.createRefund).not.toHaveBeenCalled();
+  });
+
+  it("does not answer for an order whose next payment starts while its payments are checked", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    const processorGateway = createProcessorGateway();
+    const listed = [[], ["pay_started"], [], []];
+    const { db } = createReconciliationDb({ activePaymentIdsForOrder: () => listed.shift() ?? [] });
+    const services = createPaymentRuntime({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: db as never,
+      processorGateway,
+    });
+    const order = { orderId: "ord_1", buyerAccountId: "acc_buyer" };
+
+    await expect(services.reconcileOrderPaymentBeforeDeadline(order, context)).rejects.toThrow("not yet verifiable");
+    await expect(services.reconcileOrderPaymentBeforeDeadline(order, context)).resolves.toBe("not-captured");
+    expect(processorGateway.retrievePaymentResult).not.toHaveBeenCalled();
   });
 
   it("cancels direct PaymentIntent payments from Stripe webhooks and ignores session-owned intent cancellations", async () => {

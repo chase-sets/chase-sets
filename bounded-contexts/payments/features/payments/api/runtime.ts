@@ -3695,6 +3695,18 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
         if (confirmedCapture) return "capture-not-recorded";
       }
 
+      // A payment can start, or an earlier one capture, while the others were being checked.
+      try {
+        for (const id of await listActivePaymentIdsForOrder(deps.db, orderId, buyerAccountId)) {
+          if (!paymentIds.has(id)) unverified = true;
+        }
+        for (const payment of payments) {
+          if ((await readPaymentState(payment.payment_id)).state.capturedAt) return "captured";
+        }
+      } catch {
+        unverified = true;
+      }
+
       if (unverified) throw new Error("Payment for the order deadline is not yet verifiable.");
       return "not-captured";
     },

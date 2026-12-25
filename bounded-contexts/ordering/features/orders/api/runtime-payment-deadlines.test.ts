@@ -97,10 +97,28 @@ function createDeadlineDb(
   candidateOrderIds: readonly string[],
   queryCalls: QueryCall[],
   paymentId: string | null = null,
+  paymentIdOnRecheck: (orderId: string) => string | null | "no longer due" = () => paymentId,
 ) {
   return {
     query: vi.fn(async (text: string, values?: readonly unknown[]) => {
       queryCalls.push({ text, values });
+      if (text.includes("page.order_id = $2")) {
+        const orderId = String(values?.[1]);
+        const current = paymentIdOnRecheck(orderId);
+        return current === "no longer due"
+          ? { rows: [], rowCount: 0 }
+          : {
+              rows: [
+                {
+                  order_id: orderId,
+                  buyer_account_id: "acc_buyer",
+                  payment_id: current,
+                  payment_deadline_at: deadline.now,
+                },
+              ],
+              rowCount: 1,
+            };
+      }
       if (text.includes("FROM ordering_order_pages AS page") && text.includes("payment_deadline_at")) {
         const [now, limit, afterDeadline, afterOrderId] = values as [string, number, string?, string?];
         const rows = candidateOrderIds
@@ -292,6 +310,30 @@ describe("ordering order runtime: payment deadlines", () => {
       { orderId: "ord_deadline", buyerAccountId: "acc_buyer" },
       context,
     );
+    expect(readAllEvents().some((event) => event.eventType === "ordering.order.cancelled")).toBe(false);
+  });
+
+  it.each([
+    ["is no longer due", "no longer due", { progressed: 1, deferred: 0 }],
+    ["has another payment", "pay_2", { progressed: 0, deferred: 1 }],
+  ] as const)("keeps an order that %s once its payment has been checked", async (_, current, expected) => {
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    let paymentChecked = false;
+    const services = createOrderingOrderRuntimeForTest({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createDeadlineDb(["ord_deadline"], [], "pay_1", () => (paymentChecked ? current : "pay_1")) as never,
+      shippingQuotePolicy,
+    });
+    await createPendingPaymentOrder(services);
+    const reconcilePayment = vi.fn(async () => {
+      paymentChecked = true;
+      return "not-captured" as const;
+    });
+
+    await expect(
+      services.sweepBreachedPaymentDeadlines({ ...deadline, reconcilePayment }, context),
+    ).resolves.toMatchObject({ checked: 1, cancelled: 0, failed: 0, ...expected });
     expect(readAllEvents().some((event) => event.eventType === "ordering.order.cancelled")).toBe(false);
   });
 

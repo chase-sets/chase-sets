@@ -691,15 +691,7 @@ export type PaymentDeadlineCancellationCandidate = PaymentDeadlineCursor &
     payment_id: string | null;
   }>;
 
-export async function listPendingPaymentOrdersPastDeadline(
-  db: PgQueryable,
-  params: Readonly<{ now: string; limit?: number; after?: PaymentDeadlineCursor | null }>,
-): Promise<
-  Readonly<{ candidates: readonly PaymentDeadlineCancellationCandidate[]; nextCursor: PaymentDeadlineCursor | null }>
-> {
-  const limit = Math.max(1, Math.min(params.limit ?? 100, 500));
-  const result = await db.query<PaymentDeadlineCancellationCandidate>(
-    `SELECT
+const pastDeadlineCandidateSelect = `SELECT
        page.order_id,
        page.buyer_account_id,
        payment_deadline.payment_id,
@@ -709,13 +701,23 @@ export async function listPendingPaymentOrdersPastDeadline(
        ON payment_deadline.order_id = page.order_id
      WHERE page.status = 'pending-payment'
        AND COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at) <= $1::timestamptz
-       AND ($3::timestamptz IS NULL OR
-            (COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at), page.order_id)
-              > ($3::timestamptz, $4::text))
        AND NOT EXISTS (
          SELECT 1 FROM ordering_payment_capture_inputs AS capture
          WHERE capture.buyer_account_id = page.buyer_account_id AND capture.order_ids ? page.order_id
-       )
+       )`;
+
+export async function listPendingPaymentOrdersPastDeadline(
+  db: PgQueryable,
+  params: Readonly<{ now: string; limit?: number; after?: PaymentDeadlineCursor | null }>,
+): Promise<
+  Readonly<{ candidates: readonly PaymentDeadlineCancellationCandidate[]; nextCursor: PaymentDeadlineCursor | null }>
+> {
+  const limit = Math.max(1, Math.min(params.limit ?? 100, 500));
+  const result = await db.query<PaymentDeadlineCancellationCandidate>(
+    `${pastDeadlineCandidateSelect}
+       AND ($3::timestamptz IS NULL OR
+            (COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at), page.order_id)
+              > ($3::timestamptz, $4::text))
      ORDER BY COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at), page.order_id
      LIMIT $2`,
     [params.now, limit + 1, params.after?.payment_deadline_at ?? null, params.after?.order_id ?? null],
@@ -728,4 +730,17 @@ export async function listPendingPaymentOrdersPastDeadline(
       ? { order_id: last.order_id, payment_deadline_at: last.payment_deadline_at }
       : null;
   return { candidates, nextCursor };
+}
+
+/** The same order as it is now, or null once it is paid, cancelled or no longer past its deadline. */
+export async function getPendingPaymentOrderPastDeadline(
+  db: PgQueryable,
+  params: Readonly<{ now: string; orderId: string }>,
+): Promise<PaymentDeadlineCancellationCandidate | null> {
+  const result = await db.query<PaymentDeadlineCancellationCandidate>(
+    `${pastDeadlineCandidateSelect}
+       AND page.order_id = $2`,
+    [params.now, params.orderId],
+  );
+  return result.rows[0] ?? null;
 }

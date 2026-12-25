@@ -8,7 +8,14 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as orderingModule } from "../../../index";
-import { getPurchase, getSale, listPendingPaymentOrdersPastDeadline, listPurchases, listSales } from "./queries";
+import {
+  getPendingPaymentOrderPastDeadline,
+  getPurchase,
+  getSale,
+  listPendingPaymentOrdersPastDeadline,
+  listPurchases,
+  listSales,
+} from "./queries";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -119,6 +126,19 @@ describeDb("ordering order read-model queries against live Postgres", () => {
       ["ord_unpaid_3", "pay_pending"],
     ]);
     expect(rest.nextCursor).toBeNull();
+
+    await expect(getPendingPaymentOrderPastDeadline(db, { now, orderId: "ord_unpaid_3" })).resolves.toMatchObject({
+      order_id: "ord_unpaid_3",
+      buyer_account_id: "acc_buyer",
+      payment_id: "pay_pending",
+    });
+    // Captured, not due yet, and no longer pending payment.
+    await expect(getPendingPaymentOrderPastDeadline(db, { now, orderId: "ord_captured_0" })).resolves.toBeNull();
+    await expect(
+      getPendingPaymentOrderPastDeadline(db, { now: "2026-03-31T01:29:59.999Z", orderId: "ord_unpaid_3" }),
+    ).resolves.toBeNull();
+    await db.query(`UPDATE ordering_order_pages SET status = 'ready-for-fulfillment' WHERE order_id = 'ord_unpaid_1'`);
+    await expect(getPendingPaymentOrderPastDeadline(db, { now, orderId: "ord_unpaid_1" })).resolves.toBeNull();
   });
 
   it("orders item_titles by line_index for a multi-line purchase", async () => {

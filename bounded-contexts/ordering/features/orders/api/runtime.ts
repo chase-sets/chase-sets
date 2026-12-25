@@ -71,6 +71,7 @@ import {
   type ShippingQuotePolicy,
 } from "../domain/policies";
 import {
+  getPendingPaymentOrderPastDeadline,
   getPurchase,
   getPurchaseListSummary,
   getSale,
@@ -2909,6 +2910,16 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         }
 
         try {
+          // Checking the payment takes time, so decide from the order as it is now.
+          const current = await getPendingPaymentOrderPastDeadline(deps.db, { now, orderId: candidate.order_id });
+          if (!current) {
+            progressed += 1;
+            continue;
+          }
+          if (current.payment_id !== candidate.payment_id) {
+            deferredByReason["payment-unverified"] += 1;
+            continue;
+          }
           const result = await commandHandler({
             streamId: `ordering.order-${candidate.order_id}`,
             command: {
