@@ -1,7 +1,9 @@
 import { strict as assert } from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, test } from "vitest";
 import { configDefaults } from "vitest/config";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
@@ -18,6 +20,7 @@ import { heavySlotVitestGlobalSetupPath } from "./lib/heavy-slot.mjs";
 import { heavySlotScriptBatteryGlobalSetupPath } from "./lib/heavy-slot-script-battery.mjs";
 import { scriptBatteryTempCensusGlobalSetupPath } from "./lib/script-battery-temp-census.mjs";
 import { repoRoot } from "./lib/repo.mjs";
+import { scriptTestPhases } from "./run-script-tests.mjs";
 
 const originalLaneMode = process.env.CHASE_SETS_LANE_MODE;
 const canonicalRecordTest = "scripts/canonical-record.test.mjs";
@@ -45,26 +48,25 @@ function assertExactScriptsPartition({ canonicalFiles, remainderFiles, completeF
   assert.equal(first.filter((file) => file === canonicalRecordTest).length, 1);
 }
 
-function scriptsCommandPartition(command) {
+function scriptsCommandPartition(phases = scriptTestPhases([])) {
   const packageJson = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  command ??= packageJson.scripts["test:scripts"];
-  const phases = command.split(" && ");
+  assert.equal(packageJson.scripts["test:scripts"], "node ./scripts/run-script-tests.mjs");
   assert.equal(phases.length, 2, "scripts command must contain exactly two complete phase invocations");
-  const [canonicalPhase, remainderPhase] = phases;
+  const [canonicalPhase, remainderPhase] = phases.map((phase) => phase.join(" "));
   const canonicalCommand = packageJson.scripts["test:canonical-record"];
   const completeFiles = trackedScriptsTestFiles();
   const include = defineScriptsTestConfig().test.include;
   const includesScripts = completeFiles.filter((file) => /^scripts\/.*\.test\.mjs$/.test(file));
   const excludes = [...remainderPhase.matchAll(/--exclude\s+(\S+)/g)].map(([, file]) => file);
 
-  assert.equal(canonicalPhase, `pnpm run test:canonical-record`);
+  assert.equal(canonicalPhase, "run test:canonical-record");
   assert.equal(
     canonicalCommand,
     "vitest run --config ./vitest.scripts.config.mjs scripts/canonical-record.test.mjs --maxWorkers=1 --fileParallelism=false --silent=false",
   );
-  assert.match(
+  assert.equal(
     remainderPhase,
-    /^vitest run --config \.\/vitest\.scripts\.config\.mjs --exclude scripts\/canonical-record\.test\.mjs$/,
+    "exec vitest run --config ./vitest.scripts.config.mjs --exclude scripts/canonical-record.test.mjs",
   );
   assert.deepEqual(include, ["scripts/**/*.test.mjs"]);
   assert.deepEqual(excludes, [canonicalRecordTest]);
@@ -76,23 +78,46 @@ function scriptsCommandPartition(command) {
   };
 }
 
-function runInertScriptsPhases(canonicalExit, remainderExit) {
-  const packageJson = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  const command = packageJson.scripts["test:scripts"];
-  const canonicalPhase = "pnpm run test:canonical-record";
-  const remainderPhase = command.match(
-    /vitest run --config \.\/vitest\.scripts\.config\.mjs --exclude scripts\/canonical-record\.test\.mjs/,
-  )?.[0];
-  assert.ok(remainderPhase, "scripts command must contain the complement invocation");
-  const syntheticPhase = (name, exit) =>
-    `"${process.execPath}" -e "console.log('synthetic-${name}');process.exit(${exit})"`;
-  const inertCommand = command
-    .replace(canonicalPhase, syntheticPhase("canonical", canonicalExit))
-    .replace(remainderPhase, syntheticPhase("complement", remainderExit));
-  const result = spawnSync(inertCommand, { cwd: repoRoot, encoding: "utf8", shell: true });
-  assert.ifError(result.error);
-  assert.equal(result.stderr, "");
-  return { status: result.status, trace: result.stdout.trim().split(/\r?\n/) };
+// Runs the real launcher with a stand-in for pnpm that names each phase it is asked for and runs no test.
+// The stand-in is an argument, not an environment variable, so the launcher cannot fall back to the real one.
+// The heavy slot is a stand-in too: another checkout may hold the real one while this file runs.
+function runInertScriptsPhases(canonicalExit, remainderExit, args = []) {
+  const directory = mkdtempSync(path.join(tmpdir(), "inert-script-phases-"));
+  try {
+    const phaseRecorder = path.join(directory, "phase-recorder.mjs");
+    writeFileSync(
+      phaseRecorder,
+      [
+        "const args = process.argv.slice(2);",
+        'const canonical = args.join(" ") === "run test:canonical-record";',
+        'const complement = args.slice(0, 3).join(" ") === "exec vitest run" && args.includes("--exclude");',
+        'const shard = args.filter((arg) => arg.startsWith("--shard")).map((arg) => ` ${arg}`).join("");',
+        'console.log(canonical ? "synthetic-canonical" : complement ? `synthetic-complement${shard}` : "unexpected");',
+        `process.exit(canonical ? ${canonicalExit} : complement ? ${remainderExit} : 99);`,
+      ].join("\n"),
+    );
+    const launcher = pathToFileURL(path.join(repoRoot, "scripts/run-script-tests.mjs")).href;
+    const program = [
+      "const [launcher, phaseRecorder, ...args] = process.argv.slice(1);",
+      "const { runScriptTests } = await import(launcher);",
+      "const acquire = (slot) => console.log(`slot ${slot}`);",
+      "const buildInvocation = (phase) => ({ command: process.execPath, args: [phaseRecorder, ...phase] });",
+      "process.exitCode = runScriptTests(args, { acquire, buildInvocation });",
+    ].join("\n");
+    const programArgs = ["--input-type=module", "-e", program, "--", launcher, phaseRecorder, ...args];
+    const result = spawnSync(process.execPath, programArgs, {
+      cwd: repoRoot,
+      encoding: "utf8",
+      windowsHide: true,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.stderr, "");
+    const [slot, ...trace] = result.stdout.trim().split(/\r?\n/);
+    assert.equal(slot, "slot script-battery");
+    return { status: result.status, trace };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 afterEach(() => {
@@ -148,15 +173,14 @@ test("runs canonical scripts first and enrolls the exact remaining test compleme
 test("rejects canonical omission, duplication, and a second-file exclusion", () => {
   const partition = scriptsCommandPartition();
   const secondFile = partition.remainderFiles[0];
-  const packageJson = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  const command = packageJson.scripts["test:scripts"];
+  const [canonicalPhase, remainderPhase] = scriptTestPhases([]);
 
-  for (const changedCommand of [
-    command.replace("pnpm run test:canonical-record && ", ""),
-    `${command} && pnpm run test:canonical-record`,
-    `${command} --exclude ${secondFile}`,
+  for (const changedPhases of [
+    [remainderPhase],
+    [canonicalPhase, remainderPhase, canonicalPhase],
+    [canonicalPhase, [...remainderPhase, "--exclude", secondFile]],
   ]) {
-    assert.throws(() => assertExactScriptsPartition(scriptsCommandPartition(changedCommand)));
+    assert.throws(() => assertExactScriptsPartition(scriptsCommandPartition(changedPhases)));
   }
 
   assert.throws(() =>
@@ -184,6 +208,39 @@ test("runs both inert scripts phases in order and preserves success", () => {
     status: 0,
     trace: ["synthetic-canonical", "synthetic-complement"],
   });
+});
+
+test("runs the canonical file on exactly one shard and the remainder on every shard", () => {
+  const workflow = readFileSync(path.join(repoRoot, ".github/workflows/platform-pr.yml"), "utf8");
+  const hosted = [...workflow.matchAll(/^ +shard: (\d+\/\d+)$/gm)].map(([, shard]) => shard);
+  assert.deepEqual(hosted, ["1/2", "2/2"]);
+  assert.ok(workflow.includes("run: pnpm run test:scripts --shard=${{ matrix.shard }}\n"));
+
+  for (const shards of [hosted, ["1/1"], ["1/3", "2/3", "3/3"]]) {
+    const traces = shards.map((shard) => {
+      const { status, trace } = runInertScriptsPhases(0, 0, [`--shard=${shard}`]);
+      assert.equal(status, 0);
+      return trace;
+    });
+    assert.equal(traces.flat().filter((phase) => phase === "synthetic-canonical").length, 1);
+    assert.deepEqual(
+      traces.map((trace) => trace.at(-1)),
+      shards.map((shard) => `synthetic-complement --shard=${shard}`),
+    );
+  }
+});
+
+test("a failing canonical file fails the shard that runs it", () => {
+  assert.deepEqual(runInertScriptsPhases(17, 0, ["--shard=2/2"]), { status: 17, trace: ["synthetic-canonical"] });
+});
+
+test("runs the canonical file whenever the shard is absent or not understood", () => {
+  const withCanonical = (args) => scriptTestPhases(args).length === 2;
+  for (const args of [[], ["scripts/repo.test.mjs"], ["--shard"], ["--shard=0/2"], ["--shard=1"], ["--shard=1/x"]]) {
+    assert.equal(withCanonical(args), true, args.join(" "));
+  }
+  assert.equal(withCanonical(["--shard", "1/2"]), false);
+  assert.equal(withCanonical(["--shard", "2/2"]), true);
 });
 
 test("preserves inert canonical failure without running the complement", () => {
