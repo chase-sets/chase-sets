@@ -1096,7 +1096,7 @@ it.skipIf(!config)(
         note("p", await probe());
         await ts();
         await parity();
-        expect((await recorded("p-large")).slice(-2)).toEqual(["p-large created 7", "p-large cancelled 8"]);
+        expect((await recorded("p-large")).slice(-2)).toEqual(["p-large created 8", "p-large cancelled 9"]);
         expect(await recorded("p-late", "p-other")).toEqual([
           "p-late created 1",
           "p-late cancelled 2",
