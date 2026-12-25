@@ -191,21 +191,35 @@ function enrichInventoryItemRows(
 }
 
 const MAX_SEARCH_LENGTH = 100;
+const MAX_SEARCH_WORDS = 8;
 
-/** One escaped LIKE pattern for each word of a search, or none when there is nothing to search for. */
+/** Every accented Latin letter that is a plain letter with one or more marks, beside that letter. */
+const ACCENTED_LETTERS: ReadonlyMap<string, string> = new Map(
+  Array.from({ length: 0x250 - 0xc0 }, (_, index) => String.fromCharCode(0xc0 + index)).flatMap((letter) => {
+    const plain = letter.normalize("NFD").replace(/\p{M}+/gu, "");
+    return plain !== letter && /^[A-Za-z]$/.test(plain) ? [[letter, plain] as const] : [];
+  }),
+);
+
+/** Folds the same letters in SQL as `foldAccents` does here, so "pokemon" and "Pokémon" are one word. */
+const foldAccentsSql = (value: string) =>
+  `translate(${value}, '${[...ACCENTED_LETTERS.keys()].join("")}', '${[...ACCENTED_LETTERS.values()].join("")}')`;
+const foldAccents = (value: string) =>
+  Array.from(value.normalize("NFC"), (letter) => ACCENTED_LETTERS.get(letter) ?? letter).join("");
+
+/** One escaped LIKE pattern for each different word of a search, or none when there is nothing to search for. */
 function searchPatterns(search: string | null | undefined): string[] {
   const text = Array.from((search ?? "").replaceAll("\0", " ").trim())
     .slice(0, MAX_SEARCH_LENGTH)
     .join("");
-  return text
-    .split(/\s+/)
-    .filter(Boolean)
+  return [...new Set(foldAccents(text).toLowerCase().split(/\s+/).filter(Boolean))]
+    .slice(0, MAX_SEARCH_WORDS)
     .map((word) => `%${escapeLikePattern(word)}%`);
 }
 
 /**
  * Every word has to be somewhere in what the seller knows the item by: its title, its subtitle (which
- * names the set), its number, or their own SKU for that item and its options.
+ * names the set), its number, its printing, or their own SKU for that item and its options.
  *
  * A word's SKUs are an uncorrelated IN, which Postgres reads once and hashes. Joining the account's
  * SKUs to its items instead let the planner compare every item with every SKU.
@@ -213,14 +227,17 @@ function searchPatterns(search: string | null | undefined): string[] {
 const SEARCH_JOIN = `
          LEFT JOIN inventory_catalog_items AS catalog_item
            ON catalog_item.catalog_item_id = item.catalog_catalog_item_id`;
+const SEARCHED_WORDS = foldAccentsSql(
+  "concat_ws(' ', catalog_item.title, catalog_item.subtitle, catalog_item.card_number, catalog_item.card_variant)",
+);
 const searchCondition = (pattern: string) => `
            AND (
-             concat_ws(' ', catalog_item.title, catalog_item.subtitle, catalog_item.card_number) ILIKE ${pattern}
+             ${SEARCHED_WORDS} ILIKE ${pattern}
              OR (item.catalog_catalog_item_id, item.selected_options) IN (
                SELECT sku.catalog_item_id, sku.selected_options
                FROM inventory_import_account_sku_mappings AS sku
                WHERE sku.account_id = $1
-                 AND sku.normalized_seller_sku ILIKE ${pattern}
+                 AND ${foldAccentsSql("sku.normalized_seller_sku")} ILIKE ${pattern}
              )
            )`;
 

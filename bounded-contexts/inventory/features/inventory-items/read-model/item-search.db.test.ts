@@ -32,10 +32,10 @@ describeDb("searching an account's inventory items", () => {
       (storage_location_id, account_id, name, ship_from_code) VALUES
       ('loc_1', 'acc_seller', 'Shelf', 'S1'), ('loc_2', 'acc_other', 'Shelf', 'S1')`);
     await pools.inventory.query(`INSERT INTO inventory_catalog_items
-      (catalog_item_id, title, subtitle, card_number, status) VALUES
-      ('cat_charizard', 'Charizard', 'Base Set 4/102 Holo Rare', '4', 'active'),
-      ('cat_pikachu', 'Pikachu', 'Jungle 60/64 Common', '60', 'active'),
-      ('cat_marks', '100% Foil_Pack', NULL, NULL, 'active')`);
+      (catalog_item_id, title, subtitle, card_number, card_variant, status) VALUES
+      ('cat_charizard', 'Charizard', 'Base Set 4/102 Holo Rare', '4', NULL, 'active'),
+      ('cat_pikachu', 'Pikachu', 'Pokémon Jungle 60/64 Common', '60', 'Reverse Holofoil', 'active'),
+      ('cat_marks', '100% Foil_Pack', NULL, NULL, NULL, 'active')`);
     await pools.inventory.query(`INSERT INTO inventory_items
       (item_id, account_id, catalog_catalog_item_id, product_id, selected_options, storage_location_id,
        total_quantity, updated_at) VALUES
@@ -66,6 +66,13 @@ describeDb("searching an account's inventory items", () => {
     expect(await find("bin-7 charizard")).toEqual({ ids: ["inv_nm"], total: 1 });
     expect(await find("theirs-9")).toEqual({ ids: [], total: 0 });
     expect(await find("charizard jungle")).toEqual({ ids: [], total: 0 });
+    expect(await find("pikachu reverse")).toEqual({ ids: ["inv_pikachu"], total: 1 });
+  });
+
+  it("reads accented and plain spellings as the same word", async () => {
+    for (const spelling of ["pokemon", "Pokémon", "POKÉMON", "Poke\u0301mon"]) {
+      expect(await find(`${spelling} jungle`)).toEqual({ ids: ["inv_pikachu"], total: 1 });
+    }
   });
 
   it("reads LIKE's wildcards as the characters they are", async () => {

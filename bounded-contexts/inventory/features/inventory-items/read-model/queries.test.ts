@@ -177,7 +177,26 @@ describe("inventory item read model queries", () => {
       const { calls, db } = recording();
       await listInventoryItems(db, { accountId: "acc_1", search: "é".repeat(300) });
 
-      expect(calls[0]?.values[7]).toBe(`%${"é".repeat(100)}%`);
+      expect(calls[0]?.values[7]).toBe(`%${"e".repeat(100)}%`);
+    });
+
+    it("folds accents in the words and in what they are looked for in", async () => {
+      const { calls, db } = recording();
+      await listInventoryItems(db, { accountId: "acc_1", search: "Pok\u00e9mon FLABE\u0301BE\u0301 \u30ac" });
+
+      expect(calls[0]?.values.slice(7)).toEqual(["%pokemon%", "%flabebe%", "%\u30ac%"]);
+      const [, from, to] = /translate\(sku\.normalized_seller_sku, '([^']+)', '([^']+)'\)/.exec(calls[0]!.sql) ?? [];
+      expect(from).toHaveLength(to!.length);
+      expect(to![from!.indexOf("\u00e9")]).toBe("e");
+      expect(to![from!.indexOf("\u00c9")]).toBe("E");
+      expect(calls[0]?.sql).toContain("catalog_item.card_variant");
+    });
+
+    it("asks once for a repeated word and for no more than eight", async () => {
+      const { calls, db } = recording();
+      await listInventoryItems(db, { accountId: "acc_1", search: "a A \u00e1 b c d e f g h i j" });
+
+      expect(calls[0]?.values.slice(7)).toEqual(["a", "b", "c", "d", "e", "f", "g", "h"].map((word) => `%${word}%`));
     });
 
     it("counts the matches again for a page past the last one", async () => {
