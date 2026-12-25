@@ -19,6 +19,7 @@ import {
 import { isRecord, publicEntries, publicNumber, publicText, publicTextList } from "../domain/public-values";
 import { listingPhotoPublicBase, listingPhotoPublicUrl, type ListingPhotoDelivery } from "../domain/listing-photo-urls";
 import type { ListingEvidenceRequirementSnapshot } from "../domain/evidence-requirement-snapshot";
+import type { MarketplaceCatalogPicture } from "../domain/catalog-picture";
 
 export type MarketplaceListingListRow = Readonly<{
   listing_id: string;
@@ -57,6 +58,8 @@ export type MarketplaceListingListRow = Readonly<{
   max_units_per_customer_account: number | null;
   evidence_requirements: ListingEvidenceRequirementSnapshot | null;
   evidence: readonly MarketplaceListingPhoto[];
+  /** The catalog's reference picture of the item, never a photo of the seller's. Null until Catalog's is projected. */
+  catalog_picture: MarketplaceCatalogPicture | null;
   status: string;
   pause_reason: ListingPauseReason | null;
   inventory_capacity_recovery_block: InventoryCapacityRecoveryBlock | null;
@@ -248,6 +251,7 @@ type MarketplaceListingPageRow = Readonly<{
   max_units_per_customer_account: number | null;
   evidence_requirements: unknown;
   evidence: unknown;
+  catalog_picture: MarketplaceCatalogPicture | null;
   status: string;
   pause_reason: ListingPauseReason | null;
   inventory_capacity_recovery_block: InventoryCapacityRecoveryBlock | null;
@@ -311,6 +315,10 @@ const sellerListingColumnsSql = `listing.*, COALESCE((
          WHERE item.item_id = listing.inventory_item_id
        ), 0) AS visible_quantity`;
 
+/** The catalog's picture of each Listing's item. A Listing whose item has none, or none yet, keeps its row. */
+const catalogPictureJoinSql = `LEFT JOIN marketplace_catalog_item_pictures AS picture
+       ON picture.catalog_item_id = listing.catalog_catalog_item_id`;
+
 /** What the public Listing query reads: the public row's stored columns, plus the evidence its gallery is built from. */
 type MarketplacePublicListingQueryRow = Readonly<{
   listing_id: string;
@@ -363,6 +371,7 @@ export type MarketplaceInventoryItemSupply = Readonly<{
 function mapListingRow(row: MarketplaceListingPageRow): MarketplaceListingListRow {
   return {
     ...row,
+    catalog_picture: row.catalog_picture ?? null,
     pause_reason: row.pause_reason ?? null,
     inventory_capacity_recovery_block: row.inventory_capacity_recovery_block ?? null,
     ship_from_address:
@@ -747,12 +756,18 @@ export async function listSellerListings(
       values,
     ),
     db.query<MarketplaceListingPageRow>(
-      `SELECT ${sellerListingColumnsSql}
-       FROM marketplace_listing_pages AS listing
-       WHERE account_id = $1
-       ${filterSql}
-       ORDER BY updated_at DESC, listing_id DESC
-       LIMIT $${limitIndex} OFFSET $${offsetIndex}`,
+      // The page is cut first, so the pictures are joined for its rows alone.
+      `SELECT listing.*, picture.picture AS catalog_picture
+       FROM (
+         SELECT ${sellerListingColumnsSql}
+         FROM marketplace_listing_pages AS listing
+         WHERE account_id = $1
+         ${filterSql}
+         ORDER BY updated_at DESC, listing_id DESC
+         LIMIT $${limitIndex} OFFSET $${offsetIndex}
+       ) AS listing
+       ${catalogPictureJoinSql}
+       ORDER BY listing.updated_at DESC, listing.listing_id DESC`,
       [...values, limit, offset],
     ),
   ]);
@@ -1114,8 +1129,9 @@ export async function getSellerListing(
   accountId: string,
 ): Promise<MarketplaceListingListRow | null> {
   const result = await db.query<MarketplaceListingPageRow>(
-    `SELECT ${sellerListingColumnsSql}
+    `SELECT ${sellerListingColumnsSql}, picture.picture AS catalog_picture
      FROM marketplace_listing_pages AS listing
+     ${catalogPictureJoinSql}
      WHERE listing_id = $1
        AND account_id = $2`,
     [listingId, accountId],

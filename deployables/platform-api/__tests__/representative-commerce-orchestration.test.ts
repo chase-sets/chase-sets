@@ -400,6 +400,29 @@ describe("representative refresh phase isolation (synthetic runtime)", () => {
     expect(runtime.mountedContexts[0]?.projectionHandlerSets).toEqual([itemProjector, observationProjector]);
   });
 
+  it("leaves the replay of Marketplace's catalog pictures to workers, so a release never waits for it", async () => {
+    const state = harness();
+    const listingRunner = { targetContextName: "marketplace", projectionName: "marketplace-listing-projection" };
+    const pictureRunner = { ...listingRunner, projectionName: "marketplace-catalog-picture-projection" };
+    const listingGroup = { ...listingRunner, subscriptionRunners: [listingRunner] };
+    const pictureGroup = { ...pictureRunner, subscriptionRunners: [pictureRunner] };
+    const runtime = {
+      ...state.options.runtime,
+      projectionGroups: [listingGroup, pictureGroup],
+      subscriptionRunners: [listingRunner, pictureRunner],
+    } as unknown as NonNullable<RepresentativeCommerceStateRunOptions["runtime"]>;
+
+    await runRepresentativeCommerceState({ ...state.options, runtime });
+
+    const seeded = vi.mocked(seedApiHostIfEmpty).mock.calls[0]![2];
+    const drained = vi.mocked(drainProjectionGroups).mock.calls[0]![0];
+    for (const scoped of [seeded, drained]) {
+      expect(scoped.projectionGroups).toEqual([listingGroup]);
+      expect(scoped.subscriptionRunners).toEqual([listingRunner]);
+    }
+    expect(runtime.projectionGroups).toEqual([listingGroup, pictureGroup]);
+  });
+
   it("reports the capped remaining-drain failure after repair, never complete, then resumes without another price event", async () => {
     const state = harness();
     const drain = deferred();

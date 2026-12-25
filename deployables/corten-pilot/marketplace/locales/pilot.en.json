@@ -932,6 +932,8 @@
     "photos": "Photos",
     "photos_seen": "These are the photos buyers see.",
     "photos_none": "No photos yet.",
+    "catalog_picture": "This is the catalog's picture, not a photo of your item.",
+    "catalog_picture_alt": "Catalog picture of {title}",
     "photo_view": "A photo of the {view}",
     "added": "Added",
     "needed": "Needed",
@@ -994,6 +996,9 @@
   },
   "seller_listings": {
     "one_photo": "1 photo",
+    "photo_alt": "Your photo of {title}",
+    "catalog_picture": "Catalog picture",
+    "catalog_picture_alt": "Catalog picture of {title}, not a photo of your item",
     "one_fee_lock": "1 listing",
     "net_after_fee": "You get {net} each after a {fee} sales fee, before shipping",
     "up_to": "Up to {quantity}",

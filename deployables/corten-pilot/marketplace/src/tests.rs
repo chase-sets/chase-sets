@@ -14281,6 +14281,7 @@ const SELLER_LISTINGS: &str = "/api/marketplace/account/listings/";
 /// view missing, `lst_active` is active and ready. `lst_graded` is a draft graded PSA 10, ready
 /// but without its certification number; `lst_graded_saved` is a graded draft with its number
 /// saved; `lst_graded_active` is published with its number. `lst_all` offers everything in stock.
+/// `lst_bare` is a draft with no photos, only the catalog's picture; `lst_bare_active` is on sale so.
 fn seller_listing(id: &str) -> Value {
     let draft = id == "lst_draft";
     let photo = |id: &str, order: i64, slot: Value| json!({ "photoId": id, "altText": null, "slotId": slot, "viewKind": slot, "status": "active", "sortOrder": order });
@@ -14352,7 +14353,22 @@ fn seller_listing(id: &str) -> Value {
             { "role": "catalog-detail", "publicUrl": "https://cdn.example/ph_1-960.webp", "width": 960, "height": 1340, "density": 2 },
         ] }],
     });
+    if id.starts_with("lst_bare") {
+        listing["status"] = json!(if id == "lst_bare" { "draft" } else { "active" });
+        listing["evidence"] = json!([]);
+        listing["evidence_readiness"]["publicGallery"] = json!([]);
+    }
+    listing["catalog_picture"] = catalog_picture();
     listing
+}
+
+/// The catalog's picture of Charizard, as Marketplace returns it with a listing.
+fn catalog_picture() -> Value {
+    json!({
+        "url": "https://cdn.example/charizard-224.webp",
+        "srcset": "https://cdn.example/charizard-224.webp 224w, https://cdn.example/charizard-448.webp 448w",
+        "width": 224, "height": 312,
+    })
 }
 
 /// The Seller Desk's queue as the API sorts it: a channel connection's open attention, the
@@ -14561,9 +14577,18 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             .into_response()
         }
         ("GET", "/listings") => Json(json!({
-            "items": [row("lst_active", "active", true), ({
+            // The first has its seller's photo; the second's has no renditions, so the catalog's is all there is.
+            "items": [({
+                let mut active = row("lst_active", "active", true);
+                active["evidence"][0]["assetSet"] = json!({ "kind": "listing-photo", "source": null, "variants": [
+                    { "role": "thumbnail", "publicUrl": "https://cdn.example/ph_1-96.webp", "width": 96, "height": 134, "density": 1 },
+                ] });
+                active["catalog_picture"] = catalog_picture();
+                active
+            }), ({
                 let mut draft = row("lst_draft", "draft", false);
                 draft["follows_stock"] = json!(true);
+                draft["catalog_picture"] = catalog_picture();
                 draft
             })],
             "total": 250, "count": 2, "limit": 100, "offset": 0,
@@ -15687,6 +15712,37 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
     assert!(html.contains(r#"<corten-live src="/account/listings/live"></corten-live>"#), "{html}");
     // Every setting posts to the page; a picked day is read on the server, with no script.
     assert!(html.contains(r#"name="awayWindowStartsOn""#) && !html.contains("data-instant"), "{html}");
+}
+
+#[tokio::test]
+async fn a_listing_shows_its_sellers_photo_else_the_catalogs_picture_labelled_as_one() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(LISTINGS, Some("lister"))).await;
+    let (_, rows) = html.split_once(r#"value="lst_active""#).expect("the first row");
+    let (with_photo, without) = rows.split_once(r#"value="lst_draft""#).expect("the second row");
+    assert!(with_photo.contains(r#"src="https://cdn.example/ph_1-96.webp" alt="Your photo of Charizard""#), "{with_photo}");
+    assert!(!with_photo.contains("charizard-224") && !text(with_photo).contains("Catalog picture"), "{with_photo}");
+    assert!(without.contains(r#"alt="Catalog picture of Charizard, not a photo of your item""#), "{without}");
+    assert!(without.contains(r#"srcset="https://cdn.example/charizard-224.webp 224w, https://cdn.example/charizard-448.webp 448w""#), "{without}");
+    assert!(without.contains(r#"width="224" height="312""#), "{without}");
+    assert!(text(without).contains("Catalog picture"), "{without}");
+    assert!(!html.contains("data-missing-picture"), "{html}");
+    // Neither yet: the row keeps its place and says nothing of a picture.
+    let (_, _, html) = pilot.send(get(LISTINGS, Some("shop_floor"))).await;
+    assert!(html.contains("data-missing-picture") && !html.contains("Catalog picture"));
+
+    // A listing's own page shows the catalog's only while there is no photo, in a draft and on sale.
+    for id in ["lst_bare", "lst_bare_active"] {
+        let (status, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some("lister"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(html.contains(r#"alt="Catalog picture of Charizard""#) && html.contains("charizard-224.webp"), "{html}");
+        let page = text(&html).replace("&#39;", "'");
+        assert!(page.contains("This is the catalog's picture, not a photo of your item."), "{page}");
+    }
+    for id in ["lst_draft", "lst_active"] {
+        let (_, _, html) = pilot.send(get(&format!("/account/listings/{id}"), Some("lister"))).await;
+        assert!(!html.contains("charizard-224") && !html.contains("Catalog picture of"), "{html}");
+    }
 }
 
 #[tokio::test]
