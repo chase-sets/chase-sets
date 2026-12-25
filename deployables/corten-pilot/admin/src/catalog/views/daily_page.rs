@@ -1675,7 +1675,7 @@ fn CandidateDetail<'a>(t: Cat, dialog: CandidateDetailId<'a>, row: &'a Candidate
                 <h2 id={&heading} class={Words}>{title}</h2>
                 <button
                     type="button"
-                    class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }}
+                    class={(Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }, SheetClose)}
                     command="close"
                     commandfor={dialog}
                 >
@@ -2153,7 +2153,7 @@ pub fn EvidenceSheet<'a>(t: Cat, p: Pilot, evidence: Option<&'a ObservationEvide
                         <h2 id={&heading} class={Words}>{title}</h2>
                         <button
                             type="button"
-                            class={Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }}
+                            class={(Button { variant: ButtonVariant::Ghost, size: ButtonSize::Sm }, SheetClose)}
                             command="close"
                             commandfor={EvidenceSheetId}
                         >
