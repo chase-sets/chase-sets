@@ -575,13 +575,6 @@ async function executeAdmittedProductRound(
     statHygiene: (await sellerPolicyResolver.resolvePolicy(marketStatHygienePolicy)).value,
     providerObservation: (await sellerPolicyResolver.resolvePolicy(providerObservationPolicy)).value,
   };
-  const confirmLeaseWithinMarketplaceHandling = async () => {
-    try {
-      await input.confirmLease?.();
-    } catch (error) {
-      throw new LeaseConfirmationFailure(error);
-    }
-  };
   const round = await loadRepricingRoundInputs(deps.db, {
     product: { catalogItemId: job.payload.catalogItemId, productId: job.payload.productId },
     capturedAt: nowIso,
@@ -760,36 +753,52 @@ async function executeAdmittedProductRound(
     }
     await input.confirmLease?.();
     input.markEffectPossible?.();
+    const gateway = input.marketplaceGatewayForAccount(accountId);
+    let priced: readonly CommandOutcome[];
     try {
-      const result = await input.marketplaceGatewayForAccount(accountId).applyBulkListingPriceUpdates({ updates });
-      result.items.forEach((outcome) => outcomesByListingId.set(outcome.listingId, outcome));
-      for (const outcome of result.items) {
-        if (
-          resumeEligibleListingIds.has(outcome.listingId) &&
-          (outcome.outcome === "applied" || outcome.outcome === "no_op")
-        ) {
-          await confirmLeaseWithinMarketplaceHandling();
-          await input.marketplaceGatewayForAccount(accountId).publishListing(outcome.listingId, {
-            idempotencyKey: buildMarketplaceMutationIdempotencyKey(
-              job.payload.trigger.eventId,
-              job.payload.productId,
-              outcome.listingId,
-              "publish",
-            ),
-          });
-          await recordPolicyListingResumed(deps.db, outcome.listingId, nowIso);
-          outcomesByListingId.set(outcome.listingId, { listingId: outcome.listingId, outcome: "applied" });
-        }
-      }
+      priced = (await gateway.applyBulkListingPriceUpdates({ updates })).items;
     } catch (error) {
-      // A lost product lease or a failed confirmation ends the round; neither is a Marketplace command error, so
-      // applied outcomes are not rewritten and their daily budget is not refunded.
-      if (error instanceof LeaseConfirmationFailure) throw error.failure;
+      // A lost product lease ends the round; it is not a Marketplace command error.
       if (error instanceof RowLeaseLostError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       updates.forEach((update) =>
         outcomesByListingId.set(update.listingId, { listingId: update.listingId, outcome: "error", message }),
       );
+      continue;
+    }
+    priced.forEach((outcome) => outcomesByListingId.set(outcome.listingId, outcome));
+    for (const { listingId, outcome } of priced) {
+      if (!resumeEligibleListingIds.has(listingId) || (outcome !== "applied" && outcome !== "no_op")) {
+        continue;
+      }
+      // Outside the handling below: a failed confirmation ends the round and leaves the outcomes so far as they are.
+      await input.confirmLease?.();
+      try {
+        await gateway.publishListing(listingId, {
+          idempotencyKey: buildMarketplaceMutationIdempotencyKey(
+            job.payload.trigger.eventId,
+            job.payload.productId,
+            listingId,
+            "publish",
+          ),
+        });
+      } catch (error) {
+        if (error instanceof RowLeaseLostError) throw error;
+        logResumeFailure("publish", listingId, error);
+        // An applied price stays a change, for the daily budget and the spiral breaker. The listing stays paused and
+        // the next round tries again.
+        if (outcome === "no_op") {
+          const message = error instanceof Error ? error.message : String(error);
+          outcomesByListingId.set(listingId, { listingId, outcome: "error", message });
+        }
+        continue;
+      }
+      outcomesByListingId.set(listingId, { listingId, outcome: "applied" });
+      try {
+        await recordPolicyListingResumed(deps.db, listingId, nowIso);
+      } catch (error) {
+        logResumeFailure("record", listingId, error);
+      }
     }
   }
 
@@ -1150,11 +1159,13 @@ class ProductRoundContendedBeforeEffects extends Error {
   }
 }
 
-/** Carries a lease confirmation failure, transient or not, past the Marketplace command error handling. */
-class LeaseConfirmationFailure extends Error {
-  constructor(readonly failure: unknown) {
-    super("Product round lease confirmation failed.");
-  }
+/** One listing could not be put back on sale, or it is back on sale and that could not be noted. */
+function logResumeFailure(step: "publish" | "record", listingId: string, error: unknown): void {
+  console.error(`pricing.repricing.resume-${step}-failed`, {
+    listingId,
+    errorName: error instanceof Error ? error.name : "unknown",
+    errorCode: (error as Readonly<{ code?: unknown }> | null)?.code ?? null,
+  });
 }
 
 function isConcurrencyConflict(error: unknown): error is EventStoreError {

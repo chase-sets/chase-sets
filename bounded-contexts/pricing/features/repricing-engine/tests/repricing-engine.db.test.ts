@@ -2488,6 +2488,158 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
     }
   });
 
+  describe("when a listing's price is settled but putting it back on sale fails", () => {
+    /** Two listings the policy paused, with their pricing input back for long enough to resume in the next round. */
+    async function resumeRound(
+      outcomeForListing: Parameters<typeof gateway>[0],
+      change: Readonly<{
+        publishListing?: (listingId: string) => void;
+        db?: (pool: PgTransactionalPool) => PgTransactionalPool;
+      }>,
+    ) {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-07-17T12:00:00.000Z"));
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const pool = pools.pricing;
+      const seeded = await seedRound(pool, {
+        listingPrices: ["10.00", "10.00"],
+        rule: {
+          conditions: [],
+          directive: {
+            ...defaultRule.directive,
+            anchorChain: [{ source: "market-estimate" }],
+            terminal: { kind: "pause", reason: "Required pricing input is unavailable." },
+          },
+        },
+      });
+      const marketplace = gateway(outcomeForListing);
+      const attempted: string[] = [];
+      const publishListing = marketplace.publishListing;
+      marketplace.publishListing = async (listingId, options) => {
+        attempted.push(listingId);
+        change.publishListing?.(listingId);
+        return publishListing(listingId, options);
+      };
+      const runRound = async (eventId: string, db: PgTransactionalPool = pool) => {
+        const runtime = createRepricingEngineRuntime({
+          economics: economicsNeverResolved,
+          eventStore: createPostgresEventStore({ pool }),
+          db,
+        });
+        await runtime.enqueueMarketPriceSignal(signal(eventId));
+        await runtime.processNextEvaluationJob({
+          claimOwnerId: `worker:${eventId}`,
+          claimTtlMs: 30_000,
+          marketplaceGatewayForAccount: () => marketplace,
+        });
+      };
+
+      await pool.query(`UPDATE pricing_market_price_estimates SET fresh_until = '2026-07-17T11:00:00.000Z'`);
+      await runRound("evt_input_missing");
+      const listingHandlers = buildPricingMarketplaceInputProjectionHandlers(pool);
+      for (const listingId of seeded.listingIds) {
+        await listingHandlers["marketplace.listing.paused"]!(
+          event(
+            "marketplace.listing.paused",
+            { reason: "policy-input-missing" },
+            `marketplace.listing-${listingId}`,
+            3,
+          ),
+        );
+      }
+      await pool.query(`UPDATE pricing_market_price_estimates SET fresh_until = '2026-07-20T00:00:00.000Z'`);
+      vi.setSystemTime(new Date("2026-07-17T12:01:00.000Z"));
+      await runRound("evt_input_back");
+      expect(attempted).toEqual([]);
+      vi.setSystemTime(new Date("2026-07-18T00:02:00.000Z"));
+      await runRound("evt_input_stable", change.db?.(pool));
+
+      const facts = (await evaluationFacts(pool))
+        .map(({ payload }) => payload as RepricingPolicyEvaluatedEvent["data"])
+        .filter(({ trigger }) => trigger.eventId === "evt_input_stable");
+      expect(facts).toHaveLength(1);
+      const budget = await pool.query<{ changes_reserved: number }>(
+        "SELECT changes_reserved FROM pricing_repricing_daily_change_budgets WHERE budget_day = '2026-07-18'::date",
+      );
+      return {
+        attempted,
+        published: marketplace.publishCalls,
+        traces: facts[0]!.listings.map(({ listingId, outcome, skipReason }) => ({ listingId, outcome, skipReason })),
+        listingsChanged: facts[0]!.listingsChanged,
+        changesReserved: budget.rows[0]?.changes_reserved,
+      };
+    }
+    const refuseFirst = (listingId: string) => {
+      if (listingId === "lst_policy_1") throw new Error("synthetic publish refusal");
+    };
+    afterEach(() => vi.restoreAllMocks());
+
+    it("counts every applied price and still puts the other listing back on sale", async () => {
+      expect(await resumeRound(() => "applied", { publishListing: refuseFirst })).toEqual({
+        attempted: ["lst_policy_1", "lst_policy_2"],
+        published: ["lst_policy_2"],
+        traces: [
+          { listingId: "lst_policy_1", outcome: "changed", skipReason: null },
+          { listingId: "lst_policy_2", outcome: "changed", skipReason: null },
+        ],
+        listingsChanged: 2,
+        changesReserved: 2,
+      });
+      expect(console.error).toHaveBeenCalledExactlyOnceWith("pricing.repricing.resume-publish-failed", {
+        listingId: "lst_policy_1",
+        errorName: "Error",
+        errorCode: null,
+      });
+    });
+
+    it("reports only the listing that changed nothing, and gives back only its change", async () => {
+      expect(await resumeRound(() => "no_op", { publishListing: refuseFirst })).toEqual({
+        attempted: ["lst_policy_1", "lst_policy_2"],
+        published: ["lst_policy_2"],
+        traces: [
+          { listingId: "lst_policy_1", outcome: "skipped", skipReason: "command-error" },
+          { listingId: "lst_policy_2", outcome: "changed", skipReason: null },
+        ],
+        listingsChanged: 1,
+        changesReserved: 1,
+      });
+    });
+
+    it("keeps a listing that is back on sale as changed when noting the resume fails", async () => {
+      const round = await resumeRound(() => "no_op", {
+        db: (pool) => ({
+          query: async <Row>(sql: string, values?: readonly unknown[]) => {
+            if (sql.includes("SET resumed_at = $2") && values?.[0] === "lst_policy_1")
+              throw Object.assign(new Error("synthetic record failure"), { code: "57P01" });
+            return pool.query<Row>(sql, values);
+          },
+          connect: pool.connect.bind(pool),
+        }),
+      });
+      expect(round).toMatchObject({
+        published: ["lst_policy_1", "lst_policy_2"],
+        listingsChanged: 2,
+        changesReserved: 2,
+      });
+      expect(console.error).toHaveBeenCalledExactlyOnceWith("pricing.repricing.resume-record-failed", {
+        listingId: "lst_policy_1",
+        errorName: "Error",
+        errorCode: "57P01",
+      });
+    });
+
+    it("ends the round when the product lease is lost while a listing is being put back on sale", async () => {
+      const lost = new RowLeaseLostError("synthetic_round_leases");
+      await expect(
+        resumeRound(() => "applied", {
+          publishListing: () => {
+            throw lost;
+          },
+        }),
+      ).rejects.toBe(lost);
+    });
+  });
+
   it("aborts a resume round without rewriting applied outcomes or refunding budget when a lease confirmation fails", async () => {
     vi.useFakeTimers();
     try {
