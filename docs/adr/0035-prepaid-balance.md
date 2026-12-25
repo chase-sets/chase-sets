@@ -136,6 +136,15 @@ is off unless set to exactly `true`, and no environment sets it. It exists so th
 be deployed before anything writes an event that an older worker, or a native runner without the
 mirror, does not know.
 
+Before it is turned on in an environment:
+
+- Order refunds that return balance credit to the buyer's Wallet are released there, so that money
+  spent from Prepaid Balance and then refunded goes back to the lots it came from.
+- Every native runner that reads the Wallet stream or mirrors the changed SQL has its mirror
+  deployed there, on staging and on production.
+- Payments' funding gate for that environment is opened in the same deployment as this setting,
+  not before it, and the API and the worker get the setting together.
+
 While it is off:
 
 - The refund authority answers `reserve` as refused (`unavailable`), which is what Payments' unbound
@@ -164,6 +173,14 @@ already left. A lost dispute applied before its funding stays pending and is tak
 funding is credited. A kept fact that cannot be applied stays kept with that account's later
 facts, so one account's order is never broken, and other accounts go on.
 
+An account whose oldest kept fact could not be applied is tried again after a wait: one minute
+after the first failure, twice as long after each further one, and never longer than an hour. It
+is tried for as long as the fact is kept. Each pass takes accounts that have not failed first,
+oldest first, and then accounts whose wait is over, so accounts that keep failing cannot fill a
+pass and hold others back. A fact that arrives for an account in this state is kept behind the
+failing one and its own stream goes on; it is applied, in order, when the account's facts apply
+again. A fact that fails with nothing kept before it fails in the projection as any event does.
+
 One case cannot be made exact by order and is refused instead. Payments reports a paid refund only
 for a reservation Settlement granted, and Settlement grants one only against a credited lot. A paid
 refund of a funding that still waits to be credited is therefore a refund nothing here authorized,
@@ -173,8 +190,9 @@ is not credited. Its kept facts, and any later fact about it, are held with the 
 fundings still apply. The operator read lists held facts; an operator works out what the account is
 owed from Payments' record of the funding and settles it with a balance correction.
 
-The operator read shows how many facts are still kept and how many of those are held. The catch-up
-is done when the two numbers are equal.
+The operator read shows how many facts are still kept, how many of those are held, and which keep
+failing, with how often each has failed and when it is tried next. The catch-up is done when the
+kept and held numbers are equal.
 
 A refund made at the card processor outside Payments produces no refunded fact, whether the setting
 is on or off. Payments records it for its own operators and the lot is corrected by hand.
@@ -201,6 +219,20 @@ Turning the setting off after it has been on hides nothing and takes nothing bac
   While it is off, or where nothing binds it, Payments quotes and starts no funding, and its
   reconciliation cancels payments not yet paid. A card form open at the switch can still charge until
   that run; the capture is kept, so the Wallet does not show it until the setting is on again.
+
+### Rolling back
+
+This release is the first that can read prepaid events, and it ships with the setting off. The
+setting is turned on by a later deployment, so the readers are in place one release before any
+prepaid event can exist.
+
+- Before the setting has ever been on in an environment, rolling back past this release is clean.
+  The new columns, tables and projection checkpoint stay and are ignored.
+- Once the setting has been on and a Wallet has a prepaid event, an image older than this release
+  cannot load that Wallet. Rollback then stops at this release. Turning the setting off does not
+  change that, because events already written stay in the stream.
+- The same holds for native runners: once a prepaid event exists, a group that reads the Wallet
+  stream natively cannot go back to a runner older than its mirror.
 
 ## Compatibility
 

@@ -75,7 +75,7 @@ const composedSources = {
   "bounded-contexts/settlement/support/runtime-support/retention-policy.ts":
     "f8679678c0d30f3e0502ba52e4e96b8cd9df8044b73e88ad87f48e877aa9f27d",
   "bounded-contexts/settlement/features/wallets/read-model/schema.ts":
-    "5251150d6199d43716684ab3190ccd826e3354d467c6a28c52be0a37f3f1354c",
+    "0242dd9a1ad494fc90192661fde8bedf36803f470ee03bedbf69436e74f5f655",
   "bounded-contexts/settlement/features/wallets/read-model/wallet-adjustment-schema.ts":
     "824578ded8157062918cab45d3d456f61f819ec6337df52979ce647f6311eb7d",
   "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-schema.ts":

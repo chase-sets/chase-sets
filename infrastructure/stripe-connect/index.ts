@@ -732,10 +732,10 @@ export function createStripeConnectMoneyMovementGateway(
           ? stripeError.message
           : `Stripe request failed with status ${response.status}.`;
 
-      throw new ProviderAdapterError(
+      throw stripeAdapterError(
         providerFailureCategoryFromStripeError(message, response.status, stripeError?.code),
         message,
-        response.status,
+        { status: response.status, body },
       );
     }
 
@@ -1154,6 +1154,38 @@ export function createStripeConnectMoneyMovementGateway(
         providerStatus: transfer.status?.trim() || "created",
       };
     },
+    async findPlatformTransferForPayout(input) {
+      const amountMinorUnits = moneyToMinorUnits(input.amount);
+      const query = new URLSearchParams({ transfer_group: `payout:${input.payoutId}`, limit: "100" });
+      const listed = await stripeRequest<StripeListResponse<StripeListedTransfer>>(`/v1/transfers?${query}`, {
+        method: "GET",
+      });
+      if (!Array.isArray(listed?.data) || listed.has_more !== false) {
+        return { outcome: "unclear", reason: "Stripe's list of transfers for the payout is incomplete." };
+      }
+      if (listed.data.length === 0) {
+        return { outcome: "none" };
+      }
+      if (listed.data.length > 1) {
+        return { outcome: "unclear", reason: "Stripe has more than one transfer for the payout." };
+      }
+      const transfer: StripeListedTransfer = listed.data[0] ?? {};
+      const destination = typeof transfer.destination === "string" ? transfer.destination : transfer.destination?.id;
+      const providerTransferReference = transfer.id?.trim();
+      if (
+        !providerTransferReference ||
+        transfer.metadata?.payout_id !== input.payoutId ||
+        destination !== input.providerReference ||
+        transfer.amount !== amountMinorUnits ||
+        transfer.currency?.toLowerCase() !== input.currencyCode
+      ) {
+        return { outcome: "unclear", reason: "Stripe's transfer for the payout does not match it." };
+      }
+      if (transfer.reversed !== false || transfer.amount_reversed !== 0) {
+        return { outcome: "unclear", reason: "Stripe's transfer for the payout was returned." };
+      }
+      return { outcome: "found", providerTransferReference, providerStatus: "created" };
+    },
     async reversePlatformTransfer(input) {
       const amountMinorUnits = moneyToMinorUnits(input.amount);
       const transferPath = `/v1/transfers/${encodeURIComponent(input.providerTransferReference)}`;
@@ -1215,6 +1247,58 @@ export function createStripeConnectMoneyMovementGateway(
         providerPayoutReference: payout.id,
         providerStatus: payout.status?.trim() || "pending",
       };
+    },
+    async findConnectedAccountPayoutForPayout(input) {
+      const amountMinorUnits = moneyToMinorUnits(input.amount);
+      const createdSince = Math.floor(Date.parse(input.createdSince) / 1000);
+      if (!Number.isFinite(createdSince)) {
+        throw new Error("The time to look for a payout from is not a date.");
+      }
+      const incomplete = {
+        outcome: "unclear",
+        reason: "Stripe's list of payouts for the account is incomplete.",
+      } as const;
+      const matches: StripeListedPayout[] = [];
+      let startingAfter: string | null = null;
+      for (let page = 0; ; page += 1) {
+        if (page === PAYOUT_LOOKUP_PAGE_LIMIT) {
+          return incomplete;
+        }
+        const query = new URLSearchParams({ "created[gte]": String(createdSince), limit: "100" });
+        if (startingAfter) {
+          query.set("starting_after", startingAfter);
+        }
+        const listed: StripeListResponse<StripeListedPayout> | null = await stripeRequest<
+          StripeListResponse<StripeListedPayout>
+        >(`/v1/payouts?${query}`, { method: "GET", stripeAccount: input.providerReference });
+        if (!Array.isArray(listed?.data) || typeof listed.has_more !== "boolean") {
+          return incomplete;
+        }
+        matches.push(...listed.data.filter((payout) => payout.metadata?.payout_id === input.payoutId));
+        if (!listed.has_more) {
+          break;
+        }
+        startingAfter = listed.data.at(-1)?.id?.trim() || null;
+        if (!startingAfter) {
+          return incomplete;
+        }
+      }
+      if (matches.length === 0) {
+        return { outcome: "none" };
+      }
+      if (matches.length > 1) {
+        return { outcome: "unclear", reason: "Stripe has more than one payout carrying this payout's marker." };
+      }
+      const payout: StripeListedPayout = matches[0] ?? {};
+      const providerPayoutReference = payout.id?.trim();
+      if (
+        !providerPayoutReference ||
+        payout.amount !== amountMinorUnits ||
+        payout.currency?.toLowerCase() !== input.currencyCode
+      ) {
+        return { outcome: "unclear", reason: "Stripe's payout carrying this payout's marker does not match it." };
+      }
+      return { outcome: "found", providerPayoutReference, providerStatus: payout.status?.trim() || "pending" };
     },
     async retrieveConnectedAccountPayout(input, options = {}) {
       const payout = await stripeRequest<StripePayoutResponse>(
@@ -1334,4 +1418,64 @@ export function createStripeConnectMoneyMovementGateway(
       );
     },
   };
+}
+
+// Declared after the gateway so that the line positions other documents cite above stay where they are.
+type StripeListResponse<T> = Readonly<{
+  data?: readonly T[];
+  has_more?: boolean;
+}>;
+
+type StripeListedTransfer = Readonly<{
+  id?: string;
+  amount?: number;
+  amount_reversed?: number;
+  reversed?: boolean;
+  currency?: string;
+  destination?: string | Readonly<{ id?: string }> | null;
+  metadata?: Readonly<Record<string, string>> | null;
+}>;
+
+type StripeListedPayout = Readonly<{
+  id?: string;
+  amount?: number;
+  currency?: string;
+  status?: string | null;
+  metadata?: Readonly<Record<string, string>> | null;
+}>;
+
+/** How many pages of an account's payouts a lookup reads before it gives up and reports the answer unclear. */
+const PAYOUT_LOOKUP_PAGE_LIMIT = 10;
+
+/**
+ * The only Stripe codes that close a payout for good. Each one names something about the seller's own payout
+ * account that only the seller can change. Every other code stays open, including ones Stripe adds later and ones
+ * that can come from how the platform itself is set up.
+ */
+const STRIPE_CODES_ONLY_THE_SELLER_CAN_RESOLVE: ReadonlySet<string> = new Set([
+  "bank_account_unusable",
+  "insufficient_capabilities_for_transfer",
+  "payouts_not_allowed",
+]);
+
+/**
+ * The adapter error for a request Stripe refused. The refusal is definite only when Stripe answered that the request
+ * is invalid for one of the reasons listed above. Anything else, including an answer without a reason code or with
+ * one this list does not know, may be tried again.
+ */
+function stripeAdapterError(
+  category: ConstructorParameters<typeof ProviderAdapterError>[0],
+  message: string,
+  answer: Readonly<{ status: number; body: unknown }>,
+) {
+  const error =
+    typeof answer.body === "object" && answer.body !== null && "error" in answer.body
+      ? (answer.body as Readonly<{ error?: Readonly<{ type?: unknown; code?: unknown }> | null }>).error
+      : null;
+  const definiteRefusal =
+    answer.status === 400 &&
+    error?.type === "invalid_request_error" &&
+    typeof error.code === "string" &&
+    STRIPE_CODES_ONLY_THE_SELLER_CAN_RESOLVE.has(error.code);
+  return new ProviderAdapterError(category, message, answer.status, definiteRefusal);
 }

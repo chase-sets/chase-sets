@@ -111,7 +111,7 @@ const reviewedSiteContexts = {
   ".github/workflows/platform-production-marker-recovery-receipt.yml":
     "1a3218a5b45409f579f8e3e419b97974ff3bd0f5427693d777faf11d5a254f03",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
-    "874cc16209c22390554079f4f5232158e578673c4d387afa04fadcac8d0c6e3d",
+    "e8c8db0eed7f72dcb661a9fc8545863eff4faa39346a53957b96164f57d821c4",
   ".github/workflows/platform-production.yml": "d40d01011a7dbf17a393b5681a7d1edf783aaeb9d737da0851dc971846ec4762",
   ".github/workflows/platform-registry-cleanup.yml": "c500979160961b98da3ecc8db439bba5370f5e3914f8ab784bebb2c88f562e71",
   ".github/workflows/platform-seed-packs-apply.yml": "c7d398976c70d96686f0197e193ca25328c6b2fb93efba73b189de5aa0b0c082",
