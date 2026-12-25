@@ -97,8 +97,10 @@ The context client and server compose the feature clients using the transport an
 ## Channel Postage and the Native Host
 
 Another Label (see the glossary) is confirmed by one private fact on its postage batch's stream,
-`fulfillment.channel-postage-batch.confirmed-another`. Only the API reads that stream, and an API
-from before it refuses the request instead of buying. No projection or native runner reads the fact.
+`fulfillment.channel-postage-batch.confirmed-another`. Only channel postage reads that stream, in
+the API and in the worker's follow-up of unfinished label purchases
+(`fulfillment.channel-label-purchase-reconciliation`), and an API from before it refuses the
+request instead of buying. No projection or native runner reads the fact.
 
 It is released in two steps. The first teaches every API to read what another label leaves in the
 postage ledger and to refuse safely: an order with any held or standing label is not ready for a
@@ -108,9 +110,13 @@ stop at the first step. An API from before it would offer and buy a first label 
 only standing label is another label, and would ship a replaced label. An API of the first step
 cannot read a `confirmed-another` batch, so after a rollback to it an unfinished purchase of
 another label is neither bought nor shown until the second step is back, and the label it
-replaces does not ship meanwhile. Only its seller's batch page settles a channel label purchase,
-and no scheduled job does, so nothing settles it in between. A label already bought that way
-cannot be printed from the first step either.
+replaces does not ship meanwhile. The worker's follow-up cannot read its confirmation from the
+first step either: it charges and buys nothing, leaves the purchase open and names it
+`confirmation-unreadable` on each pass. A label already bought that way cannot be printed from the
+first step. From the second step the follow-up finishes another label's purchase as it finishes a
+first label's: it charges once what the carrier sold, closes a purchase that bought nothing, and
+never buys. A replacement it closes without a label lets the label it would have replaced ship
+again.
 
 The package another label ships as is not named by its order's record: its id is on the label's
 purchase (`packageId`). The native runners for channel records, order observations, tracking

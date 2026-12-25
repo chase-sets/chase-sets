@@ -5695,6 +5695,81 @@ describe("another label for an order that already has one", () => {
     expect(test.provider.charges).toEqual([id]);
   });
 
+  it("has the worker finish another label's purchase that no request finished: charged once, never bought again", async () => {
+    const money = wallet(100_000);
+    let down = false;
+    const funding: ChannelLabelFunding = {
+      ...money.funding,
+      async settle(hold, label) {
+        if (down) throw new Error("wallet unavailable");
+        return money.funding.settle(hold, label);
+      },
+    };
+    const test = setup({ funding });
+    const id = await test.accept("parcel");
+    await test.buyAll([id]);
+    const { confirm } = await reviewAnother(test, id, "second-box");
+    down = true;
+    await expect(test.postage.buy(actor, context, confirm)).rejects.toThrow("wallet unavailable");
+    down = false;
+    const open = test.ledger.at(id).find((row) => row.status === "provider-succeeded")!;
+    expect(open.target_key).toContain(":another:");
+    expect(money.settled.size).toBe(1);
+    test.advance(6 * 60_000);
+
+    expect(await test.postage.settlePurchases()).toEqual({
+      checked: 1,
+      finished: 1,
+      waiting: 0,
+      failed: 0,
+      problems: [],
+    });
+    expect(test.ledger.rows.get(open.operation_id)).toMatchObject({ status: "effect-applied" });
+    expect([...money.settled.keys()]).toContain(open.operation_id);
+    expect(money.settled.size).toBe(2);
+    // The seller comes back to the same label, and the next pass finds nothing left.
+    expect(await test.postage.buy(actor, context, confirm)).toMatchObject({ boughtCount: 1, done: true });
+    test.advance(10 * 60_000);
+    expect(await test.postage.settlePurchases()).toMatchObject({ checked: 0 });
+    expect(money.settled.size).toBe(2);
+    expect(test.provider.charges).toEqual([id, id]);
+    expect(standing(test, id)).toHaveLength(2);
+  });
+
+  it("ships the first label again once the worker closes a replacement the carrier refunded uncharged", async () => {
+    const money = wallet(100_000);
+    const test = setup({ funding: money.funding });
+    const id = await test.accept("parcel");
+    const first = await test.buyAll([id]);
+    test.provider.setBehavior(() => "lost");
+    const second = await buyAnother(test, id, "replacement");
+    expect(second.batch).toMatchObject({ boughtCount: 0, checkingCount: 1 });
+    test.provider.setBehavior(() => "buy");
+    expect(await slip(test, first.preview.attempt)).toMatchObject({ replacing: true });
+    // The carrier took the replacement back before anyone was charged for it.
+    test.provider.setStandingRefund("refunded");
+    test.advance(6 * 60_000);
+    const pass = await test.postage.settlePurchases();
+    expect(pass).toMatchObject({ checked: 1, finished: 1, failed: 0 });
+    expect(pass.problems).toMatchObject([{ recordId: id, problem: "label-refunded" }]);
+    expect(money.settled.size).toBe(1);
+    expect(standing(test, id)).toHaveLength(1);
+
+    real(test, id);
+    const old = await slip(test, first.preview.attempt);
+    expect(old).toMatchObject({ canShip: true });
+    expect(old).not.toHaveProperty("replacing");
+    expect(old).not.toHaveProperty("replaced");
+    expect(await test.packages.ship(actor, context, { attempt: first.preview.attempt, packageIds: [id] })).toEqual({
+      shipped: 1,
+      left: [],
+    });
+    // Sent again, the closed intent buys nothing.
+    await test.postage.buy(actor, context, second.confirm);
+    expect(test.provider.charges).toEqual([id, id]);
+    expect(standing(test, id)).toHaveLength(1);
+  });
+
   it("does not buy a replacement for a label marked shipped just before its purchase began", async () => {
     const test = setup();
     const id = await test.accept("parcel");
