@@ -963,6 +963,7 @@ pub struct Posted {
 }
 
 /// The restock decisions page: what the last write did, and every pending decision.
+#[allow(clippy::too_many_arguments)]
 pub fn restock_page<'a>(
     clock: Clock,
     t: Restock,
