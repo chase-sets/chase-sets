@@ -39,6 +39,9 @@ pub(super) struct Portion {
     cents: i64,
 }
 
+/// The member that names the hold or the spend an entry's portions are of.
+type Origin<'a> = Option<(&'static str, &'a str)>;
+
 /// One funding: what is left of it, and what of it was spent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Lot {
@@ -167,12 +170,12 @@ impl Wallet {
         (lot.left - self.set_aside(&lot.funding)).max(0)
     }
 
-    /// The portions an entry moves, and the member that names the hold or the
-    /// spend they are of. The rest of its amount is the other balances'.
+    /// The portions an entry moves, and what they are of. The rest of its amount is
+    /// the other balances'.
     pub(super) fn portions<'a>(
         &self,
         posting: &'a Posting<'_>,
-    ) -> Result<(Vec<Portion>, Option<(&'static str, &'a str)>), Stop> {
+    ) -> Result<(Vec<Portion>, Origin<'a>), Stop> {
         let cents = posting.cents;
         Ok(match (&posting.prepaid, posting.credit) {
             _ if posting.pending => (Vec::new(), None),
