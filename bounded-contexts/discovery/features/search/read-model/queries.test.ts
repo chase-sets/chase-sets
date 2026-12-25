@@ -166,7 +166,7 @@ describe("searchDiscoveryItems cursor paging", () => {
     expect(list.sql).toContain(
       "search_exact_tier DESC, search_base_match DESC, search_rank DESC, title ASC, catalog_item_id ASC",
     );
-    for (const bound of ['["pokemon"]', '["foil"]', "en", "card", "5", "20", "rare", "base"])
+    for (const bound of ['["pokemon"]', '["foil"]', "en", "card", "5", "20", "6:rarityrare", "3:setbase"])
       expect(list.values.flat()).toContain(bound);
     expect(calls.filter(({ sql }) => sql.startsWith("WITH startable_listing"))).toHaveLength(1);
     expect(calls.some(({ sql }) => sql.startsWith("SELECT COUNT(*)"))).toBe(false);
@@ -536,8 +536,7 @@ describe("searchDiscoveryItems cursor paging", () => {
       "EUR",
       "10.00",
       "20.00",
-      "condition",
-      ["mint"],
+      ["9:conditionmint"],
       JSON.stringify([{ dimensionId: "condition", optionId: "mint" }]),
       51,
     ]);
@@ -649,16 +648,17 @@ describe("searchDiscoveryItems cursor paging", () => {
     expect(semanticCall?.sql).toContain("item.status = $1");
     expect(semanticCall?.sql).toContain("item.category_names");
     expect(semanticCall?.sql).toContain("item.tags @>");
-    expect(semanticCall?.sql).toContain("jsonb_array_elements(item.field_filter_values)");
-    expect(semanticCall?.sql).toContain("item.search_embedding <#> $6::halfvec(1024)");
-    expect(semanticCall?.sql).toContain("ORDER BY item.search_embedding <#> $6::halfvec(1024) ASC");
+    expect(semanticCall?.sql).toContain(
+      "discovery_search_facet_tokens(item.field_filter_values, 'fieldId', 'value') && $4::text[]",
+    );
+    expect(semanticCall?.sql).toContain("item.search_embedding <#> $5::halfvec(1024)");
+    expect(semanticCall?.sql).toContain("ORDER BY item.search_embedding <#> $5::halfvec(1024) ASC");
     expect(semanticCall?.sql).not.toContain("plainto_tsquery");
-    expect(semanticCall?.values.slice(0, 5)).toEqual([
+    expect(semanticCall?.values.slice(0, 4)).toEqual([
       "active",
       JSON.stringify(["pokemon"]),
       JSON.stringify(["vintage"]),
-      "rarity",
-      ["rare"],
+      ["6:rarityrare"],
     ]);
     expect(semanticCall?.values.at(-2)).toBe(0.52);
     expect(semanticCall?.values.at(-1)).toBe(24);
@@ -1040,90 +1040,60 @@ describe("searchDiscoveryItems cursor paging", () => {
     );
 
     const listCall = calls.find((call) => call.sql.includes("SELECT catalog_item_id"));
-    expect(listCall?.sql).toContain("jsonb_array_elements(reference_filter_values)");
-    expect(listCall?.sql).toContain("facet.value->>'typeKey' = $2");
-    expect(listCall?.sql).toContain("facet.value->>'typeKey' = $4");
+    expect(listCall?.sql).toContain(
+      "discovery_search_facet_tokens(reference_filter_values, 'typeKey', 'referenceId') && $2::text[] AND " +
+        "discovery_search_facet_tokens(reference_filter_values, 'typeKey', 'referenceId') && $3::text[]",
+    );
     expect(listCall?.values).toEqual([
       "active",
-      "series",
-      ["ref_mega_evolution", "ref_scarlet_violet"],
-      "product-line",
-      ["ref_pokemon_tcg"],
+      ["6:seriesref_mega_evolution", "6:seriesref_scarlet_violet"],
+      ["12:product-lineref_pokemon_tcg"],
       25,
     ]);
   });
 
-  it("asks the field and reference indexes only in statements that read every match", async () => {
-    const { db, calls } = createCapturingDb();
-
-    await searchDiscoveryItems(
-      db,
-      {
-        fieldFilters: [{ fieldId: "rarity", value: "Rare" }],
-        referenceFilters: [{ typeKey: "set", referenceId: "base" }],
-        dimensionFilters: [{ dimensionId: "dim_condition", optionId: "opt_near_mint" }],
-        includeTotal: true,
-        limit: 24,
-      },
-      { queryVocabulary },
-    );
-
-    const listCall = calls.find((call) => call.sql.includes("SELECT catalog_item_id"));
-    expect(listCall?.sql).not.toContain("_filter_values @>");
-    expect(listCall?.values).toEqual([
-      "active",
-      "rarity",
-      ["rare"],
-      "set",
-      ["base"],
-      "dim_condition",
-      ["opt_near_mint"],
-      25,
-    ]);
-    const countCall = calls.find((call) => call.sql.startsWith("SELECT COUNT(*)"));
-    expect(countCall?.sql).toContain("(field_filter_values @> $2::jsonb) AND (reference_filter_values @> $3::jsonb)");
-    expect(countCall?.sql).toContain("jsonb_array_elements(dimension_filter_values)");
-    expect(countCall?.sql).not.toContain("dimension_filter_values @>");
-    expect(countCall?.values).toEqual([
-      "active",
-      '[{"fieldId":"rarity","value":"rare"}]',
-      '[{"typeKey":"set","referenceId":"base"}]',
-      "dim_condition",
-      ["opt_near_mint"],
-    ]);
-    const others = calls.filter(
-      (call) => call.sql.startsWith("SELECT category_slug AS slug") || call.sql.includes("'field'::text AS kind"),
-    );
-    expect(others).toHaveLength(2);
-    for (const call of others) {
-      expect(call.sql).toContain(
-        "(item.field_filter_values @> $2::jsonb) AND (item.reference_filter_values @> $3::jsonb)",
-      );
-      expect(call.sql).not.toContain("dimension_filter_values @>");
-    }
-  });
-
-  it("compares stored elements everywhere once more than two field and reference values are selected", async () => {
+  it("gives every statement of a search one index condition per field, reference and dimension group", async () => {
     const { db, calls } = createCapturingDb();
 
     await searchDiscoveryItems(
       db,
       {
         fieldFilters: [
-          { fieldId: "rarity", value: "rare" },
-          { fieldId: "rarity", value: "common" },
+          { fieldId: " rarity ", value: " Rare " },
+          { fieldId: "rarity", value: "COMMON" },
+          { fieldId: "n\u00famero \ud83d\ude00", value: "1:a" },
         ],
-        referenceFilters: [{ typeKey: "set", referenceId: "base" }],
+        referenceFilters: [{ typeKey: "set", referenceId: "Base" }],
+        dimensionFilters: [{ dimensionId: "dim_condition", optionId: "opt_Near_Mint" }],
         includeTotal: true,
         limit: 24,
       },
       { queryVocabulary },
     );
 
-    expect(calls.length).toBeGreaterThan(3);
-    for (const call of calls) expect(call.sql).not.toContain("_filter_values @>");
-    const countCall = calls.find((call) => call.sql.startsWith("SELECT COUNT(*)"));
-    expect(countCall?.values).toEqual(["active", "rarity", ["rare", "common"], "set", ["base"]]);
+    // The id's length counts characters, not UTF-16 units, and dimension options keep their case.
+    const tokens = [
+      ["6:rarityrare", "6:raritycommon"],
+      ["8:n\u00famero \ud83d\ude001:a"],
+      ["3:setbase"],
+      ["13:dim_conditionopt_Near_Mint"],
+    ];
+    const filtered = calls.filter(({ sql }) => sql.includes("discovery_search_items") && sql.includes("status = $1"));
+    expect(filtered.length).toBeGreaterThanOrEqual(4);
+    for (const call of filtered) {
+      const column = call.sql.includes("discovery_search_items AS item") ? "item." : "";
+      expect(call.sql).toContain(
+        `discovery_search_facet_tokens(${column}field_filter_values, 'fieldId', 'value') && $2::text[] AND ` +
+          `discovery_search_facet_tokens(${column}field_filter_values, 'fieldId', 'value') && $3::text[] AND ` +
+          `discovery_search_facet_tokens(${column}reference_filter_values, 'typeKey', 'referenceId') && $4::text[] AND ` +
+          `discovery_search_facet_tokens(${column}dimension_filter_values, 'dimensionId', 'optionId') && $5::text[]`,
+      );
+      expect(call.values.slice(0, 5)).toEqual(["active", ...tokens]);
+    }
+    expect(filtered.some(({ sql }) => sql.startsWith("SELECT COUNT(*)"))).toBe(true);
+    expect(filtered.some(({ sql }) => sql.includes("SELECT catalog_item_id"))).toBe(true);
+    expect(filtered.some(({ sql }) => sql.startsWith("SELECT category_slug AS slug"))).toBe(true);
+    expect(filtered.some(({ sql }) => sql.includes("'field'::text AS kind"))).toBe(true);
   });
 
   it("filters listed items by selected product options when dimension filters are active", async () => {
@@ -1142,11 +1112,10 @@ describe("searchDiscoveryItems cursor paging", () => {
     const listCall = calls.find((call) => call.sql.includes("SELECT catalog_item_id"));
     expect(listCall?.sql).toContain("FROM discovery_market_listings AS listing");
     expectBuyerVisibleListingPredicate(listCall?.sql);
-    expect(listCall?.sql).toContain("listing.selected_options @> $4::jsonb");
+    expect(listCall?.sql).toContain("listing.selected_options @> $3::jsonb");
     expect(listCall?.values).toEqual([
       "active",
-      "dim_condition",
-      ["opt_near_mint"],
+      ["13:dim_conditionopt_near_mint"],
       JSON.stringify([{ dimensionId: "dim_condition", optionId: "opt_near_mint" }]),
       25,
     ]);

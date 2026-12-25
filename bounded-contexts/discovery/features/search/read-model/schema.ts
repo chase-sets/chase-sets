@@ -237,6 +237,25 @@ CREATE INDEX IF NOT EXISTS discovery_search_items_field_filter_values_idx ON dis
 CREATE INDEX IF NOT EXISTS discovery_search_items_reference_filter_values_idx ON discovery_search_items USING gin (reference_filter_values);
 CREATE INDEX IF NOT EXISTS discovery_search_items_dimension_filter_values_idx ON discovery_search_items USING gin (dimension_filter_values);
 
+-- One text per element of a filter-value array that has both keys: the id's
+-- length in characters, a colon, the id, then the value, each as ->> reads it.
+-- The length keeps two different pairs from sharing a text. Search compares
+-- these texts with the ones it builds for the selected values, and the token
+-- indexes store them, so the texts must never change: a different encoding
+-- needs a new function and new indexes. A value that is not an array has no
+-- texts; the strict, silent path reads the stored value once and yields nothing
+-- for it. The cost is the measured price of a call on a row, well above the
+-- default, so the planner asks an index for the matching rows where it can
+-- instead of calling the function on each row.
+CREATE OR REPLACE FUNCTION discovery_search_facet_tokens(elements jsonb, id_key text, value_key text)
+RETURNS text[]
+LANGUAGE sql IMMUTABLE PARALLEL SAFE COST 250
+RETURN ARRAY(
+  SELECT length(element.value->>id_key)::text || ':' || (element.value->>id_key) || (element.value->>value_key)
+  FROM jsonb_path_query(elements, 'strict $[*]', '{}'::jsonb, true) AS element(value)
+  WHERE element.value->>id_key IS NOT NULL AND element.value->>value_key IS NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS discovery_search_product_contents (
   line_id text PRIMARY KEY,
   container_catalog_item_id text NOT NULL,
@@ -272,6 +291,31 @@ CREATE INDEX IF NOT EXISTS discovery_search_product_contents_search_text_simple_
   ON discovery_search_product_contents USING gin (search_text_simple);`;
 
 export const discoverySearchSchemaMigrations: readonly BcSchemaMigration[] = [
+  {
+    migrationId: "20261226_discovery_search_facet_token_indexes",
+    description: "Find the Search Index items holding a selected field, reference or dimension value from an index.",
+    statements: [
+      `SET lock_timeout = '5s'`,
+      // A concurrent build may leave an invalid index without a ledger receipt.
+      // Earlier code ignores the indexes, so rolling back can leave them in place.
+      `DROP INDEX CONCURRENTLY IF EXISTS discovery_search_items_field_tokens_idx`,
+      `CREATE INDEX CONCURRENTLY discovery_search_items_field_tokens_idx
+  ON discovery_search_items USING gin (discovery_search_facet_tokens(field_filter_values, 'fieldId', 'value'))`,
+      `DROP INDEX CONCURRENTLY IF EXISTS discovery_search_items_reference_tokens_idx`,
+      `CREATE INDEX CONCURRENTLY discovery_search_items_reference_tokens_idx
+  ON discovery_search_items USING gin (discovery_search_facet_tokens(reference_filter_values, 'typeKey', 'referenceId'))`,
+      `DROP INDEX CONCURRENTLY IF EXISTS discovery_search_items_dimension_tokens_idx`,
+      `CREATE INDEX CONCURRENTLY discovery_search_items_dimension_tokens_idx
+  ON discovery_search_items USING gin (discovery_search_facet_tokens(dimension_filter_values, 'dimensionId', 'optionId'))`,
+    ],
+  },
+  {
+    migrationId: "20261226_discovery_search_facet_token_statistics",
+    description: "Tell the planner how common each stored field, reference and dimension value is.",
+    // Statistics for an index expression exist only once the table is analyzed with
+    // the index in place. Its own migration, so a retry never rebuilds the indexes.
+    statements: [`SET lock_timeout = '5s'`, `ANALYZE discovery_search_items`],
+  },
   {
     migrationId: "20261008_discovery_search_identity_terms",
     description: "Install the identity-term vocabulary and trigram index before enabling correction readers.",

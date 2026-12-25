@@ -3,8 +3,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     LexicalRequest, MarketActivity, PlanError, SearchTerms, Statement, active_terms,
     filters::{
-        BaseFilter, Scope, build_every_match, build_every_match_at, build_without_group,
-        facet_activity_source, grouped,
+        BaseFilter, Scope, build, build_at, build_without_group, facet_activity_source, grouped,
     },
 };
 use crate::{Binding, PagePlan};
@@ -30,8 +29,8 @@ pub fn compile_facet_summary(
         return Ok(None);
     }
     let terms = active_terms(request.paging.search.as_deref(), terms)?;
-    let full = build_every_match(request, terms, None, Scope::AliasedItems);
-    let dimension = build_every_match_at(request, terms, None, Scope::DimensionFacets, full.next());
+    let full = build(request, terms, None, Scope::AliasedItems);
+    let dimension = build_at(request, terms, None, Scope::DimensionFacets, full.next());
     let from = full.from;
     let conditions = full.conditions.join(" AND ");
     let dimension_from = dimension.from;

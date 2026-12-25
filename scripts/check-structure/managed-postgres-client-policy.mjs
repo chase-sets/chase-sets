@@ -119,14 +119,14 @@ const nativeProof = {
         "../search-paging/src/lib.rs": "4a22971aa2f60fe18b62cbea18ff43af9cd1e7cbc6e4e095f93871f5ac803286",
         "../search-paging/src/cursor.rs": "998c3375484757d088f7ddd357f75f88f373aa7aa022e5cff4ef45b6fe0b1610",
         "../search-paging/src/bulk_cart.rs": "a077393db2e420b952fc6176f471174fae50b711ca3eb8e6006911f427d04884",
-        "../search-paging/src/lexical.rs": "b0fd2fe3d19ce296b9fc95f2f2d21b279bef335f6ab771781cd2f40dc251cadf",
+        "../search-paging/src/lexical.rs": "3e75026b72f644c9cb34269655a8e3f1fc28f14a796ac86cbd556418c440a84c",
         "../search-paging/src/lexical/correction.rs":
           "ebdd11abeb9defcea5bdb726ea7b4d5aad6d595e656c27527f45f9ccf1f0d42b",
         "../search-paging/src/lexical/execute.rs": "357ec4d76f95c064cfd4f61de867e325644e3dc931aea7803c3b56fafc1cacf4",
         "../search-paging/src/lexical/facet_groups.rs":
           "3113bb5283da5d375540837de657cd78a0f91c8f00f4c798db7475374c57a021",
-        "../search-paging/src/lexical/facets.rs": "de5012c3876137ed2bc81770f6fcf88a44807f645e78eaf7245b878c8edf1ff7",
-        "../search-paging/src/lexical/filters.rs": "4ee9ecd3c9cd23a68c913096bb855c6a13a99d6923a7409ff1736d2057189b28",
+        "../search-paging/src/lexical/facets.rs": "ef77b737debe15e310b35d391b66806189f38351d27b6fbede02ef56a1e19415",
+        "../search-paging/src/lexical/filters.rs": "460200efe9e1d97d8d06026b84fe15894f2030e8f4ac1dcef9c8fcfebf34b965",
         "../search-paging/src/lexical/interpretation.rs":
           "88326425481c0dceb38727e3fcba12448e584ab2a2faa3c06c74407cf7cbd8f7",
         "../search-paging/src/lexical/page.rs": "0bd294e5d9af0ae4db9454312f8101d3c85f3bddff005f577929bfa18f0c7a06",

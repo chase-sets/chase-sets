@@ -278,12 +278,7 @@ impl LexicalPlan {
         // Category choices ignore their own filter and the list-only protected
         // predicate, but keep the prepared vocabulary and other constraints.
         let category_counts = page.load_facets.then(|| {
-            let filter = filters::build_every_match(
-                request,
-                active_terms,
-                None,
-                filters::Scope::CategoryCounts,
-            );
+            let filter = filters::build(request, active_terms, None, filters::Scope::CategoryCounts);
             Statement {
                 kind: Some(StatementKind::CategoryCounts),
                 sql: format!(
@@ -299,23 +294,13 @@ impl LexicalPlan {
                 bindings: filter.bindings,
             }
         });
-        // The total reads every match, so it builds that filter for itself.
-        let count = page.load_total.then(|| {
-            let filter = filters::build_every_match(
-                request,
-                active_terms,
-                protected_query,
-                filters::Scope::Items,
-            );
-            Statement {
-                kind: Some(StatementKind::LexicalTotal),
-                sql: format!(
-                    "SELECT COUNT(*) AS count FROM {} WHERE {}",
-                    filter.from,
-                    filter.conditions.join(" AND "),
-                ),
-                bindings: filter.bindings,
-            }
+        let count = page.load_total.then(|| Statement {
+            kind: Some(StatementKind::LexicalTotal),
+            sql: format!(
+                "SELECT COUNT(*) AS count FROM {} {where_base}",
+                filters.from
+            ),
+            bindings: filters.bindings.clone(),
         });
         let columns = search_item_columns(filters.selected_price);
         let mut bindings = filters.bindings;
@@ -727,77 +712,46 @@ mod tests {
     }
 
     #[test]
-    fn only_reads_of_every_match_ask_the_field_and_reference_indexes() {
-        let few = request(
+    fn every_statement_gets_one_index_condition_per_filter_group() {
+        let request = request(
             r#"{
            "includeTotal":true,
-           "fieldFilters":[{"fieldId":"rarity","value":"Rare"}],
-           "referenceFilters":[{"typeKey":"set","referenceId":"base"}],
+           "fieldFilters":[
+             {"fieldId":" rarity ","value":" Rare "},
+             {"fieldId":"rarity","value":"COMMON"},
+             {"fieldId":"n\u00famero \ud83d\ude00","value":"1:a"}
+           ],
+           "referenceFilters":[{"typeKey":"set","referenceId":"Base"}],
            "dimensionFilters":[{"dimensionId":"finish","optionId":"Foil"}]
         }"#,
         );
-        let plan = LexicalPlan::compile(&few, None, None, true).unwrap();
-        let summary = compile_facet_summary(&few, None, &plan.page)
+        let plan = LexicalPlan::compile(&request, None, None, true).unwrap();
+        let summary = compile_facet_summary(&request, None, &plan.page)
             .unwrap()
             .unwrap();
-        assert!(!plan.list.sql.contains("_filter_values @>"));
-        assert_eq!(
-            plan.list.bindings[..7],
-            [
-                Binding::Text("active".into()),
-                Binding::Text("rarity".into()),
-                Binding::TextArray(vec!["rare".into()]),
-                Binding::Text("set".into()),
-                Binding::TextArray(vec!["base".into()]),
-                Binding::Text("finish".into()),
-                Binding::TextArray(vec!["Foil".into()]),
-            ]
-        );
+        // The id's length counts characters, and dimension options keep their case.
+        let bindings = [
+            Binding::Text("active".into()),
+            Binding::TextArray(vec!["6:rarityrare".into(), "6:raritycommon".into()]),
+            Binding::TextArray(vec!["8:n\u{fa}mero \u{1f600}1:a".into()]),
+            Binding::TextArray(vec!["3:setbase".into()]),
+            Binding::TextArray(vec!["6:finishFoil".into()]),
+        ];
         let count = plan.count.unwrap();
-        assert!(count.sql.contains(
-            "(field_filter_values @> $2::jsonb) AND (reference_filter_values @> $3::jsonb)"
-        ));
-        assert!(!count.sql.contains("dimension_filter_values @>"));
-        assert_eq!(
-            count.bindings,
-            [
-                Binding::Text("active".into()),
-                Binding::Jsonb(r#"[{"fieldId":"rarity","value":"rare"}]"#.into()),
-                Binding::Jsonb(r#"[{"typeKey":"set","referenceId":"base"}]"#.into()),
-                Binding::Text("finish".into()),
-                Binding::TextArray(vec!["Foil".into()]),
-            ]
-        );
-        for sql in [&plan.category_counts.unwrap().sql, &summary.sql] {
-            assert!(sql.contains(
-                "(item.field_filter_values @> $2::jsonb) AND (item.reference_filter_values @> $3::jsonb)"
-            ));
-            assert!(!sql.contains("dimension_filter_values @>"));
-        }
-
-        // A request selecting more field and reference values adds no index condition.
-        let more = request(
-            r#"{
-           "includeTotal":true,
-           "fieldFilters":[{"fieldId":"rarity","value":"rare"},{"fieldId":"rarity","value":"common"}],
-           "referenceFilters":[{"typeKey":"set","referenceId":"base"}]
-        }"#,
-        );
-        let plan = LexicalPlan::compile(&more, None, None, true).unwrap();
-        let summary = compile_facet_summary(&more, None, &plan.page)
-            .unwrap()
-            .unwrap();
-        let values = compile_facet_values(&more, None, FacetKind::Field, "color").unwrap();
-        let count = plan.count.unwrap();
-        assert_eq!(count.bindings, plan.list.bindings[..5]);
-        for sql in [
-            &plan.list.sql,
-            &count.sql,
-            &plan.category_counts.unwrap().sql,
-            &summary.sql,
-            &values.statement.sql,
+        let categories = plan.category_counts.unwrap();
+        for (statement, column) in [
+            (&plan.list, ""),
+            (&count, ""),
+            (&categories, "item."),
+            (&summary, "item."),
         ] {
-            assert!(!sql.contains("_filter_values @>"));
+            assert!(statement.sql.contains(&format!(
+                "discovery_search_facet_tokens({column}field_filter_values, 'fieldId', 'value') && $2::text[] AND \
+                 discovery_search_facet_tokens({column}field_filter_values, 'fieldId', 'value') && $3::text[] AND \
+                 discovery_search_facet_tokens({column}reference_filter_values, 'typeKey', 'referenceId') && $4::text[] AND \
+                 discovery_search_facet_tokens({column}dimension_filter_values, 'dimensionId', 'optionId') && $5::text[]"
+            )));
+            assert_eq!(statement.bindings[..5], bindings);
         }
     }
 
@@ -815,12 +769,11 @@ mod tests {
             count.bindings,
             [
                 Binding::Text("active".into()),
-                Binding::Text("finish".into()),
-                Binding::TextArray(vec!["Foil".into()]),
+                Binding::TextArray(vec!["6:finishFoil".into()]),
                 Binding::Jsonb(r#"[{"dimensionId":"finish","optionId":"Foil"}]"#.into()),
             ]
         );
-        assert!(count.sql.contains("listing.selected_options @> $4::jsonb"));
+        assert!(count.sql.contains("listing.selected_options @> $3::jsonb"));
         assert!(
             count
                 .sql

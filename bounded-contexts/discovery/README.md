@@ -103,6 +103,25 @@ directions, with catalog item identity as the deterministic keyset tie-breaker; 
 Listing count is intentionally not a secondary Relevance key. Commercial intent is expressed through explicit price,
 availability, and market-activity Filters or Sort Orders while lexical and semantic match quality remains stable.
 
+## Search Filter Indexes
+
+Search finds the items that hold a selected field, reference or dimension value through three expression indexes on
+`discovery_search_items`. `discovery_search_facet_tokens` turns a filter-value column into one text per stored id and
+value pair, and every statement of a search asks, once per filter group, whether those texts overlap the texts of the
+selected pairs. The function is part of the boot schema. It declares the measured planner cost of a call, well above
+the default, so the planner asks an index for the matching rows where it can. A ledgered migration builds the indexes
+concurrently, and a second one analyzes the table so the planner knows how common each text is.
+
+Results do not depend on the indexes. Without them, or while one is still being built or was left invalid by an
+interrupted build, PostgreSQL evaluates the same condition row by row; a bootstrap retry drops an invalid index and
+builds it again. Earlier code ignores the function and the indexes, so a rollback can leave them in place. The texts the
+function returns must never change while an index holds them: a different encoding needs a new function and new
+indexes.
+
+A Search Index rebuild copies the indexes to the table it swaps in. A rebuild that began before the migration created
+them swaps in a table without them. Search stays correct but reads every candidate row; delete the migration's ledger
+row and run the schema bootstrap again to build them on the serving table.
+
 ## Search Index Rebuild
 
 Projection Operations invokes the Search Index rebuild through Discovery's projection-group reset adapter. Discovery

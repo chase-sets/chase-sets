@@ -236,9 +236,6 @@ type SearchFilterBuildOptions = Readonly<{
   firstParamIndex?: number;
   searchQueries?: SearchSynonymQueries;
   protectedQuery?: string;
-  // Set by statements that read every match (totals, category counts, facets).
-  // The ordered, limited list reads never set it.
-  readsEveryMatch?: boolean;
 }>;
 
 type BuiltSearchFilter = Readonly<{
@@ -279,28 +276,20 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
   const marketColumn = (name: string) =>
     marketAlias ? `${marketAlias}${name === "visible_quantity" ? "total_visible_quantity" : name}` : itemColumn(name);
   const normalizedCategories = normalizeCategorySet(params.categories);
-  const fieldFilterGroups = groupFieldFilters(params.fieldFilters);
-  const referenceFilterGroups = groupReferenceFilters(params.referenceFilters);
-  const indexedFacetValues =
-    options.readsEveryMatch === true && usesIndexedFacetValues(fieldFilterGroups, referenceFilterGroups);
-  const pushFacetValueMatch = (column: string, idKey: string, id: string, valueKey: string, selected: string[]) => {
-    if (indexedFacetValues) {
-      conditions.push(indexedFacetValueMatchSql(itemColumn(column), selected.length, paramIndex));
-      values.push(...indexedFacetValueMatchValues(idKey, id, valueKey, selected));
-      paramIndex += selected.length;
-      return;
-    }
-
+  // One condition per filter group, the same in every statement, so each can use
+  // the token index on its column and the planner has the tokens' statistics.
+  const pushFacetGroupMatch = (
+    column: string,
+    idKey: string,
+    valueKey: string,
+    id: string,
+    selected: readonly string[],
+  ) => {
     conditions.push(
-      `EXISTS (
-         SELECT 1
-         FROM jsonb_array_elements(${itemColumn(column)}) AS facet(value)
-         WHERE facet.value->>'${idKey}' = $${paramIndex}
-           AND facet.value->>'${valueKey}' = ANY($${paramIndex + 1}::text[])
-       )`,
+      `discovery_search_facet_tokens(${itemColumn(column)}, '${idKey}', '${valueKey}') && $${paramIndex}::text[]`,
     );
-    values.push(id, selected);
-    paramIndex += 2;
+    values.push(selected.map((value) => facetToken(id, value)));
+    paramIndex++;
   };
   const hasPriceBounds = params.priceMin !== undefined || params.priceMax !== undefined;
 
@@ -391,20 +380,20 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
     conditions.push(`${marketColumn("visible_quantity")} > 0`);
   }
 
-  for (const [fieldId, selectedValues] of fieldFilterGroups.entries()) {
+  for (const [fieldId, selectedValues] of groupFieldFilters(params.fieldFilters).entries()) {
     if (options.excludeFacet?.kind === "field" && options.excludeFacet.id === fieldId) {
       continue;
     }
 
-    pushFacetValueMatch("field_filter_values", "fieldId", fieldId, "value", selectedValues);
+    pushFacetGroupMatch("field_filter_values", "fieldId", "value", fieldId, selectedValues);
   }
 
-  for (const [typeKey, selectedReferenceIds] of referenceFilterGroups.entries()) {
+  for (const [typeKey, selectedReferenceIds] of groupReferenceFilters(params.referenceFilters).entries()) {
     if (options.excludeFacet?.kind === "reference" && options.excludeFacet.id === typeKey) {
       continue;
     }
 
-    pushFacetValueMatch("reference_filter_values", "typeKey", typeKey, "referenceId", selectedReferenceIds);
+    pushFacetGroupMatch("reference_filter_values", "typeKey", "referenceId", typeKey, selectedReferenceIds);
   }
 
   for (const [dimensionId, selectedOptionIds] of dimensionFilterGroups.entries()) {
@@ -412,16 +401,7 @@ function buildSearchFilter(params: DiscoverySearchParams, options: SearchFilterB
       continue;
     }
 
-    conditions.push(
-      `EXISTS (
-         SELECT 1
-         FROM jsonb_array_elements(${itemColumn("dimension_filter_values")}) AS facet(value)
-         WHERE facet.value->>'dimensionId' = $${paramIndex}
-           AND facet.value->>'optionId' = ANY($${paramIndex + 1}::text[])
-       )`,
-    );
-    values.push(dimensionId, selectedOptionIds);
-    paramIndex += 2;
+    pushFacetGroupMatch("dimension_filter_values", "dimensionId", "optionId", dimensionId, selectedOptionIds);
   }
 
   if (params.marketActivity) {
@@ -599,45 +579,12 @@ function selectedOptionMatchValues(dimensionFilters: ReadonlyMap<string, readonl
   );
 }
 
-// A statement that reads every match may ask a field or reference column's GIN
-// index for the items holding a selected value, one index condition per value.
-// A request selecting more values than this in total, over all its field and
-// reference groups, compares the stored elements' text in every statement instead,
-// as the list reads always do, so the number of index conditions is bounded.
-const MAX_INDEXED_FACET_VALUES = 2;
-
-function usesIndexedFacetValues(
-  fieldFilterGroups: ReadonlyMap<string, readonly string[]>,
-  referenceFilterGroups: ReadonlyMap<string, readonly string[]>,
-): boolean {
-  let selected = 0;
-  for (const values of fieldFilterGroups.values()) selected += values.length;
-  for (const values of referenceFilterGroups.values()) selected += values.length;
-
-  return selected > 0 && selected <= MAX_INDEXED_FACET_VALUES;
-}
-
-// It selects the same items as comparing the elements' text because both
-// projections store ids and values as JSON strings.
-function indexedFacetValueMatchSql(column: string, valueCount: number, firstParamIndex: number): string {
-  const clauses = Array.from({ length: valueCount }, (_, offset) => `${column} @> $${firstParamIndex + offset}::jsonb`);
-
-  return `(${clauses.join(" OR ")})`;
-}
-
-function indexedFacetValueMatchValues(
-  idKey: string,
-  id: string,
-  valueKey: string,
-  values: readonly string[],
-): string[] {
-  return values.map((value) => JSON.stringify([{ [idKey]: wellFormedText(id), [valueKey]: wellFormedText(value) }]));
-}
-
-// A text parameter reaches PostgreSQL with every unpaired surrogate replaced by
-// U+FFFD. A jsonb parameter that still carried one would be refused instead.
-function wellFormedText(value: string): string {
-  return value.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD");
+// The text discovery_search_facet_tokens holds for one stored element: the id's
+// length in characters, a colon, the id, then the value. The length keeps two
+// different pairs from sharing a text. A string iterates by code point, which is
+// how PostgreSQL counts the characters.
+function facetToken(id: string, value: string): string {
+  return `${Array.from(id).length}:${id}${value}`;
 }
 
 function groupFieldFilters(filters: readonly DiscoveryFieldFilter[] | undefined): Map<string, string[]> {
@@ -853,21 +800,13 @@ export async function searchDiscoveryItems(
   const listWhere = listConditions.length > 0 ? `WHERE ${listConditions.join(" AND ")}` : "";
 
   // The count never sees the exact-query or keyset bindings: only the base WHERE.
-  // It reads every match, so it builds that WHERE for itself.
-  const countFilter =
+  const countPromise =
     !continuing && (params.includeTotal || useLegacyOffset)
-      ? buildSearchFilter(params, {
-          searchQueries,
-          protectedQuery: options.protectedQuery,
-          readsEveryMatch: true,
-        })
-      : null;
-  const countPromise = countFilter
-    ? db.query<{ count: string }>(
-        `SELECT COUNT(*) AS count FROM ${countFilter.from} ${countFilter.where}`,
-        countFilter.values,
-      )
-    : Promise.resolve({ rows: [] });
+      ? db.query<{ count: string }>(
+          `SELECT COUNT(*) AS count FROM ${baseFilter.from} ${baseFilter.where}`,
+          baseFilter.values,
+        )
+      : Promise.resolve({ rows: [] });
   const listSql = `${candidateSql ? `SELECT * FROM ${candidateSql}` : `SELECT ${searchItemColumns(baseFilter.marketAlias)} FROM ${baseFilter.from}`}
     ${listWhere}
     ORDER BY ${orderBy}
@@ -1133,7 +1072,6 @@ async function loadSearchCategoryCounts(
     excludeFacet: { kind: "category", id: params.category ?? "" },
     itemAlias: "item",
     searchQueries,
-    readsEveryMatch: true,
   });
   const result = await db.query<{ slug: string; count: string | number }>(
     `SELECT category_slug AS slug, COUNT(DISTINCT item.catalog_item_id)::integer AS count
@@ -1533,7 +1471,7 @@ async function loadSearchFacets(
   params: DiscoverySearchParams,
   searchQueries: SearchSynonymQueries | undefined,
 ): Promise<DiscoveryFacetGroup[]> {
-  const filter = buildSearchFilter(params, { itemAlias: "item", searchQueries, readsEveryMatch: true });
+  const filter = buildSearchFilter(params, { itemAlias: "item", searchQueries });
   const dimensionFilter = buildSearchFilter(
     {
       ...params,
@@ -1543,7 +1481,7 @@ async function loadSearchFacets(
       inStock: false,
       marketActivity: undefined,
     },
-    { itemAlias: "item", firstParamIndex: filter.nextParamIndex, searchQueries, readsEveryMatch: true },
+    { itemAlias: "item", firstParamIndex: filter.nextParamIndex, searchQueries },
   );
   const selectedFields = groupFieldFilters(params.fieldFilters);
   const selectedReferences = groupReferenceFilters(params.referenceFilters);
@@ -1685,7 +1623,6 @@ async function loadReferenceFacetValues(
     excludeFacet: { kind: "reference", id: typeKey },
     itemAlias: "item",
     searchQueries,
-    readsEveryMatch: true,
   });
   const orderBy = fieldFacetValueOrderSql({
     sortKind: "sort_kind",
@@ -1745,7 +1682,6 @@ async function loadFieldFacetValues(
     excludeFacet: { kind: "field", id: fieldId },
     itemAlias: "item",
     searchQueries,
-    readsEveryMatch: true,
   });
   const orderBy = fieldFacetValueOrderSql({
     sortKind: "sort_kind",
@@ -1815,7 +1751,7 @@ async function loadDimensionFacetValues(
           sort: undefined,
         }
       : params,
-    { excludeFacet: { kind: "dimension", id: dimensionId }, itemAlias: "item", searchQueries, readsEveryMatch: true },
+    { excludeFacet: { kind: "dimension", id: dimensionId }, itemAlias: "item", searchQueries },
   );
   const activityDimensionFilters = marketDimensionFilterGroups(groupDimensionFilters(params.dimensionFilters), {
     kind: "dimension",
