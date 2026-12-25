@@ -5080,7 +5080,11 @@ describe("payment runtime", () => {
       const { payment, outside, captureWebhook, events } = await declinedPayment();
       outside.listingFails = true;
       const before = events();
-      await expect(captureWebhook()).rejects.toThrow("connection lost");
+      await expect(captureWebhook()).rejects.toMatchObject({
+        failureClass: "handler-failure",
+        retryable: true,
+        causeError: expect.objectContaining({ message: "connection lost" }),
+      });
       expect(events()).toEqual(before);
 
       outside.listingFails = false;
