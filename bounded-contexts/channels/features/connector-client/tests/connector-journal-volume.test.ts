@@ -140,7 +140,7 @@ describe("connector journal at volume", () => {
             operationKeys: Array.from({ length: count }, (_, n) => [connectionId, `${reservationId}-${n}`]),
           });
         if (fill) {
-          // 144,000 listings + 1,440 pulls + 4 exports leave 14,556 slots.
+          // 14,400 listings + 1,440 pulls + 4 exports leave 14,556 of the 30,400 slots.
           for (let n = 0; n < 145; n++) add(`burst-${n}`, 100, 1439);
           add("last-burst", 56, 1439);
         } else {
