@@ -68,9 +68,7 @@
     "image_urls_one": "{count} image URL",
     "image_urls_other": "{count} image URLs",
     "references_one": "{count} reference",
-    "references_other": "{count} references",
-    "unresolved_lines_one": "{count} line",
-    "unresolved_lines_other": "{count} lines"
+    "references_other": "{count} references"
   },
   "access": {
     "view": "View",

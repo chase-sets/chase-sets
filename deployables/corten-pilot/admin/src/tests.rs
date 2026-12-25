@@ -2502,6 +2502,9 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
                 json!([{ "providerKey": "tcgplayer", "externalKey": "k/1" }, { "providerKey": "pokemon", "externalKey": "k/2" }]);
             Json(full).into_response()
         }
+        (Method::DELETE, path) if path.starts_with("/cat_full/external-") => {
+            refusal(StatusCode::CONFLICT, "invalid_transition", "An import still uses this reference.")
+        }
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -2541,6 +2544,9 @@ fn contents_api(method: &Method, rest: &str, body: &str) -> Option<Response> {
                 .into_response()
         }
         (&Method::PUT, "/containers/cat_race") => conflict(),
+        (&Method::PUT, "/containers/cat_full") => {
+            refusal(StatusCode::BAD_REQUEST, "invalid_request", "This line cannot be removed.")
+        }
         (&Method::PUT, "/containers/cat_box") => {
             let sent: Value = serde_json::from_str(body).unwrap();
             if sent["expectedVersion"] == json!(4) { written(StatusCode::OK, "cat_box") } else { conflict() }
@@ -4543,6 +4549,30 @@ async fn an_items_page_folds_only_what_it_holds_and_counts_it() {
     assert_eq!(folds(&html), ["Contents: 1 line"], "{html}");
     for nothing in ["No containing products.", "No image URLs.", "No image fallback."] {
         assert_eq!(html.matches(nothing).count(), 1, "{nothing}: {html}");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_rows_reason_is_not_left_in_a_closed_fold_without_a_script() {
+    let pilot = Pilot::new().await;
+    let base = "/catalog/catalog-items/cat_full";
+    for (at, body, fold, reason) in [
+        ("contents/pcl_1/remove", "expected_version=4", "Contents", "This line cannot be removed."),
+        (
+            "catalog-item-references/unlink",
+            "provider_key=tcgplayer&external_key=k%2F1",
+            "2 references",
+            "An import still uses this reference.",
+        ),
+        ("product-references/unlink", "provider_key=tcgplayer&external_key=p%2F1", "1 reference", "An import still uses this reference."),
+    ] {
+        let (status, _, html) = pilot.send(post(&format!("{base}/{at}"), body, false)).await;
+        assert!(status.is_client_error() && html.contains("<html"), "{at}: {status} {html}");
+        assert_eq!(html.matches(reason).count(), 1, "{at}: {html}");
+        let before = &html[..html.find(reason).unwrap()];
+        let opened = before.rfind("<details").unwrap();
+        assert!(before[opened..].starts_with(r#"<details class="fold__fold" open>"#), "{at}: {html}");
+        assert!(before[opened..].contains(&format!(r#"<span class="fold__name">{fold}</span>"#)), "{at}: {html}");
     }
 }
 

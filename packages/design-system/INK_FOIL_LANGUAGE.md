@@ -47,9 +47,10 @@ color and lets the count only go down. What it still counts in admin and public 
 and previews, not notices.
 
 A list or a form that most visits do not need goes behind its title, in Corten with the shared
-`Fold`. Its note says what it holds ("2 references"), and it opens on its own when somebody has to
-act on what is inside. Do not fold a part that is empty or one line long: say so in plain view, and
-keep the button that adds to it outside the fold.
+`Fold`. A folded list says how much it holds, in its title or its note ("2 references"). Draw the
+fold open when somebody has to act on what is inside, such as a refused form. Do not fold a part
+that is empty or a single value: say it in plain view. Keep the button that adds to a list outside
+the list's fold.
 
 The `spotlight` role is a dark foil field in both color modes. Its background, card, foreground,
 and border use the canonical `spotlight-*` tokens exported to Corten; consumers must not substitute

@@ -312,6 +312,10 @@ pub fn item_page<'a>(
         _ => None,
     };
     let changed = matches!(back, ItemBack::ContentsChanged(_));
+    // A row's refusal is read beside its button, so the fold that holds the row is open.
+    let refused_in = |kind: &str| {
+        row_errors.as_ref().is_some_and(|(form, _)| form.strip_prefix(kind).is_some_and(|key| key.starts_with('-')))
+    };
     let lifecycle = at::Lifecycle { id }.href();
     let steps = item_transitions(t, &item.status);
     let items = [
@@ -359,7 +363,7 @@ pub fn item_page<'a>(
                     t={t}
                     p={p}
                     screen={screen}
-                    open={changed || open == Some(ItemFold::Contents)}
+                    open={changed || open == Some(ItemFold::Contents) || refused_in("line")}
                     changed={changed}
                     refused={row_errors.as_ref()}
                 />
@@ -377,7 +381,7 @@ pub fn item_page<'a>(
                     item={item}
                     product={false}
                     editable={editable}
-                    open={open == Some(ItemFold::CatalogRefs)}
+                    open={open == Some(ItemFold::CatalogRefs) || refused_in("catalog-ref")}
                     refused={row_errors.as_ref()}
                 />
                 <References
@@ -386,7 +390,7 @@ pub fn item_page<'a>(
                     item={item}
                     product
                     editable={editable}
-                    open={open == Some(ItemFold::ProductRefs)}
+                    open={open == Some(ItemFold::ProductRefs) || refused_in("product-ref")}
                     refused={row_errors.as_ref()}
                 />
             </PartList>
@@ -803,10 +807,10 @@ pub fn ContentsPart<'a>(
     let version = screen.contents_version.map(|v| v.to_string()).unwrap_or_default();
     let lines = screen.contents.as_deref().unwrap_or_default();
     let containers = screen.containers.as_deref().unwrap_or_default();
-    let resolved: Vec<&ContentLine> = lines.iter().filter(|l| l.resolution_status == "resolved").collect();
-    let unresolved: Vec<&ContentLine> = lines.iter().filter(|l| l.resolution_status == "unresolved").collect();
+    let (resolved, unresolved): (Vec<&ContentLine>, Vec<&ContentLine>) =
+        lines.iter().partition(|l| l.resolution_status == "resolved");
     let summary = p.catalog_content_lines(resolved.len()).to_string();
-    let evidence = p.catalog_unresolved_lines(unresolved.len()).to_string();
+    let evidence = p.catalog_content_lines(unresolved.len()).to_string();
     let contained_in = p.catalog_containers(containers.len()).to_string();
     let add = at::Contents::of(id).href();
     html! {
