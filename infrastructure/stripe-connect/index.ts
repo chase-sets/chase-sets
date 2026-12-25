@@ -1447,19 +1447,21 @@ type StripeListedPayout = Readonly<{
 /** How many pages of an account's payouts a lookup reads before it gives up and reports the answer unclear. */
 const PAYOUT_LOOKUP_PAGE_LIMIT = 10;
 
-/** Stripe codes that say "not now", or that the request itself is malformed. Neither is final for what was asked. */
-const STRIPE_CODES_NOT_FINAL: ReadonlySet<string> = new Set([
-  "balance_insufficient",
-  "idempotency_key_in_use",
-  "lock_timeout",
-  "payouts_limit_exceeded",
-  "rate_limit",
+/**
+ * The only Stripe codes that close a payout for good. Each one names something about the seller's own payout
+ * account that only the seller can change. Every other code stays open, including ones Stripe adds later and ones
+ * that can come from how the platform itself is set up.
+ */
+const STRIPE_CODES_ONLY_THE_SELLER_CAN_RESOLVE: ReadonlySet<string> = new Set([
+  "bank_account_unusable",
+  "insufficient_capabilities_for_transfer",
+  "payouts_not_allowed",
 ]);
 
 /**
  * The adapter error for a request Stripe refused. The refusal is definite only when Stripe answered that the request
- * is invalid for a named reason that waiting cannot change. Anything else, including an answer without a reason
- * code, may be tried again.
+ * is invalid for one of the reasons listed above. Anything else, including an answer without a reason code or with
+ * one this list does not know, may be tried again.
  */
 function stripeAdapterError(
   category: ConstructorParameters<typeof ProviderAdapterError>[0],
@@ -1470,12 +1472,10 @@ function stripeAdapterError(
     typeof answer.body === "object" && answer.body !== null && "error" in answer.body
       ? (answer.body as Readonly<{ error?: Readonly<{ type?: unknown; code?: unknown }> | null }>).error
       : null;
-  const code = typeof error?.code === "string" ? error.code : "";
   const definiteRefusal =
-    (answer.status === 400 || answer.status === 404) &&
+    answer.status === 400 &&
     error?.type === "invalid_request_error" &&
-    code !== "" &&
-    !code.startsWith("parameter") &&
-    !STRIPE_CODES_NOT_FINAL.has(code);
+    typeof error.code === "string" &&
+    STRIPE_CODES_ONLY_THE_SELLER_CAN_RESOLVE.has(error.code);
   return new ProviderAdapterError(category, message, answer.status, definiteRefusal);
 }

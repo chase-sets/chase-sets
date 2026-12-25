@@ -1579,25 +1579,56 @@ describe("money movement adapters", () => {
 
     it.each([
       [400, { type: "invalid_request_error", code: "insufficient_capabilities_for_transfer" }],
-      [400, { type: "invalid_request_error", code: "resource_missing" }],
-      [404, { type: "invalid_request_error", code: "resource_missing" }],
+      [400, { type: "invalid_request_error", code: "payouts_not_allowed" }],
+      [400, { type: "invalid_request_error", code: "bank_account_unusable" }],
     ])("treats %i %o as a request Stripe will keep refusing", async (status, error) => {
       await expect(refusal(status, error)).resolves.toBe(true);
     });
 
     it.each([
       [400, { type: "invalid_request_error", code: "balance_insufficient" }],
+      [400, { type: "invalid_request_error", code: "payouts_limit_exceeded" }],
       [400, { type: "invalid_request_error", code: "parameter_missing" }],
+      [400, { type: "invalid_request_error", code: "transfers_not_allowed" }],
+      [400, { type: "invalid_request_error", code: "livemode_mismatch" }],
+      [400, { type: "invalid_request_error", code: "account_invalid" }],
+      [400, { type: "invalid_request_error", code: "resource_missing" }],
+      [400, { type: "invalid_request_error", code: "a_code_added_later" }],
       [400, { type: "invalid_request_error" }],
-      [400, { type: "idempotency_error", code: "idempotency_key_in_use" }],
-      [400, { code: "resource_missing" }],
+      [400, { type: "idempotency_error" }],
+      [400, { code: "payouts_not_allowed" }],
       [401, { type: "invalid_request_error", code: "api_key_expired" }],
       [403, { type: "invalid_request_error", code: "account_invalid" }],
-      [409, { type: "invalid_request_error", code: "lock_timeout" }],
+      [404, { type: "invalid_request_error", code: "resource_missing" }],
+      [409, { type: "invalid_request_error", code: "idempotency_key_in_use" }],
+      [429, { type: "invalid_request_error", code: "lock_timeout" }],
       [429, { type: "invalid_request_error", code: "rate_limit" }],
-      [500, { type: "api_error", code: "resource_missing" }],
+      [500, { type: "api_error", code: "payouts_not_allowed" }],
     ])("leaves %i %o open to another attempt", async (status, error) => {
       await expect(refusal(status, error)).resolves.toBe(false);
+    });
+
+    it("leaves a payout open when its account's payout settings cannot be changed", async () => {
+      const paths: string[] = [];
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        paths.push(new URL(String(input)).pathname);
+        return Response.json(
+          { error: { type: "invalid_request_error", code: "invalid_request", message: "Refused." } },
+          { status: 400 },
+        );
+      });
+      const adapter = createStripeConnectMoneyMovementGateway({
+        secretKey: "sk_test_SYNTHETIC",
+        webhookSecret: "whsec_SYNTHETIC",
+        apiBaseUrl: "https://stripe.test",
+      });
+
+      const thrown: unknown = await adapter
+        .createConnectedAccountPayout({ ...transfer, idempotencyKey: "payout-key" })
+        .catch((error) => error);
+
+      expect(isDefiniteProviderRefusal(thrown)).toBe(false);
+      expect(paths).toEqual(["/v1/balance_settings"]);
     });
   });
 
