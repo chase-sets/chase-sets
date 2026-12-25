@@ -4279,6 +4279,95 @@ describe("DigitalOcean platform configuration", () => {
     for (const step of doctlSteps) expect(step.with?.version).toBe("2.19.0");
   });
 
+  it("pins doctl wherever a workflow installs it", () => {
+    // Without a version the action asks GitHub for the latest release and falls back to a very old one.
+    const directory = resolve(".github/workflows");
+    const installs = readdirSync(directory)
+      .filter((file) => file.endsWith(".yml"))
+      .flatMap((file) =>
+        Object.entries(parse(readFileSync(join(directory, file), "utf8")).jobs ?? {}).flatMap(([jobId, job]) =>
+          (job.steps ?? [])
+            .filter((step) => String(step.uses ?? "").startsWith("digitalocean/action-doctl@"))
+            .map((step) => ({ where: `${file} ${jobId}`, version: step.with?.version })),
+        ),
+      );
+    expect(installs.length).toBeGreaterThan(40);
+    expect(installs.filter(({ version }) => version !== "2.19.0")).toEqual([]);
+  });
+
+  describe("operator dispatches bound to the head of main", () => {
+    const sha = "a".repeat(40);
+    const requests = [
+      {
+        file: "platform-catalog-assets-apply.yml",
+        job: "catalog-assets",
+        inputs: { environment: "staging", mode: "plan", confirm: "plan catalog-assets staging" },
+      },
+      {
+        file: "platform-catalog-assets-state-repair.yml",
+        job: "repair-cdn-state",
+        inputs: {
+          environment: "staging",
+          repair_action: "recreate-missing",
+          live_cdn_id: "",
+          confirm: "repair catalog-assets cdn state staging recreate-missing",
+        },
+      },
+      { file: "platform-production.yml", job: "decommission-live-plan", inputs: {} },
+    ].map((request) => ({
+      ...request,
+      steps: parse(readFileSync(resolve(".github/workflows", request.file), "utf8")).jobs[request.job].steps,
+    }));
+
+    function confirm({ steps, inputs }, { release_ref = sha, ref = "refs/heads/main", head = sha, ...changed } = {}) {
+      const values = { ...inputs, release_ref, ...changed };
+      const requested = Object.entries(steps[0].env)
+        .map(([name, expression]) => [name, /^\$\{\{ inputs\.(\w+) \}\}$/.exec(expression)?.[1]])
+        .filter(([, input]) => input)
+        .map(([name, input]) => [name, values[input]]);
+      return spawnSync(operatorBash, ["-c", steps[0].run], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_REF: ref,
+          GITHUB_SHA: head,
+          TF_VAR_environment: values.environment ?? "",
+          ...Object.fromEntries(requested),
+        },
+      });
+    }
+
+    it.each(requests)("$file $job runs only the exact commit at the head of main", (request) => {
+      const accepted = confirm(request);
+      expect(accepted.status, accepted.stderr).toBe(0);
+      for (const change of [
+        { release_ref: "main" },
+        { release_ref: "" },
+        { release_ref: sha.toUpperCase() },
+        { release_ref: sha.slice(1) },
+        { release_ref: "b".repeat(40) },
+        { release_ref: "$(exit 0)" },
+        { ref: "refs/heads/other" },
+        { ref: "refs/tags/main" },
+        { head: "b".repeat(40) },
+      ]) {
+        const refused = confirm(request, change);
+        expect(refused.status, JSON.stringify(change)).toBe(1);
+        expect(refused.stderr).toContain("release_ref");
+      }
+    });
+
+    it.each(requests)("$file $job never puts a dispatch input in a script", ({ steps }) => {
+      for (const step of steps) expect(step.run ?? "", step.name).not.toMatch(/\$\{\{[^}]*\binputs\b/);
+    });
+
+    it.each(requests.filter(({ inputs }) => inputs.confirm))("$file still needs its exact confirmation", (request) => {
+      const refused = confirm(request, { confirm: `${request.inputs.confirm} ` });
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain("Confirmation text did not match exactly");
+    });
+  });
+
   it("classifies invited marketplace state independently from public launch", () => {
     const invitedState = {
       resources: [

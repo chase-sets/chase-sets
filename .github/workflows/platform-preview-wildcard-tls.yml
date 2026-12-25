@@ -59,6 +59,7 @@ jobs:
         env:
           NODE_OPTIONS: --no-deprecation
         with:
+          version: 2.19.0
           no_auth: "true"
 
       - name: Configure staging Kubernetes context

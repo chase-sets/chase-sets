@@ -32,7 +32,7 @@ terraform apply -var=environment=<environment>
 
 `DIGITALOCEAN_ACCESS_TOKEN`, `SPACES_ACCESS_ID`, and `SPACES_SECRET_KEY` must be supplied through `TF_VAR_*` variables. The Spaces key needs permission to create the three Catalog asset buckets and to read/write the Terraform state bucket.
 
-Prefer the `Platform Catalog Assets Apply` GitHub workflow for staging and production plan/apply evidence. It initializes this root with `catalog-assets/<environment>.tfstate`, uploads a redacted plan artifact, verifies bucket-root `AccessDenied` after apply, and can verify a support-safe known CDN object path without printing object keys.
+Prefer the `Platform Catalog Assets Apply` GitHub workflow for staging and production plan/apply evidence. It initializes this root with `catalog-assets/<environment>.tfstate`, uploads a redacted plan artifact, verifies bucket-root `AccessDenied` after apply, and can verify a support-safe known CDN object path without printing object keys. Dispatch it from `main` with `release_ref` set to the exact 40-character SHA at the head of `main`; the run refuses any other branch, tag or commit.
 
 ## CDN State Repair
 
@@ -41,4 +41,4 @@ Use `Platform Catalog Assets State Repair` only after comparing the DigitalOcean
 - `import-live` imports an API-confirmed CDN for the environment custom domain when state is empty or stale.
 - `recreate-missing` is the inverse repair: it requires no live CDN for the custom domain and a state-tracked CDN that the API confirms is missing. The workflow backs up state, removes only `digitalocean_cdn.catalog_assets`, rejects any plan beyond one CDN create, applies that plan, and waits up to 45 minutes for the endpoint to remain API-visible and serve the protected root as HTTPS 403.
 
-Both actions are confirmation-gated. Do not use `recreate-missing` for certificate provisioning lag or when any live CDN already owns the custom domain.
+Both actions are confirmation-gated and take the same exact `release_ref` from `main` as the apply workflow. Do not use `recreate-missing` for certificate provisioning lag or when any live CDN already owns the custom domain.

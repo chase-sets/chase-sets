@@ -931,6 +931,8 @@ const reviewedStepInsertions = [
     uses: uploadArtifact,
     occurrence: 6,
   },
+  // The decommission plan validates its dispatch before checkout; no grant moves to the new step.
+  { file: workflowPath, jobId: "decommission-live-plan", position: 1 },
 ];
 // #11174: cache preparation and restore shift only anchors, including the existing staging cache occurrence.
 const reviewedTerraformProviderCacheStepInsertions = [

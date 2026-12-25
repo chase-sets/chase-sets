@@ -142,6 +142,20 @@ jobs:
       TF_IN_AUTOMATION: "true"
       TF_INPUT: "false"
     steps:
+      - name: Confirm decommission plan request
+        env:
+          REQUEST_RELEASE_REF: ${{ inputs.release_ref }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$REQUEST_RELEASE_REF" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "release_ref must be an exact lowercase 40-character commit SHA; mutable refs are rejected." >&2
+            exit 1
+          fi
+          if [ "$GITHUB_REF" != "refs/heads/main" ] || [ "$GITHUB_SHA" != "$REQUEST_RELEASE_REF" ]; then
+            echo "Decommission plans must execute the reviewed workflow from main at the exact release_ref commit." >&2
+            exit 1
+          fi
+
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         env:
           TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}

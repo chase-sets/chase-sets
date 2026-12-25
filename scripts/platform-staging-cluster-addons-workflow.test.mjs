@@ -500,7 +500,7 @@ function assertStepLocalSecrets(raw) {
       ),
   ).toBe(true);
   const doctl = applySteps(workflow).find((step) => String(step.uses ?? "").startsWith("digitalocean/action-doctl@"));
-  expect(doctl?.with).toEqual({ no_auth: "true" });
+  expect(doctl?.with).toEqual({ version: "2.19.0", no_auth: "true" });
 }
 
 function assertStagingOnlyContext(raw) {

@@ -104,7 +104,7 @@ Durable resources use `prevent_destroy`. A deliberate rebuild requires owner con
 
 ## Retired Compute Decommission (#4055)
 
-The removed DigitalOcean App Platform resources remain in remote state until an approved Terraform apply destroys them. The workflow-dispatch `decommission_plan_only` path performs exact live read-only plans for both `landing/staging.tfstate` and `landing/production.tfstate`; it contains no apply step.
+The removed DigitalOcean App Platform resources remain in remote state until an approved Terraform apply destroys them. The workflow-dispatch `decommission_plan_only` path performs exact live read-only plans for both `landing/staging.tfstate` and `landing/production.tfstate`; it contains no apply step. Dispatch it from `main` with `release_ref` set to the exact 40-character SHA at the head of `main`; it refuses any other branch, tag or commit.
 
 Production deletion is allowed only when `.github/deployment/production-destructive-change-approved.md` contains the exact current plan fingerprint and address list. The format has no pending state, so the file must remain absent until the owner posts the matching approval. Never reuse the #4053 DNS-detachment fingerprint, never use `terraform state rm`, and never enqueue the decommission PR before approval.
 
