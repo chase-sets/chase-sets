@@ -56,7 +56,9 @@ export type ScheduleAggregateSnapshotInput<State> = Readonly<{
   streamId: string;
   /** The load the command decided from. */
   loaded: Readonly<{ version: number; snapshotVersion?: number }>;
-  version: number;
+  /** What the append returned for this stream. Nothing is saved unless these are exactly the next events after the load. */
+  storedEvents: readonly Pick<StoredEvent, "streamVersion">[];
+  /** The loaded state with the command's events folded in. */
   state: State;
 }>;
 

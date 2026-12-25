@@ -86,8 +86,14 @@ Invariants, by design:
   command replaces it. `load()` already read the version, so the write path has
   no extra round trip. A repository runs one save per stream at a time, also
   after a handler's COMMIT. A save that comes due meanwhile is skipped, and the
-  interval counts from the one that lands. An append that only replays stored
-  events saves nothing.
+  interval counts from the one that lands.
+- **Only from the events right after the load.** A snapshot is saved only when
+  the append stored at least one event and those events are exactly the next
+  ones after the loaded version. Otherwise the command's state is not the
+  stream's state: an append that replayed a stored event folded it twice, and
+  one that passed its own `expectedVersion` (`"any"`, for example) can have
+  missed another writer's events. Nothing is saved then, and the next command
+  tries again.
 - **Commit-position/expected-version semantics are unchanged.** `append()`
   itself is untouched by this feature; snapshots only affect where `load()`
   starts folding from.

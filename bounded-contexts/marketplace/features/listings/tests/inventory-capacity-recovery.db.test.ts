@@ -1,5 +1,5 @@
 import { listingTestCommand } from "./listing-attempt-test-support";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapContextDatabase, eventSubscriptionSchemaSql } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
@@ -307,6 +307,61 @@ describeDb("inventory capacity recovery through stored events and projections", 
       );
     },
   );
+
+  it("saves no snapshot of a quantity change that only replayed the same request's earlier write", async () => {
+    const f = await fixture(pools.marketplace, 3);
+    const listingId = "lst_replayed";
+    const streamId = `marketplace.listing-${listingId}`;
+    await f.create(listingId, 1);
+    const change = (quantityCap: number) =>
+      listingTestCommand("listing.update-quantity", { accountId: "acc_seller", listingId, quantityCap });
+    const raise = change(3);
+    const purchaseLimits = { maxUnitsPerOrder: null, maxUnitsPerDay: null, maxUnitsPerCustomerAccount: null };
+    let raced = false;
+    const racingStore: EventStore = {
+      ...f.store,
+      readStream: async (input) => {
+        const read = await f.store.readStream(input);
+        if (!raced && input.streamId === streamId) {
+          raced = true;
+          // After the retry found no receipt: the first request commits, the seller lowers the quantity again,
+          // and the stream becomes due for a snapshot.
+          await f.listings.updateListingQuantityCap(raise, context);
+          await f.listings.updateListingQuantityCap(change(1), context);
+          await f.store.appendToStream({
+            streamId,
+            expectedVersion: (await f.events(listingId)).length,
+            context,
+            events: Array.from({ length: 100 }, () => ({
+              eventType: "marketplace.listing.purchase-limits-updated",
+              payload: { purchaseLimits },
+            })),
+          });
+        }
+        return read;
+      },
+    };
+    const query = vi.spyOn(pools.marketplace, "query");
+    try {
+      await f.restart(undefined, racingStore).updateListingQuantityCap(raise, context);
+      const { length } = await f.events(listingId);
+      await f.listings.updateListingPurchaseLimits(
+        listingTestCommand("listing.update-purchase-limits", {
+          accountId: "acc_seller",
+          listingId,
+          purchaseLimits: { maxUnitsPerOrder: 1 },
+        }),
+        context,
+      );
+      const saves = query.mock.calls.filter(([sql]) =>
+        String(sql).includes("INSERT INTO event_store_aggregate_snapshots"),
+      );
+      expect(saves.map(([, params]) => params?.slice(0, 2))).toEqual([[streamId, length + 1]]);
+      expect(saves[0]?.[1]?.[3]).toMatchObject({ quantityCap: 1, purchaseLimits: { maxUnitsPerOrder: 1 } });
+    } finally {
+      query.mockRestore();
+    }
+  });
 
   it("recovers from existing item-created/adjusted availability callbacks without publishing from attention reads", async () => {
     const f = await fixture(pools.marketplace, 1);

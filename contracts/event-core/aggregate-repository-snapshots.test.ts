@@ -5,7 +5,7 @@ import { createPassthroughDomainEventCodec } from "./codec";
 import { createAggregateCommandHandler } from "./aggregate-command-handler";
 import type { EventStore } from "./event-store";
 import type { DomainEvent } from "./domain";
-import type { StoredEvent } from "./storage";
+import type { ExpectedStreamVersion, StoredEvent } from "./storage";
 
 type CounterEvent = DomainEvent<"counter.incremented", { by: number }>;
 type CounterCommand = Readonly<{ type: "Increment"; by: number }>;
@@ -235,7 +235,7 @@ describe("aggregate repository snapshots (m113)", () => {
       const eventStore: EventStore = {
         ...createFakeEventStore(stream),
         appendToStream: vi.fn<EventStore["appendToStream"]>(async (input) => {
-          if (input.expectedVersion !== stream.length) {
+          if (input.expectedVersion !== "any" && input.expectedVersion !== stream.length) {
             throw Object.assign(new Error("The stream moved on."), { code: "concurrency_conflict" });
           }
           otherWriter(input.events.length);
@@ -254,8 +254,13 @@ describe("aggregate repository snapshots (m113)", () => {
         snapshots: { store, schemaVersion, everyNEvents: 3 },
       });
       /** Commits `events` events in one command and lets its save finish. */
-      const commit = async (events = 1) => {
-        const result = await commandHandler({ streamId, command: { type: "Increment", by: events }, context });
+      const commit = async (events = 1, expectedVersion?: ExpectedStreamVersion) => {
+        const result = await commandHandler({
+          streamId,
+          command: { type: "Increment", by: events },
+          context,
+          ...(expectedVersion === undefined ? {} : { expectedVersion }),
+        });
         await new Promise((resolve) => setImmediate(resolve));
         return result;
       };
@@ -330,6 +335,36 @@ describe("aggregate repository snapshots (m113)", () => {
       expect(counter.saved()).toEqual([]);
       await counter.commit();
       expect(counter.store.snapshotsByStreamId.get(streamId)).toMatchObject({ streamVersion: 6, state: 6 });
+    });
+
+    it("saves nothing when the append replays one event and stores another", async () => {
+      const counter = openCounter(5);
+      vi.mocked(counter.eventStore.appendToStream).mockImplementationOnce(async () => {
+        counter.otherWriter(1);
+        return buildStoredEvents(streamId, [1, 1, 1, 1, 1, 1]).slice(-2);
+      });
+      // Version 6 holds 6, but the command folded the replayed event a second time.
+      await expect(counter.commit(2)).resolves.toMatchObject({ version: 6, state: 7 });
+      expect(counter.saved()).toEqual([]);
+      await counter.commit();
+      expect(counter.store.snapshotsByStreamId.get(streamId)).toMatchObject({ streamVersion: 7, state: 7 });
+    });
+
+    it.each<[string, ExpectedStreamVersion]>([
+      ["any version", "any"],
+      ["a version ahead of its load", 7],
+    ])("saves nothing when a command that expected %s appended after another writer", async (_label, expected) => {
+      const counter = openCounter(5);
+      vi.mocked(counter.eventStore.readStream).mockImplementationOnce(async () => {
+        const loaded = buildStoredEvents(streamId, [1, 1, 1, 1, 1]);
+        counter.otherWriter(2);
+        return loaded;
+      });
+      // Version 8 holds 8, but the command never saw the other writer's two events.
+      await expect(counter.commit(1, expected)).resolves.toMatchObject({ version: 8, state: 6 });
+      expect(counter.saved()).toEqual([]);
+      await counter.commit();
+      expect(counter.store.snapshotsByStreamId.get(streamId)).toMatchObject({ streamVersion: 9, state: 9 });
     });
 
     it("does not queue more saves, or hold up commands, behind one that is still running", async () => {

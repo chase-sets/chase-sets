@@ -207,6 +207,67 @@ describeDb("postgres aggregate snapshot store real database integration", () => 
     });
   });
 
+  it("saves nothing for an append that replays one event and stores another", async () => {
+    const streamId = "counter-partly-replayed";
+    const snapshotStore = createPostgresAggregateSnapshotStore<number>({ db: schema.pool });
+    const save = vi.spyOn(snapshotStore, "save");
+    const passthrough = createPassthroughDomainEventCodec<CounterEvent>();
+    const { commandHandler, repository } = createAggregateCommandHandler<number, readonly number[], CounterEvent>({
+      eventStore: createPostgresEventStore({ pool: schema.pool }),
+      codec: {
+        ...passthrough,
+        encode: (event) => ({ ...passthrough.encode(event), eventId: `evt_partly_${event.data.by}` as never }),
+      },
+      initialState: () => 0,
+      evolve: (state, event) => state + event.data.by,
+      decide: (_state, amounts) => amounts.map((by) => ({ type: "counter.incremented" as const, data: { by } })),
+      snapshots: { store: snapshotStore, schemaVersion: SNAPSHOT_SCHEMA_VERSION, everyNEvents: 2 },
+    });
+    const increment = (...amounts: number[]) => commandHandler({ streamId, command: amounts, context: eventContext() });
+    await increment(100);
+
+    // The stream moves to version 2, which holds 105, but the command folded the replayed 100 a second time.
+    await expect(increment(100, 5)).resolves.toMatchObject({ version: 2, state: 205 });
+    expect(save).not.toHaveBeenCalled();
+    await expect(repository.load(streamId)).resolves.toMatchObject({ version: 2, state: 105 });
+  });
+
+  it("saves nothing for a command that expected any version and missed another writer's event", async () => {
+    const streamId = "counter-any-version";
+    const snapshotStore = createPostgresAggregateSnapshotStore<number>({ db: schema.pool });
+    const save = vi.spyOn(snapshotStore, "save");
+    const eventStore = createPostgresEventStore({ pool: schema.pool });
+    await seedStreamRow(streamId);
+    const { commandHandler, repository } = createAggregateCommandHandler<number, CounterCommand, CounterEvent>({
+      eventStore,
+      codec: createPassthroughDomainEventCodec<CounterEvent>(),
+      initialState: () => 0,
+      evolve: (state, event) => state + event.data.by,
+      decide: async (_state, command) => {
+        // Another writer commits between this command's load and its append.
+        await eventStore.appendToStream({
+          streamId,
+          expectedVersion: 1,
+          context: eventContext(),
+          events: [{ eventType: "counter.incremented", payload: { by: 10 } }],
+        });
+        return [{ type: "counter.incremented" as const, data: { by: command.by } }];
+      },
+      snapshots: { store: snapshotStore, schemaVersion: SNAPSHOT_SCHEMA_VERSION, everyNEvents: 1 },
+    });
+
+    await expect(
+      commandHandler({
+        streamId,
+        command: { type: "Increment", by: 100 },
+        context: eventContext(),
+        expectedVersion: "any",
+      }),
+    ).resolves.toMatchObject({ version: 3, state: 101 });
+    expect(save).not.toHaveBeenCalled();
+    await expect(repository.load(streamId)).resolves.toMatchObject({ version: 3, state: 111 });
+  });
+
   it("replays only the post-snapshot tail on a 500-event stream", async () => {
     const eventStore = createPostgresEventStore({ pool: schema.pool });
     const snapshotStore = createPostgresAggregateSnapshotStore<number>({ db: schema.pool });

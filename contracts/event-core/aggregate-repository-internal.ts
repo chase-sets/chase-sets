@@ -89,13 +89,15 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
           scheduleSnapshot: (
             input: Parameters<NonNullable<AggregateRepository<State, Event>["scheduleSnapshot"]>>[0],
           ) => {
-            if (
-              // An append that only replays stored events moves nothing, but `state` has folded them twice.
-              input.version <= input.loaded.version ||
-              input.version - (input.loaded.snapshotVersion ?? 0) < snapshots.everyNEvents
-            ) {
-              return;
-            }
+            const { loaded, storedEvents } = input;
+            // Otherwise `state` is not the stream at that version: it folded a replayed event twice, or missed
+            // events another writer appended after the load.
+            const directlyFollowLoad = storedEvents.every(
+              (event, index) => event.streamVersion === loaded.version + 1 + index,
+            );
+            if (storedEvents.length === 0 || !directlyFollowLoad) return;
+            const streamVersion = loaded.version + storedEvents.length;
+            if (streamVersion - (loaded.snapshotVersion ?? 0) < snapshots.everyNEvents) return;
 
             const saveUnlessSaving = async (save: () => Promise<void>) => {
               if (savingStreamIds.has(input.streamId)) return;
@@ -103,7 +105,7 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
               try {
                 await save();
               } catch (error) {
-                snapshots.onSnapshotWriteFailed?.(error, { streamId: input.streamId, streamVersion: input.version });
+                snapshots.onSnapshotWriteFailed?.(error, { streamId: input.streamId, streamVersion });
               } finally {
                 savingStreamIds.delete(input.streamId);
               }
@@ -112,7 +114,7 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
               snapshots.store.save(
                 {
                   streamId: input.streamId,
-                  streamVersion: input.version,
+                  streamVersion,
                   schemaVersion: snapshots.schemaVersion,
                   state: input.state,
                 },
