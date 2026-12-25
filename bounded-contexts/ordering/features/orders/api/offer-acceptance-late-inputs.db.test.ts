@@ -96,7 +96,7 @@ function fill(suffix: string, overrides: Partial<MarketplaceOfferAcceptedPayload
   ];
   const listing: MarketplaceListingCreatedPayload = {
     listingId: offer.listingId,
-    accountId: sellerAccountId,
+    accountId: offer.sellerAccountId,
     inventoryItemId: offer.inventoryItemId,
     catalogItemId: offer.catalogItemId,
     productId: offer.productId,
@@ -236,23 +236,16 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
   }
 
   /** The Checkout sale that accepted these Offers and ended before the rest of their batch. */
-  async function finishSale(
-    acceptanceBatchId: string,
-    fixtures: readonly ReturnType<typeof fill>[],
-    recordedMinutesAgo = 0,
-  ) {
-    const [confirmed] = await createPostgresEventStore({
-      pool: pools.marketplace,
-      now: () => isoUtcFromDate(new Date(Date.now() - recordedMinutesAgo * 60_000)),
-    }).appendToStream({
-      streamId: `checkout.sell-list-${sellerAccountId}`,
+  async function finishSale(acceptanceBatchId: string, fixtures: readonly ReturnType<typeof fill>[]) {
+    const [confirmed] = await createPostgresEventStore({ pool: pools.marketplace }).appendToStream({
+      streamId: `checkout.sell-list-${fixtures[0]!.offer.sellerAccountId}`,
       expectedVersion: "no_stream",
       context,
       events: [
         {
           eventType: "checkout.sell-list.checkout-confirmed",
           payload: {
-            sellerAccountId,
+            sellerAccountId: fixtures[0]!.offer.sellerAccountId,
             confirmationId: "conf_unfinished",
             confirmedAt: new Date().toISOString(),
             completedLineIds: [],
@@ -292,7 +285,7 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
           eventType: "inventory.item.created",
           payload: {
             itemId: offer.inventoryItemId,
-            accountId: sellerAccountId,
+            accountId: offer.sellerAccountId,
             catalogItemId: offer.catalogItemId,
             productId: offer.productId,
             totalQuantity,
@@ -768,16 +761,10 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
     await inventory.runOnce();
     await commitFill(first!);
     await commitFill(second!);
-    const confirmed = await finishSale(batch.acceptanceBatchId, [first!, second!]);
-    await listings.runOnce();
-
-    const early = await unfinishedBatch.runOnce().then(
-      () => false,
-      (error: unknown) => isTransientProjectionError(error),
-    );
-    expect(early).toBe(true);
     await reaction.runOnce();
     expect(await createdOrders()).toEqual([]);
+    const confirmed = await finishSale(batch.acceptanceBatchId, [first!, second!]);
+    await listings.runOnce();
 
     expect(await unfinishedBatch.runOnce()).toMatchObject({ lastGlobalPosition: confirmed.globalPosition });
     const accepted = [first!.listing.listingId, second!.listing.listingId].sort();
@@ -792,30 +779,81 @@ describeDb("Ordering accepted Offers with late supply inputs", () => {
     expect(await orderedListingIds()).toEqual([accepted, [last!.listing.listingId]]);
   });
 
-  it("orders what it has when an accepted Offer never arrives, and that Offer on its own once it does", async () => {
-    const batch = { acceptanceBatchId: "batch_missing", acceptanceBatchSize: 3 };
-    const [arrived, missing] = ["arrived", "missing"].map((suffix) => fill(`missing_${suffix}`, batch));
+  it("orders another seller's sale at once while Offers of the first seller's sale have not arrived", async () => {
+    const early = { acceptanceBatchId: "batch_early", acceptanceBatchSize: 3 };
+    const [first, second] = ["first", "second"].map((suffix) => fill(`early_${suffix}`, early));
+    const other = fill("early_other", {
+      sellerAccountId: "acc_other_seller" as AccountId,
+      acceptanceBatchId: "batch_other",
+      acceptanceBatchSize: 2,
+    });
     const { reaction, unfinishedBatch, listings, inventory } = mount();
-    for (const { offer } of [arrived!, missing!]) await createInventory(offer);
+    for (const { offer } of [first!, second!, other]) await createInventory(offer);
     await inventory.runOnce();
-    await commitFill(arrived!);
+    await commitFill(other);
     await listings.runOnce();
     await reaction.runOnce();
-    const confirmed = await finishSale(batch.acceptanceBatchId, [arrived!, missing!], 16);
+    await finishSale(early.acceptanceBatchId, [first!, second!]);
+    const confirmed = await finishSale("batch_other", [other]);
 
     expect(await unfinishedBatch.runOnce()).toMatchObject({
       lastGlobalPosition: confirmed.globalPosition,
       blockedStreams: 0,
       poisonEvents: 0,
     });
-    expect(await orderedListingIds()).toEqual([[arrived!.listing.listingId]]);
+    expect(await orderedListingIds()).toEqual([[other.listing.listingId]]);
 
-    await commitFill(missing!);
+    await commitFill(first!);
+    await listings.runOnce();
+    await reaction.runOnce();
+    expect(await orderedListingIds()).toEqual([[other.listing.listingId]]);
+
+    await commitFill(second!);
     await listings.runOnce();
     await reaction.runOnce();
     await unfinishedBatch.reset();
     await unfinishedBatch.runOnce();
-    expect(await orderedListingIds()).toEqual([[arrived!.listing.listingId], [missing!.listing.listingId]]);
+    expect(await orderedListingIds()).toEqual([
+      [other.listing.listingId],
+      [first!.listing.listingId, second!.listing.listingId],
+    ]);
+  });
+
+  it.each([
+    { acceptedMinutesAgo: 0, outcome: "waits for a Listing that has not projected yet" },
+    { acceptedMinutesAgo: 16, outcome: "holds back only one seller when a Listing is still missing after 15 minutes" },
+  ])("$outcome when a sale ends", async ({ acceptedMinutesAgo }) => {
+    const unlisted = fill("unlisted", { acceptanceBatchId: "batch_unlisted", acceptanceBatchSize: 2 });
+    const other = fill("listed", {
+      sellerAccountId: "acc_other_seller" as AccountId,
+      acceptanceBatchId: "batch_listed",
+      acceptanceBatchSize: 2,
+    });
+    const { reaction, unfinishedBatch, listings, inventory } = mount();
+    for (const { offer } of [unlisted, other]) await createInventory(offer);
+    await inventory.runOnce();
+    await commitFill(other);
+    await listings.runOnce();
+    await commitFill(unlisted, acceptedMinutesAgo);
+    await reaction.runOnce();
+    const stopped = await finishSale("batch_unlisted", [unlisted]);
+    const confirmed = await finishSale("batch_listed", [other]);
+
+    if (acceptedMinutesAgo === 0) {
+      await expectWait(unfinishedBatch);
+      await listings.runOnce();
+    } else {
+      expect(await unfinishedBatch.runOnce()).toMatchObject({
+        lastGlobalPosition: confirmed.globalPosition,
+        blockedStreams: 1,
+        poisonEvents: 1,
+      });
+      expect(await orderedListingIds()).toEqual([[other.listing.listingId]]);
+      await listings.runOnce();
+      expect(await unfinishedBatch.retryBlockedStream(stopped.streamId)).toMatchObject({ state: "resolved" });
+    }
+    await unfinishedBatch.runOnce();
+    expect((await orderedListingIds()).flat().sort()).toEqual([other.listing.listingId, unlisted.listing.listingId]);
   });
 
   it.each(["last acceptance", "end of the sale"] as const)(

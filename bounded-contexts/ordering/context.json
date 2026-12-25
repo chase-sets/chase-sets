@@ -313,7 +313,7 @@
       "projectionName": "ordering-unfinished-offer-batch",
       "handlerKind": "reaction",
       "sourceContextNames": ["checkout"],
-      "ownedTables": [],
+      "ownedTables": ["ordering_ended_offer_batches"],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },
