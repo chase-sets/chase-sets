@@ -1,5 +1,5 @@
 .field {
-  background: var(--color-surface-2);
+  background: var(--color-surface);
   border-radius: var(--radius-md);
 }
 .field > input[type="search"] {
