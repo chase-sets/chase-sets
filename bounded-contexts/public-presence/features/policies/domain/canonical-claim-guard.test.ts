@@ -101,7 +101,7 @@ describe("ordinary interest versus the ruled Prepaid Balance term", () => {
 const chargeSourceRoles = [
   {
     role: "request",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2663-2708",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:2683-2728",
     markers: ["createPaymentSession", "amount: processorAmount"],
   },
   {
@@ -160,7 +160,7 @@ const chargeSourceRoles = [
   },
   {
     role: "webhook capture recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3318-3362",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:3338-3382",
     markers: [
       'case "payment-authorized"',
       'type: "RecordPaymentAuthorization"',
@@ -189,7 +189,7 @@ const chargeSourceRoles = [
   },
   {
     role: "reconciliation recording",
-    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1637-1678",
+    ref: "bounded-contexts/payments/features/payments/api/runtime.ts:1639-1680",
     markers: [
       "providerResultMismatch(payment, result)",
       "paymentCommandFromProviderResult(result)",
