@@ -40,6 +40,7 @@ import {
 import { createChannelPostageRoutes } from "../api/postage-route";
 import { labelSheet } from "../api/label-sheets";
 import { channelLabelPlan, combineKey, postageBatchId } from "../domain/postage";
+import { identicalShipTo, shipToBasis } from "../domain/ship-to";
 import { channelFulfillmentRecordId } from "../domain/record";
 import { PackageShippingError } from "../domain/package-shipping";
 import { buildChannelObservationHandlers, planChannelRecord } from "../integrations/observations";
@@ -48,6 +49,15 @@ import { readChannelRecordSnapshot } from "../integrations/snapshot";
 import { readSlipLines } from "../read-model/card-details";
 import { readChannelPackageStates, type ChannelPackagePage } from "../read-model/package-projection";
 import type { ChannelRecordEntry } from "../read-model/pick-orders";
+import {
+  shipToCorrectedType,
+  shipToCorrectionEvent,
+  shipToCorrectionRemovedType,
+  shipToCorrectionStamp,
+  shipToCorrectionStream,
+  type ShipToCorrection,
+  type ShipToCorrections,
+} from "../read-model/ship-to-corrections";
 import { accepted as fixture, labelPdf, ports } from "./fixtures";
 
 const seller = fixture.accountId;
@@ -317,6 +327,83 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
   };
 }
 
+/**
+ * The corrections table's rules, in memory: one row per order, saved together with the record of
+ * the change, and refused while a purchase holds the order's label target.
+ */
+function memoryCorrections(
+  ledger: ReturnType<typeof memoryOperations>,
+  append: (input: ReturnType<typeof shipToCorrectionEvent>) => Promise<unknown>,
+) {
+  const rows = new Map<string, ShipToCorrection & { sellerAccountId: string; originalReceivedAt: string }>();
+  // The record of each order's last change, which stays when its row is deleted.
+  const last = new Map<string, boolean>();
+  let down = false;
+  const corrections: ShipToCorrections = {
+    async read({ sellerAccountId, recordIds }) {
+      if (down) throw new Error("corrections unavailable");
+      return new Map(
+        recordIds.flatMap((id) => {
+          const row = rows.get(id);
+          return row && row.sellerAccountId === sellerAccountId ? [[id, row] as const] : [];
+        }),
+      );
+    },
+    async change(input) {
+      if (down) throw new Error("corrections unavailable");
+      const existing = rows.get(input.recordId) ?? null;
+      if (existing && existing.sellerAccountId !== input.sellerAccountId) return { outcome: "stale", correction: null };
+      if (existing?.attempt === input.attempt)
+        return { outcome: identicalShipTo(existing.shipTo, input.shipTo) ? "saved" : "stale", correction: existing };
+      if ((existing?.revision ?? 0) !== input.expectedRevision) return { outcome: "stale", correction: existing };
+      if (ledger.at(input.recordId).some((row) => row.target_key === input.targetKey && active.has(row.status)))
+        return { outcome: "busy", correction: existing };
+      const revision = input.expectedRevision + 1;
+      const saved = {
+        recordId: input.recordId,
+        sellerAccountId: input.sellerAccountId,
+        revision,
+        basis: input.basis,
+        shipTo: input.shipTo,
+        attempt: input.attempt,
+        correctedByUserId: input.context.audit.performedByUserId,
+        correctedAt: input.now,
+        originalReceivedAt: input.originalReceivedAt,
+      };
+      rows.set(input.recordId, saved);
+      last.set(input.recordId, input.shipTo !== null);
+      await append(shipToCorrectionEvent(input, revision));
+      return { outcome: "saved", correction: saved };
+    },
+    async lapsed({ recordIds }) {
+      if (down) throw new Error("corrections unavailable");
+      return new Set(recordIds.filter((id) => last.get(id) && !rows.has(id)));
+    },
+    async unchanged({ stamps }) {
+      if (down) throw new Error("corrections unavailable");
+      return [...stamps].every(([id, stamp]) => shipToCorrectionStamp(rows.get(id)) === stamp);
+    },
+    async renew({ sellerAccountId, recordId, stamp, originalReceivedAt }) {
+      if (down) throw new Error("corrections unavailable");
+      const row = rows.get(recordId);
+      if (
+        row?.shipTo &&
+        row.sellerAccountId === sellerAccountId &&
+        shipToCorrectionStamp(row) === stamp &&
+        row.originalReceivedAt < originalReceivedAt
+      )
+        rows.set(recordId, { ...row, originalReceivedAt });
+    },
+  };
+  return {
+    corrections,
+    rows,
+    setDown: (next: boolean) => void (down = next),
+    /** What the retention sweep does: the row goes, and the record of the change stays. */
+    sweep: (recordId: string) => rows.delete(recordId),
+  };
+}
+
 type Outcome = "buy" | "lost" | "dropped" | "slow" | "refuse-rate" | "lost-tracking" | Promise<"buy">;
 
 /** How the carrier answers a refund: an unanswered request says nothing either way. */
@@ -527,6 +614,10 @@ function setup(
     combine?: boolean;
     /** Reads the addresses a channel keeps. */
     shipTo?: ChannelAddressPort["channelShipToResolver"];
+    /** Reads when a channel's kept address was received. */
+    shipToKept?: ChannelAddressPort["channelKeptShipToResolver"];
+    /** Lets the seller correct where an order ships. */
+    corrections?: boolean;
     packageState?: (packageIds: readonly string[]) => Promise<ReadonlyMap<string, ChannelPackagePage>>;
     /** Says what each card is, for the packing slips. */
     cards?: Parameters<typeof readSlipLines>[2];
@@ -725,6 +816,7 @@ function setup(
         event.eventType === "fulfillment.channel-package.dispatched",
     ),
   );
+  const corrected = memoryCorrections(ledger, (input) => store.appendToStream(input));
   const postage = createChannelPostage({
     store,
     records,
@@ -732,12 +824,14 @@ function setup(
     unfinishedBatches,
     queue,
     unshipped,
+    ...(options.corrections ? { corrections: corrected.corrections } : {}),
     operations: ledger.operations,
     provider: provider.provider,
     funding: options.funding ?? createTestModeLabelFunding(provider.provider),
     entries,
     slipLines: (accountId, records) => readSlipLines(records, accountId, options.cards ?? {}),
     shipTo: options.shipTo,
+    shipToKept: options.shipToKept,
     shipFrom: async (id, account) => {
       const location = await resolvers.storageLocationShipFromResolver(id, account);
       return location && moved.has(id)
@@ -845,6 +939,7 @@ function setup(
     packages,
     provider,
     ledger,
+    corrected,
     records,
     unavailable,
     changed,
@@ -3331,5 +3426,941 @@ describe("weighed packages and label sheets", () => {
     expect((await post("/labels", { attempt: randomUUID(), size: "4x6", mode: "test" })).status).toBe(404);
     expect((await post("/labels", { attempt: preview.attempt, size: "4x6", mode: "sandbox" })).status).toBe(400);
     expect((await post("/labels", { attempt: preview.attempt, size: "4x6" })).status).toBe(400);
+  });
+});
+
+describe("a ship-to address the seller corrects", () => {
+  const fixed = {
+    name: "Synthetic Recipient",
+    line1: "12 Corrected Ave",
+    city: "Chicago",
+    state: "IL",
+    postalCode: "60601",
+    country: "US",
+  } as const;
+  type Fixed = {
+    name: string;
+    line1: string;
+    line2?: string;
+    city: string;
+    state: string;
+    postalCode: string;
+    country: "US";
+  };
+  /**
+   * A change as the page sends it. `basis` names the marketplace address the page showed: the
+   * order's first one unless the test read the page again.
+   */
+  const change = (
+    recordId: string,
+    revision: number,
+    shipTo: Fixed | null = fixed,
+    basis = shipToBasis(fixture.shipTo),
+  ) => ({ recordId, attempt: randomUUID(), revision, shipTo, basis });
+  const moved = { ...fixture.shipTo, line1: "30 Moved Rd" };
+  /** The page as the seller has it open. */
+  const page = async (postage: ReturnType<typeof setup>["postage"], recordId: string) => {
+    const view = await postage.shipTo(actor, recordId);
+    if ("error" in view) throw new Error(view.error);
+    return view;
+  };
+  /** A marketplace whose address for an order is read again each time, as the seller's read gives it. */
+  const marketplace = () => {
+    let address: ChannelOrderFulfillmentAcceptedPayload["shipTo"] = fixture.shipTo;
+    const shipTo = vi.fn<ChannelAddressPort["channelShipToResolver"]>(async (_seller, orders) =>
+      orders.map(() => address),
+    );
+    // The seller's read of the order was received a month before these tests' clock.
+    let receivedAt = "2026-11-14T12:00:00.000Z";
+    const shipToKept = vi.fn<ChannelAddressPort["channelKeptShipToResolver"]>(async () =>
+      address ? { shipTo: address, receivedAt } : null,
+    );
+    return {
+      shipTo,
+      shipToKept,
+      /** Both reads, as the host gives them. */
+      ports: { shipTo, shipToKept },
+      /** A newer read of the order: another address, or the same one received later. */
+      set: (next: ChannelOrderFulfillmentAcceptedPayload["shipTo"], at = receivedAt) => {
+        address = next;
+        receivedAt = at;
+      },
+    };
+  };
+  /** An order whose address is read from the seller's latest read of it, never from its record. */
+  const read = { shipTo: null } as const;
+  const recipients = (provider: ReturnType<typeof fakeProvider>) =>
+    vi.mocked(provider.provider.createUspsShipment!).mock.calls.map(([request]) => request.recipient);
+  const waiting = async (
+    { records, postage }: Pick<ReturnType<typeof setup>, "records" | "postage">,
+    input: Parameters<ReturnType<typeof setup>["postage"]["buy"]>[2],
+  ) => {
+    // The confirmation reads the orders; the purchase then cannot, so its packages wait unreserved.
+    const ready = records.getMockImplementation()!;
+    records.mockImplementationOnce(ready).mockResolvedValueOnce(null);
+    expect(await postage.buy(actor, context, input)).toMatchObject({ waitingCount: 1, boughtCount: 0 });
+  };
+
+  it("keeps the marketplace's address, records who changed it and when, and buys one label to the correction", async () => {
+    const { accept, postage, provider, store, ledger, buyAll } = setup({ corrections: true });
+    const id = await accept("letter", { shipTo: { ...fixture.shipTo, phone: "3125550100" } });
+    const before = await postage.shipTo(actor, id);
+    expect(before).toMatchObject({
+      externalOrderReference: "order-1",
+      state: "marketplace",
+      marketplace: { name: "Synthetic Recipient", line1: "1 Test St" },
+      revision: 0,
+      canCorrect: true,
+    });
+    expect(before).not.toHaveProperty("correction");
+
+    const sent = change(id, 0);
+    expect(await postage.correctShipTo(actor, context, sent)).toMatchObject({
+      state: "corrected",
+      // The original stays as the marketplace gave it.
+      marketplace: { line1: "1 Test St" },
+      correction: {
+        shipTo: { line1: "12 Corrected Ave", city: "Chicago" },
+        correctedByUserId: actor.userId,
+        correctedAt: "2026-12-14T12:00:00.000Z",
+      },
+      revision: 1,
+      canCorrect: true,
+    });
+    // A buyer's phone number is never shown or kept with a correction.
+    expect(JSON.stringify(await postage.shipTo(actor, id))).not.toContain("3125550100");
+
+    const { preview, batch } = await buyAll([id]);
+    expect(preview.packages[0]!.orders).toEqual([
+      { recordId: id, externalOrderReference: "order-1", addressCorrected: true, canCorrectAddress: true },
+    ]);
+    expect(batch).toMatchObject({ boughtCount: 1, done: true });
+    // One label, to the corrected address, with the phone number the marketplace gave.
+    expect(recipients(provider)).toEqual([
+      expect.objectContaining({ street1: "12 Corrected Ave", city: "Chicago", phone: "3125550100" }),
+    ]);
+    expect(provider.charges).toEqual([id]);
+    const documents = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+    expect(documents.packages[0]!.shipTo).toMatchObject({ line1: "12 Corrected Ave" });
+
+    // The lasting record says who, when and which parts, and never the address.
+    const recorded = await readCompleteStream(store, { streamId: shipToCorrectionStream(id) });
+    expect(recorded.map((event) => [event.eventType, event.payload])).toEqual([
+      [shipToCorrectedType, { channelFulfillmentRecordId: id, revision: 1, attempt: sent.attempt, changed: ["line1"] }],
+    ]);
+    expect(recorded[0]).toMatchObject({
+      performedByUserId: actor.userId,
+      forAccountId: seller,
+      tenantId: actor.tenantId,
+    });
+    expect(JSON.stringify([await store.readAll(), [...ledger.rows.values()]])).not.toMatch(/Corrected Ave/i);
+  });
+
+  it("buys nothing from a review made before the address was corrected", async () => {
+    const { accept, postage, provider, ledger, confirm, buyAll } = setup({ corrections: true });
+    const id = await accept();
+    const { input } = await confirm([id]);
+    expect(await postage.correctShipTo(actor, context, change(id, 0))).toMatchObject({ state: "corrected" });
+    // The seller reviewed a label to the old address, so they are shown the new review first.
+    const refused = await postage.buy(actor, context, input);
+    expect(refused).toMatchObject({ error: "rates_changed", preview: { packageCount: 1 } });
+    expect(provider.shipments.size).toBe(0);
+    expect(ledger.rows.size).toBe(0);
+
+    expect((await buyAll([id])).batch).toMatchObject({ boughtCount: 1 });
+    expect(recipients(provider).map((recipient) => recipient.street1)).toEqual(["12 Corrected Ave"]);
+    expect(provider.charges).toEqual([id]);
+  });
+
+  it("does not buy a confirmed package whose address was corrected before its purchase started", async () => {
+    const test = setup({ corrections: true });
+    const { accept, postage, provider, confirm } = test;
+    const id = await accept();
+    const { input } = await confirm([id]);
+    await waiting(test, input);
+    expect(await postage.correctShipTo(actor, context, change(id, 0))).toMatchObject({ state: "corrected" });
+
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(batch.packages).toMatchObject([{ state: "not-bought", reason: "changed" }]);
+    // Sending the confirmation again never buys it either.
+    expect(await postage.buy(actor, context, input)).toMatchObject({ boughtCount: 0, notBoughtCount: 1, done: true });
+    expect(provider.shipments.size).toBe(0);
+    expect(provider.charges).toEqual([]);
+  });
+
+  it("takes an order out of a shared package once it ships somewhere else", async () => {
+    const test = setup({ combine: true, corrections: true });
+    const { accept, postage, provider, ledger, confirm } = test;
+    const a = await accept();
+    const b = await accept();
+    const { preview, input } = await confirm([a, b]);
+    expect(preview.packages.map((pkg) => pkg.orders.map((order) => order.recordId))).toEqual([[a, b]]);
+    await waiting(test, input);
+
+    expect(await postage.correctShipTo(actor, context, change(b, 0))).toMatchObject({ state: "corrected" });
+    const apart = (await postage.preview(actor, context, [a, b])) as PostagePreview;
+    expect(apart.packages.map((pkg) => pkg.orders.map((order) => order.recordId))).toEqual([[a], [b]]);
+    expect(apart.combinedPackageCount).toBe(0);
+    expect(apart.packages[0]!.orders[0]).not.toHaveProperty("addressCorrected");
+    expect(apart.packages[1]!.orders[0]).toMatchObject({ addressCorrected: true });
+
+    // The package the seller confirmed held both orders at one address: it is not bought.
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(batch.packages).toMatchObject([{ state: "not-bought", reason: "changed" }]);
+    expect(provider.shipments.size).toBe(0);
+    // Neither order is left held, so both can be reviewed again.
+    expect([...ledger.rows.values()].filter((row) => active.has(row.status))).toEqual([]);
+
+    // Corrected to the same place, they share a package again.
+    expect(await postage.correctShipTo(actor, context, change(a, 0))).toMatchObject({ state: "corrected" });
+    const together = (await postage.preview(actor, context, [a, b])) as PostagePreview;
+    expect(together.packages.map((pkg) => pkg.orders.map((order) => order.recordId))).toEqual([[a, b]]);
+  });
+
+  it("keeps the correction when the marketplace order is read again, and shows a change the buyer made there", async () => {
+    const market = marketplace();
+    const test = setup({ corrections: true, ...market.ports });
+    const { accept, postage, provider, confirm } = test;
+    const id = await accept("letter", read);
+    expect(await postage.correctShipTo(actor, context, change(id, 0))).toMatchObject({ state: "corrected" });
+
+    // Every review reads the marketplace again. While it says what the seller corrected, the correction stands.
+    const calls = market.shipTo.mock.calls.length;
+    const again = (await postage.preview(actor, context, [id])) as PostagePreview;
+    expect(market.shipTo.mock.calls.length).toBeGreaterThan(calls);
+    expect(again.packages[0]!.orders[0]).toMatchObject({ addressCorrected: true });
+    const { input } = await confirm([id]);
+    await waiting(test, input);
+
+    // The buyer changes the address on the marketplace.
+    market.set({ ...fixture.shipTo, line1: "30 Moved Rd" });
+    expect(await postage.shipTo(actor, id)).toMatchObject({
+      state: "marketplace-changed",
+      marketplace: { line1: "30 Moved Rd" },
+      correction: { shipTo: { line1: "12 Corrected Ave" } },
+      revision: 1,
+      canCorrect: true,
+    });
+    const changed = (await postage.preview(actor, context, [id])) as PostagePreview;
+    expect(changed).toMatchObject({ packageCount: 0, canBuy: false });
+    expect(changed.excluded).toEqual([
+      {
+        recordId: id,
+        externalOrderReference: "order-1",
+        code: "address-changed",
+        reason: "The address for order order-1 changed on TCGplayer after it was corrected here.",
+        nextAction: "Open the order's address and choose which one to ship to.",
+        canCorrectAddress: true,
+      },
+    ]);
+    // Neither address is bought to until the seller chooses.
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(batch.packages).toMatchObject([{ state: "not-bought", reason: "changed" }]);
+    expect(provider.shipments.size).toBe(0);
+  });
+
+  it.each([
+    ["their correction", fixed, "corrected", "12 Corrected Ave"],
+    ["the marketplace's new address", null, "marketplace", "30 Moved Rd"],
+  ] as const)("ships to %s once the seller chooses it", async (_name, chosen, state, street) => {
+    const market = marketplace();
+    const { accept, postage, provider, store, buyAll } = setup({ corrections: true, ...market.ports });
+    const id = await accept("letter", read);
+    await postage.correctShipTo(actor, context, change(id, 0));
+    market.set(moved);
+    const shown = await page(postage, id);
+    expect(shown).toMatchObject({ state: "marketplace-changed", marketplace: { line1: "30 Moved Rd" } });
+
+    const decided = await postage.correctShipTo(actor, context, change(id, 1, chosen, shown.basis!));
+    expect(decided).toMatchObject({ state, marketplace: { line1: "30 Moved Rd" }, revision: 2 });
+    if (!chosen) expect(decided).not.toHaveProperty("correction");
+    expect((await buyAll([id])).batch).toMatchObject({ boughtCount: 1 });
+    expect(recipients(provider).map((recipient) => recipient.street1)).toEqual([street]);
+    const recorded = await readCompleteStream(store, { streamId: shipToCorrectionStream(id) });
+    expect(recorded.map((event) => event.eventType)).toEqual([
+      shipToCorrectedType,
+      chosen ? shipToCorrectedType : shipToCorrectionRemovedType,
+    ]);
+  });
+
+  it.each([
+    ["saves a correction", false, fixed],
+    ["keeps their correction", true, fixed],
+    ["goes back to the marketplace's address", true, null],
+  ] as const)(
+    "refuses a seller who %s while looking at an address the marketplace has since replaced",
+    async (_name, startsCorrected, chosen) => {
+      const market = marketplace();
+      const { accept, postage, corrected, store } = setup({ corrections: true, ...market.ports });
+      const id = await accept("letter", read);
+      if (startsCorrected) {
+        await postage.correctShipTo(actor, context, change(id, 0));
+        market.set(moved);
+      }
+      // The page the seller has open names the marketplace address it shows, and never holds it.
+      const shown = await page(postage, id);
+      expect(shown.basis).toMatch(/^[0-9a-f]{64}$/);
+      expect(shown.state).toBe(startsCorrected ? "marketplace-changed" : "marketplace");
+      const before = corrected.rows.get(id);
+      const recorded = await readCompleteStream(store, { streamId: shipToCorrectionStream(id) });
+
+      // The marketplace gives another address before they press the button.
+      market.set({ ...fixture.shipTo, line1: "55 Unseen Blvd" });
+      const refused = await postage.correctShipTo(actor, context, change(id, shown.revision, chosen, shown.basis!));
+      expect(refused).toMatchObject({
+        error: "address_stale",
+        shipTo: { marketplace: { line1: "55 Unseen Blvd" }, revision: shown.revision },
+      });
+      // Nothing was saved: no address they did not see is used, and an order that was held stays held.
+      expect(corrected.rows.get(id)).toEqual(before);
+      expect(await readCompleteStream(store, { streamId: shipToCorrectionStream(id) })).toHaveLength(recorded.length);
+      if (startsCorrected)
+        expect(await postage.preview(actor, context, [id])).toMatchObject({
+          packageCount: 0,
+          excluded: [{ code: "address-changed" }],
+        });
+
+      // Having seen it, the same choice is saved.
+      const seen = await page(postage, id);
+      expect(seen.basis).not.toBe(shown.basis);
+      expect(await postage.correctShipTo(actor, context, change(id, seen.revision, chosen, seen.basis!))).toMatchObject(
+        { state: chosen ? "corrected" : "marketplace", marketplace: { line1: "55 Unseen Blvd" } },
+      );
+    },
+  );
+
+  it("ships an order whose marketplace address became the corrected one, with nothing left to choose", async () => {
+    const market = marketplace();
+    const { accept, postage, provider, store, buyAll } = setup({ corrections: true, ...market.ports });
+    const id = await accept("letter", read);
+    await postage.correctShipTo(actor, context, change(id, 0));
+    // The buyer fixes the address on the marketplace, written their own way.
+    market.set({ ...fixture.shipTo, line1: "12  corrected ave", phone: "3125550100" });
+
+    const view = await page(postage, id);
+    expect(view).toMatchObject({
+      state: "marketplace",
+      marketplace: { line1: "12  corrected ave" },
+      revision: 1,
+      canCorrect: true,
+    });
+    expect(view).not.toHaveProperty("correction");
+    // Choosing the marketplace's address changes nothing: it is already the one in use.
+    expect(await postage.correctShipTo(actor, context, change(id, 1, null, view.basis!))).toMatchObject({
+      state: "marketplace",
+      revision: 1,
+    });
+    expect(await readCompleteStream(store, { streamId: shipToCorrectionStream(id) })).toHaveLength(1);
+
+    const { preview, batch } = await buyAll([id]);
+    expect(preview.excluded).toEqual([]);
+    expect(preview.packages[0]!.orders[0]).not.toHaveProperty("addressCorrected");
+    expect(batch).toMatchObject({ boughtCount: 1, done: true });
+    expect(recipients(provider)).toEqual([
+      expect.objectContaining({ street1: "12  corrected ave", phone: "3125550100" }),
+    ]);
+    // A different address there still holds the order for the seller to choose.
+    market.set(moved);
+    expect(await page(postage, id)).toMatchObject({ state: "marketplace-changed" });
+  });
+
+  it("keeps a correction as long as a newer read of the same marketplace address, and no longer", async () => {
+    const market = marketplace();
+    const { accept, postage, corrected } = setup({ corrections: true, ...market.ports });
+    const id = await accept("letter", read);
+    await postage.correctShipTo(actor, context, change(id, 0));
+    expect(corrected.rows.get(id)).toMatchObject({ originalReceivedAt: "2026-11-14T12:00:00.000Z" });
+
+    // The seller's extension reads the order again: the same address, received later.
+    market.set(fixture.shipTo, "2026-12-10T00:00:00.000Z");
+    expect(await postage.preview(actor, context, [id])).toMatchObject({ packageCount: 1 });
+    expect(corrected.rows.get(id)).toMatchObject({
+      originalReceivedAt: "2026-12-10T00:00:00.000Z",
+      revision: 1,
+      shipTo: { line1: "12 Corrected Ave" },
+    });
+    // Its time never moves back, and a read that cannot be made leaves it and the review alone.
+    market.set(fixture.shipTo, "2026-12-01T00:00:00.000Z");
+    await postage.preview(actor, context, [id]);
+    market.shipToKept.mockRejectedValueOnce(new Error("channels unavailable"));
+    expect(await postage.preview(actor, context, [id])).toMatchObject({ packageCount: 1 });
+    expect(corrected.rows.get(id)).toMatchObject({ originalReceivedAt: "2026-12-10T00:00:00.000Z" });
+
+    // A read of another address keeps the correction no longer: the order is held and its time stands.
+    market.set(moved, "2026-12-12T00:00:00.000Z");
+    expect(await postage.preview(actor, context, [id])).toMatchObject({ excluded: [{ code: "address-changed" }] });
+    expect(corrected.rows.get(id)).toMatchObject({ originalReceivedAt: "2026-12-10T00:00:00.000Z" });
+
+    // The marketplace then gives the corrected address itself: the same address, kept as long as that read.
+    market.set({ ...fixture.shipTo, line1: "12 Corrected Ave" }, "2026-12-14T06:00:00.000Z");
+    expect(await postage.preview(actor, context, [id])).toMatchObject({ packageCount: 1 });
+    expect(corrected.rows.get(id)).toMatchObject({ originalReceivedAt: "2026-12-14T06:00:00.000Z", revision: 1 });
+    // An address received within the last day is not asked about again.
+    const asked = market.shipToKept.mock.calls.length;
+    await postage.preview(actor, context, [id]);
+    expect(market.shipToKept.mock.calls.length).toBe(asked);
+  });
+
+  it.each([
+    ["names the sender", "the same phone number", "3125550100", { line1: "2 Test St" }],
+    // The label went out with a phone number that is kept nowhere, so its sender cannot be checked.
+    ["leaves the sender off rather than guess", "another phone number", "3125550199", null],
+    ["leaves the sender off rather than guess", "no phone number", undefined, null],
+  ] as const)(
+    "%s on the slip of a label bought to a correction when the marketplace then gives another address with %s",
+    async (_name, _phones, phone, shipFrom) => {
+      const market = marketplace();
+      market.set({ ...fixture.shipTo, phone: "3125550100" });
+      const { accept, postage, buyAll } = setup({ corrections: true, ...market.ports });
+      const id = await accept("letter", read);
+      await postage.correctShipTo(actor, context, change(id, 0));
+      const { preview } = await buyAll([id]);
+      const before = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+      expect(before.packages[0]).toMatchObject({
+        shipTo: { line1: "12 Corrected Ave" },
+        shipFrom: { line1: "2 Test St" },
+      });
+
+      market.set({ ...moved, ...(phone ? { phone } : {}) });
+      const documents = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+      expect(documents.packages[0]).toMatchObject({ state: "bought", shipTo: { line1: "12 Corrected Ave" }, shipFrom });
+      expect(JSON.stringify(documents)).not.toMatch(/31255501/);
+    },
+  );
+
+  it("prints the address a label was bought to when the marketplace changes it afterwards", async () => {
+    const market = marketplace();
+    const { accept, postage, buyAll } = setup({ corrections: true, ...market.ports });
+    const id = await accept("letter", read);
+    await postage.correctShipTo(actor, context, change(id, 0));
+    const { preview } = await buyAll([id]);
+    market.set({ ...fixture.shipTo, line1: "30 Moved Rd" });
+    const documents = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+    expect(documents.packages[0]).toMatchObject({ state: "bought", shipTo: { line1: "12 Corrected Ave" } });
+  });
+
+  it("treats an address the marketplace already gives as no correction", async () => {
+    const { accept, postage, store } = setup({ corrections: true });
+    const id = await accept();
+    const same = { ...fixture.shipTo, line1: " 1 test  st ", city: "chicago", country: "US" } as const;
+    expect(await postage.correctShipTo(actor, context, change(id, 0, same))).toMatchObject({
+      state: "marketplace",
+      revision: 0,
+    });
+    expect(await readCompleteStream(store, { streamId: shipToCorrectionStream(id) })).toEqual([]);
+
+    await postage.correctShipTo(actor, context, change(id, 0));
+    const back = await postage.correctShipTo(actor, context, change(id, 1, same));
+    expect(back).toMatchObject({ state: "marketplace", revision: 2 });
+    expect(back).not.toHaveProperty("correction");
+  });
+
+  it("changes nothing when the same request is sent again, and refuses one made from an older page", async () => {
+    const { accept, postage, store, buyAll } = setup({ corrections: true });
+    const id = await accept();
+    const sent = change(id, 0);
+    await postage.correctShipTo(actor, context, sent);
+    expect(await postage.correctShipTo(actor, context, sent)).toMatchObject({ state: "corrected", revision: 1 });
+    expect(await readCompleteStream(store, { streamId: shipToCorrectionStream(id) })).toHaveLength(1);
+
+    // A second page opened before the first saved names the revision it saw.
+    const older = await postage.correctShipTo(actor, context, change(id, 0, { ...fixed, line1: "14 Other Ave" }));
+    expect(older).toMatchObject({
+      error: "address_stale",
+      shipTo: { revision: 1, correction: { shipTo: { line1: "12 Corrected Ave" } } },
+    });
+
+    // Replayed after the label was bought, the same request still changes nothing and reports no failure.
+    await buyAll([id]);
+    expect(await postage.correctShipTo(actor, context, sent)).toMatchObject({ state: "corrected", revision: 1 });
+    expect(await readCompleteStream(store, { streamId: shipToCorrectionStream(id) })).toHaveLength(1);
+  });
+
+  it("never answers the same attempt as saved when it is sent again with another address", async () => {
+    const { accept, postage, store, corrected, buyAll } = setup({ corrections: true });
+    const id = await accept();
+    const sent = change(id, 0);
+    await postage.correctShipTo(actor, context, sent);
+
+    // The first answer was lost and the seller edited the form before sending it again.
+    const edited = { ...sent, shipTo: { ...fixed, line1: "14 Other Ave" } };
+    expect(await postage.correctShipTo(actor, context, edited)).toMatchObject({
+      error: "address_stale",
+      shipTo: { state: "corrected", revision: 1, correction: { shipTo: { line1: "12 Corrected Ave" } } },
+    });
+    // So is one that now goes back to the marketplace's address, or differs only in how it is written.
+    expect(await postage.correctShipTo(actor, context, { ...sent, shipTo: null })).toMatchObject({
+      error: "address_stale",
+    });
+    expect(
+      await postage.correctShipTo(actor, context, { ...sent, shipTo: { ...fixed, line1: "12 CORRECTED AVE" } }),
+    ).toMatchObject({ error: "address_stale" });
+    expect(corrected.rows.get(id)).toMatchObject({ revision: 1, shipTo: { line1: "12 Corrected Ave" } });
+    expect(await readCompleteStream(store, { streamId: shipToCorrectionStream(id) })).toHaveLength(1);
+    // The table's own rule says the same, for a request that reaches it.
+    expect(
+      await corrected.corrections.change({
+        context,
+        tenantId: actor.tenantId,
+        sellerAccountId: seller,
+        recordId: id,
+        targetKey: "none",
+        attempt: sent.attempt,
+        expectedRevision: 0,
+        basis: corrected.rows.get(id)!.basis,
+        shipTo: edited.shipTo,
+        changed: ["line1"],
+        originalReceivedAt: "2026-12-14T12:00:00.000Z",
+        now: "2026-12-14T12:00:00.000Z",
+      }),
+    ).toMatchObject({ outcome: "stale", correction: { shipTo: { line1: "12 Corrected Ave" } } });
+
+    // A change that took a correction back is the same change when sent again, and no other.
+    const back = change(id, 1, null);
+    expect(await postage.correctShipTo(actor, context, back)).toMatchObject({ state: "marketplace", revision: 2 });
+    expect(await postage.correctShipTo(actor, context, back)).toMatchObject({ state: "marketplace", revision: 2 });
+    expect(await postage.correctShipTo(actor, context, { ...back, shipTo: fixed })).toMatchObject({
+      error: "address_stale",
+    });
+    expect((await buyAll([id])).batch).toMatchObject({ boughtCount: 1 });
+  });
+
+  it("keeps a correction no longer than the marketplace address it corrects", async () => {
+    const market = marketplace();
+    const { accept, postage, corrected } = setup({ corrections: true, ...market.ports });
+    const id = await accept("letter", read);
+    const held = await accept();
+
+    // The correction's time runs from when the marketplace address was received, not from now.
+    expect(await postage.correctShipTo(actor, context, change(id, 0))).toMatchObject({ state: "corrected" });
+    expect(corrected.rows.get(id)).toMatchObject({ originalReceivedAt: "2026-11-14T12:00:00.000Z" });
+    expect(market.shipToKept).toHaveBeenCalledWith(seller, {
+      connectionId: expect.any(String),
+      externalOrderReference: "order-1",
+    });
+    // An address the order's own record holds is kept with the record: its correction runs from now.
+    expect(await postage.correctShipTo(actor, context, change(held, 0))).toMatchObject({ state: "corrected" });
+    expect(corrected.rows.get(held)).toMatchObject({ originalReceivedAt: "2026-12-14T12:00:00.000Z" });
+
+    // A newer read of the same address is kept longer, and so is a correction saved beside it.
+    market.set(fixture.shipTo, "2026-12-01T00:00:00.000Z");
+    const later = change(id, 1, { ...fixed, line1: "14 Other Ave" });
+    expect(await postage.correctShipTo(actor, context, later)).toMatchObject({ state: "corrected", revision: 2 });
+    expect(corrected.rows.get(id)).toMatchObject({ originalReceivedAt: "2026-12-01T00:00:00.000Z" });
+
+    // Nothing is saved when that time cannot be read, or when the address kept is not the one shown.
+    // The kept address is read twice: to keep the standing correction as long as it, then to save.
+    const twice = (answer: () => ReturnType<ChannelAddressPort["channelKeptShipToResolver"]>) =>
+      market.shipToKept.mockImplementationOnce(answer).mockImplementationOnce(answer);
+    twice(async () => Promise.reject(new Error("channels unavailable")));
+    expect(await postage.correctShipTo(actor, context, change(id, 2))).toEqual({ error: "sources_unavailable" });
+    twice(async () => ({ shipTo: moved, receivedAt: "2026-12-10T00:00:00.000Z" }));
+    expect(await postage.correctShipTo(actor, context, change(id, 2))).toMatchObject({
+      error: "address_stale",
+      shipTo: { revision: 2 },
+    });
+    twice(async () => null);
+    expect(await postage.correctShipTo(actor, context, change(id, 2))).toMatchObject({ error: "address_stale" });
+    expect(corrected.rows.get(id)).toMatchObject({ revision: 2, shipTo: { line1: "14 Other Ave" } });
+  });
+
+  it("corrects no address read from a channel when its age cannot be read at all", async () => {
+    const market = marketplace();
+    const { accept, postage, corrected } = setup({ corrections: true, shipTo: market.shipTo });
+    const id = await accept("letter", read);
+    expect(await postage.correctShipTo(actor, context, change(id, 0))).toEqual({ error: "sources_unavailable" });
+    expect(corrected.rows.size).toBe(0);
+  });
+
+  it.each([
+    ["their correction again", fixed, "corrected", "12 Corrected Ave", shipToCorrectedType],
+    ["the marketplace's address", null, "marketplace", "1 Test St", shipToCorrectionRemovedType],
+  ] as const)(
+    "holds an order whose correction was deleted until the seller chooses %s",
+    async (_name, chosen, state, street, recordedAs) => {
+      const market = marketplace();
+      const test = setup({ corrections: true, ...market.ports });
+      const { accept, postage, provider, store, corrected, confirm, buyAll } = test;
+      const id = await accept("letter", read);
+      await postage.correctShipTo(actor, context, change(id, 0));
+      const { input } = await confirm([id]);
+      await waiting(test, input);
+
+      // Its time ran out: the row with the address is deleted, and the record of the change stays.
+      corrected.sweep(id);
+      const expired = await postage.shipTo(actor, id);
+      expect(expired).toMatchObject({
+        state: "correction-expired",
+        marketplace: { line1: "1 Test St" },
+        revision: 0,
+        canCorrect: true,
+      });
+      expect(expired).not.toHaveProperty("correction");
+      // The marketplace's address is still read, and is not used in place of the one the seller chose.
+      const preview = (await postage.preview(actor, context, [id])) as PostagePreview;
+      expect(preview).toMatchObject({ packageCount: 0, canBuy: false });
+      expect(preview.excluded).toEqual([
+        {
+          recordId: id,
+          externalOrderReference: "order-1",
+          code: "address-expired",
+          reason: "The corrected address for order order-1 has been deleted. We keep a buyer's address for 90 days.",
+          nextAction: "Open the order's address and enter it again, or ship to the address from TCGplayer.",
+          canCorrectAddress: true,
+        },
+      ]);
+      // Nor is the label the seller confirmed before bought to it.
+      const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+      expect(batch.packages).toMatchObject([{ state: "not-bought", reason: "changed" }]);
+      expect(provider.shipments.size).toBe(0);
+
+      const decided = await postage.correctShipTo(actor, context, change(id, 0, chosen));
+      expect(decided).toMatchObject({ state, revision: 1 });
+      expect((await buyAll([id])).batch).toMatchObject({ boughtCount: 1 });
+      expect(recipients(provider).map((recipient) => recipient.street1)).toEqual([street]);
+      expect(provider.charges).toEqual([id]);
+      const recorded = await readCompleteStream(store, { streamId: shipToCorrectionStream(id) });
+      expect(recorded.map((event) => event.eventType)).toEqual([shipToCorrectedType, recordedAs]);
+      // Once the seller chose the marketplace's address, the order stays theirs to ship after that row goes too.
+      corrected.sweep(id);
+      expect(await postage.shipTo(actor, id)).toMatchObject({
+        state: chosen ? "correction-expired" : "marketplace",
+      });
+    },
+  );
+
+  it("prints no address on the slip of a label bought to a correction that was since deleted", async () => {
+    const market = marketplace();
+    const { accept, postage, corrected, buyAll } = setup({ corrections: true, ...market.ports });
+    const id = await accept("letter", read);
+    await postage.correctShipTo(actor, context, change(id, 0));
+    const { preview } = await buyAll([id]);
+    corrected.sweep(id);
+    const documents = (await postage.documents(actor, context, preview.attempt)) as PostageDocuments;
+    // The label went to the correction. The marketplace's address is not printed in its place.
+    expect(documents.packages[0]).toMatchObject({ state: "bought", shipTo: null });
+    expect(await postage.shipTo(actor, id)).toMatchObject({
+      state: "correction-expired",
+      canCorrect: false,
+      blocked: { code: "labeled" },
+    });
+  });
+
+  it("does not show a correction on its own once the marketplace gives no address", async () => {
+    const market = marketplace();
+    const { accept, postage } = setup({ corrections: true, ...market.ports });
+    const id = await accept("letter", read);
+    await postage.correctShipTo(actor, context, change(id, 0));
+    market.set(null);
+    const view = await postage.shipTo(actor, id);
+    expect(view).toMatchObject({ marketplace: null, canCorrect: false, blocked: { code: "on-hold" } });
+    expect(view).not.toHaveProperty("correction");
+    expect(JSON.stringify(view)).not.toMatch(/Corrected Ave/i);
+  });
+
+  it("reviews and buys nothing while it cannot tell which corrections were deleted", async () => {
+    const { accept, postage, corrected } = setup({ corrections: true });
+    const id = await accept();
+    const lapsed = vi.spyOn(corrected.corrections as { lapsed: ShipToCorrections["lapsed"] }, "lapsed");
+    lapsed.mockRejectedValueOnce(new Error("corrections unavailable"));
+    expect(await postage.preview(actor, context, [id])).toEqual({ error: "sources_unavailable" });
+    lapsed.mockRejectedValueOnce(new Error("corrections unavailable"));
+    expect(await postage.shipTo(actor, id)).toEqual({ error: "sources_unavailable" });
+    expect(await postage.shipTo(actor, id)).toMatchObject({ state: "marketplace" });
+  });
+
+  it("refuses a change once the order has a label, or while one is being bought or not yet known", async () => {
+    const { accept, postage, provider, corrected, buyAll, check } = setup({ corrections: true });
+    const bought = await accept();
+    await buyAll([bought]);
+    expect(await postage.shipTo(actor, bought)).toMatchObject({
+      canCorrect: false,
+      blocked: {
+        code: "labeled",
+        reason: "Order order-1 already has a label, so its address can't be changed.",
+        nextAction: "Void the label first if the order should ship somewhere else.",
+      },
+    });
+    expect(await postage.correctShipTo(actor, context, change(bought, 0))).toMatchObject({
+      error: "address_locked",
+      shipTo: { blocked: { code: "labeled" } },
+    });
+
+    const unknown = await accept();
+    provider.setBehavior(() => "dropped");
+    const { preview, batch } = await buyAll([unknown]);
+    expect(batch).toMatchObject({ checkingCount: 1 });
+    expect(await postage.correctShipTo(actor, context, change(unknown, 0))).toMatchObject({
+      error: "address_locked",
+      shipTo: {
+        canCorrect: false,
+        blocked: {
+          code: "busy",
+          reason: "A label for order order-2 is being bought, so its address can't be changed right now.",
+        },
+      },
+    });
+    expect(corrected.rows.size).toBe(0);
+
+    // Whatever Check finds, the label is the one reviewed: bought to the address the seller saw.
+    provider.setBehavior(() => "buy");
+    expect(await check(preview.attempt, unknown)).toMatchObject({ boughtCount: 1 });
+    expect(recipients(provider).map((recipient) => recipient.street1)).toEqual(["1 Test St", "1 Test St"]);
+    expect(provider.chargesFor(unknown)).toBe(1);
+  });
+
+  it("lets the address be corrected again once a label was not bought or was voided", async () => {
+    const { accept, postage, provider, buyAll } = setup({ corrections: true });
+    const refused = await accept();
+    provider.setBehavior(() => "refuse-rate");
+    expect((await buyAll([refused])).batch.packages).toMatchObject([{ state: "not-bought" }]);
+    expect(await postage.correctShipTo(actor, context, change(refused, 0))).toMatchObject({ state: "corrected" });
+
+    const voided = await accept();
+    provider.setBehavior(() => "buy");
+    const { preview } = await buyAll([voided]);
+    await postage.void(actor, context, preview.attempt, voided);
+    expect(await postage.correctShipTo(actor, context, change(voided, 0))).toMatchObject({ state: "corrected" });
+    expect((await buyAll([voided])).batch).toMatchObject({ boughtCount: 1 });
+    expect(recipients(provider).at(-1)).toMatchObject({ street1: "12 Corrected Ave" });
+  });
+
+  it("offers no correction for an address its channel keeps, a channel's own label, or an order on hold", async () => {
+    const market = marketplace();
+    const { accept, postage, corrected, unavailable } = setup({ corrections: true, ...market.ports });
+    const ebay = await accept("letter", {
+      providerKey: "ebay",
+      connectionId: "con_ebay",
+      shipTo: null,
+      label: "tracked",
+    });
+    const theirs = await accept("letter", { shipTo: null, label: "channel" });
+    const held = await accept("letter", read);
+    const calls = market.shipTo.mock.calls.length;
+    expect(await postage.shipTo(actor, ebay)).toMatchObject({
+      canCorrect: false,
+      // The channel keeps this address: it is not read to be shown here, and none is stored.
+      marketplace: null,
+      blocked: {
+        code: "channel-address",
+        reason: "eBay keeps the address for order order-1, so it can't be changed here.",
+        nextAction: "Change it on eBay, then review your labels again.",
+      },
+    });
+    expect(await postage.shipTo(actor, theirs)).toMatchObject({
+      canCorrect: false,
+      blocked: { code: "channel-label", reason: "Order order-2 gets its label from TCGplayer." },
+    });
+    expect(market.shipTo.mock.calls.length).toBe(calls);
+    for (const id of [ebay, theirs])
+      expect(await postage.correctShipTo(actor, context, change(id, 0))).toMatchObject({ error: "address_locked" });
+
+    market.set(null);
+    expect(await postage.shipTo(actor, held)).toMatchObject({
+      canCorrect: false,
+      marketplace: null,
+      blocked: { code: "on-hold", reason: "Order order-3 is no longer ready to ship on TCGplayer." },
+    });
+    expect(await postage.correctShipTo(actor, context, change(held, 0))).toMatchObject({ error: "address_locked" });
+
+    // An order that is not ready to ship, or another account's request, is not answered at all.
+    unavailable.add(held);
+    expect(await postage.shipTo(actor, held)).toEqual({ error: "selection_unavailable" });
+    const other = { ...context, audit: { ...context.audit, forAccountId: "acc_other" } } as EventStoreContext;
+    expect(await postage.correctShipTo(actor, other, change(ebay, 0))).toEqual({ error: "selection_unavailable" });
+    expect(corrected.rows.size).toBe(0);
+  });
+
+  it("offers the address of an order that got no rate, so the seller can fix it", async () => {
+    const { accept, postage, provider } = setup({ corrections: true });
+    const id = await accept();
+    vi.mocked(provider.provider.quoteUspsLabel!).mockRejectedValueOnce(new Error("address not found"));
+    const preview = (await postage.preview(actor, context, [id])) as PostagePreview;
+    expect(preview.excluded).toMatchObject([{ recordId: id, code: "rate", canCorrectAddress: true }]);
+  });
+
+  it("does not buy when the address is corrected just as the purchase starts", async () => {
+    const funds = wallet(10_000);
+    const { accept, postage, provider, ledger, confirm } = setup({ corrections: true, funding: funds.funding });
+    const id = await accept();
+    const { input } = await confirm([id]);
+    // The purchase has planned its label to the old address and does not hold the order yet.
+    const reserve = ledger.operations.reserve;
+    let saved: unknown;
+    (ledger.operations as { reserve: typeof reserve }).reserve = async (operation) => {
+      saved ??= await postage.correctShipTo(actor, context, change(id, 0));
+      return reserve(operation);
+    };
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(saved).toMatchObject({ state: "corrected" });
+    expect(batch.packages).toMatchObject([{ state: "not-bought", reason: "changed" }]);
+    // Nothing reached the carrier and no money was held.
+    expect(provider.shipments.size).toBe(0);
+    expect(provider.charges).toEqual([]);
+    expect(funds.holds.size).toBe(0);
+    expect(funds.available()).toBe(10_000);
+    expect(await postage.buy(actor, context, input)).toMatchObject({ boughtCount: 0, notBoughtCount: 1 });
+    expect(provider.shipments.size).toBe(0);
+  });
+
+  it("does not buy a shared package when one of its orders is corrected just as the purchase starts", async () => {
+    const { accept, postage, provider, ledger, confirm } = setup({ combine: true, corrections: true });
+    const a = await accept();
+    const b = await accept();
+    const { input } = await confirm([a, b]);
+    // The package's own purchase is held; the second order's hold is about to be.
+    const reserve = ledger.operations.reserve;
+    let saved: unknown;
+    (ledger.operations as { reserve: typeof reserve }).reserve = async (operation) => {
+      if (operation.subjectId === b) saved ??= await postage.correctShipTo(actor, context, change(b, 0));
+      return reserve(operation);
+    };
+    const batch = (await postage.buy(actor, context, input)) as PostageBatch;
+    expect(saved).toMatchObject({ state: "corrected" });
+    expect(batch.packages).toMatchObject([{ state: "not-bought", reason: "changed" }]);
+    expect(provider.shipments.size).toBe(0);
+    expect([...ledger.rows.values()].filter((row) => active.has(row.status))).toEqual([]);
+  });
+
+  it("reviews and buys nothing while corrections cannot be read", async () => {
+    const test = setup({ corrections: true });
+    const { accept, postage, provider, ledger, corrected, confirm } = test;
+    const id = await accept();
+    const { input } = await confirm([id]);
+    await waiting(test, input);
+
+    corrected.setDown(true);
+    expect(await postage.preview(actor, context, [id])).toEqual({ error: "sources_unavailable" });
+    expect(await postage.shipTo(actor, id)).toEqual({ error: "sources_unavailable" });
+    // The confirmed package waits: an address the seller may have replaced is never bought to.
+    expect(await postage.buy(actor, context, input)).toMatchObject({ waitingCount: 1, boughtCount: 0 });
+    expect(ledger.rows.size).toBe(0);
+    expect(provider.shipments.size).toBe(0);
+
+    corrected.setDown(false);
+    expect(await postage.buy(actor, context, input)).toMatchObject({ boughtCount: 1, done: true });
+    expect(provider.charges).toEqual([id]);
+  });
+
+  it("stops before the carrier when the last check of the address cannot be made, then buys once", async () => {
+    const { accept, postage, provider, corrected, confirm } = setup({ corrections: true });
+    const id = await accept();
+    const { input } = await confirm([id]);
+    const unchanged = corrected.corrections.unchanged;
+    const checks = corrected.corrections as { unchanged: typeof unchanged };
+    checks.unchanged = async () => {
+      throw new Error("corrections unavailable");
+    };
+    await expect(postage.buy(actor, context, input)).rejects.toThrow("corrections unavailable");
+    expect(provider.shipments.size).toBe(0);
+
+    checks.unchanged = unchanged;
+    expect(await postage.buy(actor, context, input)).toMatchObject({ boughtCount: 1, done: true });
+    expect(await postage.buy(actor, context, input)).toMatchObject({ boughtCount: 1, done: true });
+    expect(provider.shipmentsFor(id)).toBe(1);
+    expect(provider.charges).toEqual([id]);
+  });
+
+  it("serves the address and its correction to the seller, and changes it only for someone who may buy postage", async () => {
+    const { accept, postage, corrected, buyAll } = setup({ corrections: true });
+    const id = await accept();
+    const app = (who: typeof actor = actor) =>
+      new Hono<FulfillmentApiEnv>()
+        .use("*", async (c, next) => {
+          c.set("actor", who);
+          c.set("context", context as never);
+          await next();
+        })
+        .route("/p", createChannelPostageRoutes(postage));
+    const post = (path: string, body: unknown, who?: typeof actor) =>
+      app(who).request(`/p/${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    const viewer = { ...actor, permissions: ["fulfillment.view"] };
+
+    const shown = await post("ship-to", { recordId: id }, viewer);
+    expect(shown.status).toBe(200);
+    // It names a buyer, so no cache may keep it.
+    expect(shown.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(await shown.json()).toMatchObject({
+      state: "marketplace",
+      marketplace: { line1: "1 Test St" },
+      revision: 0,
+      // What a change must send back: a name for the address shown, not the address.
+      basis: shipToBasis(fixture.shipTo),
+    });
+
+    const sent = change(id, 0);
+    expect((await post("ship-to/correct", sent, viewer)).status).toBe(403);
+    expect((await post("ship-to/correct", sent, { ...actor, permissions: [] })).status).toBe(403);
+    for (const bad of [
+      { ...sent, recordId: "cfr_1" },
+      { ...sent, attempt: "again" },
+      { ...sent, revision: -1 },
+      { ...sent, extra: true },
+      { ...sent, basis: "1 Test St" },
+      { ...sent, basis: 7 },
+      { recordId: id, attempt: sent.attempt, revision: 0, basis: sent.basis },
+      // A change that does not name the address its page showed is not a change the seller reviewed.
+      { recordId: id, attempt: sent.attempt, revision: 0, shipTo: fixed },
+    ])
+      expect((await post("ship-to/correct", bad)).status).toBe(400);
+    const invalid = await post("ship-to/correct", {
+      ...sent,
+      shipTo: { ...fixed, state: "Illinois", postalCode: "606" },
+    });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toMatchObject({
+      error: {
+        code: "address_invalid",
+        message:
+          "That address is missing something, or has a part that can't be printed on a label. Nothing was saved.",
+        nextAction: "Check the name, street, city, two-letter state and ZIP code.",
+      },
+      invalid: ["state", "postalCode"],
+    });
+    // Text that is not well-formed Unicode is refused here, before the database could quote it in an error.
+    const broken = await post("ship-to/correct", { ...sent, shipTo: { ...fixed, line1: "12 Corrected\uD83D Ave" } });
+    expect(broken.status).toBe(400);
+    expect(await broken.json()).toMatchObject({ error: { code: "address_invalid" }, invalid: ["line1"] });
+    expect(corrected.rows.size).toBe(0);
+
+    const saved = await post("ship-to/correct", sent);
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ state: "corrected", revision: 1 });
+    const stale = await post("ship-to/correct", change(id, 0, { ...fixed, line1: "14 Other Ave" }));
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({
+      error: {
+        code: "address_stale",
+        message: "This address was changed somewhere else while you had it open. Nothing was saved.",
+        nextAction: "Check the address shown now, then save again.",
+      },
+      shipTo: { revision: 1 },
+    });
+    const restored = await post("ship-to/correct", change(id, 1, null));
+    expect(restored.status).toBe(200);
+    expect(await restored.json()).toMatchObject({ state: "marketplace", revision: 2 });
+
+    await buyAll([id]);
+    const locked = await post("ship-to/correct", change(id, 2));
+    expect(locked.status).toBe(409);
+    expect(await locked.json()).toMatchObject({
+      error: {
+        code: "address_locked",
+        message: "Order order-1 already has a label, so its address can't be changed.",
+        nextAction: "Void the label first if the order should ship somewhere else.",
+      },
+      shipTo: { canCorrect: false },
+    });
+
+    corrected.setDown(true);
+    const down = await post("ship-to", { recordId: id });
+    expect(down.status).toBe(503);
+    expect(await down.json()).toMatchObject({
+      error: { code: "address_unavailable", message: "We couldn't read this order's address right now." },
+    });
   });
 });

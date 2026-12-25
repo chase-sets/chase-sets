@@ -59,7 +59,12 @@
     {
       "portName": "channelShipToResolver",
       "providedBy": "platform-api",
-      "purpose": "Read a buyer's address from the channel that keeps it, for one label or slip, without storing it."
+      "purpose": "Read a buyer's address from the channel that keeps it, for one label, slip or address check, without storing it."
+    },
+    {
+      "portName": "channelKeptShipToResolver",
+      "providedBy": "platform-api",
+      "purpose": "Read when the address kept for one channel order was received, so a seller's correction of it is kept no longer than the address itself."
     },
     {
       "portName": "postagePolicyResolver",
@@ -152,13 +157,14 @@
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /documents",
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /labels",
         "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /preview",
-        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /ready"
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /ready",
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /ship-to"
       ],
       "visibleDestination": {
-        "description": "The seller receives the ready orders without a label, their unfinished batches, the selected orders' label quotes and total with the orders that share a package, each package's weight, and what the wallet covers and lacks, a confirmed batch's per-package purchase state, its labels and packing slips in package order, or one PDF of its bought labels for each size and provider mode."
+        "description": "The seller receives the ready orders without a label, their unfinished batches, the selected orders' label quotes and total with the orders that share a package, each package's weight, and what the wallet covers and lacks, a confirmed batch's per-package purchase state, its labels and packing slips in package order, one PDF of its bought labels for each size and provider mode, or where one ready order ships: the marketplace's address beside the seller's correction, and whether it can be corrected."
       },
       "proof": {
-        "authoritativeResponse": "These reads write nothing except closing a combined order's hold once its package's purchase has closed, and the preview appending the rates it got to its own review stream, as the seller who asked, so a review of up to 500 orders continues across requests until every package has a rate and its confirmation buys at those rates. The ready list leaves out orders whose label is bought or being bought; the preview combines only orders on the same connection and tenant with the same shipping choice, ship-from and identical normalized recipient and address, each with a verified US dollar value, unless the seller ships them separately, applies any weight the seller entered for a package (a letter weighed over 3.5 oz ships as a parcel), quotes each package without buying, for a bounded time per request, reusing the review's rates for up to 15 minutes, and returns a digest of exactly what was reviewed, or how many packages have a rate while some still lack one, which orders share a package and what each weighs; the batch, documents and labels reads recheck every order against the caller's location scope and rebuild each package's state and label from its durable purchase record without buying, and a label sheet, one per size, provider mode and hundred packages of the batch, is refused rather than printed without any bought label of its size and provider mode among those packages.",
+        "authoritativeResponse": "These reads write nothing except closing a combined order's hold once its package's purchase has closed, moving the time a seller's corrected address is deleted to that of a newer read of the same marketplace address, and the preview appending the rates it got to its own review stream, as the seller who asked, so a review of up to 500 orders continues across requests until every package has a rate and its confirmation buys at those rates. The ready list leaves out orders whose label is bought or being bought; the preview combines only orders on the same connection and tenant with the same shipping choice, ship-from and identical normalized recipient and address, each with a verified US dollar value, unless the seller ships them separately, applies any weight the seller entered for a package (a letter weighed over 3.5 oz ships as a parcel), quotes each package without buying, for a bounded time per request, reusing the review's rates for up to 15 minutes, and returns a digest of exactly what was reviewed, or how many packages have a rate while some still lack one, which orders share a package and what each weighs; the batch, documents and labels reads recheck every order against the caller's location scope and rebuild each package's state and label from its durable purchase record without buying, and a label sheet, one per size, provider mode and hundred packages of the batch, is refused rather than printed without any bought label of its size and provider mode among those packages. An order ships to the seller's correction while the marketplace still gives the address that was corrected; once the marketplace gives another, the order is left out of the review until the seller chooses one of the two, unless that address is the corrected one itself, which then ships with nothing left to choose. An order whose correction was deleted when its time ran out is left out too, until the seller enters it again or chooses the marketplace's address: the marketplace's address is never used in place of the one the seller last chose. The address read returns the marketplace's address as it is read at that moment, without a phone number, with a digest that names it for the seller's next change.",
         "tests": ["bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts"]
       }
     },
@@ -195,6 +201,26 @@
         "tests": [
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts",
           "bounded-contexts/fulfillment/features/channel-fulfillment/tests/package-lifecycle.db.test.ts"
+        ]
+      }
+    },
+    {
+      "id": "fulfillment.channel-ship-to-correction",
+      "owner": "fulfillment",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/fulfillment/features/channel-fulfillment/api/postage-route.ts:POST /ship-to/correct"
+      ],
+      "visibleDestination": {
+        "description": "The seller receives where the order ships now: the marketplace's address beside their correction as it was committed, and its revision."
+      },
+      "proof": {
+        "authoritativeResponse": "A correction is one row beside the marketplace's address, which is never changed, saved under the order's lock in one transaction with an event that records who changed it, when and which parts, and never the address. A request sent again with its attempt changes nothing more, the same attempt with another address is refused and never answered as saved, and one made from an older revision is refused. A change names the marketplace address its page showed, as a digest, and is refused when the marketplace gives another by the time it arrives, so nothing is saved, kept or chosen against an address the seller has not seen. No correction is saved while a purchase holds the order's label target: a label that is bought, being bought or not yet known keeps its address. A purchase rereads every order's correction under the same lock after it holds every label target and before anything is paid for or sent to the carrier, so a label is never bought to an address other than the one reviewed; a package whose address changed is not bought and is reviewed again. A correction is used only while the marketplace still gives the address it corrected. It is kept no longer than the marketplace's own read of the address it stands beside: it is saved with when that address was received, that time moves to a newer read of the same address when one is seen, and an hourly sweep deletes it 90 days after that, or once the seller's account is closed. The record of the change, which holds no address, stays, so an order whose correction was deleted is held for the seller to choose again. The response is rebuilt from the committed row and the marketplace's address read at that moment.",
+        "tests": [
+          "bounded-contexts/fulfillment/features/channel-fulfillment/domain/ship-to.test.ts",
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/postage.test.ts",
+          "bounded-contexts/fulfillment/features/channel-fulfillment/tests/ship-to-corrections.db.test.ts"
         ]
       }
     },

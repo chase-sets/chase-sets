@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import type { FulfillmentApiEnv } from "../../../api";
 import { weighedOunces } from "../domain/postage";
+import { correctedShipTo } from "../domain/ship-to";
 import { t } from "../ui/localization/translator";
 import { labelSheetPartPackages, labelSheetSizes, type LabelSheetSize } from "./label-sheets";
 import type { PostageProviderMode } from "@chase-sets/postage-labels";
@@ -11,6 +12,8 @@ type Postage = ReturnType<typeof createChannelPostage>;
 
 const recordId = /^cfr_[a-f0-9]{64}$/;
 const attemptId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The name an address read gives the marketplace address it showed. */
+const shipToBasisName = /^[0-9a-f]{64}$/;
 const digestValue = /^[a-f0-9]{64}$/;
 const cursorValue = /^[a-f0-9]{128}$/;
 const postageModes = ["test", "production"] as const satisfies readonly PostageProviderMode[];
@@ -141,6 +144,42 @@ function failure(c: Context<FulfillmentApiEnv>, error: string | undefined, extra
           },
         },
         404,
+      );
+    case "address_invalid":
+      return c.json(
+        {
+          error: {
+            code: error,
+            message: t("fulfillment.features.channelFulfillment.shipTo.invalid"),
+            nextAction: t("fulfillment.features.channelFulfillment.shipTo.invalidAction"),
+          },
+          ...extra,
+        },
+        400,
+      );
+    case "address_stale":
+      return c.json(
+        {
+          error: {
+            code: error,
+            message: t("fulfillment.features.channelFulfillment.shipTo.stale"),
+            nextAction: t("fulfillment.features.channelFulfillment.shipTo.staleAction"),
+          },
+          ...extra,
+        },
+        409,
+      );
+    case "address_unavailable":
+      c.header("Retry-After", "5");
+      return c.json(
+        {
+          error: {
+            code: error,
+            message: t("fulfillment.features.channelFulfillment.shipTo.unavailable"),
+            nextAction: t("fulfillment.features.channelFulfillment.shipTo.unavailableAction"),
+          },
+        },
+        503,
       );
     case "not_voidable":
       return c.json(
@@ -307,6 +346,68 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
     const result = await postage!.check(scope.actor, scope.context, input.attempt, input.recordId);
     if (!result) return c.json({ error: { code: "not_found" } }, 404);
     return c.json(result);
+  });
+  // Where one ready order ships: the marketplace's address, the seller's correction and whether it
+  // can be corrected now. It answers with a buyer's name and address, so it is never cached.
+  app.post("/ship-to", async (c) => {
+    const scope = writer(c);
+    if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const input = body(await c.req.json().catch(() => null), ["recordId"]);
+    if (!input || typeof input.recordId !== "string" || !recordId.test(input.recordId))
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    const result = await postage!.shipTo(scope.actor, input.recordId);
+    if ("error" in result)
+      return failure(c, result.error === "sources_unavailable" ? "address_unavailable" : result.error);
+    return c.json(result);
+  });
+  // Corrects where one order ships before its label is bought (`shipTo`), or goes back to the
+  // marketplace's address (`shipTo: null`). `basis` is the one the address read gave: a change made
+  // while looking at another marketplace address than the one given now is refused. It needs what
+  // buying postage needs.
+  app.post("/ship-to/correct", async (c) => {
+    if (!c.get("actor")!.permissions.includes("fulfillment.manage"))
+      return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const scope = writer(c);
+    if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
+    const input = body(await c.req.json().catch(() => null), ["recordId", "attempt", "revision", "basis", "shipTo"]);
+    if (
+      !input ||
+      typeof input.recordId !== "string" ||
+      !recordId.test(input.recordId) ||
+      typeof input.attempt !== "string" ||
+      !attemptId.test(input.attempt) ||
+      !Number.isSafeInteger(input.revision) ||
+      (input.revision as number) < 0 ||
+      typeof input.basis !== "string" ||
+      !shipToBasisName.test(input.basis)
+    )
+      return c.json({ error: { code: "validation_failed" } }, 400);
+    const address = input.shipTo === null ? { shipTo: null } : correctedShipTo(input.shipTo);
+    if ("invalid" in address) return failure(c, "address_invalid", { invalid: address.invalid });
+    const result = await postage!.correctShipTo(scope.actor, scope.context, {
+      recordId: input.recordId,
+      attempt: input.attempt,
+      revision: input.revision as number,
+      basis: input.basis,
+      shipTo: address.shipTo,
+    });
+    if (!("error" in result)) return c.json(result);
+    if (result.error === "address_locked")
+      // Why it cannot be changed now is the order's own state, said the way the read says it.
+      return c.json(
+        {
+          error: {
+            code: result.error,
+            message: result.shipTo.blocked?.reason ?? t("fulfillment.features.channelFulfillment.shipTo.stale"),
+            nextAction:
+              result.shipTo.blocked?.nextAction ?? t("fulfillment.features.channelFulfillment.shipTo.staleAction"),
+          },
+          shipTo: result.shipTo,
+        },
+        409,
+      );
+    if (result.error === "address_stale") return failure(c, result.error, { shipTo: result.shipTo });
+    return failure(c, result.error === "sources_unavailable" ? "address_unavailable" : result.error);
   });
   app.post("/void", async (c) => {
     if (!c.get("actor")!.permissions.includes("fulfillment.manage"))
