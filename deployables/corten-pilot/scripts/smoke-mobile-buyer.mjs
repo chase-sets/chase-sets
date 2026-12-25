@@ -1782,7 +1782,8 @@ async function focusStaysInSight(js) {
       await opened[name]?.();
       const found = await coveredStops(page);
       assert(found.stops > 2, `${name} was tabbed through at ${width}: ${found.stops} controls`);
-      assert(found.left, `${name} was tabbed to its end at ${width}: ${found.stops} controls`);
+      const last = found.covered.at(-1) ?? "";
+      assert(found.left, `${name} was tabbed to its end at ${width}: ${found.stops} controls. ${last}`);
       covered.push(...found.covered.map((stop) => `${name} at ${width}: ${stop}`));
     }
   }
