@@ -30,10 +30,14 @@ const transitionStepName = "Verify production Kubernetes deployment transition";
 export const publisherTokenVariable = "PRODUCTION_MARKER_PUSH_TOKEN";
 const publisherAuthorityMissing = "production-marker-publisher-authority-missing";
 const uploadStepName = "Upload production Kubernetes deployment transition";
+const deployStepName = "Deploy production Kubernetes release";
+const rollbackStepName = "Roll back production Kubernetes release";
+// continue-on-error support step between the upload and the marker; a cancellation may land on it.
+const markerTokenStepName = "Mint production marker push token";
 const requiredSteps = [
   "Verify promoted platform runtime image",
   "Capture production rollback target",
-  "Deploy production Kubernetes release",
+  deployStepName,
   "Verify production DOKS live hosts and certificate",
   "Production post-deploy readiness gate",
   "Smoke check",
@@ -83,10 +87,11 @@ export function admitPriorProductionJob(job, identity) {
     "mismatched production job source",
   );
   requireThat(
-    job.status === "completed" && job.conclusion === "failure",
-    "prior production job is not terminal failure",
+    job.status === "completed" && ["failure", "cancelled"].includes(job.conclusion),
+    "prior production job is not terminal failure or cancellation",
   );
   requireThat(instant(job.completed_at) >= instant(job.started_at), "invalid production job interval");
+  if (job.conclusion === "cancelled") return admitCancelledProductionJob(job);
   const marker = step(job, markerStepName, "failure");
   for (const name of requiredSteps) {
     const verified = step(job, name, "success");
@@ -95,11 +100,70 @@ export function admitPriorProductionJob(job, identity) {
       `authority step did not precede marker: ${name}`,
     );
   }
-  step(job, "Roll back production Kubernetes release", "skipped");
+  step(job, rollbackStepName, "skipped");
   requireThat(
     job.steps.filter((item) => !["success", "skipped"].includes(item.conclusion)).length === 1,
     "failure is not confined to marker publication",
   );
+  return job;
+}
+
+/**
+ * How GitHub reports a step that an interruption stopped or never reached. A runner that honours the cancellation
+ * (a cancelled run, a job at its timeout, a job cancelled by hand) completes the running step as `cancelled` and
+ * skips later steps without always(). A runner that stops answering leaves the running step `in_progress` and later
+ * steps `pending`, without conclusions, and the job is ended as `cancelled` once its timeout and grace have passed.
+ */
+function interruptedStep(item) {
+  return item.status === "completed"
+    ? ["cancelled", "skipped"].includes(item.conclusion)
+    : ["in_progress", "pending", "queued"].includes(item.status) && item.conclusion == null;
+}
+
+/**
+ * A cancelled job is marker authority only when the interruption came after the whole post-cutover verification had
+ * passed, so the only work it left undone is the publication itself. A job interrupted earlier served a release that
+ * nothing proved; its marker stays where it is. Apart from the marker's token mint, every step before the publication
+ * must be recorded complete, with the rollback skipped, so an unanswering runner's missing reports cannot hide one.
+ */
+function admitCancelledProductionJob(job) {
+  const markers = job.steps?.filter((item) => item.name === markerStepName) ?? [];
+  requireThat(markers.length === 1, `missing or duplicate authority step: ${markerStepName}`);
+  const marker = markers[0];
+  requireThat(interruptedStep(marker), `unverified authority step: ${markerStepName}`);
+  // A step that never started has no interval; one that started must have started inside the job.
+  const markerStart = marker.started_at == null ? null : instant(marker.started_at);
+  if (markerStart !== null) {
+    requireThat(
+      markerStart >= instant(job.started_at) && markerStart <= instant(job.completed_at),
+      `step starts outside job: ${markerStepName}`,
+    );
+  }
+  const cutover = requiredSteps.indexOf(deployStepName);
+  for (const [index, name] of requiredSteps.entries()) {
+    const matches = job.steps?.filter((item) => item.name === name) ?? [];
+    requireThat(matches.length === 1, `missing or duplicate authority step: ${name}`);
+    if (index > cutover) {
+      requireThat(
+        matches[0].status === "completed" && matches[0].conclusion === "success",
+        `post-cutover verification did not finish: ${name}`,
+      );
+    }
+    const verified = step(job, name, "success");
+    requireThat(verified.number < marker.number, `authority step did not precede marker: ${name}`);
+    if (markerStart !== null) {
+      requireThat(instant(verified.completed_at) <= markerStart, `authority step did not precede marker: ${name}`);
+    }
+  }
+  step(job, rollbackStepName, "skipped");
+  for (const item of job.steps) {
+    if (item.status === "completed" && ["success", "skipped"].includes(item.conclusion)) continue;
+    requireThat(interruptedStep(item), "cancelled source carries a failed or unreadable step");
+    requireThat(
+      item === marker || item.name === markerTokenStepName || item.number > marker.number,
+      "interruption is not confined to marker publication",
+    );
+  }
   return job;
 }
 
@@ -578,6 +642,13 @@ export async function readPriorAuthority(api, identity) {
     if (job.steps?.some((item) => item.name === markerStepName && item.conclusion === "failure")) {
       return admitPriorProductionJob(job, { ...identity, attempt: previous });
     }
+    // A cancelled attempt that completed its cutover is the deployment under repair: admit it exactly or refuse.
+    if (
+      job.conclusion === "cancelled" &&
+      job.steps?.some((item) => item.name === deployStepName && item.conclusion === "success")
+    ) {
+      return admitPriorProductionJob(job, { ...identity, attempt: previous });
+    }
     // An intervening capture refusal is safe; an intervening deployment is not.
     requireThat(job.status === "completed" && job.conclusion === "failure", "unverified intervening attempt");
     step(job, "Capture production rollback target", "failure");
@@ -611,7 +682,8 @@ export async function admitMarkerSourceRun(api, runId, sourceAttempt) {
       sourceRun.run_attempt === sourceAttempt &&
       sourceRun.head_branch === "main" &&
       sourceRun.status === "completed" &&
-      sourceRun.conclusion === "failure",
+      // A run whose production job was cancelled or timed out concludes `cancelled`; the job's steps decide admission.
+      ["failure", "cancelled"].includes(sourceRun.conclusion),
     "unverified marker source workflow",
   );
   const latestRun = await api(`actions/runs/${runId}`);
@@ -701,6 +773,7 @@ async function writeMarkerSummary(identity, result, env, phase) {
     `- source_run_id: ${identity.runId}`,
     `- source_attempt: ${identity.attempt}`,
     `- source_job_id: ${identity.sourceJobId ?? "unknown"}`,
+    `- source_job_conclusion: ${identity.sourceJobConclusion ?? "unknown"}`,
     `- source_commit: ${identity.commit}`,
     `- source_tag: ${identity.tag}`,
     `- production_marker_commit: ${result?.production_marker_commit ?? marker.production_marker_commit ?? "unknown"}`,
@@ -1128,7 +1201,10 @@ export async function main(action, env, authorityRead = {}) {
         attempt: sourceAttempt,
         workflowHead: sourceRun.head_sha,
         sourceJobId: sourceJob.id,
+        sourceJobConclusion: sourceJob.conclusion,
       };
+      // Step evidence decides first, so an interrupted verification is named before any artifact is read.
+      admitPriorProductionJob(sourceJob, identity);
       const retained = await readRetainedTransition(api, env, sourceRunId, sourceJob);
       const marker = retained.transition.markerIdentity;
       requireThat(
@@ -1157,6 +1233,7 @@ export async function main(action, env, authorityRead = {}) {
         createdAt: sourceRun.created_at,
         latestAttempt: latestRun.run_attempt,
         sourceJobId: sourceJob.id,
+        sourceJobConclusion: sourceJob.conclusion,
       };
       identity = sourceIdentity;
       admitPriorProductionJob(sourceJob, sourceIdentity);

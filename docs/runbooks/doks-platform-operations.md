@@ -214,6 +214,56 @@ Use the immutable release reference and rollback target recorded by the workflow
 
 If bootstrap failed, distinguish an advisory-lock wait from a migration error. Never run a second bootstrap writer manually against the same environment.
 
+## Production Marker Recovery
+
+The `production` branch names the last release that Platform Deploy verified in production. Each release's `Capture production rollback target` step refuses unless Helm serves that commit, because the marker is what a failed release is rolled back to. A production job that completes `Deploy production Kubernetes release` and then stops before `Mark production release` succeeds leaves Helm ahead of the marker. From then on every release refuses at capture with `Helm revision <n> tag "<served>" does not match captured rollback identity "<marker>"`, and no automatic release repairs it. An operator repairs it in one of the two ways below, chosen by what the interrupted job proved.
+
+The source run is the Platform Deploy run whose release commit equals the served tag in that refusal. Read its step evidence first with the receipt workflow, which mutates nothing:
+
+```bash
+gh workflow run platform-production-marker-recovery-receipt.yml --ref main --field source_run_id="$SOURCE_RUN_ID"
+```
+
+The receipt publishes by itself after a failed Platform Deploy run. After a cancelled run it must be dispatched by hand.
+
+### What An Interrupted Job Reports
+
+The jobs API reports an interrupted job in one of two shapes. Both were read from this repository's own runs in December 2026, where no run or job concluded `timed_out`:
+
+- The runner honoured the interruption. A cancelled run, a job that reached its `timeout-minutes` and a job cancelled by hand all look the same: the job concludes `cancelled`, the step that was running is `cancelled`, every later step without `always()` is `skipped`, and the trailing `always()` steps still complete. A cancellation that lands between two steps leaves no `cancelled` step at all.
+- The runner stopped answering. The job is ended as `cancelled` five minutes after its timeout. The step that was running stays `in_progress` and every later step stays `pending`, all without a conclusion, and no `always()` step is recorded. What such a runner did after its last report is unknown, so recovery relies only on steps recorded as complete.
+
+Recovery reads either shape the same way: the marker step, its token mint and the steps after the marker may be interrupted, and every other step must be recorded complete. Any other step state is refused.
+
+### Verified Release, Marker Not Published
+
+The receipt reports `eligible: true` with `admission` set to `marker-failure` (the marker step failed) or `cancelled-after-verification` (the job was cancelled at the marker step, at its token mint, or between the transition upload and the marker). In both, every step from `Verify promoted platform runtime image` through `Upload production Kubernetes deployment transition` succeeded before the marker step, the automated rollback did not run, and no other step failed or was cancelled. The release was verified; only its publication is missing, so the marker may move to it. Dispatch marker-only recovery, which never deploys:
+
+```bash
+gh workflow run platform-production.yml --ref main \
+  --field dispatch_source=recovery \
+  --field release_ref=main \
+  --field reconcile_marker_only=true \
+  --field marker_source_run_id="$SOURCE_RUN_ID" \
+  --field marker_source_attempt="$SOURCE_ATTEMPT" \
+  --field reason="$MARKER_RECOVERY_REASON"
+```
+
+Leave every other input at its default: the job refuses deploy, emergency, restore-point and circuit inputs. Step evidence alone never moves the marker. The job also requires the source run to be a completed Platform Deploy dispatch on `main` with no later attempt that deployed, the retained deployment transition artifact of that exact job, the `production` ref still at the commit the source captured, the live Helm release serving the source commit with the history the source recorded, no other production writer, and a fast-forward. A refusal names the first of these that failed and leaves the marker where it was. Re-running the failed or cancelled jobs of the source run applies the same admission in its capture step and then deploys the same release again; prefer marker-only recovery, which changes nothing but the marker.
+
+### Unverified Cutover
+
+The receipt reports `unverifiedCutover: true` and lists `unfinishedVerification`: the Helm upgrade completed, but the job stopped before the live host and certificate check, the readiness gate, the smoke check, the canary, the deployment transition or its upload finished. Marker-only recovery refuses this source with `post-cutover verification did not finish: <step>`, and so does a re-run of the source run. Do not move the marker by any other means. The marker is the commit every later release is rolled back to, so it may only name a release whose whole post-cutover verification passed, and only the full production job runs that verification.
+
+Until a workflow can finish the verification in place, the supported repair makes Helm match the marker, not the marker match Helm:
+
+1. Read the served tag with `helm get values chase-sets-platform --namespace chase-sets-platform --all --output json` and compare it with `git rev-parse origin/production`. If they already agree, nothing needs repair.
+2. Confirm that going back is safe: the interrupted release must not have applied a migration or projection change that the marker commit cannot read (see [Deployment Transitions](./deployment-transitions.md)). If it did, or if that cannot be shown, stop and treat it as an incident; do not roll back and do not move the marker.
+3. Restore the marker commit's Helm revision with [DOKS Emergency Helm Rollback](#4-doks-emergency-helm-rollback), including its two prerequisite workflows, then run the probes in [Verify, Reconcile, And Unlock](#5-verify-reconcile-and-unlock).
+4. Let the next Platform Deploy run redeploy and verify the interrupted commit. Capture now passes because Helm serves the marker again.
+
+A job interrupted during `Deploy production Kubernetes release` itself is neither shape: Helm may hold a pending or failed revision. Inspect `helm history` and follow [Rollback](#rollback) before anything else.
+
 ## Catastrophe Recovery Contract
 
 App Platform is retired and is not a compute fallback. Production recovery has two independent lanes:

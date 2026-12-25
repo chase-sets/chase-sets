@@ -100,6 +100,49 @@ function syntheticJob() {
     })),
   };
 }
+// The shape GitHub reports alike for a cancelled run, a job that reached its timeout and a job cancelled by hand:
+// the running step is `cancelled`, later steps without always() are `skipped` and always() steps still complete.
+function cancelledJob({ marker = "cancelled", mint = "success" } = {}) {
+  const job = syntheticJob();
+  job.conclusion = "cancelled";
+  const markerStep = job.steps.at(-1);
+  job.steps.splice(-1, 0, {
+    name: "Mint production marker push token",
+    number: markerStep.number,
+    status: "completed",
+    conclusion: mint,
+    started_at: timestamp(19),
+    completed_at: timestamp(19),
+  });
+  markerStep.number += 1;
+  markerStep.conclusion = marker;
+  job.steps.push({
+    name: "Resolve terminal release state",
+    number: markerStep.number + 1,
+    status: "completed",
+    conclusion: "success",
+    started_at: timestamp(22),
+    completed_at: timestamp(23),
+  });
+  return job;
+}
+// The shape left by a runner that stopped answering: the job is ended as `cancelled` after its timeout and grace,
+// the running step stays `in_progress` and every later step stays `pending`, all without a conclusion.
+function unansweredFrom(job, name) {
+  const index = job.steps.findIndex((item) => item.name === name);
+  Object.assign(job.steps[index], { status: "in_progress", conclusion: null, completed_at: null });
+  for (const item of job.steps.slice(index + 1))
+    Object.assign(item, { status: "pending", conclusion: null, started_at: null, completed_at: null });
+  return job;
+}
+const stepNamed = (job, name) => job.steps.find((item) => item.name === name);
+// Cancels the named step where it ran: every later step is skipped except the trailing always() step.
+function interruptAt(job, name) {
+  const index = job.steps.findIndex((item) => item.name === name);
+  job.steps[index].conclusion = "cancelled";
+  for (const item of job.steps.slice(index + 1, -1)) item.conclusion = "skipped";
+  return job;
+}
 function syntheticTransition() {
   return {
     schemaVersion: "platform-kubernetes-deployment-transition/v1",
@@ -723,6 +766,244 @@ describe("same-release retry admission", () => {
   });
 });
 
+describe("cancelled source admission", () => {
+  const source = { runId: run.id, attempt: 1, workflowHead: commit };
+
+  it.each([
+    ["the publication was interrupted", {}],
+    ["the cancellation landed before the publication started", { marker: "skipped" }],
+    ["the cancellation landed on the marker token mint", { marker: "skipped", mint: "cancelled" }],
+    ["the runner stopped answering during the publication", { unanswered: "Mark production release" }],
+    ["the runner stopped answering during the marker token mint", { unanswered: "Mint production marker push token" }],
+    [
+      "the runner stopped answering after the publication step was skipped",
+      { marker: "skipped", unanswered: "Resolve terminal release state" },
+    ],
+  ])("admits a cancelled job when %s", (_name, { unanswered, ...shape }) => {
+    const job = cancelledJob(shape);
+    if (unanswered) unansweredFrom(job, unanswered);
+    expect(admitPriorProductionJob(job, source)).toBe(job);
+    expect(
+      validateTransitionAuthority(syntheticTransition(), syntheticArtifact(), job, identity).resultingHeadRevision,
+    ).toBe(21);
+  });
+
+  it("admits a cancelled always() step after the marker", () => {
+    const job = cancelledJob({ marker: "skipped" });
+    job.steps.at(-1).conclusion = "cancelled";
+    expect(admitPriorProductionJob(job, source)).toBe(job);
+  });
+
+  it.each([
+    [
+      "the smoke check was interrupted",
+      (job) => interruptAt(job, "Smoke check"),
+      "post-cutover verification did not finish: Smoke check",
+    ],
+    [
+      "the cancellation landed straight after the Helm upgrade",
+      (job) => {
+        interruptAt(job, "Verify production DOKS live hosts and certificate");
+        stepNamed(job, "Verify production DOKS live hosts and certificate").conclusion = "skipped";
+      },
+      "post-cutover verification did not finish: Verify production DOKS live hosts and certificate",
+    ],
+    [
+      "the transition upload was interrupted",
+      (job) => interruptAt(job, "Upload production Kubernetes deployment transition"),
+      "post-cutover verification did not finish: Upload production Kubernetes deployment transition",
+    ],
+    [
+      "the Helm upgrade itself was interrupted",
+      (job) => interruptAt(job, "Deploy production Kubernetes release"),
+      "unverified authority step: Deploy production Kubernetes release",
+    ],
+    [
+      "the rollback target was never captured",
+      (job) => interruptAt(job, "Capture production rollback target"),
+      "unverified authority step: Capture production rollback target",
+    ],
+    [
+      "a step failed before the cancellation",
+      (job) => (job.steps.at(-1).conclusion = "failure"),
+      "cancelled source carries a failed or unreadable step",
+    ],
+    [
+      "a step reports a state GitHub does not document",
+      (job) => Object.assign(job.steps.at(-1), { status: "waiting", conclusion: null }),
+      "cancelled source carries a failed or unreadable step",
+    ],
+    [
+      "an unfinished step carries a conclusion",
+      (job) => Object.assign(job.steps.at(-1), { status: "in_progress", conclusion: "success" }),
+      "cancelled source carries a failed or unreadable step",
+    ],
+    [
+      "a step before the marker other than the token mint was cancelled",
+      (job) =>
+        Object.assign(stepNamed(job, "Mint production marker push token"), {
+          name: "Promote production Argo Rollouts",
+          conclusion: "cancelled",
+        }),
+      "interruption is not confined to marker publication",
+    ],
+    [
+      "the runner stopped answering during the smoke check",
+      (job) => unansweredFrom(job, "Smoke check"),
+      "post-cutover verification did not finish: Smoke check",
+    ],
+    [
+      "the runner stopped answering during the transition upload",
+      (job) => unansweredFrom(job, "Upload production Kubernetes deployment transition"),
+      "post-cutover verification did not finish: Upload production Kubernetes deployment transition",
+    ],
+    [
+      "the runner stopped answering before the rollback step was decided",
+      (job) => unansweredFrom(job, "Roll back production Kubernetes release"),
+      "unverified authority step: Roll back production Kubernetes release",
+    ],
+    [
+      "the runner stopped answering during the Helm upgrade",
+      (job) => unansweredFrom(job, "Deploy production Kubernetes release"),
+      "unverified authority step: Deploy production Kubernetes release",
+    ],
+    [
+      "the interrupted publication claims to start before the job",
+      (job) => (stepNamed(job, "Mark production release").started_at = "2029-12-31T23:59:59Z"),
+      "step starts outside job: Mark production release",
+    ],
+    [
+      "the automated rollback ran",
+      (job) => (stepNamed(job, "Roll back production Kubernetes release").conclusion = "success"),
+      "unverified authority step: Roll back production Kubernetes release",
+    ],
+    [
+      "the marker step had already succeeded",
+      (job) => (stepNamed(job, "Mark production release").conclusion = "success"),
+      "unverified authority step: Mark production release",
+    ],
+    [
+      "the marker step failed",
+      (job) => (stepNamed(job, "Mark production release").conclusion = "failure"),
+      "unverified authority step: Mark production release",
+    ],
+    [
+      "a verification step is numbered after the marker",
+      (job) => (stepNamed(job, "Smoke check").number = stepNamed(job, "Mark production release").number + 5),
+      "authority step did not precede marker: Smoke check",
+    ],
+    [
+      "a verification step ended after the interrupted publication began",
+      (job) => (stepNamed(job, "Stage 1 production canary").completed_at = timestamp(21)),
+      "authority step did not precede marker: Stage 1 production canary",
+    ],
+    [
+      "a verification step is missing",
+      (job) => job.steps.splice(job.steps.indexOf(stepNamed(job, "Stage 1 production canary")), 1),
+      "missing or duplicate authority step: Stage 1 production canary",
+    ],
+  ])("refuses a cancelled job when %s", (_name, mutate, refusal) => {
+    const job = cancelledJob();
+    mutate(job);
+    expect(() => admitPriorProductionJob(job, source)).toThrow(refusal);
+  });
+
+  it.each(["success", "skipped", "timed_out", "neutral", "action_required", null])(
+    "refuses a %s job conclusion whatever its steps say",
+    (conclusion) => {
+      for (const job of [syntheticJob(), cancelledJob()]) {
+        job.conclusion = conclusion;
+        expect(() => admitPriorProductionJob(job, source)).toThrow(
+          "prior production job is not terminal failure or cancellation",
+        );
+      }
+    },
+  );
+
+  it("keeps a failed job's admission on its failed marker step alone", () => {
+    for (const conclusion of ["cancelled", "skipped"]) {
+      const job = syntheticJob();
+      job.steps.at(-1).conclusion = conclusion;
+      expect(() => admitPriorProductionJob(job, source)).toThrow("unverified authority step: Mark production release");
+    }
+    const mixed = cancelledJob();
+    mixed.conclusion = "failure";
+    stepNamed(mixed, "Mark production release").conclusion = "failure";
+    stepNamed(mixed, "Mint production marker push token").conclusion = "cancelled";
+    expect(() => admitPriorProductionJob(mixed, source)).toThrow("failure is not confined to marker publication");
+  });
+
+  it("admits a cancelled source run and no other non-failure conclusion", async () => {
+    const sourceRun = {
+      id: run.id,
+      path: ".github/workflows/platform-production.yml",
+      event: "workflow_dispatch",
+      run_attempt: 1,
+      head_branch: "main",
+      head_sha: commit,
+      status: "completed",
+      conclusion: "cancelled",
+      created_at: run.created_at,
+    };
+    const api = (selected) => async (path) => (path.endsWith("/attempts/1") ? selected : { ...selected });
+    await expect(admitMarkerSourceRun(api(sourceRun), run.id, 1)).resolves.toMatchObject({ sourceRun });
+    for (const conclusion of ["success", "timed_out", "skipped", "neutral", null]) {
+      await expect(admitMarkerSourceRun(api({ ...sourceRun, conclusion }), run.id, 1)).rejects.toThrow(
+        "unverified marker source workflow",
+      );
+    }
+    await expect(
+      admitMarkerSourceRun(api({ ...sourceRun, status: "in_progress", conclusion: null }), run.id, 1),
+    ).rejects.toThrow("unverified marker source workflow");
+  });
+
+  it("refuses a later attempt of the source run that was cancelled, as it refuses any unproven later attempt", async () => {
+    const later = cancelledJob();
+    later.run_attempt = 2;
+    const api = async () => ({ total_count: 1, jobs: [later] });
+    await expect(rejectInterveningSourceDeployment(api, { ...identity, latestAttempt: 2 })).rejects.toThrow(
+      "unverified intervening source attempt",
+    );
+  });
+
+  describe("same-run retry", () => {
+    const jobsOf = (byAttempt) => async (path) => ({
+      total_count: 1,
+      jobs: [byAttempt[Number(path.match(/attempts\/(\d+)/)[1])]],
+    });
+
+    it("takes a fully verified cancelled attempt as the deployment to mark", async () => {
+      const cancelled = cancelledJob({ marker: "skipped" });
+      expect(await readPriorAuthority(jobsOf({ 1: cancelled }), { ...identity, attempt: 2 })).toBe(cancelled);
+    });
+
+    it("refuses a cancelled attempt whose cutover was never verified", async () => {
+      const cancelled = interruptAt(cancelledJob(), "Production post-deploy readiness gate");
+      await expect(readPriorAuthority(jobsOf({ 1: cancelled }), { ...identity, attempt: 2 })).rejects.toThrow(
+        "post-cutover verification did not finish: Production post-deploy readiness gate",
+      );
+    });
+
+    it("does not look past a cancelled cutover for an older marker failure", async () => {
+      const cancelled = interruptAt(cancelledJob(), "Smoke check");
+      cancelled.run_attempt = 2;
+      const api = vi.fn(jobsOf({ 1: syntheticJob(), 2: cancelled }));
+      await expect(readPriorAuthority(api, { ...identity, attempt: 3 })).rejects.toThrow(
+        "post-cutover verification did not finish: Smoke check",
+      );
+      expect(api).toHaveBeenCalledOnce();
+    });
+
+    it("still refuses an attempt cancelled before its cutover", async () => {
+      const cancelled = interruptAt(cancelledJob(), "Verify promoted platform runtime image");
+      cancelled.run_attempt = 2;
+      await expect(
+        readPriorAuthority(jobsOf({ 1: syntheticJob(), 2: cancelled }), { ...identity, attempt: 3 }),
+      ).rejects.toThrow("unverified intervening attempt");
+    });
+  });
+});
+
 describe("live identity and concurrent state refusal", () => {
   function recovery() {
     const fixture = publication();
@@ -1156,6 +1437,51 @@ describe("bounded GitHub authority reads", () => {
         }
       },
     );
+
+    describe("marker-only with a cancelled source", () => {
+      const artifactsPath = `${sourceRunPath}/artifacts?per_page=100&page=1`;
+      const cancelledSource = (job) => ({
+        [executorPath]: [executor],
+        [`${sourceRunPath}/attempts/1`]: [{ ...sourceRun, conclusion: "cancelled" }],
+        [sourceRunPath]: [{ id: run.id, status: "completed", head_sha: commit, run_attempt: 1 }],
+        [`${sourceRunPath}/attempts/1/jobs?per_page=100&page=1`]: [{ total_count: 1, jobs: [job] }],
+        [artifactsPath]: [{ total_count: 0, artifacts: [] }],
+      });
+      const recover = async (job) => {
+        const root = await mkdtemp(join(tmpdir(), "marker-cancelled-source-"));
+        try {
+          const summary = join(root, "summary.md");
+          await writeFile(summary, "");
+          const read = authority(cancelledSource(job));
+          const env = { ...modeEnv, ...modes["marker-only"].env, GITHUB_STEP_SUMMARY: summary };
+          const refusal = await main("marker-only", env, read.deps).catch((error) => error);
+          return { refusal, paths: read.paths(), summary: await readFile(summary, "utf8") };
+        } finally {
+          await rm(root, { recursive: true, force: true });
+        }
+      };
+
+      it("refuses an unverified cutover from step evidence before it reads any artifact", async () => {
+        const { refusal, paths, summary } = await recover(interruptAt(cancelledJob(), "Smoke check"));
+        expect(refusal.message).toBe("post-cutover verification did not finish: Smoke check");
+        expect(paths).not.toContain(artifactsPath);
+        expect(refusal.marker).toMatchObject({ marker_phase: "marker-only", marker_operation: "admission" });
+        expect(summary).toContain("- source_job_conclusion: cancelled");
+        expect(summary).toContain("- phase: refused");
+        expect(summary).toContain("- marker_error: post-cutover verification did not finish: Smoke check");
+      });
+
+      it.each([
+        ["an interrupted publication", {}],
+        ["a publication that never started", { marker: "skipped" }],
+      ])("carries %s past step admission to the retained transition authority", async (_name, shape) => {
+        const { refusal, paths, summary } = await recover(cancelledJob(shape));
+        // The synthetic source retained no artifact, so the next authority, not the cancellation, is what refuses.
+        expect(refusal.message).toBe("missing or duplicate transition artifact in source upload interval");
+        expect(paths.at(-1)).toBe(artifactsPath);
+        expect(summary).toContain("- source_job_conclusion: cancelled");
+      });
+    });
 
     it.each(Object.keys(modes))("%s refuses an exhausted executor read before any effect", async (mode) => {
       const read = authority({ [executorPath]: Array(4).fill(failures["HTTP 503"]) });

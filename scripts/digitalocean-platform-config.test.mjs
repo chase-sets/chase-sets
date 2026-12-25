@@ -2702,6 +2702,48 @@ describe("Platform Deploy staging recovery", () => {
     }
   });
 
+  it("reports a production rollback that stopped before writing its result as a failed rollback", () => {
+    const production = jobs["deploy-production"];
+    const rollbackStep = production.steps.find((step) => step.id === "production_rollback");
+    // The revocation check runs before the step writes any output, so its refusal leaves no result behind.
+    expect(rollbackStep.run.indexOf("agent-grant-revocation-release.mjs check-rollback")).toBeGreaterThan(-1);
+    expect(rollbackStep.run.indexOf("agent-grant-revocation-release.mjs check-rollback")).toBeLessThan(
+      rollbackStep.run.indexOf("GITHUB_OUTPUT"),
+    );
+    const target = "b".repeat(40);
+    const reported = (outcome, written = {}) => {
+      const steps = {
+        production_rollback: { outcome, outputs: new Proxy(written, { get: (outputs, key) => outputs[key] ?? "" }) },
+        rollback_target: { outputs: { last_known_good_commit: target } },
+      };
+      return Object.fromEntries(
+        ["rollback_result", "rollback_target_commit"].map((name) => [
+          name,
+          evalExpression(production.outputs[name], inputs, needs, steps),
+        ]),
+      );
+    };
+    const written = { result: "success", rollback_target_commit: target };
+    const cases = [
+      ["", {}, { rollback_result: "not-attempted", rollback_target_commit: "" }],
+      ["skipped", {}, { rollback_result: "not-attempted", rollback_target_commit: "" }],
+      ["failure", {}, { rollback_result: "failure", rollback_target_commit: target }],
+      ["cancelled", {}, { rollback_result: "failure", rollback_target_commit: target }],
+      ["success", written, { rollback_result: "success", rollback_target_commit: target }],
+      ["success", { ...written, result: "failure" }, { rollback_result: "failure", rollback_target_commit: target }],
+      ["failure", { ...written, result: "unknown" }, { rollback_result: "unknown", rollback_target_commit: target }],
+    ];
+    for (const [outcome, outputs, expected] of cases) {
+      const observed = reported(outcome, outputs);
+      expect(observed, `${outcome || "not reached"} ${JSON.stringify(outputs)}`).toEqual(expected);
+      const state = { ...needs, "deploy-production": jobResult("failure", observed) };
+      expect(admitted("notify-production-rollback-incident", inputs, state), outcome).toBe(
+        expected.rollback_result === "failure",
+      );
+      expect(admitted("notify-production-rollback-incident", recovery, state), outcome).toBe(false);
+    }
+  });
+
   it("preserves the default-off deploy, emergency, marker, decommission and CA branches", () => {
     expect(matrixEnvironments(inputs)).toEqual(["staging", "production"]);
     const omitted = { ...inputs, staging_recovery_only: undefined };
