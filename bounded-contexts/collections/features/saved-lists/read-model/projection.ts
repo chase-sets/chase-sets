@@ -172,7 +172,7 @@ export function buildSavedListProjectionHandlers(db: PgQueryable): ProjectorHand
            $10
          FROM collections_saved_list_lines
          WHERE list_id = $2
-         ON CONFLICT (line_id) DO UPDATE SET
+         ON CONFLICT (list_id, line_id) DO UPDATE SET
            catalog_item_id = EXCLUDED.catalog_item_id,
            product_id = EXCLUDED.product_id,
            selected_options = EXCLUDED.selected_options,
