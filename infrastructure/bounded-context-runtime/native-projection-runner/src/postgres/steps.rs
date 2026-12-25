@@ -9,6 +9,10 @@ use super::{
 };
 use chase_sets_platform_runtime::WorkerLeaseWork;
 use std::time::{Duration, Instant};
+use tokio_postgres::Client;
+
+/// Never sooner than another worker's claim has made it due since.
+const AGAIN: &str = "UPDATE platform_scheduled_runners SET next_run_at = greatest(next_run_at, now() + $2::bigint * interval '1 millisecond'), updated_at = now() WHERE runner_name = $1";
 
 /// The transactions of one pass, on the job's own context and on the others it
 /// names.
@@ -19,9 +23,18 @@ pub struct Steps<'a> {
     further: Vec<(&'static str, Session)>,
     active: &'a dyn Fn() -> bool,
     started: Instant,
+    again: Option<Duration>,
 }
 
 impl Steps<'_> {
+    /// Leaves this run unrecorded as completed, and the job due again no sooner than
+    /// in `wait`, for any worker. For work that a failure outside the database ended:
+    /// it says why in its `Done`, which an error cannot, and a job that runs every
+    /// second does not ask again every second.
+    pub fn again_in(&mut self, wait: Duration) {
+        self.again = Some(self.again.map_or(wait, |other| other.max(wait)));
+    }
+
     /// How long the pass has run.
     pub fn elapsed(&self) -> Duration {
         self.started.elapsed()
@@ -87,6 +100,15 @@ impl Steps<'_> {
         }
         result
     }
+}
+
+async fn put_off(control: &Client, name: &str, wait: Duration) -> Result<(), Error> {
+    let wait = i64::try_from(wait.as_millis()).map_err(|_| Error::State)?;
+    control
+        .execute(AGAIN, &[&name, &wait])
+        .await
+        .map(drop)
+        .map_err(|_| Error::Lease)
 }
 
 /// Why an item of a pass was not settled.
@@ -157,7 +179,8 @@ impl From<Tally> for Done {
 }
 
 /// One pass of `work`, claimed at most once in `interval_ms`. The pass is
-/// recorded as completed only when `work` succeeds.
+/// recorded as completed only when `work` succeeds and did not ask for another
+/// (`Steps::again_in`).
 ///
 /// `target` is the context the schedule names and `control` the control plane's;
 /// the host must have named every other one. `work` must end well within the
@@ -191,9 +214,13 @@ pub async fn run_steps_fenced(
                     further: Vec::new(),
                     active,
                     started: Instant::now(),
+                    again: None,
                 };
                 let done = work(&mut steps).await?;
-                complete(control, schedule.name).await?;
+                match steps.again {
+                    None => complete(control, schedule.name).await?,
+                    Some(wait) => put_off(control, schedule.name, wait).await?,
+                }
                 Ok(done)
             };
             match tokio::time::timeout(schedule.pass_timeout, pass).await {

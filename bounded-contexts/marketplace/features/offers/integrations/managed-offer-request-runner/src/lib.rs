@@ -58,27 +58,45 @@ pub enum Stop {
     Poison,
 }
 
-/// The work a changed Market Price asks for.
+/// Work asked for on a Product's managed offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub catalog_item: String,
     pub product: String,
-    /// The lowercase SHA-256 of the Product and the fact's id, so a fact that
-    /// is applied again names the same work.
+    /// The lowercase SHA-256 of the Product and what asked for it, so the same
+    /// cause names the same work again.
     pub work: String,
 }
 
 impl Request {
+    /// Work on a Product, asked for by the fact or recovery run `cause` names.
+    pub fn new(catalog_item: String, product: String, cause: &str) -> Self {
+        let identity = js::stringify(&json!([
+            { "catalogItemId": catalog_item, "productId": product },
+            cause,
+        ]));
+        Self {
+            work: hex(&Sha256::digest(identity.as_bytes())),
+            catalog_item,
+            product,
+        }
+    }
+
     pub fn stream(&self) -> String {
         format!("marketplace.offer-work-{}", self.work)
     }
 
-    /// `marketplace.offer.work-requested`, available from `now`.
+    /// `marketplace.offer.work-requested` for a changed price.
     pub fn payload(&self, now: &str) -> Value {
+        self.payload_of("reaction", now)
+    }
+
+    /// `marketplace.offer.work-requested` of a kind, available from `now`.
+    pub fn payload_of(&self, kind: &str, now: &str) -> Value {
         json!({
             "catalogItemId": self.catalog_item,
             "productId": self.product,
-            "kind": "reaction",
+            "kind": kind,
             "workId": self.work,
             "afterOfferId": "",
             "status": "pending",
@@ -99,15 +117,7 @@ pub fn request(row: &Fact) -> Result<Option<Request>, Stop> {
         _ => Err(Stop::Poison),
     };
     let (catalog_item, product) = (text("catalogItemId")?, text("productId")?);
-    let identity = js::stringify(&json!([
-        { "catalogItemId": catalog_item, "productId": product },
-        row.id,
-    ]));
-    Ok(Some(Request {
-        catalog_item,
-        product,
-        work: hex(&Sha256::digest(identity.as_bytes())),
-    }))
+    Ok(Some(Request::new(catalog_item, product, &row.id)))
 }
 
 fn hex(bytes: &[u8]) -> String {
