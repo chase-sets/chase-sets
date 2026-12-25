@@ -15,6 +15,7 @@ Fulfillment owns the physical execution of shipping and delivery.
 - Label purchase references
 - Tracking identifiers
 - A seller's corrected ship-to address for a channel order, kept beside the marketplace's address and no longer than it
+- Another label for a channel order that already has one, as a confirmed purchase of its own
 - Dispatch and in-transit status
 - Delivery, loss, return, and exception handling
 - Shipment cancellation before package preparation
@@ -91,6 +92,17 @@ Postage provider configuration and label smoke checks live in [Postage Operation
 Each feature owns its request endpoints, route tests, English catalog, and manifest contributions.
 The public `routes/` modules only re-export the feature routes; `context.source.mjs` composes the generated `context.json`.
 The context client and server compose the feature clients using the transport and request forwarding shared by all three features.
+
+## Channel Postage and the Native Host
+
+Another Label (see the glossary) is confirmed by one private fact on its postage batch's stream,
+`fulfillment.channel-postage-batch.confirmed-another`. Only the API reads that stream, and an API
+from before it refuses the request instead of buying. No projection or native runner reads the fact.
+
+The package another label ships as is not named by its order's record: its id is on the label's
+purchase (`packageId`). The native runners for channel records, order observations, tracking
+outcomes and label voids take a package's id as given, so none needs a change. A runner that ever
+derives a package from its record must read the purchase instead.
 
 ## Tests
 
