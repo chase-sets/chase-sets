@@ -5478,7 +5478,7 @@ async fn a_source_that_cannot_be_read_says_why_in_words_and_keeps_a_reason_it_do
         "The API host did not return push-wake status.",
         "so none of its work is listed",
         "The API host isn't set up to read it",
-        "for a reason this page has no words for.",
+        "The API gave its own reason, below.",
     ] {
         assert!(html.replace("&#39;", "'").contains(words), "{words}: {html}");
     }
