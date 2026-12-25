@@ -186,7 +186,7 @@ impl<'a> Target<'a> {
             .await
             .map_err(|_| Error::Recovery)?
             .map(|r| {
-                Ok(CheckpointRecoveryRow {
+                Ok::<_, Error>(CheckpointRecoveryRow {
                     last_global_position: r.try_get(0).map_err(|_| Error::Recovery)?,
                     recovery_global_position: r.try_get(1).map_err(|_| Error::Recovery)?,
                 })
