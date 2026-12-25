@@ -7,6 +7,10 @@ import type {
   SettlementWalletAdjustmentAccountDetailRow,
   SettlementWalletAdjustmentRow,
 } from "./features/wallets/read-model/wallet-adjustment-queries";
+import type {
+  SettlementPrepaidFundingCandidate,
+  SettlementPrepaidFundingCandidates,
+} from "./features/wallets/api/prepaid-funding-candidates";
 import type { WalletAdjustmentPreview } from "./features/wallets/api/wallet-adjustment-preview";
 import type {
   SettlementPayoutRow,
@@ -119,6 +123,7 @@ export type SettlementPayoutEmbeddedSession = Readonly<{
 
 export type SettlementPayoutSetupRefreshResult = MutationResult<SettlementPayoutReadinessRow>;
 
+export type { SettlementPrepaidFundingCandidate, SettlementPrepaidFundingCandidates };
 export type SettlementWalletAdjustment = SettlementWalletAdjustmentRow;
 export type SettlementWalletAdjustmentPreview = WalletAdjustmentPreview;
 export type SettlementWalletAdjustmentAccountDetail = SettlementWalletAdjustmentAccountDetailRow;
@@ -209,6 +214,15 @@ export function createSettlementApiClient({
     async listWalletEntries(query = ""): Promise<ListResponse<SettlementLedgerEntryRow>> {
       return parseJsonResponse(
         await client.wallet.entries.$get({
+          query: Object.fromEntries(new URLSearchParams(query)),
+          header: headers,
+        }),
+      );
+    },
+    /** One page of the account's own lots of added funds. Follow `next_cursor` with the same `revision`. */
+    async listPrepaidFundingCandidates(query = ""): Promise<SettlementPrepaidFundingCandidates> {
+      return parseJsonResponse(
+        await client.wallet["prepaid-funding-candidates"].$get({
           query: Object.fromEntries(new URLSearchParams(query)),
           header: headers,
         }),

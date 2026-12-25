@@ -517,6 +517,10 @@ export const settlementEnglishTranslations = {
   "settlement.features.wallets.api.route.dispute.hold.released": "Dispute hold released",
   "settlement.features.wallets.api.route.dispute.release.failed": "Dispute release failed.",
   "settlement.features.wallets.api.route.forbidden": "Forbidden.",
+  "settlement.features.wallets.api.route.prepaid.funding.candidates.changed":
+    "Your balance changed while this list was loading. Load it again from the start.",
+  "settlement.features.wallets.api.route.prepaid.funding.candidates.invalid": "This page of added funds is not valid.",
+  "settlement.features.wallets.api.route.prepaid.funding.not.found": "These funds are not in your balance yet.",
   "settlement.features.wallets.api.route.refund.debit.failed": "Refund debit failed.",
   "settlement.features.wallets.api.route.seller.refund.adjustment": "Seller refund adjustment",
   "settlement.features.wallets.api.wallet-adjustment-route.account.not-found": "Wallet account not found.",

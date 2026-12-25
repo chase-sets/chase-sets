@@ -1,8 +1,27 @@
 import { parseTypedIdBoundary, TypedIdBoundaryDomainError } from "@chase-sets/http/typed-id";
 import { t } from "@chase-sets/localization";
+import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { Hono } from "hono";
 import type { SettlementApiEnv } from "../../../api";
+import {
+  findPrepaidFundingCandidate,
+  pagePrepaidFundingCandidates,
+  PREPAID_FUNDING_CANDIDATES_PAGE_LIMIT,
+  type PrepaidFundingCandidatesRequest,
+} from "./prepaid-funding-candidates";
 import type { WalletServices } from "./runtime";
+
+/** A cursor travels with the revision its first page answered; one without the other is refused. */
+function prepaidFundingCandidatesRequest(
+  query: Readonly<Record<string, string | undefined>>,
+): PrepaidFundingCandidatesRequest | null {
+  const whole = (value: string) => (/^\d{1,15}$/.test(value) ? Number(value) : null);
+  const limit = whole(query.limit ?? String(PREPAID_FUNDING_CANDIDATES_PAGE_LIMIT));
+  if (!limit || limit > PREPAID_FUNDING_CANDIDATES_PAGE_LIMIT) return null;
+  if (query.after === undefined && query.revision === undefined) return { limit };
+  const revision = whole(query.revision ?? "");
+  return query.after && revision !== null ? { limit, after: { fundingId: query.after, revision } } : null;
+}
 
 function requireWalletAccess(
   c: {
@@ -59,6 +78,61 @@ export function createWalletRoutes(services: WalletServices) {
     const wallet = await services.getWallet(access.actor.accountId);
     // One figure a page can offer for a purchase, so it never adds balances up itself.
     return c.json({ ...wallet, spendable_balance_amount: await services.getSpendableBalanceAmount(wallet) });
+  });
+
+  /** Every lot of added funds the caller's own wallet holds, page by page. See `pagePrepaidFundingCandidates`. */
+  app.get("/wallet/prepaid-funding-candidates", async (c) => {
+    const access = requireWalletAccess(c, "payouts.view");
+    if (access.response) {
+      return access.response;
+    }
+    const request = prepaidFundingCandidatesRequest(c.req.query());
+    const result = request
+      ? pagePrepaidFundingCandidates(await services.getPrepaidFundingLots(access.actor.accountId as AccountId), request)
+      : ({ outcome: "unknown-cursor" } as const);
+    if (result.outcome === "page") return c.json(result.page);
+    return result.outcome === "changed"
+      ? c.json(
+          {
+            error: {
+              code: "prepaid_funding_candidates_changed",
+              message: t("settlement.features.wallets.api.route.prepaid.funding.candidates.changed"),
+            },
+          },
+          409,
+        )
+      : c.json(
+          {
+            error: {
+              code: "prepaid_funding_candidates_invalid",
+              message: t("settlement.features.wallets.api.route.prepaid.funding.candidates.invalid"),
+            },
+          },
+          400,
+        );
+  });
+
+  /** One of the caller's own lots. Not found means the wallet does not hold that funding yet. */
+  app.get("/wallet/prepaid-funding-candidates/:fundingId", async (c) => {
+    const access = requireWalletAccess(c, "payouts.view");
+    if (access.response) {
+      return access.response;
+    }
+    const lot = findPrepaidFundingCandidate(
+      await services.getPrepaidFundingLots(access.actor.accountId as AccountId),
+      c.req.param("fundingId"),
+    );
+    return lot
+      ? c.json(lot)
+      : c.json(
+          {
+            error: {
+              code: "not_found",
+              message: t("settlement.features.wallets.api.route.prepaid.funding.not.found"),
+            },
+          },
+          404,
+        );
   });
 
   /**

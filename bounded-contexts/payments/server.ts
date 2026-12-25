@@ -1,4 +1,8 @@
-export type { WalletFundingServices, WalletFundingEligibilityResolver } from "./features/wallet-funding/api/runtime";
+export type {
+  PrepaidBalanceSwitch,
+  WalletFundingServices,
+  WalletFundingEligibilityResolver,
+} from "./features/wallet-funding/api/runtime";
 export { createPaymentProcessorGateway } from "./support/runtime-support/provider-binding";
 export { walletFundingLimitsPolicy } from "./features/wallet-funding/api/limits-policy";
 export { cardAuthenticationPolicy } from "./features/payments/domain/card-authentication-policy";

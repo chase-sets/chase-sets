@@ -24,7 +24,11 @@ import {
   createMobileMessageAdapters,
   createPlatformEmailNotificationAdapter,
 } from "@chase-sets/notifications/server";
-import { createPaymentProcessorGateway, type PrepaidRefundAuthority } from "@chase-sets/payments/server";
+import {
+  createPaymentProcessorGateway,
+  type PrepaidBalanceSwitch,
+  type PrepaidRefundAuthority,
+} from "@chase-sets/payments/server";
 import { createPostageLabelProvider } from "./postage-provider-binding";
 import {
   aliasSearchContributionEnabled,
@@ -58,6 +62,7 @@ import {
   createSettlementOperationsRecorder,
   createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
+  createSettlementPrepaidBalanceSwitch,
   createSettlementPrepaidRefundAuthority,
   type MarketplaceLabelPostageActivation,
 } from "@chase-sets/settlement/server";
@@ -397,7 +402,11 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
       ...(pools.settlement
         ? ({
             prepaidRefundAuthority: createSettlementPrepaidRefundAuthority(pools.settlement),
-          } satisfies Readonly<{ prepaidRefundAuthority: PrepaidRefundAuthority }>)
+            prepaidBalanceSwitch: createSettlementPrepaidBalanceSwitch(),
+          } satisfies Readonly<{
+            prepaidRefundAuthority: PrepaidRefundAuthority;
+            prepaidBalanceSwitch: PrepaidBalanceSwitch;
+          }>)
         : {}),
       ...({
         postagePolicyResolver: () => getActivePolicy(pools.ordering),

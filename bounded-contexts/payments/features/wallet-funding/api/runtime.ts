@@ -6,20 +6,25 @@ import { createProjectionHandlerSet } from "@chase-sets/event-core/projector";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { PaymentWebhookTransaction } from "../../payments/api/webhook-transaction";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
-import type { PaymentProcessorGateway, PaymentProcessorWebhookEvent } from "@chase-sets/payment-processing";
+import type {
+  PaymentProcessorGateway,
+  PaymentProcessorWebhookEvent,
+  ProcessorPaymentReconciliationResult,
+} from "@chase-sets/payment-processing";
 import type { CheckoutProcessingFeePolicyResolver } from "../../payments/api/checkout-processing-fee-policy-resolver";
 import {
   MarketplaceCheckoutFeePolicyUnavailableError,
   quoteMarketplaceCheckoutFee,
 } from "../../payments/api/marketplace-checkout-fee-policy";
 import { getSavedCheckoutInstrument } from "../../payments/read-model/queries";
-import { compareMoney, normalizeMoneyAmount } from "../../../support/runtime-support/common";
+import { compareMoney, normalizeMoneyAmount, PaymentsDomainError } from "../../../support/runtime-support/common";
 import { buildWalletFundingProjectionHandlers } from "../read-model/projection";
 import {
   fundingIdForProcessorReference,
   listWalletFundings,
   releaseWalletFundingCreation,
   reserveWalletFundingCreation,
+  walletFundingRemainingAmount,
 } from "../read-model/queries";
 import {
   decideWalletFunding,
@@ -45,11 +50,42 @@ export interface WalletFundingEligibilityResolver {
     accountId: AccountId,
   ): Promise<Readonly<{ goodStanding: boolean; paymentsTerms: "not-active" | "accepted" | "unaccepted" }>>;
 }
+/**
+ * Settlement's answer to whether it will hold a captured funding as Prepaid Balance now. Money taken
+ * while it will not is charged to the card and shown nowhere, so without a bound switch, or while it
+ * answers no, Payments quotes and charges nothing.
+ */
+export interface PrepaidBalanceSwitch {
+  acceptsFunding(): boolean;
+}
+export type WalletFundingAvailability =
+  | Readonly<{
+      available: true;
+      currencyCode: "usd";
+      minimumAmount: string;
+      maximumAmount: string;
+      rollingRemainingAmount: string;
+    }>
+  | Readonly<{ available: false; reason: string }>;
+/**
+ * What the card processor says about a funding now. `ready` and `declined` can be paid on the same
+ * payment, `unavailable` could be but may not be offered, `closed` never charges, and `unknown`
+ * means nobody could tell, so it must not be described as unpaid.
+ */
+export type WalletFundingPaymentState =
+  | "ready"
+  | "declined"
+  | "processing"
+  | "captured"
+  | "closed"
+  | "unavailable"
+  | "unknown";
 export type WalletFundingRuntimeDeps = Readonly<{
   eventStore: EventStore;
   pool: PgTransactionalPool;
   processorGateway: PaymentProcessorGateway;
   prepaidRefundAuthority?: PrepaidRefundAuthority;
+  prepaidBalanceSwitch?: PrepaidBalanceSwitch;
   walletFundingEligibilityResolver?: WalletFundingEligibilityResolver;
   checkoutProcessingFeePolicyResolver?: CheckoutProcessingFeePolicyResolver;
   resolveLimits?: () => Promise<WalletFundingLimits>;
@@ -102,10 +138,36 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
   const now = () => (deps.now?.() ?? new Date()).toISOString();
   const authority = deps.prepaidRefundAuthority ?? unavailablePrepaidRefundAuthority;
   const { command, stateFor } = walletFundingAggregate(deps.eventStore);
-  async function eligible(input: CreateWalletFundingInput) {
-    const limits = decodeWalletFundingLimits(
-      await (deps.resolveLimits?.() ?? Promise.resolve(defaultWalletFundingLimits)),
+  const currentLimits = async () =>
+    decodeWalletFundingLimits(await (deps.resolveLimits?.() ?? Promise.resolve(defaultWalletFundingLimits)));
+  /** Refuses unless this account may pay for a funding now, whatever the amount. */
+  async function requireFundingOpen(accountId: AccountId) {
+    fundingRule(deps.prepaidBalanceSwitch?.acceptsFunding() === true, "funding_prepaid_balance_off");
+    const env = deps.environment ?? process.env;
+    const production =
+      env.DEPLOYMENT_ENVIRONMENT === "production" || (!env.DEPLOYMENT_ENVIRONMENT && env.NODE_ENV === "production");
+    if (production) {
+      fundingRule(
+        env.PRODUCTION_WALLET_FUNDING_APPROVED === "true" && Boolean(env.PRODUCTION_WALLET_FUNDING_REFERENCE?.trim()),
+        "funding_production_not_approved",
+      );
+      const allowlist =
+        env.PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST?.split(",")
+          .map((s) => s.trim())
+          .filter(Boolean) ?? [];
+      fundingRule(allowlist.length === 0 || allowlist.includes(accountId), "funding_account_not_allowlisted");
+    }
+    fundingRule(deps.walletFundingEligibilityResolver, "funding_identity_unavailable");
+    const eligibility = await deps.walletFundingEligibilityResolver.resolve(accountId);
+    fundingRule(eligibility.goodStanding === true, "funding_account_not_in_good_standing");
+    fundingRule(!production || eligibility.paymentsTerms !== "not-active", "funding_payments_terms_not_active");
+    fundingRule(
+      eligibility.paymentsTerms === "not-active" || eligibility.paymentsTerms === "accepted",
+      "funding_payments_terms_required",
     );
+  }
+  async function eligible(input: CreateWalletFundingInput) {
+    const limits = await currentLimits();
     fundingRule(
       limits.allowedCurrencies.some((c) => c === input.currencyCode),
       "funding_currency_not_allowed",
@@ -116,26 +178,93 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
     );
     fundingRule(compareMoney(input.requestedAmount, limits.minimumAmount) >= 0, "funding_below_minimum");
     fundingRule(compareMoney(input.requestedAmount, limits.maximumAmount) <= 0, "funding_above_maximum");
-    const env = deps.environment ?? process.env;
-    if (env.DEPLOYMENT_ENVIRONMENT === "production" || (!env.DEPLOYMENT_ENVIRONMENT && env.NODE_ENV === "production")) {
-      fundingRule(
-        env.PRODUCTION_WALLET_FUNDING_APPROVED === "true" && Boolean(env.PRODUCTION_WALLET_FUNDING_REFERENCE?.trim()),
-        "funding_production_not_approved",
-      );
-      const allowlist =
-        env.PRODUCTION_WALLET_FUNDING_ACCOUNT_ALLOWLIST?.split(",")
-          .map((s) => s.trim())
-          .filter(Boolean) ?? [];
-      fundingRule(allowlist.length === 0 || allowlist.includes(input.accountId), "funding_account_not_allowlisted");
-    }
-    fundingRule(deps.walletFundingEligibilityResolver, "funding_identity_unavailable");
-    const eligibility = await deps.walletFundingEligibilityResolver.resolve(input.accountId);
-    fundingRule(eligibility.goodStanding === true, "funding_account_not_in_good_standing");
-    fundingRule(
-      eligibility.paymentsTerms === "not-active" || eligibility.paymentsTerms === "accepted",
-      "funding_payments_terms_required",
-    );
+    await requireFundingOpen(input.accountId);
     return limits;
+  }
+  /**
+   * Asks the processor about an unpaid funding and records what it says. With `close`, one that can
+   * still be paid is cancelled first. Null means the processor knows no such payment.
+   */
+  async function observeProvider(
+    fundingId: WalletFundingId,
+    state: WalletFundingState,
+    close: boolean,
+    context: EventStoreContext,
+  ): Promise<ProcessorPaymentReconciliationResult | null> {
+    const result = state.processorPaymentReference
+      ? await deps.processorGateway.retrievePaymentResult(state.processorPaymentReference)
+      : await deps.processorGateway.retrievePaymentResultByPaymentId?.(fundingId);
+    if (!result) return null;
+    await command(
+      fundingId,
+      {
+        type: "RecordCreated",
+        processorPaymentReference: result.processorPaymentReference,
+        processorRedirectUrl: null,
+      },
+      context,
+    );
+    let outcome = result.outcome;
+    let cancelled = outcome === "cancelled";
+    if ((outcome === "pending" || outcome === "failed") && close) {
+      const cancellation = await deps.processorGateway.cancelPayment(result.processorPaymentReference, {
+        kind: "ungoverned",
+      });
+      cancelled = cancellation.outcome === "cancelled";
+      outcome = cancelled ? "failed" : cancellation.outcome;
+    }
+    if (outcome !== "pending" && outcome !== "unknown") {
+      const observed = await command(
+        fundingId,
+        {
+          type: "ObserveFunding",
+          outcome,
+          processorPaymentReference: result.processorPaymentReference,
+          at: now(),
+          ...(cancelled && outcome === "failed" ? { reason: "stale_pending" as const } : {}),
+        },
+        context,
+      );
+      if (!observed.state.capturedAt && cancelled) await releaseWalletFundingCreation(deps.pool, fundingId);
+    }
+    return result;
+  }
+  async function ownFunding(accountId: AccountId, fundingId: WalletFundingId) {
+    const state = await stateFor(fundingId);
+    return state.quote?.accountId === accountId ? state : null;
+  }
+  async function currentPayment(
+    accountId: AccountId,
+    fundingId: WalletFundingId,
+    state: WalletFundingState,
+    context: EventStoreContext,
+  ): Promise<Readonly<{ state: WalletFundingPaymentState; processorClientSecret?: string; publishableKey?: string }>> {
+    if (state.capturedAt) return { state: "captured" };
+    if (state.status === "cancelled") return { state: "closed" };
+    if (!state.submissionClaimed && !state.processorPaymentReference)
+      return { state: state.status === "failed" ? "closed" : "unknown" };
+    const result = await observeProvider(fundingId, state, false, context);
+    if (!result || result.outcome === "unknown") return { state: "unknown" };
+    if (result.outcome === "captured") return { state: "captured" };
+    if (result.outcome === "cancelled") return { state: "closed" };
+    if (result.outcome === "authorized" || result.processorStatus === "processing") return { state: "processing" };
+    try {
+      await requireFundingOpen(accountId);
+    } catch (error) {
+      if (error instanceof PaymentsDomainError) return { state: "unavailable" };
+      throw error;
+    }
+    const session = await deps.processorGateway.retrieveWalletFundingConfirmation?.(
+      fundingId,
+      result.processorPaymentReference,
+    );
+    const { publishableKey } = deps.processorGateway.getPublicConfiguration();
+    if (!session?.processorClientSecret || !publishableKey) return { state: "unknown" };
+    return {
+      state: result.outcome === "failed" ? "declined" : "ready",
+      processorClientSecret: session.processorClientSecret,
+      publishableKey,
+    };
   }
   async function settle(fundingId: WalletFundingId, refundId: string, context: EventStoreContext) {
     const state = await stateFor(fundingId);
@@ -291,6 +420,55 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       }),
     ],
     list: (accountId: AccountId) => listWalletFundings(deps.pool, accountId),
+    /** Whether this account can add funds now, and how much. The same rules refuse a quote or a charge. */
+    async availability(accountId: AccountId): Promise<WalletFundingAvailability> {
+      try {
+        await requireFundingOpen(accountId);
+        const limits = await currentLimits();
+        fundingRule(limits.allowedCurrencies.length > 0, "funding_currency_not_allowed");
+        fundingRule(limits.allowedMethods.length > 0, "funding_method_not_allowed");
+        const remaining = await walletFundingRemainingAmount(deps.pool, accountId, limits);
+        fundingRule(compareMoney(remaining, limits.minimumAmount) >= 0, "funding_rolling_limit_exceeded");
+        return {
+          available: true,
+          currencyCode: "usd",
+          minimumAmount: limits.minimumAmount,
+          maximumAmount: compareMoney(remaining, limits.maximumAmount) < 0 ? remaining : limits.maximumAmount,
+          rollingRemainingAmount: remaining,
+        };
+      } catch (error) {
+        if (error instanceof PaymentsDomainError) return { available: false, reason: error.code };
+        throw error;
+      }
+    },
+    /** One of the account's own fundings as recorded, or null. Asks the processor nothing. */
+    get: ownFunding,
+    /**
+     * Asks the processor about one of the account's own fundings, records the answer, and returns what
+     * Stripe's card fields need while it can still be paid. It never creates a payment.
+     */
+    async check(accountId: AccountId, fundingId: WalletFundingId, context: EventStoreContext) {
+      const before = await ownFunding(accountId, fundingId);
+      if (!before) return null;
+      let payment: Awaited<ReturnType<typeof currentPayment>>;
+      try {
+        payment = await currentPayment(accountId, fundingId, before, context);
+      } catch {
+        payment = { state: "unknown" };
+      }
+      const funding = await stateFor(fundingId);
+      const { processorClientSecret, publishableKey } = payment;
+      return {
+        funding,
+        status: funding.status,
+        // A webhook may have recorded the capture while the processor was being asked.
+        paymentState: funding.capturedAt ? ("captured" as const) : payment.state,
+        confirmation:
+          !funding.capturedAt && processorClientSecret && publishableKey
+            ? { processorClientSecret, publishableKey }
+            : null,
+      };
+    },
     async create(input: CreateWalletFundingInput, context: EventStoreContext) {
       const requestedAmount = normalizeMoneyAmount(input.requestedAmount, { fieldName: "Requested amount" });
       const limits = await eligible({ ...input, requestedAmount });
@@ -306,7 +484,11 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
         },
         policy.value,
       );
-      if (!input.quoteFingerprint) return { outcome: "quoted" as const, quote };
+      if (!input.quoteFingerprint) {
+        const remaining = await walletFundingRemainingAmount(deps.pool, input.accountId, limits);
+        fundingRule(compareMoney(requestedAmount, remaining) <= 0, "funding_rolling_limit_exceeded");
+        return { outcome: "quoted" as const, quote };
+      }
       if (input.quoteFingerprint !== quote.quote_fingerprint) return { outcome: "fee_quote_stale" as const, quote };
       const saved = input.savedInstrumentId
         ? await getSavedCheckoutInstrument(deps.pool, {
@@ -575,7 +757,10 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
             note(fundingId, "funding-intent-missing");
             continue;
           }
-          const stale = Date.parse(now()) - Date.parse(state.quote.quotedAt) > 24 * 60 * 60 * 1000;
+          // Once Settlement stops holding added funds, an open card form must not charge for them.
+          const stale =
+            Date.parse(now()) - Date.parse(state.quote.quotedAt) > 24 * 60 * 60 * 1000 ||
+            deps.prepaidBalanceSwitch?.acceptsFunding() === false;
           if (stale && !state.submissionClaimed && state.status === "quoted") {
             state = (await command(fundingId, { type: "FailUnsubmitted", at: now() }, context)).state;
           }
@@ -590,43 +775,8 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
             state.status !== "cancelled" &&
             (state.submissionClaimed || state.processorPaymentReference)
           ) {
-            const result = state.processorPaymentReference
-              ? await deps.processorGateway.retrievePaymentResult(state.processorPaymentReference)
-              : await deps.processorGateway.retrievePaymentResultByPaymentId?.(fundingId);
-            if (result) {
-              await command(
-                fundingId,
-                {
-                  type: "RecordCreated",
-                  processorPaymentReference: result.processorPaymentReference,
-                  processorRedirectUrl: null,
-                },
-                context,
-              );
-              let outcome = result.outcome;
-              let cancelled = outcome === "cancelled";
-              if ((outcome === "pending" || outcome === "failed") && stale) {
-                const cancellation = await deps.processorGateway.cancelPayment(result.processorPaymentReference, {
-                  kind: "ungoverned",
-                });
-                cancelled = cancellation.outcome === "cancelled";
-                outcome = cancelled ? "failed" : cancellation.outcome;
-              }
-              if (outcome !== "pending" && outcome !== "unknown") {
-                const observed = await command(
-                  fundingId,
-                  {
-                    type: "ObserveFunding",
-                    outcome,
-                    processorPaymentReference: result.processorPaymentReference,
-                    at: now(),
-                    ...(cancelled && outcome === "failed" ? { reason: "stale_pending" as const } : {}),
-                  },
-                  context,
-                );
-                if (!observed.state.capturedAt && cancelled) await releaseWalletFundingCreation(deps.pool, fundingId);
-              }
-            } else note(fundingId, "funding-provider-outcome-unknown");
+            if (!(await observeProvider(fundingId, state, stale, context)))
+              note(fundingId, "funding-provider-outcome-unknown");
           }
           state = await stateFor(fundingId);
           for (const operation of Object.values(state.refunds)) {

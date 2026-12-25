@@ -67,6 +67,7 @@ import {
   type WalletPrepaidRefundReservation,
 } from "../domain/prepaid";
 import { isPrepaidBalanceEnabled, PREPAID_BALANCE_OFF_MESSAGE } from "./prepaid-balance-setting";
+import type { WalletPrepaidFundingLots } from "./prepaid-funding-candidates";
 import {
   SettlementDomainError,
   compareMoney,
@@ -343,6 +344,8 @@ export type WalletServices = Readonly<{
    * stream, for an operator looking at one account.
    */
   getPrepaidBalance: (accountId: AccountId) => Promise<WalletPrepaidBalanceDetail>;
+  /** The same read with the wallet version it was made at, for a reader that needs every lot. */
+  getPrepaidFundingLots: (accountId: AccountId) => Promise<WalletPrepaidFundingLots>;
   /** Lists what an operator still has to look at across accounts. See `listOpenPrepaidItems`. */
   listOpenPrepaidItems: (params?: Readonly<{ limit?: number; offset?: number }>) => Promise<SettlementOpenPrepaidItems>;
   /**
@@ -503,6 +506,37 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       }
     }
     throw new SettlementDomainError("Prepaid balance change did not converge.");
+  }
+
+  async function loadPrepaidFundingLots(accountId: AccountId): Promise<WalletPrepaidFundingLots> {
+    const { state, version } = await repository.load(`settlement.wallet-${accountId}`);
+    return {
+      revision: version,
+      detail: {
+        accountId,
+        currencyCode: state.currencyCode,
+        prepaidBalanceAmount: state.prepaidBalanceAmount,
+        lots: state.prepaidLots.map((lot) => {
+          const unreserved = prepaidLotUnreservedAmount(state, lot);
+          const disputed = state.prepaidDisputes.some((dispute) => dispute.fundingId === lot.fundingId);
+          return {
+            ...lot,
+            remainingAmount: prepaidLotRemainingAmount(lot),
+            heldAmount: prepaidLotHeldAmount(state, lot.fundingId),
+            reservedForRefundAmount: prepaidLotReservedAmount(state, lot.fundingId),
+            spendableAmount: hasPendingPrepaidDispute(state, lot.fundingId) ? "0.00" : unreserved,
+            refundableAmount: disputed
+              ? "0.00"
+              : compareMoney(unreserved, prepaidRefundableAmount(state)) <= 0
+                ? unreserved
+                : prepaidRefundableAmount(state),
+          };
+        }),
+        refundReservations: state.prepaidRefundReservations,
+        disputes: state.prepaidDisputes,
+        refundExceptions: state.prepaidRefundExceptions,
+      },
+    };
   }
 
   /**
@@ -883,32 +917,9 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       return walletSpendableBalanceAmount(state);
     },
     async getPrepaidBalance(accountId) {
-      const { state } = await repository.load(`settlement.wallet-${accountId}`);
-      return {
-        accountId,
-        currencyCode: state.currencyCode,
-        prepaidBalanceAmount: state.prepaidBalanceAmount,
-        lots: state.prepaidLots.map((lot) => {
-          const unreserved = prepaidLotUnreservedAmount(state, lot);
-          const disputed = state.prepaidDisputes.some((dispute) => dispute.fundingId === lot.fundingId);
-          return {
-            ...lot,
-            remainingAmount: prepaidLotRemainingAmount(lot),
-            heldAmount: prepaidLotHeldAmount(state, lot.fundingId),
-            reservedForRefundAmount: prepaidLotReservedAmount(state, lot.fundingId),
-            spendableAmount: hasPendingPrepaidDispute(state, lot.fundingId) ? "0.00" : unreserved,
-            refundableAmount: disputed
-              ? "0.00"
-              : compareMoney(unreserved, prepaidRefundableAmount(state)) <= 0
-                ? unreserved
-                : prepaidRefundableAmount(state),
-          };
-        }),
-        refundReservations: state.prepaidRefundReservations,
-        disputes: state.prepaidDisputes,
-        refundExceptions: state.prepaidRefundExceptions,
-      };
+      return (await loadPrepaidFundingLots(accountId)).detail;
     },
+    getPrepaidFundingLots: loadPrepaidFundingLots,
     projectors: [
       createProjectionHandlerSet({
         projectionName: "settlement-wallet-projection",

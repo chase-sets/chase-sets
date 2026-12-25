@@ -3,7 +3,34 @@ import { createMiddleware } from "hono/factory";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
 import { createId, parseStrictTypedUlid, parseTypedId } from "@chase-sets/primitives/typed-ids";
 import { PaymentsDomainError } from "../../../support/runtime-support/common";
+import type { WalletFundingState } from "../domain/domain";
 import type { WalletFundingServices } from "./runtime";
+
+function fundingView(fundingId: string, state: WalletFundingState) {
+  return {
+    fundingId,
+    ...state.quote,
+    status: state.status,
+    refundedAmount: state.refundedAmount,
+    capturedAt: state.capturedAt,
+    refundAttention: state.refundAttention ?? [],
+    refunds: Object.values(state.refunds).map((refund) => ({
+      refundId: refund.refundId,
+      amount: refund.amount,
+      status: refund.status,
+      exception: refund.exception,
+      updatedAt: refund.updatedAt,
+    })),
+  };
+}
+
+function fundingIdParam(value: string) {
+  try {
+    return parseStrictTypedUlid(value, "wfp");
+  } catch {
+    return null;
+  }
+}
 
 export function createWalletFundingRoutes(services: WalletFundingServices) {
   const app = new Hono<AuthenticatedApiEnv>();
@@ -18,23 +45,16 @@ export function createWalletFundingRoutes(services: WalletFundingServices) {
   app.use("/wallet-fundings/*", requireAccess);
   app.get("/wallet-fundings", async (c) => {
     const items = await services.list(parseTypedId(c.get("actor")!.accountId, "acc"));
-    return c.json({
-      items: items.map(({ funding_id, state }) => ({
-        fundingId: funding_id,
-        ...state.quote,
-        status: state.status,
-        refundedAmount: state.refundedAmount,
-        capturedAt: state.capturedAt,
-        refundAttention: state.refundAttention ?? [],
-        refunds: Object.values(state.refunds).map((refund) => ({
-          refundId: refund.refundId,
-          amount: refund.amount,
-          status: refund.status,
-          exception: refund.exception,
-          updatedAt: refund.updatedAt,
-        })),
-      })),
-    });
+    return c.json({ items: items.map(({ funding_id, state }) => fundingView(funding_id, state)) });
+  });
+  app.get("/wallet-fundings/availability", async (c) =>
+    c.json(await services.availability(parseTypedId(c.get("actor")!.accountId, "acc"))),
+  );
+  app.get("/wallet-fundings/:fundingId", async (c) => {
+    const fundingId = fundingIdParam(c.req.param("fundingId"));
+    const state = fundingId && (await services.get(parseTypedId(c.get("actor")!.accountId, "acc"), fundingId));
+    if (!fundingId || !state) return c.json({ error: { code: "funding_not_found" } }, 404);
+    return c.json(fundingView(fundingId, state));
   });
   app.post("/wallet-fundings", async (c) => {
     try {
@@ -76,6 +96,20 @@ export function createWalletFundingRoutes(services: WalletFundingServices) {
         400,
       );
     }
+  });
+  app.post("/wallet-fundings/:fundingId/check", async (c) => {
+    const context = c.get("context");
+    if (!context) return c.json({ error: { code: "authentication_required" } }, 401);
+    const fundingId = fundingIdParam(c.req.param("fundingId"));
+    const checked =
+      fundingId && (await services.check(parseTypedId(c.get("actor")!.accountId, "acc"), fundingId, context));
+    if (!fundingId || !checked) return c.json({ error: { code: "funding_not_found" } }, 404);
+    c.header("Cache-Control", "no-store");
+    return c.json({
+      ...fundingView(fundingId, checked.funding),
+      paymentState: checked.paymentState,
+      confirmation: checked.confirmation,
+    });
   });
   app.post("/wallet-fundings/:fundingId/refunds", async (c) => {
     try {

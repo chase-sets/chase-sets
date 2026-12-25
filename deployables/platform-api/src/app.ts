@@ -122,6 +122,7 @@ import {
   createPaymentsUcpPublicHandoff,
   preflightPaymentStart,
   type PaymentsServices,
+  type PrepaidBalanceSwitch,
   type PrepaidRefundAuthority,
   type WalletFundingEligibilityResolver,
 } from "@chase-sets/payments/server";
@@ -159,6 +160,7 @@ import {
   createSellerCheckoutRiskReader,
   createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
+  createSettlementPrepaidBalanceSwitch,
   createSettlementPrepaidRefundAuthority,
   createMountedSettlementPayoutReviewHoldPort,
   createSettlementPublicPolicySources,
@@ -582,11 +584,15 @@ export function createPlatformApiHost(
           } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding }>)
         : {}),
       // Settlement's wallet stream is the only authority for refunding added funds to a card. Without
-      // a Settlement database Payments keeps its own default, which refuses every refund.
+      // a Settlement database Payments keeps its own defaults, which refuse every refund and funding.
       ...(settlementPool
         ? ({
             prepaidRefundAuthority: createSettlementPrepaidRefundAuthority(settlementPool),
-          } satisfies Readonly<{ prepaidRefundAuthority: PrepaidRefundAuthority }>)
+            prepaidBalanceSwitch: createSettlementPrepaidBalanceSwitch(),
+          } satisfies Readonly<{
+            prepaidRefundAuthority: PrepaidRefundAuthority;
+            prepaidBalanceSwitch: PrepaidBalanceSwitch;
+          }>)
         : {}),
       ...(walletFundingEligibilityResolver ? { walletFundingEligibilityResolver } : {}),
       ...(checkoutProcessingFeePolicyResolver ? { checkoutProcessingFeePolicyResolver } : {}),
