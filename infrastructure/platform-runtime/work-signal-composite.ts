@@ -1,5 +1,6 @@
 import {
   isTransactionPooledPgPool,
+  POSTGRES_NOTIFY_MAX_PAYLOAD_BYTES,
   type PgPoolClient,
   type PgQueryable,
   type PgTransactionalPool,
@@ -46,6 +47,11 @@ export type EmitPostgresWorkSignalNotificationInput<TPayload extends WorkSignalP
   channel: string;
   envelope: CreateWorkSignalEnvelopeInput<TPayload> | WorkSignalEnvelope<TPayload>;
   maxPayloadBytes?: number;
+  /**
+   * What an envelope that cannot be sent does. "skip" drops the notice before any SQL, for writers whose readers also
+   * poll. A failed NOTIFY always throws: it has ended the caller's transaction, so hiding it would lose the write.
+   */
+  onPayloadRejected?: "throw" | "skip";
   now?: () => Date;
   observer?: Pick<WorkSignalObserver, "notificationEmitted" | "payloadRejected">;
 }>;
@@ -182,6 +188,7 @@ export async function emitPostgresWorkSignalNotification<TPayload extends WorkSi
       kind: envelope.kind,
       reason: error instanceof Error ? error.message : String(error),
     });
+    if (input.onPayloadRejected === "skip") return;
     throw error;
   }
 
@@ -200,7 +207,10 @@ export function serializeWorkSignalEnvelope(
 ): string {
   assertSafeWorkSignalEnvelope(envelope);
   const serialized = JSON.stringify(envelope);
-  const maxPayloadBytes = Math.max(1, Math.floor(options.maxPayloadBytes ?? POSTGRES_WORK_SIGNAL_MAX_PAYLOAD_BYTES));
+  const maxPayloadBytes = Math.min(
+    POSTGRES_NOTIFY_MAX_PAYLOAD_BYTES,
+    Math.max(1, Math.floor(options.maxPayloadBytes ?? POSTGRES_WORK_SIGNAL_MAX_PAYLOAD_BYTES)),
+  );
   const payloadBytes = byteLengthUtf8(serialized);
 
   if (payloadBytes > maxPayloadBytes) {
