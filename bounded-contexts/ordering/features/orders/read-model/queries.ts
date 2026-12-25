@@ -689,7 +689,24 @@ export type PaymentDeadlineCancellationCandidate = PaymentDeadlineCursor &
   Readonly<{
     buyer_account_id: string;
     payment_id: string | null;
+    /** Ordering received a capture for the order and has not applied it yet. */
+    capture_received: boolean;
   }>;
+
+const pastDeadlineCandidateSelect = `SELECT
+       page.order_id,
+       page.buyer_account_id,
+       payment_deadline.payment_id,
+       COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at)::text AS payment_deadline_at,
+       EXISTS (
+         SELECT 1 FROM ordering_payment_capture_inputs AS capture
+         WHERE capture.buyer_account_id = page.buyer_account_id AND capture.order_ids ? page.order_id
+       ) AS capture_received
+     FROM ordering_order_pages AS page
+     LEFT JOIN ordering_payment_deadline_inputs AS payment_deadline
+       ON payment_deadline.order_id = page.order_id
+     WHERE page.status = 'pending-payment'
+       AND COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at) <= $1::timestamptz`;
 
 export async function listPendingPaymentOrdersPastDeadline(
   db: PgQueryable,
@@ -699,23 +716,10 @@ export async function listPendingPaymentOrdersPastDeadline(
 > {
   const limit = Math.max(1, Math.min(params.limit ?? 100, 500));
   const result = await db.query<PaymentDeadlineCancellationCandidate>(
-    `SELECT
-       page.order_id,
-       page.buyer_account_id,
-       payment_deadline.payment_id,
-       COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at)::text AS payment_deadline_at
-     FROM ordering_order_pages AS page
-     LEFT JOIN ordering_payment_deadline_inputs AS payment_deadline
-       ON payment_deadline.order_id = page.order_id
-     WHERE page.status = 'pending-payment'
-       AND COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at) <= $1::timestamptz
+    `${pastDeadlineCandidateSelect}
        AND ($3::timestamptz IS NULL OR
             (COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at), page.order_id)
               > ($3::timestamptz, $4::text))
-       AND NOT EXISTS (
-         SELECT 1 FROM ordering_payment_capture_inputs AS capture
-         WHERE capture.buyer_account_id = page.buyer_account_id AND capture.order_ids ? page.order_id
-       )
      ORDER BY COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at), page.order_id
      LIMIT $2`,
     [params.now, limit + 1, params.after?.payment_deadline_at ?? null, params.after?.order_id ?? null],
@@ -728,4 +732,50 @@ export async function listPendingPaymentOrdersPastDeadline(
       ? { order_id: last.order_id, payment_deadline_at: last.payment_deadline_at }
       : null;
   return { candidates, nextCursor };
+}
+
+/** The same order as it is now, or null once it left pending payment or is no longer past its deadline. */
+export async function getPendingPaymentOrderPastDeadline(
+  db: PgQueryable,
+  params: Readonly<{ now: string; orderId: string }>,
+): Promise<PaymentDeadlineCancellationCandidate | null> {
+  const result = await db.query<PaymentDeadlineCancellationCandidate>(
+    `${pastDeadlineCandidateSelect}
+       AND page.order_id = $2`,
+    [params.now, params.orderId],
+  );
+  return result.rows[0] ?? null;
+}
+
+export type OrderPastPaymentDeadline = Readonly<{
+  order_id: string;
+  display_reference: string;
+  payment_deadline_at: string;
+}>;
+
+/** Unpaid orders whose stock is still reserved after their payment deadline, oldest deadline first. */
+export async function listOrdersPastPaymentDeadline(
+  db: PgQueryable,
+  params: Readonly<{ deadlineBefore: string; limit: number }>,
+): Promise<Readonly<{ items: readonly OrderPastPaymentDeadline[]; total: number | "unknown" }>> {
+  const result = await db.query<{ order_id: string; display_reference: string; payment_deadline_at: Date | string }>(
+    `SELECT
+       page.order_id,
+       page.display_reference,
+       COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at) AS payment_deadline_at
+     FROM ordering_order_pages AS page
+     LEFT JOIN ordering_payment_deadline_inputs AS payment_deadline
+       ON payment_deadline.order_id = page.order_id
+     WHERE page.status = 'pending-payment'
+       AND COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at) <= $1::timestamptz
+     ORDER BY COALESCE(payment_deadline.payment_deadline_at, page.payment_deadline_at), page.order_id
+     LIMIT $2`,
+    [params.deadlineBefore, params.limit + 1],
+  );
+  return {
+    items: result.rows
+      .slice(0, params.limit)
+      .map((row) => ({ ...row, payment_deadline_at: new Date(row.payment_deadline_at).toISOString() })),
+    total: result.rows.length > params.limit ? "unknown" : result.rows.length,
+  };
 }
