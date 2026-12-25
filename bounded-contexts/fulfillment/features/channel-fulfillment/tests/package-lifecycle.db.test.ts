@@ -719,6 +719,7 @@ describeDb("channel package lifecycle (hosted DB)", () => {
       await purchase("e", `${bought}${ago("4 minutes")}`);
       await purchase("f", `${unknown}${ago("4 minutes")}`);
       await purchase("g", `${unknown}${ago("5 hours")}, created_at = ${ago("2 days")}`);
+      await purchase("q", `${bought}${ago("5 hours")}, created_at = ${ago("2 days")}`);
       await purchase("h", `${buying}${ago("4 minutes")}`);
       await purchase("i", `${buying}now() + interval '30 seconds'`);
       await purchase("j", `updated_at = ${ago("1 hour")}`);

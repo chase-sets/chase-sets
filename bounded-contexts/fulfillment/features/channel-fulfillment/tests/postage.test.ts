@@ -313,9 +313,8 @@ function memoryOperations(clock: () => Date, shipped: (packageId: string) => Pro
             row.operation_kind === "purchase-usps-label" &&
             row.provider_name === providerName &&
             row.provider_mode === providerMode &&
-            ((row.status === "provider-succeeded" && since(row.updated_at) > 5 * minutes) ||
-              (row.status === "ambiguous" &&
-                since(row.updated_at) > (since(row.created_at) < 24 * 60 * minutes ? 5 : 6 * 60) * minutes) ||
+            (((row.status === "provider-succeeded" || row.status === "ambiguous") &&
+              since(row.updated_at) > (since(row.created_at) < 24 * 60 * minutes ? 5 : 6 * 60) * minutes) ||
               (row.status === "invoking" && since(row.claim_expires_at) > 5 * minutes)),
         )
         .sort((a, b) => a.updated_at.localeCompare(b.updated_at) || a.operation_id.localeCompare(b.operation_id))
