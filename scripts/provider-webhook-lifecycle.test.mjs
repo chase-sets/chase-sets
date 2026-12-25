@@ -123,7 +123,7 @@ describe("provider webhook lifecycle", () => {
       ok: true,
       schemaVersion: "provider-webhook-lifecycle/v1",
       mode: "test",
-      eventCount: 21,
+      eventCount: 22,
       create: { id: "we_proof", accepted: true },
       update: { id: "we_proof", accepted: true },
       delete: { id: "we_proof", deleted: true },

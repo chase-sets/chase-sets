@@ -1317,9 +1317,8 @@ function mapWebhookEvent(event: StripeEventEnvelope): PaymentProcessorWebhookEve
         currencyCode: paymentObject.currency?.toLowerCase() === "usd" ? "usd" : null,
         internalPaymentId,
         processorStatus,
-        failureCode: null,
+        failureCode: refundFailureReason(paymentObject, processorStatus),
         failureMessage: null,
-        refundFailureReason: closedCode(paymentObject.failure_reason),
         refundFailureBalanceTransactionReference: closedReference(paymentObject.failure_balance_transaction, "txn"),
         occurredAt,
       };
@@ -2726,6 +2725,16 @@ export function createStripePaymentProcessorGateway(
       return mapped;
     },
   };
+}
+
+/**
+ * Stripe's reason for a refund it failed or cancelled, such as `insufficient_funds`. A refund in
+ * any other status has none, and neither does a reason that is not a plain code.
+ */
+function refundFailureReason(refund: unknown, status: string): string | null {
+  if (status !== "failed" && status !== "canceled" && status !== "cancelled") return null;
+  const reason = (refund as { failure_reason?: unknown } | null)?.failure_reason;
+  return typeof reason === "string" && /^[a-z][a-z0-9_]{0,127}$/.test(reason) ? reason : null;
 }
 
 type SetupCancellationWriteObservation =

@@ -526,10 +526,10 @@ describe("wallet funding refund failure webhooks", () => {
       refundId: "wfr_69b1881e5f",
       amount: "3.00",
       currencyCode: "usd",
-      refundFailureReason: "expired_or_canceled_card",
+      failureCode: "expired_or_canceled_card",
       refundFailureBalanceTransactionReference: "txn_23dc7af22e",
     });
-    expect(mapped[2]).toMatchObject({ refundFailureReason: null, refundFailureBalanceTransactionReference: null });
+    expect(mapped[2]).toMatchObject({ failureCode: null, refundFailureBalanceTransactionReference: null });
   });
 
   it("still drops a failed refund of an order payment", async () => {
@@ -543,6 +543,6 @@ describe("wallet funding refund failure webhooks", () => {
     const mapped = await parse(
       envelope(failed, { failure_reason: "The card was closed, call 555 0100", failure_balance_transaction: 7 }),
     );
-    expect(mapped).toMatchObject({ refundFailureReason: null, refundFailureBalanceTransactionReference: null });
+    expect(mapped).toMatchObject({ failureCode: null, refundFailureBalanceTransactionReference: null });
   });
 });

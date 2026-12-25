@@ -641,7 +641,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
           at: event.occurredAt,
           ...(status === "failed" || status === "cancelled"
             ? {
-                failureReason: event.refundFailureReason ?? null,
+                failureReason: event.failureCode ?? null,
                 failureBalanceTransactionReference: event.refundFailureBalanceTransactionReference ?? null,
               }
             : {}),

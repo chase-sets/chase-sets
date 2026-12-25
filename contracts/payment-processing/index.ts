@@ -10,7 +10,13 @@ export type ProcessorPaymentMethodCategory = "card" | "bank-account" | "platform
 export type ProcessorSavedPaymentReadiness = "ready" | "setup-required" | "removed";
 export type ProcessorThreeDSecureRequest = "automatic" | "any";
 export type ProcessorLiabilityShiftStatus =
-  "not-requested" | "requested" | "shifted" | "not-shifted" | "attempted" | "authentication-failed" | "unknown";
+  | "not-requested"
+  | "requested"
+  | "shifted"
+  | "not-shifted"
+  | "attempted"
+  | "authentication-failed"
+  | "unknown";
 
 export type ProcessorLiabilityShiftOutcome = Readonly<{
   threeDSecureRequested: ProcessorThreeDSecureRequest | null;
@@ -237,7 +243,12 @@ export type CreatedProcessorPayment = Readonly<{
 }>;
 
 export type ProcessorPaymentReconciliationOutcome =
-  "pending" | "authorized" | "captured" | "failed" | "cancelled" | "unknown";
+  | "pending"
+  | "authorized"
+  | "captured"
+  | "failed"
+  | "cancelled"
+  | "unknown";
 
 export type ProcessorPaymentReconciliationResult = Readonly<{
   processorName: PaymentProcessorName;
@@ -378,9 +389,10 @@ export type PaymentProcessorWebhookEvent = Readonly<{
   processorStatus: string;
   failureCode: string | null;
   failureMessage: string | null;
-  /** Why the processor says a refund failed, as its own code. Only refund events carry it. */
-  refundFailureReason?: string | null;
-  /** The processor's record of a failed refund's money coming back. Only refund events carry it. */
+  /**
+   * The processor's record of a failed refund's money coming back. Only refund events carry it. The
+   * reason a refund failed is in `failureCode`.
+   */
   refundFailureBalanceTransactionReference?: string | null;
   occurredAt: string;
   providerChargeReference?: string | null;

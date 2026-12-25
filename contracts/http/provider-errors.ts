@@ -82,7 +82,11 @@ export function isProviderRefusal(error: unknown): boolean {
 export type ProviderWebhookEndpoint = "payments" | "settlement" | "channels-ebay-account-deletion";
 
 export type ProviderWebhookFailureClass =
-  "signature-invalid" | "unknown-event" | "schema-mismatch" | "handler-failure" | "inbox-conflict";
+  | "signature-invalid"
+  | "unknown-event"
+  | "schema-mismatch"
+  | "handler-failure"
+  | "inbox-conflict";
 
 export type ProviderWebhookTelemetryEvent = Readonly<{
   endpoint: ProviderWebhookEndpoint;
