@@ -6,6 +6,7 @@ import { chromium, expect } from "@playwright/test";
 import { checkSectionPanel } from "./check-section-panel.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { unreadableWhenHovered } from "./hovered-buttons.mjs";
+import { readerZone, timesAreTheReaders, zoneIsKnown } from "./reader-zone.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -56,10 +57,12 @@ async function capture(page, name, theme, js = true) {
 }
 
 async function visit(page, path, status = 200) {
+  const known = await zoneIsKnown(page);
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), status, path);
   await recordLoadingEvidence(page, path);
   await page.evaluate(() => document.fonts.ready);
+  if (known) await timesAreTheReaders(page);
 }
 
 async function recordLoadingEvidence(page, path) {
@@ -279,6 +282,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   const otherTheme = theme === "dark" ? "light" : "dark";
   const context = await browser.newContext({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width, height: width < 600 ? 844 : 920 },
     hasTouch: width < 600,
     isMobile: width < 600,
@@ -727,6 +731,7 @@ function labelScreens(width) {
 async function panels(width, theme) {
   const context = await browser.newContext({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width, height: width < 600 ? 844 : 920 },
     colorScheme: theme,
     serviceWorkers: "block",
@@ -759,6 +764,7 @@ async function panels(width, theme) {
     ["purchase-paid", "shopper", "/account/purchases/ord_paid"],
     ["purchase-part", "shopper", "/account/purchases/ord_part"],
     ["purchase-arrived", "shopper", "/account/purchases/ord_arrived"],
+    ["support-case", "case_seller", "/account/support/sup_1"],
     ["sale-waiting", "merchant", "/account/sales/ord_open"],
     ["sale-sold", "merchant", "/account/sales/ord_sold"],
     ["sale-waiting-money", "merchant", "/account/sales/ord_open", "What you’ll be paid"],
@@ -849,6 +855,9 @@ async function panels(width, theme) {
       await weights.click();
       await expect(page.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
     }
+    if (name === "purchase-due")
+      await expect(page.locator("main")).toContainText("Pay by Oct 25, 2026, 10:10 AM CDT");
+    if (name === "support-case") await expect(page.locator("main")).toContainText("Dec 31, 2098, 6:00 PM CST");
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
     if (name === "listing") await foldedChange(page);
@@ -878,6 +887,7 @@ async function panels(width, theme) {
 async function afterSale(width, theme) {
   const context = await browser.newContext({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width, height: width < 600 ? 844 : 920 },
     colorScheme: theme,
     serviceWorkers: "block",
@@ -915,6 +925,7 @@ async function topBar() {
   for (const width of [320, 390, 768, 1024, 1280]) {
     const context = await browser.newContext({
       baseURL: origin,
+      timezoneId: readerZone,
       viewport: { width, height: width < 600 ? 844 : 920 },
       colorScheme: "light",
       serviceWorkers: "block",
@@ -960,6 +971,7 @@ async function topBar() {
 async function sellStock(js) {
   const context = await browser.newContext({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width: 390, height: 844 },
     javaScriptEnabled: js,
     hasTouch: true,
@@ -1030,6 +1042,7 @@ async function catalogBar() {
   for (const width of [768, 1024]) {
     const context = await browser.newContext({
       baseURL: origin,
+      timezoneId: readerZone,
       viewport: { width, height: 920 },
       colorScheme: "light",
       serviceWorkers: "block",
@@ -1068,6 +1081,7 @@ async function catalogBar() {
 async function cancelOrder(width, theme, forcedColors) {
   const context = await browser.newContext({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width, height: width < 600 ? 844 : 920 },
     colorScheme: theme,
     forcedColors,
@@ -1175,6 +1189,7 @@ async function foldedAddress(page) {
 async function steadyRows() {
   const page = await browser.newPage({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width: 390, height: 500 },
     serviceWorkers: "block",
   });
@@ -1209,6 +1224,7 @@ async function steadyRows() {
 async function intake(width, theme, js) {
   const context = await browser.newContext({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width, height: width < 600 ? 844 : 920 },
     colorScheme: theme,
     javaScriptEnabled: js,
@@ -1282,7 +1298,7 @@ async function intake(width, theme, js) {
 // Move the second listing into first place using the real server's next window of
 // fixture rows. A live patch must not transfer keyboard focus to a different offer.
 async function liveListingFocus() {
-  const page = await browser.newPage({ baseURL: origin, serviceWorkers: "block" });
+  const page = await browser.newPage({ baseURL: origin, timezoneId: readerZone, serviceWorkers: "block" });
   const release = Promise.withResolvers();
   await page.context().addCookies([{ name: "chase_sets_session", value: "shop_floor", url: origin }]);
   await page.route("**/*", async (route) => {
@@ -1317,6 +1333,7 @@ async function liveListingFocus() {
 async function saleEarnings(width, theme, js) {
   const context = await browser.newContext({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width, height: 844 },
     javaScriptEnabled: js,
     serviceWorkers: "block",

@@ -20,7 +20,7 @@ use platform::{
 };
 use serde_json::{Map, Value};
 
-use super::money_page::{date, money};
+use super::money_page::money;
 use crate::{
     api::{AttentionItem, AttentionQueue, AttentionSource},
     app::url,

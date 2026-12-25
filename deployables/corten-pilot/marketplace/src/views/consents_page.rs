@@ -11,7 +11,7 @@ use platform::{
 };
 
 use super::{
-    account_frame::{AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, day, outcome, to_account},
+    account_frame::{AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, outcome, to_account},
     account_home_page::humanized,
     on_marketplace,
     record_card::{RecordCard, RecordList},

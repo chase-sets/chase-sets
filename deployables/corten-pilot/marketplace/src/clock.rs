@@ -13,7 +13,7 @@ use std::{
 
 use corten::{
     form::DrawZone,
-    i18n::{DateStyle, MonthStyle, Offset, TimeStyle, parse_timestamp},
+    i18n::{DateStyle, Day, MonthStyle, Offset, TimeStyle, parse_timestamp},
     prelude::*,
 };
 use jiff::{Timestamp, tz::TimeZone};

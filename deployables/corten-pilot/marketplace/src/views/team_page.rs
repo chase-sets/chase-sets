@@ -15,7 +15,7 @@ use platform::{
 
 use super::{
     account_frame::{
-        AccountHeader, AskFirst, ConfirmDialog, LastWrite, RecordActions, day, outcome, role_does, role_name, to_account,
+        AccountHeader, AskFirst, ConfirmDialog, LastWrite, RecordActions, outcome, role_does, role_name, to_account,
     },
     account_home_page::humanized,
     fold::Fold,

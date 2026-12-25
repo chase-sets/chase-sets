@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
 import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
+import { readerZone, timesAreTheReaders, zoneIsKnown } from "./reader-zone.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
 const origin = process.argv[2];
@@ -24,6 +25,7 @@ async function open(javaScriptEnabled, reducedMotion, theme, forcedColors = "non
   const otherTheme = theme === "dark" ? "light" : "dark";
   const context = await browser.newContext({
     baseURL: origin,
+    timezoneId: readerZone,
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
@@ -54,11 +56,13 @@ async function checkChoices(page) {
 }
 
 async function visit(page, path) {
+  const known = await zoneIsKnown(page);
   const response = await page.goto(path, { waitUntil: "domcontentloaded" });
   assert.equal(response?.status(), 200, path);
   await recordLoadingEvidence(page, path);
   await page.evaluate(() => document.fonts.ready);
   await checkChoices(page);
+  if (known) await timesAreTheReaders(page);
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), path + " overflow");
 }
 

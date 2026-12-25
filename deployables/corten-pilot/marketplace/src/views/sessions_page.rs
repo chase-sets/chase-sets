@@ -18,8 +18,7 @@ use platform::{
 
 use super::{
     account_frame::{
-        AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, WideFact, moment, sign_in_method,
-        to_account,
+        AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, LastWrite, RecordActions, WideFact, sign_in_method, to_account,
     },
     account_home_page::humanized,
     pager::Pager,

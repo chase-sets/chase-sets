@@ -16,7 +16,7 @@ use platform::{
 };
 
 use super::{
-    account_frame::{AccountHeader, day, to_account},
+    account_frame::{AccountHeader, to_account},
     review_card::{
         Guidance, NotPosted, RatingPanels, ReportReview, ReviewActions, ReviewBadge, ReviewCard, ReviewHead, ReviewList,
         ReviewWords, Scored, someone, someone_in, unsettled,

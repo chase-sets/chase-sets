@@ -120,7 +120,7 @@ fn payout_account() -> url::PayoutSetup {
 }
 
 /// A payout's badge and when that happened; one on its way says the date is when it was sent.
-fn payout_state(clock: Clock, t: MoneyMsg, p: Pilot, payout: &Payout) -> (&'static str, BadgeTone, String) {
+fn payout_state(clock: Clock, p: Pilot, payout: &Payout) -> (&'static str, BadgeTone, String) {
     let at = |moment: &Option<String>| clock.day(moment.as_deref().unwrap_or(&payout.updated_at));
     match payout.status.as_str() {
         "completed" => (p.money_status_paid(), BadgeTone::Success, at(&payout.completed_at)),
@@ -638,7 +638,7 @@ fn BlockedRow<'a>(t: MoneyMsg, p: Pilot, screen: &'a MoneyScreen, row: &'a Block
 /// A payout: what reaches the seller, where it stands, when that happened, and its page.
 #[component(css = MoneyPage)]
 fn PayoutRow<'a>(t: MoneyMsg, p: Pilot, clock: Clock, payout: &'a Payout) -> impl Render {
-    let (status, tone, when) = payout_state(clock, t, p, payout);
+    let (status, tone, when) = payout_state(clock, p, payout);
     let open = url::DeskPayout { id: &payout.payout_id, place: Default::default() };
     html! {
         <li class={(Item, Line)} data-payout={&payout.payout_id}>

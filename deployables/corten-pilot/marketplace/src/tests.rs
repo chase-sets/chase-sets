@@ -4401,6 +4401,56 @@ fn post_in(uri: &str, session: &str, body: &str, zone: &str) -> Request<Body> {
     req
 }
 
+/// A page asked for by a browser whose runtime has told the app its time zone.
+fn get_in(uri: &str, session: &str, zone: &str) -> Request<Body> {
+    get(uri, Some(&format!("{session}; corten-zone={zone}")))
+}
+
+#[tokio::test]
+async fn times_are_written_in_the_zone_the_browser_says() {
+    let pilot = Pilot::new().await;
+    // A payment's deadline, a support case's (in winter time) and the day an order was placed.
+    for (path, session, says) in [
+        ("/account/purchases/ord_open", "shopper", "Pay by Oct 25, 2026, 10:10 AM CDT to keep this order."),
+        ("/account/sales/ord_open", "merchant", "They have until Oct 25, 2026, 10:10 AM CDT."),
+        ("/account/purchases/ord_paid", "shopper", "Paid Oct 25, 2026, 9:12 AM CDT"),
+        (SUPPORT_CASE, "case_seller", "Dec 31, 2098, 6:00 PM CST"),
+    ] {
+        let (status, _, html) = pilot.send(get_in(path, session, "America/Chicago")).await;
+        let shown = text(&html);
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(shown.contains(says), "{path}: {shown}");
+        assert!(!shown.contains("M UTC"), "{path}: {shown}");
+    }
+    // What a machine reads stays UTC.
+    let (_, _, html) = pilot.send(get_in(SUPPORT_CASE, "case_seller", "America/Chicago")).await;
+    assert!(html.contains(r#"<time datetime="2026-10-26T10:00:00.000Z">Oct 26, 2026, 5:00 AM CDT</time>"#), "{html}");
+    // A zone no database has, or none yet: UTC, and it says so.
+    for request in [get(SUPPORT_CASE, Some("case_seller")), get_in(SUPPORT_CASE, "case_seller", "Mars/Olympus")] {
+        let (_, _, html) = pilot.send(request).await;
+        assert!(text(&html).contains("Jan 1, 2099, 12:00 AM UTC"), "{html}");
+    }
+}
+
+#[tokio::test]
+async fn what_redraws_part_of_a_page_writes_its_times_in_the_pages_zone() {
+    let pilot = Pilot::new().await;
+    // The payment's status, asked for by the runtime once it changed.
+    let paid = "/account/payments/pay_paid/status?since=pending-confirmation&until=1";
+    let (_, _, html) = pilot.send(status_part(paid, "payer; corten-zone=America/Chicago")).await;
+    let shown = text(&html);
+    assert!(html.contains("payment-content") && shown.contains("M CDT") && !shown.contains("M UTC"), "{html}");
+    // An item's stream: the browser's zone, or the one its page was drawn in before the browser said.
+    let live = "/items/cat_charizard/live?market=sell&book=sales";
+    let named = format!("{live}&clock=America%2FChicago");
+    for request in [get_in(live, "shopper", "America/Chicago"), get(&named, None)] {
+        let events = pilot.events(request, 1).await;
+        assert!(events[0].2.contains("Oct 20, 2026, 10:00 AM CDT"), "{events:?}");
+    }
+    let (_, _, html) = pilot.send(get_in("/items/charizard?market=sell&book=sales", "shopper", "America/Chicago")).await;
+    assert!(html.contains(r#"live?market=sell&amp;book=sales"></corten-live>"#), "the browser says it: {html}");
+}
+
 /// A location form's body with every required field, named `name`.
 fn location_body(attempt: &str, name: &str) -> String {
     format!(
@@ -8597,7 +8647,10 @@ async fn the_sales_tab_asks_for_a_product_and_says_when_its_history_cannot_be_re
 async fn a_change_to_the_item_draws_its_market_parts_again_and_a_reconnect_resumes() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/items/charizard?market=sell&book=sales", None)).await;
-    assert!(html.contains(r#"<corten-live src="/items/cat_charizard/live?market=sell&amp;book=sales"></corten-live>"#), "{html}");
+    assert!(
+        html.contains(r#"<corten-live src="/items/cat_charizard/live?market=sell&amp;book=sales&amp;clock=UTC"></corten-live>"#),
+        "{html}"
+    );
     let events = pilot.events(get("/items/cat_charizard/live?market=sell&book=sales", None), 1).await;
     assert_eq!(events.len(), 1, "one change, one redraw: {events:?}");
     let (event, cursor, data) = &events[0];
@@ -9875,7 +9928,7 @@ async fn an_old_slug_or_id_moves_an_unknown_account_is_not_found_and_a_closed_on
 async fn a_change_to_an_account_draws_its_standing_and_listings_again_and_not_its_feedback() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/accounts/chase-sets?role=seller&page=2", None)).await;
-    assert!(html.contains(r#"<corten-live src="/accounts/acc_chase/live"></corten-live>"#), "{html}");
+    assert!(html.contains(r#"<corten-live src="/accounts/acc_chase/live?clock=UTC"></corten-live>"#), "{html}");
     let events = pilot.events(get("/accounts/acc_chase/live", None), 1).await;
     let (event, cursor, data) = &events[0];
     assert_eq!((event.as_str(), cursor.as_str()), ("patch", "c2"));
@@ -12258,7 +12311,7 @@ async fn the_packing_page_shows_the_lock_progress_lines_and_finish_only_once_eve
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(shown.contains("Seller Pack shipment Order ORD-D116ACF7 for Collector Zero."), "{shown}");
-    assert!(shown.contains("Order changes are locked Started 10/24/2026, 3:00 PM UTC."), "{shown}");
+    assert!(shown.contains("Order changes are locked Started Oct 24, 2026, 3:00 PM UTC."), "{shown}");
     assert!(shown.contains("2 of 3 items packed 67%"), "{shown}");
     assert!(shown.contains("Charizard Raw Near Mint ×2 1 of 2 packed"), "{shown}");
     assert!(shown.contains("Check every item before you finish packing."), "{shown}");
@@ -16089,7 +16142,9 @@ async fn the_sellers_listings_show_the_settings_counts_reliability_rows_and_fee_
         "{html}"
     );
     assert_eq!(hrefs(&html, "Next page"), ["/account/listings?offset=100"]);
-    assert!(html.contains(r#"<corten-live src="/account/listings/live"></corten-live>"#), "{html}");
+    // The lister's saved zone, which this page read, until the browser says its own.
+    let live = r#"<corten-live src="/account/listings/live?clock=America%2FNew%5FYork"></corten-live>"#;
+    assert!(html.contains(live), "{html}");
     // Every setting posts to the page; a picked day is read on the server, with no script.
     assert!(html.contains(r#"name="awayWindowStartsOn""#) && !html.contains("data-instant"), "{html}");
 }
@@ -16656,7 +16711,7 @@ async fn the_offer_matches_show_the_snapshot_and_each_match_with_its_actions() {
             "/account/offers/matches/off_thin"
         ]
     );
-    assert!(html.contains(r#"<corten-live src="/account/offers/matches/live"></corten-live>"#), "{html}");
+    assert!(html.contains(r#"<corten-live src="/account/offers/matches/live?clock=UTC"></corten-live>"#), "{html}");
     // Each match posts to its own page; one with no supply cannot be added to the sell list.
     // Each add carries its own attempt key, so a resend is applied once.
     let short = html.split(r#"<form method="post" action="/account/offers/matches/off_short">"#).nth(1).unwrap();
@@ -17391,7 +17446,7 @@ async fn the_submitted_offers_show_each_offer_with_its_status_and_changes() {
     }
     assert!(!page.contains("acc_maker"), "a seller's account id is not a name: {page}");
     assert_eq!(hrefs(&html, "Pikachu"), ["/account/offers/submitted/off_open"], "{html}");
-    assert!(html.contains(r#"<corten-live src="/account/offers/submitted/live"></corten-live>"#), "{html}");
+    assert!(html.contains(r#"<corten-live src="/account/offers/submitted/live?clock=UTC"></corten-live>"#), "{html}");
     // An open offer pauses, a paused one resumes, each withdraws after its dialog; an accepted one
     // is final. Each can be checked for the bulk bar.
     assert!(html.contains(r#"name="row" value="pause:off_open""#), "{html}");
@@ -17415,7 +17470,10 @@ async fn the_status_filter_reads_that_status_and_an_unknown_one_reads_all() {
     assert!(page.contains("Charizard") && !page.contains("Pikachu"), "{page}");
     assert!(html.contains(r#"href="/account/offers/submitted?status=paused" aria-current="page""#), "{html}");
     assert!(html.contains(r#"id="offer-filter-paused""#) && html.contains("data-keep-place"), "{html}");
-    assert!(html.contains(r#"<corten-live src="/account/offers/submitted/live?status=paused"></corten-live>"#), "{html}");
+    assert!(
+        html.contains(r#"<corten-live src="/account/offers/submitted/live?status=paused&amp;clock=UTC"></corten-live>"#),
+        "{html}"
+    );
     // A change keeps the status the list shows.
     assert!(html.contains(r#"action="/account/offers/submitted?status=paused""#), "{html}");
     let (_, _, _) = pilot.send(get("/account/offers/submitted?status=everything", Some("trader"))).await;

@@ -19,7 +19,7 @@ use platform::{
 };
 
 use super::{
-    account_frame::{AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, RecordActions, day, to_account},
+    account_frame::{AccountHeader, AskFirst, ConfirmDialog, Fact, FactList, RecordActions, to_account},
     record_card::{RecordCard, RecordList},
     stripe_paper::StripePaper,
 };

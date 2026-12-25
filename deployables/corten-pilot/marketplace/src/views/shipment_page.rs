@@ -228,7 +228,7 @@ fn requirements(t: ShipmentsMsg, p: Pilot, s: &ShipmentDetail) -> Vec<String> {
 }
 
 /// The one sentence under a shipment's status: what is happening, or what the reader does next.
-fn said(clock: Clock, t: ShipmentsMsg, p: Pilot, s: &ShipmentDetail, side: Side, next: Option<ShipmentAction>) -> Option<String> {
+fn said(clock: Clock, p: Pilot, s: &ShipmentDetail, side: Side, next: Option<ShipmentAction>) -> Option<String> {
     let words = match (side, s.status.as_str()) {
         // The plan leads with these two only when the order behind the shipment was cancelled.
         (Side::Seller, _) if next == Some(ShipmentAction::VoidLabel) => p.shipment_said_order_cancelled_label(),
@@ -354,7 +354,7 @@ fn Now<'a>(
     let packing = url::Packing { id: &s.shipment_id, place: Default::default() }.href();
     let slip = crate::packing_slips::href(&s.shipment_id);
     let track = tracking_page(s);
-    let sentence = said(clock, t, p, s, screen.side, next);
+    let sentence = said(clock, p, s, screen.side, next);
     let names = [p.shipment_steps_packing(), p.shipment_steps_shipping(), p.shipment_steps_delivery()];
     let progress: Vec<Step<'_>> = finished(&s.status)
         .into_iter()
@@ -1147,15 +1147,14 @@ mod tests {
     #[test]
     fn a_shipment_whose_order_was_cancelled_says_so_before_its_status() {
         use corten::i18n::Messages as _;
-        let (t, p) = (ShipmentsMsg::for_locale("en"), Pilot::for_locale("en"));
-        let clock = Clock::written_in(None);
+        let (p, clock) = (Pilot::for_locale("en"), Clock::written_in(None));
         let packed = ShipmentDetail { status: "label-attached".into(), ..Default::default() };
-        let says = |next| said(clock, t, p, &packed, Side::Seller, next).unwrap();
+        let says = |next| said(clock, p, &packed, Side::Seller, next).unwrap();
         assert!(says(Some(ShipmentAction::VoidLabel)).starts_with("The order was cancelled. Void the label"));
         assert!(says(Some(ShipmentAction::CancelShipment)).starts_with("The order was cancelled. Don’t send"));
         assert_eq!(says(Some(ShipmentAction::Dispatch)), "Mark it shipped once the carrier has it.");
-        assert_eq!(said(clock, t, p, &packed, Side::Seller, None), None, "a label being voided is not one to send");
-        assert_eq!(said(clock, t, p, &packed, Side::Buyer, None).unwrap(), "It’s packed and labeled. The seller sends it next.");
+        assert_eq!(said(clock, p, &packed, Side::Seller, None), None, "a label being voided is not one to send");
+        assert_eq!(said(clock, p, &packed, Side::Buyer, None).unwrap(), "It’s packed and labeled. The seller sends it next.");
     }
 
     #[test]
