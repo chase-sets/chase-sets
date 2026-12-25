@@ -11343,6 +11343,9 @@ async fn an_unreadable_projection_says_so_in_its_panel_and_a_failed_read_is_the_
         let (status, _, html) = pilot.send(get(&path, Some("catalog-reader"))).await;
         assert_eq!(status, StatusCode::OK, "{html}");
         assert_eq!(html.contains("Rollout controls are open"), open, "{provider}: {html}");
+        // Nor is there a count to give: a 0 would say that none is in force.
+        let stops = html.split("Rollout stops</dt>").nth(1).and_then(|rest| rest.split_once('>')).unwrap().1;
+        assert!(stops.starts_with(if open { "0<" } else { "Unavailable<" }), "{provider}: {html}");
     }
     let (status, _, _) = pilot.send(get("/catalog/integrations/health?providerKey=broken", Some("catalog-reader"))).await;
     assert_ne!(status, StatusCode::OK);

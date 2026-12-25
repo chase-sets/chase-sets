@@ -114,6 +114,7 @@ const PAGES = [
   ["observation", "/catalog/source-observations/obs_card", "staff"],
   ["provider", "/catalog/providers/tcgplayer", "catalog-admin"],
   ["health", "/catalog/integrations/health", "staff"],
+  ["health-unread", "/catalog/integrations/health?providerKey=down", "staff"],
 ];
 
 const folder = new URL("../../../artifacts/corten-pilot/", import.meta.url);

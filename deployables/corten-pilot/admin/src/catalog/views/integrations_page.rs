@@ -452,6 +452,12 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
     let audit_tone = if health.audit_preview.projection_status == "partial" { "warning" } else { "danger" };
     let audit_status = t.wb_health_audit_status(&health.audit_preview.projection_status).to_string();
     let status = health_label(t, &health.status);
+    // Without the controls there is no count, and a 0 would say that none is in force.
+    let stops = if health.rollout_controls.is_empty() {
+        t.wb_health_status_unavailable().to_owned()
+    } else {
+        s.rollout_stops.to_string()
+    };
     html! {
         <Module
             id="wb-health"
@@ -483,7 +489,7 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
                 />
                 <Metric
                     label={t.wb_health_metric_rollout_stops()}
-                    value={s.rollout_stops.to_string()}
+                    value={stops}
                     trend={t.wb_health_metric_rollout_stops_trend().to_owned()}
                 />
                 <Metric
