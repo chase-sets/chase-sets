@@ -588,7 +588,13 @@ fn PartList<C: Render>(children: C) -> impl Render {
 
 /// A part that folds: its title, a summary, and what it holds. `attention` marks one that somebody has to act on.
 #[component(css = ItemPage)]
-pub(super) fn Disclosure<'a, C: Render>(title: &'a str, summary: &'a str, attention: bool, open: bool, children: C) -> impl Render {
+pub(super) fn Disclosure<'a, C: Render>(
+    title: &'a str,
+    summary: &'a str,
+    attention: bool,
+    open: bool,
+    children: C,
+) -> impl Render {
     html! {
         <details class={Fold} data-attention={attention} open={open}>
             <summary>
