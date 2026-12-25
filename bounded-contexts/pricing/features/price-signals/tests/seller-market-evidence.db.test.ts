@@ -14,7 +14,7 @@ import { buildPricingSellerMarketEvidenceProjectionHandlers } from "../integrati
 import { readSellerMarketEvidence } from "../read-model/seller-market-evidence-queries";
 import { buildSellerMarketCurve } from "../../repricing-engine/read-model/seller-market-curve";
 import { loadRepricingRoundInputs } from "../../repricing-engine/read-model/queries";
-import type { OwnMarketNamesReader } from "../../repricing-engine/read-model/seller-market-names";
+import { readSellerMarketNames, type OwnMarketNamesReader } from "../../repricing-engine/read-model/seller-market-names";
 import { economicsNeverResolved } from "../../repricing-engine/tests/round-capture-fixture";
 import { goalDirective } from "../../repricing-engine/tests/curve-objective-fixture";
 import { REPRICING_ENGINE_LAUNCH_POLICY_VALUE } from "../../repricing-engine/domain/policy";
@@ -396,6 +396,43 @@ describeDb("seller-private market evidence", () => {
     // Sales and asks go with their capture.
     expect(await rows("acc_seller_a")).toEqual(none);
     expect(await rows("acc_seller_b")).toEqual(some);
+  });
+
+  it("names a product from a sale recorded earlier the same day, and never from a later one or a later week", async () => {
+    const observedAt = "2026-10-08T09:00:00.000Z";
+    await pool.query(
+      `INSERT INTO pricing_external_market_captures
+         (capture_id, provider_key, catalog_item_id, external_key, signal_pass_started_at,
+          signal_policy_revision_id, products_per_pass, capture_started_at, capture_completed_at,
+          authenticated_request, recorded_signal_count, unresolved_signal_count, outcome_kind, rejected_row_count)
+       VALUES ('capture_same_day', 'tcgplayer', $1, 'product:same-day', $2, 'policy', 1, $2, $2, true, 1, 0, 'recorded', 0)`,
+      [catalogItemId, observedAt],
+    );
+    await pool.query(
+      `INSERT INTO pricing_external_weekly_sale_buckets
+         (provider_key, external_key, catalog_item_id, catalog_product_key, week_start,
+          provider_condition, provider_variant, provider_language, transaction_count, quantity_sold,
+          last_capture_id, last_observed_at, updated_at)
+       VALUES
+         ('tcgplayer', 'same-day', $1, 'prod_same_day', '2026-10-05', 'Near Mint', 'Normal', 'English', 1, 1, 'capture_same_day', $2, $2),
+         ('tcgplayer', 'next-week', $1, 'prod_next_week', '2026-10-12', 'Damaged', 'Normal', 'English', 1, 1, 'capture_same_day', $2, $2)`,
+      [catalogItemId, observedAt],
+    );
+    const named = async (productId: string, asOf: string) => {
+      const candidate = {
+        seller_account_id: "acc_seller_a",
+        catalog_catalog_item_id: catalogItemId,
+        product_id: productId,
+        grading: "raw",
+      } as const;
+      return (await readSellerMarketNames(pool, [candidate], { since: window.since, asOf }))(candidate);
+    };
+    const nearMint = { condition: "Near Mint", variant: "Normal", language: "English" };
+    expect(await named("prod_same_day", "2026-10-08T12:00:00.000Z")).toEqual(nearMint);
+    expect(await named("prod_same_day", observedAt)).toEqual(nearMint);
+    expect(await named("prod_same_day", "2026-10-08T08:59:59.999Z")).toBeUndefined();
+    expect(await named("prod_next_week", "2026-10-11T23:59:59.999Z")).toBeUndefined();
+    expect(await named("prod_next_week", "2026-10-12T00:00:00.000Z")).toBeDefined();
   });
 
   it("loads seller-private curves through a repricing round without crossing sellers", async () => {
