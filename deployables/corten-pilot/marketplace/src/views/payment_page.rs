@@ -30,6 +30,7 @@ use crate::{
     text::{PaymentMsg, Pilot},
 };
 use platform::{
+    callout::Callout,
     buttons::{outline, primary},
     money::cents,
     surface::{Elevation, Surface},
@@ -182,13 +183,13 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                     // Why Retry payment did not start one, even when the payment is no longer one to
                     // retry (a form drawn before it changed).
                     if let Some(error) = &screen.retry_error {
-                        <div class={Banner} data-tone="danger" role="alert">
+                        <div class={Callout::DANGER} role="alert">
                             <p class={Strong}>{t.could_not_retry_payment()}</p>
                             <p>{error}</p>
                         </div>
                     }
                     if closed {
-                        <div class={Banner} data-tone="warning" role="status">
+                        <div class={Callout::WARNING} role="status">
                             if let Some(why) = payment.failure_message.as_deref().filter(|why| !why.is_empty()) {
                                 <p class={Strong}>{why}</p>
                             }
@@ -211,7 +212,7 @@ pub fn PaymentContent<'a>(t: PaymentMsg, p: Pilot, clock: Clock, screen: &'a Pay
                         }
                     }
                     if let Some(deadline) = deadline {
-                        <div class={Banner} data-tone="info" role="status">
+                        <div class={Callout::INFO} role="status">
                             <p>{t.payment_deadline_description(&clock.moment(deadline))}</p>
                         </div>
                     }
@@ -375,11 +376,11 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
                                 ></div>
                             </div>
                             <noscript><p class={Muted}>{t.stripe_can_only_load_in_the()}</p></noscript>
-                            <div ref={error} class={Banner} data-tone="danger" role="alert" hidden>
+                            <div ref={error} class={Callout::DANGER} role="alert" hidden>
                                 <p class={Strong}>{t.payment_issue()}</p>
                                 <p ref={error_text}></p>
                             </div>
-                            <div ref={processing} class={Banner} data-tone="info" role="status" data-payment-processing hidden>
+                            <div ref={processing} class={Callout::INFO} role="status" data-payment-processing hidden>
                                 <p class={Strong}>{t.payment_in_progress()}</p>
                                 <p>{t.the_payment_is_being_updated_by()}</p>
                             </div>
@@ -413,7 +414,7 @@ pub fn PaymentEntry<'a>(t: PaymentMsg, screen: &'a PaymentScreen, total: &'a str
                                 </button>
                             </div>
                         } else {
-                            <div class={Banner} data-tone="danger" role="alert">
+                            <div class={Callout::DANGER} role="alert">
                                 <p class={Strong}>{t.payment_issue()}</p>
                                 <p>{t.stripe_buyer_email_is_required()}</p>
                             </div>
@@ -573,7 +574,7 @@ pub fn PaymentNotice(t: PaymentMsg, p: Pilot, title: &'static str, says: &'stati
                     <a class={outline()} href={url::Purchases::default()}>{t.back_to_purchases()}</a>
                 }
             </header>
-            <div class={Banner} data-tone="info" role="status">
+            <div class={Callout::INFO} role="status">
                 <p>{says}</p>
             </div>
             if next == NoticeNext::SignIn {

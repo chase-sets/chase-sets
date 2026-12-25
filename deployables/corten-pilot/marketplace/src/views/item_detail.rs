@@ -8,6 +8,7 @@ use corten::prelude::*;
 use corten::script::ElementId;
 use platform::ui::motion::{Effect, Motion, gesture};
 use platform::{
+    callout::Callout,
     buttons::{ghost, outline, primary},
     chart::{self, Chart, TimeSeries},
     numeric_value::MoneyDisplay,
@@ -1057,7 +1058,7 @@ impl SalesChart {
 #[component(css = ItemDetail)]
 fn Stale<'a>(title: &'a str, text: &'a str) -> impl Render {
     html! {
-        <div class={Banner} role="status">
+        <div class={Callout::WARNING} role="status">
             <p class={Strong}>{title}</p>
             <p>{text}</p>
         </div>
@@ -1442,14 +1443,14 @@ fn Rail<'a>(
             }
             if let Some(BuyNotice::Added(to)) = notice {
                 // The add is a form the browser posts, so this page is a full load and its nav has the count.
-                <div class={(Banner, Added)} role="status">
+                <div class={Callout::SUCCESS} role="status">
                     <p class={Strong}>{t.route_added_to_cart()}</p>
                     <p>{t.route_added_to_cart_description(&screen.item.title)}</p>
                     <p><a class={outline()} href={to}>{t.route_view_cart()}</a></p>
                 </div>
             }
             if let Some(BuyNotice::Ambiguous { cart: to, .. }) = notice {
-                <div class={Banner} role="status">
+                <div class={Callout::WARNING} role="status">
                     <p class={Strong}>{t.route_add_to_cart_ambiguous_title()}</p>
                     <p>{t.route_add_to_cart_ambiguous_description()}</p>
                     <form class={Resend} method="post" action={&cart}>
@@ -1479,7 +1480,7 @@ fn Rail<'a>(
                     <input type="hidden" name={field::PRODUCT} value={product}>
                     <input type="hidden" name={field::LOCK} value={&l.listing_id}>
                     if at_capacity {
-                        <div class={Banner} role="status">
+                        <div class={Callout::WARNING} role="status">
                             <p class={Strong}>{t.route_seller_at_capacity()}</p>
                             <p>{t.route_seller_at_capacity_description()}</p>
                         </div>
@@ -1717,7 +1718,7 @@ fn SellForms<'a>(
     let sell_list_labels = [offer_workflow, offer_selection, "offer_sell_list", "sell_list"];
     html! {
         if let Some(resend) = resend {
-            <div class={Banner} role="status">
+            <div class={Callout::WARNING} role="status">
                 <p class={Strong} tabindex="-1" autofocus>{t.sell_attempt_ambiguous()}</p>
                 <form class={Resend} method="post" action={&action}>
                     <Hidden pairs={resend} />
@@ -2103,7 +2104,7 @@ fn WatchForms<'a>(
     html! {
         <p class={Muted}>{t.route_watch_card_description()}</p>
         if let Some(BuyNotice::Watched(alerts)) = notice {
-            <div class={(Banner, Added)} role="status">
+            <div class={Callout::SUCCESS} role="status">
                 <p class={Strong}>{t.route_watch_saved()}</p>
                 <p>{t.route_watch_saved_description()}</p>
                 <p><a class={outline()} href={alerts}>{t.route_watch_manage_alerts()}</a></p>
@@ -2232,7 +2233,7 @@ fn SaveToList<'a>(
             </div>
         }
         if let Some(saved) = saved {
-            <div class={(Banner, Added)} role="status">
+            <div class={(Callout::SUCCESS, Added)} role="status">
                 <p class={Strong}>
                     match &saved.title {
                         Some(title) => { {t.saved_success_title(title)} }

@@ -75,34 +75,6 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  justify-self: stretch;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-}
-.banner p {
-  margin: 0;
-}
-.banner[data-tone="warning"] {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
-.banner[data-tone="danger"] {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
-.banner[data-tone="success"] {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-}
-.banner[data-tone="info"] {
-  border-color: var(--color-info);
-  background: var(--color-info-soft);
-}
 .banner-title {
   font-weight: 600;
 }

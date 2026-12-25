@@ -4,6 +4,7 @@
 use corten::{prelude::*, view::AttrValue};
 use corten_ui::{Number, NumberField};
 use platform::{
+    callout::Callout,
     buttons::{ghost, outline},
     ink_foil::{AmountConclusion, AmountList},
     numeric_value::MoneyDisplay,
@@ -488,7 +489,7 @@ pub fn AttemptBanner<'a>(t: CartMsg, notice: &'a AttemptNotice) -> impl Render {
     let f = LineInput::FIELDS;
     let refresh = url::Cart::default().href();
     html! {
-        <section class={(Notice, Attention)} aria-labelledby="cart-attempt" data-attempt={notice.state.as_str()}>
+        <section class={Callout::WARNING} aria-labelledby="cart-attempt" data-attempt={notice.state.as_str()}>
             <h2 class={NoticeTitle} id="cart-attempt" tabindex="-1" autofocus>{title}</h2>
             <p role="status">{description}</p>
             if !lines.is_empty() {
@@ -583,7 +584,7 @@ pub fn SavingsOffer<'a>(
 #[component(css = CartItem)]
 pub fn CartNotice<'a, C: Render>(title: &'a str, warning: bool, children: C) -> impl Render {
     html! {
-        <div class={(Notice, warning.then_some(Attention))} role="note">
+        <div class={if warning { Callout::WARNING } else { Callout::INFO }} role="note">
             <p class={NoticeTitle}>{title}</p>
             {children}
         </div>
@@ -594,7 +595,7 @@ pub fn CartNotice<'a, C: Render>(title: &'a str, warning: bool, children: C) -> 
 #[component(css = CartItem)]
 pub fn CartIssue<'a>(title: &'a str, text: &'a str) -> impl Render {
     html! {
-        <div class={(Notice, Danger)} role="alert">
+        <div class={Callout::DANGER} role="alert">
             <p class={NoticeTitle}>{title}</p>
             <p>{text}</p>
         </div>

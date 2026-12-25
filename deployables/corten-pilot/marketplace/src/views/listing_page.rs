@@ -5,6 +5,7 @@
 //! page offers no Buy.
 use corten::prelude::*;
 use platform::{
+    callout::Callout,
     glyphs,
     ink_foil::{Density, FoilAction, FoilPanel},
     numeric_value::MoneyDisplay,
@@ -228,7 +229,7 @@ pub fn ListingPage<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing, noti
     html! {
         <div class={Page}>
             if let Some(ListingNotice::BuyRefused(message)) = notice {
-                <div class={Banner} data-tone="danger" role="alert"><p>{message}</p></div>
+                <div class={Callout::DANGER} role="alert"><p>{message}</p></div>
             }
             <div class={Columns}>
                 <Head t={t} p={p} listing={listing} />
@@ -297,7 +298,7 @@ fn Head<'a>(t: ListingMsg, p: Pilot, listing: &'a PublicListing) -> impl Render 
                 }
             </div>
             if let Some((heading, description)) = &s.unbuyable {
-                <div class={Banner} data-tone="warning">
+                <div class={Callout::WARNING}>
                     <p class={BannerTitle}>{heading}</p>
                     <p>{description}</p>
                 </div>
@@ -490,21 +491,21 @@ fn ReportForm<'a>(t: ListingMsg, p: Pilot, action: &'a str, notice: Option<&'a L
         <section class={Report} aria-label={t.page_report_title()}>
             match notice {
                 Some(ListingNotice::Received) => {
-                    <div class={Banner} data-tone="success" role="status"><p>{t.page_report_received()}</p></div>
+                    <div class={Callout::SUCCESS} role="status"><p>{t.page_report_received()}</p></div>
                 }
                 Some(ListingNotice::Repeat) => {
-                    <div class={Banner} data-tone="info" role="status"><p>{t.page_report_repeat()}</p></div>
+                    <div class={Callout::INFO} role="status"><p>{t.page_report_repeat()}</p></div>
                 }
                 _ => {
                     <super::Fold title={p.listing_report_open()} note={None} open={open}>
                         if let Some(ListingNotice::Limited) = notice {
-                            <div class={Banner} data-tone="warning" role="alert"><p>{t.attempt_report_limited()}</p></div>
+                            <div class={Callout::WARNING} role="alert"><p>{t.attempt_report_limited()}</p></div>
                         }
                         if let Some(ListingNotice::ReportRefused { message, .. }) = notice {
-                            <div class={Banner} data-tone="danger" role="alert"><p>{message}</p></div>
+                            <div class={Callout::DANGER} role="alert"><p>{message}</p></div>
                         }
                         if let Some((title, description)) = locked {
-                            <div class={Banner} data-tone="danger" role="alert">
+                            <div class={Callout::DANGER} role="alert">
                                 <p class={Strong}>{title}</p>
                                 <p>{description}</p>
                             </div>

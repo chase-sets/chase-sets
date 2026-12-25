@@ -21,6 +21,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    callout::Callout,
     surface::{Elevation, Surface},
     ui::{
         accordion::Accordion,
@@ -794,13 +795,13 @@ fn ShipmentStatus<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str
         <div class={Status} on:connect={handlers::restore(check, account, id, outcome.settles(), outcome.unsettled())}>
             match outcome {
                 Outcome::Refused { message, .. } => {
-                    <div class={Notice} data-tone="danger" role="alert" tabindex="-1" autofocus>
+                    <div class={Callout::DANGER} role="alert" tabindex="-1" autofocus>
                         <p class={Strong}>{t.sales_route_action_failed()}</p>
                         <p>{if message.is_empty() { p.packing_not_applied() } else { message.as_str() }}</p>
                     </div>
                 }
                 Outcome::Uncertain(attempt) => {
-                    <div class={Notice} data-tone="warning" role="alert" tabindex="-1" autofocus>
+                    <div class={Callout::WARNING} role="alert" tabindex="-1" autofocus>
                         <p class={Strong}>{p.packing_center_unconfirmed_title()}</p>
                         <p>{p.packing_center_unconfirmed()}</p>
                         <p class={Row}>

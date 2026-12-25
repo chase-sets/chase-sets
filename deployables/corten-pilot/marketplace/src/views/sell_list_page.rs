@@ -16,6 +16,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    callout::Callout,
     buttons::{ghost, outline, primary},
     numeric_value::MoneyDisplay,
     theme::gap_3,
@@ -224,7 +225,7 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a Sell
         </header>
         <div class={Notices}>
             if !screen.account {
-                <div class={Banner} data-tone="info">
+                <div class={Callout::INFO}>
                     <p class={Strong}>{t.page_account_gate_title()}</p>
                     <p>{t.page_account_gate_description()}</p>
                     <p class={Row}>
@@ -235,24 +236,24 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a Sell
             }
             if screen.registration {
                 if screen.merged == Some(Merged::Failed) {
-                    <div class={Banner} data-tone="warning">
+                    <div class={Callout::WARNING}>
                         <p class={Strong}>{t.page_registration_return_merge_issue_title()}</p>
                         <p>{t.route_sell_list_request_failed()}</p>
                     </div>
                 } else if let Some(Merged::Lines(count)) = screen.merged.filter(|m| matches!(m, Merged::Lines(n) if *n > 0)) {
-                    <div class={Banner} data-tone="success">
+                    <div class={Callout::SUCCESS}>
                         <p class={Strong}>{t.page_registration_return_merged_title()}</p>
                         <p>{t.page_registration_return_merged_description(count)}</p>
                     </div>
                 } else {
-                    <div class={Banner} data-tone="info">
+                    <div class={Callout::INFO}>
                         <p class={Strong}>{t.page_registration_return_review_title()}</p>
                         <p>{t.page_registration_return_review_description()}</p>
                     </div>
                 }
             }
             if let Some(message) = &screen.notice {
-                <div class={Banner} data-tone="warning" role="alert" tabindex="-1" autofocus>
+                <div class={Callout::WARNING} role="alert" tabindex="-1" autofocus>
                     <p class={Strong}>{t.page_checkout_issue()}</p>
                     <p>{message}</p>
                 </div>
@@ -315,7 +316,7 @@ fn AttemptBanner<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, attem
         screen.lines.iter().find(|l| l.row.offer_id.as_deref() == Some(id)).map_or(id, |l| l.row.item_title.as_str())
     };
     html! {
-        <div class={Banner} data-tone="warning" role="alert" tabindex="-1" autofocus>
+        <div class={Callout::WARNING} role="alert" tabindex="-1" autofocus>
             <p class={Strong}>{title}</p>
             if let Some(message) = &attempt.message {
                 <p>{message}</p>
@@ -406,7 +407,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen
                     />
                 </PhoneSummary>
                 if held_back {
-                    <div class={Banner} data-tone="warning">
+                    <div class={Callout::WARNING}>
                         if blocked == 1 {
                             <p class={Strong}>{t.page_some_items_need_action()}</p>
                             <p>{t.page_resolve_one_before_seller_checkout(1u64)}</p>
@@ -420,7 +421,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen
                     </div>
                 }
                 if screen.account && !payout_ready {
-                    <div class={(Banner, Spread)} data-tone="warning">
+                    <div class={(Callout::WARNING, Spread)}>
                         <div class={Tight}>
                             <p class={Strong}>{t.page_payout_setup_required()}</p>
                             <p>

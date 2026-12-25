@@ -13,6 +13,7 @@
 //! 64rem.
 use corten::{SubmitKey, i18n::Currency, prelude::*};
 use platform::{
+    callout::Callout,
     buttons::{destructive, outline, primary},
     ui::{
         badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -281,7 +282,7 @@ pub fn RepricingPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'a Re
             </nav>
         </header>
         if let Some((message, details)) = &screen.refusal {
-            <div class={Banner} data-tone="danger" role="alert">
+            <div class={Callout::DANGER} role="alert">
                 <p class={Strong}>{message}</p>
                 if !details.is_empty() {
                     <ul class={Plain}>
@@ -321,7 +322,7 @@ pub fn ConfigurationNotes<'a>(
 ) -> impl Render {
     html! {
         for request in requested.into_iter().chain(requests) {
-            <div class={Banner} data-tone="info" role="status" data-repricing-request={request.request_key()}>
+            <div class={Callout::INFO} role="status" data-repricing-request={request.request_key()}>
                 <p class={Strong}>{configuration_message(t, request)}</p>
             </div>
         }
@@ -356,8 +357,7 @@ fn HaltPart<'a>(
     };
     html! {
         <section
-            class={(Banner, Halt)}
-            data-tone={if engaged { "warning" } else { "info" }}
+            class={(if engaged { Callout::WARNING } else { Callout::INFO }, Halt)}
             aria-labelledby="repricing-halt-title"
             data-repricing-halt={if engaged { "engaged" } else { "released" }}
         >
@@ -412,12 +412,12 @@ fn PoliciesPart<'a>(t: RepricingMsg, screen: &'a RepricingScreen) -> impl Render
         <section class={Section} aria-labelledby="repricing-policies-title">
             <h2 id="repricing-policies-title" class={PartTitle}>{t.list_caption()}</h2>
             if failed {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.list_error_title()}</p>
                     <p>{t.list_error_description()}</p>
                 </div>
             } else if catching_up {
-                <div class={Banner} data-tone="info" role="status" data-repricing-catching-up="true">
+                <div class={Callout::INFO} role="status" data-repricing-catching-up="true">
                     <p class={Strong}>{t.shared_catching_up_title()}</p>
                     <p>{t.shared_catching_up_description()}</p>
                 </div>
@@ -572,7 +572,7 @@ pub fn RepricingEditorSection<'a>(t: RepricingMsg, p: Pilot, clock: Clock, part:
             } else if let EditorPart::Opened(screen) = part {
                 <super::repricing_editor::ReviseBody t={t} p={p} clock={clock} id={None} screen={screen} />
             } else {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.editor_prerequisites_error()}</p>
                     <p><a href={url::Repricing { place: Place::create() }}>{t.editor_retry()}</a></p>
                 </div>
@@ -589,7 +589,7 @@ fn EditorBody<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'a EditorScr
     let run_id = screen.run.as_ref().map(|run| run.run.dry_run_id.as_str());
     html! {
         if !screen.errors.is_empty() {
-            <div class={Banner} data-tone="danger" role="alert" data-repricing-errors="true">
+            <div class={Callout::DANGER} role="alert" data-repricing-errors="true">
                 <p class={Strong}>{t.editor_validation_title()}</p>
                 <ul class={Plain}>
                     for error in &screen.errors {
@@ -599,7 +599,7 @@ fn EditorBody<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'a EditorScr
             </div>
         }
         if let Some(requested) = &screen.requested {
-            <div class={Banner} data-tone="info" role="status" data-repricing-request={requested.receipt.request_key()}>
+            <div class={Callout::INFO} role="status" data-repricing-request={requested.receipt.request_key()}>
                 <p class={Strong}>{configuration_message(t, &requested.receipt)}</p>
             </div>
         }
@@ -989,7 +989,7 @@ pub fn ScopePreview<'a>(t: RepricingMsg, preview: Option<&'a RepricingScopePrevi
                 }
             </section>
         } else {
-            <div class={Banner} data-tone="danger" role="status">
+            <div class={Callout::DANGER} role="status">
                 <p>{t.editor_scope_error()}</p>
             </div>
         }
@@ -1030,7 +1030,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
         <section id={DryRunPartId} class={(Card, Run)} aria-labelledby="repricing-run-title" data-repricing-run={&run.status}>
             <h3 id="repricing-run-title" class={PartTitle}>{t.editor_preview_samples()}</h3>
             if run.status == "failed" {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p>{t.editor_preview_failed()}</p>
                 </div>
             } else if let Some(summary) = summary {
@@ -1038,10 +1038,10 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                     {t.editor_preview_completed(crate::text::repricing_msg::EditorPreviewCompleted { time: &clock.moment(run.completed_at.as_deref().unwrap_or(&run.updated_at)), count: &count(t, summary.listings_evaluated) })}
                 </p>
                 if summary.listings_evaluated == 0 {
-                    <div class={Banner} data-tone="info"><p>{t.editor_preview_empty()}</p></div>
+                    <div class={Callout::INFO}><p>{t.editor_preview_empty()}</p></div>
                 }
                 if !view.current {
-                    <div class={Banner} data-tone="warning" role="status" data-repricing-stale="true">
+                    <div class={Callout::WARNING} role="status" data-repricing-stale="true">
                         <p>{p.repricing_changed()}</p>
                     </div>
                 }
@@ -1111,7 +1111,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                     </tbody>
                 </table>
                 if let Traces::Failed = &view.traces {
-                    <div class={Banner} data-tone="danger" role="alert">
+                    <div class={Callout::DANGER} role="alert">
                         <p>{t.editor_preview_samples_failed()}</p>
                         <p>
                             if posted {
@@ -1209,7 +1209,7 @@ fn DryRunPart<'a>(t: RepricingMsg, p: Pilot, clock: Clock, view: &'a DryRunView)
                     </div>
                 }
             } else {
-                <div class={Banner} data-tone="info" role="status">
+                <div class={Callout::INFO} role="status">
                     <p class={Strong}>{t.editor_preview_running()}</p>
                     <p class={Reconnecting}>{t.editor_preview_reconnecting()}</p>
                     <noscript>
@@ -1435,7 +1435,7 @@ pub fn RepricingPolicyCatchingUp(t: RepricingMsg, refresh: String) -> impl Rende
                 <a class={outline()} href={url::Repricing::default()}>{t.detail_back()}</a>
             </nav>
         </header>
-        <div class={Banner} data-tone="info" role="status" data-repricing-catching-up="true">
+        <div class={Callout::INFO} role="status" data-repricing-catching-up="true">
             <p class={Strong}>{t.shared_catching_up_title()}</p>
             <p>{t.detail_catching_up_description()}</p>
             <p><a href={&refresh}>{t.shared_catching_up_refresh()}</a></p>
@@ -1541,7 +1541,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
             }
         </header>
         if let Some(details) = &screen.refusal {
-            <div class={Banner} data-tone="danger" role="alert">
+            <div class={Callout::DANGER} role="alert">
                 <p class={Strong}>{t.shared_action_error_title()}</p>
                 <ul class={Plain}>
                     for detail in details {
@@ -1652,7 +1652,7 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
                                         <input type="hidden" name={f.shipping_revision} value={terms.revision.to_string()}>
                                         <input type="hidden" name={f.shipping_rule} value={index.to_string()}>
                                         if let Some(reason) = error {
-                                            <p class={Banner} data-tone="danger" role="alert">{reason}</p>
+                                            <p class={Callout::DANGER} role="alert">{reason}</p>
                                         }
                                         <label class={Check}>
                                             <input type="checkbox" name={f.shipping_enabled} value="yes" checked={terms.enabled}>
@@ -1784,7 +1784,7 @@ fn ActivityPart<'a>(t: RepricingMsg, clock: Clock, screen: &'a PolicyScreen) -> 
                 </nav>
             }
             if screen.activity.is_none() {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.activity_error_title()}</p>
                     <p>{t.activity_error_description()}</p>
                 </div>

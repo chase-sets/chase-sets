@@ -24,7 +24,7 @@
 //! or `@page batch-documents-page-thermal`).
 use corten::prelude::*;
 use corten_ui::PrintButton;
-use platform::buttons::{outline, primary};
+use platform::{callout::Callout, buttons::{outline, primary}};
 
 use super::{Fold, channels_page::provider_word, pick_page::card_details};
 use crate::{
@@ -349,7 +349,7 @@ fn ShipNotice<'a>(t: Pilot, documents: &'a Documents, notice: &'a Notice) -> imp
         LeftReason::NoTracking => t.postage_docs_left_tracking(package).to_string(),
     };
     html! {
-        <div class={Warning} role="alert" tabindex="-1" autofocus>
+        <div class={Callout::WARNING} role="alert" tabindex="-1" autofocus>
             match notice {
                 Notice::NoneChosen => { <p>{t.postage_docs_ship_none()}</p> }
                 Notice::Unconfirmed => { <p>{t.postage_docs_ship_unconfirmed()}</p> }

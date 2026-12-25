@@ -2,6 +2,7 @@
 use corten::prelude::*;
 use corten_ui::PrintButton;
 use platform::{
+    callout::Callout,
     buttons::{outline, primary},
     ui::{
         input::Input,
@@ -54,7 +55,7 @@ pub fn PickPage<'a>(t: Pilot, input: &'a PickInput, screen: &'a Screen) -> impl 
                 Screen::Ready(page,can_support) => { <Choose t={t} page={page} input={input} can_support={*can_support} /> }
                 Screen::List(list) => { <Work t={t} list={list} input={input} /> }
                 Screen::Unavailable(message) => {
-                    <div role="alert" class={Warning}>{message}</div>
+                    <div role="alert" class={Callout::WARNING}>{message}</div>
                     <a href={url::PickList}>{t.picks_retry()}</a>
                 }
             }
@@ -69,7 +70,7 @@ struct PickNoticeId;
 pub fn PickNotice<'a>(message: &'a str) -> impl Patch {
     html! {
         <div id={PickNoticeId} role="alert">
-            if !message.is_empty() { <p class={Warning}>{message}</p> }
+            if !message.is_empty() { <p class={Callout::WARNING}>{message}</p> }
         </div>
     }
 }
@@ -217,12 +218,12 @@ fn Choose<'a>(t: Pilot, page: &'a Ready, input: &'a PickInput, can_support: bool
                 }
             </div>
         </form>
-        if page.needs_owner { <p class={Warning}>{t.picks_needs_owner()}</p> }
+        if page.needs_owner { <p class={Callout::WARNING}>{t.picks_needs_owner()}</p> }
         if !page.blocked.is_empty() {
             <section class={Panel}>
                 <h2>{t.picks_summary(pilot::PicksSummary{label:t.picks_fix(),value:page.blocked_count})}</h2>
                 for block in &page.blocked {
-                    <div class={Warning}>
+                    <div class={Callout::WARNING}>
                         <strong>{t.picks_order(&block.external_order_reference)}</strong>
                         if let Some(item) = &block.item_title { <p>{item}</p> }
                         if block.contact_support {
@@ -315,7 +316,7 @@ fn Work<'a>(t: Pilot, list: &'a List, input: &'a PickInput) -> impl Render {
             </div>
             <strong>{&list.next_action}</strong>
             if list.replaces_saved && list.can_update {
-                <div class={Warning}>
+                <div class={Callout::WARNING}>
                     <p>{t.picks_replaces()}</p>
                     <a href={url::PickList}>{t.picks_see_saved()}</a>
                 </div>
@@ -584,7 +585,7 @@ fn Identity<'a>(t: Pilot, row: &'a Row) -> impl Render {
             if !row.sku.is_empty() { <span class={Muted}>{t.picks_sku(&row.sku)}</span> }
             if row.unlinked { <span class={Muted}>{t.picks_unlinked()}</span> }
             if let Some(block) = &row.blocker {
-                <div class={Warning}>
+                <div class={Callout::WARNING}>
                     <strong>{&block.reason}</strong>
                     <p>{&block.next_action}</p>
                 </div>
@@ -647,7 +648,7 @@ fn Counts<'a>(t: Pilot, row: &'a Row, can_update: bool) -> impl Render {
                     >
                 </label>
             </div>
-            <div class={Warning} ref={warning} role="alert" hidden>{t.picks_over()}</div>
+            <div class={Callout::WARNING} ref={warning} role="alert" hidden>{t.picks_over()}</div>
             if can_update {
                 <button
                     type="button"
@@ -660,7 +661,7 @@ fn Counts<'a>(t: Pilot, row: &'a Row, can_update: bool) -> impl Render {
                 </button>
             }
             if let Some(shortage) = &row.shortage {
-                <div class={Warning}>
+                <div class={Callout::WARNING}>
                     <strong>{&shortage.reason}</strong>
                     <p>{&shortage.next_action}</p>
                 </div>

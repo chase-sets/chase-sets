@@ -201,19 +201,6 @@
   gap: var(--space-2);
   flex-basis: 100%;
 }
-.warning {
-  display: grid;
-  gap: var(--space-2);
-  border-radius: var(--radius-md);
-  padding: var(--space-3);
-  background: var(--color-warning-soft);
-}
-.warning ul {
-  display: grid;
-  gap: var(--space-1);
-  margin: 0;
-  padding-inline-start: 1.25rem;
-}
 .ship {
   scroll-margin-block-start: calc(var(--shell-header-height) + var(--space-3));
 }

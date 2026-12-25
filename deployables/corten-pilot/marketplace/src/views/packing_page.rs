@@ -22,6 +22,7 @@ use crate::{
     text::{Pilot, ShipmentsMsg},
 };
 use platform::{
+    callout::Callout,
     buttons::{outline, primary},
     search::{SearchBox, SearchGlyph},
     theme::gap_1,
@@ -146,7 +147,7 @@ pub fn PackingPage<'a>(
                     description={t.pack_route_update_pending_description()}
                 />
                 <p class={Actions}><a class={outline()} href={&back}>{t.packing_back()}</a></p>
-                <div class={(Banner, Info)} role="status">
+                <div class={Callout::INFO} role="status">
                     <p class={Strong}>{t.pack_route_update_pending_title()}</p>
                     <p class={Muted}>{t.pack_route_update_pending_description()}</p>
                 </div>
@@ -222,7 +223,7 @@ fn PackingView<'a>(
             <KitSteps label={t.packing_title()} layout={StepsLayout::Row} steps={&steps} />
             <PackingStatus t={t} p={p} viewer={viewer} id={id} outcome={&screen.outcome} />
             if at.awaiting {
-                <div class={(Banner, Info)}>
+                <div class={(Callout::INFO, Beside)}>
                     <div class={(StackStart { gap: Gap::App }, gap_1())}>
                         <p class={Strong}>{t.packing_ready_title()}</p>
                         <p class={Muted}>{t.packing_ready_description()}</p>
@@ -240,13 +241,13 @@ fn PackingView<'a>(
                 </div>
             }
             if at.packing {
-                <div class={(Banner, Lock)} role="note">
+                <div class={Callout::INFO} role="note">
                     <p class={Strong}>{t.packing_locked_title()}</p>
                     <p class={Muted}>{t.packing_locked_description(&started)}</p>
                 </div>
             }
             if at.packed {
-                <div class={(Banner, Done)}>
+                <div class={(Callout::SUCCESS, Beside)}>
                     <div class={(StackStart { gap: Gap::App }, gap_1())}>
                         <p class={Strong}>{t.packing_packed_title()}</p>
                         <p class={Muted}>{t.packing_packed_description()}</p>
@@ -331,13 +332,13 @@ fn PackingStatus<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str,
         >
             match outcome {
                 Outcome::Refused { message, .. } => {
-                    <div class={(Banner, Danger)} role="alert" tabindex="-1" autofocus>
+                    <div class={Callout::DANGER} role="alert" tabindex="-1" autofocus>
                         <p class={Strong}>{t.packing_error()}</p>
                         <p class={Muted}>{if message.is_empty() { p.packing_not_applied() } else { message.as_str() }}</p>
                     </div>
                 }
                 Outcome::Uncertain(attempt) => {
-                    <div class={(Banner, Warning)} role="alert" tabindex="-1" autofocus>
+                    <div class={Callout::WARNING} role="alert" tabindex="-1" autofocus>
                         <p class={Strong}>{p.packing_unconfirmed_title()}</p>
                         <p class={Muted}>{p.packing_unconfirmed()}</p>
                         <p class={Actions}>

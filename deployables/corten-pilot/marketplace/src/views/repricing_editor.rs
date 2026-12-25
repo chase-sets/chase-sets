@@ -17,7 +17,7 @@
 //! the same attempt, so sending it again is the same request (marketplace keys its request by what
 //! it saves, `requestKeys`).
 use corten::{SubmitKey, prelude::*};
-use platform::buttons::{outline, primary};
+use platform::{callout::Callout, buttons::{outline, primary}};
 use serde_json::Value;
 
 use super::repricing_page::{
@@ -108,7 +108,7 @@ pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, clock: Clock, id: &'a str, e
             if let ReviseEditor::Ready(screen) = editor {
                 <ReviseBody t={t} p={p} clock={clock} id={Some(id)} screen={screen} />
             } else {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.editor_prerequisites_error()}</p>
                     <p><a href={&retry}>{t.editor_retry()}</a></p>
                 </div>
@@ -146,7 +146,7 @@ pub(super) fn ReviseBody<'a>(
     };
     html! {
         if !screen.errors.is_empty() {
-            <div class={Banner} data-tone="danger" role="alert" data-repricing-errors="true">
+            <div class={Callout::DANGER} role="alert" data-repricing-errors="true">
                 <p class={Strong}>{t.editor_validation_title()}</p>
                 <ul class={Plain}>
                     for error in &screen.errors {
@@ -156,12 +156,12 @@ pub(super) fn ReviseBody<'a>(
             </div>
         }
         if screen.unsupported_goal {
-            <div class={Banner} data-tone="warning" role="status" data-repricing-unsupported-goal="true">
+            <div class={Callout::WARNING} role="status" data-repricing-unsupported-goal="true">
                 <p>{t.editor_intent_unsupported_goal()}</p>
             </div>
         }
         if let Some(requested) = &screen.requested {
-            <div class={Banner} data-tone="info" role="status" data-repricing-request={requested.receipt.request_key()}>
+            <div class={Callout::INFO} role="status" data-repricing-request={requested.receipt.request_key()}>
                 <p class={Strong}>{configuration_message(t, &requested.receipt)}</p>
             </div>
         }
@@ -878,7 +878,7 @@ fn AnchorFields<'a>(t: RepricingMsg, anchor: &'a Value, rule: u32, index: u32, a
                 </label>
             }
             if any {
-                <div class={Banner} data-tone="info">
+                <div class={Callout::INFO}>
                     <p class={Strong}>{t.editor_band_title()}</p>
                     <p>{t.editor_band_description()}</p>
                 </div>

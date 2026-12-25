@@ -7,6 +7,7 @@
 //! kit's Stats.
 use corten::prelude::*;
 use platform::{
+    callout::Callout,
     buttons::{ghost, outline, primary},
     numeric_value::MoneyDisplay,
     ui::{
@@ -122,7 +123,7 @@ fn Notice<'a>(t: RepricingMsg, job: Option<&'a RecommendationJob>) -> impl Rende
     html! {
         <div id={RecommendationsNoticeId} data-recommendations-job={job.map(|job| job.status.as_str()).unwrap_or("none")}>
             if let Some(message) = message {
-                <div class={Banner} data-tone={if failed { "danger" } else { "success" }} role="status">
+                <div class={if failed { Callout::DANGER } else { Callout::SUCCESS }} role="status">
                     <p class={Strong}>{t.recs_pricing()}</p>
                     <p>{message}</p>
                 </div>
@@ -188,7 +189,7 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
             </section>
             <Notice t={t} job={screen.job.as_ref()} />
             if let Some(error) = &screen.error {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={Strong}>{t.recs_pricing()}</p>
                     <p>{error}</p>
                 </div>

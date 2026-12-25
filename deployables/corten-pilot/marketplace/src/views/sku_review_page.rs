@@ -4,6 +4,7 @@
 //! page, so it works without JavaScript.
 use corten::prelude::*;
 use platform::{
+    callout::Callout,
     glyphs,
     ink_foil::{Density, FoilPanel},
     ui::{
@@ -91,10 +92,10 @@ pub fn SkuReviewPage<'a>(t: Pilot, screen: &'a ReviewScreen) -> impl Patch {
             </header>
             <div role="status">
                 match screen.notice {
-                    Some(Notice::Saved) => { <p class={Saved}>{t.sku_review_saved()}</p> }
-                    Some(Notice::Changed) => { <p class={Warning}>{t.sku_review_changed()}</p> }
-                    Some(Notice::Unseen) => { <p class={Warning}>{t.sku_review_unseen()}</p> }
-                    Some(Notice::Refused) => { <p class={Warning}>{t.sku_review_refused()}</p> }
+                    Some(Notice::Saved) => { <p class={Callout::SUCCESS}>{t.sku_review_saved()}</p> }
+                    Some(Notice::Changed) => { <p class={Callout::WARNING}>{t.sku_review_changed()}</p> }
+                    Some(Notice::Unseen) => { <p class={Callout::WARNING}>{t.sku_review_unseen()}</p> }
+                    Some(Notice::Refused) => { <p class={Callout::WARNING}>{t.sku_review_refused()}</p> }
                     None => {}
                 }
             </div>

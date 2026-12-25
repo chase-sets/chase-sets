@@ -170,27 +170,6 @@
   display: none;
 }
 
-.notice {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-left-width: 4px;
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-}
-.notice[data-tone="info"] {
-  border-left-color: var(--color-primary);
-}
-.notice[data-tone="warning"] {
-  border-left-color: var(--color-warning);
-}
-.notice[data-tone="danger"] {
-  border-left-color: var(--color-danger);
-}
-.notice p {
-  margin: 0;
-}
 .conflicts {
   padding-inline-start: var(--space-4);
 }
@@ -214,9 +193,6 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   min-width: 0;
-}
-.attention {
-  background: color-mix(in srgb, var(--color-warning-soft) 55%, var(--color-surface));
 }
 /* What a press does, then the press: beside each other when there is room. */
 .commit {

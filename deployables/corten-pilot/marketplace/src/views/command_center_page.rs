@@ -11,6 +11,7 @@
 //! control is at least 2.75rem tall.
 use corten::prelude::*;
 use platform::{
+    callout::Callout,
     buttons::{outline, primary},
     glyphs,
     theme::gap_1,
@@ -165,7 +166,7 @@ pub fn CommandCenterPage<'a>(
             }
             <CenterStatus t={t} p={p} viewer={viewer} screen={screen} />
             if screen.channel.is_none() {
-                <div class={(Banner, Warning)} role="status">
+                <div class={Callout::WARNING} role="status">
                     <p class={Strong}>{p.channel_work_unknown()}</p>
                     <p class={Muted}>{p.channel_work_unknown_next()}</p>
                 </div>
@@ -181,7 +182,7 @@ pub fn CommandCenterPage<'a>(
             }
             match &screen.center {
                 None => {
-                    <div class={(Banner, Info)} role="status">
+                    <div class={Callout::INFO} role="status">
                         <p class={Strong}>{t.sale_shipment_update_pending_title()}</p>
                         <p class={Muted}>{t.sale_shipment_update_pending_description()}</p>
                     </div>
@@ -339,7 +340,7 @@ fn ItemCard<'a>(
                 if let Some(tracking) = tracking { <p class={Muted}>{t.center_tracking_title(tracking)}</p> }
             </div>
             if let Some(kind) = item.current_exception_type.as_deref() {
-                <div class={(Banner, Warning)} role="note">
+                <div class={Callout::WARNING} role="note">
                     <p class={Strong}>{exception_label(t, kind)}</p>
                     <p class={Muted}>{item.current_exception_notes.as_deref().unwrap_or(t.center_exception_no_notes())}</p>
                 </div>
@@ -461,13 +462,13 @@ fn CenterStatus<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a C
         >
             match &screen.outcome {
                 Outcome::Refused { message, .. } => {
-                    <div class={(Banner, Danger)} role="alert" tabindex="-1" autofocus>
+                    <div class={Callout::DANGER} role="alert" tabindex="-1" autofocus>
                         <p class={Strong}>{t.center_action_failed()}</p>
                         <p class={Muted}>{if message.is_empty() { p.packing_not_applied() } else { message.as_str() }}</p>
                     </div>
                 }
                 Outcome::Uncertain(attempt) => {
-                    <div class={(Banner, Warning)} role="alert" tabindex="-1" autofocus>
+                    <div class={Callout::WARNING} role="alert" tabindex="-1" autofocus>
                         <p class={Strong}>{p.packing_center_unconfirmed_title()}</p>
                         <p class={Muted}>{p.packing_center_unconfirmed()}</p>
                         <p class={Actions}>

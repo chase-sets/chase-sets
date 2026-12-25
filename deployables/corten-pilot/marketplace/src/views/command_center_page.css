@@ -130,30 +130,6 @@
   font-weight: 600;
 }
 
-.banner {
-  display: grid;
-  gap: var(--space-1);
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-.banner:focus {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-}
-.info {
-  border-color: transparent;
-  background: var(--color-info-soft);
-}
-.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-}
-.warning {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-}
 .status {
   display: grid;
   gap: var(--space-3);

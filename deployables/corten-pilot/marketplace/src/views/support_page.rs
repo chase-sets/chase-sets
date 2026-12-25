@@ -12,6 +12,7 @@
 use corten::{i18n::Currency, prelude::*};
 use corten_ui::RequiredWhen;
 use platform::{
+    callout::Callout,
     buttons::{destructive, outline, primary},
     ui::badge::{Badge, BadgeEmphasis},
 };
@@ -151,13 +152,13 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
     let over = terminal(&request.status);
     let acts = screen.next_actor == Some(screen.viewer_role);
     let tone = if over {
-        "success"
+        Callout::SUCCESS
     } else if acts && screen.countdown.as_ref().is_some_and(|c| c.overdue) {
-        "danger"
+        Callout::DANGER
     } else if acts {
-        "warning"
+        Callout::WARNING
     } else {
-        "info"
+        Callout::INFO
     };
     let reference = if request.display_reference.is_empty() { &request.support_request_id } else { &request.display_reference };
     let said = &screen.said;
@@ -174,17 +175,17 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
         </header>
         <div class={Notices} role="status" aria-live="polite">
             if let Some(error) = &said.error {
-                <div class={Banner} data-tone="danger" tabindex="-1" autofocus>
+                <div class={Callout::DANGER} tabindex="-1" autofocus>
                     <p class={Strong}>{error}</p>
                 </div>
             }
             if let Some(done) = done {
-                <div class={Banner} data-tone="success">
+                <div class={Callout::SUCCESS}>
                     <p class={Strong}>{done}</p>
                 </div>
             }
             if let Some(recovery) = &said.recovery {
-                <div class={Banner} data-tone="warning" data-support-recovery>
+                <div class={Callout::WARNING} data-support-recovery>
                     <h2 class={PartTitle} tabindex="-1" autofocus={said.error.is_none()}>{t.attempt_check_before_retry()}</h2>
                     <p>{t.attempt_ambiguous()}</p>
                     <form method="post" action={url::SupportCase { id: &request.support_request_id, place: Default::default() }}>
@@ -198,7 +199,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
                 </div>
             }
         </div>
-        <section class={(Banner, Next)} data-tone={tone} aria-labelledby="support-next-title">
+        <section class={(tone, Next)} aria-labelledby="support-next-title">
             <h2 id="support-next-title" class={PartTitle}>{next_title(t, screen)}</h2>
             if !over {
                 match &screen.countdown {
