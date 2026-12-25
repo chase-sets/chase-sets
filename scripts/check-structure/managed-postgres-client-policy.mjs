@@ -273,7 +273,7 @@ const projectionRunner = {
     // Stages and assembles Product Measure Publications for a consumer.
     "src/postgres/measures.rs": "cfbb4870c477e639bc22452a2042080c614ff66208d30d24a5331c2eebe28d13",
     "src/postgres/realtime.rs": "9d4f56cc830f38fa2f2822738b3870a42afa1b307395896f88ba49e7d9443e97",
-    "src/postgres/source.rs": "f6a75f9543845b11866b3b8d77f4fae585bcef70a677be8b962bfc5e3dec9169",
+    "src/postgres/source.rs": "480fa40ca3386b9976312c50b747d98206a792f41c2b4d8c43ffa11f1490796f",
     // A projection's constants and handlers without its type.
     "src/postgres/member.rs": "7265e9dfcd4f5de7e338d9c84a64e17019cd818e414d6aa17ddda25ff6dd2d40",
     "src/postgres/target.rs": "9a718be741eb289c5315a2d364233e25ae29a21fa397e2dfc7f321cd65633480",
@@ -304,7 +304,7 @@ const projectionRunner = {
     "src/postgres/predicate.rs": "a12a181642f3d5cdec76481eb32b42d199ac3e596e44d471885232b24793a99d",
     // Reads the platform policy document a job's dials come from.
     "src/postgres/policy.rs": "b52a759f11d044dc0c9be5e4befbf8ec8dc4e9115d62de58d367a6250df88196",
-    "src/postgres/handler.rs": "f04266e8a2cd87d6462a6fd7439b53b7d2e3b7c0040ad38cf1152ac6e7aa968f",
+    "src/postgres/handler.rs": "dae40e727702c7e722b5805f78dbef9405507ba3d2dac6080a422800872879ba",
   },
 };
 const categoryWriter = {
@@ -342,7 +342,7 @@ const categoryHost = {
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "a5041cf16921197d14559ef03c716646ddcfda34e15ea9f1aaf7a1a5af8d5f49",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "524d97acc0645255845fb963b34af2bdfc12a39c22f2d3773bd21e22bfd55ca2",
+    "src/projections/jobs.rs": "2f079d4e3f441d7d125b13646e2e473ef77f33547f29f8c2b06c531adde009f8",
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "2543fe76b0c9ddc627b9311e7b81d465281aa1b2b7576dced13e30703d25ffe4",
     // Runs the retention job against the parity test's databases.
@@ -358,7 +358,7 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "cd10946031662163d751a9a63eaa8f4d0b01dfb7caa65183933770b89aec0b3b",
+    "src/projections/tests.rs": "217af1b95654a5ef81bf21c27a359d91aa8660598035541c9a625c29bb2c9a1c",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "82f7f2a1c7117fd68a8a39d279b33c974d34c17352890b9baf72c887c6a2d538",
   },

@@ -5,6 +5,7 @@
 use crate::{dispatchers, durable_jobs, retention, work_signals};
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
 use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
+use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
 use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
 use chase_sets_discovery_embedding_enrichment_runner::postgres as search_embeddings;
 use chase_sets_discovery_google_shopping_sync_runner::postgres as google_shopping;
@@ -111,6 +112,7 @@ jobs! {
     "discovery.search-embedding-enrichment" => search_embeddings::run_enrichment, Enrichment;
     "discovery.google-shopping-maintenance" => google_shopping::run_maintenance, Maintenance;
     "discovery.google-shopping-diagnostics" => google_shopping::run_diagnostics, Diagnostics;
+    "channels-order-fulfillment-observations" => order_observations::run_order_observations, OrderObservations;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;

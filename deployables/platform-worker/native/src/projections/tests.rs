@@ -2942,6 +2942,7 @@ fn job_socket(index: usize) -> String {
 fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
     use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
+    use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
     use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
     use chase_sets_discovery_embedding_enrichment_runner::postgres as search_embeddings;
     use chase_sets_discovery_google_shopping_sync_runner::postgres as google_shopping;
@@ -3084,6 +3085,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <google_shopping::Diagnostics as Job>::SCHEDULE.name,
                 "discovery.google-shopping-diagnostics.run"
+            ),
+            (
+                <order_observations::OrderObservations as Job>::SCHEDULE.name,
+                "channels-order-fulfillment-observations.run"
             ),
             (
                 sku_rematch::ChannelSkuRematch::SCHEDULE.name,

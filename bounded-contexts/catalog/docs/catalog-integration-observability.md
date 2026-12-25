@@ -26,8 +26,8 @@ Related platform metrics remain authoritative for generic runtime health:
 - `chase_sets_http_server_request_duration_ms`
 - `chase_sets_worker_runs_total`
 - `chase_sets_worker_run_duration_ms`
-- `chase_sets_projection_runs_total`
-- `chase_sets_projection_run_duration_ms`
+- `chase_sets_projection_pass_unfinished`
+- `chase_sets_projection_pass_progress_timestamp_seconds`
 
 ## Logs And Traces
 

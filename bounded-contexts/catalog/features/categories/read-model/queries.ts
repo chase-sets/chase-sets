@@ -116,3 +116,37 @@ export async function getCategoryItemCounts(db: PgQueryable, categoryIds: readon
   );
   return new Map(result.rows.map((row) => [row.category_id, row.item_count]));
 }
+
+/** How far up a category's parents are read; Catalog's own trees are a few levels deep. */
+const CATEGORY_ANCESTOR_LIMIT = 16;
+
+export type CategoryAncestryRow = Readonly<{ id: string; name: string; parentId: string | null; status: string }>;
+
+/**
+ * The categories asked for and every category above them, each once and whatever its status, so
+ * another context can say where one belongs without a copy of the tree. An id Catalog does not have
+ * is left out.
+ */
+export async function listCategoriesWithAncestors(
+  db: PgQueryable,
+  categoryIds: readonly string[],
+): Promise<readonly CategoryAncestryRow[]> {
+  if (categoryIds.length === 0) return [];
+
+  const result = await db.query<CategoryAncestryRow>(
+    `WITH RECURSIVE ancestry AS (
+       SELECT category_id, name, parent_category_id, status, ARRAY[category_id] AS walked
+       FROM catalog_categories WHERE category_id = ANY($1::text[])
+       UNION ALL
+       SELECT parent.category_id, parent.name, parent.parent_category_id, parent.status,
+         ancestry.walked || parent.category_id
+       FROM ancestry
+       JOIN catalog_categories AS parent ON parent.category_id = ancestry.parent_category_id
+       WHERE parent.category_id <> ALL(ancestry.walked) AND cardinality(ancestry.walked) <= $2
+     )
+     SELECT DISTINCT category_id AS id, name, parent_category_id AS "parentId", status
+     FROM ancestry ORDER BY id`,
+    [[...new Set(categoryIds)], CATEGORY_ANCESTOR_LIMIT],
+  );
+  return result.rows;
+}
