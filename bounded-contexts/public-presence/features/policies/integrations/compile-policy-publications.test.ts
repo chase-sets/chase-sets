@@ -587,9 +587,11 @@ describe("public policy corpus compiler", () => {
     // marketplace-web's money route was deleted.
     // Re-derived for the contracting-entity citation's move to the Corten public app's home page structured data,
     // after public-web's home route was deleted.
+    // Re-derived for the on-demand transfer citation's end at 1156, where the transfer to the connected account
+    // ends, now that a lookup of earlier transfers follows it.
     expect(
       fingerprint(baseline.find(({ relativePath }) => relativePath === "terms-of-service-publication.ts")?.content),
-    ).toBe("sha256:2dcc1f05be126ffad97bfa2b73aa468035c4ddc1de358043e3ca350acda218b5");
+    ).toBe("sha256:058e59cbae192f556c76c63d06b7182d8ea5f74288350f32d51b2b35f2a19d43");
 
     for (const module of changed) {
       const before = baseline.find((candidate) => candidate.relativePath === module.relativePath)?.content;
