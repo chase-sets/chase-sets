@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
+import { ProviderAdapterError } from "@chase-sets/http/provider-errors";
 import type { ProviderPayoutReadiness } from "@chase-sets/money-movement";
 import { createPayoutReadinessRuntime, PayoutAccountManagementError } from "./runtime";
 
@@ -656,7 +657,7 @@ describe("payout readiness runtime", () => {
     });
 
     await expect(services.createPayoutSetupSession({ accountId: "acc_seller" as never }, context)).rejects.toThrow(
-      "provider payload",
+      "Payout setup isn't available right now.",
     );
 
     expect(operationEvents).toContainEqual(
@@ -668,6 +669,73 @@ describe("payout readiness runtime", () => {
       }),
     );
     expect(JSON.stringify(operationEvents)).not.toContain("client_secret");
+    expect(JSON.stringify(operationEvents)).not.toContain("tax id");
+  });
+
+  it("answers in our words when the provider refuses any part of payout setup", async () => {
+    const operationEvents: Record<string, unknown>[] = [];
+    const refuse = vi.fn(async () => {
+      throw new ProviderAdapterError("configuration", "No such account: 'acct_existing'; tax id 123", 400);
+    });
+    const services = createPayoutReadinessRuntime({
+      eventStore: createEventStore() as never,
+      checkpointStore: {
+        loadCheckpoint: vi.fn(async () => ZERO_GLOBAL_POSITION),
+        saveCheckpoint: vi.fn(async () => {}),
+      },
+      db: {
+        query: vi.fn(async () => ({
+          rows: [
+            {
+              account_id: "acc_seller",
+              status: "pending",
+              missing_requirements: [],
+              provider_reference: "acct_existing",
+              updated_at: "2026-06-01T16:00:00.000Z",
+            },
+          ],
+        })),
+      } as never,
+      moneyMovementGateway: {
+        providerName: "stripe",
+        refreshPayoutReadiness: refuse,
+        createPayoutAccountManagementSession: refuse,
+        createPayoutNotificationBannerSession: refuse,
+      } as never,
+      operationsRecorder: {
+        record: (event) => {
+          operationEvents.push(event);
+        },
+      },
+    });
+    const accountId = "acc_seller" as never;
+
+    for (const ask of [
+      () => services.createPayoutSetupSession({ accountId }, context),
+      () =>
+        services.createHostedPayoutSetupLink(
+          { accountId, returnUrl: "https://a.test", refreshUrl: "https://a.test", idempotencyKey: "key" },
+          context,
+        ),
+      () => services.refreshProviderReadiness({ accountId }, context),
+      () =>
+        services.createPayoutAccountManagementSession({ accountId, authenticatedAt: freshAuthenticatedAt() }, context),
+      () => services.createPayoutNotificationBannerSession({ accountId }),
+    ]) {
+      await expect(ask()).rejects.toThrow(
+        "Payout setup isn't available right now. Try again later, and contact support if it keeps happening.",
+      );
+    }
+
+    expect(refuse).toHaveBeenCalledTimes(5);
+    expect(operationEvents.map((event) => event.kind)).toEqual([
+      "payout-setup-session-failed",
+      "payout-setup-session-failed",
+      "payout-readiness-refresh-failed",
+      "payout-account-management-session-failed",
+      "payout-notification-banner-session-failed",
+    ]);
+    expect(new Set(operationEvents.map((event) => event.safeCategory))).toEqual(new Set(["provider_validation"]));
     expect(JSON.stringify(operationEvents)).not.toContain("tax id");
   });
 

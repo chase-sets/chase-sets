@@ -2344,6 +2344,7 @@ describe("settlement payout runtime", () => {
     const requested = await payouts.requestPayout({ accountId: "acc_seller" as never, amount: "12.50" }, context);
     expect(requested.payout).toMatchObject({
       status: "failed",
+      failure_reason: "Payout was not sent.",
       requested_amount: "12.50",
       fee_amount: "0.29",
       net_amount: "12.21",

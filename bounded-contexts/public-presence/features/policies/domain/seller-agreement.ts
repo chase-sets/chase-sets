@@ -207,7 +207,7 @@ export const sellerAgreementPolicyArtifact: SellerAgreementPolicyArtifact = {
           "infrastructure/stripe-connect/index.ts:1100-1156",
           "bounded-contexts/public-presence/features/help/domain/articles/order-protection.en.md",
           "bounded-contexts/settlement/features/payouts/api/payout-request-lifecycle.ts:744-757 (payout requests blocked while readiness is not ready)",
-          'bounded-contexts/settlement/features/payouts/api/runtime.test.ts:1531 ("blocks payout requests until payout readiness is ready")',
+          'bounded-contexts/settlement/features/payouts/api/runtime.test.ts:1571 ("blocks payout requests until payout readiness is ready")',
           "bounded-contexts/settlement/GLOSSARY.md (Payout Release Hold; Connected Payout Account; Chargeback Clawback)",
           "bounded-contexts/public-presence/features/policies/domain/terms-of-service.ts (wallet-nature-custody-interest, adjustment-authority, setoff, negative-balances-and-restrictions, suspension-closure-and-holds subjects — cross-referenced, not restated)",
         ],

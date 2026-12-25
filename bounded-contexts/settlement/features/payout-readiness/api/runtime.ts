@@ -632,7 +632,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           setupSurface: "embedded-payout-setup",
           safeCategory: classifySettlementProviderError(error),
         });
-        throw error;
+        throw sellerSetupError(error);
       }
     },
     async createHostedPayoutSetupLink(params, context) {
@@ -740,7 +740,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           setupSurface: "hosted-onboarding",
           safeCategory: classifySettlementProviderError(error),
         });
-        throw error;
+        throw sellerSetupError(error);
       }
     },
     async createPayoutAccountManagementSession(params, _context) {
@@ -806,7 +806,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
             safeCategory: classifySettlementProviderError(error),
           });
         }
-        throw error;
+        throw sellerSetupError(error);
       }
     },
     async createPayoutNotificationBannerSession(params) {
@@ -815,19 +815,28 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
         throw new SettlementDomainError("Payout setup must be started before showing payout notifications.");
       }
 
-      const session = await deps.moneyMovementGateway.createPayoutNotificationBannerSession({
-        ...(await governedSessionSlot(deps, 3)),
-        accountId: params.accountId,
-        providerReference: existing.provider_reference,
-        idempotencyKey: `settlement:payout-account:${params.accountId}:embedded-notification-banner:${createId("banner")}`,
-      });
+      try {
+        const session = await deps.moneyMovementGateway.createPayoutNotificationBannerSession({
+          ...(await governedSessionSlot(deps, 3)),
+          accountId: params.accountId,
+          providerReference: existing.provider_reference,
+          idempotencyKey: `settlement:payout-account:${params.accountId}:embedded-notification-banner:${createId("banner")}`,
+        });
 
-      return {
-        clientSecret: session.clientSecret,
-        providerReference: session.providerReference,
-        expiresAt: session.expiresAt,
-        components: session.components,
-      };
+        return {
+          clientSecret: session.clientSecret,
+          providerReference: session.providerReference,
+          expiresAt: session.expiresAt,
+          components: session.components,
+        };
+      } catch (error) {
+        await recordOperation({
+          kind: "payout-notification-banner-session-failed",
+          accountId: params.accountId,
+          safeCategory: classifySettlementProviderError(error),
+        });
+        throw sellerSetupError(error);
+      }
     },
     async refreshProviderReadiness(params, context) {
       let expectedProviderReference: string | null = null;
@@ -905,7 +914,7 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
           providerReference: expectedProviderReference,
           safeCategory: classifySettlementProviderError(error),
         });
-        throw error;
+        throw sellerSetupError(error);
       }
     },
     async recordProviderReadinessFromWebhook(params, context) {
@@ -984,4 +993,13 @@ export function createPayoutReadinessRuntime(deps: PayoutReadinessRuntimeDeps): 
       }),
     ],
   };
+}
+
+/** What a seller reads when setup fails: our own refusals as they are, and never the provider's words. */
+function sellerSetupError(error: unknown) {
+  return error instanceof SettlementDomainError
+    ? error
+    : new SettlementDomainError(
+        "Payout setup isn't available right now. Try again later, and contact support if it keeps happening.",
+      );
 }
