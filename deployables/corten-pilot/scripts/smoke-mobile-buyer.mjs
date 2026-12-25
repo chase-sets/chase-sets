@@ -1653,6 +1653,17 @@ async function foldedSummaries(js, theme, forcedColors = "none") {
     await page.context().addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
     await page.setViewportSize({ width: 320, height: 740 });
     await visit(page, path);
+    // The bar with the amount floats like the navigation under it: clear of the screen's edges and
+    // of the navigation, with its own frame all round.
+    const bar = page.locator(`.${name}-page__bar`);
+    if (["checkout", "payment", "payment-start"].includes(name)) {
+      const box = await bar.boundingBox();
+      const nav = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
+      assert(box.x > 0 && box.x + box.width < 320, `${name} bar stands clear of the screen's edges`);
+      assert(box.y + box.height <= nav.y, `${name} bar stands above the navigation`);
+      await expect(bar).toHaveCSS("border-bottom-width", "1px");
+      assert(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth), `${name} bar holds its words at 320`);
+    }
     // A phone has one Confirm payment, the bar's. From 48rem the bar goes and the card's own is the one.
     const confirm = page.getByRole("button", { name: "Confirm payment" });
     if (name === "payment") {
