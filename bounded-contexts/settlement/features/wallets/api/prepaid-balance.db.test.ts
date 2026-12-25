@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { Hono } from "hono";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -10,6 +11,7 @@ import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/
 import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import { buildTransportEvent } from "@chase-sets/event-core/test-support";
 import type { AccountId, PaymentId } from "@chase-sets/primitives/typed-ids";
+import type { SettlementApiEnv } from "../../../api";
 import { module as settlementModule } from "../../../index";
 import { addMoney } from "../../../support/runtime-support/common";
 import { createSettlementServices } from "../../../support/runtime-support/services";
@@ -22,6 +24,7 @@ import {
 import { buildWalletProjectionHandlers } from "../read-model/projection";
 import { listOpenPrepaidItems } from "../read-model/queries";
 import { createSettlementPrepaidRefundAuthority } from "./prepaid-refund-authority";
+import { createWalletRoutes } from "./route";
 
 // Exercised against a real Postgres sandbox (TEST_DATABASE_URL), never mocked: the wallet stream's
 // compare-and-set append and the read model's SQL are the things under test.
@@ -155,6 +158,38 @@ describeDb("Prepaid Balance on real Postgres", () => {
     expect((await wallets().getWallet(SELLER)).prepaid_balance_amount).toBe("25.00");
     // The platform owes all of it: $25 added, $40 and $7 earned.
     expect((await queryLiabilitySnapshot(pool, "usd")).walletLiabilityAmount).toBe("72.00");
+  });
+
+  it("answers for a funding only once the balance a seller reads and spends includes it", async () => {
+    const services = wallets();
+    const app = new Hono<SettlementApiEnv>();
+    app.use("*", async (c, next) => {
+      c.set("actor", {
+        sessionId: "ses_prepaid",
+        tenantId: "tnt_prepaid",
+        userId: "usr_prepaid",
+        accountId: SELLER,
+        membershipId: "mem_prepaid",
+        roleKey: "owner",
+        permissions: ["payouts.view"],
+      });
+      await next();
+    });
+    app.route("/", createWalletRoutes(services));
+    const read = async () => ({
+      found: (await app.request("/wallet/prepaid-funding-candidates/wfp_1")).status,
+      spendable: ((await (await app.request("/wallet")).json()) as { spendable_balance_amount: string })
+        .spendable_balance_amount,
+    });
+    await fund("wfp_1", "25.00");
+    expect((await services.loadWalletState(SELLER)).prepaidBalanceAmount).toBe("25.00");
+    expect(await read()).toEqual({ found: 404, spendable: "0.00" });
+    await project();
+    expect(await read()).toEqual({ found: 200, spendable: "25.00" });
+    // A second one waits for its own row, not for any added money.
+    await fund("wfp_2", "5.00");
+    expect((await app.request("/wallet/prepaid-funding-candidates/wfp_2")).status).toBe(404);
+    expect(await services.isPrepaidFundingShown(OTHER, "wfp_1")).toBe(false);
   });
 
   it("never pays added funds out (control: a payout that reaches into them is refused)", async () => {

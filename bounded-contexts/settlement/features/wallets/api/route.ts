@@ -112,17 +112,20 @@ export function createWalletRoutes(services: WalletServices) {
         );
   });
 
-  /** One of the caller's own lots. Not found means the wallet does not hold that funding yet. */
+  /**
+   * One of the caller's own lots. Not found means the balance does not include that funding yet: the
+   * wallet read, and what a purchase may spend, follow the wallet stream a moment later, so a lot is
+   * found only once they have it.
+   */
   app.get("/wallet/prepaid-funding-candidates/:fundingId", async (c) => {
     const access = requireWalletAccess(c, "payouts.view");
     if (access.response) {
       return access.response;
     }
-    const lot = findPrepaidFundingCandidate(
-      await services.getPrepaidFundingLots(access.actor.accountId as AccountId),
-      c.req.param("fundingId"),
-    );
-    return lot
+    const accountId = access.actor.accountId as AccountId;
+    const fundingId = c.req.param("fundingId");
+    const lot = findPrepaidFundingCandidate(await services.getPrepaidFundingLots(accountId), fundingId);
+    return lot && (await services.isPrepaidFundingShown(accountId, fundingId))
       ? c.json(lot)
       : c.json(
           {

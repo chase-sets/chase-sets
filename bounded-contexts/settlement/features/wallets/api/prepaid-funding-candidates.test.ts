@@ -42,8 +42,13 @@ const wallet = (lots: readonly Lot[], revision = 7): WalletPrepaidFundingLots =>
   },
 });
 
-function app(read: () => WalletPrepaidFundingLots, permissions: readonly string[] | null = ["payouts.view"]) {
+function app(
+  read: () => WalletPrepaidFundingLots,
+  permissions: readonly string[] | null = ["payouts.view"],
+  shown: () => boolean = () => true,
+) {
   const getPrepaidFundingLots = vi.fn(async (_accountId: string) => read());
+  const isPrepaidFundingShown = vi.fn(async (_accountId: string, _fundingId: string) => shown());
   const hono = new Hono<SettlementApiEnv>();
   hono.use("*", async (c, next) => {
     c.set(
@@ -60,8 +65,8 @@ function app(read: () => WalletPrepaidFundingLots, permissions: readonly string[
     );
     await next();
   });
-  hono.route("/", createWalletRoutes({ getPrepaidFundingLots } as unknown as WalletServices));
-  return { request: (path: string) => hono.request(path), getPrepaidFundingLots };
+  hono.route("/", createWalletRoutes({ getPrepaidFundingLots, isPrepaidFundingShown } as unknown as WalletServices));
+  return { request: (path: string) => hono.request(path), getPrepaidFundingLots, isPrepaidFundingShown };
 }
 const path = "/wallet/prepaid-funding-candidates";
 
@@ -144,12 +149,20 @@ describe("the read of an account's funded lots", () => {
     expect(await response.json()).toEqual({ revision: 0, total_lot_count: 0, items: [], next_cursor: null });
   });
 
-  it("answers for one funding only once the wallet holds it", async () => {
+  it("answers for one funding only once the wallet holds it and the balance shows it", async () => {
     let lots: Lot[] = [];
-    const { request } = app(() => wallet(lots));
+    let shown = false;
+    const { request, isPrepaidFundingShown } = app(
+      () => wallet(lots),
+      undefined,
+      () => shown,
+    );
     expect((await request(`${path}/wfp_1`)).status).toBe(404);
     lots = [lot("wfp_1")];
+    expect((await request(`${path}/wfp_1`)).status).toBe(404);
+    shown = true;
     const response = await request(`${path}/wfp_1`);
+    expect(isPrepaidFundingShown).toHaveBeenLastCalledWith("acc_seller", "wfp_1");
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ funding_id: "wfp_1", requested_amount: "10.00" });
   });

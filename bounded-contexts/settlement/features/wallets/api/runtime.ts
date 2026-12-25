@@ -18,6 +18,7 @@ import {
   listNegativeBalanceAccounts,
   listNegativeBalanceCollectionsCandidates,
   listPendingCreditEntriesMaturedBy,
+  hasLedgerEntry,
   listWalletEntries,
   type SettlementLedgerEntryRow,
   type SettlementOpenPrepaidItems,
@@ -33,6 +34,7 @@ import {
   decideWallet,
   evolveWallet,
   initialWalletState,
+  prepaidFundingLedgerEntryId,
   walletSpendableBalanceAmount,
   type ChargeSpendHoldCommand,
   type CommitPrepaidRefundCommand,
@@ -346,6 +348,8 @@ export type WalletServices = Readonly<{
   getPrepaidBalance: (accountId: AccountId) => Promise<WalletPrepaidBalanceDetail>;
   /** The same read with the wallet version it was made at, for a reader that needs every lot. */
   getPrepaidFundingLots: (accountId: AccountId) => Promise<WalletPrepaidFundingLots>;
+  /** Whether the balance `getWallet` answers already includes this funding. The wallet stream holds it a moment sooner. */
+  isPrepaidFundingShown: (accountId: AccountId, fundingId: string) => Promise<boolean>;
   /** Lists what an operator still has to look at across accounts. See `listOpenPrepaidItems`. */
   listOpenPrepaidItems: (params?: Readonly<{ limit?: number; offset?: number }>) => Promise<SettlementOpenPrepaidItems>;
   /**
@@ -920,6 +924,8 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
       return (await loadPrepaidFundingLots(accountId)).detail;
     },
     getPrepaidFundingLots: loadPrepaidFundingLots,
+    isPrepaidFundingShown: (accountId, fundingId) =>
+      hasLedgerEntry(deps.db, { accountId, ledgerEntryId: prepaidFundingLedgerEntryId(fundingId) }),
     projectors: [
       createProjectionHandlerSet({
         projectionName: "settlement-wallet-projection",
