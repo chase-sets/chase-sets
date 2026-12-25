@@ -338,6 +338,17 @@ describe("support-evidence-cleanup runner signals", () => {
     });
   });
 
+  it("fails the job, after its signal, when no examined operation could be cleaned", async () => {
+    const result = { ...quiet, examined: 2, errored: 2, erroredOperationIds: ["sao_synthetic_a", "sao_synthetic_b"] };
+    const { runner, logger } = cleanupRunner(async () => result);
+    await expect(runner.runOnce()).rejects.toThrow("support_evidence_cleanup_all_operations_errored");
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(expect.any(String), {
+      type: "support-evidence-operation-cleanup",
+      result,
+    });
+  });
+
   it("propagates a thrown run to the worker rather than logging it away", async () => {
     const { runner, logger } = cleanupRunner(async () => {
       throw new Error("synthetic database failure");

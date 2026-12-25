@@ -109,6 +109,10 @@ export function createPlatformOperationsSupportEvidenceCleanupRunners({
               type: SUPPORT_EVIDENCE_CLEANUP_RUNNER,
               result,
             });
+          // One operation that cannot be cleaned does not fail a run that got through others. A run in
+          // which every operation errored did no work, as when the database is down, so the job fails.
+          if (result.errored > 0 && result.errored === result.examined)
+            throw new Error("support_evidence_cleanup_all_operations_errored");
           return result.abandoned + result.deleted + result.failed;
         },
       ),

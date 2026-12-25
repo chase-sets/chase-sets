@@ -69,7 +69,10 @@ export type SupportEvidenceCleanupRunResult = Readonly<{
   invalid: number;
   conflicts: number;
   auditUnavailable: number;
-  /** Operations this run could not examine or record; each is left as it was and tried again next run. */
+  /**
+   * Operations this run could not examine or record. The next run tries each again and finishes one
+   * whose files were already deleted before its result could be stored.
+   */
   errored: number;
   /** The first operations counted in `errored`, by id only. */
   erroredOperationIds: readonly string[];
