@@ -134,7 +134,7 @@ pub fn InventoryPage<'a>(
             data-surface-role="inventory-list"
         >
             <h2 id="inventory-items-title" class={PartTitle}>{t.list_current_inventory_items()}</h2>
-            if screen.items.total > 0 || screen.place.searching().is_some() {
+            if screen.items.total > 0 || screen.place.searching().is_some() || screen.place.bounds().1 > 0 {
                 <SearchForm p={p} screen={screen} />
             }
             <Items t={t} p={p} screen={screen} />

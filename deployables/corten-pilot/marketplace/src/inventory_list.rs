@@ -74,9 +74,11 @@ impl Place {
         (limit, number(&self.offset).unwrap_or(0))
     }
 
-    /// What the seller is looking for, when they are.
+    /// What the seller is looking for, when they are: as much of it as Inventory reads.
     pub fn searching(&self) -> Option<&str> {
-        self.search.as_deref().map(str::trim).filter(|text| !text.is_empty())
+        let text = self.search.as_deref()?.trim();
+        let end = text.char_indices().nth(SEARCH_LENGTH as usize).map_or(text.len(), |(end, _)| end);
+        Some(text[..end].trim_end()).filter(|text| !text.is_empty())
     }
 
     /// The same search and count of items, at `offset`, with nothing else.

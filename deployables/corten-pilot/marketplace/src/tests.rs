@@ -18015,6 +18015,14 @@ async fn a_stock_search_that_finds_nothing_says_so_and_a_page_past_its_last_lead
     assert!(text(&html).contains("There is no more stock on this page."), "{html}");
     assert_eq!(hrefs(&html, "Back to first page"), ["/account/inventory?search=base&amp;limit=25"], "{html}");
     assert!(!html.contains("Nothing in your stock matches"), "{html}");
+    let (_, _, html) = pilot.send(get("/account/inventory?limit=25&offset=100", Some("stock_many"))).await;
+    assert!(html.contains(r#"aria-label="Search your stock""#), "a page past the end can still be searched: {html}");
+
+    // Inventory reads the first 100 characters, so the page says no more than that was looked for.
+    let long = "é".repeat(100);
+    let (_, _, html) = pilot.send(get(&format!("/account/inventory?search={}", "%C3%A9".repeat(130)), Some("stock_many"))).await;
+    assert!(html.contains(&format!(r#"name="search" value="{long}""#)), "{html}");
+    assert_eq!(last_read(&pilot), format!("/api/inventory/items?limit=100&offset=0&search={}", "%C3%A9".repeat(100)));
 
     // Nothing in stock at all: no box to look through it with.
     let (_, _, html) = pilot.send(get(INVENTORY_SCREEN, Some("stock_empty"))).await;
