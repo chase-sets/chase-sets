@@ -340,7 +340,7 @@ export function createEbayConnectionRuntime(deps: {
       const subject = await provider.identity(candidate.accessToken, signal);
       const fingerprint = cipher.fingerprint(subject);
       const creationKey = `connection/${attempt.candidate_connection_id}`;
-      const install = async (db: PgQueryable) => {
+      return connectionEpochs.transaction([creationKey], async (db: PgQueryable) => {
         // Local admission order: attempts table, exact attempt, seller binding.
         // Completion takes the exclusive table lock and removes even consumed attempts.
         await db.query("LOCK TABLE channels_ebay_oauth_attempts IN ROW EXCLUSIVE MODE");
@@ -428,8 +428,7 @@ export function createEbayConnectionRuntime(deps: {
         );
         await credentialRefresh.initialize(db, envelope, candidate, context);
         return { connectionId };
-      };
-      return connectionEpochs.transaction([creationKey], install);
+      });
     },
     async beforeConnectionLock(db: PgQueryable, input: Target) {
       await lockEbayConnectionBinding(db, input.connectionId);
