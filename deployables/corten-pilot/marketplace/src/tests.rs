@@ -10628,6 +10628,19 @@ fn fulfillment(method: &Method, uri: &Uri) -> Option<Response> {
             "shipping_evidence_tier": "tracked-parcel", "address_override_changed_side": "recipient",
             "address_override_reason": "Buyer asked for suite", "error_message": "Rate unavailable.",
         }]);
+        let unused = [
+            ("reserved", None),
+            ("effect-applied", Some("submitted")),
+            ("effect-applied", Some("refunded")),
+            ("failed-safe", Some("rejected")),
+            ("failed-safe", None),
+        ];
+        for (n, (status, refund)) in unused.into_iter().enumerate() {
+            detail["postage_label_operations"].as_array_mut().unwrap().push(json!({
+                "operation_key": format!("op_unused_{n}"), "operation_kind": "orphan-label-void", "status": status,
+                "refund_status": refund,
+            }));
+        }
         detail["postage_provider_events"] = json!([{
             "provider_event_id": "evt_1", "provider_name": "easypost", "provider_mode": "test", "event_kind": "tracker.updated",
             "status": "in_transit", "tracking_identifier": "1ZDONE", "processing_result": "applied", "status_detail": null,
@@ -10829,6 +10842,19 @@ async fn a_sale_shipment_folds_its_label_history_and_a_delivered_one_offers_no_a
     // What the seller reads: the label and its refund in words, what the order needs, the problem.
     assert!(shown.contains("We couldn’t buy this label No rate for this package."), "{shown}");
     assert!(shown.contains("Label refund We asked the carrier to refund this label. Reference rfd_9"), "{shown}");
+    // A label bought too late, by how its refund stands. The fifth was used after all.
+    for refund in [
+        "We’ll ask the carrier to refund it.",
+        "We asked the carrier to refund it.",
+        "The carrier refunded it.",
+        "The carrier refused to refund it.",
+    ] {
+        let notice = format!(
+            "A label this shipment didn’t use A label was bought after this shipment stopped needing one. {refund} You weren’t charged for it, and there’s nothing you need to do."
+        );
+        assert_eq!(shown.matches(&notice).count(), 1, "{refund}: {shown}");
+    }
+    assert_eq!(shown.matches("A label this shipment didn’t use").count(), 4, "{shown}");
     assert!(shown.contains("This order needs A package, not a letter"), "{shown}");
     assert!(shown.contains("Label Not bought Postage $5.99 Packages 1"), "{shown}");
     assert!(shown.contains("Problems Carrier delay Missed scan. Reported Mar 21, 2026, 9:00 AM UTC"), "{shown}");

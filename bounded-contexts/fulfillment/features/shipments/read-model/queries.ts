@@ -57,6 +57,7 @@ export type FulfillmentPostageLabelOperationDiagnosticRow = Readonly<{
   provider_shipment_id: string | null;
   provider_label_id: string | null;
   tracking_identifier: string | null;
+  refund_status: string | null;
   error_message: string | null;
   created_at: string;
   updated_at: string;
@@ -603,6 +604,7 @@ async function loadShipmentDetailCollections(db: PgQueryable, shipmentId: string
          provider_shipment_id,
          provider_label_id,
          tracking_identifier,
+         provider_result_json #>> '{refundStatus}' AS refund_status,
          error_message,
          created_at,
          updated_at,

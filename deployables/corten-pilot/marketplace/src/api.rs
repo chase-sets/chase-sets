@@ -4980,6 +4980,8 @@ pub struct PostageOperation {
     pub operation_key: String,
     pub operation_kind: String,
     pub status: String,
+    /// How the refund a void asked for stands: `submitted`, `refunded` or `rejected`.
+    pub refund_status: Option<String>,
     pub requested_service_level: Option<String>,
     pub requested_delivery_confirmation: Option<String>,
     pub requested_insurance_amount: Option<String>,

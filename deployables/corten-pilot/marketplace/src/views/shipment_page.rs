@@ -494,6 +494,28 @@ fn LabelNews<'a>(p: Pilot, s: &'a ShipmentDetail) -> impl Render {
                 }
             </Alert>
         }
+        for status in s.postage_label_operations.iter().filter_map(|o| unused_label(p, o)) {
+            <Alert variant={AlertVariant::Neutral} emphasis={AlertEmphasis::Outline}>
+                <strong>{p.shipment_unused_label_title()}</strong>
+                <p>{status}</p>
+                <p>{p.shipment_unused_label_cost()}</p>
+            </Alert>
+        }
+    }
+}
+
+/// What becomes of a label that was bought but never given to the shipment, which had been cancelled
+/// or had another label by then. None for any other operation, and for a label it turned out to use.
+fn unused_label(p: Pilot, operation: &PostageOperation) -> Option<&'static str> {
+    if operation.operation_kind != "orphan-label-void" {
+        return None;
+    }
+    match operation.refund_status.as_deref() {
+        Some("submitted") => Some(p.shipment_unused_label_submitted()),
+        Some("refunded") => Some(p.shipment_unused_label_refunded()),
+        Some("rejected") => Some(p.shipment_unused_label_rejected()),
+        _ if operation.status == "failed-safe" => None,
+        _ => Some(p.shipment_unused_label_asking()),
     }
 }
 

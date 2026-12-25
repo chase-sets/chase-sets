@@ -38,6 +38,7 @@ export interface FulfillmentPostageLabelOperationDiagnostic {
   provider_shipment_id: string | null;
   provider_label_id: string | null;
   tracking_identifier: string | null;
+  refund_status: string | null;
   error_message: string | null;
   created_at: string;
   updated_at: string;

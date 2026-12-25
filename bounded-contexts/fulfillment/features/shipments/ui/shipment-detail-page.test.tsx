@@ -67,6 +67,7 @@ function operation(operationKey: string, operationKind: string): FulfillmentPost
     provider_shipment_id: `provider-${operationKey}`,
     provider_label_id: `label-${operationKey}`,
     tracking_identifier: `tracking-${operationKey}`,
+    refund_status: null,
     error_message: null,
     created_at: "2026-04-02T01:00:00.000Z",
     updated_at: "2026-04-02T01:05:00.000Z",

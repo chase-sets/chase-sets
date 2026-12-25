@@ -385,6 +385,33 @@ export async function claimPostageOperationForFinalization(
   return result.rows[0] ?? null;
 }
 
+/**
+ * Takes a bought operation over from whoever holds it, to finish it for the seller who asks again.
+ * Only one of them can then decide whether the label is attached or given back.
+ */
+export async function takeOverBoughtPostageOperation(
+  db: PgQueryable,
+  operation: PostageOperationAuthority,
+): Promise<ClaimedPostageOperation | null> {
+  const result = await db.query<ClaimedPostageOperation>(
+    `UPDATE fulfillment_postage_label_operations
+     SET claim_token = $4, lifecycle_generation = lifecycle_generation + 1,
+         claim_expires_at = $5, updated_at = $6
+     WHERE operation_id = $1 AND tenant_id = $2 AND lifecycle_generation = $3
+       AND status = 'provider-succeeded'
+     RETURNING ${operationColumns}`,
+    [
+      operation.operation_id,
+      operation.tenant_id,
+      operation.lifecycle_generation,
+      randomUUID(),
+      new Date(Date.now() + 60_000).toISOString(),
+      new Date().toISOString(),
+    ],
+  );
+  return result.rows[0] ?? null;
+}
+
 /** Claims an operation whose outcome is unknown, to check with the provider whether it bought. */
 export async function claimAmbiguousPostageOperation(
   db: PgQueryable,
@@ -500,7 +527,7 @@ export async function recordPostageVoidOperationTerminal(
        AND tenant_id = $2
        AND subject_kind = $3
        AND subject_id = $4
-       AND operation_kind = 'void-label'
+       AND operation_kind IN ('void-label', 'orphan-label-void')
        AND status = $5
        AND lifecycle_generation = $6
        AND updated_at = $7::timestamptz
@@ -516,6 +543,67 @@ export async function recordPostageVoidOperationTerminal(
       input.refundStatus,
       input.refundReference,
       input.resolvedAt,
+    ],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** What the void of a label its shipment never used asks the carrier to take back. */
+export type UnusedLabelVoidRequest = Readonly<{
+  purchaseOperationId: string;
+  providerShipmentId: string;
+  providerLabelId: string;
+  trackingIdentifier: string;
+}>;
+
+/**
+ * Closes a purchase whose shipment does not take its label and, in the same statement, opens the one
+ * void that label can have. Null when the claim lapsed first and nothing changed. It is not a
+ * `void-label`, which reports to the shipment: the shipment never had this label.
+ */
+export async function voidUnusedPurchasedLabel(
+  db: PgQueryable,
+  input: Readonly<{ claim: ClaimedPostageOperation; request: UnusedLabelVoidRequest; now?: string }>,
+) {
+  const { claim, request } = input;
+  const now = input.now ?? new Date().toISOString();
+  const keyDigest = createHash("sha256")
+    .update(`unused-label-void/v1\n${claim.provider_name}\n${claim.provider_mode}\n${request.providerShipmentId}`)
+    .digest("hex");
+  const result = await db.query<PostageOperationAuthority>(
+    `WITH closed AS (
+       UPDATE fulfillment_postage_label_operations
+       SET status = 'failed-safe', closed_reason = 'label-voided', completed_at = $5, updated_at = $5
+       WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3
+         AND lifecycle_generation = $4 AND claim_expires_at > $5
+         AND operation_kind = 'purchase-usps-label' AND status = 'provider-succeeded'
+       RETURNING subject_kind, subject_id, tenant_id, seller_account_id, provider_name, provider_mode
+     )
+     INSERT INTO fulfillment_postage_label_operations (
+       operation_key, operation_id, operation_kind, subject_kind, subject_id, tenant_id, seller_account_id,
+       key_digest, request_hash, target_key, provider_name, provider_mode, idempotency_key,
+       provider_idempotency_key, provider_shipment_id, provider_label_id, tracking_identifier,
+       request_json, status, lifecycle_generation, provider_invoked, created_at, updated_at
+     ) SELECT $6, $7, 'orphan-label-void', subject_kind, subject_id, tenant_id, seller_account_id,
+       $8, $8, $9, provider_name, provider_mode, $10, $10, $11, $12, $13, $14::jsonb, 'reserved', 0, false, $5, $5
+       FROM closed
+     ON CONFLICT DO NOTHING
+     RETURNING ${operationColumns}`,
+    [
+      claim.operation_id,
+      claim.tenant_id,
+      claim.claim_token,
+      claim.lifecycle_generation,
+      now,
+      `postage-operation/v1:${claim.tenant_id}:${claim.seller_account_id}:${keyDigest}`,
+      `pop_${randomUUID()}`,
+      keyDigest,
+      `void:${request.providerShipmentId}`,
+      opaqueProviderKey(keyDigest),
+      request.providerShipmentId,
+      request.providerLabelId,
+      request.trackingIdentifier,
+      JSON.stringify(request),
     ],
   );
   return result.rows[0] ?? null;
