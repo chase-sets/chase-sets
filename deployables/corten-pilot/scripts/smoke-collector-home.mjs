@@ -356,6 +356,8 @@ async function choose(page, name, current, shot, scripted = true, nextField = nu
   assert.equal((await posted).status(), scripted ? 200 : 303);
   await expect(page.locator("html")).toHaveAttribute("data-color-mode", name.toLowerCase());
   await expect(page).toHaveURL(before);
+  // Without a script this is a new page, which has no colors until its stylesheet is in.
+  await page.waitForLoadState("load");
   const toolbar = await page.evaluate(() =>
     [...document.querySelectorAll('meta[name="theme-color"]')]
       .filter((tag) => matchMedia(tag.media).matches)
