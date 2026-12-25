@@ -232,6 +232,11 @@ describe("agent activity reasons", () => {
     const first = { name: write.name, arguments: { idempotencyKey: "key_1", value: "a" } };
     expect(await auditedReason({ name: read.name, arguments: { unknown: true } })).toEqual(denied("invalid-request"));
     expect(await auditedReason({ name: write.name })).toEqual(denied("invalid-request"));
+    for (const idempotencyKey of ["k".repeat(201), "key\u00001"]) {
+      expect(await auditedReason({ name: write.name, arguments: { idempotencyKey } })).toEqual(
+        denied("invalid-request"),
+      );
+    }
     expect(await auditedReason({ name: owner.name, arguments: { idempotencyKey: "key_1" } })).toEqual(
       denied("invalid-request"),
     );
