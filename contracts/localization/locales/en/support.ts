@@ -427,6 +427,9 @@ export const supportEnglishTranslations = {
   "support.features.supportRequests.ui.supportOperationsPage.detail.summary": "Summary",
   "support.features.supportRequests.ui.supportOperationsPage.detail.requirement": "Requirement",
   "support.features.supportRequests.ui.supportOperationsPage.return.context": "Return context",
+  "support.features.supportRequests.ui.supportOperationsPage.return.label": "Return label",
+  "support.features.supportRequests.ui.supportOperationsPage.return.label.refundRefused":
+    "The carrier won't refund a label that was bought for this return but never used.",
   "support.features.supportRequests.ui.supportOperationsPage.no.return.context": "No return context",
   "support.features.supportRequests.ui.supportOperationsPage.no.return.context.description":
     "Order-line and graded-card snapshots appear here when available.",

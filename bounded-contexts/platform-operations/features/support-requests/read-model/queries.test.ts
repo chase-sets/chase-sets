@@ -5,6 +5,7 @@ import {
   getAccountSupportRequest,
   getSupportOperationsRequest,
   getSupportRequestByDisplayReference,
+  listBuyerSupportRequests,
   listSupportRequestsReadyForAutoClose,
   listSupportOperationsQueue,
   listSellerSupportRequests,
@@ -419,5 +420,36 @@ describe("support operations queue read-model query", () => {
     });
     expect(sellerDetail?.return_shipping?.label_document_url).toBeNull();
     expect(buyerDetail?.return_shipping?.label_document_url).toBe("https://labels.test/private");
+  });
+
+  it("tells only support that the carrier would not refund a label the return never used", async () => {
+    const row = {
+      support_request_id: "sup_1",
+      flow_type: "return-request",
+      status: "closed",
+      buyer_account_id: "acc_buyer",
+      seller_account_id: "acc_seller",
+      return_shipping: {
+        return_shipment_id: "rsh_1",
+        status: "cancelled",
+        label_status: "failed",
+        label_document_url: null,
+        failure_reason: "unused-label-refund-refused",
+      },
+    };
+    const read = [
+      (await listBuyerSupportRequests(buildDb([], "1", [row]), { buyerAccountId: "acc_buyer" })).items[0],
+      (await listSellerSupportRequests(buildDb([], "1", [row]), { sellerAccountId: "acc_seller" })).items[0],
+      await getAccountSupportRequest(buildDb([], "0", [row]), "sup_1", "acc_buyer"),
+      await getAccountSupportRequest(buildDb([], "0", [row]), "sup_1", "acc_seller"),
+    ];
+    for (const customer of read) {
+      expect(customer?.return_shipping).toMatchObject({ label_status: "pending", failure_reason: null });
+    }
+    const support = await getSupportOperationsRequest(buildDb([], "0", [row]), "sup_1");
+    expect(support?.return_shipping).toMatchObject({
+      label_status: "failed",
+      failure_reason: "unused-label-refund-refused",
+    });
   });
 });

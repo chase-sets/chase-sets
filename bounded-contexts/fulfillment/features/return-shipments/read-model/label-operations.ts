@@ -14,11 +14,16 @@ import type { PgQueryable } from "@chase-sets/event-core-postgres";
  * not yet observed the label, which the recovery sweep reconciles from the label the
  * row recorded.
  *
+ * An `orphan-label-void` gives back a label its return can no longer use. It opens in the
+ * statement that closes the purchase, so the label is never without an owner. A
+ * `provider-succeeded` one is a refund the carrier has not decided yet. Its `updated_at` is
+ * also its lease: a worker claims it by moving that time, and only that worker records the answer.
+ *
  * The table is written transactionally by the label-purchase workflow, not projected
  * from the event stream, so it is not a projection group.
  */
 
-export type ReturnShipmentLabelOperationKind = "purchase-label" | "void-label";
+export type ReturnShipmentLabelOperationKind = "purchase-label" | "void-label" | "orphan-label-void";
 
 export type ReturnShipmentLabelOperationStatus = "pending" | "provider-succeeded" | "succeeded" | "failed";
 
@@ -269,4 +274,128 @@ export async function listStaleReturnShipmentLabelOperations(
     [params.staleBefore, params.limit ?? 50, params.operationKind ?? null],
   );
   return result.rows;
+}
+
+const operationColumns = `operation_key, operation_kind, return_shipment_id, remedy_id, provider_name, provider_mode,
+       idempotency_key, request_json, status, provider_shipment_id, provider_label_id,
+       tracking_identifier, error_message, created_at, updated_at, completed_at`;
+
+/**
+ * Closes a purchase whose return cannot use the label it bought, and opens the void of that label.
+ * The caller holds the void it gets back. Null means another worker closed the purchase.
+ */
+export async function openUnusedReturnLabelVoid(
+  db: PgQueryable,
+  params: Readonly<{
+    purchaseOperationKey: string;
+    providerShipmentId: string;
+    providerLabelId: string;
+    trackingIdentifier: string;
+    openedAt: string;
+  }>,
+): Promise<ReturnShipmentLabelOperationRecord | null> {
+  const result = await db.query<ReturnShipmentLabelOperationRecord>(
+    `WITH closed AS (
+       UPDATE fulfillment_return_shipment_label_operations
+       SET status = 'succeeded',
+           provider_shipment_id = $2,
+           provider_label_id = $3,
+           tracking_identifier = $4,
+           error_message = NULL,
+           completed_at = $5,
+           updated_at = $5
+       WHERE operation_key = $1
+         AND operation_kind = 'purchase-label'
+         AND status IN ('pending', 'provider-succeeded')
+       RETURNING return_shipment_id, remedy_id, provider_name, provider_mode, provider_shipment_id,
+                 provider_label_id, tracking_identifier, completed_at
+     )
+     INSERT INTO fulfillment_return_shipment_label_operations (
+       operation_key, operation_kind, return_shipment_id, remedy_id, provider_name, provider_mode,
+       idempotency_key, status, provider_shipment_id, provider_label_id, tracking_identifier, created_at, updated_at
+     )
+     SELECT void_key, 'orphan-label-void', return_shipment_id, remedy_id, provider_name, provider_mode,
+            void_key, 'pending', provider_shipment_id, provider_label_id, tracking_identifier, completed_at, completed_at
+     FROM closed
+     CROSS JOIN LATERAL (
+       SELECT 'return-shipment:' || return_shipment_id || ':void-unused-label:' || provider_shipment_id AS void_key
+     ) AS keyed
+     ON CONFLICT (operation_key) DO NOTHING
+     RETURNING ${operationColumns}`,
+    [
+      params.purchaseOperationKey,
+      params.providerShipmentId,
+      params.providerLabelId,
+      params.trackingIdentifier,
+      params.openedAt,
+    ],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** Takes the void that has waited longest, if one is due, so that no other worker asks for it too. */
+export async function claimUnusedReturnLabelVoid(
+  db: PgQueryable,
+  params: Readonly<{
+    providerName: string;
+    providerMode: string;
+    claimedAt: string;
+    /** The carrier has not answered since. */
+    unansweredBefore: string;
+    /** The carrier has the request and has not decided since. */
+    undecidedBefore: string;
+  }>,
+): Promise<ReturnShipmentLabelOperationRecord | null> {
+  const result = await db.query<ReturnShipmentLabelOperationRecord>(
+    `UPDATE fulfillment_return_shipment_label_operations
+     SET updated_at = $1
+     WHERE operation_key = (
+       SELECT due.operation_key
+       FROM fulfillment_return_shipment_label_operations AS due
+       WHERE due.operation_kind = 'orphan-label-void'
+         AND due.provider_name = $2
+         AND due.provider_mode = $3
+         AND (
+           (due.status = 'pending' AND due.updated_at <= $4)
+           OR (due.status = 'provider-succeeded' AND due.updated_at <= $5)
+         )
+       ORDER BY due.updated_at ASC, due.operation_key ASC
+       LIMIT 1
+       FOR UPDATE SKIP LOCKED
+     )
+     RETURNING ${operationColumns}`,
+    [params.claimedAt, params.providerName, params.providerMode, params.unansweredBefore, params.undecidedBefore],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** Records what the carrier said. False means the void was claimed again since, and that worker records it. */
+export async function recordUnusedReturnLabelVoidAnswer(
+  db: PgQueryable,
+  params: Readonly<{
+    operation: ReturnShipmentLabelOperationRecord;
+    status: "provider-succeeded" | "succeeded" | "failed";
+    errorMessage: string | null;
+    answeredAt: string;
+  }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE fulfillment_return_shipment_label_operations
+     SET status = $3,
+         error_message = $4,
+         completed_at = CASE WHEN $3 = 'provider-succeeded' THEN NULL ELSE $5::timestamptz END,
+         updated_at = $5::timestamptz
+     WHERE operation_key = $1
+       AND updated_at = $2
+       AND status IN ('pending', 'provider-succeeded')
+     RETURNING operation_key`,
+    [
+      params.operation.operation_key,
+      params.operation.updated_at,
+      params.status,
+      params.errorMessage,
+      params.answeredAt,
+    ],
+  );
+  return result.rows.length > 0;
 }

@@ -694,6 +694,43 @@ describe("ReturnShipment aggregate", () => {
     expect(state.labelFailureReason).toBeNull();
   });
 
+  it("records once that the carrier would not refund a label the return never used", () => {
+    const refused = {
+      type: "RecordReturnShipmentUnusedLabelRefundRefused",
+      failureDetail: "The carrier would not refund it.",
+      postageProviderName: "sandbox-usps",
+      postageProviderMode: "test",
+      metadata: milestoneMeta,
+      refusedAt: "2026-06-04T00:00:00.000Z",
+    } as const;
+    const cancel = {
+      type: "CancelReturnShipment",
+      reason: null,
+      metadata: milestoneMeta,
+      cancelledAt: "2026-06-03T00:00:00.000Z",
+    } as const;
+    expect(() => decideReturnShipment(requestedState(), refused)).toThrow("awaits a label");
+
+    const state = apply(apply(requestedState(), cancel), refused);
+    expect(state).toMatchObject({
+      status: "cancelled",
+      labelStatus: "failed",
+      labelFailureReason: "unused-label-refund-refused",
+      labelFailureDetail: "The carrier would not refund it.",
+    });
+    expect(decideReturnShipment(state, refused)).toEqual([]);
+
+    // The return's own label keeps its status.
+    expect(decideReturnShipment(readyState(), refused)).toEqual([]);
+    const voided = apply(readyState(), {
+      type: "VoidReturnShipmentLabel",
+      refundStatus: "submitted",
+      metadata: milestoneMeta,
+      voidedAt: "2026-06-02T12:00:00.000Z",
+    });
+    expect(decideReturnShipment(apply(voided, cancel), refused)).toEqual([]);
+  });
+
   it("voids an unused ready label idempotently and records the refund", () => {
     const state = apply(readyState(), {
       type: "VoidReturnShipmentLabel",

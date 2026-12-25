@@ -118,6 +118,8 @@ export const returnShipmentLabelFailureReasons = [
   "secure-document-storage-failure",
   "policy-cancelled",
   "provider-error",
+  /** The return moved on without this label, and the carrier would not refund it. */
+  "unused-label-refund-refused",
 ] as const;
 
 export type ReturnShipmentLabelFailureReason = (typeof returnShipmentLabelFailureReasons)[number];

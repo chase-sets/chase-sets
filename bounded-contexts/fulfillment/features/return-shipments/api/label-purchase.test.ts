@@ -477,6 +477,8 @@ describe("return-shipment label purchase", () => {
       checked: 1,
       attached: 0,
       failed: 1,
+      voided: 0,
+      refused: 0,
       problems: [],
     });
 
@@ -574,6 +576,8 @@ describe("return-shipment label purchase", () => {
       checked: 2,
       attached: 1,
       failed: 0,
+      voided: 0,
+      refused: 0,
       problems: [{ returnShipmentId: "rsh_1", detail: "Error" }],
     });
     expect(db.peek("return-shipment:rsh_1:purchase-label")?.status).toBe("pending");

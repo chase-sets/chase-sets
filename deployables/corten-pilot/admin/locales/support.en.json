@@ -276,6 +276,8 @@
   "ops.detail.summary": "Summary",
   "ops.detail.requirement": "Requirement",
   "ops.return.context": "Return context",
+  "ops.return.label": "Return label",
+  "ops.return.label.refund_refused": "The carrier won't refund a label that was bought for this return but never used.",
   "ops.no.return.context": "No return context",
   "ops.no.return.context.description": "Order-line and graded-card snapshots appear here when available.",
   "ops.item": "Item",

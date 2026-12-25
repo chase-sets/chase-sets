@@ -1032,6 +1032,7 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
                     "responsibilityReasons": [{ "code": "product-damaged.seller-inadequate-packaging", "responsibility": "seller",
                         "operatorLabel": "Seller packaging was inadequate", "operatorSelectable": true }],
                 },
+                "return_shipping": { "return_shipment_id": "rsh_1", "label_status": "failed", "failure_reason": "provider-error" },
                 "flow": { "allowedResolutions": ["full-refund", "partial-refund", "support-reviewed"] },
             });
             detail.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
@@ -1043,6 +1044,8 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
                 "buyer_account_id": "acc_buyer", "seller_account_id": "acc_seller",
                 "resolution": { "summary": "Refunded five.", "refundAmount": "5.00", "resolvedAt": "2026-05-08T09:00:00.000Z" },
                 "closure_eligible": false, "closure_blocking_reasons": ["Refund still settling"],
+                "return_shipping": { "return_shipment_id": "rsh_2", "status": "cancelled", "label_status": "failed",
+                    "failure_reason": "unused-label-refund-refused" },
                 "flow": { "allowedResolutions": ["full-refund"] },
             });
             detail.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
@@ -7414,6 +7417,7 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
         "one photo, twice (trail and position), each an image and a link: {html}"
     );
     assert!(html.contains(r#"value="cancel""#) && !html.contains(r#"value="close""#), "an open request: {html}");
+    assert!(!html.contains("<dt>Return label</dt>"), "only an unused label's refused refund is told here: {html}");
 
     let (status, headers, _) = pilot.send(get("/support/requests/req_1?status=open", Some("support-agent"))).await;
     assert_eq!(
@@ -7424,6 +7428,7 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
     let (status, _, html) = pilot.send(get("/support/requests?requestId=req_done", Some("support-agent"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Refunded five.") && html.contains("Refund still settling"), "{html}");
+    assert!(html.contains("<dt>Return label</dt>") && html.contains("refund a label that was bought for this return"), "{html}");
     assert!(html.contains(r#"value="close""#) && !html.contains(r#"value="cancel""#), "a resolved request: {html}");
     let origin = crate::app::admin_web_origin();
     assert!(html.contains(r#"value="preview-remedy""#), "a refund decision offers a remedy: {html}");

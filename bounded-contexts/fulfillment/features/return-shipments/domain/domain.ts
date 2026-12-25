@@ -237,6 +237,15 @@ export type VoidReturnShipmentLabelCommand = Readonly<{
   voidedAt: string;
 }>;
 
+export type RecordReturnShipmentUnusedLabelRefundRefusedCommand = Readonly<{
+  type: "RecordReturnShipmentUnusedLabelRefundRefused";
+  failureDetail: string | null;
+  postageProviderName: string;
+  postageProviderMode: string;
+  metadata: ReturnShipmentFactMetadata;
+  refusedAt: string;
+}>;
+
 export type RecordReturnShipmentCarrierAcceptedCommand = Readonly<{
   type: "RecordReturnShipmentCarrierAccepted";
   detail?: string | null;
@@ -296,6 +305,7 @@ export type ReturnShipmentCommand =
   | RequestReturnShipmentCommand
   | MarkReturnShipmentLabelReadyCommand
   | RecordReturnShipmentLabelPurchaseFailedCommand
+  | RecordReturnShipmentUnusedLabelRefundRefusedCommand
   | VoidReturnShipmentLabelCommand
   | RecordReturnShipmentCarrierAcceptedCommand
   | RecordReturnShipmentInTransitCommand
@@ -717,6 +727,32 @@ export const decideReturnShipment: AggregateDecider<ReturnShipmentState, ReturnS
             postageProviderMode: normalizeOptionalText(command.postageProviderMode),
             metadata,
             failedAt: ensureIsoTimestamp(command.failedAt, "Label purchase failure must record a timestamp."),
+          },
+        },
+      ];
+    }
+    case "RecordReturnShipmentUnusedLabelRefundRefused": {
+      assert(state.returnShipmentId !== null, "Return shipment must be requested first.");
+      assert(state.status !== "requested", "A return shipment that awaits a label can still use this one.");
+      // The return's own label, bought or given back, says more about it than one it never used.
+      if (
+        state.labelStatus === "ready" ||
+        state.labelStatus === "voided" ||
+        state.labelFailureReason === "unused-label-refund-refused"
+      ) {
+        return [];
+      }
+      return [
+        {
+          type: "fulfillment.return-shipment.label-purchase-failed.v1",
+          data: {
+            returnShipmentId: state.returnShipmentId,
+            failureReason: "unused-label-refund-refused",
+            failureDetail: normalizeOptionalText(command.failureDetail),
+            postageProviderName: normalizeOptionalText(command.postageProviderName),
+            postageProviderMode: normalizeOptionalText(command.postageProviderMode),
+            metadata: normalizeMetadata(state.remedyId!, command.metadata),
+            failedAt: ensureIsoTimestamp(command.refusedAt, "A refused label refund must record a timestamp."),
           },
         },
       ];

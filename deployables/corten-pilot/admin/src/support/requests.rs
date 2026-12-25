@@ -472,7 +472,23 @@ pub struct Detail {
     pub remedy_approval: Option<RemedyWorkflow>,
     #[serde(default)]
     pub remedy_offer: RemedyOffer,
+    #[serde(default)]
+    pub return_shipping: Option<ReturnShipping>,
     pub flow: Flow,
+}
+
+/// A case's return shipment (`return_shipping`), as far as the sheet shows it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToJson)]
+#[serde(default)]
+pub struct ReturnShipping {
+    pub failure_reason: Option<String>,
+}
+
+impl ReturnShipping {
+    /// The return closed without a label that was bought for it, and the carrier would not refund it.
+    pub fn unused_label_refund_refused(&self) -> bool {
+        self.failure_reason.as_deref() == Some("unused-label-refund-refused")
+    }
 }
 
 /// A remedy's approval workflow (`RemedyApprovalWorkflow`), as far as the panel shows it.

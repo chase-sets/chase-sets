@@ -93,6 +93,8 @@ When diagnosing a failed label purchase:
 6. If the operation failed with another provider error, use the provider-neutral shipment id, label id, tracking identifier, provider event id, and redacted provider status fields to investigate in the provider console.
 7. Do not expose `request_json` address contents or `payload_json` provider payloads in tickets, logs, launch evidence, or GitHub issues. Redact provider account internals and private address data.
 
+Return labels keep their own ledger, `fulfillment_return_shipment_label_operations`, and `fulfillment.return-label-purchase-reconciliation` settles its unfinished purchases. When it finds a label for a return that was cancelled, expired or already has another one, the purchase closes as `succeeded` and an `orphan-label-void` row asks the provider for the refund. `pending` means the provider has not answered and is asked again after five minutes, `provider-succeeded` that it is still deciding and is asked once a day, `succeeded` that it refunded the label, and `failed` that it refused. The label then stands and the platform bears its postage. The support request shows the refusal to operators only. The job does not look at purchases that were already `succeeded` before it learned to do this.
+
 Use this query shape for support diagnostics when a database check is necessary:
 
 ```sql

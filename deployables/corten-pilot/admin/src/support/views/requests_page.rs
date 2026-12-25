@@ -23,7 +23,7 @@ use crate::{
     support::requests::{
         ActionForm, ActionOffer, Activity, ActivityKind, CaseAction, Detail, EffectOffer, Offer, PRIORITIES, QueueScreen,
         REMEDY_KINDS, RESPONSE_TYPES, RETURN_DIRECTIVES, Remedy, RemedyDraft, RemedyEffect, RemedyOffer, RemedyPreview,
-        RemedyWorkflow, Row, STATUSES, attachment_id, countdown, url,
+        RemedyWorkflow, ReturnShipping, Row, STATUSES, attachment_id, countdown, url,
     },
     text::{Pilot, Sup},
 };
@@ -482,6 +482,12 @@ fn RequestSheet<'a>(
                     <dt>{t.ops_accounts()}</dt>
                     <dd class={Words}>{format!("{} / {}", detail.buyer_account_id, detail.seller_account_id)}</dd>
                 </div>
+                if detail.return_shipping.as_ref().is_some_and(ReturnShipping::unused_label_refund_refused) {
+                    <div>
+                        <dt>{t.ops_return_label()}</dt>
+                        <dd>{t.ops_return_label_refund_refused()}</dd>
+                    </div>
+                }
             </dl>
             if detail.adjudicating() {
                 <Adjudication t={t} detail={detail} />

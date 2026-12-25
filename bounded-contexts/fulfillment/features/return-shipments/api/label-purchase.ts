@@ -40,11 +40,14 @@ import {
 import { problemOf, type ReturnShipmentPassProblem } from "./problem";
 import { returnShipmentStreamId } from "./runtime";
 import {
+  claimUnusedReturnLabelVoid,
   listStaleReturnShipmentLabelOperations,
+  openUnusedReturnLabelVoid,
   recordReturnShipmentLabelOperationFailed,
   recordReturnShipmentLabelOperationPending,
   recordReturnShipmentLabelOperationProviderSucceeded,
   recordReturnShipmentLabelOperationSucceeded,
+  recordUnusedReturnLabelVoidAnswer,
   returnShipmentLabelOperationHasProviderLabel,
   type ReturnShipmentLabelOperationRecord,
 } from "../read-model/label-operations";
@@ -207,11 +210,31 @@ export type ReturnShipmentLabelPurchaseService = Readonly<{
 }>;
 
 export type ReturnLabelPurchaseReconciliation = Readonly<{
+  /** Stale purchases, and voids of unused labels that were due. */
   checked: number;
   attached: number;
   failed: number;
+  /** Unused labels the carrier newly took back, or agreed to look at. */
+  voided: number;
+  /** Unused labels the carrier would not refund. */
+  refused: number;
   problems: readonly ReturnShipmentPassProblem[];
 }>;
+
+/** A carrier can take weeks to decide a refund, and no webhook says so for a return. */
+const undecidedRefundWaitMs = 24 * 60 * 60 * 1000;
+const unusedLabelRefundRefused = "The carrier would not refund a label this return never used.";
+
+/** Whether the return has this label, or had it and gave it up itself. */
+function returnKnowsLabel(state: ReturnShipmentState, label: PurchasedPostageLabel): boolean {
+  const tracking = (value: string | null) => value?.replace(/\s+/g, "").toUpperCase() || null;
+  return (
+    state.postageProviderShipmentId === label.providerShipmentId ||
+    state.postageProviderLabelId === label.providerLabelId ||
+    (tracking(label.trackingIdentifier) !== null &&
+      tracking(state.trackingIdentifier) === tracking(label.trackingIdentifier))
+  );
+}
 
 /** Who a pass that no request asked for acts as. */
 const RECONCILIATION_CONTEXT: EventStoreContext = {
@@ -280,13 +303,16 @@ export function createReturnShipmentLabelPurchaseService(
   ): Promise<IssueReturnLabelResult> {
     const loaded = await repository.load(returnShipmentStreamId(directive.returnShipmentId));
     if (loaded.state.labelStatus === "ready") {
-      await recordReturnShipmentLabelOperationSucceeded(deps.db, {
-        operationKey,
-        providerShipmentId: label.providerShipmentId,
-        providerLabelId: label.providerLabelId,
-        trackingIdentifier: label.trackingIdentifier,
-        completedAt: label.purchasedAt,
-      });
+      // The purchase of a label the return does not use stays open, and the reconciliation gives it back.
+      if (returnKnowsLabel(loaded.state, label)) {
+        await recordReturnShipmentLabelOperationSucceeded(deps.db, {
+          operationKey,
+          providerShipmentId: label.providerShipmentId,
+          providerLabelId: label.providerLabelId,
+          trackingIdentifier: label.trackingIdentifier,
+          completedAt: label.purchasedAt,
+        });
+      }
       return {
         outcome: "label-ready",
         returnShipmentId: directive.returnShipmentId,
@@ -770,10 +796,63 @@ export function createReturnShipmentLabelPurchaseService(
     return { outcome: "voided", returnShipmentId, version: result.version, refundStatus: voided.refundStatus };
   }
 
+  function canRefund(operation: ReturnShipmentLabelOperationRecord): boolean {
+    return (
+      Boolean(provider.refundUspsShipment) &&
+      // Another account cannot refund it.
+      operation.provider_name === provider.providerName &&
+      operation.provider_mode === provider.providerMode
+    );
+  }
+
+  /**
+   * Asks the carrier to take back a label its return never used, and records the answer. The provider
+   * reads how the refund stands before it asks, so a repeat after a crash asks nothing twice.
+   */
+  async function settleUnusedLabelVoid(
+    operation: ReturnShipmentLabelOperationRecord,
+    context: EventStoreContext,
+  ): Promise<"voided" | "refused" | null> {
+    const refund = await provider.refundUspsShipment!({ providerShipmentId: operation.provider_shipment_id! });
+    const answeredAt = now();
+    const refused = refund.status === "rejected";
+    if (refused) {
+      // Support is told first: a crash before the void closes only repeats this, which records nothing twice.
+      const streamId = returnShipmentStreamId(operation.return_shipment_id);
+      const { state } = await repository.load(streamId);
+      await commandHandler({
+        streamId,
+        command: {
+          type: "RecordReturnShipmentUnusedLabelRefundRefused",
+          failureDetail: unusedLabelRefundRefused,
+          postageProviderName: operation.provider_name,
+          postageProviderMode: operation.provider_mode,
+          metadata: {
+            correlationRemedyId: state.remedyId!,
+            causationId: `${operation.operation_key}:refused`,
+            idempotencyKey: operation.idempotency_key,
+            policyVersion: state.policyVersion!,
+          },
+          refusedAt: answeredAt,
+        },
+        context,
+      });
+    }
+    const recorded = await recordUnusedReturnLabelVoidAnswer(deps.db, {
+      operation,
+      status: refused ? "failed" : refund.status === "refunded" ? "succeeded" : "provider-succeeded",
+      errorMessage: refused ? unusedLabelRefundRefused : null,
+      answeredAt,
+    });
+    if (!recorded) return null;
+    if (refused) return "refused";
+    return operation.status === "pending" ? "voided" : null;
+  }
+
   async function reconcileStaleReturnLabelPurchase(
     operation: ReturnShipmentLabelOperationRecord,
     context: EventStoreContext,
-  ): Promise<"attached" | "failed"> {
+  ): Promise<"attached" | "failed" | "voided" | "refused" | null> {
     const recovered = await recoverProviderLabel(operation);
     if (!recovered) {
       await recordReturnShipmentLabelOperationFailed(deps.db, {
@@ -784,6 +863,17 @@ export function createReturnShipmentLabelPurchaseService(
     }
     const loaded = await repository.load(returnShipmentStreamId(operation.return_shipment_id));
     if (loaded.state.status !== "requested") {
+      // A return never goes back to waiting for a label, so one it does not have now it never will.
+      if (loaded.state.status !== null && !returnKnowsLabel(loaded.state, recovered)) {
+        const unused = await openUnusedReturnLabelVoid(deps.db, {
+          purchaseOperationKey: operation.operation_key,
+          providerShipmentId: recovered.providerShipmentId,
+          providerLabelId: recovered.providerLabelId,
+          trackingIdentifier: recovered.trackingIdentifier,
+          openedAt: now(),
+        });
+        return unused && canRefund(unused) ? settleUnusedLabelVoid(unused, context) : null;
+      }
       await recordReturnShipmentLabelOperationSucceeded(deps.db, {
         operationKey: operation.operation_key,
         providerShipmentId: recovered.providerShipmentId,
@@ -834,22 +924,42 @@ export function createReturnShipmentLabelPurchaseService(
   ): Promise<ReturnLabelPurchaseReconciliation> {
     const staleBefore =
       params.staleBefore ?? new Date(Date.now() - Math.max(1, params.staleAfterMs ?? 5 * 60 * 1000)).toISOString();
+    const limit = params.limit ?? 50;
     const operations = await listStaleReturnShipmentLabelOperations(deps.db, {
       staleBefore,
-      limit: params.limit,
+      limit,
       operationKind: "purchase-label",
     });
-    const counts = { attached: 0, failed: 0 };
+    const counts = { attached: 0, failed: 0, voided: 0, refused: 0 };
     const problems: ReturnShipmentPassProblem[] = [];
-    for (const operation of operations) {
+    async function settle(
+      operation: ReturnShipmentLabelOperationRecord,
+      outcomeOf: typeof reconcileStaleReturnLabelPurchase,
+    ) {
       try {
-        counts[await reconcileStaleReturnLabelPurchase(operation, context)] += 1;
+        const outcome = await outcomeOf(operation, context);
+        if (outcome) counts[outcome] += 1;
       } catch (error) {
-        // It stays pending. The purchases after it must not wait for it.
+        // It stays open. The ones after it must not wait for it.
         problems.push({ returnShipmentId: operation.return_shipment_id, detail: problemOf(error) });
       }
     }
-    return { checked: operations.length, ...counts, problems };
+    for (const operation of operations) await settle(operation, reconcileStaleReturnLabelPurchase);
+    let voids = 0;
+    while (provider.refundUspsShipment && voids < limit) {
+      // One at a time, so that a slow carrier does not outlast the claim on the ones that wait.
+      const unused = await claimUnusedReturnLabelVoid(deps.db, {
+        providerName: provider.providerName,
+        providerMode: provider.providerMode,
+        claimedAt: now(),
+        unansweredBefore: staleBefore,
+        undecidedBefore: new Date(Date.now() - undecidedRefundWaitMs).toISOString(),
+      });
+      if (!unused) break;
+      voids += 1;
+      await settle(unused, settleUnusedLabelVoid);
+    }
+    return { checked: operations.length + voids, ...counts, problems };
   }
 
   return { issueReturnLabel, voidReturnLabel, reconcileStaleReturnLabelPurchases };

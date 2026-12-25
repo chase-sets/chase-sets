@@ -1,0 +1,384 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
+import {
+  closeMultiContextTestPools,
+  createMultiContextTestDatabaseUrls,
+  createMultiContextTestPools,
+  ensureMultiContextTestDatabases,
+  resetMultiContextTestSchemas,
+} from "@chase-sets/bounded-context-runtime/test-support";
+import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import type { PostageLabelProvider, PurchasedPostageLabel, UspsShipmentRefund } from "@chase-sets/postage-labels";
+import { module as fulfillmentModule } from "../../../index";
+
+const databaseBaseUrl = process.env.TEST_DATABASE_URL;
+const describeDb = databaseBaseUrl ? describe : describe.skip;
+const context = {
+  tenantId: "tnt_test" as never,
+  audit: { performedByUserId: "usr_test" as never, forAccountId: "acc_test" as never },
+};
+const at = "2026-06-01T00:00:00.000Z";
+const address = {
+  name: "Buyer",
+  line1: "2 Market St",
+  city: "Chicago",
+  state: "IL",
+  postalCode: "60601",
+  country: "US",
+};
+const purchaseKey = "return-shipment:rsh_1:purchase-label";
+const refusal = "fulfillment.return-shipment.label-purchase-failed.v1";
+/** The statement that records what the carrier said about an unused label. */
+const recordsAnswer = /SET status = \$3/u;
+
+function label(id: string): PurchasedPostageLabel {
+  return {
+    providerName: "carrier",
+    providerMode: "test",
+    providerShipmentId: `shp_${id}`,
+    providerLabelId: `pl_${id}`,
+    providerRateId: "rate_1",
+    carrierName: "USPS",
+    serviceLevel: "usps_ground_advantage",
+    labelReference: `pl_${id}`,
+    labelDocumentUrl: `https://labels.test/${id}.pdf`,
+    trackingIdentifier: `9400 ${id}`,
+    postageAmountCents: 499,
+    postageCurrency: "USD",
+    purchasedAt: at,
+  };
+}
+
+describeDb("a return label found after its return moved on", () => {
+  let pool: PgTransactionalPool;
+  /** Fails the first statement it matches, as a worker that stops there would leave things. */
+  let stopsAt: RegExp | null = null;
+  /** Refund requests by shipment. Reading how one stands is not a request. */
+  let requests: string[] = [];
+  const refunds = new Map<string, UspsShipmentRefund["status"]>();
+  let answer: UspsShipmentRefund["status"] = "submitted";
+  const found = vi.fn<() => Promise<PurchasedPostageLabel | null>>();
+  const voidLabel = vi.fn();
+  const refundUspsShipment = vi.fn(async ({ providerShipmentId }: { providerShipmentId: string }) => {
+    const known = refunds.get(providerShipmentId);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    if (!known) {
+      requests.push(providerShipmentId);
+      refunds.set(providerShipmentId, answer);
+    }
+    return { status: refunds.get(providerShipmentId)!, refundReference: providerShipmentId };
+  });
+  const provider = (overrides: Partial<PostageLabelProvider> = {}): PostageLabelProvider => ({
+    providerName: "carrier",
+    providerMode: "test",
+    purchaseUspsLabel: vi.fn(),
+    recoverPurchasedUspsLabel: found,
+    refundUspsShipment,
+    voidLabel,
+    ...overrides,
+  });
+  const returns = (postageLabelProvider = provider()) =>
+    fulfillmentModule.createServices(
+      {
+        connect: () => pool.connect(),
+        query: async (sql: string, values?: readonly unknown[]) => {
+          if (stopsAt?.test(sql)) {
+            stopsAt = null;
+            throw new Error("the worker stopped");
+          }
+          return pool.query(sql, values);
+        },
+      } as PgTransactionalPool,
+      { postageLabelProvider },
+    ).returnShipments;
+  const reconcile = (postageLabelProvider?: PostageLabelProvider) =>
+    returns(postageLabelProvider).labelPurchase.reconcileStaleReturnLabelPurchases();
+
+  const command = (type: string, data: Record<string, unknown>) =>
+    returns().commandHandler({
+      streamId: "fulfillment.return-shipment-rsh_1",
+      context,
+      command: {
+        type,
+        metadata: {
+          correlationRemedyId: "rmd_1",
+          causationId: null,
+          idempotencyKey: `seed:${type}`,
+          policyVersion: "return-policy-v1",
+        },
+        ...data,
+      } as never,
+    });
+  const request = () =>
+    command("RequestReturnShipment", {
+      returnShipmentId: "rsh_1",
+      remedyId: "rmd_1",
+      supportRequestId: "sup_1",
+      orderId: "ord_1",
+      outboundShipmentId: "shp_out",
+      affectedOrderLineIds: ["oli_1"],
+      returnDirective: "return-to-seller",
+      shipFromSnapshot: address,
+      destinationSnapshot: {
+        destinationType: "seller",
+        sellerAccountId: "acc_seller",
+        snapshotVersion: "outbound-shipment-origin-v1",
+        displayName: "Seller return",
+        displayInstructions: "Use the label.",
+        postalAddress: address,
+        region: "us",
+        selectedAt: at,
+      },
+      packageRequirements: { weightOunces: 10, lengthInches: 9, widthInches: 6, heightInches: 2 },
+      costPayer: "platform",
+      shipByDeadlineAt: "2026-06-10T00:00:00.000Z",
+      returnByDeadlineAt: "2026-06-20T00:00:00.000Z",
+      requestedAt: at,
+    });
+  const cancel = () => command("CancelReturnShipment", { reason: null, cancelledAt: at });
+  const expire = () => command("ExpireReturnShipment", { reason: null, expiredAt: at });
+  const attach = (id: string) => {
+    const bought = label(id);
+    return command("MarkReturnShipmentLabelReady", {
+      carrierName: bought.carrierName,
+      trackingIdentifier: bought.trackingIdentifier,
+      labelProviderReference: bought.labelReference,
+      labelDocumentUrl: bought.labelDocumentUrl,
+      postageProviderName: bought.providerName,
+      postageProviderMode: bought.providerMode,
+      postageProviderShipmentId: bought.providerShipmentId,
+      postageProviderLabelId: bought.providerLabelId,
+      readyAt: at,
+    });
+  };
+  const leavePurchase = () =>
+    pool.query(
+      `INSERT INTO fulfillment_return_shipment_label_operations
+         (operation_key, operation_kind, return_shipment_id, remedy_id, provider_name, provider_mode, idempotency_key,
+          status, created_at, updated_at)
+       VALUES ($1, 'purchase-label', 'rsh_1', 'rmd_1', 'carrier', 'test', $1, 'pending', $2, $2)`,
+      [purchaseKey, at],
+    );
+  const wait = (interval: string) =>
+    pool.query(
+      "UPDATE fulfillment_return_shipment_label_operations SET updated_at = updated_at - $1::interval WHERE completed_at IS NULL",
+      [interval],
+    );
+  const operations = async () =>
+    (
+      await pool.query<{ operation: string }>(
+        `SELECT concat_ws(' ', operation_kind, provider_shipment_id, status) AS operation
+         FROM fulfillment_return_shipment_label_operations ORDER BY created_at, operation_key`,
+      )
+    ).rows.map(({ operation }) => operation);
+  const recorded = async () =>
+    (
+      await pool.query<{ event_type: string; payload: Record<string, unknown> }>(
+        `SELECT event_type, payload FROM event_store_events
+         WHERE tenant_id = 'tnt_fulfillment' ORDER BY stream_version`,
+      )
+    ).rows;
+
+  beforeAll(async () => {
+    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["fulfillment"], "unused_return_label");
+    await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
+    pool = createMultiContextTestPools(urls).fulfillment;
+  });
+  beforeEach(async () => {
+    await resetMultiContextTestSchemas({ fulfillment: pool });
+    await bootstrapContextDatabase(fulfillmentModule, pool);
+    stopsAt = null;
+    requests = [];
+    refunds.clear();
+    answer = "submitted";
+    found.mockReset().mockResolvedValue(label("found"));
+    refundUspsShipment.mockClear();
+    await request();
+    await leavePurchase();
+  });
+  afterAll(async () => closeMultiContextTestPools({ fulfillment: pool }));
+
+  it.each([
+    ["cancelled", cancel],
+    ["expired", expire],
+  ])("is given back once when the return was %s, and followed until the carrier decides", async (_, closes) => {
+    await closes();
+    expect(await reconcile()).toEqual({ checked: 1, attached: 0, failed: 0, voided: 1, refused: 0, problems: [] });
+    expect(requests).toEqual(["shp_found"]);
+    expect(await operations()).toEqual([
+      "purchase-label shp_found succeeded",
+      "orphan-label-void shp_found provider-succeeded",
+    ]);
+
+    // The carrier has the request: it is asked how it stands once a day.
+    await wait("6 hours");
+    expect((await reconcile()).checked).toBe(0);
+    await wait("1 day");
+    expect(await reconcile()).toMatchObject({ checked: 1, voided: 0, refused: 0 });
+    refunds.set("shp_found", "refunded");
+    await wait("1 day");
+    expect(await reconcile()).toMatchObject({ checked: 1, voided: 0, refused: 0 });
+    expect((await operations())[1]).toBe("orphan-label-void shp_found succeeded");
+    await wait("1 day");
+    expect((await reconcile()).checked).toBe(0);
+    expect(requests).toEqual(["shp_found"]);
+    expect(voidLabel).not.toHaveBeenCalled();
+    expect(await recorded()).toEqual([]);
+  });
+
+  it("tells support when the carrier refuses, even weeks later", async () => {
+    await cancel();
+    await reconcile();
+    refunds.set("shp_found", "rejected");
+    await wait("1 day");
+    expect(await reconcile()).toMatchObject({ checked: 1, voided: 0, refused: 1, problems: [] });
+    expect((await operations())[1]).toBe("orphan-label-void shp_found failed");
+    const facts = await recorded();
+    expect(facts.map(({ event_type }) => event_type)).toEqual([refusal]);
+    expect(facts[0]!.payload).toMatchObject({
+      returnShipmentId: "rsh_1",
+      failureReason: "unused-label-refund-refused",
+      postageProviderName: "carrier",
+      postageProviderMode: "test",
+    });
+    await wait("1 day");
+    expect((await reconcile()).checked).toBe(0);
+  });
+
+  it.each([
+    ["before the purchase is closed", /WITH closed/u, "submitted"],
+    ["before the carrier's answer is recorded", recordsAnswer, "submitted"],
+    ["before a refusal is recorded", recordsAnswer, "rejected"],
+  ] as const)("is asked for once when the worker stops %s", async (_, statement, says) => {
+    answer = says;
+    await cancel();
+    stopsAt = statement;
+    expect(await reconcile()).toMatchObject({ problems: [{ returnShipmentId: "rsh_1", detail: "Error" }] });
+    expect(stopsAt).toBeNull();
+    await wait("6 minutes");
+    await reconcile();
+    await wait("6 minutes");
+    await reconcile();
+    expect(requests).toEqual(["shp_found"]);
+    expect(await operations()).toEqual([
+      "purchase-label shp_found succeeded",
+      `orphan-label-void shp_found ${says === "rejected" ? "failed" : "provider-succeeded"}`,
+    ]);
+    expect((await recorded()).map(({ event_type }) => event_type)).toEqual(says === "rejected" ? [refusal] : []);
+  });
+
+  it("is asked for again when the carrier could not be reached", async () => {
+    await cancel();
+    refundUspsShipment.mockRejectedValueOnce(new Error("connection lost"));
+    expect(await reconcile()).toMatchObject({ checked: 1, voided: 0, problems: [{ returnShipmentId: "rsh_1" }] });
+    expect((await operations())[1]).toBe("orphan-label-void shp_found pending");
+    expect((await reconcile()).checked).toBe(0);
+    await wait("6 minutes");
+    expect(await reconcile()).toMatchObject({ checked: 1, voided: 1, problems: [] });
+    expect(requests).toEqual(["shp_found"]);
+  });
+
+  it("is asked for once by two workers, whether they find the purchase or the void", async () => {
+    await cancel();
+    let release = () => {};
+    const both = new Promise<void>((resolve) => (release = resolve));
+    let waiting = 0;
+    found.mockImplementation(async () => {
+      if (++waiting === 2) release();
+      await both;
+      return label("found");
+    });
+    refundUspsShipment.mockRejectedValueOnce(new Error("connection lost"));
+    const first = await Promise.all([reconcile(), reconcile()]);
+    expect(first.flatMap(({ problems }) => problems)).toHaveLength(1);
+    expect(refundUspsShipment).toHaveBeenCalledTimes(1);
+    expect(await operations()).toHaveLength(2);
+
+    await wait("6 minutes");
+    const second = await Promise.all([reconcile(), reconcile()]);
+    expect(second.map(({ voided }) => voided).sort()).toEqual([0, 1]);
+    expect(refundUspsShipment).toHaveBeenCalledTimes(2);
+    expect(requests).toEqual(["shp_found"]);
+  });
+
+  it("counts the answer of the worker that holds the void when a slow one answers too", async () => {
+    await cancel();
+    let other: Awaited<ReturnType<typeof reconcile>> | undefined;
+    refundUspsShipment.mockImplementationOnce(async () => {
+      await wait("6 minutes");
+      other = await reconcile();
+      return { status: "submitted", refundReference: "shp_found" };
+    });
+    expect(await reconcile()).toMatchObject({ checked: 1, voided: 0, problems: [] });
+    expect(other).toMatchObject({ checked: 1, voided: 1, problems: [] });
+    expect(requests).toEqual(["shp_found"]);
+  });
+
+  it("is given back when it was bought while the return got another one", async () => {
+    await pool.query("DELETE FROM fulfillment_return_shipment_label_operations");
+    const purchaseUspsLabel = vi.fn(async () => {
+      await attach("own");
+      return label("found");
+    });
+    const issued = await returns(provider({ purchaseUspsLabel })).labelPurchase.issueReturnLabel(
+      {
+        returnShipmentId: "rsh_1",
+        remedyId: "rmd_1",
+        supportRequestId: "sup_1",
+        orderId: "ord_1",
+        outboundShipmentId: "shp_out",
+        affectedOrderLineIds: ["oli_1"],
+        returnDirective: "return-to-seller",
+        serviceLevel: "usps_ground_advantage",
+        costPayer: "platform",
+        packageRequirements: { weightOunces: 10, lengthInches: 9, widthInches: 6, heightInches: 2 },
+        policyVersion: "return-policy-v1",
+        idempotencyKey: "issue-1",
+      } as never,
+      context,
+    );
+    expect(issued).toMatchObject({ outcome: "label-ready", trackingIdentifier: "9400 own" });
+    expect(await operations()).toEqual(["purchase-label shp_found provider-succeeded"]);
+    expect(await reconcile()).toMatchObject({ checked: 1, attached: 0, voided: 1, problems: [] });
+    expect(requests).toEqual(["shp_found"]);
+  });
+
+  it.each([
+    ["provider shipment", { providerShipmentId: "shp_own" }],
+    ["label", { providerLabelId: "pl_own" }],
+    ["tracking number", { trackingIdentifier: "9400OWN" }],
+  ])("is kept when the return has its %s", async (_, same) => {
+    await attach("own");
+    found.mockResolvedValue({ ...label("found"), ...same });
+    expect(await reconcile()).toMatchObject({ checked: 1, attached: 1, voided: 0 });
+    expect(refundUspsShipment).not.toHaveBeenCalled();
+    expect(await operations()).toHaveLength(1);
+  });
+
+  it("leaves the return's own label standing when another one is refused", async () => {
+    answer = "rejected";
+    await attach("own");
+    expect(await reconcile()).toMatchObject({ checked: 1, attached: 0, refused: 1 });
+    expect(requests).toEqual(["shp_found"]);
+    expect(await recorded()).toEqual([]);
+  });
+
+  it("is attached when the return still waits for it", async () => {
+    expect(await reconcile()).toEqual({ checked: 1, attached: 1, failed: 0, voided: 0, refused: 0, problems: [] });
+    expect(refundUspsShipment).not.toHaveBeenCalled();
+    expect((await recorded()).map(({ event_type }) => event_type)).toEqual([
+      "fulfillment.return-shipment.label-ready.v1",
+    ]);
+  });
+
+  it("waits for the account that bought it", async () => {
+    await cancel();
+    const other = provider({ providerMode: "production" });
+    expect(await reconcile(other)).toMatchObject({ checked: 1, voided: 0, problems: [] });
+    await wait("2 days");
+    expect((await reconcile(other)).checked).toBe(0);
+    expect((await reconcile(provider({ refundUspsShipment: undefined }))).checked).toBe(0);
+    expect(requests).toEqual([]);
+    expect(await reconcile()).toMatchObject({ checked: 1, voided: 1 });
+  });
+});

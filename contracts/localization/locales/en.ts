@@ -13314,6 +13314,8 @@ export const englishTranslations = {
   "support.features.supportRequests.ui.supportOperationsPage.response.type": "Response type",
   "support.features.supportRequests.ui.supportOperationsPage.responses": "Responses",
   "support.features.supportRequests.ui.supportOperationsPage.return.context": "Return context",
+  "support.features.supportRequests.ui.supportOperationsPage.return.label": "Return label",
+  "support.features.supportRequests.ui.supportOperationsPage.return.label.refundRefused": "The carrier won't refund a label that was bought for this return but never used.",
   "support.features.supportRequests.ui.supportOperationsPage.role": "Role",
   "support.features.supportRequests.ui.supportOperationsPage.search": "Search",
   "support.features.supportRequests.ui.supportOperationsPage.search.filter.chip": "Search: {search}",
