@@ -4160,7 +4160,16 @@ jobs:
           fi
 
           cd ../../..
-          node ./scripts/production-db-restore-point.mjs \
+          # The release can be older than the options below, so the script comes from the workflow's commit.
+          restore_point_tool="$RUNNER_TEMP/production-db-restore-point"
+          mkdir -p "$restore_point_tool"
+          git archive "$GITHUB_SHA" \
+            scripts/production-db-restore-point.mjs \
+            scripts/production-db-restore-point-cleanup.mjs \
+            scripts/lib/cli-options.mjs \
+            scripts/lib/output-file.mjs \
+            | tar -x -C "$restore_point_tool"
+          node "$restore_point_tool/scripts/production-db-restore-point.mjs" \
             --source-cluster-id "$source_cluster_id" \
             --pre-migrate-state-key "$pre_migrate_state_key" \
             --production-marker-commit "$production_marker_commit" \
@@ -4217,6 +4226,13 @@ jobs:
               crd/scaledobjects.keda.sh crd/scaledjobs.keda.sh crd/triggerauthentications.keda.sh
             kubectl -n keda rollout status deployment/keda-operator --timeout=300s
           fi
+
+      # Support step: the restore-point wait can outlast the one-hour registry login that reconcile reads with. If this
+      # login fails, the earlier one still applies, and reconcile refuses if that has expired.
+      - name: Renew registry login for retry marker reconcile
+        if: env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'true'
+        continue-on-error: true
+        run: doctl registry login --expiry-seconds 3600
 
       # Support step: a failed mint leaves reconcile without push authority, which the marker refuses before any
       # push, so the capture step stays the attempt's only failure for later retry admission.

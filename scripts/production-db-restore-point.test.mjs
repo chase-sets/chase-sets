@@ -244,16 +244,25 @@ describe("production database restore point", () => {
     });
 
     it.each([
-      ["the command fails", Object.assign(new Error("token=do-not-print"), { code: 1, stderr: "do-not-print" })],
-      ["the output is not JSON", "do-not-print"],
-      ["the history is empty", "[]"],
-      ["a revision is not a positive integer", '[{"revision":1576},{"revision":"1577"}]'],
-    ])("refuses a required fork when %s", async (_case, helmHistory) => {
+      [
+        "the command fails",
+        Object.assign(new Error("token=do-not-print"), { code: 1, stderr: "do-not-print", stdout: "do-not-print" }),
+        "exit code 1",
+      ],
+      [
+        "the command times out",
+        Object.assign(new Error("do-not-print"), { code: null, killed: true, signal: "SIGTERM" }),
+        "signal SIGTERM",
+      ],
+      ["the output is not JSON", "do-not-print", "exit code 0"],
+      ["the history is empty", "[]", "exit code 0"],
+      ["a revision is not a positive integer", '[{"revision":1576},{"revision":"1577"}]', "exit code 0"],
+    ])("refuses a required fork when %s", async (_case, helmHistory, outcome) => {
       const { state, run } = production(helmHistory);
       const result = await run("100", "2026-06-28T09:30:00.000Z");
       expect(result.passesRestorePointGate).toBe(false);
       expect(result.record.errors).toContain(
-        "Production Helm history could not be read, so the pre-migrate state is unknown.",
+        `Production Helm history could not be read (helm ${outcome}), so the pre-migrate state is unknown.`,
       );
       expect(JSON.stringify(result.record)).not.toContain("do-not-print");
       expect(state.calls.filter(([command]) => command === "doctl")).toEqual([]);

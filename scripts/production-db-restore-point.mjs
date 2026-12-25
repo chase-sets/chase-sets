@@ -115,22 +115,27 @@ async function resolvePreMigrateStateKey(options, exec) {
   if (explicitKey || !markerCommit) {
     return { key: explicitKey, errors: [] };
   }
+  let helmOutcome = "exit code 0";
   try {
     const { stdout } = await exec(
       "helm",
       ["history", options.helmRelease, "--namespace", options.helmNamespace, "--output", "json"],
       { maxBuffer: 1024 * 1024 * 4, timeout: HELM_HISTORY_TIMEOUT_MS },
-    );
+    ).catch((error) => {
+      const code = readErrorField(error, "code");
+      helmOutcome = code === null ? `signal ${readErrorField(error, "signal") ?? "unknown"}` : `exit code ${code}`;
+      throw error;
+    });
     const revisions = JSON.parse(stdout).map((entry) => entry.revision);
     if (revisions.length > 0 && revisions.every((revision) => Number.isSafeInteger(revision) && revision > 0)) {
       return { key: `production-marker:${markerCommit}/helm-revision:${Math.max(...revisions)}`, errors: [] };
     }
   } catch {
-    // Helm errors can quote release values, so the record gets only the fixed message below.
+    // Helm errors can quote release values, so the record gets only the exit code or signal.
   }
   return {
     key: null,
-    errors: ["Production Helm history could not be read, so the pre-migrate state is unknown."],
+    errors: [`Production Helm history could not be read (helm ${helmOutcome}), so the pre-migrate state is unknown.`],
   };
 }
 

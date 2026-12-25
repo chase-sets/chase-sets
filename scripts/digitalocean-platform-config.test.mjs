@@ -4446,7 +4446,8 @@ describe("DigitalOcean platform configuration", () => {
       return index;
     };
     const restorePoint = position("Create production database restore point");
-    // Reading Helm needs the production Kubernetes context; the fork must still precede every production mutation.
+    // Reading Helm needs the production Kubernetes context. The fork must still come before the add-ons, the marker
+    // recovery, Terraform apply and the Helm upgrade that migrates.
     expect(position("Configure production marker recovery context")).toBeLessThan(restorePoint);
     expect(restorePoint).toBeLessThan(position("Install production DOKS ingress and certificate add-ons"));
     expect(restorePoint).toBeLessThan(position("Capture production rollback target"));
@@ -4458,6 +4459,80 @@ describe("DigitalOcean platform configuration", () => {
     expect(run).toContain('--helm-release "$CHASE_SETS_HELM_RELEASE"');
     expect(run).toContain('--helm-namespace "$CHASE_SETS_KUBERNETES_NAMESPACE"');
     expect(run).not.toContain('"production-marker:');
+  });
+
+  it("takes the restore point with the workflow commit's script, so an older release can still be deployed", () => {
+    const { run } = parse(platformProductionWorkflow).jobs["deploy-production"].steps.find(
+      (step) => step.name === "Create production database restore point",
+    );
+    const root = mkdtempSync(join(tmpdir(), "restore-point-release-"));
+    try {
+      // The release checkout holds an older script that must not run.
+      mkdirSync(join(root, "scripts"));
+      writeFileSync(join(root, "scripts/production-db-restore-point.mjs"), "process.exit(96);\n");
+      const stepDirectory = join(root, "infrastructure/digitalocean/platform");
+      mkdirSync(stepDirectory, { recursive: true });
+      mkdirSync(join(root, "runner-temp"));
+      const result = spawnSync(operatorBash, ["-s"], {
+        // The git stand-in serves the working tree's files, and only for the workflow commit the step must name.
+        input: [
+          "terraform() { printf 'db-prod-1'; }",
+          "git() {",
+          '  [ "$1" = archive ] && [ "$2" = "$GITHUB_SHA" ] || return 97',
+          "  shift 2",
+          '  (cd "$TOOL_SOURCE" && tar -cf - "$@")',
+          "}",
+          run,
+        ].join("\n"),
+        cwd: stepDirectory,
+        env: {
+          ...process.env,
+          TOOL_SOURCE: resolve(".").replaceAll("\\", "/"),
+          GITHUB_SHA: "c".repeat(40),
+          GITHUB_RUN_ID: "100",
+          GITHUB_RUN_ATTEMPT: "1",
+          GITHUB_OUTPUT: join(root, "github-output"),
+          RUNNER_TEMP: join(root, "runner-temp").replaceAll("\\", "/"),
+          RELEASE_COMMIT: "a".repeat(40),
+          RELEASE_MODE: "normal",
+          CHASE_SETS_HELM_RELEASE: "chase-sets-platform",
+          CHASE_SETS_KUBERNETES_NAMESPACE: "chase-sets-platform",
+          // An explicit key and a PITR release keep the real script away from Helm and DigitalOcean.
+          PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY: "synthetic-key",
+          PRODUCTION_DB_RESTORE_POINT_BYPASS: "false",
+          PRODUCTION_DB_RESTORE_POINT_SKIP: "true",
+          PRODUCTION_DB_RESTORE_POINT_SKIP_REASON: "synthetic",
+        },
+        encoding: "utf8",
+      });
+      expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+      const record = JSON.parse(
+        readFileSync(join(root, "artifacts/release-health/production-db-restore-point.json"), "utf8"),
+      );
+      expect(record).toMatchObject({
+        result: "skipped",
+        releaseCommit: "a".repeat(40),
+        preMigrateState: { key: "synthetic-key" },
+      });
+      expect(readFileSync(join(root, "github-output"), "utf8")).toContain("restore_point_result=skipped\n");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("renews the registry login between a long restore-point wait and a retry's marker reconcile", () => {
+    const steps = parse(platformProductionWorkflow).jobs["deploy-production"].steps;
+    const position = (name) => steps.findIndex((step) => step.name === name);
+    const renewal = position("Renew registry login for retry marker reconcile");
+    expect(renewal).toBeGreaterThan(position("Create production database restore point"));
+    expect(renewal).toBeLessThan(position("Capture production rollback target"));
+    // A failed renewal must not become a second failed step: retry admission allows only the capture step's failure.
+    expect(steps[renewal]).toEqual({
+      name: "Renew registry login for retry marker reconcile",
+      if: "env.SHOULD_DEPLOY != 'false' && env.PRODUCTION_MARKER_RETRY_ATTEMPT == 'true'",
+      "continue-on-error": true,
+      run: "doctl registry login --expiry-seconds 3600",
+    });
   });
 
   it("gives an audited emergency restore-point bypass precedence over the routine PITR skip (#6270)", () => {
