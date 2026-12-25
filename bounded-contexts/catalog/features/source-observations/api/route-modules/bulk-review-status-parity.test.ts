@@ -194,7 +194,11 @@ it.skipIf(!binary).each([
     status: 200,
     job: { status: "failed", errorMessage: cancelled.error_message },
   },
-  { name: "a cancelled promotion with no stored progress", rows: [null, { ...cancelled, progress: null }], status: 500 },
+  {
+    name: "a cancelled promotion with no stored progress",
+    rows: [null, { ...cancelled, progress: null }],
+    status: 500,
+  },
   {
     name: "foreign tenant",
     rows: [
