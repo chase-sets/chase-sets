@@ -12,6 +12,7 @@ use platform::{
     glyphs,
     surface::{Elevation, Surface},
     ui::{
+        badge::BadgeTone,
         icon::Icon,
         motion::{Effect, Motion},
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
@@ -25,7 +26,7 @@ use crate::{
         open_href, url,
     },
     text::{Ops, snake_case},
-    views::{LiveStatus, LiveWords},
+    views::{LiveStatus, LiveWords, toned},
 };
 
 /// The queue's words for its stream's status (admin-web's `ConnectionStatusIndicator` labels).
@@ -85,6 +86,15 @@ fn source(t: Ops, id: &str) -> &str {
     }
 }
 
+/// Why a source could not be read: the push-wake status in the words Projection Operations has for
+/// it, any other as the API says it.
+fn reason(t: Ops, health: &SourceHealth) -> &str {
+    match health.reason.as_deref().unwrap_or("") {
+        "wake status unavailable" => t.projections_wake_unavailable_description(),
+        other => other,
+    }
+}
+
 /// A time the API sent, as admin-web's `formatDateTime` writes it (`May 4, 2026, 3:00 PM UTC`), or
 /// the text itself when it is not a time.
 fn when(t: Ops, at: &str) -> String {
@@ -95,12 +105,12 @@ fn when(t: Ops, at: &str) -> String {
 }
 
 /// An item's words: its code's message with the API's arguments (`t(\`${routeKey}.summary.${code}\`, params)`),
-/// or admin-web's key when the catalog has no such message or an argument is missing.
+/// or its source's name when the catalog has no such message or an argument is missing.
 fn summary(t: Ops, item: &Item) -> String {
     let key = format!("attention.summary.{}", snake_case(&item.summary.code));
     match t.by_key(&key, &item.summary.params) {
         Some(message) => message.to_string(),
-        None => format!("platformOperations.operationsAttention.summary.{}", item.summary.code),
+        None => source(t, &item.source).to_owned(),
     }
 }
 
@@ -139,7 +149,7 @@ fn QueueParts<'a>(t: Ops, queue: &'a Queue) -> impl Render {
                     <p class={Muted}>{t.attention_degraded_description()}</p>
                     for health in &unavailable {
                         <p class={Unavailable}>
-                            {t.attention_source_unavailable(crate::text::ops::AttentionSourceUnavailable { source: source(t, &health.id), reason: health.reason.as_deref().unwrap_or("") })}
+                            {t.attention_source_unavailable(crate::text::ops::AttentionSourceUnavailable { source: source(t, &health.id), reason: reason(t, health) })}
                         </p>
                     }
                 </div>
@@ -183,17 +193,17 @@ fn QueueParts<'a>(t: Ops, queue: &'a Queue) -> impl Render {
 #[component(css = AttentionPage)]
 fn Row<'a>(t: Ops, item: &'a Item, head: &'a [&'static str; 6], index: usize) -> impl Render {
     // admin-web's `severityTone`: critical is danger, warning a warning, info neutral.
-    let (label, tone) = match item.severity {
-        Severity::Critical => (t.attention_severity_critical(), Danger),
-        Severity::Warning => (t.attention_severity_warning(), Warning),
-        Severity::Info => (t.attention_severity_info(), Neutral),
+    let (label, tone, edge) = match item.severity {
+        Severity::Critical => (t.attention_severity_critical(), BadgeTone::Destructive, Critical),
+        Severity::Warning => (t.attention_severity_warning(), BadgeTone::Warning, Pressing),
+        Severity::Info => (t.attention_severity_info(), BadgeTone::Neutral, Routine),
     };
     let due = item.due_at.as_deref().map_or_else(|| t.attention_not_set().to_owned(), |at| when(t, at));
     let open = open_href(&item.deep_link);
     let description = format!("attention-item-{index}");
     html! {
-        <tr class={Entry}>
-            <td data-label={head[0]}><span class={(Pill, tone)}>{label}</span></td>
+        <tr class={(Entry, edge)}>
+            <td data-label={head[0]}><span class={toned(tone)}>{label}</span></td>
             <td data-label={head[1]} id={&description} class={Words}>{summary(t, item)}</td>
             <td data-label={head[2]}>{source(t, &item.source)}</td>
             <td data-label={head[3]}>{when(t, &item.observed_at)}</td>
