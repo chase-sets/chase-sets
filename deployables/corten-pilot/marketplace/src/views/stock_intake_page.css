@@ -86,6 +86,10 @@
 .words {
   flex-basis: 16rem;
 }
+/* A cost is short, so its boxes do not stretch over the whole fold. */
+.cost .field {
+  max-width: 16rem;
+}
 .list {
   gap: 0;
   padding: 0;

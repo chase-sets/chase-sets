@@ -171,7 +171,7 @@ pub use payout_setup_page::{PayoutSetupAccessRequired, PayoutSetupPage};
 pub use photo_checks::PhotoChecks;
 pub use pick_page::{PickNotice, PickPage};
 pub use place_lines::PlaceLines;
-pub use postage_page::PostagePage;
+pub use postage_page::{PostagePage, dollars, trim_ounces};
 pub use pricing_health_page::PricingHealthPage;
 pub use recommendations_page::{RecommendationsPage, recommendations_notice, recommendations_part};
 pub use record_card::{RecordCard, RecordList};
@@ -555,6 +555,7 @@ pub const SALE_SHIPMENTS: &[Component] = &[
     CommandCenterPage,
     PickPage,
     PostagePage,
+    crate::postage_settings::PostageSettingsPage,
     BatchDocumentsPage,
     Fold,
     platform::ui::table::Table,

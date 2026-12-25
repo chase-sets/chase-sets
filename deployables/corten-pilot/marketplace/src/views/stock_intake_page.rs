@@ -260,7 +260,7 @@ fn Intake<'a>(p: Pilot, screen: &'a IntakeScreen) -> impl Render {
                         note={None}
                         open={!screen.cost.is_empty() || screen.by != CostBy::Each}
                     >
-                        <div class={How}>
+                        <div class={(How, Cost)}>
                             <label class={Field}>
                                 {p.stock_intake_cost_by()}
                                 <select name={f.cost_by}>
