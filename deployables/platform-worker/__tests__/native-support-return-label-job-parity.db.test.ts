@@ -154,6 +154,9 @@ type Reply = Readonly<{ status?: number; body?: unknown; hangsUp?: true; first?:
 /** Replies by request, such as "new found" for a shipment to buy a label of, or "POST shp_1/refund". */
 type Script = Readonly<Record<string, Reply>>;
 
+/** The page of the account's latest shipments. */
+const LATEST = "?page_size=100";
+
 const purchaseKey = (id: string) => `return-shipment:rsh_${id}:purchase-label`;
 /** Stands in for EasyPost on this machine: it keeps what it was asked and answers from its script. */
 async function startEasyPost() {
@@ -223,8 +226,11 @@ const bought = (id: string): Reply => ({
 });
 /** The carrier offers the service and sells the label. */
 const sells = (id: string): Script => ({ ["new " + id]: rated(id), [`POST eps_${id}/buy`]: bought(id) });
-/** No label was ever bought under this return's key. */
-const unbought = (id: string): Script => ({ ["GET " + id]: { status: 404, body: refusal } });
+/** No label was ever bought under this return's key, and none of the latest shipments is for it. */
+const unbought = (id: string): Script => ({
+  ["GET " + id]: { status: 404, body: refusal },
+  ["GET " + LATEST]: { body: { shipments: [] } },
+});
 const refund = (id: string, status: string | null): Reply => ({
   body: { id: "eps_" + id, mode: "test", refund_status: status },
 });
@@ -1001,9 +1007,9 @@ const RECEIPTS: string[] = [
   "k-incumbent=- | new back, POST eps_back/buy",
   "k-native-waits=not due",
   "l-unknown=ran 3 0 0 lost:issue:carrier-unreachable gone:issue:carrier-refused-500 unread:issue:context-unreadable | new lost, POST eps_lost/buy, new gone, POST eps_gone/buy | over+requested over+label-ready back+requested back+label-ready lost+requested gone+requested | gone:issue:1:1 lost:issue:1:1 unread:issue:1:1",
-  "l-incumbent=gone:issue:refused unread:issue:refused | new lost, POST eps_lost/buy, GET lost, new gone, POST eps_gone/buy, GET gone",
+  "l-incumbent=gone:issue:refused unread:issue:refused | new lost, POST eps_lost/buy, GET lost, new gone, POST eps_gone/buy, GET gone, GET ?page_size=100",
   "l-claimed=ran 2 2 0 |  |  | gone:issue:2:5 lost:issue:2:5",
-  "l-found=ran 2 1 1 gone:not-purchased | GET gone, GET lost | lost+label-ready | gone:issue:2:5 lost:issue:2:5",
+  "l-found=ran 2 1 1 gone:not-purchased | GET gone, GET ?page_size=100, GET lost | lost+label-ready | gone:issue:2:5 lost:issue:2:5",
   "l-settled=ran 2 1 0 gone:issue:not-purchased |  | gone+label-purchase-failed | ",
   "l-slow=ran 1 1 1 | new slow, POST eps_slow/buy",
   "l-after=ran 1 1 1 | new after, POST eps_after/buy | slow+requested slow+label-ready after+requested after+label-ready | ",
