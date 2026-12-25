@@ -197,7 +197,7 @@ Sale shipment printing:
 
 Seller fulfillment command center:
 
-1. `GET /api/marketplace/account/sales/shipments/command-center`: the shipments that need the seller now (not cancelled, in a working status or holding a conflict), bucketed as exceptions, ready to dispatch, needs label and needs packing, ordered by the Seller Desk attention policy, each with its next action and disclosed actions. Each action's own command decides its legality against the shipment's stored state.
+1. `GET /api/marketplace/account/sales/shipments/command-center`: the shipments that need the seller now (not cancelled, in a working status or holding a conflict), bucketed as exceptions, ready to dispatch, needs label and needs packing, ordered by the Seller Desk attention policy, each with the title of its first line (`firstItemTitle`, null when it has no line yet) and its next action and disclosed actions. Each action's own command decides its legality against the shipment's stored state.
 
 Notification center:
 

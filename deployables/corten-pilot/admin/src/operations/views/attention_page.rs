@@ -25,7 +25,7 @@ use crate::{
         api::{Item, Queue, Severity, SourceHealth},
         open_href, url,
     },
-    text::{Ops, snake_case},
+    text::{Ops, Pilot, snake_case},
     views::{LiveStatus, LiveWords, toned},
 };
 
@@ -44,7 +44,7 @@ fn live_words(t: Ops) -> LiveWords {
 }
 
 #[component(css)]
-pub fn AttentionPage<'a>(t: Ops, queue: &'a Queue) -> impl Render {
+pub fn AttentionPage<'a>(t: Ops, p: Pilot, queue: &'a Queue) -> impl Render {
     let words = live_words(t);
     let live = url::AttentionLive.href();
     let page = url::Attention.href();
@@ -58,17 +58,17 @@ pub fn AttentionPage<'a>(t: Ops, queue: &'a Queue) -> impl Render {
             <div class={StackArt} aria-hidden="true"><Icon glyph={glyphs::BELL} /></div>
         </header>
         <LiveStatus words={&words} id={ids::LIVE} src={&live} reload={&page} kept={&[]}>
-            {queue_body(t, queue)}
+            {queue_body(t, p, queue)}
         </LiveStatus>
         <p class={Intro}>{t.attention_description()}</p>
     }
 }
 
 /// The counts, the sources the API could not read, and the items: the part each change draws again.
-pub fn queue_body<'a>(t: Ops, queue: &'a Queue) -> impl Render + 'a {
+pub fn queue_body<'a>(t: Ops, p: Pilot, queue: &'a Queue) -> impl Render + 'a {
     html! {
         <div id={ids::QUEUE}>
-            <QueueParts t={t} queue={queue} />
+            <QueueParts t={t} p={p} queue={queue} />
         </div>
     }
 }
@@ -87,12 +87,15 @@ fn source(t: Ops, id: &str) -> &str {
     }
 }
 
-/// Why a source could not be read: the push-wake status in the words Projection Operations has for
-/// it, any other as the API says it.
-fn reason(t: Ops, health: &SourceHealth) -> &str {
-    match health.reason.as_deref().unwrap_or("") {
-        "wake status unavailable" => t.projections_wake_unavailable_description(),
-        other => other,
+/// Why a source could not be read, in words, and the API's own text when the page has no words for
+/// it: it can be any error's message, which an operator may need to pass on.
+fn reason(t: Ops, p: Pilot, health: &SourceHealth) -> (&'static str, Option<&str>) {
+    match health.reason.as_deref().unwrap_or("").trim() {
+        "wake status unavailable" => (t.projections_wake_unavailable_description(), None),
+        "source returned a non-conforming item" => (p.attention_reason_unreadable(), None),
+        "not-mounted" => (p.attention_reason_not_mounted(), None),
+        "source unavailable" | "" => (p.attention_reason_failed(), None),
+        other => (p.attention_reason_unknown(), Some(other)),
     }
 }
 
@@ -116,7 +119,7 @@ fn summary(t: Ops, item: &Item) -> String {
 }
 
 #[component(css = AttentionPage)]
-fn QueueParts<'a>(t: Ops, queue: &'a Queue) -> impl Render {
+fn QueueParts<'a>(t: Ops, p: Pilot, queue: &'a Queue) -> impl Render {
     let counts = &queue.rollup;
     let stats = [
         (t.attention_stat_total(), counts.total, StatTone::Neutral),
@@ -149,8 +152,13 @@ fn QueueParts<'a>(t: Ops, queue: &'a Queue) -> impl Render {
                     </h2>
                     <p class={Muted}>{t.attention_degraded_description()}</p>
                     for health in &unavailable {
+                        let (words, code) = reason(t, p, health);
                         <p class={Unavailable}>
-                            {t.attention_source_unavailable(crate::text::ops::AttentionSourceUnavailable { source: source(t, &health.id), reason: reason(t, health) })}
+                            {t.attention_source_unavailable(crate::text::ops::AttentionSourceUnavailable { source: source(t, &health.id), reason: words })}
+                            if let Some(code) = code {
+                                " "
+                                <small class={Code}>{p.attention_reason_code(code)}</small>
+                            }
                         </p>
                     }
                 </div>

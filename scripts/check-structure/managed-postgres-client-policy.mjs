@@ -640,15 +640,26 @@ const marketWriter = {
     "src/postgres/ordering.rs": "70b2102985f7a3238b9b9f368d55fb0fb8e27a5aeab0dbcb2fe3cecf7514dc70",
   },
 };
-// Native projection runners bound only to the shared projection runner, one
-// JSON file per crate in managed-postgres-writers/ named for the crate, so each
-// runner's registration merges independently. Each file holds the crate's
-// directory, its manifest digest and its consumer digests; a crate binds only
-// when its manifest names the crate its file does.
+// Native projection runners bound only to the shared projection runner, and the
+// crates of the native platform API, one JSON file per crate in
+// managed-postgres-writers/ named for the crate, so each registration merges
+// independently. Each file holds the crate's directory, its manifest digest and
+// its consumer digests; a crate binds only when its manifest names the crate its
+// file does. A crate that is no runner lists in `through` every pinned crate its
+// manifest depends on, and binds only when each of them has.
 const registeredWriterDir = new URL("./managed-postgres-writers/", import.meta.url);
 const digestPattern = /^[0-9a-f]{64}$/u;
 const crateNamePattern = /^chase-sets(?:-[a-z0-9]+)+$/u;
 const writerPathPattern = /^(?:[a-z0-9_-]+\/)*[a-z0-9_.-]+$/u;
+function namesCratesInOrder(names) {
+  return (
+    Array.isArray(names) &&
+    names.length > 0 &&
+    names.every(
+      (name, i) => typeof name === "string" && crateNamePattern.test(name) && (i === 0 || names[i - 1] < name),
+    )
+  );
+}
 export function parseRegisteredWriter(fileName, text) {
   const crate = fileName.endsWith(".json") ? fileName.slice(0, -".json".length) : "";
   const entry = JSON.parse(text);
@@ -656,8 +667,9 @@ export function parseRegisteredWriter(fileName, text) {
   const valid =
     crateNamePattern.test(crate) &&
     ["consumers", "dir", "manifest"].every((key) => keys.includes(key)) &&
-    keys.every((key) => ["consumers", "dir", "holds", "manifest"].includes(key)) &&
+    keys.every((key) => ["consumers", "dir", "holds", "manifest", "through"].includes(key)) &&
     (entry.holds === undefined || (typeof entry.holds === "string" && entry.holds.length > 0)) &&
+    (entry.through === undefined || namesCratesInOrder(entry.through)) &&
     typeof entry.dir === "string" &&
     writerPathPattern.test(entry.dir) &&
     !entry.dir.split("/").some((part) => part === "." || part === "..") &&
@@ -665,15 +677,22 @@ export function parseRegisteredWriter(fileName, text) {
     entry.consumers &&
     typeof entry.consumers === "object" &&
     !Array.isArray(entry.consumers) &&
-    ["src/lib.rs", "src/postgres.rs"].every((target) => target in entry.consumers) &&
+    (entry.through ? ["src/lib.rs"] : ["src/lib.rs", "src/postgres.rs"]).every((target) => target in entry.consumers) &&
     Object.entries(entry.consumers).every(
       ([target, digest]) =>
-        /^(?:src|examples)\/(?:[a-z0-9_]+\/)*[a-z0-9_]+\.rs$/u.test(target) &&
+        /^(?:src|examples|tests)\/(?:[a-z0-9_]+\/)*[a-z0-9_]+\.rs$/u.test(target) &&
         typeof digest === "string" &&
         digestPattern.test(digest),
     );
   if (!valid) throw new Error("invalid managed Postgres writer registration: " + fileName);
-  return { crate, dir: entry.dir, manifest: entry.manifest, statements: {}, consumers: { ...entry.consumers } };
+  return {
+    crate,
+    dir: entry.dir,
+    manifest: entry.manifest,
+    statements: {},
+    consumers: { ...entry.consumers },
+    through: entry.through ?? ["chase-sets-projection-runner"],
+  };
 }
 const registeredWriters = readdirSync(registeredWriterDir)
   .filter((name) => name.endsWith(".json"))
@@ -826,12 +845,25 @@ function markRustBindings(files) {
       writers.push(standingWriter);
     if (boundWriter(itemDetailWriter, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]))
       writers.push(itemDetailWriter);
-    for (const writer of registeredWriters)
-      if (
-        boundWriter(writer, [/^chase-sets-projection-runner = \{ path = "([^"]+)"/mu, projectionRunner.dir]) &&
-        new RegExp(String.raw`^name = "${writer.crate}"$`, "mu").test(files.get(writer.dir + "/Cargo.toml").text)
-      )
-        writers.push(writer);
+    const boundDirs = new Map([
+      ["chase-sets-managed-postgres", owner.dir],
+      ["chase-sets-projection-runner", projectionRunner.dir],
+    ]);
+    const pathTo = (crate) => new RegExp(String.raw`^${crate} = \{ path = "([^"]+)"`, "mu");
+    let waiting = registeredWriters;
+    let ready;
+    // A crate that binds may be the last one another was waiting for.
+    do {
+      ready = waiting.filter(
+        (writer) =>
+          writer.through.every((crate) => boundDirs.has(crate)) &&
+          boundWriter(writer, ...writer.through.map((crate) => [pathTo(crate), boundDirs.get(crate)])) &&
+          new RegExp(String.raw`^name = "${writer.crate}"$`, "mu").test(files.get(writer.dir + "/Cargo.toml").text),
+      );
+      for (const writer of ready) boundDirs.set(writer.crate, writer.dir);
+      writers.push(...ready);
+      waiting = waiting.filter((writer) => !ready.includes(writer));
+    } while (ready.length > 0);
     // The registered writers the host serves through its shared group registry:
     // each must be bound itself and resolve exactly to its registered directory.
     const hostManifestText = files.get(categoryHost.dir + "/Cargo.toml")?.text ?? "";
