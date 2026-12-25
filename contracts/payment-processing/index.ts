@@ -250,6 +250,12 @@ export type ProcessorPaymentReconciliationOutcome =
   | "cancelled"
   | "unknown";
 
+/**
+ * Captured money the processor no longer holds for the payment: "all" of it was refunded, or "some" was refunded or
+ * the charge was disputed.
+ */
+export type ProcessorReturnedMoney = "some" | "all";
+
 export type ProcessorPaymentReconciliationResult = Readonly<{
   processorName: PaymentProcessorName;
   processorPaymentKind: ProcessorPaymentKind;
@@ -264,6 +270,7 @@ export type ProcessorPaymentReconciliationResult = Readonly<{
   currencyCode?: string | null;
   failureCode?: string | null;
   failureMessage?: string | null;
+  returnedMoney?: ProcessorReturnedMoney | null;
   liabilityShiftOutcome?: ProcessorLiabilityShiftOutcome | null;
   savedPaymentMethod?: ProcessorSavedPaymentMethod | null;
   savedPaymentConsentId?: string | null;
@@ -375,6 +382,7 @@ export type PaymentProcessorWebhookEvent = Readonly<{
   fraudType?: string | null;
   fraudReviewReason?: string | null;
   fraudReviewOutcome?: string | null;
+  returnedMoney?: ProcessorReturnedMoney | null;
   liabilityShiftOutcome?: ProcessorLiabilityShiftOutcome | null;
   savedPaymentMethod?: ProcessorSavedPaymentMethod | null;
   savedPaymentConsentId?: string | null;

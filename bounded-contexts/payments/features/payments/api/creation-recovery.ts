@@ -485,7 +485,7 @@ export function createPaymentCreationRecovery(
       const expected = { amount: creation.processorAmount, currencyCode: creation.currencyCode };
       if (
         found &&
-        (found.outcome !== "captured" || isCapturedInFull(found, expected)) &&
+        (found.outcome !== "captured" || (!found.returnedMoney && isCapturedInFull(found, expected))) &&
         (await attach(work, found, context))
       )
         return settleWallet(work, context);

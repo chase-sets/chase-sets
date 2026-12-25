@@ -146,14 +146,16 @@ to retry by hand.
 
 ## Captured Payment That Payments Does Not Record
 
-The processor holds the buyer's money and Payments has not recorded the
-capture. The result of the `payments` reconciliation run
-(`payments_reconciliation_runs`) lists the payment with one of these reasons on
-every pass until it is settled. Do not ask the buyer to pay again.
+The processor captured the buyer's money and Payments has not recorded the
+capture. The results of the `payments` reconciliation runs
+(`payments_reconciliation_runs`) list the payment with one of the reasons
+below. Nobody is notified, so read the attention items of the recent runs.
+Payments that failed take turns, so one can be missing from the latest run and
+appear in the next ones. Do not ask the buyer to pay again.
 
 1. "This payment was captured after it failed and its orders have another
    payment." Find the other payment of the order. If that one ends without a
-   capture, the next pass records this one by itself. If both are captured, the
+   capture, a later pass records this one by itself. If both are captured, the
    buyer paid twice: escalate to Payments to return one of them.
 2. "This payment was captured after it failed and its account balance was
    returned to the buyer." The capture covers only part of the order. Escalate
@@ -161,6 +163,22 @@ every pass until it is settled. Do not ask the buyer to pay again.
 3. "Provider reports a different captured amount or currency for the payment."
    Compare the amount received at the processor with the processor amount of the
    payment. Escalate to Payments to return the money or settle the difference.
+4. "Provider returned some or all of the captured money before the capture was
+   recorded." The charge at the processor has a refund or a dispute. The order
+   is not paid, so do not ship it. Escalate to Payments with the refund or
+   dispute reference.
+5. "Payment creation or wallet acknowledgement is unresolved after three
+   reconciliation attempts." The processor's answer to the first request is
+   missing, or what it holds does not match the payment. Find the payment at the processor by its payment id and
+   compare amount, currency and refunds as in 3 and 4.
+
+A payment that failed leaves the list once all of its money is refunded at the
+processor: both sides then agree that nothing was paid. A disputed charge stays
+on the list.
+
+Added funds have their own items: `funding-provider-amount-mismatch` is reason 3
+and `funding-provider-money-returned` is reason 4 for an account balance top-up.
+Nothing was added to the balance.
 
 ## Missing Or Failed Downstream Handoff Procedure
 

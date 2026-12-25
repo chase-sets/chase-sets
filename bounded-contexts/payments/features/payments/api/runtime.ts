@@ -377,6 +377,18 @@ function providerResultMismatch(
   return null;
 }
 
+/** Why a capture the processor reports cannot be recorded as this payment, if anything. */
+function captureMismatch(payment: PaymentDetailRow, result: ProcessorPaymentReconciliationResult): string | null {
+  if (result.outcome !== "captured") return null;
+  // Once a capture is recorded, a refund or dispute follows its own events.
+  if (!payment.captured_at && result.returnedMoney) {
+    return "Provider returned some or all of the captured money before the capture was recorded.";
+  }
+  return isCapturedInFull(result, { amount: payment.processor_amount, currencyCode: payment.currency_code })
+    ? null
+    : "Provider reports a different captured amount or currency for the payment.";
+}
+
 function checkoutRecoveryReference(
   params: Readonly<{
     accountId: AccountId;
@@ -1661,12 +1673,8 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           const { state } = await repository.load(`payments.payment-${candidate.payment_id}`);
           const payment = state.paymentId ? paymentStateToDetailRow(state) : projected;
           if (!payment) throw new Error("Payment reconciliation target was not found.");
-          const mismatch =
-            providerResultMismatch(payment, result) ??
-            (result.outcome === "captured" &&
-            !isCapturedInFull(result, { amount: payment.processor_amount, currencyCode: payment.currency_code })
-              ? "Provider reports a different captured amount or currency for the payment."
-              : null);
+          if (hasNothingLeftToRecord(payment, result)) return { repaired: false, attention: null };
+          const mismatch = providerResultMismatch(payment, result) ?? captureMismatch(payment, result);
           if (mismatch) {
             return {
               repaired: false,
@@ -1698,9 +1706,8 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
           }
 
           await lock(`account:${payment.buyer_account_id}`);
-          const capturedAfterFailure = result.outcome === "captured" && payment.status === "failed";
-          if (capturedAfterFailure) {
-            await assertOnlyPaymentForOrders({ db, eventStore }, payment);
+          if (result.outcome === "captured" && payment.status === "failed") {
+            await holdOrdersAgain({ db, eventStore }, payment, result.occurredAt);
           }
           const outcome = await commandHandler({
             streamId: `payments.payment-${payment.payment_id}`,
@@ -1711,12 +1718,6 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             await markPaymentCreationReservationInactive(db, {
               paymentId: payment.payment_id,
               status: result.outcome === "failed" ? "failed" : "released",
-              updatedAt: result.occurredAt,
-            });
-          }
-          if (capturedAfterFailure) {
-            await restorePaymentCreationReservation(db, {
-              paymentId: payment.payment_id,
               updatedAt: result.occurredAt,
             });
           }
@@ -3383,10 +3384,11 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
               });
               break;
             case "payment-captured": {
-              const capturedAfterFailure = state.status === "failed";
-              if (capturedAfterFailure) {
+              if (state.status === "failed") {
                 try {
-                  await assertOnlyPaymentForOrders(deps, payment);
+                  // Reconciliation reports a capture whose money already went back.
+                  assert(!webhookEvent.returnedMoney, "The processor returned money of this capture.");
+                  await holdOrdersAgain(deps, payment, webhookEvent.occurredAt);
                 } catch (error) {
                   if (!(error instanceof PaymentsDomainError)) throw error;
                   throw new PaymentWebhookInvariant("RecordPaymentCapture:validation_failed");
@@ -3422,12 +3424,6 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
                 },
                 context,
               });
-              if (capturedAfterFailure) {
-                await restorePaymentCreationReservation(deps.db, {
-                  paymentId: payment.payment_id,
-                  updatedAt: webhookEvent.occurredAt,
-                });
-              }
               break;
             }
             case "payment-failed":
@@ -3755,6 +3751,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
               ? await deps.processorGateway.closePayment(reference)
               : null;
           const current = closure ? verifiedProviderResult(payment, closure.result) : found;
+          if (current && hasNothingLeftToRecord(payment, current)) continue;
           if (current?.outcome === "captured") {
             confirmedCapture = true;
             const outcome = await applyProviderPaymentResult(payment, current, context);
@@ -3855,22 +3852,36 @@ async function loadOrdersForNewPayment(db: PgQueryable, orderIds: readonly Order
   return orders;
 }
 
-/** An order takes one captured payment. After a failure the buyer can have started another one. */
-async function assertOnlyPaymentForOrders(
+/**
+ * Lets a payment that failed be recorded as captured. An order takes one captured payment, and after the failure the
+ * buyer can have started another one.
+ */
+async function holdOrdersAgain(
   { db, eventStore }: Pick<PaymentRuntimeDeps, "db" | "eventStore">,
   payment: PaymentDetailRow,
+  updatedAt: string,
 ) {
+  const message = "This payment was captured after it failed and its orders have another payment.";
   const { repository } = paymentAggregate(eventStore);
   for (const orderId of payment.order_ids) {
     for (const id of await listPaymentIdsForOrderDeadline(db, orderId, payment.buyer_account_id)) {
       if (id === payment.payment_id) continue;
       const { status } = (await repository.load(`payments.payment-${id}`)).state;
-      assert(
-        status === "failed" || status === "cancelled",
-        "This payment was captured after it failed and its orders have another payment.",
-      );
+      assert(status === "failed" || status === "cancelled", message);
     }
   }
+  // A payment that started since then has reserved the orders.
+  assert(await restorePaymentCreationReservation(db, { paymentId: payment.payment_id, updatedAt }), message);
+}
+
+/** The payment failed and the processor refunded all it captured, so both sides agree that nothing was paid. */
+function hasNothingLeftToRecord(payment: PaymentDetailRow, result: ProcessorPaymentReconciliationResult) {
+  return (
+    payment.status === "failed" &&
+    result.outcome === "captured" &&
+    result.returnedMoney === "all" &&
+    !providerResultMismatch(payment, result)
+  );
 }
 
 function verifiedProviderResult(payment: PaymentDetailRow, result: ProcessorPaymentReconciliationResult | null) {

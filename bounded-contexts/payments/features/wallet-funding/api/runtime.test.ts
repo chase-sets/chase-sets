@@ -1113,9 +1113,13 @@ describe("wallet-funding-dispute-fraud-reconcile", () => {
       currencyCode: "usd",
       occurredAt: at,
     };
-    const captured = async () => ({ ...result, amount, outcome: "captured" as const });
+    let returnedMoney: "all" | null = null;
+    const captured = async () => ({ ...result, amount, returnedMoney, outcome: "captured" as const });
+    // The cancellation's own answer decides, not the read before it.
     h.gateway.retrievePaymentResult = vi.fn(
-      source === "read" ? captured : async () => ({ ...result, amount, outcome: "pending" as const }),
+      source === "read"
+        ? captured
+        : async () => ({ ...result, amount: h.quote.processor_amount, outcome: "pending" as const }),
     );
     h.gateway.cancelPayment = vi.fn(captured);
     const later = harness({
@@ -1127,9 +1131,14 @@ describe("wallet-funding-dispute-fraud-reconcile", () => {
     await expect(later.runtime.reconcile(context)).resolves.toMatchObject({
       attention: [{ fundingId, classification: "funding-provider-amount-mismatch" }],
     });
+    amount = h.quote.processor_amount;
+    returnedMoney = "all";
+    await expect(later.runtime.reconcile(context)).resolves.toMatchObject({
+      attention: [{ fundingId, classification: "funding-provider-money-returned" }],
+    });
     expect((await later.runtime.stateFor(fundingId)).capturedAt).toBeNull();
 
-    amount = h.quote.processor_amount;
+    returnedMoney = null;
     await expect(later.runtime.reconcile(context)).resolves.toMatchObject({ attention: [] });
     expect((await later.runtime.stateFor(fundingId)).capturedAt).not.toBeNull();
   });

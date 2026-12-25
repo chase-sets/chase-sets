@@ -912,6 +912,7 @@ function createReconciliationDb(options: {
   providerOperationsNeedingReconciliation?: () => readonly Record<string, unknown>[];
   paymentById?: (paymentId: string) => Record<string, unknown> | null;
   activePaymentIdsForOrder?: () => readonly string[] | Promise<readonly string[]>;
+  otherReservations?: () => readonly Record<string, unknown>[];
 }) {
   const reconciliationSummaries: unknown[] = [];
   const succeededProviderOperations: readonly unknown[][] = [];
@@ -939,6 +940,10 @@ function createReconciliationDb(options: {
         expect(params?.slice(0, 2)).toEqual(["ord_1", "acc_buyer"]);
         const paymentIds = (await options.activePaymentIdsForOrder?.()) ?? [];
         return { rows: paymentIds.map((payment_id) => ({ payment_id })) };
+      }
+
+      if (sql.includes("SELECT other.payment_id")) {
+        return { rows: [...(options.otherReservations?.() ?? [])] };
       }
 
       if (
@@ -4609,11 +4614,17 @@ describe("payment runtime", () => {
     expect(recorded()).toEqual(["failed", "rejected", "failed"]);
   });
 
+  const differentCapture = "Provider reports a different captured amount or currency for the payment.";
   it.each([
-    ["a smaller amount", { amount: "0.01", currencyCode: "usd" }],
-    ["another currency", { currencyCode: "cad" }],
-    ["no amount", { amount: null }],
-  ])("does not record a capture the processor reports with %s", async (_, held) => {
+    ["a smaller amount", { amount: "0.01", currencyCode: "usd" }, differentCapture],
+    ["another currency", { currencyCode: "cad" }, differentCapture],
+    ["no amount", { amount: null }, differentCapture],
+    [
+      "money returned",
+      { returnedMoney: "all" },
+      "Provider returned some or all of the captured money before the capture was recorded.",
+    ],
+  ])("does not record a capture the processor reports with %s", async (_, held, reason) => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const processorGateway = createProcessorGateway();
     const payments: Record<string, unknown>[] = [];
@@ -4656,7 +4667,7 @@ describe("payment runtime", () => {
       attention_items: [
         {
           payment_id: payment.payment_id,
-          reason: "Provider reports a different captured amount or currency for the payment.",
+          reason,
         },
       ],
     });
@@ -4919,10 +4930,15 @@ describe("payment runtime", () => {
       const paymentsById = new Map<string, Record<string, unknown>>();
       let paymentIds: string[] = [];
       let toReconcile: Record<string, unknown>[] = [];
+      const outside = { reservations: [] as Record<string, unknown>[], listingFails: false };
       const { db } = createReconciliationDb({
         paymentById: (paymentId) => paymentsById.get(paymentId) ?? null,
-        activePaymentIdsForOrder: () => paymentIds,
+        activePaymentIdsForOrder: () => {
+          if (outside.listingFails) throw new Error("connection lost");
+          return paymentIds;
+        },
         paymentsNeedingReconciliation: () => toReconcile,
+        otherReservations: () => outside.reservations,
       });
       const services = createPaymentRuntime({
         eventStore,
@@ -4968,18 +4984,20 @@ describe("payment runtime", () => {
         failureCode: "card_declined",
         failureMessage: "Declined",
       });
-      const captured = provider(payment, "succeeded");
+      const captured: Record<string, unknown> = provider(payment, "succeeded");
       processorGateway.retrievePaymentResult.mockImplementation(async (reference) =>
         reference === payment.processor_payment_reference ? ({ ...captured, outcome: "captured" } as never) : null,
       );
       return {
         payment,
+        captured,
+        outside,
         services,
         start,
         provider,
         webhook,
         processorGateway,
-        captureWebhook: () => webhook({ ...captured, eventId: "evt_captured", kind: "payment-captured" }),
+        captureWebhook: async () => webhook({ ...captured, eventId: "evt_captured", kind: "payment-captured" }),
         scan: () => services.scanPaymentsNeedingReconciliation({ limit: 10 }, context),
         events: () => readAllEvents().map((event) => [event.eventType, event.payload.paymentId]),
       };
@@ -5004,6 +5022,71 @@ describe("payment runtime", () => {
         await expect(start()).resolves.toMatchObject({ payment_id: payment.payment_id });
       },
     );
+
+    it.each([
+      ["all", []],
+      ["some", [{ reason: "Provider returned some or all of the captured money before the capture was recorded." }]],
+    ] as const)("is not recorded once the processor returned %s of its money", async (returnedMoney, attention) => {
+      const { payment, captured, services, captureWebhook, scan, events } = await declinedPayment();
+      captured.returnedMoney = returnedMoney;
+      const before = events();
+
+      await expect(captureWebhook()).resolves.toMatchObject({ failure_class: "handler-failure" });
+      await expect(scan()).resolves.toMatchObject({
+        checked: 1,
+        repaired: 0,
+        attention: attention.length,
+        attention_items: attention,
+      });
+      // With all of it returned nothing was paid, so the order can end.
+      await expect(
+        services.reconcileOrderPaymentBeforeDeadline(
+          { orderId: "ord_1", buyerAccountId: "acc_buyer", paymentId: payment.payment_id },
+          context,
+        ),
+      ).resolves.toBe(returnedMoney === "all" ? "not-captured" : "capture-not-recorded");
+      expect(events()).toEqual(before);
+    });
+
+    it("stays recorded when the processor returns its money later", async () => {
+      const { captured, captureWebhook, scan, events } = await declinedPayment();
+      await captureWebhook();
+      captured.returnedMoney = "all";
+      const before = events();
+
+      await expect(scan()).resolves.toMatchObject({ checked: 1, repaired: 0, attention: 0 });
+      expect(events()).toEqual(before);
+    });
+
+    it("is not recorded when another payment reserves its orders meanwhile", async () => {
+      const { payment, outside, captureWebhook, scan, events } = await declinedPayment();
+      outside.reservations = [{ payment_id: "pay_other" }];
+      const before = events();
+
+      await expect(captureWebhook()).resolves.toMatchObject({ failure_class: "handler-failure" });
+      await expect(scan()).resolves.toMatchObject({
+        repaired: 0,
+        attention_items: [
+          {
+            payment_id: payment.payment_id,
+            reason: "This payment was captured after it failed and its orders have another payment.",
+          },
+        ],
+      });
+      expect(events()).toEqual(before);
+    });
+
+    it("is tried again when its orders' other payments cannot be read", async () => {
+      const { payment, outside, captureWebhook, events } = await declinedPayment();
+      outside.listingFails = true;
+      const before = events();
+      await expect(captureWebhook()).rejects.toThrow("connection lost");
+      expect(events()).toEqual(before);
+
+      outside.listingFails = false;
+      await expect(captureWebhook()).resolves.toEqual({ received: true, ignored: false });
+      expect(events().at(-1)).toEqual(["payments.payment-captured", payment.payment_id]);
+    });
 
     it("waits for an operator while its orders have another payment", async () => {
       const { payment, start, captureWebhook, scan, events } = await declinedPayment();

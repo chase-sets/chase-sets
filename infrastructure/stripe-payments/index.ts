@@ -20,6 +20,7 @@ import type {
   ProcessorDisputeEvidence,
   ProcessorPaymentDisputeLifecycleState,
   ProcessorPaymentReconciliationResult,
+  ProcessorReturnedMoney,
   PaymentProcessorWebhookEvent,
   ProcessorLiabilityShiftOutcome,
   ProcessorThreeDSecureRequest,
@@ -128,6 +129,7 @@ type StripeChargeResponse = Readonly<{
   id: string;
   payment_intent?: string | Readonly<{ id?: string | null }> | null;
   amount_refunded?: number | null;
+  refunded?: boolean | null;
   disputed?: boolean | null;
   metadata?: Readonly<Record<string, string | null | undefined>> | null;
   outcome?: Readonly<{
@@ -618,6 +620,11 @@ function liabilityShiftOutcomeFromFailure(object: StripeWebhookObject): Processo
     authenticationResult: "failed",
     radarRiskLevel: normalizeOptionalText(object.outcome?.risk_level ?? null),
   };
+}
+
+function returnedMoneyFromCharge(charge: StripeChargeResponse): ProcessorReturnedMoney | null {
+  if (charge.disputed) return "some";
+  return charge.refunded ? "all" : charge.amount_refunded ? "some" : null;
 }
 
 function cardAuthenticationEntries(
@@ -1716,24 +1723,28 @@ export function createStripePaymentProcessorGateway(
     return retrievePaymentMethod(methodReference);
   }
 
-  async function retrieveLiabilityShiftOutcomeForIntent(
+  async function retrieveChargeFactsForIntent(
     intent: StripePaymentIntentResponse,
-  ): Promise<ProcessorLiabilityShiftOutcome | null> {
+  ): Promise<Pick<ProcessorPaymentReconciliationResult, "liabilityShiftOutcome" | "returnedMoney">> {
     const latestCharge = intent.latest_charge;
-    if (!latestCharge) {
-      return null;
-    }
-    if (typeof latestCharge !== "string") {
-      return liabilityShiftOutcomeFromCharge(latestCharge, threeDSecureRequestedFromMetadata(intent.metadata));
-    }
-    const chargeReference = normalizeOptionalText(latestCharge);
+    const chargeReference = stripeObjectReference(latestCharge);
     if (!chargeReference) {
-      return null;
+      return { liabilityShiftOutcome: null };
     }
-    const charge = await stripeRequest<StripeChargeResponse>(`/v1/charges/${encodeURIComponent(chargeReference)}`, {
-      method: "GET",
-    });
-    return liabilityShiftOutcomeFromCharge(charge, threeDSecureRequestedFromMetadata(intent.metadata));
+    const charge =
+      latestCharge && typeof latestCharge !== "string"
+        ? latestCharge
+        : await stripeRequest<StripeChargeResponse>(`/v1/charges/${encodeURIComponent(chargeReference)}`, {
+            method: "GET",
+          });
+    const returnedMoney = returnedMoneyFromCharge(charge);
+    return {
+      liabilityShiftOutcome: liabilityShiftOutcomeFromCharge(
+        charge,
+        threeDSecureRequestedFromMetadata(intent.metadata),
+      ),
+      ...(returnedMoney ? { returnedMoney } : {}),
+    };
   }
 
   async function retrieveSetupIntentPaymentMethod(
@@ -2186,12 +2197,7 @@ export function createStripePaymentProcessorGateway(
             )
           : null;
         const result = mapCheckoutSessionReconciliationResult(session, paymentIntent);
-        return result && paymentIntent
-          ? {
-              ...result,
-              liabilityShiftOutcome: await retrieveLiabilityShiftOutcomeForIntent(paymentIntent),
-            }
-          : result;
+        return result && paymentIntent ? { ...result, ...(await retrieveChargeFactsForIntent(paymentIntent)) } : result;
       }
 
       const intent = await stripeRequest<StripePaymentIntentResponse>(
@@ -2199,12 +2205,7 @@ export function createStripePaymentProcessorGateway(
         { method: "GET" },
       );
       const result = mapPaymentIntentReconciliationResult(intent);
-      return result
-        ? {
-            ...result,
-            liabilityShiftOutcome: await retrieveLiabilityShiftOutcomeForIntent(intent),
-          }
-        : null;
+      return result ? { ...result, ...(await retrieveChargeFactsForIntent(intent)) } : null;
     },
     async cancelPayment(processorPaymentReference: string, governance: ProviderCancelGovernance) {
       const reference = normalizeOptionalText(processorPaymentReference);
@@ -2395,12 +2396,7 @@ export function createStripePaymentProcessorGateway(
       );
       const intent = result.data?.[0] ?? null;
       const paymentResult = intent ? mapPaymentIntentReconciliationResult(intent) : null;
-      return paymentResult && intent
-        ? {
-            ...paymentResult,
-            liabilityShiftOutcome: await retrieveLiabilityShiftOutcomeForIntent(intent),
-          }
-        : null;
+      return paymentResult && intent ? { ...paymentResult, ...(await retrieveChargeFactsForIntent(intent)) } : null;
     },
     // Checkout Sessions cannot be searched by metadata, so this reads the ones created in the time range.
     async findCheckoutSessionReferenceByPaymentId(paymentId, created) {
@@ -2645,19 +2641,22 @@ export function createStripePaymentProcessorGateway(
         const liabilityShiftOutcome = charge
           ? liabilityShiftOutcomeFromCharge(charge, threeDSecureRequestedFromMetadata(object?.metadata))
           : liabilityShiftOutcomeFromCharge(object as StripeChargeResponse);
+        const returnedMoney = charge && returnedMoneyFromCharge(charge);
+        const captured = returnedMoney ? { ...mapped, returnedMoney } : mapped;
         if (consentId && paymentIntentReference) {
           return {
-            ...mapped,
+            ...captured,
             liabilityShiftOutcome,
             savedPaymentMethod: await retrievePaymentIntentPaymentMethod(paymentIntentReference),
           };
         }
         if (liabilityShiftOutcome) {
           return {
-            ...mapped,
+            ...captured,
             liabilityShiftOutcome,
           };
         }
+        return captured;
       }
 
       if (mapped.kind === "payment-failed") {

@@ -634,27 +634,35 @@ export async function markPaymentCreationReservationInactive(
   );
 }
 
-/** A payment captured after it failed holds its orders again, so another payment for them finds it. */
+/**
+ * A payment captured after it failed holds its orders again, so another payment for them finds it. Answers false,
+ * without a change, when another payment holds one of them. Record the capture only after true.
+ */
 export async function restorePaymentCreationReservation(
   db: PgQueryable,
   params: Readonly<{ paymentId: string; updatedAt: string }>,
-) {
+): Promise<boolean> {
+  const others = await db.query(
+    `SELECT other.payment_id
+     FROM payments_payment_creation_reservations AS reservation
+     JOIN payments_payment_creation_reservations AS other
+       ON (other.buyer_account_id = reservation.buyer_account_id
+           AND other.order_ids ?| ARRAY(SELECT jsonb_array_elements_text(reservation.order_ids)))
+       OR (other.source_context = reservation.source_context
+           AND other.source_reference_id = reservation.source_reference_id)
+     WHERE reservation.payment_id = $1 AND other.payment_id <> $1 AND other.status = 'active'
+     LIMIT 1`,
+    [params.paymentId],
+  );
+  if (others.rows.length > 0) return false;
   await db.query(
-    `UPDATE payments_payment_creation_reservations AS reservation
+    `UPDATE payments_payment_creation_reservations
      SET status = 'active',
          updated_at = $2
-     WHERE payment_id = $1
-       AND status = 'failed'
-       AND NOT EXISTS (
-         SELECT 1 FROM payments_payment_creation_reservations AS other
-         WHERE other.status = 'active'
-           AND ((other.buyer_account_id = reservation.buyer_account_id
-                 AND other.order_set_key = reservation.order_set_key)
-             OR (other.source_context = reservation.source_context
-                 AND other.source_reference_id = reservation.source_reference_id))
-       )`,
+     WHERE payment_id = $1 AND status = 'failed'`,
     [params.paymentId, params.updatedAt],
   );
+  return true;
 }
 
 export async function listPaymentCreationReservationsForSweep(

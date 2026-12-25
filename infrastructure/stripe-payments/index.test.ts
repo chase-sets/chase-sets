@@ -175,6 +175,50 @@ describe("Stripe payment processor gateway", () => {
   });
 
   it.each([
+    ["nothing", { amount_refunded: 0, refunded: false, disputed: false }, undefined],
+    ["a part", { amount_refunded: 100, refunded: false, disputed: false }, "some"],
+    ["everything", { amount_refunded: 2606, refunded: true, disputed: false }, "all"],
+    ["a dispute", { amount_refunded: 0, refunded: false, disputed: true }, "some"],
+    ["a dispute after a refund", { amount_refunded: 2606, refunded: true, disputed: true }, "some"],
+  ])("says how much captured money went back after %s", async (_, facts, returnedMoney) => {
+    const intent = {
+      id: "pi_returned",
+      status: "succeeded",
+      amount_received: 2606,
+      currency: "usd",
+      latest_charge: "ch_returned",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        Response.json(
+          url.includes("/charges/")
+            ? { id: "ch_returned", ...facts }
+            : url.includes("/checkout/sessions/")
+              ? { id: "cs_returned", object: "checkout.session", payment_status: "paid", payment_intent: "pi_returned" }
+              : intent,
+        ),
+      ),
+    );
+    const gateway = stripeGateway();
+    for (const reference of ["pi_returned", "cs_returned"]) {
+      const result = await gateway.retrievePaymentResult(reference);
+      expect(result).toMatchObject({ outcome: "captured", amount: "26.06" });
+      expect(result?.returnedMoney).toBe(returnedMoney);
+    }
+    const created = Math.floor(Date.now() / 1000);
+    const rawBody = JSON.stringify({
+      id: "evt_returned",
+      type: "payment_intent.succeeded",
+      created,
+      data: { object: intent },
+    });
+    const event = await gateway.parseWebhook({ rawBody, signatureHeader: signature(rawBody, "whsec_test", created) });
+    expect(event?.kind).toBe("payment-captured");
+    expect(event?.returnedMoney).toBe(returnedMoney);
+  });
+
+  it.each([
     ["data_share_only", "not-shifted"],
     ["authenticated", "shifted"],
     ["attempt_acknowledged", "attempted"],

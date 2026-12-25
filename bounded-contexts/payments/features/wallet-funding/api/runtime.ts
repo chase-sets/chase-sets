@@ -615,7 +615,9 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
                 outcome = cancelled ? "failed" : cancellation.outcome;
                 held = cancellation;
               }
-              if (outcome === "captured" && !isCapturedInFull(held, asked)) {
+              if (outcome === "captured" && held.returnedMoney) {
+                note(fundingId, "funding-provider-money-returned");
+              } else if (outcome === "captured" && !isCapturedInFull(held, asked)) {
                 note(fundingId, "funding-provider-amount-mismatch");
               } else if (outcome !== "pending" && outcome !== "unknown") {
                 const observed = await command(

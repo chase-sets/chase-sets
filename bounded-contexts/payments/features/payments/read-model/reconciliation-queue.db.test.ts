@@ -9,7 +9,13 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as paymentsModule } from "../../../index";
-import { claimPaymentCreations, listPaymentsNeedingReconciliation } from "./queries";
+import {
+  claimPaymentCreations,
+  listPaymentsNeedingReconciliation,
+  markPaymentCreationReservationInactive,
+  reservePaymentCreation,
+  restorePaymentCreationReservation,
+} from "./queries";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!adminDatabaseUrl && process.env.CI) {
@@ -121,5 +127,45 @@ describeDb("payment reconciliation queue", () => {
     );
     expect(await claim(["op_1"])).toEqual(["op_2"]);
     expect(await claim(["op_1", "op_2"])).toEqual([]);
+  });
+
+  describe("holding the orders of a failed payment again", () => {
+    const db = () => pools.payments;
+    const reserve = (paymentId: string, orderIds: string[], buyerAccountId = "acc_buyer") =>
+      reservePaymentCreation(db(), { paymentId, buyerAccountId, orderIds });
+    const restore = () =>
+      restorePaymentCreationReservation(db(), { paymentId: "pay_1", updatedAt: "2026-12-25T00:00:00Z" });
+    const status = async () =>
+      (
+        await db().query<{ status: string }>(
+          "SELECT status FROM payments_payment_creation_reservations WHERE payment_id = 'pay_1'",
+        )
+      ).rows[0]?.status;
+
+    it.each([
+      ["the same orders", ["ord_1", "ord_2"], "acc_buyer", false],
+      ["one of the orders", ["ord_2", "ord_3"], "acc_buyer", false],
+      ["other orders", ["ord_3"], "acc_buyer", true],
+      ["the same orders of someone else", ["ord_1", "ord_2"], "acc_other", true],
+    ])("depends on another payment for %s", async (_, orderIds, buyer, restored) => {
+      await reserve("pay_1", ["ord_1", "ord_2"]);
+      await markPaymentCreationReservationInactive(db(), { paymentId: "pay_1", status: "failed" });
+      await reserve("pay_2", orderIds, buyer);
+
+      expect(await restore()).toBe(restored);
+      expect(await status()).toBe(restored ? "active" : "failed");
+      if (restored) return;
+
+      await markPaymentCreationReservationInactive(db(), { paymentId: "pay_2", status: "failed" });
+      expect(await restore()).toBe(true);
+      expect(await status()).toBe("active");
+    });
+
+    it("leaves a released reservation released", async () => {
+      await reserve("pay_1", ["ord_1"]);
+      await markPaymentCreationReservationInactive(db(), { paymentId: "pay_1", status: "released" });
+      expect(await restore()).toBe(true);
+      expect(await status()).toBe("released");
+    });
   });
 });
