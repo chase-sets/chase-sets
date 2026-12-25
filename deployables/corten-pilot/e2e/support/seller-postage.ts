@@ -298,9 +298,8 @@ function postageApi({ loseFirstAnswer = false } = {}) {
     const tests = batch.packages.filter((p) => batch.states.get(p.recordId) === "bought").length;
     // A label that a bought replacement stands for is not one to ship, and names that purchase.
     const replacedBy = (recordId: string) =>
-      [...batches.values()].find(
-        (other) => other.replaces === batch.attempt && other.states.get(recordId) === "bought",
-      )?.attempt;
+      [...batches.values()].find((other) => other.replaces === batch.attempt && other.states.get(recordId) === "bought")
+        ?.attempt;
     // Nobody said which cards are in a second box, so its slip lists none.
     const unlisted = batch.another === "second-box";
     return {
