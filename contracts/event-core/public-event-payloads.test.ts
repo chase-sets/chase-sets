@@ -25,6 +25,7 @@ import type {
   ChannelsEventPayloads,
   AuthSessionStartedPayload,
   ChaseSetsEventPayloads,
+  CheckoutSellListConfirmedPayload,
   CheckoutSessionCancelledPayload,
   CollectionsEventPayloads,
   CollectionsSavedListReportSubmittedPayload,
@@ -997,6 +998,10 @@ const aggregateTypeIdentity = {
   "checkout.session.cancelled": true satisfies IsExactly<
     ChaseSetsEventPayloads["checkout.session.cancelled"],
     CheckoutSessionCancelledPayload
+  >,
+  "checkout.sell-list.checkout-confirmed": true satisfies IsExactly<
+    ChaseSetsEventPayloads["checkout.sell-list.checkout-confirmed"],
+    CheckoutSellListConfirmedPayload
   >,
   "inventory.hold.placed": true satisfies IsExactly<
     ChaseSetsEventPayloads["inventory.hold.placed"],
