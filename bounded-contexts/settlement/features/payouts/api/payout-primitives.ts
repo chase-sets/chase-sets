@@ -680,7 +680,8 @@ export function createPayoutPrimitives(
         if (!isDuplicateLedgerEntryError(error)) {
           throw error;
         }
-        // Another run posted and recorded this reversal after the ledger was read.
+        // Another run posted this reversal after the ledger was read, and recording it is that run's work. If it
+        // stops before it records, the operation is missing from the record, but the money is returned once.
         continue;
       }
       await recordOperation({

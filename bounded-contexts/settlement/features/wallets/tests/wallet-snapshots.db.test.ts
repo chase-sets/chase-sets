@@ -18,7 +18,7 @@ import type { AccountId, LedgerEntryId } from "@chase-sets/primitives/typed-ids"
 import { module as settlementModule } from "../../../index";
 import { createWalletRuntime, WALLET_SNAPSHOT_SCHEMA_VERSION } from "../api/runtime";
 import { evolveWallet, initialWalletState, type WalletEvent, type WalletState } from "../domain/domain";
-import { COMPLETE_WALLET_HISTORY, EARLY_WALLET_HISTORY } from "./wallet-history-fixture";
+import { COMPLETE_WALLET_HISTORY, EARLY_WALLET_HISTORY, IRREGULAR_WALLET_HISTORY } from "./wallet-history-fixture";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {
@@ -164,6 +164,27 @@ describeDb("wallet snapshots on real Postgres", () => {
         state: fold(events.slice(0, cut)),
       });
       expect(await wallet.load(), `snapshot after event ${cut}`).toStrictEqual({ state: replayed, readFrom: cut + 1 });
+    }
+  });
+
+  it("continues an irregular history from any snapshot to the full replay's state", async () => {
+    const wallet = openWallet("irregular");
+    await wallet.append(IRREGULAR_WALLET_HISTORY);
+    // A replay leaves a missing optional field undefined and a stored snapshot omits it. Nothing reads the two
+    // differently, so both are compared as they would be stored; null and missing still differ.
+    const stored = (state: WalletState) => JSON.parse(JSON.stringify(state)) as WalletState;
+    const replayed = stored(fold(IRREGULAR_WALLET_HISTORY));
+
+    for (let cut = 1; cut <= IRREGULAR_WALLET_HISTORY.length; cut += 1) {
+      await wallet.snapshots.save({
+        streamId: wallet.streamId,
+        streamVersion: cut,
+        schemaVersion: WALLET_SNAPSHOT_SCHEMA_VERSION,
+        state: fold(IRREGULAR_WALLET_HISTORY.slice(0, cut)),
+      });
+      const { state, readFrom } = await wallet.load();
+      expect(readFrom).toBe(cut + 1);
+      expect(stored(state), `snapshot after event ${cut}`).toStrictEqual(replayed);
     }
   });
 

@@ -2,14 +2,19 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { WALLET_SNAPSHOT_SCHEMA_VERSION } from "../api/runtime";
 import { evolveWallet, initialWalletState, type WalletEvent, type WalletState } from "../domain/domain";
-import { COMPLETE_WALLET_HISTORY, EARLY_WALLET_HISTORY, EVERY_WALLET_EVENT_TYPE } from "./wallet-history-fixture";
+import {
+  COMPLETE_WALLET_HISTORY,
+  EARLY_WALLET_HISTORY,
+  EVERY_WALLET_EVENT_TYPE,
+  IRREGULAR_WALLET_HISTORY,
+} from "./wallet-history-fixture";
 
 /**
  * What each snapshot version folds the fixture histories into. Never edit a line that has been released:
  * snapshots of that version are stored, and a wallet would continue from a state the code no longer produces.
  */
 const FOLD_DIGESTS: Readonly<Record<number, string>> = {
-  1: "b16e01b382557a5b6f95fd8f2c32ab5013c694da68a969537553b08de83a744e",
+  1: "864194f7e8d76fb3c293f35c2c9843e19e5c6c7924a67465cd826b9e12cda7fa",
 };
 
 type Fold = (state: WalletState, event: WalletEvent) => WalletState;
@@ -17,7 +22,7 @@ type Fold = (state: WalletState, event: WalletEvent) => WalletState;
 /** Covers the state after every event, so a change that a later event hides still shows. */
 function foldDigest(evolve: Fold) {
   const digest = createHash("sha256");
-  for (const history of [COMPLETE_WALLET_HISTORY, EARLY_WALLET_HISTORY]) {
+  for (const history of [COMPLETE_WALLET_HISTORY, EARLY_WALLET_HISTORY, IRREGULAR_WALLET_HISTORY]) {
     history.reduce((state, event) => {
       const next = evolve(state, event);
       digest.update(JSON.stringify(next));
@@ -50,6 +55,42 @@ describe("wallet snapshot version", () => {
         event.type === "settlement.wallet.spend-hold-released"
           ? { ...evolveWallet(state, event), heldBalanceAmount: "0.00" }
           : evolveWallet(state, event),
+    ],
+    [
+      "a pending debit that no longer lowers the pending balance",
+      (state, event) =>
+        event.type === "settlement.wallet.ledger-entry-posted" &&
+        event.data.fundsStatus === "pending" &&
+        event.data.direction === "debit"
+          ? { ...evolveWallet(state, event), pendingBalanceAmount: state.pendingBalanceAmount }
+          : evolveWallet(state, event),
+    ],
+    [
+      "null in place of an entry's missing payment",
+      (state, event) => {
+        const next = evolveWallet(state, event);
+        return { ...next, entries: next.entries.map((entry) => ({ ...entry, paymentId: entry.paymentId ?? null })) };
+      },
+    ],
+    [
+      "null in place of a hold's missing expiry",
+      (state, event) => {
+        const next = evolveWallet(state, event);
+        return { ...next, spendHolds: next.spendHolds.map((hold) => ({ ...hold, expiresAt: hold.expiresAt ?? null })) };
+      },
+    ],
+    [
+      "a second release of a hold that is ignored",
+      (state, event) =>
+        event.type === "settlement.wallet.spend-hold-released" &&
+        state.spendHolds.some((hold) => hold.holdId === event.data.holdId && hold.status === "released")
+          ? state
+          : evolveWallet(state, event),
+    ],
+    [
+      "a second opening that is ignored",
+      (state, event) =>
+        event.type === "settlement.wallet.opened" && state.openedAt !== null ? state : evolveWallet(state, event),
     ],
   ])("notices %s", (_change, changedFold) => {
     expect(foldDigest(changedFold)).not.toBe(foldDigest(evolveWallet));
