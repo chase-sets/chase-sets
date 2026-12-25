@@ -138,9 +138,10 @@ Once a release with this transaction has run in an environment:
 1. Do not roll the API or worker back past `4d7405dfa4`. A target is allowed
    when `git merge-base --is-ancestor 4d7405dfa4 <commit>` exits zero. Rolling
    back to `4d7405dfa4` itself never records one submission twice, including while
-   both releases run. It does answer `400` again where this release answers `503
-   offline_sale_unconfirmed`, and a seller's form takes a new key after a `400`: a
-   sale pressed again after "already being processed" can then be recorded twice.
+   both releases run. It does answer `400` or `409` again where this release answers
+   `503 offline_sale_unconfirmed`, and a seller's form takes a new key after either:
+   a sale pressed again after "already being processed" or a version conflict can
+   then be recorded twice.
 2. If an older release is unavoidable, go in two steps. Roll back to
    `4d7405dfa4`, wait until every newer API and worker pod is gone, terminating
    pods included, and only then roll back further. If that intermediate release

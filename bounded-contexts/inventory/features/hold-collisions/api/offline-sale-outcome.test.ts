@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { ConfigurationEpochError } from "@chase-sets/event-core/configuration-epoch";
+import {
+  getEventCommitMetadata,
+  recordCommittedEvents,
+  runWithEventCommitMetadata,
+} from "@chase-sets/event-core/consistency";
+import type { StoredEvent } from "@chase-sets/event-core/storage";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { InventoryStockChangePending } from "../../inventory-items/api/stock-reservations";
 import { OFFLINE_SALE_RECORDING_LIMIT_MS, runOfflineSale } from "./offline-sale-outcome";
@@ -39,6 +45,31 @@ describe("offline sale outcome", () => {
       throw error;
     };
     await expect(runOfflineSale(around, async () => "sold")).rejects.toMatchObject(unconfirmed(reason, error));
+  });
+
+  it("tells the request about the sale's events only after the transaction has returned", async () => {
+    const sold = { eventId: "evt_1", streamId: "inventory.item-inv_1", globalPosition: "7" } as unknown as StoredEvent;
+    const sale = async () => {
+      recordCommittedEvents([sold]);
+      return "sold";
+    };
+    const known = () => getEventCommitMetadata().committedEvents;
+    await runWithEventCommitMetadata(async () => {
+      const rolledBack = async <T>(work: () => Promise<T>): Promise<T> => {
+        await work();
+        throw lost;
+      };
+      await expect(runOfflineSale(rolledBack, sale)).rejects.toMatchObject(unconfirmed("unknown", lost));
+      expect(known()).toEqual([]);
+
+      const committing = async <T>(work: () => Promise<T>): Promise<T> => {
+        const result = await work();
+        expect(known()).toEqual([]);
+        return result;
+      };
+      await expect(runOfflineSale(committing, sale)).resolves.toBe("sold");
+      expect(known()).toEqual([sold]);
+    });
   });
 
   it("does not commit a sale after the limit a seller is told to wait for", async () => {

@@ -1,4 +1,9 @@
 import { ConfigurationEpochError } from "@chase-sets/event-core/configuration-epoch";
+import {
+  getEventCommitMetadata,
+  recordCommittedEvents,
+  runWithEventCommitMetadata,
+} from "@chase-sets/event-core/consistency";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import { InventoryStockChangePending } from "../../inventory-items/api/stock-reservations";
 
@@ -51,6 +56,9 @@ export function offlineSaleUnconfirmed(
  * changing also rolls this submission back, but passes: a copy of it that is still on its way can
  * record the sale. Everything else is unknown: a lost answer from opening or committing the
  * transaction can hide a commit, and a database failure says nothing the seller could correct.
+ *
+ * The request learns of the sale's events only once the transaction has returned, so a sale that was
+ * rolled back leaves none behind.
  */
 export async function runOfflineSale<T>(
   transaction: (work: () => Promise<T>) => Promise<T>,
@@ -59,18 +67,22 @@ export async function runOfflineSale<T>(
   const startedAt = performance.now();
   let raisedBySale: unknown;
   try {
-    return await transaction(async () => {
-      try {
-        const result = await sale();
-        // The last step before COMMIT.
-        if (performance.now() - startedAt > OFFLINE_SALE_RECORDING_LIMIT_MS)
-          throw new InventoryOfflineSaleUnconfirmedError("Inventory offline sale took too long to record.");
-        return result;
-      } catch (error) {
-        raisedBySale = error;
-        throw error;
-      }
-    });
+    const { result, events } = await transaction(() =>
+      runWithEventCommitMetadata(async () => {
+        try {
+          const result = await sale();
+          // The last step before COMMIT.
+          if (performance.now() - startedAt > OFFLINE_SALE_RECORDING_LIMIT_MS)
+            throw new InventoryOfflineSaleUnconfirmedError("Inventory offline sale took too long to record.");
+          return { result, events: getEventCommitMetadata().committedEvents };
+        } catch (error) {
+          raisedBySale = error;
+          throw error;
+        }
+      }),
+    );
+    recordCommittedEvents(events);
+    return result;
   } catch (error) {
     if (isStockChanging(error)) throw offlineSaleUnconfirmed(error, "stock-changing");
     if (error === raisedBySale && error instanceof InventoryDomainError) throw error;

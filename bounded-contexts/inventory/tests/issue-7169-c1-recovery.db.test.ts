@@ -6,6 +6,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
+import { getEventCommitMetadata, runWithEventCommitMetadata } from "@chase-sets/event-core/consistency";
 import { EVENT_STORE_READ_PAGE_SIZE_MAX } from "@chase-sets/event-core/storage";
 import { module as inventoryModule } from "..";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
@@ -605,7 +606,7 @@ describeDb("issue-7169-ac3-stock-invariants: PostgreSQL authority", () => {
       client: Pick<PgTransactionalPool, "query">;
     }>;
     /** Inventory whose database connection goes through `intercept`, which sends each statement or does not. */
-    function servicesThrough(intercept: (statement: Statement) => Promise<unknown>) {
+    function servicesThrough(intercept: (statement: Statement) => Promise<unknown>, idleLimitMs?: number) {
       const through = (client: Pick<PgTransactionalPool, "query">) => ({
         query: <Row>(sql: string, values?: readonly unknown[]) =>
           intercept({ sql, client, send: () => client.query<Row>(sql, values) }) as ReturnType<typeof pool.query<Row>>,
@@ -613,6 +614,7 @@ describeDb("issue-7169-ac3-stock-invariants: PostgreSQL authority", () => {
       return inventoryModule.createServices(
         {
           ...through(pool),
+          idleInTransactionSessionTimeoutMillis: idleLimitMs,
           connect: async () => {
             const client = await pool.connect();
             return { ...through(client), release: client.release.bind(client) };
@@ -732,6 +734,21 @@ describeDb("issue-7169-ac3-stock-invariants: PostgreSQL authority", () => {
       30_000,
     );
 
+    it("records nothing when COMMIT is sent after the database's limit on an idle transaction", async () => {
+      const idempotencyKey = randomUUID();
+      let completed = false;
+      const paused = servicesThrough(async ({ sql, send }) => {
+        if (completed && sql === "COMMIT") await new Promise<void>((resolve) => setTimeout(resolve, 2_500));
+        const result = await send();
+        if (sql.includes(COMPLETION)) completed = true;
+        return result;
+      }, 1_000);
+      expect(await submit(idempotencyKey, {}, paused)).toEqual(pressAgain);
+      expect(completed).toBe(true);
+      expect(await saleFacts()).toEqual([]);
+      await expectOneSaleOnRetry(idempotencyKey);
+    }, 30_000);
+
     it("keeps the key after version conflicts, because an earlier copy can still record the sale", async () => {
       const idempotencyKey = randomUUID();
       let reached!: () => void;
@@ -789,8 +806,19 @@ describeDb("issue-7169-ac3-stock-invariants: PostgreSQL authority", () => {
           );
         return send();
       });
-      expect(await submit(idempotencyKey, {}, replaced)).toEqual(pressAgain);
+      const recordedDuring = (submission: () => Promise<unknown>) =>
+        runWithEventCommitMetadata(async () => {
+          await submission();
+          return getEventCommitMetadata().committedEvents.map((event) => event.eventType);
+        });
+      // The rolled-back sale leaves no events in the request's memory either.
+      expect(
+        await recordedDuring(async () => expect(await submit(idempotencyKey, {}, replaced)).toEqual(pressAgain)),
+      ).toEqual([]);
       expect(await saleFacts()).toEqual([]);
+      expect((await recordedDuring(() => submit(idempotencyKey))).sort()).toEqual(
+        oneSale.map((sale) => sale.event_type),
+      );
       await expectOneSaleOnRetry(idempotencyKey);
     });
 
