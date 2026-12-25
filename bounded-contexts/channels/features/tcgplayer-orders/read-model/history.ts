@@ -395,6 +395,8 @@ export async function recordHistoryFile(
   attempt: string,
   digest: string,
 ) {
+  // Closure takes the same lock, so an import either ends before its history is deleted or is refused.
+  if ((await lockTcgplayerSellerAccount(db, accountId)) === "closed") return null;
   const created = await db.query(
     `INSERT INTO channel_order_history_files(account_id,attempt,digest)
        VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING attempt`,

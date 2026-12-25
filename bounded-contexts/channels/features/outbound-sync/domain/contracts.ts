@@ -537,7 +537,9 @@ export type OutboundSyncRuntimeDependencies = Readonly<{
   recordTrackingWriteBackOutcome?: (
     db: PgQueryable,
     operation: import("../api/tracking-writeback").TrackingWriteBackOperationRecord,
-    outcome: ClaimedWriteBackOutcome,
+    report:
+      | ClaimedWriteBackOutcome
+      | Readonly<{ outcome: import("../api/tracking-writeback").TrackingWriteBackEnding }>,
     at: string,
   ) => Promise<void>;
   claimedReservationRunSettlement?: ClaimedReservationRunSettlementPort;

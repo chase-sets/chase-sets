@@ -309,18 +309,11 @@ async function generation(db: PgQueryable) {
 }
 
 const all = async (db: PgQueryable, sql: string) => (await db.query<Record<string, unknown>>(sql)).rows;
-/** Both runtimes take their powers from different libraries, which differ in the last bits. */
-const rounded = (value: unknown): unknown => {
-  if (typeof value === "number") return Number(value.toPrecision(12));
-  if (Array.isArray(value)) return value.map(rounded);
-  if (value === null || typeof value !== "object") return value;
-  return Object.fromEntries(Object.entries(value).map(([member, of]) => [member, rounded(of)]));
-};
 // What the grading keeps and records. Times are the pass's own, so each is
 // compared with its neighbours.
 async function grades(db: PgQueryable) {
   const recent = (column: string) => `${column} BETWEEN now()-interval '30 minutes' AND now() AS ${column}`;
-  return rounded({
+  return {
     inputs: await all(
       db,
       `SELECT goal_id,goal_version,role,closed_on::text,rules_version,input_version,${recent("graded_at")},${recent("checked_at")}
@@ -338,7 +331,7 @@ async function grades(db: PgQueryable) {
         FROM event_store_events e ORDER BY global_position`,
     ),
     streams: await all(db, "SELECT stream_id,current_version FROM event_store_streams ORDER BY 1"),
-  });
+  };
 }
 
 type ProbeInput = { step?: "recover" | "rebuild"; retry?: string; grading?: number };
