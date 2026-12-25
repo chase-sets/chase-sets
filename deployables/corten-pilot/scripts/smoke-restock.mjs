@@ -78,7 +78,7 @@ async function listed(page) {
     `when, as marketplace writes it (${shown.match(/[A-Z][a-z]{2} \d{1,2}, \d{4}[^U]*UTC/)?.[0]})`,
   );
   check(
-    (await card.getByRole("link", { name: `View order ${first.order_id}` }).getAttribute("href"))?.endsWith(
+    (await card.getByRole("link", { name: "View order", exact: true }).getAttribute("href"))?.endsWith(
       `/account/sales/${first.order_id}`,
     ) ?? false,
     "the order links to marketplace's sale",
@@ -86,6 +86,7 @@ async function listed(page) {
 
   // A decision sent for a version the API no longer has.
   const writeOff = card.locator('form[action$="/write-off"]');
+  await card.locator("summary", { hasText: "Write off" }).click();
   await writeOff.getByLabel("Damage note").fill("smoke: stale version");
   await writeOff.locator('input[name="expected_version"]').evaluate((input) => {
     input.value = "999";
