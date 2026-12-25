@@ -1783,6 +1783,15 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
       ).rows.map(({ name }) => name);
     for (const { name } of carried) await filterPool.query(`DROP INDEX ${name}`);
     expect(await analyzedIndexes()).toEqual([]);
+    // The rebuild had no source rows to copy, and an empty table has no statistics.
+    await filterPool.query(
+      `INSERT INTO discovery_search_items
+         (catalog_item_id, slug, title, status, field_filter_values, reference_filter_values,
+          search_text, search_text_simple)
+       VALUES ('facet_restored', 'facet_restored', 'facet_restored', 'active',
+               '[{"fieldId": "rarity", "value": "rare"}]', '[{"typeKey": "rarity", "referenceId": "rare"}]',
+               to_tsvector('english', 'facet'), to_tsvector('simple', 'facet'))`,
+    );
     await filterPool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = ANY($1::text[])", [
       [FACET_TOKEN_INDEX_MIGRATION, FACET_TOKEN_STATISTICS_MIGRATION],
     ]);
