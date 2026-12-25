@@ -215,7 +215,7 @@ const projectionRunner = {
   dir: "infrastructure/bounded-context-runtime/native-projection-runner",
   manifest: "2d6fe26210c32731faf9e21c71e41153eeb8ba097ee5675b7c1d4b80fd448f8b",
   statements: {
-    "src/recovery.rs": "fb670ff5d30a85ec06214a5a127c42873c5969af40b2f21313e1a1048f8fd784",
+    "src/recovery.rs": "8e210d5e4370357fa4a4b73f2f1c81b2f48786cd3f751fa01759298bf2c9fe84",
     "src/lib.rs": "d66bee71720c8a90d6b29b8604f1f0e276bd56189931b41dc92ee87370e513c3",
     // Product Measure Publication checks, assembly and digest.
     "src/measures.rs": "590593e69b16eb3efbbf0e78d0334cf12dfc7ecc17d2c5d34222a6c69f1e13c0",
@@ -263,7 +263,7 @@ const projectionRunner = {
       "59ad24e552945f692ba38aad575d8851043b94449e282a4c2e8e768d33e749f2",
   },
   consumers: {
-    "src/postgres/recovery.rs": "35f39e3beb554bf3fc09312056c136dcf6983c7d5718270de13b84a3d322481a",
+    "src/postgres/recovery.rs": "0803212dcf817f64bc0e2cd0e8ccef11e0ada44e546591f29e3d1acffabf130b",
     "src/postgres/retry.rs": "9039639cfbf79b680c96260b566994b995a7662a97d38a536e457dee211a6b98",
     "src/pass.rs": "03ed364dbed78eca289a07cc81f8741490d28af5cf356191dd623dbd3428898d",
     "src/postgres.rs": "779fd5786fb0604a2b6a3c7b89ac789dfa30b5185c13427b68fdd69c3ffedf71",
@@ -276,7 +276,7 @@ const projectionRunner = {
     "src/postgres/source.rs": "f6a75f9543845b11866b3b8d77f4fae585bcef70a677be8b962bfc5e3dec9169",
     // A projection's constants and handlers without its type.
     "src/postgres/member.rs": "7265e9dfcd4f5de7e338d9c84a64e17019cd818e414d6aa17ddda25ff6dd2d40",
-    "src/postgres/target.rs": "9a718be741eb289c5315a2d364233e25ae29a21fa397e2dfc7f321cd65633480",
+    "src/postgres/target.rs": "250ef1d91a847342dbbfe136d4f758eebd8146ecbe9d331962cd6880a24aecf6",
     "src/postgres/lease.rs": "292fd7fc5615c9d5cbabd20aa93fd197133ba3b78a213dd55981bef43dcd4820",
     // Runs a scheduled job's due items under its lease and schedule row.
     "src/postgres/job.rs": "62183541d325247b5bb9b50876b35c66cfebb0173f8d9e6561f7112eae806c80",

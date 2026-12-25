@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   composeModuleSchemaSql,
   createProjectionAwarePool,
@@ -272,6 +272,15 @@ async function generation(db: PgQueryable) {
 }
 
 type ProbeInput = { step?: "recover" | "rebuild"; retry?: string };
+type Probe = (input?: ProbeInput) => Promise<string>;
+
+// Recovery steps until one settles or refuses, starting after `first`.
+async function recoverUntilSettled(probe: Probe, first?: string) {
+  const steps = first ? [first] : [];
+  const settled = ["completed", "current", "recovery refused", "recovery database error", "recovery stalled"];
+  for (let i = 0; i < 6 && !settled.includes(steps.at(-1) ?? ""); i++) steps.push(await probe({ step: "recover" }));
+  return steps.join(",");
+}
 
 /** The file the managed client trusts under RUNNER_TEMP in CI mode. */
 const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-ca.pem");
@@ -279,7 +288,7 @@ const fixtureCaPath = (dir: string) => join(dir, "digitalocean-managed-postgres-
 async function withProbe(
   config: NonNullable<ReturnType<typeof configuration>>,
   passwords: string[],
-  work: (probe: (input?: ProbeInput) => Promise<string>) => Promise<void>,
+  work: (probe: Probe) => Promise<void>,
 ) {
   const dir = await mkdtemp(join(tmpdir(), "waitlist-runner-"));
   try {
@@ -437,14 +446,6 @@ it.skipIf(!config)(
       const note = (label: string, receipt: string) => {
         receipts.push(label + "=" + receipt);
         return receipt;
-      };
-      // Recovery steps until one settles or refuses, starting after `first`.
-      const recoverUntilSettled = async (probe: (input?: ProbeInput) => Promise<string>, first?: string) => {
-        const steps = first ? [first] : [];
-        const settled = ["completed", "current", "recovery refused", "recovery database error", "recovery stalled"];
-        for (let i = 0; i < 6 && !settled.includes(steps.at(-1) ?? ""); i++)
-          steps.push(await probe({ step: "recover" }));
-        return steps.join(",");
       };
 
       await withProbe(config, fixture.passwords, async (probe) => {
@@ -648,3 +649,216 @@ it.skipIf(!config)(
   },
   600_000,
 );
+
+// Until a subscription's first checkpoint save, only its recovery marker tells
+// a database crash, which empties the unlogged tables, from a stopped worker.
+describe.skipIf(!config)("the native waitlist runner before its first checkpoint save", () => {
+  const ids = ["sig_a", "sig_b", "sig_c"];
+
+  /** Empties the marked fixture database, so that each test starts from a new one. */
+  async function clear(raw: PgTransactionalPool, marker: string) {
+    const { rows: found } = await raw.query(
+      "SELECT current_database()=$1 AND shobj_description(oid,'pg_database')=$2 AS marked FROM pg_database WHERE datname=current_database()",
+      [name, "waitlist-runner-parity:" + marker],
+    );
+    expect(found).toEqual([{ marked: true }]);
+    for (const schema of schemas) await raw.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    for (const role of roles) await raw.query(`DROP ROLE IF EXISTS ${role}`);
+  }
+
+  async function open(work: (fixture: ReturnType<typeof operations>, probe: Probe) => Promise<void>) {
+    if (!config) throw new Error("missing waitlist fixture");
+    const pools = createMultiContextTestPools({ admin: config.url.href });
+    try {
+      await clear(pools.admin, config.marker);
+      const { source, native, control, passwords } = await setup(pools.admin, config.marker, config.major);
+      await withProbe(config, passwords, (probe) => work(operations(source, native, control), probe));
+    } finally {
+      await closeMultiContextTestPools(pools);
+    }
+  }
+
+  function operations(source: PgTransactionalPool, native: PgTransactionalPool, control: PgTransactionalPool) {
+    const store = createPostgresEventStore({ pool: source });
+    return {
+      native,
+      async signUp() {
+        for (const id of ids)
+          await store.appendToStream({
+            streamId: "public-presence.waitlist-signup-" + id,
+            expectedVersion: "no_stream",
+            context: {
+              tenantId: "tnt_waitlist_fixture",
+              audit: { performedByUserId: "usr_audit", forAccountId: "acc_fixture" },
+            } as EventStoreContext,
+            events: [
+              {
+                eventType: "public-presence.waitlist-signup.recorded",
+                payload: {
+                  signupId: id,
+                  email: id + "@example.test",
+                  role: "sell",
+                  interests: [],
+                  emailConsentAcceptedAt: "2026-12-01T10:00:00Z",
+                  marketingConsentAcceptedAt: null,
+                  source: { pagePath: "/" },
+                  recordedAt: "2026-12-01T10:00:01Z",
+                },
+              },
+            ],
+          });
+      },
+      signups: async () => (await rows(native)).map((r) => r.signup_id),
+      state: async () =>
+        (
+          await native.query(
+            `SELECT (SELECT last_global_position::int FROM event_subscription_checkpoints WHERE checkpoint_key=$1) AS checkpoint,
+              (SELECT last_global_position::int FROM event_projection_recovery_markers WHERE projection_kind='subscription' AND projection_key=$1) AS marker,
+              (SELECT count(*)::int FROM event_subscription_applications WHERE projection_key=$1 AND status='applied') AS applied`,
+            [key],
+          )
+        ).rows[0],
+      incumbentRebuilds: () =>
+        leased(control, "waitlist-incumbent", (ctx) => rebuildProjectionGroup(incumbent(native, source).group, ctx)),
+      incumbentRequiresRecovery: async () => (await incumbent(native, source).runner.refreshStatus()).recoveryRequired,
+      loseMarker: () => native.query("DELETE FROM event_projection_recovery_markers WHERE projection_key=$1", [key]),
+      loseCheckpoint: () => native.query("DELETE FROM event_subscription_checkpoints WHERE checkpoint_key=$1", [key]),
+      crash: () => native.query("TRUNCATE public_presence_waitlist_signups, event_projection_recovery_markers"),
+      /** Runs `work` with every checkpoint save past 0 refused, as if the worker stopped just before it. */
+      async stoppedBeforeSave(work: () => Promise<string>) {
+        await native.query(
+          "ALTER TABLE event_subscription_checkpoints ADD CONSTRAINT stop_before_save CHECK (last_global_position = 0)",
+        );
+        const receipt = await work();
+        await native.query("ALTER TABLE event_subscription_checkpoints DROP CONSTRAINT stop_before_save");
+        return receipt;
+      },
+    };
+  }
+
+  it("starts a group with no marker and no applied event in a new database", async () => {
+    await open(async (fixture, probe) => {
+      expect(await fixture.state()).toEqual({ checkpoint: null, marker: null, applied: 0 });
+      expect(await recoverUntilSettled(probe)).toBe("reset,completed");
+      expect(await fixture.state()).toEqual({ checkpoint: 0, marker: 0, applied: 0 });
+      await fixture.loseCheckpoint();
+      await fixture.loseMarker();
+      expect(await probe({ step: "recover" })).toBe("current");
+      await fixture.signUp();
+      expect(await probe()).toBe("applied 3 3");
+      expect(await fixture.signups()).toEqual(ids);
+      expect(await fixture.state()).toEqual({ checkpoint: 3, marker: 3, applied: 3 });
+    });
+  }, 600_000);
+
+  it.each(["kept", "lost"] as const)(
+    "continues a zero checkpoint the incumbent handed over with its marker %s",
+    async (marker) => {
+      await open(async (fixture, probe) => {
+        await fixture.incumbentRebuilds();
+        if (marker === "lost") await fixture.loseMarker();
+        expect(await fixture.state()).toEqual({ checkpoint: 0, marker: marker === "kept" ? 0 : null, applied: 0 });
+        expect(await probe({ step: "recover" })).toBe("current");
+        await fixture.signUp();
+        expect(await probe()).toBe("applied 3 3");
+        expect(await fixture.signups()).toEqual(ids);
+      });
+    },
+    600_000,
+  );
+
+  describe.each(["absent", "zero"] as const)("checkpoint=%s", (checkpoint) => {
+    const stored = checkpoint === "zero" ? 0 : null;
+    const begin = async (fixture: ReturnType<typeof operations>) => {
+      await fixture.incumbentRebuilds();
+      await fixture.loseMarker();
+      if (checkpoint === "absent") await fixture.loseCheckpoint();
+      await fixture.signUp();
+    };
+
+    it("has the marker before the first applied event, and keeps the rows when only the worker stopped", async () => {
+      await open(async (fixture, probe) => {
+        await begin(fixture);
+        // The writing transaction itself must already see the marker.
+        await fixture.native.query(`CREATE FUNCTION require_marker() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+          IF NEW.status = 'applied' AND NOT EXISTS (SELECT FROM event_projection_recovery_markers WHERE projection_key = NEW.projection_key)
+          THEN RAISE EXCEPTION 'applied before its marker'; END IF; RETURN NEW; END $$`);
+        await fixture.native.query(
+          "CREATE TRIGGER require_marker BEFORE INSERT OR UPDATE ON event_subscription_applications FOR EACH ROW EXECUTE FUNCTION require_marker()",
+        );
+        expect(await fixture.stoppedBeforeSave(() => probe())).toBe("page refused");
+        expect(await fixture.state()).toEqual({ checkpoint: stored, marker: 0, applied: 3 });
+        // A replay would write this column again.
+        await fixture.native.query("UPDATE public_presence_waitlist_signups SET utm_term='kept'");
+        expect(await fixture.incumbentRequiresRecovery()).toBe(false);
+        expect(await probe({ step: "recover" })).toBe("current");
+        expect(await probe()).toMatch(/^applied 3 \d+$/u);
+        expect((await rows(fixture.native)).map((r) => [r.signup_id, r.utm_term])).toEqual(
+          ids.map((id) => [id, "kept"]),
+        );
+      });
+    }, 600_000);
+
+    it("replays every row a database crash emptied", async () => {
+      await open(async (fixture, probe) => {
+        await begin(fixture);
+        expect(await fixture.stoppedBeforeSave(() => probe())).toBe("page refused");
+        await fixture.crash();
+        const lost = { checkpoint: stored, marker: null, applied: 3 };
+        expect(await fixture.state()).toEqual(lost);
+        expect(await fixture.incumbentRequiresRecovery()).toBe(true);
+        // A pass refuses, and leaves no marker that would hide the loss.
+        expect(await probe()).toBe("pass refused");
+        expect(await fixture.state()).toEqual(lost);
+        expect(await recoverUntilSettled(probe)).toBe("reset,completed");
+        expect(await fixture.signups()).toEqual(ids);
+        expect(await fixture.state()).toEqual({ checkpoint: 3, marker: 3, applied: 3 });
+        expect(await fixture.incumbentRequiresRecovery()).toBe(false);
+      });
+    }, 600_000);
+  });
+
+  it("restarts a rebuild whose rows a database crash emptied", async () => {
+    await open(async (fixture, probe) => {
+      await fixture.incumbentRebuilds();
+      await fixture.signUp();
+      expect(await probe({ step: "rebuild" })).toBe("reset");
+      expect(await fixture.stoppedBeforeSave(() => probe({ step: "recover" }))).toBe("recovery database error");
+      expect(await fixture.state()).toEqual({ checkpoint: null, marker: 0, applied: 3 });
+      await fixture.crash();
+      expect(await recoverUntilSettled(probe)).toBe("reset,completed");
+      expect(await fixture.signups()).toEqual(ids);
+    });
+  }, 600_000);
+
+  it("needs recovery in exactly the states the incumbent does", async () => {
+    await open(async (fixture, probe) => {
+      await fixture.signUp();
+      for (const checkpoint of [null, 0, 3])
+        for (const marker of [null, 0, 3])
+          for (const applied of [0, 3]) {
+            await fixture.incumbentRebuilds();
+            if (checkpoint === null) await fixture.loseCheckpoint();
+            else
+              await fixture.native.query("UPDATE event_subscription_checkpoints SET last_global_position=$1", [
+                checkpoint,
+              ]);
+            if (marker === null) await fixture.loseMarker();
+            else
+              await fixture.native.query("UPDATE event_projection_recovery_markers SET last_global_position=$1", [
+                marker,
+              ]);
+            if (applied === 0) await fixture.native.query("DELETE FROM event_subscription_applications");
+            const state = { checkpoint, marker, applied };
+            expect(await fixture.state()).toEqual(state);
+            const required = checkpoint === 3 ? marker !== 3 : marker === null && applied === 3;
+            expect({ ...state, required: await fixture.incumbentRequiresRecovery() }).toEqual({ ...state, required });
+            expect({ ...state, step: await probe({ step: "recover" }) }).toEqual({
+              ...state,
+              step: required ? "reset" : "current",
+            });
+            if (required) expect(await recoverUntilSettled(probe)).toBe("completed");
+          }
+    });
+  }, 600_000);
+});

@@ -23,6 +23,12 @@ pub const DELETE_CASCADE: &str =
     "DELETE FROM event_projection_cascade_progress WHERE projection_key = $1";
 pub const RESOLVE_BLOCKED: &str = "UPDATE event_projection_blocked_streams SET state = 'resolved', updated_at = now() WHERE projection_key = $1 AND state IN ('blocked', 'retrying')";
 pub const RESOLVE_POISON: &str = "UPDATE event_projection_poison_events SET state = 'resolved', resolved_at = now(), last_seen_at = now() WHERE projection_key = $1 AND state IN ('blocked', 'retrying')";
+/// For a subscription whose checkpoint is absent or still at 0: whether a crash
+/// emptied rows it had applied, which only a missing recovery marker beside an
+/// applied event shows (`loadSubscriptionRecoveryState`). If nothing was applied
+/// it writes the zero marker (`writeZeroSubscriptionRecoveryMarker`), so the
+/// marker is there before the first event is. One statement reads one snapshot.
+pub const ZERO_CHECKPOINT_LOST: &str = "WITH applied AS MATERIALIZED (SELECT (SELECT application.updated_at FROM event_subscription_applications AS application WHERE application.projection_key = $1 AND application.status = 'applied' ORDER BY application.updated_at LIMIT 1) IS NOT NULL AS found), written AS (INSERT INTO event_projection_recovery_markers (projection_kind, projection_key, last_global_position, updated_at) SELECT 'subscription', $1::text, 0, now() FROM applied WHERE NOT found AND NOT EXISTS (SELECT FROM event_subscription_checkpoints WHERE checkpoint_key = $1 AND last_global_position > 0) ON CONFLICT (projection_kind, projection_key) DO NOTHING) SELECT found AND NOT EXISTS (SELECT FROM event_projection_recovery_markers WHERE projection_kind = 'subscription' AND projection_key = $1) FROM applied";
 /// The incumbent completes no rebuild while a stream is blocked.
 pub const BLOCKED: &str = "SELECT COUNT(*) FROM event_projection_blocked_streams WHERE projection_key = $1 AND state IN ('blocked', 'retrying')";
 /// `settleProjectionGroupGeneration` for a rebuild token (replay-only groups):

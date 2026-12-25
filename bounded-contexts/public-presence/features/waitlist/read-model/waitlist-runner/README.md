@@ -53,5 +53,7 @@ quarantine through signups, profile updates, cohort quality, admission and
 referral codes, a legacy signup without a time, text binds of numbers and
 booleans, the stream prefix and type filters, handback in both directions,
 replay in place, operator rebuild, seven throws and rejections with their
-retries, and a replay that stops on blocked streams. The cutover needs the
-runbook's readiness fingerprint and handback rehearsal like any other group.
+retries, and a replay that stops on blocked streams. It also covers the time
+before the first checkpoint save for the shared runner: a new database, a zero
+checkpoint handed over, a stopped worker, and a database crash in a pass or a
+rebuild. The cutover needs the runbook's readiness fingerprint and handback rehearsal like any other group.

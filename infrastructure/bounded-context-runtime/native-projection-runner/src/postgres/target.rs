@@ -1,6 +1,6 @@
 use super::{
     Error, Handler, Session, Terminals, contexts, handler::OnRejection, member::Member, predicate,
-    source::Source,
+    recovery::zero_checkpoint_lost, source::Source,
 };
 use crate::{Cascades, Fact, recovery};
 use chase_sets_bounded_context_runtime::*;
@@ -174,11 +174,14 @@ impl<'a> Target<'a> {
             .await
             .map_err(|_| Error::Database)
     }
+    /// The subscription's checkpoint and marker, refused when a crash emptied
+    /// rows it applied before its checkpoint first moved. A pass reads this
+    /// before its first event and every transaction as it opens, so the zero
+    /// marker is always written before an event is applied.
     pub async fn recovery(&self, s: &str, k: &str) -> Result<Option<CheckpointRecoveryRow>, Error> {
         self.guard()?;
-        self.session
-            .db
-            .client()
+        let client = self.session.db.client();
+        let row = client
             .query_opt(s, &[&k])
             .await
             .map_err(|_| Error::Recovery)?
@@ -188,7 +191,11 @@ impl<'a> Target<'a> {
                     recovery_global_position: r.try_get(1).map_err(|_| Error::Recovery)?,
                 })
             })
-            .transpose()
+            .transpose()?;
+        if zero_checkpoint_lost(client, k, row).await? {
+            return Err(Error::Recovery);
+        }
+        Ok(row)
     }
     async fn start(&mut self) -> Result<(), Error> {
         self.guard()?;

@@ -112,11 +112,15 @@ const subscriptionCheckpointRecoveryJoinSql = `FROM ${SUBSCRIPTION_CHECKPOINTS_T
        ON recovery.projection_kind = 'subscription'
       AND recovery.projection_key = checkpoint.checkpoint_key`;
 
-const subscriptionAppliedSql = (projectionKeySql: string) => `EXISTS (
-      SELECT 1
+// Ordered so that the plan reads one entry of the (projection_key, status, updated_at) index;
+// a plain EXISTS can scan the whole ledger.
+const subscriptionAppliedSql = (projectionKeySql: string) => `(
+      SELECT application.updated_at
       FROM event_subscription_applications AS application
       WHERE application.projection_key = ${projectionKeySql} AND application.status = 'applied'
-    )`;
+      ORDER BY application.updated_at
+      LIMIT 1
+    ) IS NOT NULL`;
 
 /**
  * Whether a crash emptied the rows of any of these subscriptions: its marker is behind a moved
@@ -308,7 +312,7 @@ export async function writeZeroSubscriptionRecoveryMarker(db: PgQueryable, check
      )
      SELECT 'subscription', $1::text, 0, now()
      WHERE NOT EXISTS (SELECT 1 FROM checkpoint WHERE last_global_position > 0)
-       AND NOT ${subscriptionAppliedSql("$1")}
+       AND NOT (${subscriptionAppliedSql("$1")})
      ON CONFLICT (projection_kind, projection_key) DO NOTHING`,
     [checkpointKey],
   );
@@ -887,7 +891,7 @@ export async function claimInlineSubscriptionApplication(
        SELECT 'subscription', $1, 0, now()
        FROM claimed
        WHERE COALESCE((SELECT last_global_position FROM checkpoint), 0) = 0
-         AND NOT ${subscriptionAppliedSql("$1")}
+         AND NOT (${subscriptionAppliedSql("$1")})
        ON CONFLICT (projection_kind, projection_key)
        DO NOTHING
      ),
