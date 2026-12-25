@@ -52,20 +52,8 @@ impl<'a> ListQuery<'a> {
 }
 
 pub(crate) fn failed_scope(raw: &str) -> Option<Cow<'_, str>> {
-    // Hono's single-key lookup prefers a literal key before its decoded scan.
-    // The bulk active route instead reads the whole parameter map.
-    let pairs = raw
-        .split('&')
-        .map(|pair| pair.split_once('=').unwrap_or((pair, "")));
-    pairs
-        .clone()
-        .find(|(key, _)| *key == "scopeRecordId")
-        .or_else(|| {
-            pairs
-                .clone()
-                .find(|(key, _)| query_component(key) == "scopeRecordId")
-        })
-        .map(|(_, value)| query_component(value))
+    // Hono looks one key up as it reads the whole map: the first that decodes to it counts.
+    ListQuery::parse(raw).scope
 }
 
 fn query_component(value: &str) -> Cow<'_, str> {
@@ -159,9 +147,22 @@ fn decode_runs(raw: &str, preserve_reserved: bool) -> Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{matched_segment, segment_id};
+    use super::{failed_scope, matched_segment, segment_id};
 
-    // The answers of Hono 4.13.28, the version the incumbent route runs on.
+    // The answers in both tests are those of Hono 4.13.28, the version the incumbent routes run on.
+    #[test]
+    fn the_first_scope_key_counts_however_it_is_spelled() {
+        for (raw, scope) in [
+            ("scopeRecord%49d=a&scopeRecordId=b", Some("a")),
+            ("scopeRecord%49d=a&scopeRecordId", Some("a")),
+            ("scopeRecordId&scopeRecord%49d=a", Some("")),
+            ("scopeRecordIdx=1&scopeRecordId=b%2B+c", Some("b+ c")),
+            ("kind=a", None),
+        ] {
+            assert_eq!(failed_scope(raw).as_deref(), scope, "{raw}");
+        }
+    }
+
     #[test]
     fn segments_decode_as_the_incumbent_route_decodes_them() {
         for (raw, matched, id) in [
