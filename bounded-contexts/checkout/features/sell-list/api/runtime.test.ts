@@ -2274,7 +2274,8 @@ describe("durable API-owned review plans", () => {
     expect(refusal).toBeInstanceOf(CheckoutDomainError);
     expect(refusal).toMatchObject({
       code: "validation_failed",
-      message: "This Sell List is too long to check out at once. Remove some lines and try again.",
+      message:
+        "This Sell List is too long to check out at once. Remove some lines or lower their quantities and try again.",
     });
   });
   it("prepares, confirms and retries a line stored with 7 units of an Offer for 3", async () => {
