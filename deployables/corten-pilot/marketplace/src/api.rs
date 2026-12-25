@@ -8156,6 +8156,8 @@ pub struct RepricingBudget {
 #[serde(rename_all = "camelCase")]
 pub struct RepricingActivityRow {
     pub listing_id: String,
+    #[serde(default)]
+    pub listing: RepricingActivityListing,
     pub evaluated_at: String,
     pub trace: RepricingTrace,
     pub frozen_until: Option<String>,
@@ -8164,6 +8166,23 @@ pub struct RepricingActivityRow {
     pub affected_listing_count: u64,
     /// What sold after the listing's last price change near a shipping threshold.
     pub shipping_threshold_sales: Option<ShippingThresholdSales>,
+}
+
+/// The listing an activity row is about (`RepricingActivityListing`): its names, that Marketplace
+/// has no such listing, or that the names could not be read.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+pub enum RepricingActivityListing {
+    #[serde(rename_all = "camelCase")]
+    Found {
+        title: Option<String>,
+        subtitle: Option<String>,
+        product_summary: Option<String>,
+    },
+    Missing,
+    #[default]
+    #[serde(other)]
+    Unavailable,
 }
 
 /// A listing's last price change near a shipping threshold and what sold at that price after it

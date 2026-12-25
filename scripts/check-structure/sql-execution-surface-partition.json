@@ -414,6 +414,7 @@
     "bounded-contexts/marketplace/features/listings/integrations/supply/supply-projection.ts",
     "bounded-contexts/marketplace/features/listings/read-model/channel-photos.ts",
     "bounded-contexts/marketplace/features/listings/read-model/inventory-draft-receipt-schema.ts",
+    "bounded-contexts/marketplace/features/listings/read-model/listing-names.ts",
     "bounded-contexts/marketplace/features/listings/read-model/projection.ts",
     "bounded-contexts/marketplace/features/listings/read-model/queries.ts",
     "bounded-contexts/marketplace/features/listings/read-model/seller-attention-source.ts",

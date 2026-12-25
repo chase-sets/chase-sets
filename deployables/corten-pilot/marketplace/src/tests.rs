@@ -18048,8 +18048,17 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
         ("GET", "/pol_1/activity") => {
             let query = uri.query().unwrap_or_default();
             let row = |id: &str, outcome: &str, skip: Value, frozen: u64| {
+                let listing = match id {
+                    "lst_1" => json!({ "status": "found", "title": "Charizard ex", "subtitle": "Obsidian Flames 125",
+                                       "productSummary": "Form: raw | Condition: near-mint" }),
+                    "lst_2" => json!({ "status": "missing" }),
+                    "lst_4" => json!({ "status": "found", "title": null, "subtitle": null, "productSummary": null }),
+                    "lst_5" => json!({ "status": "unavailable" }),
+                    _ => json!({ "status": "found", "title": "Umbreon VMAX", "subtitle": null,
+                                 "productSummary": "Form: graded | Grading Company: psa | Grade: gem-mint-10" }),
+                };
                 json!({
-                    "listingId": id, "evaluationId": format!("ev_{id}"), "policyId": "pol_1",
+                    "listingId": id, "listing": listing, "evaluationId": format!("ev_{id}"), "policyId": "pol_1",
                     "productKey": { "catalogItemId": "ci_1", "productId": "p_1" }, "evaluatedAt": "2026-10-29T08:00:00.000Z",
                     "trace": { "listingId": id, "ruleIndex": 1, "outcome": outcome, "skipReason": skip,
                                "anchor": if id == "lst_4" { Value::Null } else { json!({ "source": "market-estimate", "stratum": "market-estimate" }) }, "exhaustedAnchors": [],
@@ -18136,6 +18145,11 @@ fn repricing(stand: &Stand, session: &str, method: &Method, uri: &Uri, headers: 
                 )
             } else if query.contains("filter=floor-binding") {
                 page(vec![row("lst_1", "changed", Value::Null, 0)], Value::Null)
+            } else if query.contains("filter=domain-no-op") {
+                // As an API from before the names sends it.
+                let mut before = row("lst_1", "skipped", json!("domain-no-op"), 0);
+                before.as_object_mut().unwrap().remove("listing");
+                page(vec![before], Value::Null)
             } else {
                 page(vec![row("lst_1", "changed", Value::Null, 0), row("lst_2", "skipped", json!("budget-exhausted"), 3)], json!("lst_2"))
             }
@@ -18885,6 +18899,43 @@ async fn a_policys_page_reads_the_policy_then_its_halt_changes_and_activity() {
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _, _) = pilot.send(get("/account/desk/repricing/pol_9", Some("pricer"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// A row is about a listing, so it says what the listing sells and opens it, and never its id.
+#[tokio::test]
+async fn an_activity_row_names_what_it_is_about_and_opens_the_listing() {
+    let pilot = Pilot::new().await;
+    let page = "/account/desk/repricing/pol_1";
+    // A row's listing cell: its words and where it goes.
+    let cell = |html: &str, listing: &str| {
+        let row = &html[html.find(&format!(r#"data-repricing-activity-row="{listing}""#)).unwrap()..];
+        let cell = &row[row.find("<th").unwrap()..row.find("</th>").unwrap()];
+        (text(cell).split_whitespace().collect::<Vec<_>>().join(" ").replace("&#39;", "'"), cell.to_owned())
+    };
+    let opens = |cell: &str, listing: &str| cell.contains(&format!(r#"href="/account/listings/{listing}""#));
+
+    let (status, _, html) = pilot.send(get(page, Some("pricer"))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (words, named) = cell(&html, "lst_1");
+    assert_eq!(words, "Charizard ex Obsidian Flames 125 Raw \u{b7} Near Mint");
+    assert!(opens(&named, "lst_1"), "{named}");
+    // A listing that is gone says so, with nothing to open.
+    let (words, gone) = cell(&html, "lst_2");
+    assert_eq!(words, "We can't find this listing");
+    assert!(!gone.contains("<a"), "{gone}");
+
+    let (_, _, html) = pilot.send(get(&format!("{page}?after=lst_2"), Some("pricer"))).await;
+    assert_eq!(cell(&html, "lst_3").0, "Umbreon VMAX Graded \u{b7} PSA \u{b7} Gem Mint 10");
+    // Without a name it still opens, and does not claim the listing is gone.
+    for listing in ["lst_4", "lst_5"] {
+        let (words, unnamed) = cell(&html, listing);
+        assert_eq!(words, "Listing name unavailable");
+        assert!(opens(&unnamed, listing), "{unnamed}");
+    }
+    let (_, _, html) = pilot.send(get(&format!("{page}?filter=domain-no-op"), Some("pricer"))).await;
+    let (words, before) = cell(&html, "lst_1");
+    assert_eq!(words, "Listing name unavailable", "an API that does not send names yet");
+    assert!(opens(&before, "lst_1"), "{before}");
 }
 
 #[tokio::test]

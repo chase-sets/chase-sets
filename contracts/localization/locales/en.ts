@@ -11043,6 +11043,8 @@ export const englishTranslations = {
   "pricing.features.repricingPolicies.ui.activity.filters.label": "Filter activity",
   "pricing.features.repricingPolicies.ui.activity.frozen": "Prices held · {count} listings",
   "pricing.features.repricingPolicies.ui.activity.frozen.until": "Resumes {frozenUntil}",
+  "pricing.features.repricingPolicies.ui.activity.listing.missing": "We can't find this listing",
+  "pricing.features.repricingPolicies.ui.activity.listing.unnamed": "Listing name unavailable",
   "pricing.features.repricingPolicies.ui.activity.marketSource.chaseSets": "Chase Sets market data",
   "pricing.features.repricingPolicies.ui.activity.marketSource.sellerTcgplayer": "Your TCGplayer market prices",
   "pricing.features.repricingPolicies.ui.activity.more": "Show more activity",

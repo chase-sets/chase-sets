@@ -690,6 +690,7 @@ async function panels(width, theme) {
     ["repricing", "pricer", "/account/desk/repricing"],
     ["repricing-create", "pricer", "/account/desk/repricing?create=1"],
     ["repricing-policy", "pricer", "/account/desk/repricing/pol_1"],
+    ["repricing-activity", "pricer", "/account/desk/repricing/pol_1", "Charizard ex"],
     ["repricing-suggestions", "pricer", "/account/repricing"],
     ["repricing-file", "lister", "/account/bulk-reprice"],
     ["repricing-file-done", "lister", "/account/bulk-reprice?jobId=job_done"],
