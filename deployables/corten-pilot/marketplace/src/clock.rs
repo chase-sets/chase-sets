@@ -153,9 +153,10 @@ impl Clock {
     }
 }
 
-/// The zone a page says it was drawn in, from a request's address.
+/// The zone a page says it was drawn in, from its live stream's address. A page's own address can't
+/// name one: a link would then choose the zone its reader sees a deadline in.
 fn drawn_in(address: &str) -> Option<&'static TimeZone> {
-    let (_, query) = address.split_once('?')?;
+    let (_, query) = address.split_once('?').filter(|(path, _)| path.ends_with("/live"))?;
     let value = query.split('&').find_map(|field| field.strip_prefix(DRAWN_IN)?.strip_prefix('='))?;
     named(&percent_decode_str(value).decode_utf8().ok()?)
 }
@@ -241,6 +242,21 @@ mod tests {
         assert_eq!(Clock { told: true, ..chicago }.keep("/live".into()), "/live");
         for unknown in ["/live", "/live?clocks=UTC", "/live?clock=", "/live?clock=Mars%2FOlympus", "/live?clock=%FF"] {
             assert!(drawn_in(unknown).is_none(), "{unknown}");
+        }
+    }
+
+    #[test]
+    fn a_link_to_a_page_cannot_choose_its_readers_zone() {
+        for page in ["/account/orders?clock=Pacific%2FKiritimati", "/?clock=UTC", "/account/offers?page=/live&clock=UTC"] {
+            assert!(drawn_in(page).is_none(), "{page}");
+        }
+    }
+
+    #[test]
+    fn a_zone_is_kept_once_however_its_name_is_written() {
+        let kept = named("America/Chicago").unwrap();
+        for written in ["america/chicago", "AMERICA/CHICAGO"] {
+            assert!(std::ptr::eq(kept, named(written).unwrap()), "{written}");
         }
     }
 
