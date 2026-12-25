@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import { lastFailureMessages, lastFailureText } from "../src/last-failure";
 import {
   catalogFailureMessages,
   catalogFailures,
@@ -71,6 +72,30 @@ describe("platform-popup-view", () => {
       detail: null,
       canPair: true,
     });
+  });
+
+  it("says what the extension could not finish last and when, in words, only while paired", () => {
+    const at = "2026-10-07T12:00:00.000Z";
+    const when = new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    for (const [kind, message] of Object.entries(lastFailureMessages)) {
+      expect(message).not.toMatch(/[_{}\u2014]|error|code|\d{3}/i);
+      const lastFailure = lastFailureText({ kind, at });
+      expect(sellerView({ ok: true, status: { state: "paired-idle" }, lastFailure })).toEqual({
+        state: "Paired",
+        detail: `Last problem, ${when}: ${message}`,
+        canPair: false,
+      });
+      expect(sellerView({ ok: true, status: { state: "paused" }, lastFailure }).detail).toBeNull();
+      // A pairing given no work comes first.
+      expect(sellerView({ ok: true, status: { state: "paired-idle", workRefused: true }, lastFailure })).toEqual({
+        ...workRefusedView,
+        canPair: true,
+      });
+    }
+    for (const lastFailure of [undefined, null, 7, { kind: "stopped", at }])
+      expect(sellerView({ ok: true, status: { state: "paired-idle" }, lastFailure }).detail).toBeNull();
+    for (const value of [undefined, null, "stopped", {}, { kind: "toString", at }, { kind: "stopped", at: "later" }])
+      expect(lastFailureText(value)).toBeNull();
   });
 
   it("sizes the frame to the page's content within the popup's bounds", () => {

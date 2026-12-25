@@ -1,5 +1,6 @@
 import { IDBObjectStore } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { OperationProtocolError } from "../domain/operation-protocol";
 import { coordinatorFixture } from "./coordinator-test-support";
 
 afterEach(() => vi.restoreAllMocks());
@@ -44,7 +45,8 @@ describe("connector-coordinator-fencing-interleavings", () => {
   );
   it("two workers reading the same prepared revision have one dispatch winner", async () => {
     const f = await coordinatorFixture();
-    f.prepare.mockRejectedValueOnce(new Error("synthetic-pre-dispatch-crash"));
+    // Interrupted, not failed: a preparation that fails hands its work back.
+    f.prepare.mockRejectedValueOnce(new OperationProtocolError("stale-fence"));
     await f.coordinator().coordinate(f.input);
     expect((await f.journal.read(f.input.connectionId)).members[0].state).toBe("prepared");
     let waiting = 0;
