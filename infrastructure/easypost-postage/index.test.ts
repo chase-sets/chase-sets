@@ -951,6 +951,19 @@ describe("EasyPost postage adapter", () => {
       });
     });
 
+    it("never waits without an end to read a shipment", async () => {
+      const waits: boolean[] = [];
+      const provider = createEasyPostPostageLabelProvider({
+        apiKey: "EZTK",
+        fetch: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+          waits.push(init?.signal instanceof AbortSignal);
+          return Response.json({ id: "shp_1", mode: "test" });
+        }) as typeof globalThis.fetch,
+      });
+      await expect(provider.retrieveUspsShipment!({ providerShipmentId: "shp_1" })).resolves.toBeNull();
+      expect(waits).toEqual([true]);
+    });
+
     describe("refunds", () => {
       /** One shipment whose refund stands as `status` says, answering each POST as given. */
       function refunding(answers: (() => Response)[], status: { now: string | null } = { now: null }) {

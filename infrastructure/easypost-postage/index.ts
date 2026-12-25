@@ -699,7 +699,7 @@ export function createEasyPostPostageLabelProvider(
     async retrieveUspsShipment(request) {
       const shipment = await easyPostRequest<EasyPostShipment>(
         `/shipments/${encodeURIComponent(request.providerShipmentId)}`,
-        { method: "GET" },
+        { method: "GET", signal: recoveryTimeout() },
       );
       return shipment.postage_label ? mapBoughtShipment(shipment, providerMode) : null;
     },
