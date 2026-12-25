@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createAggregateCommandHandler,
-  createAggregateRepository,
   createPassthroughDomainEventCodec,
   type DomainEvent,
 } from "@chase-sets/event-core";
@@ -11,7 +10,11 @@ import {
   type PgTransactionalPool,
 } from "@chase-sets/event-core-postgres";
 import { bootstrapContextDatabase } from "./schema";
-import { createProjectionAwarePool, runInProjectionDbContext, withProjectionTransaction } from "./projection-transactions";
+import {
+  createProjectionAwarePool,
+  runInProjectionDbContext,
+  withProjectionTransaction,
+} from "./projection-transactions";
 import {
   closeMultiContextTestPools,
   createAccountUserTestRequestContext,
@@ -49,24 +52,20 @@ describeDb("aggregate snapshots of commands run by a projection handler", () => 
   });
 
   function createIncrement(db: PgTransactionalPool) {
-    const evolve = (state: number, event: Incremented) => state + event.data.by;
-    const handle = createAggregateCommandHandler<number, { by: number }, Incremented>({
-      repository: createAggregateRepository<number, Incremented>({
-        eventStore: createPostgresEventStore({ pool: db }),
-        codec: createPassthroughDomainEventCodec<Incremented>(),
-        initialState: () => 0,
-        evolve,
-        snapshots: {
-          store: createPostgresAggregateSnapshotStore<number>({ db }),
-          schemaVersion: 1,
-          everyNEvents: 1,
-          onSnapshotWriteFailed,
-        },
-      }),
+    const { commandHandler } = createAggregateCommandHandler<number, { by: number }, Incremented>({
+      eventStore: createPostgresEventStore({ pool: db }),
+      codec: createPassthroughDomainEventCodec<Incremented>(),
+      initialState: () => 0,
+      evolve: (state, event) => state + event.data.by,
       decide: (_state, command) => [{ type: "counter.incremented", data: { by: command.by } }],
-      evolve,
+      snapshots: {
+        store: createPostgresAggregateSnapshotStore<number>({ db }),
+        schemaVersion: 1,
+        everyNEvents: 1,
+        onSnapshotWriteFailed,
+      },
     });
-    return (by: number) => handle({ streamId, command: { by }, context });
+    return (by: number) => commandHandler({ streamId, command: { by }, context });
   }
 
   const refuseSnapshots = () =>
@@ -83,6 +82,13 @@ describeDb("aggregate snapshots of commands run by a projection handler", () => 
         "SELECT stream_version::text, state FROM event_store_aggregate_snapshots",
       )
     ).rows;
+
+  /** A state saved for the undone version 2 would keep the next command's own version 2 out. */
+  const expectOnlyCommittedStateSaved = async () => {
+    expect(await eventCount()).toBe(1);
+    await createIncrement(pools.ordering)(5);
+    await vi.waitFor(async () => expect(await snapshots()).toEqual([{ stream_version: "2", state: 15 }]));
+  };
 
   it("lets the handler go on and commit when the snapshot is refused", async () => {
     await refuseSnapshots();
@@ -124,21 +130,24 @@ describeDb("aggregate snapshots of commands run by a projection handler", () => 
     expect(onSnapshotWriteFailed).not.toHaveBeenCalled();
   });
 
-  it.each(["the transaction", "a savepoint"])("saves nothing for a command undone by rolling back %s", async (scope) => {
-    await inHandler(async (db) => {
-      const client = await db.connect();
-      await client.query("BEGIN");
-      await createIncrement(db)(1);
-      if (scope === "the transaction") throw new Error("handler failed");
-      await client.query("ROLLBACK");
-    }).catch((error: Error) => expect(error.message).toBe("handler failed"));
+  it.each(["the transaction", "a savepoint"])(
+    "saves nothing for a command undone by rolling back %s",
+    async (scope) => {
+      await createIncrement(pools.ordering)(10);
+      await inHandler(async (db) => {
+        const client = await db.connect();
+        await client.query("BEGIN");
+        await createIncrement(db)(1);
+        if (scope === "the transaction") throw new Error("handler failed");
+        await client.query("ROLLBACK");
+      }).catch((error: Error) => expect(error.message).toBe("handler failed"));
 
-    // A state wrongly saved for the undone version 1 would keep this command's own version 1 out.
-    await createIncrement(pools.ordering)(5);
-    await vi.waitFor(async () => expect(await snapshots()).toEqual([{ stream_version: "1", state: 5 }]));
-  });
+      await expectOnlyCommittedStateSaved();
+    },
+  );
 
   it("saves nothing when only an inner projection transaction finished", async () => {
+    await createIncrement(pools.ordering)(10);
     await expect(
       inHandler(async (db) => {
         await withProjectionTransaction(db, undefined, (inner) =>
@@ -148,18 +157,16 @@ describeDb("aggregate snapshots of commands run by a projection handler", () => 
       }),
     ).rejects.toThrow("outer handler failed");
 
-    await createIncrement(pools.ordering)(5);
-    await vi.waitFor(async () => expect(await snapshots()).toEqual([{ stream_version: "1", state: 5 }]));
+    await expectOnlyCommittedStateSaved();
   });
 
   it("saves nothing when COMMIT ends an already failed transaction", async () => {
+    await createIncrement(pools.ordering)(10);
     await inHandler(async (db) => {
       await createIncrement(db)(1);
       await db.query("SELECT 1 / 0").catch(() => undefined);
     });
 
-    expect(await eventCount()).toBe(0);
-    await createIncrement(pools.ordering)(5);
-    await vi.waitFor(async () => expect(await snapshots()).toEqual([{ stream_version: "1", state: 5 }]));
+    await expectOnlyCommittedStateSaved();
   });
 });

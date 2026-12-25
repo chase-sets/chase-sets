@@ -237,7 +237,7 @@ async function runProjectionTransaction<T>(
     const commit = await abortGate.run(() => originalQuery("COMMIT"));
     committed = true;
     // PostgreSQL answers COMMIT with ROLLBACK, not an error, when a swallowed failure had already ended the transaction.
-    if ((commit as Readonly<{ command?: string }>).command === "ROLLBACK") afterCommit.clear();
+    if ((commit as Readonly<{ command?: string }> | undefined)?.command === "ROLLBACK") afterCommit.clear();
     recordAppendAdvisoryLockHold("committed");
     return result;
   } catch (error) {
