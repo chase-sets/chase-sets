@@ -25773,6 +25773,7 @@ async fn the_confirmation_waits_for_its_write_and_says_when_it_was_not_saved() {
     assert!(!page.contains("Sale confirmed") && !page.contains("Listings published"), "{page}");
     assert!(page.contains("Back to Sell List"), "{page}");
     assert!(!page.contains("View sales") && !page.contains("Next steps"), "nothing follows from it: {page}");
+    assert!(page.contains("Your items") && !page.contains("Confirmed items"), "nothing was confirmed: {page}");
 
     let (status, headers, _) = pilot.send(get("/checkout/sell/session/chk_none/confirmation", Some("trader"))).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
