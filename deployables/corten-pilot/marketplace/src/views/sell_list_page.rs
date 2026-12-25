@@ -12,7 +12,7 @@
 //! One column on a phone with the expected payout and Continue in a bar at the bottom; the cards
 //! two across from 40rem, the summary beside them from 64rem.
 use corten::{
-    i18n::{Currency, DateStyle, Decimal, TimeStyle, parse_timestamp},
+    i18n::{Currency, Decimal},
     prelude::*,
 };
 use platform::{
@@ -32,6 +32,7 @@ use crate::{
     api::{ListingEvidence, OfferReview, SellListConfirmation, SellTerms},
     app::url,
     cart_attempt::State as Attempted,
+    clock::Clock,
     listing_new::USD,
     sell_list::{
         AttemptNotice, Declined, Line, LineForm, LineReadiness, Merged, Pick, ReadinessDetail, ReadinessLabel, Recovery,
@@ -203,13 +204,9 @@ pub(crate) fn status(t: SellListMsg, status: &str) -> String {
         .join(" ")
 }
 
-fn date_time(t: SellListMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
-}
-
 /// The page.
 #[component(css)]
-pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) -> impl Render {
+pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen) -> impl Render {
     let desk = screen.surface == Surface::DeskOffers;
     let back = format!("{}?registrationReturn=seller-checkout", url::SellList::PATH);
     let register = crate::register::href(&back);
@@ -300,10 +297,10 @@ pub fn SellListPage<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen) ->
                 <p class={Row}><a class={primary()} href={url::Search::PATH}>{t.page_browse_products()}</a></p>
             </EmptyState>
         } else {
-            <Review t={t} p={p} screen={screen} continue_label={continue_label} />
+            <Review t={t} p={p} clock={clock} screen={screen} continue_label={continue_label} />
         }
         if let Some(confirmation) = &screen.confirmation {
-            <ConfirmationPanel t={t} confirmation={confirmation} />
+            <ConfirmationPanel t={t} clock={clock} confirmation={confirmation} />
         }
     }
 }
@@ -354,7 +351,7 @@ fn AttemptBanner<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, attem
 
 /// The lines, the readiness and the summary.
 #[component(css = SellListPage)]
-fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_label: &'a str) -> impl Render {
+fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen, continue_label: &'a str) -> impl Render {
     let totals = screen.totals();
     let blocked = screen.blocked();
     let (recovery_href, recovery) = screen.recovery();
@@ -448,7 +445,7 @@ fn Review<'a>(t: SellListMsg, p: Pilot, screen: &'a SellListScreen, continue_lab
                     <h2 id="sell-list-items-title" class={PartTitle}>{t.page_review_items()}</h2>
                     <ul class={Cards}>
                         for line in &screen.lines {
-                            <LineCard t={t} p={p} line={line} surface={screen.surface} selectable={screen.account} held={held} />
+                            <LineCard t={t} p={p} clock={clock} line={line} surface={screen.surface} selectable={screen.account} held={held} />
                         }
                     </ul>
                 </section>
@@ -618,7 +615,15 @@ fn Summary<'a>(
 
 /// A line's card: what it is, what it needs, and its actions: its offers and terms folded, then Remove.
 #[component(css = SellListPage)]
-fn LineCard<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, selectable: bool, held: bool) -> impl Render {
+fn LineCard<'a>(
+    t: SellListMsg,
+    p: Pilot,
+    clock: Clock,
+    line: &'a Line,
+    surface: Surface,
+    selectable: bool,
+    held: bool,
+) -> impl Render {
     let row = &line.row;
     let ready = &line.readiness;
     let best = line.best();
@@ -780,7 +785,7 @@ fn LineCard<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, sele
                             </ul>
                         }
                         if let Some(review) = &line.offer_review {
-                            <OfferTerms t={t} p={p} review={review} quantity={row.quantity} />
+                            <OfferTerms t={t} p={p} clock={clock} review={review} quantity={row.quantity} />
                             if let Some(evidence) = &review.evidence {
                                 <Evidence t={t} p={p} evidence={evidence.as_ref()} surface={surface} held={held} />
                             }
@@ -853,7 +858,7 @@ fn PickOption<'a>(t: SellListMsg, pick: &'a Pick, selectable: bool) -> impl Rend
 /// A selected offer's terms: the standard terms beside the seller's, and the estimated payout's
 /// facts (marketplace's `TermsComparison` and `SellListTermsReferenceInfo`).
 #[component(css = SellListPage)]
-fn OfferTerms<'a>(t: SellListMsg, p: Pilot, review: &'a OfferReview, quantity: u64) -> impl Render {
+fn OfferTerms<'a>(t: SellListMsg, p: Pilot, clock: Clock, review: &'a OfferReview, quantity: u64) -> impl Render {
     let standard = review.comparison.as_ref().and_then(|c| c.standard_preview.as_ref());
     let shown = review.terms.as_ref().or(standard);
     html! {
@@ -885,7 +890,7 @@ fn OfferTerms<'a>(t: SellListMsg, p: Pilot, review: &'a OfferReview, quantity: u
                     }
                 </div>
             </div>
-            <Payout t={t} p={p} review={review} terms={terms} quantity={quantity} />
+            <Payout t={t} p={p} clock={clock} review={review} terms={terms} quantity={quantity} />
         }
     }
 }
@@ -913,12 +918,19 @@ fn TermsFacts<'a>(t: SellListMsg, terms: &'a SellTerms) -> impl Render {
 /// What the seller gets for the line's quantity, with its facts, and the comparison with the
 /// standard estimate after registration.
 #[component(css = SellListPage)]
-fn Payout<'a>(t: SellListMsg, p: Pilot, review: &'a OfferReview, terms: &'a SellTerms, quantity: u64) -> impl Render {
+fn Payout<'a>(
+    t: SellListMsg,
+    p: Pilot,
+    clock: Clock,
+    review: &'a OfferReview,
+    terms: &'a SellTerms,
+    quantity: u64,
+) -> impl Render {
     let source = terms.source_label.clone().unwrap_or_else(|| {
         if terms.agreement_id.is_some() { t.page_seller_specific_terms() } else { t.page_standard_terms() }.to_owned()
     });
     let basis = times(Some(&terms.basis_amount), quantity);
-    let quoted = terms.resolved_at.as_deref().map_or_else(|| t.page_just_now().to_owned(), |at| date_time(t, at));
+    let quoted = terms.resolved_at.as_deref().map_or_else(|| t.page_just_now().to_owned(), |at| clock.moment(at));
     let comparison = review.comparison.as_ref();
     let standard = comparison.and_then(|c| c.standard_preview.as_ref());
     let final_terms = review.terms.as_ref();
@@ -1193,7 +1205,7 @@ fn ProductAction<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface,
 /// did not finish, and where to follow the sale. What happens after it (labels, payout) is the
 /// sale's own page's to say: the statuses recorded with it are never updated.
 #[component(css = SellListPage)]
-fn ConfirmationPanel<'a>(t: SellListMsg, confirmation: &'a SellListConfirmation) -> impl Render {
+fn ConfirmationPanel<'a>(t: SellListMsg, clock: Clock, confirmation: &'a SellListConfirmation) -> impl Render {
     let summary = &confirmation.handoff_summary;
     let counts = [
         (t.page_latest_confirmation_accepted_offers(), summary.accepted_offer_count),
@@ -1205,7 +1217,7 @@ fn ConfirmationPanel<'a>(t: SellListMsg, confirmation: &'a SellListConfirmation)
             <div class={Tight}>
                 <h2 id="sell-list-confirmation-title" class={PartTitle}>{t.page_latest_confirmation_title()}</h2>
                 <p class={Hint}>
-                    {support_reference(&confirmation.confirmation_id)} " · " {date_time(t, &confirmation.confirmed_at)}
+                    {support_reference(&confirmation.confirmation_id)} " · " {clock.moment(&confirmation.confirmed_at)}
                 </p>
             </div>
             <dl class={Facts}>

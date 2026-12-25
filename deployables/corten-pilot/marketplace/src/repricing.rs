@@ -61,6 +61,7 @@ use crate::{
     },
     app::{PRICING_MANAGE, Shared, sign_in, url},
     auth::{PricingManager, Viewer},
+    clock::Clock,
     repricing_body::{Op, Source, body_key, distinct, number, recognize},
     repricing_policy::{Revise, ReviseEditor, ReviseScreen},
     text::{Pilot, RepricingMsg},
@@ -617,6 +618,7 @@ async fn render(
     opened: Option<Revise>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let waiting = config.platform.caller(headers, config.proto, receipt.as_ref());
     let caller = config.platform.caller(headers, config.proto, None);
@@ -693,7 +695,7 @@ async fn render(
     };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_meta_title()} head={head}>
-            <views::RepricingPage t={t} p={req.t()} screen={&screen} />
+            <views::RepricingPage t={t} p={req.t()} clock={clock} screen={&screen} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
@@ -766,6 +768,7 @@ async fn answer_opened(
     revise: Revise,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let Some(script) = req.action() else {
         return render(req, viewer, config, headers, &Place::create(), None, Refused::None, Some(revise), status).await;
     };
@@ -774,7 +777,7 @@ async fn answer_opened(
         Err(_) => return sign_in(req),
     };
     let (t, p): (RepricingMsg, Pilot) = (req.t(), req.t());
-    script.patch_with_status(status, html! { <views::RepricingEditorSection t={t} p={p} part={&part} /> })
+    script.patch_with_status(status, html! { <views::RepricingEditorSection t={t} p={p} clock={clock} part={&part} /> })
 }
 
 /// A post of the create editor opened up: its controls over the body it drew, then what it asked.
@@ -1001,6 +1004,7 @@ pub(crate) async fn live(
     headers: HeaderMap,
     Params(route): Params<crate::app::url::repricing::RepricingDryRunLive<'_>>,
 ) -> LiveResponse {
+    let clock = Clock::of(&req);
     let (id, place) = (route.id, route.place);
     let (t, p): (RepricingMsg, Pilot) = (req.t(), req.t());
     let open = config
@@ -1053,7 +1057,7 @@ pub(crate) async fn live(
                     let current = editor.previewed_by(&run);
                     DryRunView { place: editor.place(Some(&run.dry_run_id)), run, traces, current, editor: RunEditor::Address }
                 };
-                let html = views::repricing_dry_run_part(t, p, &view).to_html();
+                let html = views::repricing_dry_run_part(clock, t, p, &view).to_html();
                 Some((corten::Fragment::new(html), finished))
             }
         })

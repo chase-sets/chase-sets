@@ -43,6 +43,7 @@ use crate::{
     app::{Shared, read_failed, sign_in, url},
     auth::{SupportMember, Viewer},
     cart_attempt::attempt_id,
+    clock::Clock,
     items::Raw,
     listing_new::first,
     support::{self, Recovery},
@@ -313,8 +314,9 @@ pub(crate) async fn page(
 }
 
 fn draw(req: &Req, viewer: &Viewer, screen: SupportListScreen, status: StatusCode) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: SupportMsg = req.t();
-    let view = html! { <views::SupportListPage t={t} screen={&screen} /> };
+    let view = html! { <views::SupportListPage t={t} clock={clock} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.list_route_support_marketplace()} head={()}>{view}</Layout>
     };

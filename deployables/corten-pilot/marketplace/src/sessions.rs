@@ -31,6 +31,7 @@ use crate::{
     api::{ApiError, SessionCalls as _, SessionRecord, SessionWrite},
     app::{Shared, read_failed, sign_in, url},
     auth::{SecurityOwner, Viewer},
+    clock::Clock,
     text::Pilot,
     views::{self, Layout},
 };
@@ -170,6 +171,7 @@ pub(crate) async fn list(
     headers: HeaderMap,
     Params(route): Params<crate::app::url::sessions::Sessions>,
 ) -> HtmlResult {
+    let clock = Clock::of(&req);
     let filters = route.filters;
     let caller = config.platform.caller(&headers, config.proto, None);
     let (limit, offset, status) = (filters.limit(), filters.offset(), filters.status());
@@ -181,7 +183,7 @@ pub(crate) async fn list(
     sessions.sort_by_key(|session| session.session_id != viewer.actor.session_id);
     let screen = ListScreen { sessions, status: status.map(str::to_owned), total, limit: limit.into(), offset: offset.into() };
     let p: Pilot = req.t();
-    let view = html! { <views::SessionsPage p={p} viewer={&viewer} screen={&screen} /> };
+    let view = html! { <views::SessionsPage p={p} clock={clock} viewer={&viewer} screen={&screen} /> };
     let title = p.account_pages_sessions_title();
     req.screen(&screen, html! { <Layout req={&req} viewer={Some(&viewer)} title={title} head={()}>{view}</Layout> })
 }
@@ -193,6 +195,7 @@ pub(crate) async fn page(
     headers: HeaderMap,
     Params(route): Params<crate::app::url::sessions::SessionPage<'_>>,
 ) -> HtmlResult {
+    let clock = Clock::of(&req);
     let (id, place) = (route.id, route.place);
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let caller = config.platform.caller(&headers, config.proto, receipt.as_ref());
@@ -215,7 +218,7 @@ pub(crate) async fn page(
             <ReadAgain after={std::time::Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::SessionPage p={p} viewer={&viewer} screen={&screen} /> };
+    let view = html! { <views::SessionPage p={p} clock={clock} viewer={&viewer} screen={&screen} /> };
     let title = p.account_pages_sessions_detail();
     req.screen(&screen, html! { <Layout req={&req} viewer={Some(&viewer)} title={title} head={head}>{view}</Layout> })
 }

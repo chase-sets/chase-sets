@@ -46,6 +46,7 @@ use crate::{
     api::{ApiError, LifecycleOutcome, OfferPolicyCalls as _, SubmittedOffer, SubmittedOfferCalls as _, SubmittedOffers},
     app::{LISTINGS_VIEW, OFFERS_MANAGE, Shared, read_failed, sign_in},
     auth::{OfferBuyer, Viewer},
+    clock::Clock,
     email_verification,
     items::Raw,
     market_following::{self, Following, Problem},
@@ -280,6 +281,7 @@ async fn render(
     step: Option<&Raw>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let mut offers = match read(config, headers, place.status(), receipt.as_ref()).await {
         Ok(offers) => offers,
         Err(error) => return read_failed(req, Some(viewer), error, None),
@@ -306,7 +308,7 @@ async fn render(
     let p: Pilot = req.t();
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={p.submitted_offers_route_title()} head={()}>
-            <views::SubmittedOffersPage t={req.t()} p={p} screen={&screen} back={views::to_account(viewer, p)} />
+            <views::SubmittedOffersPage t={req.t()} p={p} clock={clock} screen={&screen} back={views::to_account(viewer, p)} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }
@@ -425,6 +427,7 @@ pub(crate) async fn live(
     since: corten::LiveSince,
     Params(route): Params<crate::app::url::submitted_offers::SubmittedOffersLive>,
 ) -> LiveResponse {
+    let clock = Clock::of(&req);
     let place = route.place;
     let (t, p): (SubmittedOffersMsg, Pilot) = (req.t(), req.t());
     let (manage, change) = (may_follow(&viewer.actor), may_change(&viewer.actor));
@@ -473,7 +476,7 @@ pub(crate) async fn live(
                     managed: market_following::managed(&policies),
                     following: None,
                 };
-                let html = views::submitted_offers_live_parts(t, p, &screen).to_html();
+                let html = views::submitted_offers_live_parts(clock, t, p, &screen).to_html();
                 Some(match cursor {
                     Some(cursor) => corten::Fragment::new(html).cursor(cursor),
                     None => corten::Fragment::new(html),
@@ -527,6 +530,7 @@ async fn render_offer(
     step: Option<&Raw>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let p: Pilot = req.t();
     let mut offer = match read_offer(config, headers, id, receipt.as_ref()).await {
         Ok(OfferRead::Found(offer)) => *offer,
@@ -575,7 +579,7 @@ async fn render_offer(
     let screen = OfferScreen { offer, manage, change, time_away, outcomes, refusal, managed, following };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={p.submitted_offers_offer_route_title()} head={()}>
-            <views::SubmittedOfferPage p={p} screen={&screen} />
+            <views::SubmittedOfferPage p={p} clock={clock} screen={&screen} />
         </Layout>
     };
     if status == StatusCode::OK { req.page(page) } else { req.page_with_status(status, page) }

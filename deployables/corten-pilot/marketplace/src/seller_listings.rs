@@ -43,6 +43,7 @@ use crate::{
     },
     app::{Shared, read_failed, sign_in, url},
     auth::{ListingManager, Viewer},
+    clock::Clock,
     listing_recovery::{self, Change, Next},
     text::{Pilot, SellerListingsMsg},
     views::{self, Layout},
@@ -334,6 +335,7 @@ async fn render(
     };
     let open_orders = open_orders.inspect_err(|error| tracing::warn!("the open order count read failed: {error}")).ok();
     let unsent = unsent && recovery.as_ref().is_some_and(|recovery| !recovery.not_saved());
+    let clock = Clock::of(req).in_zone(&zone);
     let screen = ListingsScreen {
         page: reads.page,
         fees: reads.fees,
@@ -352,7 +354,7 @@ async fn render(
     let t: SellerListingsMsg = req.t();
     let returning_to_settings = place.settings_action.is_some() || place.availability_action.is_some();
     let view = html! {
-        <views::SellerListingsPage t={t} p={req.t()} r={req.t()} screen={&screen} returning_to_settings={returning_to_settings} />
+        <views::SellerListingsPage t={t} p={req.t()} clock={clock} r={req.t()} screen={&screen} returning_to_settings={returning_to_settings} />
     };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_listings_marketplace()} head={()}>{view}</Layout>
@@ -728,6 +730,7 @@ pub(crate) async fn live(
     since: corten::LiveSince,
     Params(route): Params<crate::app::url::seller_listings::SellerListingsLive>,
 ) -> LiveResponse {
+    let clock = Clock::of(&req);
     let place = route.place;
     let (t, p): (SellerListingsMsg, Pilot) = (req.t(), req.t());
     let filters = Filters::read(&place);
@@ -754,7 +757,7 @@ pub(crate) async fn live(
                         return None;
                     }
                 };
-                let html = views::seller_listings_live_parts(t, p, &page, &fees, &filters).to_html();
+                let html = views::seller_listings_live_parts(clock, t, p, &page, &fees, &filters).to_html();
                 Some(match cursor {
                     Some(cursor) => corten::Fragment::new(html).cursor(cursor),
                     None => corten::Fragment::new(html),

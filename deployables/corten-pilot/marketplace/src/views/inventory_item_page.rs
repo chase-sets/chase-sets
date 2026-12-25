@@ -10,11 +10,7 @@
 //! beside the item, its holds and its ledger.
 use std::time::{Duration, SystemTime};
 
-use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-    view::Id,
-};
+use corten::{i18n::parse_timestamp, prelude::*, view::Id};
 use platform::{
     glyphs,
     surface::{Elevation, Surface},
@@ -35,6 +31,7 @@ use crate::{
     api::{Hold, LedgerEntry, segment, source_order},
     app::url,
     auth::Viewer,
+    clock::Clock,
     inventory_item::{AdjustInput, Drafts, HoldInput, ItemScreen, REASONS, ReleaseInput},
     recovery::{Check, Family},
     text::{InventoryMsg, Msg, Pilot},
@@ -102,11 +99,6 @@ fn kind(t: InventoryMsg, kind: &str) -> String {
         "restock-decision" => t.item_ledger_restock_decision().to_owned(),
         other => other.to_owned(),
     }
-}
-
-/// A time the API sent, as `formatDateTime` writes it; as sent when it is not one.
-fn when(t: InventoryMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
 }
 
 /// How long an active hold has left (`countdownLabel`), as of this answer.
@@ -196,6 +188,7 @@ fn amount(t: InventoryMsg, p: Pilot, entry: &LedgerEntry) -> Option<String> {
 pub fn InventoryItemPage<'a>(
     t: InventoryMsg,
     p: Pilot,
+    clock: Clock,
     m: Msg,
     viewer: &'a Viewer,
     screen: &'a ItemScreen,
@@ -293,12 +286,12 @@ pub fn InventoryItemPage<'a>(
                     } else {
                         <ul class={Holds}>
                             for hold in &screen.item.holds {
-                                <HoldCard t={t} p={p} m={m} viewer={viewer} screen={screen} hold={hold} drafts={drafts} />
+                                <HoldCard t={t} p={p} clock={clock} m={m} viewer={viewer} screen={screen} hold={hold} drafts={drafts} />
                             }
                         </ul>
                     }
                 </section>
-                <Ledger t={t} p={p} screen={screen} />
+                <Ledger t={t} p={p} clock={clock} screen={screen} />
             </div>
         </div>
     }
@@ -472,6 +465,7 @@ pub fn HoldForm<'a>(
 fn HoldCard<'a>(
     t: InventoryMsg,
     p: Pilot,
+    clock: Clock,
     m: Msg,
     viewer: &'a Viewer,
     screen: &'a ItemScreen,
@@ -510,7 +504,7 @@ fn HoldCard<'a>(
             if let Some(notes) = hold.notes.as_deref().filter(|n| !n.trim().is_empty()) {
                 <p>{notes}</p>
             }
-            <p class={Hint}>{format!("{}{}", t.item_created(), when(t, &hold.created_at))}</p>
+            <p class={Hint}>{format!("{}{}", t.item_created(), clock.moment(&hold.created_at))}</p>
             if let Some(order) = order {
                 <p class={Row}>
                     <a
@@ -565,7 +559,7 @@ pub fn ReleaseForm<'a>(
 /// The stock history: its kinds as links (All first), and the movements, each with how much it
 /// changed, why, when and by whom.
 #[component(css = InventoryItemPage, js = InventoryItemPage)]
-fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render {
+fn Ledger<'a>(t: InventoryMsg, p: Pilot, clock: Clock, screen: &'a ItemScreen) -> impl Render {
     let (filter, row, timeline, empty) = refs();
     let id = screen.item.item.item_id.as_str();
     let selected = screen.place.kind();
@@ -632,7 +626,7 @@ fn Ledger<'a>(t: InventoryMsg, p: Pilot, screen: &'a ItemScreen) -> impl Render 
                                 <p class={Why}>{line}</p>
                             }
                             <p class={(Row, Hint)}>
-                                <span>{when(t, &entry.occurred_at)}</span>
+                                <span>{clock.moment(&entry.occurred_at)}</span>
                                 <span>{if entry.actor == "seller" { t.item_actor_seller() } else { t.item_actor_system() }}</span>
                             </p>
                             if let Some(order) = source_order(entry.source_ref.as_ref()) {

@@ -11,10 +11,7 @@
 //! money, its support cases and its review. From 64rem the money and the address stand beside the
 //! rest. Every action is a link or a form; Cancel asks first in a dialog its button opens
 //! (`command`), without a script.
-use corten::{
-    i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::{i18n::Currency, prelude::*};
 use platform::{
     buttons::{destructive, ghost, outline, primary},
     glyphs,
@@ -38,6 +35,7 @@ use super::{
 };
 use crate::{
     api::{InventorySyncHold, MoneyTimeline, OrderCard, OrderDetail, OrderLine, ReviewOpportunity, Side, SupportCase},
+    clock::Clock,
     orders::{ListScreen, OrderScreen, cancel_href, list_href},
     text::{OrdersMsg, Pilot, pilot},
 };
@@ -52,15 +50,6 @@ fn money(t: OrdersMsg, amount: &str, currency: &str) -> String {
 
 fn usd(t: OrdersMsg, amount: &str) -> String {
     money(t, amount, "USD")
-}
-
-/// A time the API sent (ISO 8601), as `formatDateTime` writes it; as sent when it is not one.
-fn date_time(t: OrdersMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
-}
-
-fn date(t: OrdersMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date(at, DateStyle::Medium).to_string())
 }
 
 /// A status's badge tone (`statusTone`).
@@ -130,7 +119,7 @@ fn InventoryHold<'a>(hold: &'a InventorySyncHold) -> impl Render {
 
 /// The list (`OrderingOrderListPage`).
 #[component(css = OrderPage)]
-pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
+pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, clock: Clock, screen: &'a ListScreen) -> impl Render {
     let side = screen.side;
     let (title, eyebrow, description, all) = match side {
         Side::Buyer => (
@@ -207,7 +196,7 @@ pub fn OrderList<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Ren
                 } else {
                     <ul class={Cards}>
                         for order in &orders.items {
-                            <li><OrderCardView t={t} p={p} side={side} order={order} /></li>
+                            <li><OrderCardView t={t} p={p} clock={clock} side={side} order={order} /></li>
                         }
                     </ul>
                 }
@@ -264,12 +253,12 @@ fn NoOrders<'a>(t: OrdersMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
 
 /// An order in the list: its items, kind, date and reference, status, numbers and Open order.
 #[component(css = OrderPage)]
-fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, side: Side, order: &'a OrderCard) -> impl Render {
+fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, clock: Clock, side: Side, order: &'a OrderCard) -> impl Render {
     let (kind, glyph) = match side {
         Side::Buyer => (t.list_kind_purchase(), glyphs::BAG),
         Side::Seller => (t.list_kind_sale(), glyphs::TAG),
     };
-    let caption = [kind.to_owned(), date(t, &order.created_at), order.display_reference.clone()]
+    let caption = [kind.to_owned(), clock.day(&order.created_at), order.display_reference.clone()]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
@@ -469,7 +458,7 @@ pub struct CancelDialogId;
 
 /// An order's page, or, while a read after a write has not caught up, that it is on its way.
 #[component(css)]
-pub fn OrderPage<'a>(t: OrdersMsg, p: Pilot, screen: &'a OrderScreen) -> impl Render {
+pub fn OrderPage<'a>(t: OrdersMsg, p: Pilot, clock: Clock, screen: &'a OrderScreen) -> impl Render {
     let href = list_href(screen.side, crate::orders::Paging::default());
     let (back, pending) = match screen.side {
         Side::Buyer => (t.list_all_purchases(), p.orders_purchase_pending()),
@@ -479,7 +468,7 @@ pub fn OrderPage<'a>(t: OrdersMsg, p: Pilot, screen: &'a OrderScreen) -> impl Re
         <div class={Page}>
             <p><a class={Back} href={&href}>{back}</a></p>
             if let Some(order) = &screen.order {
-                <OrderView t={t} p={p} facts={Known::of(screen, order)} notice={screen.notice.as_deref()} />
+                <OrderView t={t} p={p} clock={clock} facts={Known::of(screen, order)} notice={screen.notice.as_deref()} />
             } else {
                 <div role="status">
                     <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}><p>{pending}</p></Alert>
@@ -491,7 +480,7 @@ pub fn OrderPage<'a>(t: OrdersMsg, p: Pilot, screen: &'a OrderScreen) -> impl Re
 
 /// The order: who it is with, where it stands, then what it holds, costs and is sent to.
 #[component(css = OrderPage)]
-fn OrderView<'a>(t: OrdersMsg, p: Pilot, facts: Known<'a>, notice: Option<&'a str>) -> impl Render {
+fn OrderView<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: Known<'a>, notice: Option<&'a str>) -> impl Render {
     let order = facts.order;
     let label = match facts.side {
         Side::Buyer => t.detail_purchase(),
@@ -504,7 +493,7 @@ fn OrderView<'a>(t: OrdersMsg, p: Pilot, facts: Known<'a>, notice: Option<&'a st
         })
         .to_string();
     let name = facts.counterparty();
-    let placed = (!order.created_at.is_empty()).then(|| date(t, &order.created_at));
+    let placed = (!order.created_at.is_empty()).then(|| clock.day(&order.created_at));
     let who = match (facts.side, &placed) {
         (Side::Buyer, Some(date)) => p.order_from_on(pilot::OrderFromOn { date, seller: name }).to_string(),
         (Side::Buyer, None) => p.order_from(name).to_string(),
@@ -512,7 +501,7 @@ fn OrderView<'a>(t: OrdersMsg, p: Pilot, facts: Known<'a>, notice: Option<&'a st
         (Side::Seller, None) => p.order_by(name).to_string(),
     };
     let review = review_state(order);
-    let events = if facts.side == Side::Buyer { events(t, order) } else { Vec::new() };
+    let events = if facts.side == Side::Buyer { events(clock, t, order) } else { Vec::new() };
     let more = review.is_some() || !events.is_empty() || !facts.cases().is_empty();
     html! {
         <header class={Heading}>
@@ -531,7 +520,7 @@ fn OrderView<'a>(t: OrdersMsg, p: Pilot, facts: Known<'a>, notice: Option<&'a st
                 <p>{message}</p>
             </Alert>
         }
-        <Now t={t} p={p} facts={facts} />
+        <Now t={t} p={p} clock={clock} facts={facts} />
         <div class={Columns}>
             <Items t={t} p={p} facts={facts} />
             <div class={Aside}>
@@ -579,9 +568,9 @@ fn OrderView<'a>(t: OrdersMsg, p: Pilot, facts: Known<'a>, notice: Option<&'a st
 }
 
 /// The headline and the sentence under it: what is happening, or what the reader does next.
-fn said(t: OrdersMsg, p: Pilot, facts: &Known<'_>) -> (String, Option<String>) {
+fn said(clock: Clock, t: OrdersMsg, p: Pilot, facts: &Known<'_>) -> (String, Option<String>) {
     let o = facts.order;
-    let deadline = o.payment_deadline_at.as_deref().map(|at| date_time(t, at));
+    let deadline = o.payment_deadline_at.as_deref().map(|at| clock.moment(at));
     let (headline, sentence): (&str, Option<String>) = match (facts.side, facts.state) {
         (Side::Buyer, State::Reserving) => (p.order_now_reserving(), Some(p.order_now_reserving_text().to_owned())),
         (Side::Buyer, State::AwaitingPayment) => (
@@ -605,7 +594,7 @@ fn said(t: OrdersMsg, p: Pilot, facts: &Known<'_>) -> (String, Option<String>) {
         }
         (Side::Buyer, State::Delivered) => {
             let at = o.delivery_summary.as_ref().and_then(|d| d.latest_delivered_at.as_deref());
-            (t.detail_delivered(), at.map(|at| p.order_now_delivered_on(date(t, at)).to_string()))
+            (t.detail_delivered(), at.map(|at| p.order_now_delivered_on(clock.day(at)).to_string()))
         }
         (Side::Seller, State::Reserving) => (p.order_now_sale_reserving(), Some(p.order_now_sale_wait().to_owned())),
         (Side::Seller, State::AwaitingPayment) => (
@@ -629,7 +618,7 @@ fn said(t: OrdersMsg, p: Pilot, facts: &Known<'_>) -> (String, Option<String>) {
             (p.order_now_sale_started(), Some(p.order_now_sale_started_text().to_owned()))
         }
         (side, State::Cancelled) => {
-            let when = o.cancelled_at.as_deref().map(|at| p.order_now_cancelled_on(date(t, at)).to_string());
+            let when = o.cancelled_at.as_deref().map(|at| p.order_now_cancelled_on(clock.day(at)).to_string());
             let then = match side {
                 Side::Buyer => p.order_now_cancelled_text(),
                 Side::Seller => p.order_now_sale_cancelled_text(),
@@ -643,10 +632,10 @@ fn said(t: OrdersMsg, p: Pilot, facts: &Known<'_>) -> (String, Option<String>) {
 
 /// Where the order stands: one headline, one sentence, what stands in the way and what can be done.
 #[component(css = OrderPage)]
-fn Now<'a>(t: OrdersMsg, p: Pilot, facts: &'a Known<'a>) -> impl Render {
+fn Now<'a>(t: OrdersMsg, p: Pilot, clock: Clock, facts: &'a Known<'a>) -> impl Render {
     let order = facts.order;
     let kind = facts.kind(t);
-    let (headline, sentence) = said(t, p, facts);
+    let (headline, sentence) = said(clock, t, p, facts);
     // Pay now needs orders.manage, as Payments' start does; a buyer without it is told why
     // instead of being sent to a refusal.
     let awaiting_payment = facts.awaiting_payment();
@@ -998,20 +987,20 @@ fn destination(p: Pilot, order: &OrderDetail) -> Vec<String> {
 }
 
 /// What happened to the buyer's money: paid, then each refund as it went.
-fn events(t: OrdersMsg, order: &OrderDetail) -> Vec<(&'static str, Option<String>, String)> {
+fn events(clock: Clock, t: OrdersMsg, order: &OrderDetail) -> Vec<(&'static str, Option<String>, String)> {
     let mut events = Vec::new();
     if let Some(paid) = &order.ready_for_fulfillment_at {
-        events.push((t.money_paid(), None, date_time(t, paid)));
+        events.push((t.money_paid(), None, clock.moment(paid)));
     }
     for refund in order.money_timeline.iter().flat_map(|m| &m.refunds) {
         let amount = refund.amount.as_deref().map(|a| money(t, a, &refund.currency_code));
-        events.push((t.money_refund_requested(), amount, date_time(t, &refund.requested_at)));
+        events.push((t.money_refund_requested(), amount, clock.moment(&refund.requested_at)));
         match (refund.status.as_str(), &refund.issued_at, &refund.failed_at) {
             ("issued", Some(at), _) => {
-                events.push((t.money_refund_issued(), Some(t.money_refund_issued_eta().to_owned()), date_time(t, at)))
+                events.push((t.money_refund_issued(), Some(t.money_refund_issued_eta().to_owned()), clock.moment(at)))
             }
             ("failed", _, Some(at)) => {
-                events.push((t.money_refund_failed(), Some(t.money_refund_failed_support().to_owned()), date_time(t, at)))
+                events.push((t.money_refund_failed(), Some(t.money_refund_failed_support().to_owned()), clock.moment(at)))
             }
             _ => {}
         }

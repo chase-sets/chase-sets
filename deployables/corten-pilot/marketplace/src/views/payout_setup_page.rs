@@ -5,10 +5,7 @@
 //! Stripe's components (`ConnectSurface`, `connect_surface.js`) say they are loading, then show
 //! Stripe's form, or why it could not load; its messages load without a word and say only when they
 //! could not. One column at every width, as wide as Stripe's form reads well.
-use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::prelude::*;
 use platform::ui::{
     alert::{Alert, AlertEmphasis, AlertVariant},
     badge::{Badge, BadgeEmphasis, BadgeTone},
@@ -18,13 +15,10 @@ use platform::ui::{
 use crate::{
     api::{ConnectSession, RequirementGroup, SetupStep},
     app::url,
+    clock::Clock,
     payout_setup::{Mode, Place, REFRESH, SetupForm, SetupScreen, Which},
     text::{MoneyMsg, Pilot},
 };
-
-fn date_time(t: MoneyMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())
-}
 
 /// What the page's one status says, and the link that goes with it.
 struct Standing {
@@ -113,7 +107,7 @@ fn step(p: Pilot, step: &SetupStep) -> (String, &'static str, BadgeTone) {
 
 /// The page.
 #[component(css)]
-pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> impl Render {
+pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a SetupScreen) -> impl Render {
     let readiness = &screen.readiness;
     let standing = standing(p, screen);
     let started = !matches!(readiness.status.as_str(), "ready" | "not-started");
@@ -128,7 +122,7 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> im
     };
     let (checked, check) = readiness.updated_at.as_deref().map_or_else(
         || (p.payout_account_never_checked().to_owned(), p.payout_account_check_now()),
-        |at| (p.payout_account_last_checked(&date_time(t, at)).to_string(), p.payout_account_check_again()),
+        |at| (p.payout_account_last_checked(&clock.moment(at)).to_string(), p.payout_account_check_again()),
     );
     let f = SetupForm::FIELDS;
     html! {
@@ -229,7 +223,7 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, screen: &'a SetupScreen) -> im
                 <section class={Part} aria-labelledby="payout-needed-title">
                     <h2 id="payout-needed-title" class={PartTitle}>{p.payout_account_needed_title()}</h2>
                     if let Some(deadline) = &readiness.requirements_deadline {
-                        <p class={Strong}>{p.payout_account_needed_deadline(&date_time(t, deadline))}</p>
+                        <p class={Strong}>{p.payout_account_needed_deadline(&clock.moment(deadline))}</p>
                     }
                     <Groups p={p} groups={needed} />
                 </section>

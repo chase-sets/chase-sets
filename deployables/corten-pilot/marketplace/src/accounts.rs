@@ -32,6 +32,7 @@ use crate::{
     api::{Caller, Discovery as _, ListingReport, Marketplace as _, MetricsChips, PublicAccount},
     app::{Shared, marketplace_origin, sign_in_at, url},
     auth::Session,
+    clock::Clock,
     items::Raw,
     marketplace_attempt::{self, Locked},
     reviews::ReportInput,
@@ -207,6 +208,7 @@ pub(crate) async fn live(
     since: corten::LiveSince,
     Params(route): Params<crate::app::url::accounts::AccountLive<'_>>,
 ) -> LiveResponse {
+    let clock = Clock::of(&req);
     let (t, p): (AccountMsg, Pilot) = (req.t(), req.t());
     let id = route.id.to_owned();
     let topic = format!("public-account:{id}");
@@ -232,7 +234,7 @@ pub(crate) async fn live(
                     }
                 };
                 let ends = account.as_ref().is_none_or(|a| a.status != "active");
-                let html = views::account_live_parts(t, p, account.as_ref()).to_html();
+                let html = views::account_live_parts(clock, t, p, account.as_ref()).to_html();
                 let part = match cursor {
                     Some(cursor) => corten::Fragment::new(html).cursor(cursor),
                     None => corten::Fragment::new(html),
@@ -279,6 +281,7 @@ async fn chips(caller: &Caller<'_>, account: &PublicAccount) -> Option<MetricsCh
 
 /// The page, with what happened to a form it was sent from.
 fn render(req: &Req, session: Option<&Session>, screen: &AccountScreen, status: StatusCode) -> HtmlResult {
+    let clock = Clock::of(req);
     let t: AccountMsg = req.t();
     let (p, reviews): (Pilot, ReviewsMsg) = (req.t(), req.t());
     let account = &screen.account;
@@ -307,7 +310,7 @@ fn render(req: &Req, session: Option<&Session>, screen: &AccountScreen, status: 
         status,
         html! {
             <views::Layout req={req} viewer={viewer} title={&title} head={head}>
-                <views::AccountPage t={t} reviews={reviews} p={p} screen={screen} />
+                <views::AccountPage t={t} reviews={reviews} p={p} clock={clock} screen={screen} />
             </views::Layout>
         },
     )

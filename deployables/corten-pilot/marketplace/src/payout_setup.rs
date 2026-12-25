@@ -35,6 +35,7 @@ use crate::{
     api::{AccountCalls as _, ApiError, ConnectSession, MoneyCalls as _, PayoutReadiness, PayoutSetupProgress, RequirementGroup},
     app::{PAYOUTS_SETUP, Shared, read_failed, sign_in, url},
     auth::{PayoutSetter, Viewer},
+    clock::Clock,
     sign_in::destination,
     text::Pilot,
     views::{self, Layout},
@@ -175,6 +176,7 @@ async fn render(
     error: Option<String>,
     status: StatusCode,
 ) -> HtmlResult {
+    let clock = Clock::of(req);
     let receipt = Receipt::from_param(place.after_write.as_deref());
     let caller = config.platform.caller(headers, config.proto, receipt.as_ref());
     let (readiness, progress) = tokio::join!(caller.payout_readiness(), caller.payout_setup_progress());
@@ -199,7 +201,7 @@ async fn render(
         progress,
     };
     let p: Pilot = req.t();
-    let view = html! { <views::PayoutSetupPage t={req.t()} p={p} screen={&screen} /> };
+    let view = html! { <views::PayoutSetupPage t={req.t()} p={p} clock={clock} screen={&screen} /> };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={p.payout_account_title()} head={()}>
             {view}

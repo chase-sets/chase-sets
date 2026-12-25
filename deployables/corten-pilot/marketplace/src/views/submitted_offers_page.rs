@@ -9,7 +9,7 @@
 //!
 //! An offer's page: where it stands and the next step, then what was offered.
 use corten::{
-    i18n::{Currency, DateStyle, Decimal, parse_timestamp},
+    i18n::{Currency, Decimal},
     prelude::*,
 };
 use platform::{
@@ -33,6 +33,7 @@ use super::{
 use crate::{
     api::{LifecycleOutcome, OfferStatusCounts, SubmittedOffer},
     app::url,
+    clock::Clock,
     submitted_offers::{LifecycleForm, OfferPlace, OfferScreen, OffersScreen, Place, STATUSES, actions},
     text::{Pilot, SubmittedOffersMsg, pilot},
 };
@@ -85,10 +86,6 @@ fn item_total(p: Pilot, offer: &SubmittedOffer) -> Option<String> {
     let each = platform::money::cents(&offer.price_amount)?;
     let quantity = i64::try_from(offer.quantity_requested).ok().filter(|q| *q > 1)?;
     Some(p.money(Decimal::new(i128::from(each.checked_mul(quantity)?), 2), currency).to_string())
-}
-
-fn date(p: Pilot, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| p.date(at, DateStyle::Medium).to_string())
 }
 
 /// A status's word; an unknown one as the API sent it.
@@ -180,6 +177,7 @@ impl Standing {
 pub fn SubmittedOffersPage<'a>(
     t: SubmittedOffersMsg,
     p: Pilot,
+    clock: Clock,
     screen: &'a OffersScreen,
     back: Option<(String, &'static str)>,
 ) -> impl Render {
@@ -196,9 +194,9 @@ pub fn SubmittedOffersPage<'a>(
         }
         <Filters t={t} screen={screen} />
         if screen.change {
-            <OffersForm t={t} p={p} screen={screen} />
+            <OffersForm t={t} p={p} clock={clock} screen={screen} />
         } else {
-            <Rows t={t} p={p} screen={screen} />
+            <Rows t={t} p={p} clock={clock} screen={screen} />
         }
         if let Some(following) = &screen.following {
             <MarketFollowing
@@ -211,7 +209,7 @@ pub fn SubmittedOffersPage<'a>(
         }
         // The counts and the rows again on each change to the account's offers
         // (`submitted_offers::live`).
-        <corten-live src={url::SubmittedOffersLive { place: screen.place.clone() }}></corten-live>
+        <corten-live src={&clock.keep(url::SubmittedOffersLive { place: screen.place.clone() }.href())}></corten-live>
     }
 }
 
@@ -224,7 +222,7 @@ fn title_of<'a>(screen: &'a OffersScreen, id: &str) -> Option<&'a str> {
 /// The offers in the form the bar and every card's change post, and the bar: how many are chosen
 /// (with the script), Pause, Resume, Withdraw (asked first) and Clear (the form's reset).
 #[component(css = SubmittedOffersPage)]
-fn OffersForm<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl Render {
+fn OffersForm<'a>(t: SubmittedOffersMsg, p: Pilot, clock: Clock, screen: &'a OffersScreen) -> impl Render {
     let f = LifecycleForm::FIELDS;
     let here = url::SubmittedOffers { place: screen.place.clone() };
     let (form, count) = refs();
@@ -242,7 +240,7 @@ fn OffersForm<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> 
         >
             // Enter in a box submits a form's first button: this one, which is off, not a card's Pause.
             <button type="submit" hidden disabled></button>
-            <Rows t={t} p={p} screen={screen} />
+            <Rows t={t} p={p} clock={clock} screen={screen} />
             <div class={Bar}>
                 <output ref={count} class={Count}></output>
                 <button class={(ghost(), Clear)} type="reset">{p.submitted_offers_clear()}</button>
@@ -282,10 +280,15 @@ fn OffersForm<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> 
 }
 
 /// The parts of the list `<corten-live>` draws again.
-pub fn submitted_offers_live_parts<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl Render + 'a {
+pub fn submitted_offers_live_parts<'a>(
+    clock: Clock,
+    t: SubmittedOffersMsg,
+    p: Pilot,
+    screen: &'a OffersScreen,
+) -> impl Render + 'a {
     html! {
         <Filters t={t} screen={screen} />
-        <Rows t={t} p={p} screen={screen} />
+        <Rows t={t} p={p} clock={clock} screen={screen} />
     }
 }
 
@@ -333,7 +336,7 @@ fn Filters<'a>(t: SubmittedOffersMsg, screen: &'a OffersScreen) -> impl Patch {
 
 /// The offers under their status, or that there are none.
 #[component(css = SubmittedOffersPage)]
-fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl Patch {
+fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, clock: Clock, screen: &'a OffersScreen) -> impl Patch {
     let items = &screen.offers.items;
     // What a buyer can still act on comes first, then what became an order, then what is over.
     let order = ["submitted", "paused", "accepted", "withdrawn"];
@@ -379,7 +382,7 @@ fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl P
                         for offer in group {
                             <OfferCard
                                 t={t}
-                                p={p}
+                                p={p} clock={clock}
                                 offer={offer}
                                 managed={screen.managed.get(&offer.offer_id).map(String::as_str)}
                                 change={screen.change}
@@ -426,6 +429,7 @@ fn Tags<'a>(summary: Option<&'a str>) -> impl Render {
 fn OfferCard<'a>(
     t: SubmittedOffersMsg,
     p: Pilot,
+    clock: Clock,
     offer: &'a SubmittedOffer,
     managed: Option<&'a str>,
     change: bool,
@@ -465,7 +469,7 @@ fn OfferCard<'a>(
                 if let Some(rating) = &rating {
                     <Fact name={p.submitted_offers_seller()} value={rating} />
                 }
-                <Fact name={p.submitted_offers_updated()} value={&date(p, &offer.updated_at)} />
+                <Fact name={p.submitted_offers_updated()} value={&clock.day(&offer.updated_at)} />
             </FactList>
             if let Some(note) = standing.note(p) {
                 <p class={Note}>
@@ -635,7 +639,7 @@ fn outcome_line(p: Pilot, outcome: &LifecycleOutcome, title: Option<&str>) -> St
 
 /// One offer's page: where it stands and the next step, what was offered, and its automatic price.
 #[component(css = SubmittedOffersPage)]
-pub fn SubmittedOfferPage<'a>(p: Pilot, screen: &'a OfferScreen) -> impl Render {
+pub fn SubmittedOfferPage<'a>(p: Pilot, clock: Clock, screen: &'a OfferScreen) -> impl Render {
     let offer = &screen.offer;
     let (id, title) = (offer.offer_id.as_str(), offer.item_title.as_str());
     let standing = standing(&offer.status, screen.managed.as_deref(), offer.offers_away);
@@ -701,7 +705,7 @@ pub fn SubmittedOfferPage<'a>(p: Pilot, screen: &'a OfferScreen) -> impl Render 
                     if let Some(rating) = &rating {
                         <Fact name={p.submitted_offers_seller()} value={rating} />
                     }
-                    <Fact name={p.submitted_offers_updated()} value={&date(p, &offer.updated_at)} />
+                    <Fact name={p.submitted_offers_updated()} value={&clock.day(&offer.updated_at)} />
                 </FactList>
                 <RecordActions>
                     <a

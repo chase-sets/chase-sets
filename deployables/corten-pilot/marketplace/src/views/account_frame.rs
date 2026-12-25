@@ -1,11 +1,7 @@
 //! What an account's own pages share (its profile, security, sign-ins, team, agreements and addresses):
 //! the header with the way back, what the last change did, a record's facts and its actions, the
 //! question asked before something is taken away, and the words for a role, a way to sign in and a moment.
-use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-    view::AttrValue,
-};
+use corten::{prelude::*, view::AttrValue};
 use platform::{
     buttons::{destructive, ghost, outline},
     section::PageHeader,
@@ -224,17 +220,4 @@ pub fn sign_in_method(p: Pilot, method: &str) -> String {
         _ => return humanized(method).unwrap_or_else(|| p.account_pages_method_unknown().to_owned()),
     };
     known.to_owned()
-}
-
-/// A day, or that it is not known.
-pub fn day(p: Pilot, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| p.account_pages_date_unknown().to_owned(), |at| p.date(at, DateStyle::Medium).to_string())
-}
-
-/// A moment, or that it is not known.
-pub fn moment(p: Pilot, at: &str) -> String {
-    parse_timestamp(at).map_or_else(
-        || p.account_pages_date_unknown().to_owned(),
-        |at| p.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string(),
-    )
 }

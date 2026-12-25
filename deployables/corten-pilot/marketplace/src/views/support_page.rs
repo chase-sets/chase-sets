@@ -9,10 +9,7 @@
 //! response's select picks it (`:has`; without `:has` it always shows) and is corten-ui's
 //! `RequiredWhen`, so with its script the browser requires it for a partial refund and leaves it
 //! out otherwise (todd-skelton/corten#269); the handler still checks it is there. One column on a phone; a key and its value side by side from 40rem.
-use corten::{
-    i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::{i18n::Currency, prelude::*};
 use corten_ui::RequiredWhen;
 use platform::{
     buttons::{destructive, outline, primary},
@@ -26,6 +23,7 @@ use super::{
 use crate::{
     api::{SupportChecklistItem, SupportOffer, SupportRequest},
     app::url,
+    clock::Clock,
     support::{Draft, Moment, Role, SupportInput, SupportScreen, prompt_types, terminal},
     text::{Pilot, SupportMsg},
 };
@@ -83,16 +81,6 @@ fn usd(t: SupportMsg, amount: &str) -> String {
     match platform::money::decimal(amount) {
         Some(amount) => t.money(amount, Currency::new("USD")).to_string(),
         None => amount.to_owned(),
-    }
-}
-
-/// A moment (`formatSupportDateTime`), or N/A.
-fn when(t: SupportMsg, at: Option<&str>) -> String {
-    match at {
-        Some(at) => {
-            parse_timestamp(at).map_or_else(|| at.to_owned(), |m| t.date_time(m, DateStyle::Medium, TimeStyle::Short).to_string())
-        }
-        None => t.not_applicable().to_owned(),
     }
 }
 
@@ -158,7 +146,7 @@ fn moment_title(t: SupportMsg, kind: &str) -> &'static str {
 
 /// The page.
 #[component(css)]
-pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> impl Render {
+pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a SupportScreen) -> impl Render {
     let request = &screen.request;
     let over = terminal(&request.status);
     let acts = screen.next_actor == Some(screen.viewer_role);
@@ -224,7 +212,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
                                 }
                             </span>
                             " "
-                            <span class={Muted}>{when(t, screen.deadline.as_deref())}</span>
+                            <span class={Muted}>{screen.deadline.as_deref().map_or_else(|| t.not_applicable().to_owned(), |at| clock.moment(at))}</span>
                         </p>
                     }
                     None => { <p class={Muted}>{t.deadline_none()}</p> }
@@ -282,7 +270,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
                 </div>
                 <div>
                     <dt>{t.page_overview_opened()}</dt>
-                    <dd>{when(t, Some(&request.opened_at))}</dd>
+                    <dd>{clock.moment(&request.opened_at)}</dd>
                 </div>
             </dl>
         </section>
@@ -352,7 +340,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
             <p class={Muted}>{t.page_timeline_description()}</p>
             <ol class={Timeline} aria-label={t.page_timeline_aria_label()}>
                 for moment in &screen.timeline {
-                    <TimelineEntry t={t} request={request} moment={moment} />
+                    <TimelineEntry t={t} clock={clock} request={request} moment={moment} />
                 }
             </ol>
         </section>
@@ -563,7 +551,7 @@ fn CancelForm<'a>(t: SupportMsg, screen: &'a SupportScreen) -> impl Render {
 
 /// A timeline entry: what happened, when, and what was said.
 #[component(css = SupportPage)]
-fn TimelineEntry<'a>(t: SupportMsg, request: &'a SupportRequest, moment: &'a Moment) -> impl Render {
+fn TimelineEntry<'a>(t: SupportMsg, clock: Clock, request: &'a SupportRequest, moment: &'a Moment) -> impl Render {
     let description = match moment.kind {
         "opened" => Some(t.page_timeline_opened_by(&request.opened_by_role).to_string()),
         _ => moment.description.clone(),
@@ -571,7 +559,7 @@ fn TimelineEntry<'a>(t: SupportMsg, request: &'a SupportRequest, moment: &'a Mom
     html! {
         <li class={Entry} data-support-moment={&moment.id}>
             <p class={Strong}>{moment_title(t, moment.kind)}</p>
-            <p class={Muted}><time datetime={&moment.at}>{when(t, Some(&moment.at))}</time></p>
+            <p class={Muted}><time datetime={&moment.at}>{clock.moment(&moment.at)}</time></p>
             if let Some(description) = &description {
                 <p>{description}</p>
             }

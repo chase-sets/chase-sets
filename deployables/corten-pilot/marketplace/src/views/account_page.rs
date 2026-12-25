@@ -1,10 +1,7 @@
 //! An account's public page: who it is, how it is rated, what it is selling now, and the reviews left
 //! after its orders, by role. What it is selling comes before the reviews, as that is what most people
 //! open the page for. An account with neither yet says so once.
-use corten::{
-    i18n::{DateStyle, MonthStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::prelude::*;
 use platform::{
     buttons::{outline, primary},
     ui::{
@@ -27,6 +24,7 @@ use crate::{
     accounts::{AccountScreen, REVIEWS_PER_PAGE, Role},
     api::{AccountListing, AccountReview, PublicAccount},
     app::url,
+    clock::Clock,
     items::Address,
     text::{AccountMsg, Pilot, ReviewsMsg, pilot},
 };
@@ -95,10 +93,10 @@ fn price(t: AccountMsg, listing: &AccountListing) -> String {
 /// The page. The account's standing and its listings are drawn again on each change to the account
 /// (`accounts::live`); the reviews are not, as their Report review dialogs hold what the user typed.
 #[component(css)]
-pub fn AccountPage<'a>(t: AccountMsg, reviews: ReviewsMsg, p: Pilot, screen: &'a AccountScreen) -> impl Render {
+pub fn AccountPage<'a>(t: AccountMsg, reviews: ReviewsMsg, p: Pilot, clock: Clock, screen: &'a AccountScreen) -> impl Render {
     let account = &screen.account;
     let name = account.account_display_name.as_deref().unwrap_or(t.page_account());
-    let live = url::AccountLive { id: &account.account_id }.href();
+    let live = clock.keep(url::AccountLive { id: &account.account_id }.href());
     html! {
         <div id={AccountPageId} class={Page}>
             if account.status != "active" {
@@ -108,7 +106,7 @@ pub fn AccountPage<'a>(t: AccountMsg, reviews: ReviewsMsg, p: Pilot, screen: &'a
                     class={(CardPanel { size: CardSize::Md, surface: CardSurface::Raised }, HeadPanel)}
                     aria-labelledby="account-name"
                 >
-                    <Head t={t} p={p} account={account} name={name} />
+                    <Head t={t} p={p} clock={clock} account={account} name={name} />
                     <Chips t={t} screen={screen} />
                     <div class={Notes}>
                         <a href={&on_marketplace("/help/buying/order-protection")}>{p.account_protected()}</a>
@@ -117,7 +115,7 @@ pub fn AccountPage<'a>(t: AccountMsg, reviews: ReviewsMsg, p: Pilot, screen: &'a
                 </section>
                 <Listings t={t} p={p} account={account} />
                 if reviewed(account) || !account.listings.is_empty() {
-                    <Reviews reviews={reviews} p={p} screen={screen} name={name} />
+                    <Reviews reviews={reviews} p={p} clock={clock} screen={screen} name={name} />
                 }
             }
         </div>
@@ -130,12 +128,12 @@ pub fn AccountPage<'a>(t: AccountMsg, reviews: ReviewsMsg, p: Pilot, screen: &'a
 /// The parts of the page `<corten-live>` draws again on a change to the account: while it is
 /// active, its standing and its listings, by their ids; else the page itself, saying the account is
 /// unavailable (or, when the read no longer finds it, not found), until it is loaded again.
-pub fn account_live_parts<'a>(t: AccountMsg, p: Pilot, account: Option<&'a PublicAccount>) -> impl Render + 'a {
+pub fn account_live_parts<'a>(clock: Clock, t: AccountMsg, p: Pilot, account: Option<&'a PublicAccount>) -> impl Render + 'a {
     let name = account.and_then(|a| a.account_display_name.as_deref()).unwrap_or(t.page_account());
     html! {
         match account.filter(|a| a.status == "active") {
             Some(active) => {
-                <Head t={t} p={p} account={active} name={name} />
+                <Head t={t} p={p} clock={clock} account={active} name={name} />
                 <Listings t={t} p={p} account={active} />
             }
             None => { <UnavailablePage t={t} account={account} /> }
@@ -183,7 +181,7 @@ fn BrowseLink(t: AccountMsg) -> impl Render {
 /// Who the account is: its name and badges, what it is selling, how it is rated as a seller and since
 /// when.
 #[component(css = AccountPage)]
-fn Head<'a>(t: AccountMsg, p: Pilot, account: &'a PublicAccount, name: &'a str) -> impl Render {
+fn Head<'a>(t: AccountMsg, p: Pilot, clock: Clock, account: &'a PublicAccount, name: &'a str) -> impl Render {
     let seller = account.as_seller();
     let rating = match seller.average() {
         Some(average) => {
@@ -192,7 +190,7 @@ fn Head<'a>(t: AccountMsg, p: Pilot, account: &'a PublicAccount, name: &'a str) 
         }
         None => p.reviews_no_ratings().to_owned(),
     };
-    let since = account.created_at.as_deref().and_then(parse_timestamp).map(|at| t.date(at, MonthStyle::Long).to_string());
+    let since = account.created_at.as_deref().and_then(|at| clock.known_month(at));
     let founder = account.badges.iter().any(|b| b == "founding-account").then(|| match account.founder_number {
         Some(n) if n > 0 => format!("{} #{n:03}", t.badges_founder()),
         _ => t.badges_founder().to_owned(),
@@ -332,7 +330,7 @@ fn ListingCard<'a>(t: AccountMsg, p: Pilot, listing: &'a AccountListing) -> impl
 
 /// The account's ratings in both roles and a page of its reviews, by role.
 #[component(css = AccountPage)]
-fn Reviews<'a>(reviews: ReviewsMsg, p: Pilot, screen: &'a AccountScreen, name: &'a str) -> impl Render {
+fn Reviews<'a>(reviews: ReviewsMsg, p: Pilot, clock: Clock, screen: &'a AccountScreen, name: &'a str) -> impl Render {
     let account = &screen.account;
     let roles = [(None, p.reviews_all()), (Some(Role::Seller), p.reviews_as_seller()), (Some(Role::Buyer), p.reviews_as_buyer())];
     html! {
@@ -367,7 +365,7 @@ fn Reviews<'a>(reviews: ReviewsMsg, p: Pilot, screen: &'a AccountScreen, name: &
                 } else {
                     <ReviewList>
                         for review in &account.reviews.items {
-                            <Left reviews={reviews} p={p} screen={screen} name={name} review={review} />
+                            <Left reviews={reviews} p={p} clock={clock} screen={screen} name={name} review={review} />
                         }
                     </ReviewList>
                 }
@@ -389,15 +387,22 @@ fn Reviews<'a>(reviews: ReviewsMsg, p: Pilot, screen: &'a AccountScreen, name: &
 /// A review someone left the account: who, what they did with it and when, what it says, and Report
 /// review.
 #[component(css = AccountPage)]
-fn Left<'a>(reviews: ReviewsMsg, p: Pilot, screen: &'a AccountScreen, name: &'a str, review: &'a AccountReview) -> impl Render {
+fn Left<'a>(
+    reviews: ReviewsMsg,
+    p: Pilot,
+    clock: Clock,
+    screen: &'a AccountScreen,
+    name: &'a str,
+    review: &'a AccountReview,
+) -> impl Render {
     let id = review.review_id.as_str();
     let author = if review.author_role == "seller" { Role::Seller } else { Role::Buyer };
     let did = match author {
         Role::Buyer => p.account_bought_from(name).to_string(),
         Role::Seller => p.account_sold_to(name).to_string(),
     };
-    let about = match review.submitted_at.as_deref().or(review.updated_at.as_deref()).and_then(parse_timestamp) {
-        Some(at) => format!("{did} \u{b7} {}", p.date(at, DateStyle::Medium)),
+    let about = match review.submitted_at.as_deref().or(review.updated_at.as_deref()).and_then(|at| clock.known_day(at)) {
+        Some(day) => format!("{did} \u{b7} {day}"),
         None => did,
     };
     let reply = review.reply_feedback.as_deref().filter(|_| review.reply_status.as_deref() == Some("active"));

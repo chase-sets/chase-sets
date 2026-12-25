@@ -9,10 +9,7 @@
 //! where the answer goes and as which account, the access by family, Approve and Deny, and Use
 //! for each other account. One column on a phone, every control at least 2.75rem tall; from 48rem a
 //! card's facts sit side by side and the forms' fields in two columns.
-use corten::{
-    i18n::{DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::prelude::*;
 use corten_ui::CopyButton;
 use platform::{
     buttons::{destructive, ghost, outline, primary},
@@ -27,6 +24,7 @@ use crate::{
     },
     api::{AgentGrant, GrantSpend},
     app::url,
+    clock::Clock,
     text::{AgentsMsg, Pilot},
 };
 
@@ -99,14 +97,6 @@ fn outcome_tone(outcome: &str) -> BadgeTone {
     }
 }
 
-/// A time as the pages show it, or Date unavailable.
-fn when(t: AgentsMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(
-        || t.value_date_unavailable().to_owned(),
-        |at| t.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string(),
-    )
-}
-
 /// What a grant has spent, once it has: until then an agent cannot pay, whatever its limits say.
 fn spent(grant: &AgentGrant) -> Option<&GrantSpend> {
     grant.spend.as_ref().filter(|s| s.daily_cents > 0 || s.monthly_cents > 0)
@@ -137,7 +127,13 @@ fn rail_words(t: AgentsMsg, rail: &str) -> &'static str {
 
 /// The list.
 #[component(css)]
-pub fn AgentsPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a ListScreen, back: Option<(String, &'a str)>) -> impl Render {
+pub fn AgentsPage<'a>(
+    t: AgentsMsg,
+    p: Pilot,
+    clock: Clock,
+    screen: &'a ListScreen,
+    back: Option<(String, &'a str)>,
+) -> impl Render {
     let url = screen.mcp_url.as_str();
     let assistants = [
         (
@@ -226,7 +222,7 @@ pub fn AgentsPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a ListScreen, back: Opti
                                 </div>
                                 <div>
                                     <dt>{t.list_granted()}</dt>
-                                    <dd>{&when(t, &grant.granted_at)}</dd>
+                                    <dd>{&clock.known_moment(&grant.granted_at).unwrap_or_else(|| t.value_date_unavailable().to_owned())}</dd>
                                 </div>
                             </dl>
                         </a>
@@ -263,7 +259,7 @@ fn Scopes<'a>(scopes: &'a [String], none: &'a str) -> impl Render {
 
 /// A grant's page.
 #[component(css = AgentsPage)]
-pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Render {
+pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScreen) -> impl Render {
     let grant = &screen.detail.authorization;
     let id = grant.id.as_str();
     let name = grant.name();
@@ -325,7 +321,7 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Re
         <section class={Part} aria-labelledby="agent-title">
             <h2 id="agent-title" class={PartTitle}>{t.detail_agent()}</h2>
             <p class={Muted}>{&grant.platform_profile_url}</p>
-            <p class={Muted}>{t.detail_connected_on(&when(t, &grant.granted_at))}</p>
+            <p class={Muted}>{t.detail_connected_on(&clock.known_moment(&grant.granted_at).unwrap_or_else(|| t.value_date_unavailable().to_owned()))}</p>
         </section>
         <section class={Part} aria-labelledby="scopes-title">
             <h2 id="scopes-title" class={PartTitle}>{t.detail_scopes()}</h2>
@@ -368,7 +364,7 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Re
                                 <dl class={Facts}>
                                     <div>
                                         <dt>{t.detail_activity_when()}</dt>
-                                        <dd>{&when(t, &call.occurred_at)}</dd>
+                                        <dd>{&clock.known_moment(&call.occurred_at).unwrap_or_else(|| t.value_date_unavailable().to_owned())}</dd>
                                     </div>
                                     <div>
                                         <dt>{t.detail_activity_tool()}</dt>
@@ -556,7 +552,7 @@ fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Rend
 
 /// An agent's consent request.
 #[component(css = AgentsPage)]
-pub fn AgentConsentPage<'a>(t: AgentsMsg, screen: &'a ConsentScreen) -> impl Render {
+pub fn AgentConsentPage<'a>(t: AgentsMsg, clock: Clock, screen: &'a ConsentScreen) -> impl Render {
     let d = DecideInput::FIELDS;
     let s = SwitchInput::FIELDS;
     let token = screen.token.as_str();
@@ -590,8 +586,8 @@ pub fn AgentConsentPage<'a>(t: AgentsMsg, screen: &'a ConsentScreen) -> impl Ren
                 <section class={Part} aria-labelledby="access-title">
                     <h2 id="access-title" class={PartTitle}>{t.consent_scopes()}</h2>
                     <Scopes scopes={&consent.scopes} none={t.detail_no_scopes()} />
-                    if let Some(at) = consent.operator_grant_expires_at.as_deref().and_then(parse_timestamp) {
-                        <p>{t.consent_operator_expiry(&t.date(at, DateStyle::Medium).to_string())}</p>
+                    if let Some(day) = consent.operator_grant_expires_at.as_deref().and_then(|at| clock.known_day(at)) {
+                        <p>{t.consent_operator_expiry(&day)}</p>
                     }
                 </section>
                 <div class={Decisions}>

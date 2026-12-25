@@ -12,7 +12,7 @@
 use std::time::SystemTime;
 
 use corten::{
-    i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
+    i18n::{Currency, parse_timestamp},
     prelude::*,
 };
 use corten_ui::CheckboxGroup;
@@ -32,6 +32,7 @@ use super::{on_marketplace, order_page::display_reference, product_options::opti
 use crate::{
     api::{CustomerRemedyStatus, RemedyState, ReturnShipping, SupportCaseRow, SupportFlowSummary},
     app::url,
+    clock::Clock,
     support::{Role, countdown, terminal},
     support_list::{Intake, OpenInput, PICTURES, Step, SupportListScreen, checklist},
     text::SupportMsg,
@@ -47,14 +48,6 @@ fn money(t: SupportMsg, amount: &str, currency: &str) -> String {
     match (platform::money::decimal(amount), Currency::parse(currency)) {
         (Some(amount), Some(currency)) => t.money(amount, currency).to_string(),
         _ => amount.to_owned(),
-    }
-}
-
-/// A deadline, or that there is none.
-fn when(t: SupportMsg, at: Option<&str>) -> String {
-    match at.and_then(|at| parse_timestamp(at).map(|m| (at, m))) {
-        Some((_, moment)) => t.date_time(moment, DateStyle::Medium, TimeStyle::Short).to_string(),
-        None => at.map_or_else(|| t.list_not_applicable().to_owned(), str::to_owned),
     }
 }
 
@@ -119,7 +112,7 @@ fn window(t: SupportMsg, flow: &SupportFlowSummary) -> String {
 
 /// The page.
 #[component(css)]
-pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl Render {
+pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListScreen) -> impl Render {
     let said = &screen.said;
     let opened = screen.ask.opened.as_deref().filter(|o| !o.is_empty());
     let none = screen.buyer.is_empty() && screen.seller.is_empty();
@@ -200,13 +193,13 @@ pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl
         if !screen.buyer.is_empty() {
             <section class={Section} aria-labelledby="support-buyer-title">
                 <h2 id="support-buyer-title" class={PartTitle}>{t.list_buyer_requests()}</h2>
-                <CaseTable t={t} rows={&screen.buyer} flows={&screen.flows} role={Role::Buyer} now={screen.now} />
+                <CaseTable t={t} clock={clock} rows={&screen.buyer} flows={&screen.flows} role={Role::Buyer} now={screen.now} />
             </section>
         }
         if !screen.seller.is_empty() {
             <section class={Section} aria-labelledby="support-seller-title">
                 <h2 id="support-seller-title" class={PartTitle}>{t.list_seller_requests()}</h2>
-                <CaseTable t={t} rows={&screen.seller} flows={&screen.flows} role={Role::Seller} now={screen.now} />
+                <CaseTable t={t} clock={clock} rows={&screen.seller} flows={&screen.flows} role={Role::Seller} now={screen.now} />
             </section>
         }
         <section class={Section} aria-labelledby="support-flows-title">
@@ -243,6 +236,7 @@ pub fn SupportListPage<'a>(t: SupportMsg, screen: &'a SupportListScreen) -> impl
 #[component(css = SupportListPage)]
 fn CaseTable<'a>(
     t: SupportMsg,
+    clock: Clock,
     rows: &'a [SupportCaseRow],
     flows: &'a [SupportFlowSummary],
     role: Role,
@@ -260,7 +254,7 @@ fn CaseTable<'a>(
             </thead>
             <tbody>
                 for row in rows {
-                    <CaseRow t={t} row={row} flows={flows} role={role} now={now} />
+                    <CaseRow t={t} clock={clock} row={row} flows={flows} role={role} now={now} />
                 }
             </tbody>
         </table>
@@ -272,6 +266,7 @@ fn CaseTable<'a>(
 #[component(css = SupportListPage)]
 fn CaseRow<'a>(
     t: SupportMsg,
+    clock: Clock,
     row: &'a SupportCaseRow,
     flows: &'a [SupportFlowSummary],
     role: Role,
@@ -321,10 +316,10 @@ fn CaseRow<'a>(
                                     {t.deadline_due(crate::text::support_msg::DeadlineDue { value: c.value, unit: c.unit })}
                                 }
                             </span>
-                            <span class={(Small, Muted)}>{when(t, row.next_deadline.as_deref())}</span>
+                            <span class={(Small, Muted)}>{row.next_deadline.as_deref().map_or_else(|| t.list_not_applicable().to_owned(), |at| clock.moment(at))}</span>
                         </div>
                     }
-                    None => { {when(t, row.next_deadline.as_deref())} }
+                    None => { {row.next_deadline.as_deref().map_or_else(|| t.list_not_applicable().to_owned(), |at| clock.moment(at))} }
                 }
             </td>
             <td data-label={t.list_resolution()}>

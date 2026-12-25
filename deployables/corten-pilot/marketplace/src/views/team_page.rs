@@ -27,6 +27,7 @@ use crate::{
     api::{AccountAction, Invitation, Membership},
     app::{MEMBERSHIPS_MANAGE, url},
     auth::Viewer,
+    clock::Clock,
     team::{Draft, Place, ROLES, TeamInput, TeamScreen, grantable},
     text::{Pilot, TeamMsg},
 };
@@ -64,7 +65,7 @@ impl<'a> May<'a> {
 
 /// The page.
 #[component(css)]
-pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, viewer: &'a Viewer, screen: &'a TeamScreen) -> impl Render {
+pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, clock: Clock, viewer: &'a Viewer, screen: &'a TeamScreen) -> impl Render {
     let may = May::of(viewer);
     let unsent = screen.unsent.as_deref().and_then(|id| unsent_words(p, &screen.invitations, id));
     let again = match &screen.said {
@@ -131,7 +132,7 @@ pub fn TeamPage<'a>(t: TeamMsg, p: Pilot, viewer: &'a Viewer, screen: &'a TeamSc
         if !pending.is_empty() {
             <RecordList id="team-invitations" title={p.account_pages_team_invitations()} about={None}>
                 for invitation in &pending {
-                    <InvitationCard p={p} invitation={invitation} may={may} said={&screen.said} />
+                    <InvitationCard p={p} clock={clock} invitation={invitation} may={may} said={&screen.said} />
                 }
             </RecordList>
         }
@@ -333,7 +334,7 @@ fn RemovedCard<'a>(p: Pilot, member: &'a Membership, may: May<'a>, said: &'a Sai
 /// Cancel. One past its expiry has neither: Identity refuses both, and takes a new invitation to the
 /// same email.
 #[component(css = TeamPage)]
-fn InvitationCard<'a>(p: Pilot, invitation: &'a Invitation, may: May<'a>, said: &'a Said) -> impl Render {
+fn InvitationCard<'a>(p: Pilot, clock: Clock, invitation: &'a Invitation, may: May<'a>, said: &'a Said) -> impl Render {
     let f = TeamInput::FIELDS;
     let id = invitation.invitation_id.as_str();
     let open = invitation.open();
@@ -354,7 +355,7 @@ fn InvitationCard<'a>(p: Pilot, invitation: &'a Invitation, may: May<'a>, said: 
         <RecordCard name={&invitation.email} retired={false} badges={badges}>
             <p class={About}>
                 if open {
-                    {p.account_pages_team_expires(&day(p, &invitation.expires_at))}
+                    {p.account_pages_team_expires(&clock.recorded_day(&invitation.expires_at))}
                 } else {
                     {p.account_pages_team_expired_about()}
                 }
