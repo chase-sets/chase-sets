@@ -9382,7 +9382,7 @@ pub struct PaymentMethod {
     /// `ready`, `setup-required` or `removed`.
     pub readiness: String,
     pub is_default: bool,
-    pub updated_at: String,
+    pub created_at: String,
 }
 
 /// A setup session for a new payment method (`savedCheckoutSetupSessionSnapshot`): Stripe's

@@ -121,12 +121,11 @@ export const authEnglishTranslations = {
   "auth.features.agentGrants.ui.agentConsentPage.invalid.description":
     "Restart the connection from your agent to request consent again.",
   "auth.features.agentGrants.ui.agentGrantListPage.agent": "Agent",
-  "auth.features.agentGrants.ui.agentGrantListPage.scopes": "Scopes",
-  "auth.features.agentGrants.ui.agentGrantListPage.scope.count": "{count} scopes",
+  "auth.features.agentGrants.ui.agentGrantListPage.scopes": "Permissions",
+  "auth.features.agentGrants.ui.agentGrantListPage.scope.count": "{count}",
   "auth.features.agentGrants.ui.agentGrantListPage.spend": "Spend",
   "auth.features.agentGrants.ui.agentGrantListPage.granted": "Connected",
-  "auth.features.agentGrants.ui.agentGrantListPage.no.agents.yet":
-    "No AI assistants are connected yet. Use the instructions below to connect one.",
+  "auth.features.agentGrants.ui.agentGrantListPage.no.agents.yet": "No AI assistants are connected yet.",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.title": "Connect an AI assistant",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.description":
     "Give Claude, ChatGPT, or Gemini access to your account so it can shop, sell, and track orders on your behalf.",
@@ -139,34 +138,35 @@ export const authEnglishTranslations = {
     "In Claude, open Settings > Connectors > Add custom connector.",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.claude.step2": "Paste the connector URL: {url}",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.claude.step3":
-    "Sign in and approve the scopes Claude requests. The connection appears below once complete.",
+    "Sign in and approve the access Claude asks for. It shows up below once it's connected.",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.chatgpt.name": "ChatGPT",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.chatgpt.step1":
     "In ChatGPT, open Settings > Apps & Connectors > Add.",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.chatgpt.step2": "Paste the connector URL: {url}",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.chatgpt.step3":
-    "Sign in and approve the scopes ChatGPT requests. The connection appears below once complete.",
+    "Sign in and approve the access ChatGPT asks for. It shows up below once it's connected.",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.gemini.name": "Gemini",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.gemini.step1":
     "In Gemini, open Extensions and choose to add a connector by URL.",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.gemini.step2": "Paste the connector URL: {url}",
   "auth.features.agentGrants.ui.agentGrantListPage.connect.gemini.step3":
-    "Sign in and approve the scopes Gemini requests. The connection appears below once complete.",
+    "Sign in and approve the access Gemini asks for. It shows up below once it's connected.",
   "auth.features.agentGrants.ui.agentGrantPresentation.no.cap": "No cap",
-  "auth.features.agentGrants.ui.agentGrantPresentation.no.spend.data": "No spending mandate configured yet.",
+  "auth.features.agentGrants.ui.agentGrantPresentation.no.spend.data": "Can't pay for anything",
   "auth.features.agentGrants.ui.agentGrantPresentation.daily.spend.summary": "{spent} / {cap} daily",
   "auth.features.agentGrants.ui.agentGrantPresentation.rail.handoff.only": "Trusted checkout handoff",
   "auth.features.agentGrants.ui.agentGrantPresentation.rail.stored.pm": "Saved payment method",
   "auth.features.agentGrants.ui.agentGrantDetailPage.agent": "Agent",
   "auth.features.agentGrants.ui.agentGrantDetailPage.connected.on": "Connected {date}",
-  "auth.features.agentGrants.ui.agentGrantDetailPage.scopes": "Scopes",
-  "auth.features.agentGrants.ui.agentGrantDetailPage.no.scopes": "This connection has no granted scopes.",
+  "auth.features.agentGrants.ui.agentGrantDetailPage.scopes": "What it can do",
+  "auth.features.agentGrants.ui.agentGrantDetailPage.no.scopes": "This agent has no permissions.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.spend": "Spend",
-  "auth.features.agentGrants.ui.agentGrantDetailPage.no.spend.data": "No spending mandate configured yet.",
+  "auth.features.agentGrants.ui.agentGrantDetailPage.no.spend.data":
+    "It can't pay for anything. You complete every payment yourself.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.spend.today": "Today: {spent} of {cap}",
   "auth.features.agentGrants.ui.agentGrantDetailPage.spend.this.month": "This month: {spent} of {cap}",
   "auth.features.agentGrants.ui.agentGrantDetailPage.spend.per.order.cap": "Per-order limit: {cap}",
-  "auth.features.agentGrants.ui.agentGrantDetailPage.mandate": "Spending mandate",
+  "auth.features.agentGrants.ui.agentGrantDetailPage.mandate": "Spending limits",
   "auth.features.agentGrants.ui.agentGrantDetailPage.mandate.max.per.order": "Max per order",
   "auth.features.agentGrants.ui.agentGrantDetailPage.mandate.daily.cap": "Daily cap",
   "auth.features.agentGrants.ui.agentGrantDetailPage.mandate.monthly.cap": "Monthly cap",
@@ -175,7 +175,7 @@ export const authEnglishTranslations = {
   "auth.features.agentGrants.ui.agentGrantDetailPage.mandate.human.present.required.description":
     "When on, this agent can only complete a purchase while you are actively reviewing it in a trusted checkout.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.mandate.allowed.rails": "Allowed payment methods",
-  "auth.features.agentGrants.ui.agentGrantDetailPage.mandate.save": "Save spending mandate",
+  "auth.features.agentGrants.ui.agentGrantDetailPage.mandate.save": "Save spending limits",
   "auth.features.agentGrants.ui.agentGrantDetailPage.webhook": "Order-update webhook",
   "auth.features.agentGrants.ui.agentGrantDetailPage.webhook.description":
     "Send signed order updates to this agent platform. Use an HTTPS callback or leave it disabled.",
@@ -215,7 +215,7 @@ export const authEnglishTranslations = {
     "This connected agent is not available in your current account.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.revoke.confirm.title": "Revoke connected agent?",
   "auth.features.agentGrants.ui.agentGrantDetailPage.revoke.confirm.description":
-    "{name} immediately loses access to your account. Any purchase it was mid-flow on will fail with an auth error. This cannot be undone.",
+    "{name} immediately loses access to your account. You can still finish a checkout it started. You can't undo this.",
   "auth.features.agentGrants.ui.agentGrantDetailPage.cancel": "Cancel",
   "auth.features.sessions.api.route.forbidden": "Forbidden.",
   "auth.features.sessions.api.route.session.not.found": "Session not found.",

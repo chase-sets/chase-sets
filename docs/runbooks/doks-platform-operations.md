@@ -105,6 +105,12 @@ kubectl --namespace chase-sets-platform get events --sort-by=.lastTimestamp
 
 The deploy helper renders the checked-in runtime contract, applies the environment Secret, runs the Helm upgrade, waits for bootstrap and workload readiness, verifies ingress, and emits release-health evidence. Do not hand-edit generated values or live Deployments.
 
+### Forced Deploys
+
+`force_deploy=true` deploys a release whose changes since the `production` marker would not select a deploy, for example to activate Agent Grant revocation on a commit that is already serving. It overrides only that decision. The release is still compared with the marker, so its real changed files choose the restore-point mode and the exposure categories, exactly as for an unforced release.
+
+A forced release that can reach production needs a readable `production` marker and a release commit that is the marker commit or descends from it. Otherwise `Resolve deployment scope` stops the run before staging or production is touched, with `Forced release <sha> does not contain the production marker <sha>`. The marker only moves forward: an older or diverged commit would be upgraded in production and then refused at marker publication, leaving Helm on a release that no later run can capture. To go back, revert on `main` and release the revert, or use [DOKS Emergency Helm Rollback](#4-doks-emergency-helm-rollback). That rollback leaves the marker where it is, and its documented target is the marker commit. While Helm serves any other commit, every later release, a revert included, refuses at `Capture production rollback target`; restoring a release older than the marker is therefore a stopgap under the incident lock that ends by returning Helm to the marker commit's revision. Staging-only recovery never reaches production and is exempt from this rule.
+
 ### Admission-Webhook Transient Retry (#9662)
 
 The DOKS control plane can briefly lose its konnectivity bridge to an admission webhook in the middle of a production `helm upgrade --atomic`. Helm then reports `UPGRADE FAILED` with a Certificate patch whose `webhook.cert-manager.io` call ends `No agent available`, and its atomic rollback usually fails the same way. Production retries that one cause once, in the same job:
@@ -213,6 +219,74 @@ The census is strictly read-only: its script permits only `kubectl get` and kube
 Use the immutable release reference and rollback target recorded by the workflow. A Helm rollback does not alter managed Postgres or DNS. After rollback, rerun workload readiness, ingress, projection-readiness, admin-shell, and money-path smoke before moving the production marker.
 
 If bootstrap failed, distinguish an advisory-lock wait from a migration error. Never run a second bootstrap writer manually against the same environment.
+
+## Production Marker Recovery
+
+The `production` branch names the last release that Platform Deploy verified in production. Each release's `Capture production rollback target` step refuses unless Helm serves that commit, because the marker is what a failed release is rolled back to. A production job that completes `Deploy production Kubernetes release` and then stops before `Mark production release` succeeds leaves Helm ahead of the marker. From then on every release refuses at capture with `Helm revision <n> tag "<served>" does not match captured rollback identity "<marker>"`, and no automatic release repairs it. An operator repairs it in one of the two ways below, chosen by what the interrupted job proved.
+
+The source run is the Platform Deploy run whose release commit equals the served tag in that refusal. Read its step evidence first with the receipt workflow, which mutates nothing:
+
+```bash
+gh workflow run platform-production-marker-recovery-receipt.yml --ref main --field source_run_id="$SOURCE_RUN_ID"
+```
+
+The receipt publishes by itself after a failed Platform Deploy run. After a cancelled run it must be dispatched by hand.
+
+### What An Interrupted Job Reports
+
+The jobs API reports an interrupted job in one of two shapes. Both were read from this repository's own runs in December 2026, where no run or job concluded `timed_out`:
+
+- The runner honoured the interruption. A cancelled run, a job that reached its `timeout-minutes` and a job cancelled by hand all look the same: the job concludes `cancelled`, the step that was running is `cancelled`, every later step without `always()` is `skipped`, and the trailing `always()` steps still complete. A cancellation that lands between two steps leaves no `cancelled` step at all.
+- The runner stopped answering. The job is ended as `cancelled` five minutes after its timeout. The step that was running stays `in_progress` and every later step stays `pending`, all without a conclusion, and no `always()` step is recorded. What such a runner did after its last report is unknown, so recovery relies only on steps recorded as complete.
+
+Recovery reads either shape the same way: the marker step, its token mint and the steps after the marker may be interrupted, and every other step must be recorded complete. Any other step state is refused.
+
+### Verified Release, Marker Not Published
+
+The receipt reports `eligible: true` with `admission` set to `marker-failure` (the marker step failed) or `cancelled-after-verification` (the job was cancelled at the marker step, at its token mint, or between the transition upload and the marker). In both, every step from `Verify promoted platform runtime image` through `Upload production Kubernetes deployment transition` succeeded before the marker step, the automated rollback did not run, and no other step failed or was cancelled. The release was verified; only its publication is missing, so the marker may move to it. Dispatch marker-only recovery, which never deploys:
+
+```bash
+gh workflow run platform-production.yml --ref main \
+  --field dispatch_source=recovery \
+  --field release_ref=main \
+  --field reconcile_marker_only=true \
+  --field marker_source_run_id="$SOURCE_RUN_ID" \
+  --field marker_source_attempt="$SOURCE_ATTEMPT" \
+  --field reason="$MARKER_RECOVERY_REASON"
+```
+
+Leave every other input at its default: the job refuses deploy, emergency, restore-point and circuit inputs. Step evidence alone never moves the marker. The job also requires the source run to be a completed Platform Deploy dispatch on `main` with no later attempt that deployed, the retained deployment transition artifact of that exact job, the `production` ref still at the commit the source captured, the live Helm release serving the source commit with the history the source recorded, no other production writer, and a fast-forward. A refusal names the first of these that failed and leaves the marker where it was. Re-running the failed or cancelled jobs of the source run applies the same admission in its capture step and then deploys the same release again; prefer marker-only recovery, which changes nothing but the marker.
+
+A release that is already running does not make the recovery refuse. Every Platform Deploy run shares one concurrency group that keeps one running and one waiting run, so the recovery waits and starts when that release ends. While it waits, a run queued behind it cancels it. Platform Release Candidate Dispatch lets a waiting run that a person started begin before it dispatches the next automatic release (see **Queued recovery runs** under [Release Queue Policy](./release-process-evolution.md#release-queue-policy)). A second manual dispatch still cancels it, and so can the automatic release after its 90-minute wait or a failed lookup. Dispatch one recovery and nothing else, then check that its `Reconcile Production Marker Only` job started. If the run was cancelled before that job ran, dispatch it again. Your dispatch also cancels an automatic release that was waiting, so afterwards check that the latest `main` commit was released.
+
+### Under A Production Release Lock
+
+Marker-only recovery does not run while `PRODUCTION_RELEASE_LOCKED` is true. It refuses with `production release lock refused source` whether the lock is pending, overdue or invalid, and it accepts no emergency input, so no reference bypasses the refusal. Publishing the marker makes a release the rollback target of every later release, which is the promotion the lock exists to stop. The receipt does not read the lock: `eligible: true` describes the source run, not whether recovery may run now.
+
+While the lock is active, repair a disagreement in the other direction: make Helm match the marker, as in [Unverified Cutover](#unverified-cutover). To keep a served release that the receipt reports as `eligible: true` instead, the incident owner lifts the lock as the last incident step and marker-only recovery is the first production write after it; [Verify, Reconcile, And Unlock](#5-verify-reconcile-and-unlock) gives that order.
+
+### Unverified Cutover
+
+The receipt reports `unverifiedCutover: true` and lists `unfinishedVerification`: the Helm upgrade completed, but the job stopped before the live host and certificate check, the readiness gate, the smoke check, the canary, the deployment transition or its upload finished. Marker-only recovery refuses this source with `post-cutover verification did not finish: <step>`, and so does a re-run of the source run. Do not move the marker by any other means. The marker is the commit every later release is rolled back to, so it may only name a release whose whole post-cutover verification passed, and only the full production job runs that verification.
+
+Until a workflow can finish the verification in place, the supported repair makes Helm match the marker, not the marker match Helm:
+
+1. Read the served tag with `helm get values chase-sets-platform --namespace chase-sets-platform --all --output json` and compare it with `git rev-parse origin/production`. If they already agree, nothing needs repair.
+2. Confirm that going back is safe: the interrupted release must not have applied a migration or projection change that the marker commit cannot read (see [Deployment Transitions](./deployment-transitions.md)). If it did, or if that cannot be shown, stop and treat it as an incident; do not roll back and do not move the marker.
+3. Restore the marker commit's Helm revision with [DOKS Emergency Helm Rollback](#4-doks-emergency-helm-rollback), including its two prerequisite workflows, then run the probes in [Verify, Reconcile, And Unlock](#5-verify-reconcile-and-unlock).
+4. Let the next Platform Deploy run redeploy and verify the interrupted commit. Capture now passes because Helm serves the marker again.
+
+A job interrupted during `Deploy production Kubernetes release` itself is neither shape: Helm may hold a pending or failed revision. Inspect `helm history` and follow [Rollback](#rollback) before anything else.
+
+### Rollback Not Recorded As Skipped
+
+A runner that stops answering after `Upload production Kubernetes deployment transition` completed, but before `Roll back production Kubernetes release` was recorded as `skipped`, leaves the rollback step `pending` or `in_progress` without a conclusion. Every verification step succeeded, so the receipt reports `eligible: false` with `unverifiedCutover: false` and an empty `unfinishedVerification`. Marker-only recovery refuses with `unverified authority step: Roll back production Kubernetes release`, and so does a re-run of the source run. The refusal is deliberate: GitHub cannot say whether that runner began a rollback after its last report, and a recorded `skipped` is the only step evidence that it did not.
+
+Read `helm history chase-sets-platform --namespace chase-sets-platform --output json` and the served tag, then act on what Helm holds:
+
+1. The newest revision is `deployed` and serves the source run's commit: no rollback ran. The release was verified, but nothing supported publishes its marker. Repair it as an [Unverified Cutover](#unverified-cutover), by making Helm match the marker; the next release deploys and verifies the commit again.
+2. The newest revision is a `deployed` `Rollback to <n>` that serves the marker commit: the rollback ran and finished, and Helm and the marker agree. Nothing needs repair, but the job never reported the rollback, so no rollback incident was filed. File it by hand with the run URL and that history.
+3. Anything else, such as a `failed` or `pending-rollback` revision: follow [Rollback](#rollback) and [DOKS Emergency Helm Rollback](#4-doks-emergency-helm-rollback) before any release runs.
 
 ## Catastrophe Recovery Contract
 
@@ -498,7 +572,12 @@ pnpm run smoke:platform -- https://chasesets.com https://admin.chasesets.com
 
 If public marketplace is enabled, set `SMOKE_REQUIRE_MARKETPLACE=true`, set the topology to `public-marketplace`, include `https://marketplace.chasesets.com`, and run the approved money-path smoke. Verify projection readiness against the restored event-store head; rebuild only derived read models using [Projection Operations](./projection-operations.md). Never replay provider side effects, outboxes, idempotency ledgers, or other non-derived state.
 
-For a drill, roll forward to the originally captured Helm revision with the same command and repeat every probe; this creates a new Helm revision that restores the original release content. For a real incident, remain on the recovered revision until a reviewed revert or fix-forward passes Platform Deploy. Restore the pre-incident lock values only after the incident owner accepts the recovered database/compute evidence and the production marker accurately names the served commit.
+For a drill, roll forward to the originally captured Helm revision with the same command and repeat every probe; this creates a new Helm revision that restores the original release content. For a real incident, remain on the recovered revision until a reviewed revert or fix-forward passes Platform Deploy. Restore the pre-incident lock values only after the incident owner accepts the recovered database/compute evidence and one of these two states is read from production:
+
+1. The `production` marker names the served commit: the tag in `helm get values chase-sets-platform --namespace chase-sets-platform --all --output json` equals `git rev-parse origin/production`. The emergency Helm rollback in section 4 produces this state, because its target is the marker commit.
+2. Helm serves a release ahead of the marker, and the [recovery receipt](#production-marker-recovery) for that release's run reports `eligible: true`. The marker cannot be published while the lock is active, so here the unlock comes first and [marker-only recovery](#verified-release-marker-not-published) must be the first production write after it. Dispatch it at once, and dispatch nothing else until it has finished. A release that is already running does not make it refuse: the recovery waits in the shared concurrency group, that release refuses at `Capture production rollback target`, before the production `Terraform apply` step, the runtime Secret and the Helm upgrade, and the recovery starts when it ends. While it waits, a run queued behind it can cancel it, so check that its `Reconcile Production Marker Only` job started and dispatch it again if the run was cancelled first. Then read the first state above from production before treating the incident as closed.
+
+Do not unlock in any other state. A served release whose verification did not finish, or a served commit that is neither the marker nor an eligible release ahead of it, is repaired under the lock first, by making Helm match the marker.
 
 Delete local Secret snapshots and kubeconfig files when evidence capture is complete. Retain only support-safe histories, image digests, workflow URLs, probe results, recovery timestamps, cluster IDs/names, and JSON records.
 

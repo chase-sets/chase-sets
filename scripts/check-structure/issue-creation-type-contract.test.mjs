@@ -54,6 +54,8 @@ const reviewedSites = {
   ".github/workflows/platform-seed-packs-apply.yml": 2,
   ".github/workflows/platform-staging-reset.yml": 1,
   ".github/workflows/platform-staging-route-matrix-evidence.yml": 3,
+  // Reads the production ref and the kept picture artifacts; its token cannot write.
+  ".github/workflows/release-route-pictures.yml": 2,
   "scripts/catalog-staging-count-lifecycle.mjs": 1,
   "scripts/catalog-staging-count-preparation.mjs": 1,
   "scripts/catalog-staging-scrydex-coordinate-preview.mjs": 1,
@@ -116,6 +118,7 @@ const reviewedSiteContexts = {
   ".github/workflows/platform-staging-reset.yml": "faba2302a5172c8c9b901b226c759a64cc28c51f54fb9d429be81565e877d6fe",
   ".github/workflows/platform-staging-route-matrix-evidence.yml":
     "1fba522423d44818b04cbf723508822fdd9bc4dfca9324fa48f22f0b459cf58b",
+  ".github/workflows/release-route-pictures.yml": "6a20472415d9f6ff1ea6f291615cf00f8879b00cc53e2a745c39760a0c863c3f",
   "scripts/catalog-staging-count-lifecycle.mjs": "743f308bf2b21cff783674ab9f69601a0ec04959d034253a3fe1d269257663bd",
   "scripts/catalog-staging-count-preparation.mjs": "441a612dbf19637932fb8436258593d7b521ab1da6c2606b557e3c240cd46f0a",
   "scripts/catalog-staging-scrydex-coordinate-preview.mjs":
