@@ -186,18 +186,31 @@ fn the_rules_are_the_incumbent_text() {
     let common = include_str!("../../../../domain/common.ts");
     let policies = include_str!("../../../../domain/policies.ts");
     let capacity = include_str!("../../../../api/order-capacity.ts");
+    let unfinished = include_str!("../../unfinished-offer-batch.ts");
     let pins = [
         (
             index,
             "const acceptedOfferInputWaitMs",
             "\nfunction createPaymentCaptureDispatchError",
-            0xe9c8_88c9_e40b_f19b,
+            0xa0b4_d49f_8110_4f52,
         ),
         (
             index,
             "\"marketplace.ordering-marketplace-offer-acceptance\": () =>",
             "params.context,\n                );\n",
-            0x8267_a097_4616_7c89,
+            0x4d5a_af09_5974_3f60,
+        ),
+        (
+            unfinished,
+            "export async function lockAcceptedOfferBatch",
+            "\n}\n",
+            0xe0ab_52c2_2ac4_2938,
+        ),
+        (
+            unfinished,
+            "export async function findEndedOfferBatchSize",
+            "\n}\n",
+            0x1378_1bef_e0ec_6f2c,
         ),
         (
             include_str!("../../../supply/supply-projection.ts"),
@@ -353,6 +366,15 @@ fn the_rules_are_the_incumbent_text() {
     assert!(changed.is_empty(), "{changed:#?}");
     let projection = include_str!("../../../supply/supply-projection.ts").replace('\r', "");
     assert!(projection.contains(&format!("`{UPSERT_SQL}`")));
+    // Both sides of the batch lock take it the same way.
+    let lock =
+        format!("db.query(\"{BATCH_LOCK_SQL}\", [\n    `{BATCH_LOCK_KEY}${{acceptanceBatchId}}`,");
+    assert!(unfinished.replace('\r', "").contains(&lock));
+    // And both read the same count of an ended batch.
+    let ended = format!(
+        "db.query<{{ offer_count: number }}>(\n    `{ENDED_SQL}`,\n    [acceptanceBatchId],"
+    );
+    assert!(unfinished.replace('\r', "").contains(&ended));
 }
 
 #[test]
@@ -390,9 +412,28 @@ fn the_row_binds_what_the_incumbent_binds() {
 }
 
 #[test]
+fn whichever_of_the_end_and_the_last_acceptance_comes_last_orders_the_batch() {
+    // A batch whose sale has not ended waits for its size, or for nothing.
+    assert_eq!(turn(1, None, Some(2.0)), Turn::Wait);
+    assert_eq!(turn(2, None, Some(2.0)), Turn::Order);
+    assert_eq!(turn(3, None, Some(2.0)), Turn::Order);
+    assert_eq!(turn(1, None, None), Turn::Order);
+    // An ended batch is ordered with the count its end recorded, whatever the
+    // fact's own size, and an offer beyond the count alone.
+    assert_eq!(turn(1, Some(2), Some(3.0)), Turn::Wait);
+    assert_eq!(turn(2, Some(2), Some(3.0)), Turn::Order);
+    assert_eq!(turn(2, Some(2), Some(1.0)), Turn::Order);
+    assert_eq!(turn(2, Some(2), None), Turn::Order);
+    assert_eq!(turn(3, Some(2), Some(3.0)), Turn::Alone);
+    // An end that counted no offer in dollars leaves every offer alone.
+    assert_eq!(turn(1, Some(0), Some(2.0)), Turn::Alone);
+    assert_eq!(turn(0, Some(0), Some(2.0)), Turn::Order);
+}
+
+#[test]
 fn a_fact_is_ordered_alone_or_with_its_batch() {
     let next = |payload: Value| accept(&fact(payload)).map(|accepted| accepted.unwrap().1);
-    let alone = |version| Next::Offer {
+    let alone = |version| Alone {
         id: "ofr_1".into(),
         recorded_ms: 1_796_083_200_000,
         supply: Supply {
@@ -401,23 +442,38 @@ fn a_fact_is_ordered_alone_or_with_its_batch() {
             version,
         },
     };
-    assert_eq!(next(accepted()), Ok(alone(Some(3))));
+    assert_eq!(next(accepted()), Ok(Next::Offer(alone(Some(3)))));
     let unversioned = without(accepted(), "inventoryItemVersion");
-    assert_eq!(next(unversioned), Ok(alone(None)));
+    assert_eq!(next(unversioned), Ok(Next::Offer(alone(None))));
     let batch = |id: Value, size: Value| {
         let batch = json!({"acceptanceBatchId": id, "acceptanceBatchSize": size});
         next(with(accepted(), batch))
     };
-    assert_eq!(batch(json!(""), json!(2)), Ok(alone(Some(3))));
+    assert_eq!(batch(json!(""), json!(2)), Ok(Next::Offer(alone(Some(3)))));
     for (size, expected) in [(json!(2), Some(2.0)), (json!(null), None)] {
         assert_eq!(
             batch(json!("bat_1"), size),
             Ok(Next::Batch {
                 id: "bat_1".into(),
                 size: expected,
+                alone: Ok(alone(Some(3))),
             })
         );
     }
+    // How a batch's offer would be ordered alone is read only when its batch
+    // ended without it, so one it cannot be read as waits until then.
+    let unnamed = with(
+        accepted(),
+        json!({"acceptanceBatchId": "bat_1", "offerId": 7}),
+    );
+    assert_eq!(
+        next(unnamed),
+        Ok(Next::Batch {
+            id: "bat_1".into(),
+            size: None,
+            alone: Err(Stop::Shape),
+        })
+    );
     for currency in [json!("EUR"), json!(null)] {
         let foreign = with(accepted(), json!({"priceCurrencyCode": currency}));
         assert_eq!(next(foreign), Ok(Next::Kept));

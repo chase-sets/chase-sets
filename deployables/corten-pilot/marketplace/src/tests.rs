@@ -13652,8 +13652,9 @@ fn every_agent_activity_reason_has_its_own_sentence() {
 
 /// The stand-in UCP OAuth routes. Grants: `lpa_one` (active, with a mandate, a webhook and
 /// activity; revocation is an attempt), `lpa_old` (revoked, named by its address, cleanup done),
-/// `lpa_plain` (active; revocation is not an attempt, no activity or mandates are configured) and
-/// `lpa_gone` (not this account's). A revoke of `lpa_one` is done for `DONE`, answered for another
+/// `lpa_plain` (active; revocation is not an attempt, no activity or mandates are configured, and its
+/// saved webhook address is one updates are not sent to), `lpa_failing_{reason}` (active, or revoked for
+/// `revoked`; the last update to its webhook failed for that reason) and `lpa_gone` (not this account's). A revoke of `lpa_one` is done for `DONE`, answered for another
 /// attempt for `ANOTHER`, a conflict for `CONFLICTED`, not answered in JSON for `UNANSWERED` (its
 /// lookup says done), and not past its first phase otherwise. The consent `tok_ok` is the seller's
 /// session `ses_consent`, which may also act for `acc_two`; `tok_used` is gone and `tok_signin`
@@ -13709,6 +13710,28 @@ fn ucp_oauth(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opt
             "callback_url": "https://agent.example/hooks", "signing_secret_preview": "whsec_...abcd", "signing_secret_created_at": "2026-10-20T15:30:00.000Z",
         } }))
         .into_response(),
+        ("GET", "/authorizations/lpa_plain/webhook") => Json(json!({ "webhook": {
+            "callback_url": "https://10.0.0.8/hooks", "callback_url_accepted": false, "signing_secret_preview": "whsec_...wxyz",
+        } }))
+        .into_response(),
+        ("GET", path) if path.starts_with("/authorizations/lpa_failing_") && path.ends_with("/webhook") => {
+            let reason = path.trim_start_matches("/authorizations/lpa_failing_").trim_end_matches("/webhook");
+            let status = WEBHOOK_PROBLEMS.iter().find(|(known, ..)| *known == reason).and_then(|(_, status, _)| *status);
+            let reason = if reason == "revoked" { "no-answer" } else { reason };
+            Json(json!({ "webhook": {
+                "callback_url": "https://agent.example/hooks", "callback_url_accepted": true, "signing_secret_preview": "whsec_...wxyz",
+                "delivery_problem": { "reason": reason, "response_status": status, "at": "2026-10-22T10:00:00.000Z" },
+            } }))
+            .into_response()
+        }
+        ("GET", path) if path.starts_with("/authorizations/lpa_failing_") && !path.ends_with("/activity") => {
+            let id = path.trim_start_matches("/authorizations/");
+            let status = if id == "lpa_failing_revoked" { "revoked" } else { "active" };
+            Json(json!({
+                "authorization": grant(id, status, Some("Failing Agent"), false), "revocation_active": true, "revocation_available": true,
+            }))
+            .into_response()
+        }
         ("GET", path) if path.starts_with("/authorizations/lpa_") && path.ends_with("/webhook") => {
             Json(json!({ "webhook": null })).into_response()
         }
@@ -13783,6 +13806,14 @@ fn ucp_oauth(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opt
         _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
     })
 }
+
+/// Each reason Auth gives for a failed order update, with the status it had and what the page says to change.
+const WEBHOOK_PROBLEMS: [(&str, Option<u16>, &str); 4] = [
+    ("redirected", Some(308), "This address redirects to another one. Save the final address instead."),
+    ("destination-refused", None, "Check the host name, or save a different address."),
+    ("no-answer", None, "Check that the server at this address is online and its HTTPS certificate is valid."),
+    ("error-status", Some(503), "The server at this address answered with error 503. Check that server."),
+];
 
 /// The UCP OAuth writes the pilot sent: method, path and body.
 fn ucp_writes(pilot: &Pilot) -> Vec<(Method, String, Value)> {
@@ -14012,7 +14043,7 @@ async fn a_saved_webhook_shows_its_secret_once_and_nothing_keeps_it() {
 
     let (status, _, html) = pilot.send(post(&webhook, "buyer", "callback_url=http%3A%2F%2Fagent.example", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Enter an HTTPS callback URL.") && html.contains(r#"value="http://agent.example""#), "{html}");
+    assert!(text(&html).contains("Enter a public HTTPS address.") && html.contains(r#"value="http://agent.example""#), "{html}");
     let (_, headers, _) = pilot.send(post(&webhook, "buyer", "callback_url=+", false)).await;
     assert_eq!(query(headers["location"].to_str().unwrap())["said"], "webhook-disabled", "an empty address disables it");
     let (_, headers, _) =
@@ -14023,6 +14054,35 @@ async fn a_saved_webhook_shows_its_secret_once_and_nothing_keeps_it() {
     let (_, headers, _) =
         pilot.send(post(&format!("{AGENTS}/lpa_old"), "buyer", "callback_url=https%3A%2F%2Fx.example", false)).await;
     assert_eq!(query(headers["location"].to_str().unwrap())["said"], "grant-revoked");
+
+    // A saved address that updates are not sent to says so. One the answer does not mark says nothing.
+    let (_, _, html) = pilot.send(get(&format!("{AGENTS}/lpa_plain"), Some("buyer"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("Updates are paused.") && shown.contains("Save a new one."), "{shown}");
+    assert!(html.contains(r#"value="https://10.0.0.8/hooks""#), "{html}");
+    let (_, _, html) = pilot.send(get(&format!("{AGENTS}/lpa_one"), Some("buyer"))).await;
+    assert!(!text(&html).contains("Updates are paused."), "{html}");
+}
+
+#[tokio::test]
+async fn a_webhook_says_why_its_last_update_failed_and_what_to_change() {
+    let pilot = Pilot::new().await;
+    for (reason, _, words) in WEBHOOK_PROBLEMS {
+        let (status, _, html) = pilot.send(get(&format!("{AGENTS}/lpa_failing_{reason}"), Some("buyer"))).await;
+        assert_eq!(status, StatusCode::OK, "{reason}: {html}");
+        let shown = text(&html);
+        assert!(shown.contains(&format!("{words} Last tried Oct 22, 2026")), "{reason}: {shown}");
+        for (other, _, others) in WEBHOOK_PROBLEMS.iter().filter(|(other, ..)| *other != reason) {
+            assert!(!shown.contains(others), "{reason} also says {other}: {shown}");
+        }
+        assert!(html.contains(r#"value="https://agent.example/hooks""#), "the address to change is in the form: {html}");
+    }
+    // A reason the page does not know, a connection nothing can be changed on, a stopped address and no problem say nothing.
+    for grant in ["lpa_failing_later", "lpa_failing_revoked", "lpa_plain", "lpa_one"] {
+        let (status, _, html) = pilot.send(get(&format!("{AGENTS}/{grant}"), Some("buyer"))).await;
+        assert_eq!(status, StatusCode::OK, "{grant}: {html}");
+        assert!(!text(&html).contains("Last tried"), "{grant}: {html}");
+    }
 }
 
 #[tokio::test]
