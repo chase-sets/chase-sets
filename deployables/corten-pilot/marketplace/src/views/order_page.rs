@@ -275,7 +275,7 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, side: Side, order: &'a OrderCard) -
         .collect::<Vec<_>>()
         .join(" \u{b7} ");
     let href = crate::orders::order_href(side, &order.order_id, None);
-    // A payment exists from the moment its page is opened, so this is a card not yet entered as well as
+    // A payment exists from the moment it is started, so this is a card not yet entered as well as
     // a bank payment that takes days. The order's page says which payment and links to it.
     let confirming =
         order.status == "pending-payment" && order.cancellation_unavailable_reason.as_deref() == Some("payment-unresolved");
@@ -902,7 +902,7 @@ fn Sums<'a>(lines: Vec<(&'a str, String)>, total: (&'a str, String)) -> impl Ren
     }
 }
 
-/// What the buyer pays, and once they have, what the payment came to. Payments adds its fee to a
+/// What the buyer pays, and once they have, what the payment came to and what they got back. Payments adds its fee to a
 /// payment, which may cover several orders, so no order's total has it, and the fee of a shared
 /// payment is never divided between them.
 #[component(css = OrderPage)]
@@ -920,6 +920,9 @@ fn Total<'a>(t: OrdersMsg, p: Pilot, order: &'a OrderDetail, paid: Option<&'a Pa
                 <PaidWith t={t} p={p} paid={paid} />
             } else if order.status != "cancelled" {
                 <p class={Muted}>{p.order_total_without_fee()}</p>
+            }
+            if let Some(back) = order.money_timeline.as_ref().filter(|m| cents(&m.refunded_amount) > 0) {
+                <p class={Strong}>{p.order_you_refunded(money(t, &back.refunded_amount, &back.currency_code))}</p>
             }
         </section>
     }

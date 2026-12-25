@@ -10487,6 +10487,7 @@ fn ordering(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Response>
             sent["ready_for_fulfillment_at"] = "2026-10-25T14:12:00.000Z".into();
             sent["money_timeline"]["refunds"] = json!([{ "refund_id": "rfd_2", "amount": "5.00", "currency_code": "USD",
                 "status": "issued", "requested_at": "2026-10-27T10:00:00.000Z", "issued_at": "2026-10-27T11:00:00.000Z" }]);
+            sent["money_timeline"]["refunded_amount"] = "5.00".into();
             sent["money_timeline"]["support_cases"] = json!([
                 { "support_request_id": "sup_01M5SPB8DCX26R20QVHASPF77D", "status": "resolved", "active_hold": false },
             ]);
@@ -10637,7 +10638,11 @@ async fn a_paid_purchase_says_what_was_paid_with_the_fee_and_links_the_payment()
     let shown = text(&html);
     assert!(shown.contains("Total $57.32 Marketplace Checkout Fee $2.03 You paid $59.35 View payment"), "{shown}");
     assert!(!shown.contains("This total leaves out"), "the fee is there: {shown}");
+    assert!(!shown.contains("You were refunded"), "nothing went back: {shown}");
     assert_eq!(hrefs(&html, "View payment"), ["/account/payments/pay_alone"], "{html}");
+    // Money that went back is said beside what was paid, whether or not the payment can be read.
+    let (_, _, html) = pilot.send(get("/account/purchases/ord_part", Some("shopper"))).await;
+    assert!(text(&html).contains("You were refunded $5.00."), "{html}");
 
     // With no fee there is no row for it.
     let (_, _, html) = pilot.send(get("/account/purchases/ord_free", Some("shopper"))).await;
