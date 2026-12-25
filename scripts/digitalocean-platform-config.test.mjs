@@ -2767,6 +2767,48 @@ describe("Platform Deploy staging recovery", () => {
     }
   });
 
+  it("reports a production rollback that stopped before writing its result as a failed rollback", () => {
+    const production = jobs["deploy-production"];
+    const rollbackStep = production.steps.find((step) => step.id === "production_rollback");
+    // The revocation check runs before the step writes any output, so its refusal leaves no result behind.
+    expect(rollbackStep.run.indexOf("agent-grant-revocation-release.mjs check-rollback")).toBeGreaterThan(-1);
+    expect(rollbackStep.run.indexOf("agent-grant-revocation-release.mjs check-rollback")).toBeLessThan(
+      rollbackStep.run.indexOf("GITHUB_OUTPUT"),
+    );
+    const target = "b".repeat(40);
+    const reported = (outcome, written = {}) => {
+      const steps = {
+        production_rollback: { outcome, outputs: new Proxy(written, { get: (outputs, key) => outputs[key] ?? "" }) },
+        rollback_target: { outputs: { last_known_good_commit: target } },
+      };
+      return Object.fromEntries(
+        ["rollback_result", "rollback_target_commit"].map((name) => [
+          name,
+          evalExpression(production.outputs[name], inputs, needs, steps),
+        ]),
+      );
+    };
+    const written = { result: "success", rollback_target_commit: target };
+    const cases = [
+      ["", {}, { rollback_result: "not-attempted", rollback_target_commit: "" }],
+      ["skipped", {}, { rollback_result: "not-attempted", rollback_target_commit: "" }],
+      ["failure", {}, { rollback_result: "failure", rollback_target_commit: target }],
+      ["cancelled", {}, { rollback_result: "failure", rollback_target_commit: target }],
+      ["success", written, { rollback_result: "success", rollback_target_commit: target }],
+      ["success", { ...written, result: "failure" }, { rollback_result: "failure", rollback_target_commit: target }],
+      ["failure", { ...written, result: "unknown" }, { rollback_result: "unknown", rollback_target_commit: target }],
+    ];
+    for (const [outcome, outputs, expected] of cases) {
+      const observed = reported(outcome, outputs);
+      expect(observed, `${outcome || "not reached"} ${JSON.stringify(outputs)}`).toEqual(expected);
+      const state = { ...needs, "deploy-production": jobResult("failure", observed) };
+      expect(admitted("notify-production-rollback-incident", inputs, state), outcome).toBe(
+        expected.rollback_result === "failure",
+      );
+      expect(admitted("notify-production-rollback-incident", recovery, state), outcome).toBe(false);
+    }
+  });
+
   it("preserves the default-off deploy, emergency, marker, decommission and CA branches", () => {
     expect(matrixEnvironments(inputs)).toEqual(["staging", "production"]);
     const omitted = { ...inputs, staging_recovery_only: undefined };
@@ -4004,19 +4046,24 @@ describe("DigitalOcean platform configuration", () => {
     expect(scope).toContain(
       "--force-deploy \"${{ github.event_name == 'workflow_dispatch' && inputs.force_deploy == true && 'true' || 'false' }}\"",
     );
+    // Only a staging-only recovery, which never reaches production, is exempt from the marker rule.
+    expect(scope).toContain("--production-bound \"${{ inputs.staging_recovery_only == true && 'false' || 'true' }}\"");
+    const sameSha = "c".repeat(40);
     const parsed = parseReleaseDeploymentScopeArgs(
-      ["--event-name", "workflow_dispatch", "--release-commit", "synthetic-same-sha", "--force-deploy", "true"],
+      ["--event-name", "workflow_dispatch", "--release-commit", sameSha, "--force-deploy", "true"],
       {},
     );
+    expect(parsed.productionBound).toBe(true);
+    // The served commit is the marker: the release diff is empty and the forced setup still deploys.
     expect(
       resolveReleaseDeploymentScope(parsed, {
-        execFileSync: () => "",
+        execFileSync: (_command, args) => (args[0] === "rev-parse" ? `${sameSha}\n` : ""),
+        appendFileSync: () => undefined,
         log: () => undefined,
-        listChangedFiles: () => {
-          throw new Error("Forced same-SHA deployment must not diff-skip");
-        },
+        listChangedFiles: () => [],
+        workspaces: [],
       }),
-    ).toMatchObject({ deploy: true, reason: "manual-force" });
+    ).toMatchObject({ deploy: true, reason: "manual-force", baseCommit: sameSha });
   });
 
   it("threads the exact graph-owned authority and v2 trust trigger to both database-grant provisioners", () => {
@@ -5604,8 +5651,6 @@ describe("DigitalOcean platform configuration", () => {
     for (const jobId of ["preview-deploy-smoke", "pr-required"]) {
       expect(workflowJob(platformPrWorkflow, jobId)).toContain("needs['unit-tests']");
     }
-    // Compose runs beside the unit tests; PR Required is what holds a merge on both.
-    expect(workflowJob(platformPrWorkflow, "compose-preview-smoke")).not.toContain("unit-tests");
     expect(workflowJob(platformPrWorkflow, "pr-required")).toContain(
       'require_job "Unit Tests" "${{ needs[\'unit-tests\'].result }}" "${{ needs[\'change-scope\'].outputs.unit_tests_required }}"',
     );
@@ -5615,12 +5660,11 @@ describe("DigitalOcean platform configuration", () => {
     const requiredJob = workflowJob(platformPrWorkflow, "pr-required");
     const sourceCall = workflowRequiredCall(requiredJob, "Static Source Checks");
     const installedCall = workflowRequiredCall(requiredJob, "Static Checks");
-    const previewPrerequisites = ["preview-deploy-smoke", "compose-preview-smoke"].map((jobId) => {
-      const condition = workflowJobCondition(platformPrWorkflow, jobId);
-      const match = condition.match(/\(needs\['change-scope'\]\.outputs\.static_required [^()]+\([^()]+\)\)/);
-      expect(match).not.toBeNull();
-      return match[0];
-    });
+    const prerequisiteMatch = workflowJobCondition(platformPrWorkflow, "preview-deploy-smoke").match(
+      /\(needs\['change-scope'\]\.outputs\.static_required [^()]+\([^()]+\)\)/,
+    );
+    expect(prerequisiteMatch).not.toBeNull();
+    const previewPrerequisite = prerequisiteMatch[0];
 
     const statuses = ["success", "failure", "cancelled", "skipped", ""];
     for (const source of statuses) {
@@ -5635,9 +5679,7 @@ describe("DigitalOcean platform configuration", () => {
           evaluateRequiredWorkflowCall(sourceCall, { templateValues: values }) &&
             evaluateRequiredWorkflowCall(installedCall, { templateValues: values }),
         ).toBe(passed);
-        for (const prerequisite of previewPrerequisites) {
-          expect(evaluateWorkflowBooleanExpression(prerequisite, values)).toBe(passed);
-        }
+        expect(evaluateWorkflowBooleanExpression(previewPrerequisite, values)).toBe(passed);
       }
     }
 
@@ -5649,9 +5691,52 @@ describe("DigitalOcean platform configuration", () => {
     for (const call of [sourceCall, installedCall]) {
       expect(evaluateRequiredWorkflowCall(call, { templateValues: outOfScope })).toBe(true);
     }
-    for (const prerequisite of previewPrerequisites) {
-      expect(evaluateWorkflowBooleanExpression(prerequisite, outOfScope)).toBe(true);
+    expect(evaluateWorkflowBooleanExpression(previewPrerequisite, outOfScope)).toBe(true);
+  });
+
+  it("starts Compose from Change Scope alone and leaves PR Required to hold the merge on every check beside it", () => {
+    const jobs = parse(platformPrWorkflow).jobs;
+    const condition = workflowJobCondition(platformPrWorkflow, "compose-preview-smoke");
+    const requiredJob = workflowJob(platformPrWorkflow, "pr-required");
+    expect(jobs["compose-preview-smoke"].needs).toEqual(["change-scope"]);
+
+    const statuses = ["success", "failure", "cancelled", "skipped", ""];
+    for (const cancelled of [true, false]) {
+      for (const changeScope of statuses) {
+        for (const selected of ["true", "false", ""]) {
+          expect(
+            evaluateWorkflowBooleanExpression(condition, {
+              "!cancelled()": !cancelled,
+              "needs['change-scope'].result": changeScope,
+              "needs['change-scope'].outputs.compose_preview_smoke_required": selected,
+            }),
+          ).toBe(!cancelled && changeScope === "success" && selected === "true");
+        }
+      }
     }
+
+    // Compose can now pass while a check beside it fails, so PR Required must need and enforce each one.
+    for (const [jobId, name, output] of [
+      ["static-source", "Static Source Checks", "static_required"],
+      ["static", "Static Checks", "static_required"],
+      ["typecheck", "Typecheck", "typecheck_required"],
+      ["unit-tests", "Unit Tests", "unit_tests_required"],
+      ["compose-preview-smoke", "Compose Boot Smoke", "compose_preview_smoke_required"],
+    ]) {
+      const call = workflowRequiredCall(requiredJob, name);
+      const result = call.resultArgument.slice("${{ ".length, -" }}".length);
+      expect(jobs["pr-required"].needs).toContain(jobId);
+      expect([`needs['${jobId}'].result`, `needs.${jobId}.result`]).toContain(result);
+      for (const status of statuses) {
+        expect(
+          evaluateRequiredWorkflowCall(call, {
+            templateValues: { [result]: status, [`needs['change-scope'].outputs.${output}`]: "true" },
+          }),
+          `${name}: ${status}`,
+        ).toBe(status === "success");
+      }
+    }
+    expect(jobs["pr-required"].if).toBe("always()");
   });
 
   it("selects a separate Discovery parity cell from the original changed files", () => {

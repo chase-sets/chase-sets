@@ -14,7 +14,7 @@ The `PRODUCTION_PUBLIC_APP` variable is no longer read. It stays set to `public-
 
 ## Rolling back
 
-To roll back, deploy an earlier release_ref. Use Platform Deploy with that `release_ref`, or follow [DOKS Platform Operations](./doks-platform-operations.md#rollback). There is no switch back to public-web.
+To roll back, revert the change on `main` and let the revert release. Platform Deploy does not deploy an earlier `release_ref`: unforced, an earlier commit has no changes since the `production` marker, so nothing is deployed, and with `force_deploy=true` the run is refused before staging is touched (see [Forced Deploys](./doks-platform-operations.md#forced-deploys)). If production cannot wait for a revert, follow [DOKS Emergency Helm Rollback](./doks-platform-operations.md#4-doks-emergency-helm-rollback) under its incident lock. There is no switch back to public-web.
 
 ## When Deploy Production refuses before Helm
 
