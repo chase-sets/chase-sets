@@ -437,7 +437,8 @@
         "payments.payment-disputed": "<function>",
         "payments.payment-fraud-warning-received": "<function>",
         "payments.payment-fraud-review-opened": "<function>",
-        "payments.payment-fraud-review-closed": "<function>"
+        "payments.payment-fraud-review-closed": "<function>",
+        "payments.payment-refunded": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -449,7 +450,8 @@
         "payments.payment-disputed",
         "payments.payment-fraud-warning-received",
         "payments.payment-fraud-review-opened",
-        "payments.payment-fraud-review-closed"
+        "payments.payment-fraud-review-closed",
+        "payments.payment-refunded"
       ],
       "streamPrefixes": "<undefined>",
       "order": 11
@@ -467,7 +469,8 @@
         "support.support-request.escalated": "<function>",
         "support.support-request.resolved": "<function>",
         "support.support-request.closed": "<function>",
-        "support.support-request.cancelled": "<function>"
+        "support.support-request.cancelled": "<function>",
+        "support.support-request.refund-released.v1": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -480,7 +483,8 @@
         "support.support-request.escalated",
         "support.support-request.resolved",
         "support.support-request.closed",
-        "support.support-request.cancelled"
+        "support.support-request.cancelled",
+        "support.support-request.refund-released.v1"
       ],
       "streamPrefixes": "<undefined>",
       "order": 80
@@ -494,7 +498,8 @@
       "subscriptionVersion": 1,
       "checkpointKey": "settlement-support-hold-projection:settlement:v1",
       "handlers": {
-        "settlement.protection-coverage.settled.v1": "<function>"
+        "settlement.protection-coverage.settled.v1": "<function>",
+        "settlement.wallet.ledger-entry-posted": "<function>"
       },
       "inlineApply": false,
       "errorPolicy": "strict-per-stream",
@@ -502,7 +507,7 @@
       "projectionCascadeChunkSize": "<undefined>",
       "projectionTransactionTimeoutMs": "<undefined>",
       "projectionStatementTimeoutMs": "<undefined>",
-      "eventTypes": ["settlement.protection-coverage.settled.v1"],
+      "eventTypes": ["settlement.protection-coverage.settled.v1", "settlement.wallet.ledger-entry-posted"],
       "streamPrefixes": "<undefined>",
       "order": 13
     },
@@ -858,13 +863,15 @@
         "payments.payment-disputed": "<function>",
         "payments.payment-fraud-warning-received": "<function>",
         "payments.payment-fraud-review-opened": "<function>",
-        "payments.payment-fraud-review-closed": "<function>"
+        "payments.payment-fraud-review-closed": "<function>",
+        "payments.payment-refunded": "<function>"
       },
       "eventTypes": [
         "payments.payment-disputed",
         "payments.payment-fraud-warning-received",
         "payments.payment-fraud-review-opened",
-        "payments.payment-fraud-review-closed"
+        "payments.payment-fraud-review-closed",
+        "payments.payment-refunded"
       ],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
@@ -887,14 +894,16 @@
         "support.support-request.escalated": "<function>",
         "support.support-request.resolved": "<function>",
         "support.support-request.closed": "<function>",
-        "support.support-request.cancelled": "<function>"
+        "support.support-request.cancelled": "<function>",
+        "support.support-request.refund-released.v1": "<function>"
       },
       "eventTypes": [
         "support.support-request.opened",
         "support.support-request.escalated",
         "support.support-request.resolved",
         "support.support-request.closed",
-        "support.support-request.cancelled"
+        "support.support-request.cancelled",
+        "support.support-request.refund-released.v1"
       ],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
@@ -913,9 +922,10 @@
       "projectionName": "settlement-support-hold-projection",
       "subscriptionVersion": 1,
       "handlers": {
-        "settlement.protection-coverage.settled.v1": "<function>"
+        "settlement.protection-coverage.settled.v1": "<function>",
+        "settlement.wallet.ledger-entry-posted": "<function>"
       },
-      "eventTypes": ["settlement.protection-coverage.settled.v1"],
+      "eventTypes": ["settlement.protection-coverage.settled.v1", "settlement.wallet.ledger-entry-posted"],
       "streamPrefixes": "<undefined>",
       "errorPolicy": "<undefined>",
       "batchSize": "<undefined>",

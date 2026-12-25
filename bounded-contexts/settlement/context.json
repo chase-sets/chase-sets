@@ -187,7 +187,7 @@
       "projectionName": "settlement-support-hold-projection",
       "subscriptionVersion": 1,
       "filterToEventTypes": true,
-      "eventTypes": ["settlement.protection-coverage.settled.v1"],
+      "eventTypes": ["settlement.protection-coverage.settled.v1", "settlement.wallet.ledger-entry-posted"],
       "order": 13,
       "projectionHandlerSetNames": ["settlement-support-hold-projection"]
     },
@@ -200,7 +200,8 @@
         "payments.payment-disputed",
         "payments.payment-fraud-warning-received",
         "payments.payment-fraud-review-opened",
-        "payments.payment-fraud-review-closed"
+        "payments.payment-fraud-review-closed",
+        "payments.payment-refunded"
       ],
       "order": 11,
       "projectionHandlerSetNames": ["settlement-support-hold-projection"]
@@ -215,7 +216,8 @@
         "support.support-request.escalated",
         "support.support-request.resolved",
         "support.support-request.closed",
-        "support.support-request.cancelled"
+        "support.support-request.cancelled",
+        "support.support-request.refund-released.v1"
       ],
       "order": 80,
       "projectionHandlerSetNames": ["settlement-support-hold-projection"]
@@ -323,7 +325,8 @@
     {
       "projectionName": "settlement-support-hold-projection",
       "sourceContextNames": ["platform-operations", "payments", "settlement"],
-      "ownedTables": ["settlement_support_holds"],
+      "projectionRevision": 2,
+      "ownedTables": ["settlement_support_holds", "settlement_support_hold_refunds"],
       "requiredDuringBootstrap": false,
       "resetStrategy": "replay-only"
     },

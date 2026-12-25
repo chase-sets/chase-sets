@@ -147,6 +147,7 @@ describe("settlement support source projection", () => {
           sellerPayouts: [{ orderId: "ord_1", sellerAccountId: "acc_seller" }],
           providerDisputeId: "dp_123",
           disputeLifecycleState: "won",
+          disputeMessage: "won",
           disputedAt: "2026-07-08T12:05:00.000Z",
         },
         6,
@@ -164,10 +165,15 @@ describe("settlement support source projection", () => {
       "2026-07-06T12:05:00.000Z",
       5,
     ]);
-    expect(db.query).toHaveBeenLastCalledWith(expect.stringContaining("stripe-chargeback-won"), [
+    expect(db.query).toHaveBeenNthCalledWith(3, expect.stringContaining("flow_type = 'stripe-chargeback'"), [
       "fraud_dp_123%",
       "2026-07-08T12:05:00.000Z",
       6,
+      "stripe-dispute-won",
+    ]);
+    expect(db.query).toHaveBeenLastCalledWith(expect.stringContaining("stripe-early-fraud-warning"), [
+      "ord_1",
+      "2026-07-08T12:05:00.000Z",
     ]);
   });
 
@@ -193,10 +199,11 @@ describe("settlement support source projection", () => {
       ),
     );
 
-    expect(db.query).toHaveBeenCalledWith(expect.stringContaining("coverage-reconciled"), [
+    expect(db.query).toHaveBeenNthCalledWith(1, expect.stringContaining("settlement_support_hold_refunds"), [
+      "cov_1",
       "sup_01ABC",
       "2026-07-09T12:00:00.000Z",
-      7,
     ]);
+    expect(db.query).toHaveBeenLastCalledWith(expect.stringContaining("coverage-reconciled"), ["sup_01ABC", null]);
   });
 });

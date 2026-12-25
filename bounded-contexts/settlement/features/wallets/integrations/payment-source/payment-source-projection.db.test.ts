@@ -13,7 +13,7 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
-import { toTransportEvent } from "@chase-sets/event-core/transport";
+import { toTransportEvent, type TransportEvent } from "@chase-sets/event-core/transport";
 import { module as paymentsModule } from "@chase-sets/payments";
 import { module as settlementModule } from "../../../../index";
 import { buildProtectionCoverageProjectionHandlers } from "../../../protection-coverage/read-model/protection-coverage-projection";
@@ -369,6 +369,16 @@ describe("seller capture credit real event store", () => {
     paymentId: "pay_b",
     orders: [{ orderId: "ord_b", seller: "acc_seller", item: "75.00", shipping: "5.00", paid: "88.00" }],
   };
+  const coveredRequest = "sup_01JZ6DKP7S7Z4AZ5N5E6K7M8NB";
+  type HoldSource = "payments" | "support" | "settlement";
+  const holdSourceOrders: readonly (readonly HoldSource[])[] = [
+    ["payments", "support", "settlement"],
+    ["payments", "settlement", "support"],
+    ["support", "payments", "settlement"],
+    ["support", "settlement", "payments"],
+    ["settlement", "payments", "support"],
+    ["settlement", "support", "payments"],
+  ];
   const creditsOf = (paymentId: string, orderId: string) => [
     `led_sale_${paymentId}_${orderId}`,
     `led_shipping_allowance_${paymentId}_${orderId}`,
@@ -379,16 +389,30 @@ describe("seller capture credit real event store", () => {
     const services = settlementModule.createServices(createProjectionAwarePool(pools.settlement), {});
     const settlementStore = createPostgresEventStore({ pool: pools.settlement });
     const paymentsStore = createPostgresEventStore({ pool: pools.payments });
-    const paymentHandlers = [
-      buildSettlementPaymentInputProjectionHandlers(services.db, services.wallets, services.protectionCoverage),
-      buildSettlementSupportHoldProjectionHandlers(services.db),
-    ];
+    const paymentHandlers = buildSettlementPaymentInputProjectionHandlers(
+      services.db,
+      services.wallets,
+      services.protectionCoverage,
+    );
+    const holdHandlers = buildSettlementSupportHoldProjectionHandlers(services.db);
     const ownHandlers = {
       ...buildWalletProjectionHandlers(pools.settlement),
       ...buildProtectionCoverageProjectionHandlers(pools.settlement),
     };
     const projected = new Map<string, number>();
+    const holdFacts: { source: HoldSource; event: TransportEvent }[] = [];
     let facts = 0;
+
+    async function hold(source: HoldSource, event: TransportEvent) {
+      const handler = holdHandlers[event.type];
+      if (!handler) return;
+      holdFacts.push({ source, event });
+      await handler(event);
+    }
+    async function redeliverHoldFacts(source?: HoldSource) {
+      for (const fact of holdFacts)
+        if (!source || fact.source === source) await holdHandlers[fact.event.type]!(fact.event);
+    }
 
     async function project() {
       const streams = await pools.settlement.query<{ stream_id: string }>(
@@ -396,22 +420,46 @@ describe("seller capture credit real event store", () => {
       );
       for (const { stream_id: streamId } of streams.rows) {
         const history = await settlementStore.readStream({ streamId });
-        for (const event of history.slice(projected.get(streamId) ?? 0))
-          await ownHandlers[event.eventType]?.(toTransportEvent(event));
+        for (const stored of history.slice(projected.get(streamId) ?? 0)) {
+          const event = toTransportEvent(stored);
+          await ownHandlers[event.type]?.(event);
+          await hold("settlement", event);
+        }
         projected.set(streamId, history.length);
       }
     }
-    async function deliver(paymentId: string, eventType: string, payload: Record<string, unknown>) {
+    async function append(streamId: string, eventType: string, payload: Record<string, unknown>) {
       const events = await paymentsStore.appendToStream({
-        streamId: `payments.payment-${paymentId}`,
+        streamId,
         expectedVersion: "any",
         context,
         events: [{ eventId: `evt_funds_${++facts}` as never, eventType, payload: payload as never }],
       });
-      const event = toTransportEvent(events[0]!);
-      for (const handlers of paymentHandlers) await handlers[eventType]?.(event);
+      return toTransportEvent(events[0]!);
+    }
+    async function deliver(paymentId: string, eventType: string, payload: Record<string, unknown>) {
+      const event = await append(`payments.payment-${paymentId}`, eventType, payload);
+      await paymentHandlers[eventType]?.(event);
+      await hold("payments", event);
       await project();
     }
+    async function support(supportRequestId: string, name: string, payload: Record<string, unknown>) {
+      const event = await append(`support.support-request-${supportRequestId}`, `support.support-request.${name}`, {
+        supportRequestId,
+        ...payload,
+      });
+      await hold("support", event);
+    }
+    /** Every hold ever placed: what placed it, and that it still holds or why it let go. */
+    async function holds() {
+      const { rows } = await pools.settlement.query<{ hold: string }>(
+        `SELECT flow_type || ': ' || CASE WHEN active THEN 'held' ELSE release_reason END AS hold
+         FROM settlement_support_holds`,
+      );
+      return rows.map((row) => row.hold).sort();
+    }
+    const holdRows = async () =>
+      (await pools.settlement.query("SELECT * FROM settlement_support_holds ORDER BY support_request_id")).rows;
     const paid = (sale: Sale) => sale.orders.reduce((sum, order) => sum + Number(order.paid), 0).toFixed(2);
     const about = (sale: Sale) => ({
       paymentId: sale.paymentId,
@@ -460,17 +508,50 @@ describe("seller capture credit real event store", () => {
           earlyFraudWarningId: `issfr_${sale.paymentId}`,
           receivedAt: soldAt,
         }),
-      dispute: (sale: Sale) =>
+      /** What the provider says of a dispute, which Payments reads as created, updated, won or lost. */
+      dispute: (sale: Sale, status = "needs_response", providerDisputeId = `dp_${sale.paymentId}`) =>
         deliver(sale.paymentId, "payments.payment-disputed", {
           ...about(sale),
-          providerDisputeId: `dp_${sale.paymentId}`,
+          providerDisputeId,
           amount: paid(sale),
           processorStatus: "disputed",
-          disputeStatus: "needs_response",
-          disputeMessage: null,
-          disputeLifecycleState: "opened",
+          disputeStatus: "charge.dispute.updated",
+          disputeMessage: status,
+          disputeLifecycleState: status === "warning_closed" ? "won" : /^(won|lost)$/.test(status) ? status : "updated",
           disputedAt: refundedAt,
         }),
+      askSupport: (supportRequestId: string, sale: Sale) =>
+        support(supportRequestId, "opened", {
+          orderId: sale.orders[0]!.orderId,
+          buyerAccountId: "acc_buyer",
+          sellerAccountId: sale.orders[0]!.seller,
+          flowType: "item-not-received",
+          status: "open",
+          openedAt: refundedAt,
+        }),
+      resolveSupport: (supportRequestId: string, resolutionType: string) =>
+        support(supportRequestId, "resolved", { resolution: { resolutionType, resolvedAt: refundedAt } }),
+      releaseRemedy: (supportRequestId: string, remedyId: string, coverageId: string | null) =>
+        support(supportRequestId, "refund-released.v1", { remedyId, coverageId }),
+      closeSupport: (supportRequestId: string) => support(supportRequestId, "closed", { closedAt: refundedAt }),
+      holds,
+      redeliverHoldFacts,
+      /**
+       * The holds as they stand, which neither a second delivery of every fact nor a
+       * rebuild that reads the three sources in any order changes.
+       */
+      async settledHolds() {
+        const settled = await holds();
+        const rows = await holdRows();
+        await redeliverHoldFacts();
+        expect(await holdRows()).toEqual(rows);
+        for (const order of holdSourceOrders) {
+          await pools.settlement.query("TRUNCATE settlement_support_holds, settlement_support_hold_refunds");
+          for (const source of order) await redeliverHoldFacts(source);
+          expect(await holds(), order.join(", then ")).toEqual(settled);
+        }
+        return settled;
+      },
       /** Refunds `amount` more of one order, which makes `total` of it so far. */
       refund: (sale: Sale, orderId: string, amount: string, total = amount, refundId: string | null = null) =>
         deliver(sale.paymentId, "payments.payment-refunded", {
@@ -485,7 +566,7 @@ describe("seller capture credit real event store", () => {
           orderRefundCaps: sale.orders.map((order) => ({ orderId: order.orderId, amount: order.paid })),
         }),
       /** A refund Support authorized, `platform` of it paid from the protection reserve. */
-      async authorize(sale: Sale, refundId: string, seller: string, platform: string) {
+      async authorize(sale: Sale, refundId: string, seller: string, platform: string, reserved = true) {
         await pools.settlement.query(
           `INSERT INTO settlement_protection_reserve_facts
              (fact_id, fact_kind, order_id, payment_id, payment_stream_version,
@@ -497,19 +578,20 @@ describe("seller capture credit real event store", () => {
           coverageId: "cov_01JZ6DKP7S7Z4AZ5N5E6K7M8N9",
           remedyId: "rmd_01JZ6DKP7S7Z4AZ5N5E6K7M8NA",
         };
-        await expect(
-          services.protectionCoverage.reserve(
-            {
-              ...coverage,
-              supportRequestId: "sup_01JZ6DKP7S7Z4AZ5N5E6K7M8NB",
-              requestedAmount: platform,
-              currencyCode: "usd",
-              policyVersion: "coverage-policy-2026-07",
-              reasonCode: "fault-indeterminate",
-            },
-            context,
-          ),
-        ).resolves.toMatchObject({ outcome: "reserved" });
+        if (reserved)
+          await expect(
+            services.protectionCoverage.reserve(
+              {
+                ...coverage,
+                supportRequestId: coveredRequest,
+                requestedAmount: platform,
+                currencyCode: "usd",
+                policyVersion: "coverage-policy-2026-07",
+                reasonCode: "fault-indeterminate",
+              },
+              context,
+            ),
+          ).resolves.toMatchObject({ outcome: "reserved" });
         await deliver(sale.paymentId, "payments.refund-requested", {
           ...about(sale),
           refundId,
@@ -777,5 +859,202 @@ describe("seller capture credit real event store", () => {
     await funds.release(soon);
     expect(await funds.cleared()).toEqual(creditsOf("pay_a", "ord_a"));
     expect(await funds.balances()).toEqual({ pending: "0.00", available: "0.00" });
+  });
+
+  const warningHold = "stripe-early-fraud-warning";
+  const disputeHold = "stripe-chargeback";
+  const supportHold = "item-not-received";
+
+  it.each([
+    ["before the dispute", ["warn", "needs_response", "won"]],
+    ["while the dispute is open", ["needs_response", "warn", "won"]],
+    ["after the win", ["needs_response", "won", "warn"]],
+    ["before a win that is the first word of the dispute", ["warn", "won"]],
+    ["after a win that is the first word of the dispute", ["won", "warn"]],
+  ])("a won dispute frees the sale of a fraud warning received %s", async (_case, steps) => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.sell(saleB);
+    await funds.warnOfFraud(saleB);
+    for (const step of steps) await (step === "warn" ? funds.warnOfFraud(saleA) : funds.dispute(saleA, step));
+    // Another sale's warning keeps holding that sale.
+    expect(await funds.settledHolds()).toEqual([
+      `${disputeHold}: stripe-dispute-won`,
+      `${warningHold}: held`,
+      `${warningHold}: stripe-dispute-won`,
+    ]);
+    await funds.deliverOrder("ord_a");
+    await funds.deliverOrder("ord_b");
+    expect(await funds.due(muchLater)).toEqual(creditsOf("pay_a", "ord_a"));
+    await funds.release(muchLater);
+    expect(await funds.balances()).toEqual({ pending: "80.00", available: "50.00" });
+  });
+
+  it("holds the sale again when a won dispute reopens, until that ends too", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.warnOfFraud(saleA);
+    await funds.dispute(saleA);
+    await funds.dispute(saleA, "won");
+    await funds.dispute(saleA, "under_review");
+    expect(await funds.settledHolds()).toEqual([`${disputeHold}: held`, `${warningHold}: stripe-dispute-won`]);
+    await funds.deliverOrder("ord_a");
+    expect(await funds.due(muchLater)).toEqual([]);
+    await funds.dispute(saleA, "won");
+    expect(await funds.due(muchLater)).toEqual(creditsOf("pay_a", "ord_a"));
+  });
+
+  it("keeps the sale held for a second dispute that is still open or lost", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.warnOfFraud(saleA);
+    await funds.dispute(saleA, "needs_response", "dp_second");
+    await funds.dispute(saleA, "won");
+    await funds.deliverOrder("ord_a");
+    for (const status of ["under_review", "lost"]) {
+      await funds.dispute(saleA, status, "dp_second");
+      expect(await funds.settledHolds()).toEqual([
+        `${disputeHold}: held`,
+        `${disputeHold}: stripe-dispute-won`,
+        `${warningHold}: stripe-dispute-won`,
+      ]);
+      expect(await funds.due(muchLater)).toEqual([]);
+    }
+  });
+
+  it.each([
+    ["is lost", "lost", "held"],
+    ["was an inquiry that closed", "warning_closed", "stripe-inquiry-closed"],
+  ])("keeps a fraud warning's hold when the dispute %s", async (_case, status, dispute) => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.warnOfFraud(saleA);
+    await funds.dispute(saleA);
+    await funds.dispute(saleA, status);
+    expect(await funds.settledHolds()).toEqual([`${disputeHold}: ${dispute}`, `${warningHold}: held`]);
+  });
+
+  it("frees a warning whose dispute was won before wins had a reason of their own", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.warnOfFraud(saleA);
+    await funds.dispute(saleA);
+    await funds.dispute(saleA, "won");
+    await pools.settlement.query(
+      `UPDATE settlement_support_holds
+       SET active = flow_type <> 'stripe-chargeback',
+           release_reason = CASE WHEN flow_type = 'stripe-chargeback' THEN 'stripe-chargeback-won' END`,
+    );
+    await funds.redeliverHoldFacts();
+    expect(await funds.holds()).toEqual([`${disputeHold}: stripe-dispute-won`, `${warningHold}: stripe-dispute-won`]);
+  });
+
+  it.each([
+    ["full-refund", "rfd_support_a", "55.00", "0.00"],
+    ["partial-refund", "rfd_support_a", "22.00", "30.00"],
+    ["return-for-refund", "rfd_support_a", "55.00", "0.00"],
+    ["cancel-order", "rfd_support_a", "55.00", "0.00"],
+    ["cancel-order", "rfd_cancelled_a", "55.00", "0.00"],
+  ])("a support hold ends once its %s (%s) is posted", async (resolution, refundId, amount, left) => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.deliverOrder("ord_a");
+    await funds.release(muchLater);
+    await funds.askSupport("sup_a", saleA);
+    await funds.resolveSupport("sup_a", resolution);
+    await funds.closeSupport("sup_a");
+    expect(await funds.settledHolds()).toEqual([`${supportHold}: held`]);
+    expect(await funds.held()).toBe("50.00");
+
+    await funds.refund(saleA, "ord_a", amount, amount, refundId);
+    expect(await funds.settledHolds()).toEqual([`${supportHold}: support-refund-posted`]);
+    // What was not refunded is the seller's to pay out.
+    expect(await funds.held()).toBe("0.00");
+    expect(await funds.balances()).toEqual({ pending: "0.00", available: left });
+  });
+
+  it("lets the unrefunded part of a sale that is still pending clear as usual", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.askSupport("sup_a", saleA);
+    await funds.resolveSupport("sup_a", "partial-refund");
+    await funds.deliverOrder("ord_a");
+    expect(await funds.due(muchLater)).toEqual([]);
+    await funds.refund(saleA, "ord_a", "22.00", "22.00", "rfd_support_a");
+    expect(await funds.due(soon)).toEqual([]);
+    await funds.release(muchLater);
+    expect(await funds.balances()).toEqual({ pending: "0.00", available: "30.00" });
+  });
+
+  it("ends a support hold only for its own refund, and only once the request is resolved", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.refund(saleA, "ord_a", "5.00", "5.00", "rfd_cancelled_a");
+    await funds.askSupport("sup_a", saleA);
+    expect(await funds.settledHolds()).toEqual([`${supportHold}: held`]);
+    await funds.resolveSupport("sup_a", "partial-refund");
+    await funds.refund(saleA, "ord_a", "5.00", "10.00", "rfd_support_b");
+    await funds.refund(saleA, "ord_a", "5.00", "15.00");
+    expect(await funds.settledHolds()).toEqual([`${supportHold}: held`]);
+    await funds.refund(saleA, "ord_a", "5.00", "20.00", "rfd_support_a");
+    expect(await funds.settledHolds()).toEqual([`${supportHold}: support-refund-posted`]);
+  });
+
+  it("holds the sale until every reason for holding it has ended", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.warnOfFraud(saleA);
+    await funds.askSupport("sup_a", saleA);
+    await funds.askSupport("sup_b", saleA);
+    await funds.resolveSupport("sup_a", "partial-refund");
+    await funds.deliverOrder("ord_a");
+    await funds.refund(saleA, "ord_a", "22.00", "22.00", "rfd_support_a");
+    expect(await funds.settledHolds()).toEqual([
+      `${supportHold}: held`,
+      `${supportHold}: support-refund-posted`,
+      `${warningHold}: held`,
+    ]);
+    await funds.dispute(saleA, "won");
+    expect(await funds.due(muchLater)).toEqual([]);
+    await funds.resolveSupport("sup_b", "no-action");
+    expect(await funds.due(muchLater)).toEqual(creditsOf("pay_a", "ord_a"));
+  });
+
+  it("ends the hold of a remedy the seller pays for once its refund is posted", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.askSupport("sup_a", saleA);
+    await funds.resolveSupport("sup_a", "partial-refund");
+    await funds.releaseRemedy("sup_a", "rmd_a", null);
+    expect(await funds.settledHolds()).toEqual([`${supportHold}: held`]);
+    await funds.refund(saleA, "ord_a", "22.00", "22.00", "rfd_a");
+    expect(await funds.settledHolds()).toEqual([`${supportHold}: support-refund-posted`]);
+  });
+
+  it.each([
+    ["all of", "0.00", "55.00"],
+    ["part of", "20.00", "35.00"],
+  ])("ends the hold of a remedy the platform paid %s once its coverage settles", async (_case, seller, platform) => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.askSupport(coveredRequest, saleA);
+    await funds.resolveSupport(coveredRequest, "full-refund");
+    await funds.releaseRemedy(coveredRequest, "rmd_a", "cov_a");
+    await funds.authorize(saleA, "rfd_a", seller, platform);
+    expect(await funds.settledHolds()).toEqual([`${supportHold}: held`]);
+    await funds.refund(saleA, "ord_a", "55.00", "55.00", "rfd_a");
+    expect(await funds.settledHolds()).toEqual([`${supportHold}: coverage-reconciled`]);
+  });
+
+  it("keeps the hold when Settlement could not tell who pays for the refund", async () => {
+    const funds = sellerFunds();
+    await funds.sell(saleA);
+    await funds.askSupport(coveredRequest, saleA);
+    await funds.resolveSupport(coveredRequest, "full-refund");
+    await funds.releaseRemedy(coveredRequest, "rmd_a", "cov_a");
+    await funds.authorize(saleA, "rfd_a", "20.00", "35.00", false);
+    await funds.refund(saleA, "ord_a", "55.00", "55.00", "rfd_a");
+    expect(await funds.balances()).toEqual({ pending: "50.00", available: "0.00" });
+    expect(await funds.settledHolds()).toEqual([`${supportHold}: held`]);
   });
 });

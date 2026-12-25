@@ -11,17 +11,6 @@
     "reason": "UPDATE at bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-projection.ts:88 directly synchronizes settlement_support_holds from an incoming projection or command fact; no prior row state decides this write."
   },
   {
-    "id": "exception-1d3a24124c55b638",
-    "binding": {
-      "module": "bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-projection.ts",
-      "kind": "UPDATE",
-      "table": "settlement_support_holds",
-      "digest": "862c436be065ee4a0ea3942d44cdd87120cb3c5118b80cadc88f6f45ff453630"
-    },
-    "classification": "key-only but safe",
-    "reason": "UPDATE at bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-projection.ts:108 directly synchronizes settlement_support_holds from an incoming projection or command fact; no prior row state decides this write."
-  },
-  {
     "id": "exception-520a1b74e894dada",
     "binding": {
       "module": "bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-projection.ts",
@@ -66,14 +55,47 @@
     "reason": "UPDATE at bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-projection.ts:259 directly synchronizes settlement_support_holds from an incoming projection or command fact; no prior row state decides this write."
   },
   {
-    "id": "exception-ee4822d225bff297",
+    "id": "exception-7ce866e4c95c0a64",
     "binding": {
       "module": "bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-projection.ts",
       "kind": "UPDATE",
       "table": "settlement_support_holds",
-      "digest": "272257c36ff4a33c5bceb4ff8886a5e2b73bacaa14655dabdeeed83926118a6c"
+      "digest": "f98dacf87e83bd7416adcd9a6c8a9e32bfd697ba6e1cc807a17edea488a325cd"
     },
     "classification": "key-only but safe",
-    "reason": "UPDATE at bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-projection.ts:283 directly synchronizes settlement_support_holds from an incoming projection or command fact; no prior row state decides this write."
+    "reason": "The closing dispute fact decides every value, and the stream version guard refuses an older fact."
+  },
+  {
+    "id": "exception-e8f48267c8b71ae2",
+    "binding": {
+      "module": "bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-projection.ts",
+      "kind": "UPDATE",
+      "table": "settlement_support_holds",
+      "digest": "213267c838226bc3e3a5307ea7e980876914727cec849fdfbc8d9abf999f2763"
+    },
+    "classification": "key-only but safe",
+    "reason": "Only an active warning beside a won dispute is released, both read in the statement itself under the group's lease."
+  },
+  {
+    "id": "exception-a2f6757bc5b9185a",
+    "binding": {
+      "module": "bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-projection.ts",
+      "kind": "UPDATE",
+      "table": "settlement_support_holds",
+      "digest": "9664a52cdcaba854de533dd70d4e082703b5660a55f72cff4267c8e27a95c6a9"
+    },
+    "classification": "key-only but safe",
+    "reason": "Only an active hold beside its posted refund is released, both read in the statement itself under the group's lease."
+  },
+  {
+    "id": "exception-eccae97aff7945c3",
+    "binding": {
+      "module": "bounded-contexts/settlement/features/wallets/integrations/support-source/support-source-projection.ts",
+      "kind": "UPDATE",
+      "table": "settlement_support_holds",
+      "digest": "d9d1ee1fb4fe3107b6863a5a100e33ca729263511787c6ebbcbf87c824894c99"
+    },
+    "classification": "key-only but safe",
+    "reason": "Copies the refund id of the incoming remedy fact; no prior row state decides this write."
   }
 ]
