@@ -1204,7 +1204,7 @@ it.skipIf(!config)(
         });
         await Promise.all(asked);
         // Which of them recorded a step is a matter of chance, and what is recorded is not.
-        expect(named(raced)).toMatch(/^ran 6 \d \d( \| record-(refused|unavailable): .*)*$/u);
+        expect(named(raced)).toMatch(/^ran 6 \d \d(?: \| record-(?:refused|unavailable): .*)?$/u);
         await comeDue();
         await scheduled();
         expect(await probe()).toMatch(/^ran (\d) \1 \d$/u);
