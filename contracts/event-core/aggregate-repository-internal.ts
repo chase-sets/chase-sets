@@ -97,19 +97,21 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
             }
 
             savingStreamIds.add(input.streamId);
+            const onFailed = (error: unknown) =>
+              snapshots.onSnapshotWriteFailed?.(error, { streamId: input.streamId, streamVersion: input.version });
             void (async () => {
               try {
-                await snapshots.store.save({
-                  streamId: input.streamId,
-                  streamVersion: input.version,
-                  schemaVersion: snapshots.schemaVersion,
-                  state: input.state,
-                });
+                await snapshots.store.save(
+                  {
+                    streamId: input.streamId,
+                    streamVersion: input.version,
+                    schemaVersion: snapshots.schemaVersion,
+                    state: input.state,
+                  },
+                  onFailed,
+                );
               } catch (error) {
-                snapshots.onSnapshotWriteFailed?.(error, {
-                  streamId: input.streamId,
-                  streamVersion: input.version,
-                });
+                onFailed(error);
               } finally {
                 savingStreamIds.delete(input.streamId);
               }

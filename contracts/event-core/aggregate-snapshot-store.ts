@@ -39,6 +39,12 @@ export type AggregateSnapshotStore<State = unknown> = Readonly<{
    * a superseded write regress a newer stored snapshot to an older
    * `streamVersion` -- "last write loses" is exactly as safe as "last write
    * wins" here, since the event stream is unaffected either way.
+   *
+   * Inside the caller's open transaction, an implementation must neither
+   * write there, where a refused write would abort the caller's work, nor
+   * keep a state whose events roll back. It may resolve first and save after
+   * the commit; only a failure of such a later save goes to
+   * `onDeferredSaveFailed`.
    */
-  save: (snapshot: AggregateSnapshotToStore<State>) => Promise<void>;
+  save: (snapshot: AggregateSnapshotToStore<State>, onDeferredSaveFailed?: (error: unknown) => void) => Promise<void>;
 }>;

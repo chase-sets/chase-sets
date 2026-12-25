@@ -71,6 +71,13 @@ Invariants, by design:
   A snapshot write failure is caught, reported to
   `snapshots.onSnapshotWriteFailed` if provided, and otherwise swallowed --
   it can never fail the command that triggered it.
+- **Never on the caller's transaction.** A command that a projection handler
+  runs has only appended inside that handler's transaction. The Postgres store
+  then saves after its COMMIT on a connection of its own
+  (`PgTransactionalPool.runAfterCommit`), so a refused save cannot abort the
+  handler's work, and a rolled-back command leaves no snapshot. Several
+  commands on one stream in one transaction save once, with the newest state.
+  A client passed as `db` directly has no such hook: do not give the store one.
 - **The interval counts from the loaded snapshot.** A snapshot is scheduled
   when the post-command version is at least `snapshots.everyNEvents` past the
   one `load()` folded from, whoever appended the events in between. An interval
