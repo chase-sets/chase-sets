@@ -1104,6 +1104,101 @@ describe("platform runtime Postgres concurrency guards", () => {
     expect(next?.operationId).toBe(younger.operationId);
   });
 
+  it("hands a stopped worker's projection operation back at once, fenced and without using an attempt", async () => {
+    const controlPlane = createPostgresPlatformControlPlane(pools.platform);
+    const { operationId } = await controlPlane.enqueueProjectionOperation({
+      operationKind: "rebuild-context",
+      contextName: "discovery",
+    });
+    const claim = (ownerId: string) =>
+      controlPlane.claimProjectionOperation({ ownerId, claimTtlMs: 30_000, maxAttempts: 2 });
+
+    // More stops than the attempt limit: none of them may use the limit up.
+    let previousToken = 0n;
+    for (const ownerId of ["worker_a", "worker_b", "worker_c"]) {
+      const claimed = await claim(ownerId);
+      expect(claimed).toMatchObject({ operationId, attemptCount: 1 });
+      const fencingToken = claimed?.claimFencingToken ?? "0";
+      expect(BigInt(fencingToken)).toBeGreaterThan(previousToken);
+      previousToken = BigInt(fencingToken);
+      const handBack = {
+        operationId,
+        ownerId,
+        fencingToken,
+        error: { message: "The worker is stopping." },
+        retryable: true,
+        refundAttempt: true,
+      };
+      await expect(controlPlane.failProjectionOperation(handBack)).resolves.toBe(true);
+      await expect(controlPlane.getProjectionOperation(operationId)).resolves.toMatchObject({
+        state: "queued",
+        attemptCount: 0,
+        claimOwnerId: null,
+        completedAt: null,
+      });
+      // The old claim can neither refund twice nor finish the operation.
+      await expect(controlPlane.failProjectionOperation(handBack)).resolves.toBe(false);
+      await expect(
+        controlPlane.completeProjectionOperation({ operationId, ownerId, fencingToken, result: {} }),
+      ).resolves.toBe(false);
+    }
+
+    // Failures that are charged still reach the limit.
+    for (const attemptCount of [1, 2]) {
+      const claimed = await claim("worker_d");
+      expect(claimed).toMatchObject({ operationId, attemptCount });
+      await expect(
+        controlPlane.failProjectionOperation({
+          operationId,
+          ownerId: "worker_d",
+          fencingToken: claimed?.claimFencingToken ?? "0",
+          error: { message: "Connection terminated unexpectedly" },
+          retryable: true,
+        }),
+      ).resolves.toBe(true);
+      await pools.platform.query(
+        `UPDATE platform_projection_operations
+         SET next_eligible_at = now() - interval '1 second'
+         WHERE operation_id = $1`,
+        [operationId],
+      );
+    }
+    await expect(claim("worker_e")).resolves.toBeNull();
+    await expect(controlPlane.getProjectionOperation(operationId)).resolves.toMatchObject({
+      state: "failed",
+      attemptCount: 2,
+      error: { code: "attempts_exhausted" },
+    });
+  });
+
+  it("cancels an operation handed back after its cancel was requested instead of queueing it again", async () => {
+    const controlPlane = createPostgresPlatformControlPlane(pools.platform);
+    const { operationId } = await controlPlane.enqueueProjectionOperation({
+      operationKind: "rebuild-context",
+      contextName: "discovery",
+    });
+    const claimed = await controlPlane.claimProjectionOperation({ ownerId: "worker_a", claimTtlMs: 30_000 });
+    await expect(controlPlane.cancelProjectionOperation({ operationId })).resolves.toBe(true);
+
+    await expect(
+      controlPlane.failProjectionOperation({
+        operationId,
+        ownerId: "worker_a",
+        fencingToken: claimed?.claimFencingToken ?? "0",
+        error: { message: "The worker is stopping." },
+        retryable: true,
+        refundAttempt: true,
+      }),
+    ).resolves.toBe(true);
+
+    const cancelled = await controlPlane.getProjectionOperation(operationId);
+    expect(cancelled?.state).toBe("cancelled");
+    expect(cancelled?.completedAt).not.toBeNull();
+    await expect(
+      controlPlane.claimProjectionOperation({ ownerId: "worker_b", claimTtlMs: 30_000 }),
+    ).resolves.toBeNull();
+  });
+
   it("reclaims a ghost running operation whose claim expiry was cleared", async () => {
     // Issue #4496 ghost shape observed on staging: state='running',
     // attempt_count=0, an old started_at, and no claim expiry. Both the
