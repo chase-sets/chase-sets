@@ -33,6 +33,7 @@ import {
 import type { InventoryItemServices } from "../../inventory-items/api/runtime";
 import { InventoryStockChangePending } from "../../inventory-items/api/stock-reservations";
 import { listNativeInventoryExportItems } from "../../inventory-items/read-model/queries";
+import { acquisitionDateRefusal } from "../../inventory-items/domain/acquisition-date";
 import { getStorageLocation, listStorageLocations } from "../../storage-locations/read-model/queries";
 import { InventoryDomainError } from "../../../support/runtime-support/common";
 import {
@@ -504,6 +505,11 @@ function optionalAcquisitionOccurredAt(value: string | null, errors: string[]): 
     !Number.isFinite(Date.parse(value))
   ) {
     errors.push("acquisitionOccurredAt must be a valid timezone-bearing RFC3339 instant.");
+    return null;
+  }
+  const refusal = acquisitionDateRefusal(value, new Date().toISOString());
+  if (refusal) {
+    errors.push(refusal);
     return null;
   }
   return value;
