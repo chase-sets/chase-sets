@@ -7092,7 +7092,7 @@ cat "$GITHUB_OUTPUT"`,
     );
     // staging-commerce-seed.test.mjs covers what the script does with these values.
     expect(representativeStep).toContain('git archive "$GITHUB_SHA" scripts/staging-commerce-seed.mjs | tar -x');
-    expect(representativeStep).toContain('node "$seeder/scripts/staging-commerce-seed.mjs"');
+    expect(representativeStep).toContain('node scripts/staging-commerce-seed.mjs "$GITHUB_WORKSPACE"');
     expect(uploadStep).toContain("if: always()");
     expect(uploadStep).toContain("steps.projection_convergence_gate.conclusion != 'skipped'");
     expect(uploadStep).toContain("artifacts/release-health/staging-representative-commerce-state");

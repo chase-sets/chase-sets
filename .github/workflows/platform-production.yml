@@ -2808,9 +2808,10 @@ jobs:
           seeder="$RUNNER_TEMP/staging-commerce-seed"
           mkdir -p "$seeder"
           git archive "$GITHUB_SHA" scripts/staging-commerce-seed.mjs | tar -x -C "$seeder"
-          node "$seeder/scripts/staging-commerce-seed.mjs"
+          cd "$seeder"
+          node scripts/staging-commerce-seed.mjs "$GITHUB_WORKSPACE"
 
-          cd infrastructure/digitalocean/platform
+          cd "$GITHUB_WORKSPACE/infrastructure/digitalocean/platform"
           admin_domain="$(terraform output -raw admin_domain)"
           if [ -z "$admin_domain" ]; then
             echo "Required staging admin domain was not present in Terraform outputs." >&2

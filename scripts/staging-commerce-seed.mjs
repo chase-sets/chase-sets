@@ -84,7 +84,9 @@ function requireCompleteEvidence(bytes) {
   if (!complete) refuse("Representative commerce state evidence is not a complete staging result.");
 }
 
-export function seedStagingCommerce(env, { kubectl = runKubectl, root = ".", io = process } = {}) {
+export function seedStagingCommerce(env, { kubectl = runKubectl, root, io = process } = {}) {
+  // The script runs from the folder it was extracted to, which the evidence upload does not read.
+  if (!root) refuse("Representative commerce state requires the workspace that keeps its evidence.");
   const { namespace, releaseCommit, imageDigest, recoveryTimeoutMs } = readSettings(env);
   const evidencePath = join(root, EVIDENCE_DIRECTORY, "representative-commerce-state.json");
   mkdirSync(join(root, EVIDENCE_DIRECTORY), { recursive: true });
@@ -147,5 +149,5 @@ export function runStagingCommerceSeedCli(env = process.env, options = {}) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1])) {
-  process.exitCode = runStagingCommerceSeedCli();
+  process.exitCode = runStagingCommerceSeedCli(process.env, { root: process.argv[2] });
 }

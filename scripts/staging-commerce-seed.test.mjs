@@ -169,36 +169,61 @@ describe("staging commerce seed", () => {
     expect(existsSync(bindingPath())).toBe(false);
   });
 
-  // An entry point that does nothing would exit 0 and leave staging unseeded.
-  const command = (environment) =>
-    spawnSync(process.execPath, [resolve("scripts/staging-commerce-seed.mjs")], {
-      cwd: root,
-      env: environment,
+  // An entry point that does nothing would exit 0 and leave staging unseeded. The deploy runs the script
+  // from the folder it was extracted to and names the workspace that keeps the evidence.
+  function runCommand({ environment = env, workspace = [root], kubectl } = {}) {
+    const seeder = join(root, "seeder");
+    mkdirSync(seeder);
+    if (kubectl) writeFileSync(join(seeder, "kubectl"), `#!/bin/sh\necho "$1" >> calls\n${kubectl}\n`, { mode: 0o755 });
+    writeFileSync(join(seeder, "pods.json"), JSON.stringify({ items: [pod("api-1")] }));
+    writeFileSync(join(seeder, "evidence.json"), JSON.stringify(completeEvidence));
+    const result = spawnSync(process.execPath, [resolve("scripts/staging-commerce-seed.mjs"), ...workspace], {
+      cwd: seeder,
+      env: { ...environment, PATH: `${seeder}:${process.env.PATH}` },
       encoding: "utf8",
     });
+    return { ...result, calls: () => readFileSync(join(seeder, "calls"), "utf8") };
+  }
 
   it("refuses when it runs as a command without a credential", () => {
-    const result = command({ ...env, KUBECONFIG: "" });
+    const result = runCommand({ environment: { ...env, KUBECONFIG: "" } });
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("staging Kubernetes credential");
   });
 
+  it("refuses when it runs as a command without a workspace", () => {
+    const result = runCommand({ workspace: [] });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("workspace that keeps its evidence");
+  });
+
   // The stand-in kubectl is a shell script, which Windows cannot start by that name.
+  it.skipIf(process.platform === "win32")(
+    "keeps the evidence in the workspace when it runs from another folder",
+    () => {
+      const result = runCommand({
+        kubectl: 'case "$1" in get) cat pods.json ;; cp) for last; do :; done; cp evidence.json "$last" ;; esac',
+      });
+
+      expect(result).toMatchObject({ status: 0, stderr: "" });
+      expect(result.calls()).toBe("get\nexec\nexec\ncp\n");
+      expect(JSON.parse(readFileSync(bindingPath(), "utf8"))).toMatchObject({
+        releaseCommit,
+        imageDigest,
+        podName: "api-1",
+      });
+      expect(existsSync(join(root, "seeder", "artifacts"))).toBe(false);
+    },
+  );
+
   it.skipIf(process.platform === "win32")("stops at the first kubectl command that exits non-zero", () => {
-    const bin = join(root, "bin");
-    mkdirSync(bin);
-    writeFileSync(join(root, "pods.json"), JSON.stringify({ items: [pod("api-1")] }));
-    writeFileSync(
-      join(bin, "kubectl"),
-      '#!/bin/sh\necho "$1" >> calls\nif [ "$1" = get ]; then cat pods.json; else exit 7; fi\n',
-      { mode: 0o755 },
-    );
-    const result = command({ ...env, PATH: `${bin}:${process.env.PATH}` });
+    const result = runCommand({ kubectl: 'if [ "$1" = get ]; then cat pods.json; else exit 7; fi' });
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("kubectl exec failed (exit 7).");
-    expect(readFileSync(join(root, "calls"), "utf8")).toBe("get\nexec\n");
+    expect(result.calls()).toBe("get\nexec\n");
     expect(existsSync(bindingPath())).toBe(false);
   });
 });
