@@ -232,7 +232,8 @@ pub(crate) async fn page(
 /// its own name), the account is read again and its standing and listings are drawn again. The
 /// feedback is not: its Report review dialogs hold what the user typed, and no patch changes it.
 /// The listings are the page the address names, and past the API's bound the count stays the one
-/// the page was drawn with, so a change to a large account does not read all of it.
+/// the page was drawn with, so a change to a large account does not read all of it. An address
+/// without that count, as pages drawn before it was added have, gets every listing counted.
 /// An account no longer active, or no longer found, replaces the page with that, and the stream
 /// ends, as marketplace's page keeps the account it removed until it is loaded again. Each fragment
 /// carries the realtime stream's cursor, so a reconnect goes on from there. Marketplace also
@@ -262,10 +263,11 @@ pub(crate) async fn live(
             async move {
                 let caller = config.platform.caller(&headers, config.proto, None);
                 let listings = listings_from(place.listings);
-                let query = with_listings(format!("limit={REVIEWS_PER_PAGE}&offset=0&listingCount=bounded"), listings.as_deref());
+                let drawn = place.count.and_then(|count| count.parse::<u64>().ok());
+                let bounded = if drawn.is_some() { "&listingCount=bounded" } else { "" };
+                let query = with_listings(format!("limit={REVIEWS_PER_PAGE}&offset=0{bounded}"), listings.as_deref());
                 let screen = match caller.public_account(&id, &query).await {
                     Ok(account) => account.map(|mut account| {
-                        let drawn = place.count.and_then(|count| count.parse().ok());
                         account.active_listing_count = account.active_listing_count.or(drawn);
                         AccountScreen {
                             account,
@@ -350,6 +352,8 @@ fn render(req: &Req, session: Option<&Session>, screen: &AccountScreen, status: 
     let name = account.account_display_name.as_deref().unwrap_or(t.page_account());
     let title = t.page_account_meta_title(name).to_string();
     let description = t.page_browse_active_listings(account.active_listing_count.unwrap_or_default()).to_string();
+    // A later page of listings (or reviews) names the first as canonical: where it starts moves with
+    // every change to the listings, so its address does not last. The sitemap has each listing.
     let canonical = format!(
         "{}{}",
         marketplace_origin(),

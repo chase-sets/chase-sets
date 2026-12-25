@@ -9669,7 +9669,7 @@ async fn a_change_to_an_account_draws_its_standing_and_listings_again_and_not_it
         html.contains(r#"<corten-live src="/accounts/acc_chase/live?role=seller&amp;page=2&amp;count=2"></corten-live>"#),
         "{html}"
     );
-    let events = pilot.events(get("/accounts/acc_chase/live", None), 1).await;
+    let events = pilot.events(get("/accounts/acc_chase/live?role=seller&page=2&count=2", None), 1).await;
     let (event, cursor, data) = &events[0];
     assert_eq!((event.as_str(), cursor.as_str()), ("patch", "c2"));
     assert!(data.contains(r#"id="account-head""#) && data.contains(r#"id="account-listings""#), "{data}");
@@ -9681,6 +9681,16 @@ async fn a_change_to_an_account_draws_its_standing_and_listings_again_and_not_it
         calls.iter().any(|c| c.path == "/api/marketplace/accounts/acc_chase?limit=10&offset=0&listingCount=bounded"),
         "{calls:?}"
     );
+}
+
+#[tokio::test]
+async fn a_change_to_an_account_counts_every_listing_when_the_address_has_no_count_to_keep() {
+    let pilot = Pilot::new().await;
+    for live in ["/accounts/acc_stocked/live", "/accounts/acc_stocked/live?count=", "/accounts/acc_stocked/live?count=many"] {
+        let events = pilot.events(get(live, None), 1).await;
+        assert!(text(&events[0].2).contains("Active listings 1500"), "{live}: {events:?}");
+        assert_eq!(account_reads(&pilot).last().unwrap(), "/api/marketplace/accounts/acc_stocked?limit=10&offset=0", "{live}");
+    }
 }
 
 #[tokio::test]
@@ -9701,6 +9711,7 @@ async fn an_accounts_listings_are_read_a_page_at_a_time_with_links_to_the_next_a
     assert!(html.contains("/listings/stl-copy") && !html.contains("/listings/psa-8"), "{html}");
     assert!(html.contains(r#"href="/accounts/stocked#account-listings">First page</a>"#), "{html}");
     assert!(!html.contains(">Next page</a>"), "{html}");
+    assert!(html.contains(r#"<link rel="canonical" href="http://localhost:7753/accounts/stocked""#), "{html}");
 
     // Past the last listing the page says so, which is not an account selling nothing.
     let (_, _, html) = pilot.send(get("/accounts/stocked?listings=1~USD~1.00~lst_gone", None)).await;
