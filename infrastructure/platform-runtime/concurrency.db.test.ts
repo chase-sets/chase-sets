@@ -41,7 +41,10 @@ import {
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { eventSubscriptionSchemaSql } from "../bounded-context-runtime/schema";
-import { saveSubscriptionCheckpoint } from "../bounded-context-runtime/subscription-store";
+import {
+  restoreZeroSubscriptionRecoveryMarker,
+  saveSubscriptionCheckpoint,
+} from "../bounded-context-runtime/subscription-store";
 import {
   bootstrapPlatformControlPlane,
   createPostgresEvidenceWindowRegistration,
@@ -3566,7 +3569,9 @@ describe("projection-group-recovery-marker Postgres", () => {
     return result.rows[0];
   };
   const truncateCount = async () => {
-    const result = await pools.marker.query("SELECT count(*)::int AS count FROM worker_marker_truncates");
+    const result = await pools.marker.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM worker_marker_truncates",
+    );
     return result.rows[0].count;
   };
   const seedStaleRevision = async () => {
@@ -3780,6 +3785,112 @@ describe("projection-group-recovery-marker Postgres", () => {
     expect(await truncateCount()).toBe(truncates);
     const rows = await pools.marker.query("SELECT item_id FROM worker_marker_dependent_items");
     expect(rows.rows).toEqual([{ item_id: "marker.rebuild" }]);
+  });
+
+  it("restores the zero recovery marker on an empty source without resetting the group", async () => {
+    const group = makeGroup();
+    const { checkpointKey } = group.subscriptionRunners[0];
+    const worker = createProjectionGroupWorkerRunner(group);
+    const readCheckpoint = async () =>
+      (
+        await pools.marker.query(
+          "SELECT last_global_position::text, updated_at::text FROM event_subscription_checkpoints WHERE checkpoint_key = $1",
+          [checkpointKey],
+        )
+      ).rows;
+    const readMarker = async () =>
+      (
+        await pools.marker.query(
+          `SELECT last_global_position::text FROM event_projection_recovery_markers
+           WHERE projection_kind = 'subscription' AND projection_key = $1`,
+          [checkpointKey],
+        )
+      ).rows;
+
+    await expect(worker.runOnce()).resolves.toMatchObject({ processed: 0 });
+    const checkpoint = await readCheckpoint();
+    expect(checkpoint).toMatchObject([{ last_global_position: "0" }]);
+    await expect(readMarker()).resolves.toEqual([{ last_global_position: "0" }]);
+    const truncates = await truncateCount();
+    await pools.marker.query("DELETE FROM event_projection_recovery_markers");
+    await expect(readMarker()).resolves.toEqual([]);
+
+    await expect(worker.runOnce()).resolves.toMatchObject({ processed: 0 });
+    await expect(readMarker()).resolves.toEqual([{ last_global_position: "0" }]);
+    await expect(readCheckpoint()).resolves.toEqual(checkpoint);
+    await expect(truncateCount()).resolves.toBe(truncates);
+  });
+
+  it("restores no zero marker for a checkpoint that moves while the restore waits", async () => {
+    const group = makeGroup();
+    const { checkpointKey } = group.subscriptionRunners[0];
+    await createProjectionGroupWorkerRunner(group).runOnce();
+    await pools.marker.query("DELETE FROM event_projection_recovery_markers");
+    const markers = async () =>
+      (await pools.marker.query("SELECT last_global_position::text FROM event_projection_recovery_markers")).rows;
+
+    // The dispatcher restores without the group lease, so another writer may hold the checkpoint row.
+    const writer = await pools.marker.connect();
+    let restore: Promise<void> | undefined;
+    try {
+      await writer.query("BEGIN");
+      await writer.query(
+        "UPDATE event_subscription_checkpoints SET last_global_position = 5 WHERE checkpoint_key = $1",
+        [checkpointKey],
+      );
+      restore = restoreZeroSubscriptionRecoveryMarker(pools.marker, checkpointKey);
+      await vi.waitFor(
+        async () =>
+          expect(
+            (
+              await pools.marker.query(
+                `SELECT 1 FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'
+                   AND query LIKE 'INSERT INTO event_projection_recovery_markers%'`,
+              )
+            ).rows,
+          ).toHaveLength(1),
+        { timeout: 5_000 },
+      );
+      await writer.query("COMMIT");
+      await restore;
+    } finally {
+      await writer.query("ROLLBACK").catch(() => undefined);
+      writer.release();
+      await restore?.catch(() => undefined);
+    }
+    await expect(markers()).resolves.toEqual([]);
+
+    await pools.marker.query("UPDATE event_subscription_checkpoints SET last_global_position = 0");
+    await restoreZeroSubscriptionRecoveryMarker(pools.marker, checkpointKey);
+    await expect(markers()).resolves.toEqual([{ last_global_position: "0" }]);
+  });
+
+  it("resets and replays a positive checkpoint when its existing marker is behind", async () => {
+    const group = makeGroup();
+    const store = createPostgresEventStore({ pool: pools.marker });
+    await store.appendToStream({
+      streamId: "marker.behind",
+      expectedVersion: "no_stream",
+      events: [{ eventType: "marker.recorded", payload: {} }],
+      context: {
+        tenantId: "tenant_test" as never,
+        audit: { performedByUserId: "user_test" as never, forAccountId: "account_test" as never },
+      },
+    });
+    await syncProjectionGroup(group);
+    const runner = group.subscriptionRunners[0];
+    const changed = await pools.marker.query(
+      `UPDATE event_projection_recovery_markers SET last_global_position = 0
+       WHERE projection_kind = 'subscription' AND projection_key = $1 AND last_global_position > 0`,
+      [runner.checkpointKey],
+    );
+    expect(changed.rowCount).toBe(1);
+    const truncates = await truncateCount();
+
+    await expect(createProjectionGroupWorkerRunner(group).runOnce()).resolves.toMatchObject({ processed: 1 });
+    await expect(readRebuild()).resolves.toMatchObject({ state: "rebuilding" });
+    await expect(truncateCount()).resolves.toBe(truncates + 1);
   });
 
   it("recovery reset, busy/blocked retention, stale capture and restart settle use the database token", async () => {
