@@ -123,14 +123,14 @@ describe("Settlement payout summary", () => {
   const closedMessage = "The bank account has been closed.";
   it.each([
     [
-      "a coded failure_reason",
+      "a provider code beside another reason",
       {
         status: "failed",
         failure_reason: "identity-verification-required",
         provider_failure_code: "account_closed",
         provider_failure_message: closedMessage,
       },
-      "identity-verification-required",
+      "The bank account is closed.",
     ],
     [
       "a provider code and message",
@@ -140,7 +140,7 @@ describe("Settlement payout summary", () => {
         provider_failure_code: "account_closed",
         provider_failure_message: closedMessage,
       },
-      "account_closed",
+      "The bank account is closed.",
     ],
     [
       "a provider code only",
@@ -150,13 +150,14 @@ describe("Settlement payout summary", () => {
         provider_failure_code: "account_closed",
         provider_failure_message: null,
       },
-      "account_closed",
+      "The bank account is closed.",
     ],
     [
       "a provider message only",
       { status: "failed", failure_reason: null, provider_failure_code: null, provider_failure_message: closedMessage },
-      "recent-payout-failure",
+      "The bank or Stripe didn't complete the payout.",
     ],
+    ["Settlement's own reason", { status: "failed", failure_reason: "Payout was not sent." }, "Payout was not sent."],
     [
       "no failure detail",
       { status: "failed", failure_reason: null, provider_failure_code: null, provider_failure_message: null },

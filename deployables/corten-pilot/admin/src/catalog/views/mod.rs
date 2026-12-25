@@ -69,6 +69,7 @@ pub use dialog::{
 pub use display_templates::{TemplateForms, template_list, template_page, template_rows, template_transitions};
 pub use import_context::ImportContext;
 pub use integrations_page::IntegrationsPage;
+pub(super) use integrations_page::when;
 pub use item_list::{
     DraftsDialog, ItemDialog, ItemForm, ItemJobOutcome, ItemParts, ItemPreview, ItemPreviewDialog, Pending, item_changes,
     item_list, item_live, item_operations, item_rows,
@@ -101,7 +102,6 @@ pub use validation::Validation;
 /// The area's components: its stylesheet, the UI kit's the integrations surfaces use, and
 /// corten-ui's toaster and combobox scripts.
 pub const COMPONENTS: &[Component] = &[
-    StatusPill,
     ListPage,
     DetailPage,
     CatalogDialog,
@@ -126,7 +126,6 @@ pub const COMPONENTS: &[Component] = &[
     ItemPage,
     platform::ui::accordion::Accordion,
     platform::ui::alert::Alert,
-    platform::ui::badge::Badge,
     platform::ui::card::Card,
     platform::ui::checkbox::Checkbox,
     platform::ui::dialog::Dialog,
@@ -774,7 +773,7 @@ pub fn dimension_page<'a>(
         (t.dimension_value_kind(), dimension.value_kind.clone()),
         (t.dimension_option_matching(), option_matching(t, &dimension.option_matching).to_owned()),
         (t.dimension_status(), dimension.status.clone()),
-        (t.dimension_updated(), dimension.updated_at.clone()),
+        (t.dimension_updated(), when(t, &dimension.updated_at)),
     ];
     let count = t.dimension_option_count(d.options.len()).to_string();
     let list = url::Dimensions::default().href();
@@ -871,7 +870,7 @@ pub fn field_page<'a>(t: Cat, p: Pilot, field: &'a Field, notice: Option<String>
         (t.field_searchable(), yes_no(field.searchable, t.field_yes_2(), t.field_no_2())),
         (t.field_sortable(), yes_no(field.sortable, t.field_yes_3(), t.field_no_3())),
         (t.field_status(), field.status.clone()),
-        (t.field_updated(), field.updated_at.clone()),
+        (t.field_updated(), when(t, &field.updated_at)),
     ];
     let list = url::Fields::default().href();
     let (edit_action, lifecycle_action) = (url::FieldEdit { id }.href(), url::FieldLifecycle { id }.href());

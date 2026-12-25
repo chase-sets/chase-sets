@@ -26,6 +26,7 @@ use super::repricing_page::{
 use crate::{
     api::RepricingCategory,
     app::url,
+    clock::Clock,
     repricing::configuration_message,
     repricing_body::{self, ANCHORS, CONDITIONS, Op, Tier, condition_number},
     repricing_policy::{Place as PolicyPlace, PolicyForm, ReviseEditor, ReviseScreen},
@@ -90,7 +91,7 @@ fn goal_name(t: RepricingMsg, anchor: &Value) -> String {
 
 /// The editor, or that it could not read what it starts from.
 #[component(css = super::repricing_page::RepricingPage)]
-pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, id: &'a str, editor: &'a ReviseEditor) -> impl Patch {
+pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, clock: Clock, id: &'a str, editor: &'a ReviseEditor) -> impl Patch {
     let close = url::RepricingPolicy { id, place: PolicyPlace::default() };
     let retry = url::RepricingPolicy { id, place: PolicyPlace::edit() };
     html! {
@@ -105,7 +106,7 @@ pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, id: &'a str, editor: &'a Rev
                 <a class={outline()} href={&close}>{p.repricing_close()}</a>
             </div>
             if let ReviseEditor::Ready(screen) = editor {
-                <ReviseBody t={t} p={p} id={Some(id)} screen={screen} />
+                <ReviseBody t={t} p={p} clock={clock} id={Some(id)} screen={screen} />
             } else {
                 <div class={Banner} data-tone="danger" role="alert">
                     <p class={Strong}>{t.editor_prerequisites_error()}</p>
@@ -119,7 +120,13 @@ pub fn ReviseSection<'a>(t: RepricingMsg, p: Pilot, id: &'a str, editor: &'a Rev
 /// The editor's controls, posted to the policy's page, or without a policy (`id`) to the
 /// repricing page.
 #[component(css = super::repricing_page::RepricingPage)]
-pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, screen: &'a ReviseScreen) -> impl Render {
+pub(super) fn ReviseBody<'a>(
+    t: RepricingMsg,
+    p: Pilot,
+    clock: Clock,
+    id: Option<&'a str>,
+    screen: &'a ReviseScreen,
+) -> impl Render {
     let f = PolicyForm::FIELDS;
     let here = match id {
         Some(id) => url::RepricingPolicy { id, place: PolicyPlace::edit() }.href(),
@@ -249,7 +256,7 @@ pub(super) fn ReviseBody<'a>(t: RepricingMsg, p: Pilot, id: Option<&'a str>, scr
             <div class={Tight}>
                 <ScopePreview t={t} preview={screen.preview.as_ref()} />
                 if let Some(run) = &screen.run {
-                    <DryRunSlot t={t} p={p} run={run} />
+                    <DryRunSlot t={t} p={p} clock={clock} run={run} />
                 }
             </div>
         </div>

@@ -200,8 +200,14 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     reply = (request: CreateRequest): Response | Promise<Response> => session(request),
     token = () => Response.json({ payment_method_preview: { type: "card" } }),
     lookup = () => Response.json({ data: [] }),
+    listSessions = () => {
+      throw new Error("Unexpected Session list");
+    },
     readSession = () => {
       throw new Error("Unexpected Session read");
+    },
+    readIntent = () => {
+      throw new Error("Unexpected PaymentIntent read");
     },
     loopback,
     balanceCreditResolver = wallet(),
@@ -214,7 +220,9 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     reply?: (request: CreateRequest) => Response | Promise<Response>;
     token?: () => Response | Promise<Response>;
     lookup?: () => Response | Promise<Response>;
+    listSessions?: (query: URLSearchParams) => Response | Promise<Response>;
     readSession?: () => Response | Promise<Response>;
+    readIntent?: () => Response | Promise<Response>;
     loopback?: string;
     balanceCreditResolver?: BalanceCreditResolver;
     db?: PgTransactionalPool;
@@ -229,7 +237,11 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       if (url.endsWith("/customers")) return Response.json({ id: "cus_synthetic_creation" });
       if (url.includes("/confirmation_tokens/")) return token();
       if (url.includes("/payment_intents/search")) return lookup();
+      if (init.method === "GET" && url.includes("/checkout/sessions?")) return listSessions(new URL(url).searchParams);
       if (init.method === "GET" && url.endsWith("/checkout/sessions/cs_synthetic_creation")) return readSession();
+      if (init.method === "GET" && url.endsWith("/payment_intents/pi_syntheticCreation")) return readIntent();
+      if (init.method === "GET" && url.endsWith("/charges/ch_synthetic_refunded"))
+        return Response.json({ id: "ch_synthetic_refunded", refunded: true, amount_refunded: 15_00 });
       if (init.method !== "POST") throw new Error("Unexpected provider read");
       const body = String(init.body);
       const request = { body, key: new Headers(init.headers).get("Idempotency-Key"), form: new URLSearchParams(body) };
@@ -315,13 +327,33 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
       confirmationExperience: "off-session-token",
       readiness: "ready",
     });
-  function signedCapture(id: string) {
+  function signedCapture(id: string, charge?: string) {
     const at = Math.floor(Date.now() / 1000);
     const rawBody = JSON.stringify({
       id: "evt_synthetic_capture",
       created: at,
       type: "payment_intent.succeeded",
-      data: { object: { ...intent(id, "succeeded"), object: "payment_intent", amount: 15_00, currency: "usd" } },
+      data: {
+        object: {
+          ...intent(id, "succeeded"),
+          object: "payment_intent",
+          amount: 15_00,
+          currency: "usd",
+          ...(charge ? { latest_charge: charge } : {}),
+        },
+      },
+    });
+    const digest = createHmac("sha256", webhookSecret).update(`${at}.${rawBody}`).digest("hex");
+    return { rawBody, signatureHeader: `t=${at},v1=${digest}` };
+  }
+
+  function signedDecline(id: string, ref: string) {
+    const at = Math.floor(Date.now() / 1000);
+    const rawBody = JSON.stringify({
+      id: "evt_synthetic_decline",
+      created: at,
+      type: "payment_intent.payment_failed",
+      data: { object: { ...intent(id, "requires_payment_method", ref), object: "payment_intent" } },
     });
     const digest = createHmac("sha256", webhookSecret).update(`${at}.${rawBody}`).digest("hex");
     return { rawBody, signatureHeader: `t=${at},v1=${digest}` };
@@ -552,6 +584,63 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
         });
       }
       expect(posts).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["open", { status: "open", payment_status: "unpaid" }, true],
+    ["paid", { status: "complete", payment_status: "paid" }, true],
+    ["expired", { status: "expired", payment_status: "unpaid" }, true],
+    ["paid with another amount", { status: "complete", payment_status: "paid", amount_total: 1 }, false],
+    ["missing", null, false],
+    ["unreadable", "error", false],
+  ] as const)(
+    "looks up a Checkout Session whose reply was lost once it cannot be sent again: %s",
+    async (_, held, joins) => {
+      const lists: URLSearchParams[] = [];
+      const found = async () => ({
+        id: "cs_synthetic_creation",
+        object: "checkout.session",
+        amount_total: Number(posts[0]!.form.get("line_items[0][price_data][unit_amount]")),
+        currency: posts[0]!.form.get("line_items[0][price_data][currency]"),
+        metadata: { payment_id: await original() },
+        ...(typeof held === "object" ? held : {}),
+      });
+      const { input, posts, services, scan } = fixture({
+        reply: () => {
+          throw new Error("synthetic accepted, reply lost");
+        },
+        listSessions: async (query) => {
+          lists.push(query);
+          if (held === "error") return Response.json({ error: { message: "synthetic outage" } }, { status: 500 });
+          return Response.json({ data: held ? [await found()] : [], has_more: false });
+        },
+        readSession: async () => Response.json(await found()),
+      });
+      await expect(services.createAccountPayment(await input(), context)).rejects.toMatchObject({
+        code: "payment_creation_in_progress",
+      });
+      const id = await original();
+      const requestedAt = Date.parse(
+        ((await paymentEvents(id))[0]!.payload as { providerRequestedAt: string }).providerRequestedAt,
+      );
+      await expireClaim();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 901_000);
+      try {
+        await scan();
+      } finally {
+        clock.mockRestore();
+      }
+
+      expect(posts).toHaveLength(1);
+      expect(Number(lists[0]?.get("created[gte]")) * 1000).toBeLessThan(requestedAt);
+      expect(Number(lists[0]?.get("created[lte]")) * 1000).toBeGreaterThan(requestedAt + 900_000);
+      const captures = held && typeof held === "object" && held.payment_status === "paid" ? [captured] : [];
+      expect(await history(id)).toEqual(joins ? [created, attached, published, ...captures] : [created]);
+      if (joins) {
+        const [, { payload }] = (await paymentEvents(id)) as [unknown, { payload: unknown }];
+        expect(payload).toMatchObject({ processorPaymentReference: "cs_synthetic_creation" });
+      } else await expectFundedHold(id);
     },
   );
 
@@ -1004,6 +1093,89 @@ describe("Payment creation recovery over Payments and Settlement stores", () => 
     expect(await hold(id)).toMatchObject({ status: "released", release_reason: "payment-captured" });
     expect((await walletEvents()).filter((event) => event.payload.direction === "debit")).toHaveLength(1);
     expect(posts).toHaveLength(1);
+  });
+
+  it("attaches a captured payment it looked up only for the amount asked for", async () => {
+    let received = 1;
+    const { input, posts, services, scan } = fixture({
+      reply: () => {
+        throw new Error("synthetic lost response");
+      },
+      lookup: async () =>
+        Response.json({ data: [{ ...intent(id, "succeeded"), amount_received: received, currency: "usd" }] }),
+    });
+    await expect(services.createAccountPayment({ ...(await input()), ...newCard }, context)).rejects.toMatchObject({
+      code: "payment_start_ambiguous",
+    });
+    const id = await original();
+    await expireClaim();
+    await scan();
+    expect(await history(id)).toEqual([created]);
+    await expect(services.processWebhook(signedCapture(id, "ch_synthetic_refunded"), context)).resolves.toMatchObject({
+      ignored: true,
+      failure_class: "handler-failure",
+    });
+    expect(await history(id)).toEqual([created]);
+
+    received = Number(posts[0]!.form.get("amount"));
+    await expireClaim();
+    await scan();
+    expect(await history(id)).toEqual([created, attached, published, captured]);
+  });
+
+  it.each(["alone", "after another payment started"] as const)("captures a declined payment %s", async (scenario) => {
+    const failed = "payments.payment-failed";
+    const { input, posts, services } = fixture({
+      reply: (request) =>
+        Response.json(
+          intent(
+            request.form.get("metadata[payment_id]")!,
+            "processing",
+            posts.length === 1 ? "pi_syntheticCreation" : "pi_syntheticNext",
+          ),
+        ),
+      readIntent: () => Response.json({ id: "pi_syntheticCreation", status: "requires_payment_method" }),
+    });
+    const reservations = async () =>
+      (
+        await pools.payments.query<{ payment_id: string; status: string }>(
+          "SELECT payment_id, status FROM payments_payment_creation_reservations ORDER BY created_at, payment_id",
+        )
+      ).rows;
+    const request = { ...(await input("0.00")), ...newCard };
+    const { payment_id: id } = await services.createAccountPayment(request, context);
+    await expect(services.processWebhook(signedDecline(id, "pi_syntheticCreation"), context)).resolves.toMatchObject({
+      ignored: false,
+    });
+    await projectPayment(id);
+    expect(await reservations()).toEqual([{ payment_id: id, status: "failed" }]);
+
+    if (scenario === "alone") {
+      await expect(services.processWebhook(signedCapture(id), context)).resolves.toMatchObject({ ignored: false });
+      await projectPayment(id);
+      expect(await history(id)).toEqual([created, attached, published, failed, captured]);
+      expect(await reservations()).toEqual([{ payment_id: id, status: "active" }]);
+      await expect(
+        services.createAccountPayment({ ...request, sourceReferenceId: "chk_synthetic_next" }, context),
+      ).rejects.toMatchObject({ code: "active_payment_exists_for_order_set" });
+      expect(posts).toHaveLength(1);
+      return;
+    }
+
+    const { payment_id: next } = await services.createAccountPayment(
+      { ...request, sourceReferenceId: "chk_synthetic_next", confirmationTokenId: "ctoken_synthetic_next" },
+      context,
+    );
+    expect(next).not.toBe(id);
+    await expect(services.processWebhook(signedCapture(id), context)).resolves.toMatchObject({
+      ignored: true,
+      failure_class: "handler-failure",
+    });
+    expect(await history(id)).toEqual([created, attached, published, failed]);
+    expect(await reservations()).toEqual([
+      { payment_id: id, status: "failed" },
+      { payment_id: next, status: "active" },
+    ]);
   });
 
   it.each(["account", "guest"] as const)("payment-create-recipe-has-no-caller-text: %s", async (target) => {

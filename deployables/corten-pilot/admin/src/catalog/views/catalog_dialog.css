@@ -7,6 +7,10 @@
   color: var(--color-text);
   box-shadow: var(--shadow-overlay);
 }
+/* What a bulk change would do, or did, is a table: it takes the room its columns need. */
+.dialog:has(table) {
+  width: min(60rem, calc(100vw - 2rem));
+}
 .dialog::backdrop {
   background: var(--color-overlay);
 }
@@ -65,18 +69,23 @@
   padding-inline: var(--space-1);
   font-weight: 600;
 }
+/* A row of an option's labels: the locale, its words and Remove, which goes under them on a narrow
+   screen. */
 .row {
-  display: grid;
-  grid-template-columns: 1fr 2fr auto;
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   align-items: end;
 }
+.row > .field {
+  flex: 1 1 4.5rem;
+  min-width: 0;
+}
+.row:not(.rule-row) > .field + .field {
+  flex: 2 1 7rem;
+}
 /* A Set dialog's rule row: the id takes the room, Required and Remove only what they need; on a
    narrow screen the id has the row to itself and they go under it. */
-.rule-row {
-  display: flex;
-  flex-wrap: wrap;
-}
 .rule-row > .field {
   flex: 1 1 12rem;
 }
@@ -145,26 +154,6 @@
   white-space: nowrap;
   border: 0;
 }
-.small {
-  min-height: 2rem;
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
-}
-.secondary {
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-  border-color: var(--color-border-strong);
-}
-.danger {
-  background: var(--color-danger);
-  border-color: var(--color-danger);
-  color: var(--color-danger-contrast);
-}
-@media (hover: hover) {
-  .danger:hover:not(:disabled) {
-    background: var(--color-danger-hover);
-  }
-}
 .toasts {
   position: fixed;
   inset-block-end: var(--space-5);
@@ -189,11 +178,4 @@
   border-color: var(--color-danger);
   background: var(--color-danger-soft);
   color: var(--color-danger);
-}
-
-/* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */
-@media not (--wide) {
-  .small {
-    min-height: var(--control-height-sm);
-  }
 }

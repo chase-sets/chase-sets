@@ -697,6 +697,25 @@
       }
     },
     {
+      "id": "payments.refund-resume-command-snapshot",
+      "owner": "payments",
+      "risk": "critical",
+      "strategy": "snapshot-return",
+      "surfaces": [
+        "api-route:bounded-contexts/payments/features/refunds/api/route.ts:POST /refunds/:refundId/resume"
+      ],
+      "visibleDestination": {
+        "description": "Resuming a parked refund returns what was decided for it: back in line with its recorded amount and processor idempotency key, already held by the processor, or left unchanged with the reason."
+      },
+      "proof": {
+        "authoritativeResponse": "The outcome is decided under the Payment lock from the locked provider operation and the refund stream, and is returned as decided, not reread from a projection.",
+        "tests": [
+          "bounded-contexts/payments/features/refunds/api/route.test.ts",
+          "bounded-contexts/payments/features/refunds/api/runtime.test.ts"
+        ]
+      }
+    },
+    {
       "id": "payments.provider-webhook-internal",
       "owner": "payments",
       "risk": "internal",

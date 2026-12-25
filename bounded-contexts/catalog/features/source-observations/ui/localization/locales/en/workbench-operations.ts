@@ -156,7 +156,7 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
     "The section command did not pass validation. Review the section diagnostics and field values.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.command.feedback.section.title": "Profile section saved",
   "catalog.features.sourceObservations.ui.primaryWorkbench.command.feedback.unsupported":
-    "This command has no available backend path yet, so the workbench fails closed.",
+    "This command isn't available yet. Nothing was changed.",
   "catalog.features.sourceObservations.ui.primaryWorkbench.command.execution.preview.fresh": "Preview freshness",
   "catalog.features.sourceObservations.ui.primaryWorkbench.command.execution.stale.guard": "Stale preview guard",
   "catalog.features.sourceObservations.ui.primaryWorkbench.command.execution.stale.value":
@@ -453,10 +453,10 @@ export const catalogSourceObservationsWorkbenchOperationsEnglishTranslations = {
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.active.jobs": "Active jobs",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.blockers": "Blockers",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.changed": "{count} changed",
-  "catalog.features.sourceObservations.ui.primaryWorkbench.metric.fail.closed": "fail closed",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.job.view": "{freshness} job view",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.observed": "Observed",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.promotion.candidates": "promotion candidates",
+  "catalog.features.sourceObservations.ui.primaryWorkbench.metric.promotion.preview": "in the promotion preview",
   "catalog.features.sourceObservations.ui.primaryWorkbench.metric.ready.for.preview": "Ready for preview",
   "catalog.features.sourceObservations.ui.primaryWorkbench.module.description":
     "Provider context, durable import, review status, promotion preview, and command safety are shown as one cohesive workflow.",

@@ -189,6 +189,10 @@
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
 }
+.missing {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
 .badges {
   display: flex;
   flex-wrap: wrap;
@@ -203,21 +207,10 @@
 .actions form {
   display: contents;
 }
-.actions form button {
-  background: var(--color-surface);
-  color: var(--color-text);
-  border: 1px solid var(--color-border-strong);
-}
-.small {
+.actions button,
+.park button,
+.banner button {
   scroll-margin-block: 6rem;
-  min-height: 2rem;
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
-}
-.secondary {
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  border-color: var(--color-primary);
 }
 .banner {
   display: flex;
@@ -291,6 +284,13 @@
   color: var(--color-text-secondary);
 }
 
+/* A row's commands stay on one line: the item's words wrap instead. */
+@media (width >= 62rem) {
+  .actions {
+    flex-wrap: nowrap;
+  }
+}
+
 /* A single scroll surface on touch screens; a desktop queue has its own sticky header. */
 @media (width < 62rem) {
   .metrics {
@@ -346,10 +346,10 @@
     justify-content: flex-start;
     margin-top: var(--space-1);
   }
-  .actions .small {
+  .actions button {
     flex: 1 1 auto;
   }
-  .actions .secondary {
+  .actions > button {
     flex-basis: 100%;
   }
 }
@@ -382,12 +382,5 @@
   .coverage-kind dt,
   .kind-row {
     font-size: 0.8125rem;
-  }
-}
-
-/* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */
-@media not (--wide) {
-  .small {
-    min-height: var(--control-height-sm);
   }
 }

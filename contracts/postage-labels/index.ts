@@ -10,6 +10,13 @@ export type PostageLabelCapability =
   | "label-document"
   | "tracking";
 
+/** What names a bought label to its provider, so that it can be given back. */
+export type BoughtLabelReference = Readonly<{
+  providerShipmentId: string;
+  providerLabelId: string;
+  trackingIdentifier: string | null;
+}>;
+
 export class PostageLabelProviderError extends Error {
   readonly kind: PostageLabelProviderErrorKind;
   readonly capability: PostageLabelCapability | null;
@@ -20,6 +27,8 @@ export class PostageLabelProviderError extends Error {
   /** The provider's own error code. Unlike the message, which can repeat an address, it may be logged. */
   readonly providerCode: string | null;
   readonly httpStatus: number | null;
+  /** The label that was bought but cannot be used as asked. Its caller gives it back. */
+  readonly boughtLabel: BoughtLabelReference | null;
 
   constructor(input: {
     kind: PostageLabelProviderErrorKind;
@@ -30,6 +39,7 @@ export class PostageLabelProviderError extends Error {
     nothingBought?: boolean;
     providerCode?: string | null;
     httpStatus?: number | null;
+    boughtLabel?: BoughtLabelReference | null;
     cause?: unknown;
   }) {
     super(input.message, { cause: input.cause });
@@ -46,6 +56,7 @@ export class PostageLabelProviderError extends Error {
     this.nothingBought = input.nothingBought ?? false;
     this.providerCode = input.providerCode ?? null;
     this.httpStatus = input.httpStatus ?? null;
+    this.boughtLabel = input.boughtLabel ?? null;
   }
 }
 
@@ -173,6 +184,13 @@ export type BoughtPostageLabel = Readonly<{
   purchasedAt: string;
 }>;
 
+/**
+ * A shipment's label as its provider holds it now. `refund` is how a refund of it stands when one
+ * was asked for, by anyone: a `refunded` label was taken back and its postage returned, so it is
+ * no longer a label to ship with or charge for, and a `submitted` one is still being decided.
+ */
+export type RetrievedPostageLabel = BoughtPostageLabel & Readonly<{ refund?: UspsShipmentRefund["status"] }>;
+
 /** A label's document as the provider serves it. */
 export type LabelDocument = Readonly<{
   contentType: "application/pdf" | "image/png" | "image/jpeg";
@@ -288,8 +306,11 @@ export interface PostageLabelProvider {
    * already bought answers with its label. Refuses before buying unless the shipment is in test mode.
    */
   buyUspsShipment?(request: BuyUspsShipmentRequest): Promise<BoughtPostageLabel>;
-  /** The shipment's label if it has one, with or without tracking; null while it has none. */
-  retrieveUspsShipment?(request: Readonly<{ providerShipmentId: string }>): Promise<BoughtPostageLabel | null>;
+  /**
+   * The shipment's label if it has one, with or without tracking, and how any refund of it stands;
+   * null while it has none.
+   */
+  retrieveUspsShipment?(request: Readonly<{ providerShipmentId: string }>): Promise<RetrievedPostageLabel | null>;
   /**
    * Asks the carrier to take a bought label back, or reads how an earlier request stands. A shipment
    * is asked for once however often this is called. Throws while the answer is not known.

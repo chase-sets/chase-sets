@@ -76,10 +76,12 @@ import {
   type ShippingQuotePolicy,
 } from "../domain/policies";
 import {
+  getPendingPaymentOrderPastDeadline,
   getPurchase,
   getPurchaseListSummary,
   getSale,
   getSaleListSummary,
+  listAcceptedOfferOrders,
   listPendingPaymentOrdersPastDeadline,
   listPurchases,
   listSales,
@@ -252,6 +254,8 @@ type OrderRuntimeDeps = Readonly<{
   taxQuoteResolver?: TaxQuoteResolver;
   notificationOutbox?: NotificationOutbox;
   authenticityFeePolicyResolver?: AuthenticityFeePolicyResolver;
+  /** Absent when the host does not mount Checkout: then no hold counts as the checkout's own. */
+  checkoutHoldReader?: CheckoutHoldReader;
   /** Required host capability; see `OrderingServiceOptions`. */
   inventoryCleanupAuthority: OrderingInventoryCleanupAuthorityCapability;
   /** Where Listing photos are served from now; absent leaves order photo galleries empty. */
@@ -295,6 +299,18 @@ export type CheckoutInventoryReservationInput = Readonly<{
   inventoryItemId: string;
   quantity: number;
 }>;
+
+/**
+ * Reads the unexpired holds a checkout has now, from Checkout's own record. A checkout that is not this
+ * buyer's, has another source, was cancelled or already has its orders has none.
+ */
+export type CheckoutHoldReader = (
+  checkout: Readonly<{
+    checkoutSessionId: string;
+    buyerAccountId: string;
+    sourceType: "cart-checkout" | "buy-now";
+  }>,
+) => Promise<readonly CheckoutInventoryReservationInput[]>;
 
 export type CheckoutShippingAddressSnapshot = TaxDestinationAddress;
 
@@ -475,7 +491,7 @@ export type OrderingOrderCreationResult = Readonly<{
 export type ReconcileOrderPaymentBeforeDeadline = (
   order: Readonly<{ orderId: string; buyerAccountId: string; paymentId?: string }>,
   context: EventStoreContext,
-) => Promise<"captured" | "not-captured" | "capture-not-recorded">;
+) => Promise<"captured" | "not-captured" | "capture-not-recorded" | "payment-open" | "processor-unreachable">;
 
 export type OrderingOrderServices = Readonly<{
   commandHandler: CommandHandler<OrderingOrderCommand, OrderingOrderState, OrderingOrderEvent>;
@@ -498,7 +514,6 @@ export type OrderingOrderServices = Readonly<{
       optimizationGoal?: "lowest-total" | "fewest-shipments";
       fulfillmentPreviewRevision?: string | null;
       acknowledgedMaterialChanges?: boolean;
-      checkoutReservations?: readonly CheckoutInventoryReservationInput[];
       customerAccountIsGuest?: boolean;
       orderIdsOverride?: readonly OrderId[];
       /**
@@ -638,6 +653,9 @@ export type OrderingOrderServices = Readonly<{
   listPurchases: (params: Parameters<typeof listPurchases>[1]) => ReturnType<typeof listPurchases>;
   getPurchase: (orderId: string, buyerAccountId: string) => ReturnType<typeof getPurchaseWithDeliverySummary>;
   getPurchaseListSummary: (buyerAccountId: string) => ReturnType<typeof getPurchaseListSummary>;
+  listAcceptedOfferOrders: (
+    params: Parameters<typeof listAcceptedOfferOrders>[1],
+  ) => ReturnType<typeof listAcceptedOfferOrders>;
   listSales: (params: Parameters<typeof listSales>[1]) => ReturnType<typeof listSales>;
   getSale: (orderId: string, sellerAccountId: string) => ReturnType<typeof getSale>;
   getSaleListSummary: (sellerAccountId: string) => ReturnType<typeof getSaleListSummary>;
@@ -758,37 +776,60 @@ function isLockedCheckoutLine(line: CheckoutOrderLineSnapshot) {
   return line.fulfillmentMode === "locked-listing" || Boolean((line.lockedListingId ?? line.listingId)?.trim());
 }
 
-function enumerateDemandAllocations(demand: MarketplaceDemand, candidates: readonly MarketplaceSupplyCandidate[]) {
-  assertSupplyAvailable(candidates, demand.quantity, `Not enough active supply is available for ${demand.itemTitle}.`);
+/**
+ * Whether Inventory can give a checkout all of these together. It turns a whole hold into an order's
+ * reservation and takes anything else from stock nobody holds, and an order reserves an item once. So the
+ * units of one item are either exactly one of the checkout's own holds or fit in that free stock.
+ */
+function fitsStock(allocations: readonly DemandAllocation[]) {
+  return allocations.every(({ candidate }) => {
+    const units = (key: "listingId" | "inventoryItemId") =>
+      allocations.reduce((sum, other) => sum + (other.candidate[key] === candidate[key] ? other.quantity : 0), 0);
+    const { unheldQuantity, ownHoldQuantities } = candidate.itemStock;
+    const itemUnits = units("inventoryItemId");
+    return (
+      units("listingId") <= candidate.availableQuantity &&
+      (itemUnits <= unheldQuantity || ownHoldQuantities.includes(itemUnits))
+    );
+  });
+}
 
-  const results: DemandPlan[] = [];
-  const search = (index: number, remaining: number, chosen: DemandAllocation[]) => {
-    if (remaining === 0) {
-      results.push({ demand, allocations: [...chosen] });
-      return;
-    }
-    if (index >= candidates.length) {
-      return;
-    }
+/** Every way to take `quantity` from the candidates beside what locked lines of the same product take. */
+function* demandAllocations(
+  quantity: number,
+  candidates: readonly MarketplaceSupplyCandidate[],
+  locked: readonly DemandAllocation[],
+  chosen: readonly DemandAllocation[] = [],
+): Generator<readonly DemandAllocation[]> {
+  if (quantity === 0) {
+    if (fitsStock([...locked, ...chosen])) yield chosen;
+    return;
+  }
+  const [candidate, ...rest] = candidates;
+  if (!candidate) return;
+  for (let part = Math.min(candidate.availableQuantity, quantity); part >= 0; part -= 1) {
+    yield* demandAllocations(
+      quantity - part,
+      rest,
+      locked,
+      part > 0 ? [...chosen, { candidate, quantity: part }] : chosen,
+    );
+  }
+}
 
-    const candidate = candidates[index]!;
-    const maxQuantity = Math.min(candidate.availableQuantity, remaining);
-
-    for (let quantity = maxQuantity; quantity >= 0; quantity -= 1) {
-      if (quantity > 0) {
-        chosen.push({ candidate, quantity });
-      }
-      search(index + 1, remaining - quantity, chosen);
-      if (quantity > 0) {
-        chosen.pop();
-      }
-    }
-  };
-
-  search(0, demand.quantity, []);
-
+function enumerateDemandAllocations(
+  demand: MarketplaceDemand,
+  candidates: readonly MarketplaceSupplyCandidate[],
+  locked: readonly DemandAllocation[] = [],
+) {
+  const unavailable = `Not enough active supply is available for ${demand.itemTitle}.`;
+  assertSupplyAvailable(candidates, demand.quantity, unavailable);
+  const results: DemandPlan[] = [...demandAllocations(demand.quantity, candidates, locked)].map((allocations) => ({
+    demand,
+    allocations,
+  }));
   if (results.length === 0) {
-    throw new OrderingDomainError(`Not enough active supply is available for ${demand.itemTitle}.`);
+    throw new OrderingDomainError(unavailable);
   }
 
   return results;
@@ -820,14 +861,11 @@ function checkoutReservationMap(reservations: readonly CheckoutInventoryReservat
 
 function consumeCheckoutReservationHoldId(
   reservations: Map<string, CheckoutInventoryReservationInput[]>,
-  allocation: DemandAllocation,
+  request: Omit<CheckoutInventoryReservationInput, "holdId">,
 ) {
-  const key = checkoutReservationKey({
-    sellerAccountId: allocation.candidate.sellerAccountId,
-    inventoryItemId: allocation.candidate.inventoryItemId,
-  });
+  const key = checkoutReservationKey(request);
   const candidates = reservations.get(key);
-  const index = candidates?.findIndex((reservation) => reservation.quantity === allocation.quantity) ?? -1;
+  const index = candidates?.findIndex((reservation) => reservation.quantity === request.quantity) ?? -1;
   if (!candidates || index < 0) {
     return null;
   }
@@ -889,13 +927,14 @@ function quotePlan(
   sourceReferenceId: string | null = null,
   checkoutReservations: readonly CheckoutInventoryReservationInput[] = [],
 ): CheckoutPlan {
+  type ItemReservation = Omit<SellerOrderDraft["reservations"][number], "holdId">;
   const availableCheckoutReservations = checkoutReservationMap(checkoutReservations);
   const groupedBySellerAndOrigin = new Map<
     string,
     {
       sellerAccountId: string;
       lines: Array<SellerOrderDraft["lines"][number]>;
-      reservations: Array<SellerOrderDraft["reservations"][number]>;
+      reservations: Map<string, ItemReservation>;
       sellerDisplayName: string | null;
       shippingOriginSnapshot: AddressSnapshot;
       subtotalCents: bigint;
@@ -911,7 +950,7 @@ function quotePlan(
       const sellerDraft = groupedBySellerAndOrigin.get(sellerGroupKey) ?? {
         sellerAccountId: allocation.candidate.sellerAccountId,
         lines: [],
-        reservations: [],
+        reservations: new Map<string, ItemReservation>(),
         sellerDisplayName: allocation.candidate.sellerDisplayName,
         shippingOriginSnapshot,
         subtotalCents: 0n,
@@ -983,11 +1022,13 @@ function quotePlan(
         });
         sellerDraft.subtotalCents += moneyToCents(lineTotalAmount);
       }
-      sellerDraft.reservations.push({
-        reservationRequestId: createId("rsv"),
-        inventoryItemId: allocation.candidate.inventoryItemId,
-        quantity: allocation.quantity,
-        holdId: consumeCheckoutReservationHoldId(availableCheckoutReservations, allocation),
+      // One reservation for each item, however many lines take it: Inventory records a return by order and item.
+      const { inventoryItemId } = allocation.candidate;
+      const earlier = sellerDraft.reservations.get(inventoryItemId);
+      sellerDraft.reservations.set(inventoryItemId, {
+        reservationRequestId: earlier?.reservationRequestId ?? createId("rsv"),
+        inventoryItemId,
+        quantity: (earlier?.quantity ?? 0) + allocation.quantity,
       });
       sellerDraft.sellerDisplayName = sellerDraft.sellerDisplayName ?? allocation.candidate.sellerDisplayName;
       sellerDraft.listingIds.add(allocation.candidate.listingId);
@@ -1069,7 +1110,13 @@ function quotePlan(
       },
       shippingOriginSnapshot: draft.shippingOriginSnapshot,
       lines: draft.lines,
-      reservations: draft.reservations,
+      reservations: [...draft.reservations.values()].map((reservation) => ({
+        ...reservation,
+        holdId: consumeCheckoutReservationHoldId(availableCheckoutReservations, {
+          ...reservation,
+          sellerAccountId: draft.sellerAccountId,
+        }),
+      })),
     });
   }
 
@@ -1204,18 +1251,23 @@ async function buildDemandOptions(
   sellerAccountId?: string,
   sourceType: OrderSourceType = "cart-checkout",
   sourceReferenceId = "",
+  ownHoldIds: readonly string[] = [],
+  locked: readonly DemandAllocation[] = [],
 ) {
   const options: DemandPlan[][] = [];
 
   for (const demand of demandGroups) {
-    const rawCandidates = await listOrderingSupplyCandidates(db, {
-      ...demand,
-      sellerAccountId,
-    });
+    const rawCandidates = await listOrderingSupplyCandidates(db, { ...demand, sellerAccountId }, ownHoldIds);
     const candidates = buyerAccountId
       ? await applyPurchaseLimitAvailability(db, buyerAccountId, rawCandidates, sourceType, sourceReferenceId)
       : rawCandidates;
-    options.push(enumerateDemandAllocations(demand, candidates));
+    options.push(
+      enumerateDemandAllocations(
+        demand,
+        candidates,
+        locked.filter(({ candidate }) => candidate.productId === demand.productId.trim()),
+      ),
+    );
   }
 
   return options;
@@ -1225,18 +1277,20 @@ async function buildCheckoutDemandOptions(
   db: PgQueryable,
   buyerAccountId: string,
   lines: readonly CheckoutOrderLineSnapshot[],
-  sourceType: OrderSourceType = "cart-checkout",
-  sourceReferenceId = "",
+  sourceType: OrderSourceType,
+  sourceReferenceId: string,
+  ownHoldIds: readonly string[],
 ) {
   const optimizedLines = lines.filter((line) => !isLockedCheckoutLine(line));
   const options: DemandPlan[][] = [];
+  const locked: DemandAllocation[] = [];
 
   for (const line of lines.filter(isLockedCheckoutLine)) {
     const lockedListingId = (line.lockedListingId ?? line.listingId ?? "").trim();
     if (!lockedListingId) {
       throw new OrderingDomainError("Locked checkout line must reference a listing.");
     }
-    const candidate = await getOrderingSupplyCandidateByListingId(db, lockedListingId);
+    const candidate = await getOrderingSupplyCandidateByListingId(db, lockedListingId, { ownHoldIds });
     if (!candidate) {
       throw new OrderingDomainError(`Locked listing is not available for ${line.itemTitle}.`);
     }
@@ -1256,6 +1310,7 @@ async function buildCheckoutDemandOptions(
       line.quantity,
       `Not enough active supply is available for ${candidate.itemTitle}.`,
     );
+    locked.push({ candidate, quantity: line.quantity });
     options.push([
       {
         demand: {
@@ -1272,6 +1327,15 @@ async function buildCheckoutDemandOptions(
     ]);
   }
 
+  const optimizedProducts = new Set(optimizedLines.map((line) => line.productId.trim()));
+  for (const { candidate } of locked) {
+    // An optimized line of the same product is planned beside its locked lines below.
+    if (optimizedProducts.has(candidate.productId)) continue;
+    if (!fitsStock(locked.filter((other) => other.candidate.productId === candidate.productId))) {
+      throw new OrderingDomainError(`Not enough active supply is available for ${candidate.itemTitle}.`);
+    }
+  }
+
   if (optimizedLines.length > 0) {
     options.push(
       ...(await buildDemandOptions(
@@ -1281,6 +1345,8 @@ async function buildCheckoutDemandOptions(
         undefined,
         sourceType,
         sourceReferenceId,
+        ownHoldIds,
+        locked,
       )),
     );
   }
@@ -1534,19 +1600,41 @@ async function getPurchaseWithDeliverySummary(
   return { ...purchase, delivery_summary: await getOrderingOrderDeliverySummary(db, orderId) };
 }
 
-const MAX_UNVERIFIED_PAYMENT_DEADLINE_DEFERRAL_MS = 5 * 60 * 1000;
+const paymentDeadlineDeferralReasons = [
+  "payment-unverified",
+  "processor-unreachable",
+  "payment-open",
+  /** Paid: the processor confirms it and Payments could not record it. */
+  "capture-not-recorded",
+  /** Paid: Payments recorded it and Ordering has not received it. */
+  "capture-not-received",
+  /** Paid: Ordering received it and has not applied it to the order. */
+  "capture-not-applied",
+  "cancel-failed",
+] as const;
+type PaymentDeadlineDeferralReason = (typeof paymentDeadlineDeferralReasons)[number];
+
+/** A pass starts no further order after this long, so other scheduled work gets its turn. */
+const PAYMENT_DEADLINE_PASS_BUDGET_MS = 30_000;
+/** How long a payment the processor is still handling is left alone before Ordering asks about it again. */
+const OPEN_PAYMENT_RECHECK_MS = 15 * 60 * 1000;
 
 type PaymentDeadlineSweepResult = Readonly<{
   checked: number;
+  /** Orders of this page left for the next pass, because this one used up its time. */
+  notReached: number;
   cancelled: number;
   progressed: number;
   deferred: number;
-  deferredByReason: Readonly<Record<"payment-unverified" | "capture-not-recorded", number>>;
+  deferredByReason: Readonly<Record<PaymentDeadlineDeferralReason, number>>;
+  /** Every checked order this pass kept. Operators find the ones that stay kept in Operations Attention. */
+  deferredOrders: readonly Readonly<{ orderId: string; reason: PaymentDeadlineDeferralReason }>[];
   failed: number;
 }>;
 
 export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrderServices {
   let paymentDeadlineCursor: Awaited<ReturnType<typeof listPendingPaymentOrdersPastDeadline>>["nextCursor"] = null;
+  const openPayments = new Map<string, Readonly<{ paymentKey: string; recheckAt: number }>>();
   const taxQuoteResolver = deps.taxQuoteResolver ?? zeroTaxQuoteResolver;
   const postagePolicyResolver = deps.postagePolicyResolver ?? defaultPostagePolicyResolver;
   const notificationOutbox = deps.notificationOutbox ?? createNoopNotificationOutbox();
@@ -1571,6 +1659,22 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
   };
   const orderHandlerInTransaction = (client: PgQueryable) =>
     orderAggregate(eventStoreInTransaction(client)).commandHandler;
+  /** Cancels an order and gives the buyer's purchase limit back, both or neither. */
+  const cancelOrderAndReleaseLimits = (
+    orderId: string,
+    order: Parameters<typeof releasePurchaseLimitClaimsForOrder>[1] | null,
+    cancellation: Readonly<{ cancelledAt: string; reason: string }>,
+    context: EventStoreContext,
+  ) =>
+    withPgTransaction(deps.db, async (client) => {
+      // The append comes last: its event store lock is held until the commit.
+      if (order) await releasePurchaseLimitClaimsForOrder(client, order);
+      return orderHandlerInTransaction(client)({
+        streamId: `ordering.order-${orderId}`,
+        command: { type: "CancelOrder", ...cancellation },
+        context,
+      });
+    });
   // A direct CreateOrder carries no per-call admission context, so it always
   // honors a bound source's creator fence; production creation goes through
   // `createOrdersFromPlan` and never reaches this read.
@@ -2354,6 +2458,9 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       const optimizationGoal = params.optimizationGoal ?? "lowest-total";
       const unavailableLines: Array<CheckoutFulfillmentPreview["unavailableLines"][number]> = [];
       const readyLines: CheckoutOrderLineSnapshot[] = [];
+      const ownHoldIds = ((await deps.checkoutHoldReader?.(params)) ?? []).map((hold) => hold.holdId);
+      const lockedSupply = new Map<CheckoutOrderLineSnapshot, DemandAllocation>();
+      const optimizedSupply = new Map<string, readonly MarketplaceSupplyCandidate[]>();
 
       for (const [index, line] of params.lines.entries()) {
         const lineKey = checkoutLineKey(line, index);
@@ -2361,7 +2468,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           if (isLockedCheckoutLine(line)) {
             const lockedListingId = (line.lockedListingId ?? line.listingId ?? "").trim();
             const candidate = lockedListingId
-              ? await getOrderingSupplyCandidateByListingId(deps.db, lockedListingId)
+              ? await getOrderingSupplyCandidateByListingId(deps.db, lockedListingId, { ownHoldIds })
               : null;
             if (!candidate) {
               unavailableLines.push({
@@ -2419,19 +2526,24 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
               });
               continue;
             }
+            lockedSupply.set(line, { candidate, quantity: line.quantity });
           } else {
             const candidates = await applyPurchaseLimitAvailability(
               deps.db,
               params.buyerAccountId,
-              await listOrderingSupplyCandidates(deps.db, {
-                catalogItemId: line.catalogItemId as CatalogItemId,
-                productId: line.productId as ProductKey,
-                itemTitle: line.itemTitle,
-                itemSubtitle: line.itemSubtitle,
-                selectedOptions: line.selectedOptions,
-                productSummary: line.productSummary,
-                quantity: line.quantity,
-              }),
+              await listOrderingSupplyCandidates(
+                deps.db,
+                {
+                  catalogItemId: line.catalogItemId as CatalogItemId,
+                  productId: line.productId as ProductKey,
+                  itemTitle: line.itemTitle,
+                  itemSubtitle: line.itemSubtitle,
+                  selectedOptions: line.selectedOptions,
+                  productSummary: line.productSummary,
+                  quantity: line.quantity,
+                },
+                ownHoldIds,
+              ),
               params.sourceType,
               params.checkoutSessionId,
             );
@@ -2448,6 +2560,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
               });
               continue;
             }
+            optimizedSupply.set(buildDemandSignature(line.productId), candidates);
           }
           readyLines.push(line);
         } catch (error) {
@@ -2459,6 +2572,35 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
             productSummary: line.productSummary,
             quantity: line.quantity,
             reason: error instanceof Error ? error.message : "This line cannot be fulfilled.",
+          });
+        }
+      }
+
+      // Each line has enough stock on its own by now. Lines of one product share that stock, so they must also fit
+      // together; the last ones give way.
+      for (const product of new Set(readyLines.map((line) => buildDemandSignature(line.productId)))) {
+        const lines = readyLines.filter((line) => buildDemandSignature(line.productId) === product);
+        const candidates = optimizedSupply.get(product) ?? [];
+        const fitTogether = () => {
+          const locked = lines.flatMap((line) => lockedSupply.get(line) ?? []);
+          const quantity = lines.reduce((sum, line) => sum + (lockedSupply.has(line) ? 0 : line.quantity), 0);
+          const available = candidates.reduce((sum, candidate) => sum + candidate.availableQuantity, 0);
+          return quantity <= available && !demandAllocations(quantity, candidates, locked).next().done;
+        };
+        const dropped: CheckoutOrderLineSnapshot[] = [];
+        while (!fitTogether()) dropped.unshift(lines.pop()!);
+        for (const line of dropped) {
+          readyLines.splice(readyLines.indexOf(line), 1);
+          unavailableLines.push({
+            lineKey: checkoutLineKey(line, params.lines.indexOf(line)),
+            catalogItemId: line.catalogItemId,
+            productId: line.productId,
+            itemTitle: line.itemTitle,
+            productSummary: line.productSummary,
+            quantity: line.quantity,
+            reason: lockedSupply.has(line)
+              ? "Locked listing has insufficient quantity."
+              : "No active supply can fulfill this product.",
           });
         }
       }
@@ -2492,6 +2634,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         readyLines,
         params.sourceType,
         params.checkoutSessionId,
+        ownHoldIds,
       );
       const postagePolicy = await postagePolicyResolver();
       const shippingRates = await deps.shippingRatesResolver();
@@ -2602,9 +2745,13 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
 
       // Resolved once: the stale-revision check below and the plan the order records quote the same rates.
       const shippingRates = await deps.shippingRatesResolver();
+      // Checkout's own record says which holds this checkout has.
+      const ownHolds = (await deps.checkoutHoldReader?.(params)) ?? [];
+      const ownHoldIds = ownHolds.map((hold) => hold.holdId);
       const preview = await createOrderingOrderRuntime({
         ...deps,
         shippingRatesResolver: async () => shippingRates,
+        checkoutHoldReader: async () => ownHolds,
       }).previewCheckoutFulfillment({
         ...params,
         authenticityCheckOptIn: Boolean(params.authenticityCheckOptIn?.selected),
@@ -2628,6 +2775,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         readyLines,
         params.sourceType,
         params.checkoutSessionId,
+        ownHoldIds,
       );
       const postagePolicy = await postagePolicyResolver();
       const plan = chooseBestPlan(
@@ -2641,7 +2789,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         params.sourceType,
         params.checkoutSessionId,
         params.optimizationGoal ?? "lowest-total",
-        params.checkoutReservations ?? [],
+        ownHolds,
       );
       await assertPlanPurchaseLimits(deps.db, params.buyerAccountId, plan, params.sourceType, params.checkoutSessionId);
       if (params.customerAccountIsGuest && (await planHasAccountScopedPurchaseLimits(deps.db, plan))) {
@@ -2772,16 +2920,12 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         );
       }
 
-      const result = await commandHandler({
-        streamId: `ordering.order-${params.orderId}`,
-        command: {
-          type: "CancelOrder",
-          cancelledAt: new Date().toISOString(),
-          reason: "buyer-cancelled",
-        },
+      const result = await cancelOrderAndReleaseLimits(
+        params.orderId,
+        order,
+        { cancelledAt: new Date().toISOString(), reason: "buyer-cancelled" },
         context,
-      });
-      await releasePurchaseLimitClaimsForOrder(deps.db, order);
+      );
 
       return { orderId: params.orderId, version: result.version };
     },
@@ -2797,16 +2941,12 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         );
       }
 
-      const result = await commandHandler({
-        streamId: `ordering.order-${params.orderId}`,
-        command: {
-          type: "CancelOrder",
-          cancelledAt: new Date().toISOString(),
-          reason: "seller-cancelled",
-        },
+      const result = await cancelOrderAndReleaseLimits(
+        params.orderId,
+        order,
+        { cancelledAt: new Date().toISOString(), reason: "seller-cancelled" },
         context,
-      });
-      await releasePurchaseLimitClaimsForOrder(deps.db, order);
+      );
 
       return { orderId: params.orderId, version: result.version };
     },
@@ -2913,15 +3053,43 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         limit: params.limit,
         after: paymentDeadlineCursor,
       });
-      // Rotate through overdue orders without letting a full page of deferred captures consume every tick.
-      paymentDeadlineCursor = nextCursor;
-      const deferralCutoff = Date.parse(now) - MAX_UNVERIFIED_PAYMENT_DEADLINE_DEFERRAL_MS;
+      const passEndsAt = performance.now() + PAYMENT_DEADLINE_PASS_BUDGET_MS;
+      const nowMs = Date.parse(now);
+      for (const [orderId, { recheckAt }] of openPayments) {
+        if (recheckAt <= nowMs) openPayments.delete(orderId);
+      }
+      let checked = 0;
+      let unreachableAt: number | null = null;
       let cancelled = 0;
       let progressed = 0;
       let failed = 0;
-      const deferredByReason = { "payment-unverified": 0, "capture-not-recorded": 0 };
+      const deferredByReason = Object.fromEntries(
+        paymentDeadlineDeferralReasons.map((reason) => [reason, 0]),
+      ) as Record<PaymentDeadlineDeferralReason, number>;
+      const deferredOrders: { orderId: string; reason: PaymentDeadlineDeferralReason }[] = [];
+      const defer = (orderId: string, reason: PaymentDeadlineDeferralReason) => {
+        deferredByReason[reason] += 1;
+        deferredOrders.push({ orderId, reason });
+      };
 
       for (const candidate of candidates) {
+        if (performance.now() >= passEndsAt) break;
+        checked += 1;
+        if (candidate.capture_received) {
+          defer(candidate.order_id, "capture-not-applied");
+          continue;
+        }
+        // A new payment or a changed deadline is checked at once.
+        const paymentKey = `${candidate.payment_id} ${candidate.payment_deadline_at}`;
+        if (openPayments.get(candidate.order_id)?.paymentKey === paymentKey) {
+          defer(candidate.order_id, "payment-open");
+          continue;
+        }
+        if (unreachableAt !== null && candidate.payment_id) {
+          defer(candidate.order_id, "processor-unreachable");
+          continue;
+        }
+
         try {
           const payment = await params.reconcilePayment(
             {
@@ -2932,58 +3100,79 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
             context,
           );
           if (payment === "captured") {
-            progressed += 1;
+            defer(candidate.order_id, "capture-not-received");
             continue;
           }
-          if (payment === "capture-not-recorded") {
-            deferredByReason["capture-not-recorded"] += 1;
+          if (payment === "payment-open") {
+            openPayments.set(candidate.order_id, { paymentKey, recheckAt: nowMs + OPEN_PAYMENT_RECHECK_MS });
+          }
+          if (payment === "processor-unreachable") unreachableAt ??= checked - 1;
+          if (payment === "capture-not-recorded" || payment === "payment-open" || payment === "processor-unreachable") {
+            defer(candidate.order_id, payment);
             continue;
           }
           if (payment !== "not-captured") {
             throw new Error("Payment reconciliation did not return a deadline decision.");
           }
         } catch {
-          if (Date.parse(candidate.payment_deadline_at) > deferralCutoff) {
-            deferredByReason["payment-unverified"] += 1;
-            continue;
-          }
+          // Only an answer that nothing was or can still be captured cancels an order, however long it takes.
+          defer(candidate.order_id, "payment-unverified");
+          continue;
         }
 
         try {
-          const result = await commandHandler({
-            streamId: `ordering.order-${candidate.order_id}`,
-            command: {
-              type: "CancelOrder",
-              cancelledAt: now,
-              reason: "payment-deadline",
-            },
-            context,
-          });
-          if (result.storedEvents.length > 0) {
-            cancelled += 1;
-            const order = await getOrderPurchaseLimitReleaseInput(deps.db, candidate.order_id);
-            if (order) {
-              await releasePurchaseLimitClaimsForOrder(deps.db, order);
-            }
-          } else {
+          // Checking the payment takes time, so decide from the order as it is now.
+          const current = await getPendingPaymentOrderPastDeadline(deps.db, { now, orderId: candidate.order_id });
+          if (!current) {
             progressed += 1;
+            continue;
           }
+          if (current.capture_received) {
+            defer(candidate.order_id, "capture-not-applied");
+            continue;
+          }
+          if (current.payment_id !== candidate.payment_id) {
+            defer(candidate.order_id, "payment-unverified");
+            continue;
+          }
+          const result = await cancelOrderAndReleaseLimits(
+            candidate.order_id,
+            await getOrderPurchaseLimitReleaseInput(deps.db, candidate.order_id),
+            { cancelledAt: now, reason: "payment-deadline" },
+            context,
+          );
+          if (result.storedEvents.length > 0) cancelled += 1;
+          else progressed += 1;
         } catch (error) {
           if (isPaymentDeadlineRaceProgression(error)) {
             progressed += 1;
             continue;
           }
           failed += 1;
+          defer(candidate.order_id, "cancel-failed");
         }
       }
+      // The next pass goes on after the order that got no answer, or after the last one checked, so no order holds
+      // back the ones behind it.
+      const resumeAfter = unreachableAt ?? checked - 1;
+      paymentDeadlineCursor = resumeAfter < candidates.length - 1 ? candidates[resumeAfter]! : nextCursor;
 
-      const deferred = deferredByReason["payment-unverified"] + deferredByReason["capture-not-recorded"];
-      return { checked: candidates.length, cancelled, progressed, deferred, deferredByReason, failed };
+      return {
+        checked,
+        notReached: candidates.length - checked,
+        cancelled,
+        progressed,
+        deferred: deferredOrders.length,
+        deferredByReason,
+        deferredOrders,
+        failed,
+      };
     },
     listPurchases: (params) => listPurchases(deps.db, params),
     getPurchase: (orderId, buyerAccountId) =>
       getPurchaseWithDeliverySummary(deps.db, orderId, buyerAccountId, deps.listingPhotoDelivery),
     getPurchaseListSummary: (buyerAccountId) => getPurchaseListSummary(deps.db, buyerAccountId),
+    listAcceptedOfferOrders: (params) => listAcceptedOfferOrders(deps.db, params),
     listSales: (params) => listSales(deps.db, params),
     getSale: (orderId, sellerAccountId) => getSale(deps.db, orderId, sellerAccountId, deps.listingPhotoDelivery),
     getSaleListSummary: (sellerAccountId) => getSaleListSummary(deps.db, sellerAccountId),

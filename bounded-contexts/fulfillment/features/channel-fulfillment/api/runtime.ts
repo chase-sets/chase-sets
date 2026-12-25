@@ -19,6 +19,7 @@ import {
   visibleChannelRecords,
 } from "../read-model/pick-orders";
 import { readyQueue, type PickAccess } from "../read-model/pick-queue";
+import { readUnshippedOrders } from "../read-model/unshipped-orders";
 import type { PostageLabelProvider } from "@chase-sets/postage-labels";
 import {
   claimAmbiguousPostageOperation,
@@ -28,6 +29,7 @@ import {
   findActivePostagePurchases,
   findPostageOperationsByDigests,
   listOpenChannelLabelVoids,
+  listUnfinishedChannelLabelPurchases,
   lockShippableChannelLabel,
   recordChannelLabelVoided,
   releasePostageOperationClaim,
@@ -41,6 +43,7 @@ import { packageSources } from "./package-rules";
 import { createChannelPostage, type PostageOperations } from "./postage";
 import { createTestModeLabelFunding, type ChannelAddressPort, type ChannelLabelFunding } from "./postage-contract";
 import { buildChannelPackageProjectionHandlers, readChannelPackageStates } from "../read-model/package-projection";
+import { postgresShipToCorrections } from "../read-model/ship-to-corrections";
 import { createChannelShippingPreferences } from "./shipping-preferences";
 
 function postgresPostageOperations(pool: PgTransactionalPool): PostageOperations {
@@ -58,6 +61,7 @@ function postgresPostageOperations(pool: PgTransactionalPool): PostageOperations
     startVoid: (input) => withPgTransaction(pool, (db) => startChannelLabelVoid(db, input)),
     recordVoided: (input) => withPgTransaction(pool, (db) => recordChannelLabelVoided(db, input)),
     openVoids: (input) => listOpenChannelLabelVoids(pool, input),
+    unfinishedPurchases: (input) => listUnfinishedChannelLabelPurchases(pool, input),
   };
 }
 
@@ -97,6 +101,8 @@ export function createChannelFulfillmentRuntime(
     operations: postgresPostageOperations(pool),
     provider,
     shipTo: ports?.channelShipToResolver,
+    shipToKept: ports?.channelKeptShipToResolver,
+    corrections: postgresShipToCorrections(pool, store),
     funding:
       (provider?.providerMode === "production" ? ports?.channelLabelFunding : undefined) ??
       createTestModeLabelFunding(provider),
@@ -123,6 +129,7 @@ export function createChannelFulfillmentRuntime(
     postage,
     shippingPreferences,
     packageShipping,
+    unshippedOrders: (sellerAccountId: string) => readUnshippedOrders(pool, ports ?? {}, sellerAccountId),
     observationHandlers,
     trackingWriteBackHandlers,
     projector: createProjectionHandlerSet({

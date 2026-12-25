@@ -166,7 +166,7 @@ export async function findActivePostagePurchases(
   return result.rows;
 }
 
-/** Operations the reconciliation has to finish, and purchases whose outcome it has to find out. */
+/** Operations the reconciliation has to finish, and those whose outcome it can find out without repeating them. */
 export async function listStalePostageOperationLocators(
   db: PgQueryable,
   input: Readonly<{
@@ -191,7 +191,8 @@ export async function listStalePostageOperationLocators(
             operation.updated_at
      FROM fulfillment_postage_label_operations AS operation
      WHERE (operation.status IN ('reserved', 'invoking', 'provider-succeeded')
-         OR (operation.status = 'ambiguous' AND operation.operation_kind = 'purchase-usps-label'))
+         OR (operation.status = 'ambiguous'
+             AND operation.operation_kind IN ('purchase-usps-label', 'void-label', 'orphan-label-void')))
        AND operation.subject_kind = 'shipment'
        AND ${resolvedSubjectAuthoritySql("operation")}
        AND operation.updated_at <= $1::timestamptz
@@ -385,6 +386,33 @@ export async function claimPostageOperationForFinalization(
   return result.rows[0] ?? null;
 }
 
+/**
+ * Takes a bought operation over from whoever holds it, to finish it for the seller who asks again.
+ * Only one of them can then decide whether the label is attached or given back.
+ */
+export async function takeOverBoughtPostageOperation(
+  db: PgQueryable,
+  operation: PostageOperationAuthority,
+): Promise<ClaimedPostageOperation | null> {
+  const result = await db.query<ClaimedPostageOperation>(
+    `UPDATE fulfillment_postage_label_operations
+     SET claim_token = $4, lifecycle_generation = lifecycle_generation + 1,
+         claim_expires_at = $5, updated_at = $6
+     WHERE operation_id = $1 AND tenant_id = $2 AND lifecycle_generation = $3
+       AND status = 'provider-succeeded'
+     RETURNING ${operationColumns}`,
+    [
+      operation.operation_id,
+      operation.tenant_id,
+      operation.lifecycle_generation,
+      randomUUID(),
+      new Date(Date.now() + 60_000).toISOString(),
+      new Date().toISOString(),
+    ],
+  );
+  return result.rows[0] ?? null;
+}
+
 /** Claims an operation whose outcome is unknown, to check with the provider whether it bought. */
 export async function claimAmbiguousPostageOperation(
   db: PgQueryable,
@@ -500,7 +528,7 @@ export async function recordPostageVoidOperationTerminal(
        AND tenant_id = $2
        AND subject_kind = $3
        AND subject_id = $4
-       AND operation_kind = 'void-label'
+       AND operation_kind IN ('void-label', 'orphan-label-void')
        AND status = $5
        AND lifecycle_generation = $6
        AND updated_at = $7::timestamptz
@@ -516,6 +544,76 @@ export async function recordPostageVoidOperationTerminal(
       input.refundStatus,
       input.refundReference,
       input.resolvedAt,
+    ],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** What the void of a label its shipment never used asks the carrier to take back. */
+export type UnusedLabelVoidRequest = Readonly<{
+  purchaseOperationId: string;
+  providerShipmentId: string;
+  providerLabelId: string;
+  trackingIdentifier: string | null;
+}>;
+
+/**
+ * Closes a purchase whose shipment does not take its label and, in the same statement, opens the one
+ * void that label can have. Null when the claim lapsed first and nothing changed. It is not a
+ * `void-label`, which reports to the shipment: the shipment never had this label. The purchase is
+ * `provider-succeeded` unless `from` says where else its label was found.
+ */
+export async function voidUnusedPurchasedLabel(
+  db: PgQueryable,
+  input: Readonly<{
+    claim: ClaimedPostageOperation;
+    request: UnusedLabelVoidRequest;
+    from?: "provider-succeeded" | "invoking" | "ambiguous";
+    closedReason?: string;
+    now?: string;
+  }>,
+) {
+  const { claim, request } = input;
+  const now = input.now ?? new Date().toISOString();
+  const keyDigest = createHash("sha256")
+    .update(`unused-label-void/v1\n${claim.provider_name}\n${claim.provider_mode}\n${request.providerShipmentId}`)
+    .digest("hex");
+  const result = await db.query<PostageOperationAuthority>(
+    `WITH closed AS (
+       UPDATE fulfillment_postage_label_operations
+       SET status = 'failed-safe', closed_reason = $16, completed_at = $5, updated_at = $5
+       WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3
+         AND lifecycle_generation = $4 AND claim_expires_at > $5
+         AND operation_kind = 'purchase-usps-label' AND status = $15
+       RETURNING subject_kind, subject_id, tenant_id, seller_account_id, provider_name, provider_mode
+     )
+     INSERT INTO fulfillment_postage_label_operations (
+       operation_key, operation_id, operation_kind, subject_kind, subject_id, tenant_id, seller_account_id,
+       key_digest, request_hash, target_key, provider_name, provider_mode, idempotency_key,
+       provider_idempotency_key, provider_shipment_id, provider_label_id, tracking_identifier,
+       request_json, status, lifecycle_generation, provider_invoked, created_at, updated_at
+     ) SELECT $6, $7, 'orphan-label-void', subject_kind, subject_id, tenant_id, seller_account_id,
+       $8, $8, $9, provider_name, provider_mode, $10, $10, $11, $12, $13, $14::jsonb, 'reserved', 0, false, $5, $5
+       FROM closed
+     ON CONFLICT DO NOTHING
+     RETURNING ${operationColumns}`,
+    [
+      claim.operation_id,
+      claim.tenant_id,
+      claim.claim_token,
+      claim.lifecycle_generation,
+      now,
+      `postage-operation/v1:${claim.tenant_id}:${claim.seller_account_id}:${keyDigest}`,
+      `pop_${randomUUID()}`,
+      keyDigest,
+      `void:${request.providerShipmentId}`,
+      opaqueProviderKey(keyDigest),
+      request.providerShipmentId,
+      request.providerLabelId,
+      request.trackingIdentifier,
+      JSON.stringify(request),
+      input.from ?? "provider-succeeded",
+      input.closedReason ?? "label-voided",
     ],
   );
   return result.rows[0] ?? null;
@@ -692,6 +790,34 @@ export async function listOpenChannelLabelVoids(
         AND provider_name = $1 AND provider_mode = $2
         AND ((status = 'reserved' AND updated_at < now() - interval '5 minutes')
           OR (status = 'provider-succeeded' AND updated_at < now() - interval '6 hours'))
+      ORDER BY updated_at, operation_id LIMIT $3`,
+    [input.providerName, input.providerMode, input.limit],
+  );
+  return rows;
+}
+
+/**
+ * Channel label purchases no request finished, longest untouched first: bought but not yet charged,
+ * of unknown outcome, or still marked as being bought five minutes after their claim lapsed. Each
+ * is looked at every five minutes in its first day and every six hours after it: by then one that
+ * is still open waits on the carrier, its seller or an operator, not on being asked again.
+ *
+ * So are ones that began to close without a charge and stopped: their reason is recorded, but their
+ * hold may still stand and their order can get no other label. Closing them waits on nobody, so
+ * they are looked at every five minutes however old they are.
+ */
+export async function listUnfinishedChannelLabelPurchases(
+  db: PgQueryable,
+  input: Readonly<{ providerName: string; providerMode: string; limit: number }>,
+) {
+  const { rows } = await db.query<PostageOperationAuthority>(
+    `SELECT ${operationColumns} FROM fulfillment_postage_label_operations
+      WHERE subject_kind = 'channel-fulfillment-record' AND operation_kind = 'purchase-usps-label'
+        AND provider_name = $1 AND provider_mode = $2
+        AND ((status IN ('provider-succeeded', 'ambiguous') AND updated_at < now() - interval '5 minutes'
+              AND (created_at > now() - interval '1 day' OR updated_at < now() - interval '6 hours'))
+          OR (status = 'invoking' AND claim_expires_at < now() - interval '5 minutes')
+          OR (status = 'reserved' AND closed_reason IS NOT NULL AND updated_at < now() - interval '5 minutes'))
       ORDER BY updated_at, operation_id LIMIT $3`,
     [input.providerName, input.providerMode, input.limit],
   );

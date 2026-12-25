@@ -106,6 +106,8 @@ fn stored(stream: &str, events: &[(&str, Value)]) -> Vec<Stored> {
             kind: (*kind).into(),
             payload: payload.clone(),
             ours: true,
+            tenant: "tnt_1".into(),
+            account: "acc_1".into(),
         });
     stored.collect()
 }
@@ -234,12 +236,12 @@ fn the_rules_are_the_incumbent_text() {
             "function requireCreatedInventoryItem(",
             0xa81a_394f_eb4d_e990,
         ),
-        (history, "", "", 0x7c61_c38b_7ea1_969a),
+        (history, "", "", 0xa053_e30c_c38e_3507),
         (
             snapshot,
             "export async function loadAuthoritativeInventoryStockSnapshot(",
             "export async function loadInventoryStockSnapshot(",
-            0x9294_c99b_2ffd_9988,
+            0x866d_be46_34ff_ad28,
         ),
         (
             attempts,
@@ -760,6 +762,71 @@ fn an_item_is_the_sellers_and_its_history_adds_up() {
     let mut events = stored("inventory.item-itm_1", &[opened]);
     events[0].ours = false;
     assert_eq!(stock::item(&events, "itm_1", "acc_1"), Err(Stop::Poison));
+}
+
+/// Only a change of an item's stock may, for the item's own account.
+#[test]
+fn an_items_history_may_carry_a_channels_label_and_a_holds_may_not() {
+    let labelled = |events: &[Stored], at: usize, tenant: &str, account: &str| {
+        let mut events = events.to_vec();
+        events[at].ours = false;
+        events[at].tenant = tenant.into();
+        events[at].account = account.into();
+        events
+    };
+    let item = stored(
+        "inventory.item-itm_1",
+        &[
+            (
+                "inventory.item.created",
+                json!({ "itemId": "itm_1", "accountId": "acc_1", "totalQuantity": 5 }),
+            ),
+            (
+                "inventory.item.adjusted",
+                json!({ "itemId": "itm_1", "quantityDelta": -2, "reason": "count" }),
+            ),
+            (
+                CLAIMED,
+                json!({ "itemId": "itm_1", "authorityRef": "ref_1", "operation": "stock-reduction", "quantity": 2 }),
+            ),
+            (
+                "inventory.item.offline-sale-recorded",
+                json!({ "itemId": "itm_1", "quantity": 1 }),
+            ),
+        ],
+    );
+    let ended = json!({ "holdId": "hld_1", "releasedAt": AT, "releaseReason": "manual" });
+    let hold = stored(
+        "inventory.hold-hld_1",
+        &[(PLACED, placed(json!({}))), (HOLD_RELEASED, ended)],
+    );
+    let read = |events: &[Stored]| stock::item(events, "itm_1", "acc_1");
+    let total = Item {
+        version: 4,
+        total: 3,
+    };
+    let total = Ok(Some(total));
+    assert_eq!(read(&item), total);
+    for tenant in ["tnt_channels_worker", "tnt_channels_api"] {
+        for change in [1, 2] {
+            assert_eq!(read(&labelled(&item, change, tenant, "acc_1")), total);
+            let theirs = labelled(&item, change, tenant, "acc_2");
+            assert_eq!(read(&theirs), Err(Stop::Poison));
+        }
+        for other in [0, 3] {
+            let refused = labelled(&item, other, tenant, "acc_1");
+            assert_eq!(read(&refused), Err(Stop::Poison));
+        }
+        for at in [0, 1] {
+            let hold = labelled(&hold, at, tenant, "acc_1");
+            assert_eq!(stock::hold(&hold, "itm_1", "acc_1"), Err(Stop::Poison));
+            assert_eq!(stock::held(&hold, "itm_1", "acc_1"), Err(Stop::Poison));
+        }
+    }
+    for tenant in ["tnt_2", "tnt_channels", ""] {
+        let refused = labelled(&item, 1, tenant, "acc_1");
+        assert_eq!(read(&refused), Err(Stop::Poison), "{tenant:?}");
+    }
 }
 
 #[test]

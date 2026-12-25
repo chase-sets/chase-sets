@@ -18,6 +18,7 @@ import {
   PostageLabelProviderError,
   type PostageLabelProvider,
   type PostageProviderWebhookGateway,
+  type UspsShipmentRefund,
 } from "@chase-sets/postage-labels";
 import { module as fulfillmentModule } from "../../../index";
 import { processReturnShipmentTrackingEvent } from "../../return-shipments/api/tracking-ingestion";
@@ -34,14 +35,18 @@ import {
   ShipmentHistoryPoisonedError,
 } from "../domain/mutation-attempt";
 import {
+  claimPostageOperationForFinalization,
   claimReservedPostageOperation,
   findPostageOperationByDigest,
   listStalePostageOperationLocators,
   recordPostageVoidOperationTerminal,
   reservePostageOperation,
   transitionPostageOperation,
+  voidUnusedPurchasedLabel,
+  type PostageOperationAuthority,
 } from "../read-model/postage-operation-authority";
 import { buildFulfillmentShipmentProjectionHandlers } from "../read-model/projection";
+import { getBuyerShipment, getSellerShipment } from "../read-model/queries";
 import { buildChannelRecordProjectionHandlers } from "../../channel-fulfillment/read-model/projection";
 import { createFulfillmentShipmentRuntime } from "./runtime";
 
@@ -641,6 +646,22 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
       subjectId: "shp_7171",
       shipmentId: "shp_7171",
     });
+    await pool.query(
+      `INSERT INTO fulfillment_postage_provider_events (
+         provider_event_id, provider_name, provider_mode, event_kind, provider_object_reference,
+         subject_kind, subject_id, status, occurred_at, received_at, processing_result
+       ) VALUES (
+         'pev_buyer_unseen_refund', 'fake-postage', 'test', 'refund-status', 'refund',
+         'shipment', 'shp_7171', 'refunded', now(), now(), 'recorded'
+       )`,
+    );
+    const page = await pool.query<{ buyer_account_id: string }>(
+      `SELECT buyer_account_id FROM fulfillment_shipment_pages WHERE shipment_id = 'shp_7171'`,
+    );
+    const buyerRead = await getBuyerShipment(pool, "shp_7171", page.rows[0]!.buyer_account_id);
+    expect(JSON.parse(JSON.stringify(buyerRead?.postage_provider_events))).toEqual([
+      { status: "in_transit", status_detail: null, occurred_at: baseEvent.occurredAt },
+    ]);
     await expect(
       process({
         ...baseEvent,
@@ -979,6 +1000,12 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
           refundStatus: "submitted",
           voidedAt: "2026-09-10T00:06:00.000Z",
         })),
+        refundUspsShipment: vi.fn(
+          async (_request: Readonly<{ providerShipmentId: string }>): Promise<UspsShipmentRefund> => ({
+            status: "submitted",
+            refundReference: "synthetic_refund",
+          }),
+        ),
       };
       const runtime = createFulfillmentShipmentRuntime({
         eventStore: harness.eventStore,
@@ -1284,6 +1311,438 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
       expect(state.trackingIdentifier).toBe(label.trackingIdentifier);
     });
 
+    const stale = async () =>
+      (await listStalePostageOperationLocators(pool, { staleBefore: new Date(Date.now() + 1000).toISOString() })).map(
+        (locator) => locator.operationId,
+      );
+
+    /** Hears from the carrier how the label's refund stands, once for each status. */
+    function refundWebhooks(eventStore: EventStore, ...statuses: readonly string[]) {
+      const events = statuses.map(
+        (status, index): PostageProviderWebhookEvent => ({
+          providerEventId: `evt_${index + 1}`,
+          providerName: "fake-postage",
+          providerMode: "test",
+          eventKind: "refund-status",
+          providerObjectReference: "synthetic_refund",
+          providerShipmentId: label.providerShipmentId,
+          trackingIdentifier: label.trackingIdentifier,
+          status,
+          occurredAt: new Date(Date.now() + 60_000).toISOString(),
+          payload: {},
+        }),
+      );
+      const webhooks = createFulfillmentShipmentRuntime({
+        eventStore,
+        checkpointStore: {} as never,
+        db: pool,
+        postageWebhookGateway: { processPostageProviderWebhook: async () => events.shift()! },
+      });
+      return async () => (await webhooks.processPostageProviderWebhook({} as never, context)).processingResult;
+    }
+
+    describe("a label found for a shipment that no longer takes one", () => {
+      const cancel: readonly FulfillmentShipmentCommand[] = [
+        {
+          type: "CancelShipment",
+          cancelledAt: "2026-09-10T00:01:00.000Z",
+          cancellationSignal: {
+            orderId: `ord_${shipmentId}` as never,
+            origin: "order-cancelled",
+            reason: "buyer-cancelled",
+          },
+        },
+        { type: "CancelShipment", cancelledAt: "2026-09-10T00:02:00.000Z" },
+      ];
+      const attachAnother: FulfillmentShipmentCommand = {
+        ...attach,
+        labelReference: "another_label",
+        trackingIdentifier: "another_tracking",
+        postageProviderLabelId: "another_label",
+        postageProviderShipmentId: "another_shipment",
+      };
+      const dispatch: FulfillmentShipmentCommand = {
+        type: "DispatchShipment",
+        dispatchedAt: "2026-09-10T00:05:30.000Z",
+      };
+
+      async function voids() {
+        const { rows } = await pool.query<{
+          operation_id: string;
+          status: string;
+          closed_reason: string | null;
+          refund: string | null;
+        }>(
+          `SELECT operation_id, status, closed_reason, provider_result_json->>'refundStatus' AS refund
+           FROM fulfillment_postage_label_operations WHERE operation_kind = 'orphan-label-void'`,
+        );
+        return rows;
+      }
+      /** A purchase whose label is found after the shipment moved on. */
+      async function found(...movedOn: readonly FulfillmentShipmentCommand[]) {
+        const harness = await unanswered(6);
+        await harness.run(...movedOn);
+        harness.provider.recoverPurchasedUspsLabel.mockResolvedValue(label);
+        const { version } = await harness.repository.load(`fulfillment.shipment-${shipmentId}`);
+        return { ...harness, purchaseId: harness.operation.operation_id, version };
+      }
+
+      /** A void the carrier was never heard to answer, as it stands some minutes later. */
+      async function openVoid(status: "reserved" | "invoking" | "ambiguous") {
+        const harness = await found(...cancel);
+        harness.provider.refundUspsShipment.mockRejectedValueOnce(new Error("connection lost"));
+        await expect(harness.reconcile(harness.purchaseId)).rejects.toThrow("connection lost");
+        harness.provider.refundUspsShipment.mockClear();
+        const [open] = await voids();
+        await pool.query(
+          `UPDATE fulfillment_postage_label_operations
+           SET status = $2::text, provider_invoked = $2::text <> 'reserved', updated_at = now() - interval '6 minutes',
+               closed_reason = CASE WHEN $2::text = 'ambiguous' THEN 'invocation-outcome-unknown' END,
+               claim_token = 'lapsed', claim_expires_at = now() - interval '5 minutes'
+           WHERE operation_id = $1`,
+          [open!.operation_id, status],
+        );
+        return { ...harness, voidId: open!.operation_id };
+      }
+
+      it.each([
+        ["was cancelled", cancel],
+        ["has another label", [attachAnother]],
+        ["left with another label", [attachAnother, dispatch]],
+      ])("asks for the refund once when the shipment %s", async (_name, movedOn) => {
+        const { repository, provider, reconcile, purchaseId, version } = await found(...movedOn);
+        expect(await reconcile(purchaseId)).toEqual({
+          outcome: "closed",
+          status: "failed-safe",
+          closed_reason: "label-voided",
+          provider_invoked: true,
+        });
+        expect(await voids()).toMatchObject([{ status: "effect-applied", closed_reason: null, refund: "submitted" }]);
+        expect(provider.refundUspsShipment).toHaveBeenCalledExactlyOnceWith({
+          providerShipmentId: label.providerShipmentId,
+        });
+        expect(provider.voidLabel).not.toHaveBeenCalled();
+        expect(provider.purchaseUspsLabel).not.toHaveBeenCalled();
+        // Nothing the seller is charged for, or refunded, happened to the shipment.
+        expect((await repository.load(`fulfillment.shipment-${shipmentId}`)).version).toBe(version);
+        expect(await stale()).toEqual([]);
+      });
+
+      it("gives back a label recorded as bought before the shipment moved on", async () => {
+        const { provider, reconcile, purchaseId } = await found(...cancel);
+        await pool.query(
+          `UPDATE fulfillment_postage_label_operations
+           SET status = 'provider-succeeded', closed_reason = NULL, provider_result_json = $2,
+               provider_shipment_id = $3, provider_label_id = $4, tracking_identifier = $5
+           WHERE operation_id = $1`,
+          [
+            purchaseId,
+            JSON.stringify(label),
+            label.providerShipmentId,
+            label.providerLabelId,
+            label.trackingIdentifier,
+          ],
+        );
+        expect(await reconcile(purchaseId)).toMatchObject({ outcome: "closed", closed_reason: "label-voided" });
+        expect(await voids()).toMatchObject([{ status: "effect-applied", refund: "submitted" }]);
+        expect(provider.recoverPurchasedUspsLabel).not.toHaveBeenCalled();
+      });
+
+      it("finishes after a stop before and after the carrier answered", async () => {
+        const { provider, reconcile, purchaseId } = await found(...cancel);
+        provider.refundUspsShipment.mockRejectedValueOnce(new Error("connection lost"));
+        await expect(reconcile(purchaseId)).rejects.toThrow("connection lost");
+        const [open] = await voids();
+        expect(open).toMatchObject({ status: "reserved", refund: null });
+        expect(await stale()).toEqual([open!.operation_id]);
+
+        // Another worker asked and died before it recorded the answer. Its claim still holds.
+        await pool.query(
+          `UPDATE fulfillment_postage_label_operations
+           SET claim_token = 'dead', claim_expires_at = now() + interval '1 minute' WHERE operation_id = $1`,
+          [open!.operation_id],
+        );
+        expect(await reconcile(open!.operation_id)).toMatchObject({ outcome: "pending", status: "reserved" });
+        expect(provider.refundUspsShipment).toHaveBeenCalledOnce();
+        await pool.query(
+          `UPDATE fulfillment_postage_label_operations
+           SET claim_expires_at = now() - interval '1 second' WHERE operation_id = $1`,
+          [open!.operation_id],
+        );
+        provider.refundUspsShipment.mockResolvedValueOnce({ status: "refunded", refundReference: "synthetic_refund" });
+        expect(await reconcile(open!.operation_id)).toMatchObject({
+          outcome: "effect-applied",
+          status: "effect-applied",
+        });
+        expect(await voids()).toMatchObject([{ operation_id: open!.operation_id, refund: "refunded" }]);
+        expect(await stale()).toEqual([]);
+      });
+
+      // A worker from before these voids sends one the way it sends any other, and can leave it here.
+      it("finishes a void whose answer an older worker never recorded", async () => {
+        const { provider, reconcile, voidId } = await openVoid("invoking");
+        expect(await reconcile(voidId)).toMatchObject({ outcome: "ambiguous", status: "ambiguous" });
+        expect(await stale()).toEqual([voidId]);
+
+        provider.refundUspsShipment.mockRejectedValueOnce(new Error("connection lost"));
+        await expect(reconcile(voidId)).rejects.toThrow("connection lost");
+        expect(await voids()).toMatchObject([{ status: "ambiguous", refund: null }]);
+        expect(await stale()).toEqual([voidId]);
+
+        expect(await reconcile(voidId)).toMatchObject({ outcome: "effect-applied", status: "effect-applied" });
+        expect(provider.refundUspsShipment).toHaveBeenLastCalledWith({ providerShipmentId: label.providerShipmentId });
+        expect(provider.voidLabel).not.toHaveBeenCalled();
+        expect(await voids()).toMatchObject([{ operation_id: voidId, refund: "submitted" }]);
+        expect(await stale()).toEqual([]);
+      });
+
+      /** An open void as a worker with another postage account finds it, untouched for some hours. */
+      async function openVoidOfAnotherAccount(
+        status: "reserved" | "ambiguous",
+        account: Readonly<{ providerName?: string; providerMode?: string }>,
+      ) {
+        const harness = await openVoid(status);
+        const changed = createFulfillmentShipmentRuntime({
+          eventStore: harness.eventStore,
+          checkpointStore: {} as never,
+          db: pool,
+          postageLabelProvider: { ...harness.provider, ...account } as unknown as PostageLabelProvider,
+        });
+        const reconcileAfter = async (hours: number) => {
+          await pool.query(
+            `UPDATE fulfillment_postage_label_operations SET updated_at = now() - make_interval(hours => $2)
+             WHERE operation_id = $1`,
+            [harness.voidId, hours],
+          );
+          return changed.reconcilePostageOperationLocator({
+            operationId: harness.voidId,
+            tenantId: "tnt_1",
+            subjectKind: "shipment",
+            subjectId: shipmentId,
+          });
+        };
+        return { ...harness, reconcileAfter };
+      }
+
+      it.each([
+        ["reserved", { providerMode: "production" }],
+        ["ambiguous", { providerName: "another-postage" }],
+      ] as const)("closes a %s void when the postage account has changed for good", async (status, account) => {
+        const { provider, voidId, reconcileAfter } = await openVoidOfAnotherAccount(status, account);
+        expect(await reconcileAfter(47)).toEqual({ outcome: "pending" });
+        expect(await voids()).toMatchObject([{ status, refund: null }]);
+        // Looking at it does not start the wait again.
+        const { rows } = await pool.query(
+          `SELECT updated_at < now() - interval '46 hours' AS untouched
+           FROM fulfillment_postage_label_operations WHERE operation_id = $1`,
+          [voidId],
+        );
+        expect(rows).toEqual([{ untouched: true }]);
+
+        expect(await reconcileAfter(49)).toEqual({ outcome: "closed" });
+        expect(await voids()).toMatchObject([
+          { status: "failed-safe", closed_reason: "postage-account-changed", refund: null },
+        ]);
+        expect(provider.refundUspsShipment).not.toHaveBeenCalled();
+        expect(await stale()).toEqual([]);
+        const shipment = await getSellerShipment(pool, shipmentId, "acc_seller");
+        expect(shipment!.postage_label_operations).toContainEqual(
+          expect.objectContaining({ operation_kind: "orphan-label-void", closed_reason: "postage-account-changed" }),
+        );
+      });
+
+      it("leaves a void to its own postage account when that is back within two days", async () => {
+        const { provider, reconcile, voidId, reconcileAfter } = await openVoidOfAnotherAccount("reserved", {
+          providerMode: "production",
+        });
+        expect(await reconcileAfter(47)).toEqual({ outcome: "pending" });
+        expect(await reconcile(voidId)).toMatchObject({ outcome: "effect-applied" });
+        expect(await voids()).toMatchObject([{ closed_reason: null, refund: "submitted" }]);
+        expect(provider.refundUspsShipment).toHaveBeenCalledOnce();
+      });
+
+      it("asks once when two workers find it together", async () => {
+        const { provider, reconcile, purchaseId } = await found(...cancel);
+        provider.refundUspsShipment.mockRejectedValueOnce(new Error("connection lost"));
+        const first = await Promise.allSettled([reconcile(purchaseId), reconcile(purchaseId)]);
+        expect(first.filter(({ status }) => status === "rejected")).toHaveLength(1);
+        expect(provider.refundUspsShipment).toHaveBeenCalledOnce();
+        const [open, ...others] = await voids();
+        expect(others).toEqual([]);
+        await Promise.all([reconcile(open!.operation_id), reconcile(open!.operation_id)]);
+        expect(provider.refundUspsShipment).toHaveBeenCalledTimes(2);
+        expect(await voids()).toMatchObject([{ status: "effect-applied" }]);
+      });
+
+      it("shows the seller a refund the carrier refuses", async () => {
+        const { provider, reconcile, purchaseId } = await found(...cancel);
+        provider.refundUspsShipment.mockResolvedValueOnce({ status: "rejected", refundReference: null });
+        await reconcile(purchaseId);
+        expect(await voids()).toMatchObject([
+          { status: "failed-safe", closed_reason: "provider-refund-rejected", refund: "rejected" },
+        ]);
+        expect(await stale()).toEqual([]);
+        const shipment = await getSellerShipment(pool, shipmentId, "acc_seller");
+        expect(
+          shipment!.postage_label_operations.map(({ operation_kind, refund_status }) => [
+            operation_kind,
+            refund_status,
+          ]),
+        ).toEqual([
+          ["orphan-label-void", "rejected"],
+          ["purchase-usps-label", null],
+        ]);
+      });
+
+      it.each([
+        ["uses", [attach]],
+        [
+          "uses under another label id and tracking",
+          [{ ...attach, postageProviderLabelId: "renamed_label", trackingIdentifier: "renamed_tracking" }],
+        ],
+        [
+          "had and voided",
+          [
+            attach,
+            {
+              type: "VoidShipmentLabel",
+              postageProviderLabelId: label.providerLabelId,
+              refundStatus: "submitted",
+              voidedAt: "2026-09-10T00:06:00.000Z",
+            },
+          ],
+        ],
+      ] satisfies [string, FulfillmentShipmentCommand[]][])(
+        "leaves alone a label the shipment %s",
+        async (_name, movedOn) => {
+          const { repository, provider, reconcile, purchaseId, version } = await found(...movedOn);
+          expect(await reconcile(purchaseId)).toMatchObject({ outcome: "effect-applied", status: "effect-applied" });
+          expect(await voids()).toEqual([]);
+          expect(provider.refundUspsShipment).not.toHaveBeenCalled();
+          expect((await repository.load(`fulfillment.shipment-${shipmentId}`)).version).toBe(version);
+        },
+      );
+
+      it("leaves the label and its later refund to a shipment that uses it after all", async () => {
+        const { eventStore, repository, provider, run, reconcile } = await packedShipment();
+        const { operation } = await reservePostageOperation(pool, {
+          tenantId: "tnt_1",
+          sellerAccountId: "acc_seller",
+          subjectKind: "shipment",
+          subjectId: shipmentId,
+          keyDigest: "unused-label",
+          requestHash: "unused-label",
+          targetKey: `void:${label.providerShipmentId}`,
+          operationKind: "orphan-label-void",
+          providerName: "fake-postage",
+          providerMode: "test",
+          request: {
+            providerShipmentId: label.providerShipmentId,
+            providerLabelId: label.providerLabelId,
+            trackingIdentifier: label.trackingIdentifier,
+          },
+        });
+        await run(attach);
+        expect(await reconcile(operation.operation_id)).toEqual({
+          outcome: "closed",
+          status: "failed-safe",
+          closed_reason: "label-in-use",
+          provider_invoked: false,
+        });
+        expect(provider.refundUspsShipment).not.toHaveBeenCalled();
+
+        // The seller voids the label from the shipment, and the carrier agrees.
+        await run({
+          type: "VoidShipmentLabel",
+          postageProviderLabelId: label.providerLabelId,
+          refundStatus: "submitted",
+          voidedAt: "2026-09-10T00:06:00.000Z",
+        });
+        await pool.query(
+          `UPDATE fulfillment_shipment_pages
+           SET label_status = 'void-requested', postage_provider_name = 'fake-postage', postage_provider_mode = 'test',
+               postage_provider_shipment_id = $2, postage_provider_label_id = $3, tracking_identifier = $4
+           WHERE shipment_id = $1`,
+          [shipmentId, label.providerShipmentId, label.providerLabelId, label.trackingIdentifier],
+        );
+        expect(await refundWebhooks(eventStore, "refunded")()).toBe("refund-refunded");
+        const { state } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+        expect(state.labelStatus).toBe("voided");
+        expect(await voids()).toMatchObject([{ status: "failed-safe", closed_reason: "label-in-use", refund: null }]);
+      });
+
+      it("tells the seller who asks for the same purchase again", async () => {
+        const { provider, purchase, run, reconcile } = await sellerPurchase();
+        const attempt = "00000000-0000-4000-8000-000000000001";
+        provider.purchaseUspsLabel.mockRejectedValueOnce(new Error("connection lost"));
+        await expect(purchase(attempt, "GroundAdvantage")).rejects.toThrow("outcome is ambiguous");
+        await run(...cancel);
+        const { rows } = await pool.query<{ operation_id: string }>(
+          `UPDATE fulfillment_postage_label_operations
+           SET status = 'provider-succeeded', provider_result_json = $1, claim_expires_at = now() - interval '1 minute'
+           RETURNING operation_id`,
+          [JSON.stringify(label)],
+        );
+        await expect(purchase(attempt, "GroundAdvantage")).rejects.toThrow("no longer needs");
+        await reconcile(rows[0]!.operation_id);
+        await expect(purchase(attempt, "GroundAdvantage")).rejects.toThrow("no longer needs");
+        expect(provider.purchaseUspsLabel).toHaveBeenCalledOnce();
+        expect(provider.refundUspsShipment).toHaveBeenCalledOnce();
+      });
+
+      it("gives nothing back that a repeated request attached meanwhile", async () => {
+        const { eventStore, provider, purchase } = await sellerPurchase();
+        const attempt = "00000000-0000-4000-8000-000000000001";
+        provider.purchaseUspsLabel.mockRejectedValueOnce(new Error("connection lost"));
+        await expect(purchase(attempt, "GroundAdvantage")).rejects.toThrow("outcome is ambiguous");
+        const { rows } = await pool.query<PostageOperationAuthority>(
+          `UPDATE fulfillment_postage_label_operations
+           SET status = 'provider-succeeded', provider_result_json = $1, claim_expires_at = now() - interval '1 minute'
+           RETURNING *`,
+          [JSON.stringify(label)],
+        );
+        const claim = await claimPostageOperationForFinalization(pool, rows[0]!);
+        const giveBack = () =>
+          voidUnusedPurchasedLabel(pool, {
+            claim: claim!,
+            request: { purchaseOperationId: claim!.operation_id, ...label },
+          });
+        // The other worker tries while the repeated request attaches the label, and again after it.
+        const append = eventStore.appendToStream.bind(eventStore);
+        const during: unknown[] = [];
+        vi.spyOn(eventStore, "appendToStream").mockImplementationOnce(async (...attached) => {
+          during.push(await giveBack());
+          return append(...attached);
+        });
+        expect(await purchase(attempt, "GroundAdvantage")).toMatchObject({
+          trackingIdentifier: label.trackingIdentifier,
+        });
+        expect(during).toEqual([null]);
+        expect(await giveBack()).toBeNull();
+        expect(await voids()).toEqual([]);
+      });
+
+      it("records what the carrier decides later, and nothing on the shipment", async () => {
+        const { eventStore, repository, reconcile, purchaseId, version } = await found(...cancel);
+        await reconcile(purchaseId);
+        const receive = refundWebhooks(eventStore, "refunded", "refunded", "rejected");
+        expect(await receive()).toBe("refund-refunded");
+        expect(await voids()).toMatchObject([{ status: "effect-applied", refund: "refunded" }]);
+        expect(await receive()).toBe("terminal-refund-status-ignored");
+        expect(await receive()).toBe("terminal-refund-status-conflict");
+        expect(await voids()).toMatchObject([{ status: "effect-applied", refund: "refunded" }]);
+        expect((await repository.load(`fulfillment.shipment-${shipmentId}`)).version).toBe(version);
+      });
+
+      it("records what the carrier decides about a void that was given back for another try", async () => {
+        const { eventStore, provider, reconcile, voidId } = await openVoid("reserved");
+        provider.refundUspsShipment.mockRejectedValueOnce(new Error("connection lost"));
+        await expect(reconcile(voidId)).rejects.toThrow("connection lost");
+        expect(await refundWebhooks(eventStore, "refunded")()).toBe("refund-refunded");
+        expect(await voids()).toMatchObject([{ status: "effect-applied", refund: "refunded" }]);
+      });
+    });
+
     it("keeps a purchase open while its label may still come, then closes it", async () => {
       const early = await unanswered(29);
       expect(await early.reconcile(early.operation.operation_id)).toMatchObject({
@@ -1395,6 +1854,450 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
         provider_invoked: false,
       });
       expect(provider.voidLabel).not.toHaveBeenCalled();
+    });
+
+    describe("a void whose answer from the carrier was lost", () => {
+      async function labelledShipment() {
+        const harness = await packedShipment();
+        await harness.run(attach);
+        await pool.query(
+          `UPDATE fulfillment_shipment_pages
+           SET status = 'label-attached', label_status = 'purchased', tracking_identifier = $2,
+               postage_provider_name = 'fake-postage', postage_provider_mode = 'test',
+               postage_provider_shipment_id = $3, postage_provider_label_id = $4
+           WHERE shipment_id = $1`,
+          [shipmentId, label.trackingIdentifier, label.providerShipmentId, label.providerLabelId],
+        );
+        return harness;
+      }
+
+      /** The seller's void the carrier was never heard to answer, minutes later, and what the seller still sees. */
+      async function lostVoid() {
+        const harness = await labelledShipment();
+        const voidId = await reservedVoid();
+        // A step that stamps the void with the database's clock leaves microseconds on it.
+        await pool.query(
+          `UPDATE fulfillment_postage_label_operations
+           SET status = 'ambiguous', provider_invoked = true, closed_reason = 'invocation-outcome-unknown',
+               updated_at = date_trunc('second', now()) - interval '6 minutes' + interval '123456 microseconds'
+           WHERE operation_id = $1`,
+          [voidId],
+        );
+        const seen = async () => {
+          const { state } = await harness.repository.load(`fulfillment.shipment-${shipmentId}`);
+          const { rows } = await pool.query<{ status: string; closed_reason: string | null; refund: string | null }>(
+            `SELECT status, closed_reason, provider_result_json->>'refundStatus' AS refund
+             FROM fulfillment_postage_label_operations WHERE operation_id = $1`,
+            [voidId],
+          );
+          return { shipment: [state.status, state.labelStatus, state.labelRefundStatus], void: rows[0]! };
+        };
+        return { ...harness, voidId, seen };
+      }
+
+      it("is settled by the reconciliation from what the carrier says, and asks for no second refund", async () => {
+        const { provider, reconcile, voidId, seen } = await lostVoid();
+        expect(await stale()).toEqual([voidId]);
+
+        provider.refundUspsShipment.mockRejectedValueOnce(new Error("connection lost"));
+        await expect(reconcile(voidId)).rejects.toThrow("connection lost");
+        expect(await seen()).toMatchObject({
+          shipment: ["label-attached", "purchased", null],
+          void: { status: "ambiguous", refund: null },
+        });
+        expect(await stale()).toEqual([voidId]);
+
+        expect(await reconcile(voidId)).toMatchObject({ outcome: "effect-applied", provider_invoked: true });
+        // The provider reads how the refund stands before it asks, which the plain void never does.
+        expect(provider.refundUspsShipment).toHaveBeenLastCalledWith({ providerShipmentId: label.providerShipmentId });
+        expect(provider.voidLabel).not.toHaveBeenCalled();
+        expect(await seen()).toEqual({
+          shipment: ["awaiting-label", "void-requested", "submitted"],
+          void: { status: "effect-applied", closed_reason: "invocation-outcome-unknown", refund: "submitted" },
+        });
+        expect(await stale()).toEqual([]);
+      });
+
+      it("is settled once when two workers find it together", async () => {
+        const { provider, reconcile, voidId, seen } = await lostVoid();
+        await Promise.all([reconcile(voidId), reconcile(voidId)]);
+        expect(provider.refundUspsShipment).toHaveBeenCalledOnce();
+        expect(await seen()).toMatchObject({
+          shipment: ["awaiting-label", "void-requested", "submitted"],
+          void: { status: "effect-applied" },
+        });
+      });
+
+      it("shows the seller a refund the carrier refused", async () => {
+        const { provider, reconcile, voidId, seen } = await lostVoid();
+        provider.refundUspsShipment.mockResolvedValueOnce({ status: "rejected", refundReference: null });
+        expect(await reconcile(voidId)).toMatchObject({ outcome: "effect-applied" });
+        expect(await seen()).toMatchObject({
+          shipment: ["label-attached", "void-rejected", "rejected"],
+          void: { status: "effect-applied", refund: "rejected" },
+        });
+      });
+
+      it("is settled by the carrier's refund message when that comes first", async () => {
+        const { eventStore, provider, seen } = await lostVoid();
+        expect(await refundWebhooks(eventStore, "refunded")()).toBe("refund-refunded");
+        expect(await seen()).toEqual({
+          shipment: ["awaiting-label", "voided", "refunded"],
+          void: { status: "effect-applied", closed_reason: null, refund: "refunded" },
+        });
+        expect(provider.refundUspsShipment).not.toHaveBeenCalled();
+        expect(await stale()).toEqual([]);
+      });
+
+      it("is found by the carrier's refund message after the reconciliation gave it back", async () => {
+        const { eventStore, provider, reconcile, voidId, seen } = await lostVoid();
+        provider.refundUspsShipment.mockRejectedValueOnce(new Error("connection lost"));
+        await expect(reconcile(voidId)).rejects.toThrow("connection lost");
+        const { rows } = await pool.query<{ claimed: boolean; microseconds: string }>(
+          `UPDATE fulfillment_postage_label_operations
+           SET updated_at = date_trunc('milliseconds', updated_at) + interval '456 microseconds'
+           WHERE operation_id = $1
+           RETURNING claim_token IS NOT NULL AS claimed, to_char(updated_at, 'US') AS microseconds`,
+          [voidId],
+        );
+        expect(rows[0]!.claimed).toBe(false);
+        expect(rows[0]!.microseconds).toMatch(/456$/);
+
+        expect(await refundWebhooks(eventStore, "rejected")()).toBe("refund-rejected");
+        expect(await seen()).toEqual({
+          shipment: ["label-attached", "void-rejected", "rejected"],
+          void: { status: "failed-safe", closed_reason: "provider-refund-rejected", refund: "rejected" },
+        });
+        expect(await stale()).toEqual([]);
+      });
+
+      it("keeps the label of a shipment that left with it, and records the carrier's decision on the void", async () => {
+        const { eventStore, repository, provider, run, reconcile, voidId, seen } = await lostVoid();
+        await run({ type: "DispatchShipment", dispatchedAt: "2026-09-10T00:05:30.000Z" });
+        await pool.query("UPDATE fulfillment_shipment_pages SET status = 'dispatched' WHERE shipment_id = $1", [
+          shipmentId,
+        ]);
+        const { version } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+
+        expect(await reconcile(voidId)).toEqual({
+          outcome: "closed",
+          status: "failed-safe",
+          closed_reason: "shipment-refuses-postage-operation",
+          provider_invoked: true,
+        });
+        expect(provider.refundUspsShipment).not.toHaveBeenCalled();
+        expect(await stale()).toEqual([]);
+
+        expect(await refundWebhooks(eventStore, "rejected")()).toBe("refund-rejected");
+        expect(await seen()).toEqual({
+          shipment: ["dispatched", "purchased", null],
+          void: { status: "failed-safe", closed_reason: "provider-refund-rejected", refund: "rejected" },
+        });
+        expect((await repository.load(`fulfillment.shipment-${shipmentId}`)).version).toBe(version);
+      });
+
+      it("is settled when a stop came between the carrier's message on the shipment and the void", async () => {
+        const { provider, run, reconcile, voidId, seen } = await lostVoid();
+        await run({
+          type: "VoidShipmentLabel",
+          postageProviderLabelId: label.providerLabelId,
+          refundStatus: "refunded",
+          refundReference: "synthetic_refund",
+          voidedAt: "2026-09-10T00:07:00.000Z",
+        });
+        provider.refundUspsShipment.mockResolvedValueOnce({ status: "refunded", refundReference: "synthetic_refund" });
+        expect(await reconcile(voidId)).toMatchObject({ outcome: "effect-applied" });
+        expect(await seen()).toMatchObject({
+          shipment: ["awaiting-label", "voided", "refunded"],
+          void: { status: "effect-applied", refund: "refunded" },
+        });
+      });
+
+      it("puts the carrier's later decision on the shipment once the void is answered", async () => {
+        const { eventStore, reconcile, voidId, seen } = await lostVoid();
+        await reconcile(voidId);
+        await pool.query(
+          `UPDATE fulfillment_shipment_pages
+           SET status = 'awaiting-label', label_status = 'void-requested', label_refund_status = 'submitted'
+           WHERE shipment_id = $1`,
+          [shipmentId],
+        );
+        expect(await refundWebhooks(eventStore, "refunded")()).toBe("refund-refunded");
+        expect(await seen()).toMatchObject({
+          shipment: ["awaiting-label", "voided", "refunded"],
+          void: { status: "effect-applied", refund: "refunded" },
+        });
+      });
+
+      it("puts the carrier's later decision on a shipment that left with another label", async () => {
+        const { eventStore, repository, run, reconcile, voidId, seen } = await lostVoid();
+        await reconcile(voidId);
+        await run(
+          {
+            ...attach,
+            labelReference: "another_label",
+            trackingIdentifier: "another_tracking",
+            postageProviderLabelId: "another_label",
+            postageProviderShipmentId: "another_shipment",
+          },
+          { type: "DispatchShipment", dispatchedAt: "2026-09-10T00:07:30.000Z" },
+        );
+        await pool.query(
+          `UPDATE fulfillment_shipment_pages
+           SET status = 'dispatched', label_status = 'purchased', tracking_identifier = 'another_tracking',
+               postage_provider_shipment_id = 'another_shipment', postage_provider_label_id = 'another_label'
+           WHERE shipment_id = $1`,
+          [shipmentId],
+        );
+        const { version } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+        expect(await refundWebhooks(eventStore, "refunded")()).toBe("refund-resolved-after-rebuy");
+        expect((await repository.load(`fulfillment.shipment-${shipmentId}`)).version).toBe(version + 1);
+        expect(await seen()).toMatchObject({ void: { status: "effect-applied", refund: "refunded" } });
+      });
+
+      it("closes when its postage account has been gone for two days, and the seller is sent to support", async () => {
+        const { eventStore, provider, voidId, seen } = await lostVoid();
+        const live = createFulfillmentShipmentRuntime({
+          eventStore,
+          checkpointStore: {} as never,
+          db: pool,
+          postageLabelProvider: { ...provider, providerMode: "production" } as unknown as PostageLabelProvider,
+        });
+        const reconcileAfter = async (hours: number) => {
+          await pool.query(
+            `UPDATE fulfillment_postage_label_operations SET updated_at = now() - make_interval(hours => $2)
+             WHERE operation_id = $1`,
+            [voidId, hours],
+          );
+          return live.reconcilePostageOperationLocator({
+            operationId: voidId,
+            tenantId: "tnt_1",
+            subjectKind: "shipment",
+            subjectId: shipmentId,
+          });
+        };
+        const purchased = ["label-attached", "purchased", null];
+        expect(await reconcileAfter(47)).toEqual({ outcome: "ambiguous" });
+        expect(await seen()).toMatchObject({ shipment: purchased, void: { status: "ambiguous" } });
+
+        expect(await reconcileAfter(49)).toEqual({ outcome: "closed" });
+        expect(await seen()).toEqual({
+          shipment: purchased,
+          void: { status: "failed-safe", closed_reason: "postage-account-changed", refund: null },
+        });
+        expect(await stale()).toEqual([]);
+
+        // Another void would ask an account that knows nothing of the label.
+        await expect(
+          live.voidLabel(
+            { shipmentId, sellerAccountId: "acc_seller", mutationAttemptId: "00000000-0000-4000-8000-000000000003" },
+            context,
+          ),
+        ).rejects.toThrow("Contact support to void it.");
+        expect(provider.refundUspsShipment).not.toHaveBeenCalled();
+        expect(provider.voidLabel).not.toHaveBeenCalled();
+        expect(await stale()).toEqual([]);
+
+        // The old account's own message still counts.
+        expect(await refundWebhooks(eventStore, "refunded")()).toBe("refund-refunded");
+        expect(await seen()).toEqual({
+          shipment: ["awaiting-label", "voided", "refunded"],
+          void: { status: "effect-applied", closed_reason: null, refund: "refunded" },
+        });
+      });
+
+      it("gives a repeated void its first answer after the postage account changed, and starts no new one", async () => {
+        const { eventStore, provider, runtime } = await labelledShipment();
+        const request = {
+          shipmentId,
+          sellerAccountId: "acc_seller",
+          mutationAttemptId: "00000000-0000-4000-8000-000000000004",
+        };
+        const first = await runtime.voidLabel(request, context);
+        const live = createFulfillmentShipmentRuntime({
+          eventStore,
+          checkpointStore: {} as never,
+          db: pool,
+          postageLabelProvider: { ...provider, providerMode: "production" } as unknown as PostageLabelProvider,
+        });
+
+        expect(await live.voidLabel(request, context)).toEqual(first);
+        await expect(
+          live.voidLabel({ ...request, mutationAttemptId: "00000000-0000-4000-8000-000000000005" }, context),
+        ).rejects.toThrow("Contact support to void it.");
+        expect(provider.voidLabel).toHaveBeenCalledOnce();
+      });
+    });
+
+    describe("a label the carrier sold without the insurance asked for", () => {
+      const sold = { providerShipmentId: "uninsured_shipment", providerLabelId: "uninsured_label" };
+      const uninsured = () =>
+        new PostageLabelProviderError({
+          kind: "capability",
+          capability: "insurance",
+          message: "The carrier did not confirm the requested insurance amount.",
+          boughtLabel: { ...sold, trackingIdentifier: "uninsured_tracking" },
+        });
+      const told = "without the insurance this shipment needs";
+      const givenBack = [
+        { kind: "purchase-usps-label", status: "failed-safe", closed_reason: "label-uninsured", refund: null },
+        { kind: "orphan-label-void", status: "effect-applied", closed_reason: null, refund: "submitted" },
+      ];
+      /** The shipment's purchase, then the void of its label. */
+      async function operations() {
+        const { rows } = await pool.query<{ operation_id: string; kind: string; status: string }>(
+          `SELECT operation_id, operation_kind AS kind, status, closed_reason,
+                  provider_result_json->>'refundStatus' AS refund
+           FROM fulfillment_postage_label_operations WHERE subject_id = $1
+           ORDER BY operation_kind DESC, created_at`,
+          [shipmentId],
+        );
+        return rows;
+      }
+      async function expectShipmentWithoutLabel(repository: Awaited<ReturnType<typeof packedShipment>>["repository"]) {
+        const { state } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+        expect(state).toMatchObject({
+          status: "awaiting-label",
+          labelStatus: "purchase-error",
+          labelErrorCode: "postage_label_uninsured",
+          trackingIdentifier: null,
+          postageProviderLabelId: null,
+        });
+        expect(state.labelErrorMessage).toContain(told);
+      }
+
+      it("is refunded once when the seller's purchase is answered, and the seller can buy another", async () => {
+        const { repository, provider, purchase } = await sellerPurchase();
+        const first = "00000000-0000-4000-8000-000000000001";
+        provider.purchaseUspsLabel.mockRejectedValueOnce(uninsured());
+        const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+        await expect(purchase(first, "GroundAdvantage")).rejects.toThrow(told);
+
+        const purchaseId = (await operations())[0]!.operation_id;
+        expect(warned.mock.calls).toEqual([
+          [
+            "A label was sold without the insurance asked for.",
+            { shipmentId, operationId: purchaseId, providerShipmentId: sold.providerShipmentId },
+          ],
+        ]);
+        warned.mockRestore();
+        expect(await operations()).toMatchObject(givenBack);
+        expect(provider.refundUspsShipment).toHaveBeenCalledExactlyOnceWith({
+          providerShipmentId: sold.providerShipmentId,
+        });
+        expect(provider.voidLabel).not.toHaveBeenCalled();
+        await expectShipmentWithoutLabel(repository);
+        expect(await stale()).toEqual([]);
+        // The seller sees the label that was not used, and how its refund stands.
+        const shipment = await getSellerShipment(pool, shipmentId, "acc_seller");
+        expect(
+          shipment!.postage_label_operations.map(({ operation_kind, refund_status }) => [
+            operation_kind,
+            refund_status,
+          ]),
+        ).toEqual([
+          ["orphan-label-void", "submitted"],
+          ["purchase-usps-label", null],
+        ]);
+
+        await expect(purchase(first, "GroundAdvantage")).rejects.toThrow(told);
+        expect(provider.purchaseUspsLabel).toHaveBeenCalledOnce();
+        expect(await purchase("00000000-0000-4000-8000-000000000002", "GroundAdvantage")).toMatchObject({
+          trackingIdentifier: label.trackingIdentifier,
+        });
+        expect(provider.refundUspsShipment).toHaveBeenCalledOnce();
+      });
+
+      it("is refunded once when the reconciliation makes the purchase its caller left behind", async () => {
+        const { repository, provider, reconcile } = await packedShipment();
+        const { operation } = await reserve("uninsured");
+        provider.purchaseUspsLabel.mockRejectedValueOnce(uninsured());
+
+        expect(await reconcile(operation.operation_id)).toEqual({
+          outcome: "closed",
+          status: "failed-safe",
+          closed_reason: "label-uninsured",
+          provider_invoked: true,
+        });
+
+        expect(await operations()).toMatchObject(givenBack);
+        expect(provider.refundUspsShipment).toHaveBeenCalledOnce();
+        await expectShipmentWithoutLabel(repository);
+      });
+
+      it("is refunded once when it is found later, and is never put on the shipment", async () => {
+        const { repository, provider, reconcile, operation } = await unanswered(6);
+        provider.recoverPurchasedUspsLabel.mockRejectedValue(uninsured());
+
+        expect(await reconcile(operation.operation_id)).toEqual({
+          outcome: "closed",
+          status: "failed-safe",
+          closed_reason: "label-uninsured",
+          provider_invoked: true,
+        });
+
+        expect(await operations()).toMatchObject(givenBack);
+        expect(provider.refundUspsShipment).toHaveBeenCalledExactlyOnceWith({
+          providerShipmentId: sold.providerShipmentId,
+        });
+        expect(provider.purchaseUspsLabel).not.toHaveBeenCalled();
+        await expectShipmentWithoutLabel(repository);
+        expect(await stale()).toEqual([]);
+      });
+
+      it("has one void when two workers find it together", async () => {
+        const { provider, reconcile, operation } = await unanswered(6);
+        provider.recoverPurchasedUspsLabel.mockRejectedValue(uninsured());
+
+        await Promise.all([reconcile(operation.operation_id), reconcile(operation.operation_id)]);
+
+        expect(await operations()).toMatchObject(givenBack);
+        expect(provider.refundUspsShipment).toHaveBeenCalledOnce();
+      });
+
+      it("finishes after a stop between closing the purchase and asking the carrier", async () => {
+        const { provider, reconcile, operation } = await unanswered(6);
+        provider.recoverPurchasedUspsLabel.mockRejectedValue(uninsured());
+        provider.refundUspsShipment.mockRejectedValueOnce(new Error("connection lost"));
+
+        expect(await reconcile(operation.operation_id)).toMatchObject({
+          outcome: "closed",
+          closed_reason: "label-uninsured",
+        });
+        const [, open] = await operations();
+        expect(open).toMatchObject({ kind: "orphan-label-void", status: "reserved" });
+        expect(await stale()).toEqual([open!.operation_id]);
+
+        // The provider reads how the refund stands before it asks, so the repeat asks nothing twice.
+        expect(await reconcile(open!.operation_id)).toMatchObject({ outcome: "effect-applied" });
+        expect(await operations()).toMatchObject(givenBack);
+        expect(provider.recoverPurchasedUspsLabel).toHaveBeenCalledOnce();
+        expect(await stale()).toEqual([]);
+      });
+
+      it("is refunded for a shipment that was cancelled before it was found", async () => {
+        const { repository, provider, reconcile, run, operation } = await unanswered(6);
+        await run(
+          {
+            type: "CancelShipment",
+            cancelledAt: "2026-09-10T00:01:00.000Z",
+            cancellationSignal: {
+              orderId: `ord_${shipmentId}` as never,
+              origin: "order-cancelled",
+              reason: "buyer-cancelled",
+            },
+          },
+          { type: "CancelShipment", cancelledAt: "2026-09-10T00:02:00.000Z" },
+        );
+        const { version } = await repository.load(`fulfillment.shipment-${shipmentId}`);
+        provider.recoverPurchasedUspsLabel.mockRejectedValue(uninsured());
+
+        expect(await reconcile(operation.operation_id)).toMatchObject({ outcome: "closed" });
+
+        expect(await operations()).toMatchObject(givenBack);
+        expect((await repository.load(`fulfillment.shipment-${shipmentId}`)).version).toBe(version);
+      });
     });
   });
 

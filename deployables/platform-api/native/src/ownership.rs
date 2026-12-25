@@ -1,0 +1,322 @@
+//! Which requests this process answers itself. The relay sends every other request to the
+//! TypeScript API, so an unlisted method or path always reaches the server that knows it.
+
+use chase_sets_api_mounts::{Context, Mount, Rule};
+use corten::http::Method;
+use std::fmt;
+
+/// A route this process answers, and the context it belongs to.
+#[derive(Clone, Copy, Debug)]
+pub struct Owned {
+    pub mount: &'static Mount,
+    pub rule: &'static Rule,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum OwnershipRefused {
+    UnknownContext(String),
+    RepeatedContext(String),
+    /// An exception that names no route of an enabled context hands nothing back.
+    UnknownRoute(String),
+}
+
+impl fmt::Display for OwnershipRefused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownContext(name) => write!(f, "no native context is named {name:?}"),
+            Self::RepeatedContext(name) => write!(f, "the context {name:?} is listed twice"),
+            Self::UnknownRoute(route) => write!(f, "no enabled context has the route {route:?}"),
+        }
+    }
+}
+
+/// The enabled contexts and their routes.
+#[derive(Debug, Default)]
+pub struct Ownership {
+    contexts: Vec<&'static Context>,
+    routes: Vec<Route>,
+}
+
+/// A route handed back stays known, so that a broader one of its context does not answer for it.
+#[derive(Debug)]
+struct Route {
+    owned: Owned,
+    handed_back: bool,
+}
+
+fn listed(value: &str) -> impl Iterator<Item = &str> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+}
+
+impl Ownership {
+    /// `enabled` names contexts of `known`, `except` single routes to hand back (`POST /api/...`),
+    /// both separated by commas. Neither ignores an entry it does not know.
+    pub fn new(
+        known: &[&'static Context],
+        enabled: &str,
+        except: &str,
+    ) -> Result<Self, OwnershipRefused> {
+        let mut owned = Self::default();
+        for name in listed(enabled) {
+            let context = *known
+                .iter()
+                .find(|context| context.mount.name == name)
+                .ok_or_else(|| OwnershipRefused::UnknownContext(name.to_owned()))?;
+            if owned.contexts.iter().any(|one| one.mount.name == name) {
+                return Err(OwnershipRefused::RepeatedContext(name.to_owned()));
+            }
+            let mount = context.mount;
+            owned.contexts.push(context);
+            owned.routes.extend(mount.rules.iter().map(|rule| Route {
+                owned: Owned { mount, rule },
+                handed_back: false,
+            }));
+        }
+        for route in listed(except) {
+            let unknown = || OwnershipRefused::UnknownRoute(route.to_owned());
+            let (method, path) = route.split_once(' ').ok_or_else(unknown)?;
+            let named = |route: &&mut Route| {
+                let rule = route.owned.rule;
+                !route.handed_back
+                    && rule.method.as_str() == method
+                    && rule.path == path.trim_start()
+            };
+            let route = owned.routes.iter_mut().find(named).ok_or_else(unknown)?;
+            route.handed_back = true;
+        }
+        Ok(owned)
+    }
+
+    pub fn contexts(&self) -> &[&'static Context] {
+        &self.contexts
+    }
+
+    /// The route of a request this process answers. `HEAD` is a `GET` whose body is dropped, as in
+    /// the TypeScript API. A path written any other way than plainly (an escape, a backslash, an
+    /// empty or dot segment, a trailing slash) has none: the TypeScript API decides what it means.
+    pub fn route(&self, method: &Method, path: &str) -> Option<Owned> {
+        if !plain(path) {
+            return None;
+        }
+        let method = if method == Method::HEAD {
+            &Method::GET
+        } else {
+            method
+        };
+        let serves = |route: &&Route| {
+            let rule = route.owned.rule;
+            rule.method == *method && matches(rule.path, path)
+        };
+        // A fixed segment is more specific than a parameter at the same place.
+        let route = self
+            .routes
+            .iter()
+            .filter(serves)
+            .min_by_key(|route| parameters(route.owned.rule.path))?;
+        (!route.handed_back).then_some(route.owned)
+    }
+}
+
+fn plain(path: &str) -> bool {
+    path.strip_prefix('/').is_some_and(|rest| {
+        rest.split('/').all(|segment| {
+            !matches!(segment, "" | "." | "..")
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'%' | b'\\'))
+        })
+    })
+}
+
+fn parameter(segment: &str) -> bool {
+    segment.starts_with('{')
+}
+
+fn parameters(template: &str) -> usize {
+    template
+        .split('/')
+        .filter(|segment| parameter(segment))
+        .count()
+}
+
+fn matches(template: &str, path: &str) -> bool {
+    let (mut wanted, mut given) = (template.split('/'), path.split('/'));
+    loop {
+        match (wanted.next(), given.next()) {
+            (None, None) => return true,
+            (Some(wanted), Some(given)) if parameter(wanted) || wanted == given => {}
+            _ => return false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chase_sets_api_mounts::{Access, Refusals, Waits};
+
+    const fn rule(method: Method, path: &'static str) -> Rule {
+        Rule {
+            method,
+            path,
+            access: Access::SignedIn,
+            refusals: Refusals {
+                signed_out: None,
+                forbidden: None,
+            },
+            waits: Waits::None,
+        }
+    }
+
+    static LISTS: Context = Context {
+        mount: &Mount {
+            name: "lists",
+            rules: &[
+                rule(Method::GET, "/api/lists"),
+                rule(Method::GET, "/api/lists/{listId}"),
+                rule(Method::GET, "/api/lists/recent"),
+                rule(Method::POST, "/api/lists/{listId}/lines"),
+            ],
+            projections: &[],
+        },
+        reads: &[],
+        answers: |_| unreachable!("nothing is answered here"),
+    };
+    static OTHER: Context = Context {
+        mount: &Mount {
+            name: "other",
+            rules: &[rule(Method::POST, "/api/other")],
+            projections: &[],
+        },
+        reads: &[],
+        answers: |_| unreachable!("nothing is answered here"),
+    };
+
+    fn path(ownership: &Ownership, method: Method, path: &str) -> Option<&'static str> {
+        ownership.route(&method, path).map(|owned| owned.rule.path)
+    }
+
+    #[test]
+    fn nothing_is_native_until_a_context_is_named() {
+        for enabled in ["", " ", " , "] {
+            let ownership = Ownership::new(&[&LISTS, &OTHER], enabled, "").unwrap();
+            assert!(ownership.contexts().is_empty());
+            assert_eq!(path(&ownership, Method::GET, "/api/lists"), None);
+        }
+    }
+
+    #[test]
+    fn a_context_owns_its_listed_methods_and_paths_only() {
+        let ownership = Ownership::new(&[&LISTS, &OTHER], "lists", "").unwrap();
+        for (method, given, owned) in [
+            (Method::GET, "/api/lists", "/api/lists"),
+            (Method::HEAD, "/api/lists", "/api/lists"),
+            (Method::GET, "/api/lists/svl_1", "/api/lists/{listId}"),
+            (Method::GET, "/api/lists/recent", "/api/lists/recent"),
+            (
+                Method::POST,
+                "/api/lists/svl_1/lines",
+                "/api/lists/{listId}/lines",
+            ),
+        ] {
+            assert_eq!(path(&ownership, method, given), Some(owned));
+        }
+        let owned = ownership.route(&Method::GET, "/api/lists").unwrap();
+        assert_eq!(owned.mount.name, "lists");
+        for (method, unowned) in [
+            (Method::POST, "/api/lists"),
+            (Method::OPTIONS, "/api/lists"),
+            (Method::HEAD, "/api/lists/svl_1/lines"),
+            (Method::GET, "/api/lists/svl_1/lines"),
+            (Method::GET, "/api/lists/svl_1/lines/more"),
+            (Method::GET, "/api/listsx"),
+            (Method::GET, "/api/Lists"),
+            (Method::GET, "/api"),
+            (Method::POST, "/api/other"),
+        ] {
+            assert_eq!(path(&ownership, method, unowned), None, "{unowned}");
+        }
+    }
+
+    #[test]
+    fn a_path_two_servers_could_read_differently_is_never_native() {
+        let ownership = Ownership::new(&[&LISTS], "lists", "").unwrap();
+        for odd in [
+            "/api/lists/",
+            "//api/lists",
+            "/api//lists",
+            "/api/lists/%73vl_1",
+            "/api/list%73",
+            "/api/lists/a\\b",
+            "/api/lists/.",
+            "/api/lists/..",
+            "/api/x/../lists",
+            "/api/lists/a b",
+            "/api/lists/\u{e9}",
+            "api/lists",
+            "",
+        ] {
+            assert_eq!(path(&ownership, Method::GET, odd), None, "{odd:?}");
+        }
+    }
+
+    #[test]
+    fn one_route_can_be_handed_back_with_its_head() {
+        let ownership = Ownership::new(
+            &[&LISTS],
+            "lists",
+            "GET /api/lists/{listId}, POST /api/lists/{listId}/lines",
+        )
+        .unwrap();
+        for (method, given, owned) in [
+            (Method::GET, "/api/lists/svl_1", None),
+            (Method::HEAD, "/api/lists/svl_1", None),
+            (Method::POST, "/api/lists/svl_1/lines", None),
+            (Method::GET, "/api/lists/recent", Some("/api/lists/recent")),
+        ] {
+            assert_eq!(path(&ownership, method, given), owned);
+        }
+        // A broader route that is still native does not answer for the one handed back.
+        let ownership = Ownership::new(&[&LISTS], "lists", "GET /api/lists/recent").unwrap();
+        assert_eq!(path(&ownership, Method::GET, "/api/lists/recent"), None);
+        assert_eq!(
+            path(&ownership, Method::GET, "/api/lists/svl_1"),
+            Some("/api/lists/{listId}")
+        );
+    }
+
+    #[test]
+    fn a_setting_that_names_nothing_is_refused_rather_than_ignored() {
+        let refused = |enabled: &str, except: &str| {
+            Ownership::new(&[&LISTS, &OTHER], enabled, except).unwrap_err()
+        };
+        assert_eq!(
+            refused("list", ""),
+            OwnershipRefused::UnknownContext("list".into())
+        );
+        assert_eq!(
+            refused("lists,lists", ""),
+            OwnershipRefused::RepeatedContext("lists".into())
+        );
+        for route in [
+            "GET /api/list",
+            "PUT /api/lists",
+            "get /api/lists",
+            "/api/lists",
+            "POST /api/other",
+        ] {
+            assert_eq!(
+                refused("lists", route),
+                OwnershipRefused::UnknownRoute(route.into())
+            );
+        }
+        // The same exception twice has nothing left to hand back the second time.
+        assert_eq!(
+            refused("lists", "GET /api/lists,GET /api/lists"),
+            OwnershipRefused::UnknownRoute("GET /api/lists".into())
+        );
+    }
+}

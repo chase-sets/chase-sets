@@ -186,13 +186,19 @@ export function createSettlementPayoutReconciliationRunners({
             },
             SYSTEM_CONTEXT,
           );
+          // A failure's message can quote the provider about a seller or a bank account. The log names each failed
+          // payout and a fixed code; the message stays in the stored run, where an operator reads it.
           logger.info("Payout reconciliation completed.", {
             type: "settlement.reconciliation",
-            result,
+            result: {
+              checked: result.checked,
+              reconciled: result.reconciled,
+              ignored: result.ignored,
+              skipped: result.skipped,
+              errors: result.errors.map((error) => ({ payoutId: error.payoutId, code: error.code ?? "unknown" })),
+            },
           });
-          return typeof result === "object" && result && "checked" in result
-            ? Number((result as { checked: unknown }).checked)
-            : 0;
+          return result.checked;
         },
       ),
     );

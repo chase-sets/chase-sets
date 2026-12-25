@@ -104,11 +104,15 @@ export function createPlatformOperationsSupportEvidenceCleanupRunners({
         async () => {
           const result = await supportEvidenceCleanup.run();
           // Healthy polls and routine retention stay silent; only a refusal or a failure is signalled.
-          if (result.denied || result.failed || result.auditUnavailable || result.invalid)
+          if (result.denied || result.failed || result.auditUnavailable || result.invalid || result.errored)
             logger.warn("Support evidence operation cleanup was refused or failed.", {
               type: SUPPORT_EVIDENCE_CLEANUP_RUNNER,
               result,
             });
+          // One operation that cannot be cleaned does not fail a run that got through others. A run in
+          // which every operation errored did no work, as when the database is down, so the job fails.
+          if (result.errored > 0 && result.errored === result.examined)
+            throw new Error("support_evidence_cleanup_all_operations_errored");
           return result.abandoned + result.deleted + result.failed;
         },
       ),

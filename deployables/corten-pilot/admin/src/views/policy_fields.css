@@ -76,8 +76,3 @@
   gap: var(--space-2);
   flex-wrap: wrap;
 }
-.secondary {
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-  border-color: var(--color-border-strong);
-}

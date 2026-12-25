@@ -68,7 +68,9 @@ export function healthTriageFor(input: {
     nextAction:
       control.status === "open"
         ? t("catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.next.open")
-        : t("catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.next.owner"),
+        : control.status === "blocked"
+          ? t("catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.next.owner")
+          : t("catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.next.limited"),
   }));
   const unitRows = units.map((unit) => {
     const status = unitStatus(unit);
@@ -121,7 +123,8 @@ export function healthTriageFor(input: {
   const blockedUnits = unitRows.filter((unit) => unit.status === "blocked").length;
   const readyUnits = unitRows.filter((unit) => unit.status === "ready").length;
   const degradedProviders = providerRows.filter((provider) => provider.status !== "ready").length;
-  const rolloutStops = rolloutControls.filter((control) => control.status !== "open").length;
+  // Only a blocked control stops work. A degraded one limits it, and is listed with the stops.
+  const rolloutStops = rolloutControls.filter((control) => control.status === "blocked").length;
   const activeJobs = recentJobs.filter((job) => job.phase === "queued" || job.phase === "running").length;
   const failedJobs = recentJobs.filter((job) => job.phase === "failed").length;
   const auditFreshness = !audit || audit.projectionStatus === "unavailable" ? "unavailable" : "partial";

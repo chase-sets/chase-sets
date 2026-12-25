@@ -83,30 +83,14 @@
 .words {
   overflow-wrap: anywhere;
 }
-.pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.125rem 0.5rem;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  font-size: 0.75rem;
-  font-weight: 600;
-  white-space: nowrap;
+/* A case's link starts where its column's other words do, not a button's padding later. */
+.words > a {
+  margin-inline-start: calc(-1 * var(--control-padding));
 }
-.danger {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-  border-color: var(--color-danger);
-}
-.warning {
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-  border-color: var(--color-warning);
-}
-.neutral {
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-  border-color: var(--color-border-strong);
+@media not (--wide) {
+  .table .words:has(> a) {
+    align-items: center;
+  }
 }
 
 /* Stacked on a phone, a row is one block: a line between rows, not under each of its cells. */
@@ -118,5 +102,12 @@
   }
   .table tbody tr:not(:last-child) {
     border-bottom: 1px solid var(--color-border);
+  }
+}
+
+/* On its own line on a phone, the way back starts where the text above it does. */
+@media not (--wide) {
+  .focus a {
+    margin-inline-start: calc(-1 * var(--control-padding));
   }
 }

@@ -18,7 +18,7 @@ use platform::{
     },
 };
 
-use super::integrations_page::{Banner, Blockers, Cell, Empty, Evidence, Metric, Module, Pairs, Pill, blocker, transport};
+use super::integrations_page::{Banner, Blockers, Cell, Empty, Evidence, Metric, Module, Pairs, Pill, blocker, transport, when};
 use crate::{
     catalog::{
         daily::at,
@@ -700,7 +700,7 @@ fn DecisionModule<'a>(
     } else {
         t.wb_validation_activation_decision_metric_migration_not_required()
     };
-    let evidence_when = e.recorded_at.clone().or_else(|| model.generated_at.clone()).unwrap_or_default();
+    let evidence_when = e.recorded_at.as_deref().or(model.generated_at.as_deref()).map_or_else(String::new, |at| when(t, at));
     let items = [
         (t.wb_validation_activation_decision_key_provider(), or(d.provider_key.as_ref(), not_selected)),
         (t.wb_validation_activation_decision_key_profile(), or(d.profile_version.as_ref(), not_selected)),

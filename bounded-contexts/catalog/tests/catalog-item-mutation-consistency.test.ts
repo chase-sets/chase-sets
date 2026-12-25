@@ -169,6 +169,7 @@ function createServices(overrides: Partial<CatalogItemServices> = {}): CatalogIt
       completed: 0,
       pendingWithError: 0,
       oldestPendingAt: null,
+      lastCompletedAt: null,
       latestFailureMessage: null,
     }),
     purgeCompletedDisplayIdentityRecomputeWork: async () => 0,

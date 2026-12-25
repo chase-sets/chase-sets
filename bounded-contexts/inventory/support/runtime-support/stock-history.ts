@@ -1,11 +1,15 @@
-import { readCompleteStream, type CompleteStreamReader } from "@chase-sets/event-core/complete-stream";
+import {
+  EventStreamInvalidHistoryError,
+  readCompleteStream,
+  type CompleteStreamReader,
+} from "@chase-sets/event-core/complete-stream";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import {
   inventoryHoldReleaseReasons,
   type InventoryHoldOrderSourceRef,
 } from "@chase-sets/event-core/public-event-payloads";
-import { InventoryDomainError } from "./common";
+import { InventoryDomainError, StockHistoryUnreadableError } from "./common";
 
 export type InventoryStockHold = Readonly<{
   holdId: string;
@@ -22,13 +26,14 @@ type HoldStreamRow = { stream_id: string; total: string; current_version: string
 const pageSize = 250;
 
 function requireHistory(condition: unknown): asserts condition {
-  if (!condition) throw new InventoryDomainError("Inventory stock history is unavailable; reconciliation is required.");
+  if (!condition) throw new StockHistoryUnreadableError();
 }
 
 export async function readInventoryStockHistory(eventStore: CompleteStreamReader, streamId: string) {
   try {
     return await readCompleteStream(eventStore, { streamId });
-  } catch {
+  } catch (error) {
+    if (error instanceof EventStreamInvalidHistoryError) throw new StockHistoryUnreadableError();
     throw new InventoryDomainError("Inventory stock history is unavailable; reconciliation is required.");
   }
 }
@@ -65,12 +70,29 @@ function orderSource(value: unknown): InventoryHoldOrderSourceRef {
   return { orderId: text(source.orderId), reservationRequestId: text(source.reservationRequestId) };
 }
 
-function assertEnvelope(events: readonly StoredEvent[], streamId: string, tenantId: string) {
+/** The Channels processes that once stored the sales they recorded under their own tenant. */
+const channelSaleTenantIds: readonly string[] = ["tnt_channels_worker", "tnt_channels_api"];
+
+/**
+ * Whether an item's event was stored for the item's own seller. Every event carries the seller's tenant, except the
+ * stock changes of channel sales recorded before those joined it; they still name the seller's account.
+ */
+export function isInventoryItemOwnersEvent(event: StoredEvent, owner: { tenantId: string; accountId: string }) {
+  return (
+    event.tenantId === owner.tenantId ||
+    (event.streamVersion > 1 &&
+      channelSaleTenantIds.includes(event.tenantId) &&
+      event.forAccountId === owner.accountId &&
+      (event.eventType === "inventory.item.adjusted" || event.eventType === "inventory.item.stock-authority-claimed"))
+  );
+}
+
+function assertEnvelope(events: readonly StoredEvent[], streamId: string, owned: (event: StoredEvent) => boolean) {
   requireHistory(events.length > 0);
   const ids = new Set<string>();
   for (let index = 0; index < events.length; index++) {
     const event = events[index];
-    requireHistory(event.streamId === streamId && event.tenantId === tenantId && event.streamVersion === index + 1);
+    requireHistory(event.streamId === streamId && owned(event) && event.streamVersion === index + 1);
     requireHistory(!ids.has(event.eventId));
     ids.add(event.eventId);
   }
@@ -85,7 +107,7 @@ export function validateInventoryItemStockHistory(input: {
   totalQuantity: number;
 }) {
   const streamId = `inventory.item-${input.itemId}`;
-  assertEnvelope(input.events, streamId, input.tenantId);
+  assertEnvelope(input.events, streamId, (event) => isInventoryItemOwnersEvent(event, input));
   requireHistory(Number.isSafeInteger(input.version) && input.version > 0 && input.events.length >= input.version);
   let total = 0;
   for (let index = 0; index < input.events.length; index++) {
@@ -126,7 +148,7 @@ export function foldInventoryStockHold(input: {
   itemId: string;
   tenantId: string;
 }): InventoryStockHold {
-  assertEnvelope(input.events, input.streamId, input.tenantId);
+  assertEnvelope(input.events, input.streamId, (event) => event.tenantId === input.tenantId);
   const first = input.events[0];
   const placed = record(first.payload);
   closed(placed, ["holdId", "accountId", "itemId", "quantity", "reason", "notes", "purpose", "sourceRef", "expiresAt"]);

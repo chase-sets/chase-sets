@@ -112,6 +112,11 @@ describe("the platform image's build context", () => {
     },
   );
 
+  it("leaves out the native platform API host and nothing else of that API", () => {
+    expect(excludedFromBuildContext(rules, "deployables/platform-api/native/src/main.rs")).toBe(true);
+    expect(excludedFromBuildContext(rules, "deployables/platform-api/src/main.ts")).toBe(false);
+  });
+
   it("keeps the Rust sources and shared vocabulary in the standalone Corten Discovery image context", () => {
     const standaloneRules = dockerignoreRules(
       readFileSync(path.join(repo, "Dockerfile.corten-discovery-api.dockerignore"), "utf8"),
