@@ -22,8 +22,8 @@ use platform::{
 };
 
 use super::{
+    Fold,
     account_frame::AccountHeader,
-    fold::Fold,
     order_page::display_reference,
     review_card::{Guidance, NotPosted, unsettled},
 };

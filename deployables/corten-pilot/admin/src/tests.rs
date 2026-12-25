@@ -2517,6 +2517,20 @@ fn items_api(method: Method, rest: &str, body: &str) -> Response {
             origin["external_catalog_item_references"] = json!([{ "providerKey": "admin-web", "externalKey": "k/1" }]);
             Json(origin).into_response()
         }
+        // Every part filled in, more than one where a part counts them.
+        (Method::GET, "/cat_full") => {
+            let mut full = item("cat_full", "active");
+            full["image_urls"] = json!(["https://cdn.example/front.jpg", "https://cdn.example/back.jpg"]);
+            full["image_fallback"] =
+                json!({ "url": "https://cdn.example/set.jpg", "alt": "Set logo", "usage": "loading-only", "variants": {} });
+            full["external_product_references"] = json!([{ "providerKey": "tcgplayer", "externalKey": "p/1" }]);
+            full["external_catalog_item_references"] =
+                json!([{ "providerKey": "tcgplayer", "externalKey": "k/1" }, { "providerKey": "pokemon", "externalKey": "k/2" }]);
+            Json(full).into_response()
+        }
+        (Method::DELETE, path) if path.starts_with("/cat_full/external-") => {
+            refusal(StatusCode::CONFLICT, "invalid_transition", "An import still uses this reference.")
+        }
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -2539,12 +2553,26 @@ fn contents_api(method: &Method, rest: &str, body: &str) -> Option<Response> {
         ),
         (&Method::GET, "/inclusion-policies") => list(json!([])),
         (&Method::GET, "/contained/cat_box" | "/contained/cat_race") => list(json!([])),
+        (&Method::GET, "/contained/cat_full") => list(json!([line("cat_case")])),
+        // One line matched to an item, and one the provider named that nothing here matches yet.
+        (&Method::GET, "/containers/cat_full/authoring") => {
+            let mut unmatched = line("cat_full");
+            unmatched["lineId"] = json!("pcl_2");
+            unmatched["containedCatalogItemId"] = Value::Null;
+            unmatched["resolutionStatus"] = json!("unresolved");
+            Json(json!({ "containerCatalogItemId": "cat_full", "containerSelectedOptions": null,
+                         "lines": [line("cat_full"), unmatched], "version": 4 }))
+            .into_response()
+        }
         (&Method::GET, "/containers/cat_box/authoring" | "/containers/cat_race/authoring") => {
             let container = &rest["/containers/".len()..rest.len() - "/authoring".len()];
             Json(json!({ "containerCatalogItemId": container, "containerSelectedOptions": null, "lines": [line(container)], "version": 4 }))
                 .into_response()
         }
         (&Method::PUT, "/containers/cat_race") => conflict(),
+        (&Method::PUT, "/containers/cat_full") => {
+            refusal(StatusCode::BAD_REQUEST, "invalid_request", "This line cannot be removed.")
+        }
         (&Method::PUT, "/containers/cat_box") => {
             let sent: Value = serde_json::from_str(body).unwrap();
             if sent["expectedVersion"] == json!(4) { written(StatusCode::OK, "cat_box") } else { conflict() }
@@ -3853,7 +3881,8 @@ async fn blueprints_are_created_and_their_components_attached_and_rules_set() {
         html.contains(&labelled_cell("Allowed Options", "nm")) && html.contains(&labelled_cell("Applies When", "Finish = holo")),
         "{html}"
     );
-    assert!(html.contains("1 field rules") && html.contains("<dd>Condition</dd>"), "{html}");
+    assert_eq!(folds(&html), ["1 field rule", "1 dimension rule"], "the order it resolves products in is in plain view: {html}");
+    assert!(html.contains("<dd>Condition</dd>"), "{html}");
     assert!(html.contains(r#"action="/catalog/blueprints/bpr_seed/components/cmp_seed/detach""#), "{html}");
     assert!(html.contains(r#"action="/catalog/blueprints/bpr_seed/field-rules" data-patch"#), "{html}");
     assert!(html.contains(r#"name="afterWrite" value=""#), "{html}");
@@ -4508,12 +4537,83 @@ async fn an_items_originating_imports_open_the_pilots_workbench_for_each_provide
     assert!(!html.contains(&format!("{origin}/catalog/integrations")), "nothing opens admin-web's workbench: {html}");
 }
 
+/// What each fold on a page is titled, with the note beside it, in order.
+fn folds(html: &str) -> Vec<String> {
+    html.split(r#"<span class="fold__name">"#)
+        .skip(1)
+        .map(|rest| {
+            let (name, rest) = rest.split_once("</span>").unwrap();
+            match rest.strip_prefix(r#"<span class="fold__note">"#) {
+                Some(note) => format!("{name}: {}", note.split_once("</span>").unwrap().0),
+                None => name.to_owned(),
+            }
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_items_page_folds_only_what_it_holds_and_counts_it() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/catalog/catalog-items/cat_full", Some("staff"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(
+        folds(&html),
+        [
+            "Contents: 1 line",
+            "Unresolved provider evidence: 1 line",
+            "Included In: 1 product",
+            "2 image URLs",
+            "2 references",
+            "1 reference"
+        ],
+        "{html}"
+    );
+    assert_eq!(html.matches(r#"<details class="fold__fold" open>"#).count(), 1, "what somebody has to match is open: {html}");
+
+    // With nothing in it, a part says so once and has nothing to open.
+    let (_, _, html) = pilot.send(get("/catalog/catalog-items/cat_box", Some("staff"))).await;
+    assert_eq!(folds(&html), ["Contents: 1 line"], "{html}");
+    for nothing in ["No containing products.", "No image URLs.", "No image fallback."] {
+        assert_eq!(html.matches(nothing).count(), 1, "{nothing}: {html}");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_rows_reason_is_not_left_in_a_closed_fold_without_a_script() {
+    let pilot = Pilot::new().await;
+    let base = "/catalog/catalog-items/cat_full";
+    for (at, body, fold, reason) in [
+        ("contents/pcl_1/remove", "expected_version=4", "Contents", "This line cannot be removed."),
+        (
+            "catalog-item-references/unlink",
+            "provider_key=tcgplayer&external_key=k%2F1",
+            "2 references",
+            "An import still uses this reference.",
+        ),
+        (
+            "product-references/unlink",
+            "provider_key=tcgplayer&external_key=p%2F1",
+            "1 reference",
+            "An import still uses this reference.",
+        ),
+    ] {
+        let (status, _, html) = pilot.send(post(&format!("{base}/{at}"), body, false)).await;
+        assert!(status.is_client_error() && html.contains("<html"), "{at}: {status} {html}");
+        assert_eq!(html.matches(reason).count(), 1, "{at}: {html}");
+        let before = &html[..html.find(reason).unwrap()];
+        let opened = before.rfind("<details").unwrap();
+        assert!(before[opened..].starts_with(r#"<details class="fold__fold" open>"#), "{at}: {html}");
+        assert!(before[opened..].contains(&format!(r#"<span class="fold__name">{fold}</span>"#)), "{at}: {html}");
+    }
+}
+
 #[tokio::test]
 async fn a_content_lines_add_and_remove_send_the_contents_version_the_page_read() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/catalog/catalog-items/cat_box", Some("staff"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"id="item-contents""#), "{html}");
+    assert!(html.contains("No containing products."), "{html}");
     assert_eq!(
         html.matches(r#"<input type="hidden" name="expected_version" value="4">"#).count(),
         2,

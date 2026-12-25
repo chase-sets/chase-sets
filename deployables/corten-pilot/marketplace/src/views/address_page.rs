@@ -14,8 +14,8 @@ use platform::{
 };
 
 use super::{
+    Fold,
     account_frame::{AccountHeader, AskFirst, ConfirmDialog, LastWrite, RecordActions, outcome},
-    fold::Fold,
     form_fields::{FormBody, FormChoice, FormField, FormFields, FormGroup, FormRefusal, Kind},
     place_lines::{PlaceLines, UNITED_STATES, country_name, written},
     record_card::{RecordCard, RecordList},

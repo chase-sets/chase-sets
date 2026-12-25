@@ -4,7 +4,7 @@ use platform::{
     ui::badge::{Badge, BadgeEmphasis, BadgeTone},
 };
 
-use super::{WriteForm, fold::Fold, marketplace};
+use super::{Fold, WriteForm, marketplace};
 use crate::{
     api::{Decision, segment},
     app::url,
