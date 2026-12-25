@@ -109,7 +109,7 @@ export async function forgetEbayOrders(db: PgQueryable, connectionId: string) {
     `SELECT (SELECT count(*)::int FROM channel_fulfillment_orders
          WHERE connection_id=$1 AND ${openEbayOrderSql}) AS "openOrders",
        (SELECT count(*)::int FROM channels_ebay_order_lines
-         WHERE connection_id=$1 AND checked_at IS NULL AND state<>'recorded') AS "unrecordedSales"`,
+         WHERE connection_id=$1 AND checked_at IS NULL AND NOT cancelled AND state<>'recorded') AS "unrecordedSales"`,
     [connectionId],
   );
   const unfinished = rows[0];

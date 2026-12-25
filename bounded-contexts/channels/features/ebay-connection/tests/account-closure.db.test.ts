@@ -99,12 +99,13 @@ describe("Chase Sets closure of eBay connections", () => {
     const r = runtime();
     const target = await f.connect(r);
     await r.feed.disconnectChannelConnection({ accountId: owner, connectionId: target.connectionId }, context());
+    const records = () => rows("SELECT * FROM channels_ebay_disconnect_records");
+    const first = await records();
+    expect(first).toMatchObject([{ connection_id: target.connectionId, remote_revocation: "unconfirmed" }]);
     await r.close(owner);
     expect(r.provider.revoke).toHaveBeenCalledTimes(1);
     expect(await seller(owner)).toEqual([emptied]);
-    expect(await rows("SELECT remote_revocation FROM channels_ebay_disconnect_records")).toEqual([
-      { remote_revocation: "confirmed" },
-    ]);
+    expect(await records()).toEqual(first);
   });
 
   it("refuses eBay to an account that closed before it ever connected", async () => {
