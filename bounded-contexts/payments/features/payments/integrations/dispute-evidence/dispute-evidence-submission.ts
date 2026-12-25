@@ -4,6 +4,8 @@ import type { ProcessorDisputeEvidence, PaymentProcessorGateway } from "@chase-s
 import type { AddressSnapshot } from "@chase-sets/primitives/address-snapshot";
 import type { OrderId } from "@chase-sets/primitives/typed-ids";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
+import { createTransientProjectionError } from "@chase-sets/event-core/projector";
+import { isProviderRefusal, ProviderAdapterError } from "@chase-sets/http/provider-errors";
 import type {
   PaymentCommand,
   PaymentDisputedEvent,
@@ -16,7 +18,6 @@ import { listPaymentOrderInputs, type PaymentOrderInputRow } from "../order-inpu
 import {
   getPaymentProviderIdempotencyKey,
   recordPaymentProviderIdempotencyKey,
-  recordPaymentProviderOperationFailed,
   recordPaymentProviderOperationPending,
   recordPaymentProviderOperationSucceeded,
 } from "../../read-model/queries";
@@ -39,12 +40,45 @@ export type PaymentDisputeEvidenceSubmissionResult =
       evidenceSummary: PaymentDisputeEvidenceSummary;
     }>;
 
+/** How long a dispute may hold up the ones after it while the processor does not confirm its evidence. */
+const UNCONFIRMED_EVIDENCE_RETRY_MS = 60 * 60 * 1000;
+
+/** The processor did not take the evidence, or did not say whether it did. */
+export class DisputeEvidenceNotConfirmedError extends Error {
+  /** Sending the same evidence again soon would get the same answer. */
+  public readonly answerStands: boolean;
+
+  public constructor(cause: ProviderAdapterError | TypeError) {
+    const answered = cause instanceof ProviderAdapterError && cause.providerStatus !== undefined ? cause : null;
+    const answer = answered && [`status ${answered.providerStatus}`, answered.providerCode].filter(Boolean).join(", ");
+    super(`The payment processor did not confirm the dispute evidence${answer ? ` (${answer})` : ""}.`, { cause });
+    this.name = "DisputeEvidenceNotConfirmedError";
+    // Stripe repeats a 500 for the same idempotency key, for at least a day.
+    this.answerStands = isProviderRefusal(cause) || answered?.providerStatus === 500;
+  }
+}
+
+/**
+ * What the reaction to a dispute throws when its evidence was not confirmed. While another attempt can
+ * help, the event is asked for again, with the same idempotency key, and later disputes wait. An answer
+ * that stands, or an hour since the dispute was recorded, holds only that payment, for an operator.
+ */
+export function disputeEvidenceReactionError(error: unknown, disputeRecordedAt: string, now = Date.now()): unknown {
+  if (!(error instanceof DisputeEvidenceNotConfirmedError) || error.answerStands) return error;
+  if (now - Date.parse(disputeRecordedAt) >= UNCONFIRMED_EVIDENCE_RETRY_MS) return error;
+  return createTransientProjectionError(error.message, { cause: error });
+}
+
 type SubmitPaymentDisputeEvidenceDeps = Readonly<{
   db: PgQueryable;
   processorGateway: PaymentProcessorGateway;
   commandHandler: CommandHandler<PaymentCommand, PaymentState, PaymentEvent>;
 }>;
 
+/**
+ * Sends the evidence for a dispute and records that it was sent. The reaction runs this in one
+ * transaction, so an attempt that throws leaves no operation row and no event behind.
+ */
 export async function submitPaymentDisputeEvidence(
   deps: SubmitPaymentDisputeEvidenceDeps,
   dispute: PaymentDisputedEvent["data"],
@@ -118,11 +152,10 @@ export async function submitPaymentDisputeEvidence(
       idempotencyKey,
     });
   } catch (error) {
-    await recordPaymentProviderOperationFailed(deps.db, {
-      operationKey,
-      errorMessage: error instanceof Error ? error.message : String(error),
-    });
-    throw error;
+    // A lost connection and an answer that cannot be read are both a TypeError. Anything else is a fault of
+    // ours, such as no gateway.
+    const fromProcessor = error instanceof ProviderAdapterError || error instanceof TypeError;
+    throw fromProcessor ? new DisputeEvidenceNotConfirmedError(error) : error;
   }
 
   await recordPaymentProviderOperationSucceeded(deps.db, {

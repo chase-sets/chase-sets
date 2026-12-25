@@ -822,10 +822,10 @@ function parseStripeResponse<T>(response: Response, body: unknown, paymentCreate
   if (!response.ok) {
     const code = stripeErrorCode(body);
     if (!paymentCreate && response.status === 400 && code === "dispute_evidence_page_limit_exceeded") {
-      throw new ProviderAdapterError(
-        "provider_declined",
+      throw ProviderAdapterError.definitiveRefusal(
         "dispute_evidence_page_limit_exceeded: Stripe rejected oversized dispute evidence.",
         response.status,
+        code,
       );
     }
     const message =
@@ -2598,8 +2598,9 @@ export function createStripePaymentProcessorGateway(
         throw new Error("Stripe dispute evidence submission requires a dispute id.");
       }
 
+      const path = `/v1/disputes/${encodeURIComponent(providerDisputeId)}`;
       const body = await stripeRequest<StripeDisputeResponse>(
-        `/v1/disputes/${encodeURIComponent(providerDisputeId)}`,
+        path,
         {
           method: "POST",
           body: toFormBody({
@@ -2615,7 +2616,17 @@ export function createStripePaymentProcessorGateway(
         {
           idempotencyKey: input.idempotencyKey ?? `payments:dispute:${providerDisputeId}:evidence`,
         },
-      );
+      ).catch(async (error: unknown) => {
+        // Stripe keeps its first answer to a key, a 500 included, and refuses the key once the evidence
+        // differs. Neither says whether evidence arrived, from us or from an operator, so ask the dispute.
+        const status = error instanceof ProviderAdapterError ? error.providerStatus : undefined;
+        if (status !== 400 && status !== 500) throw error;
+        const dispute = await stripeRequest<
+          StripeDisputeResponse & Readonly<{ evidence_details?: Readonly<{ submission_count?: number }> | null }>
+        >(path, { method: "GET" });
+        if (!dispute.evidence_details?.submission_count) throw error;
+        return dispute;
+      });
 
       if (!body.id?.trim()) {
         throw new Error("Stripe did not return a dispute id after evidence submission.");
