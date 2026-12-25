@@ -517,6 +517,9 @@ fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Rend
         <section class={Part} aria-labelledby="webhook-title">
             <h2 id="webhook-title" class={PartTitle}>{t.detail_webhook()}</h2>
             <p class={Muted}>{t.detail_webhook_description()}</p>
+            if current.is_some_and(|w| w.callback_url_accepted == Some(false)) {
+                <p class={Error}>{p.agents_webhook_paused()}</p>
+            }
             // Sent by the runtime when it runs (`data-patch`): the answer, with the new secret, replaces
             // the page and the address stays the grant's, so a reload reads it again instead of posting
             // the save again, which would rotate the secret.

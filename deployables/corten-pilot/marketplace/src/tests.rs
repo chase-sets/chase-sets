@@ -13193,8 +13193,8 @@ fn every_agent_activity_reason_has_its_own_sentence() {
 
 /// The stand-in UCP OAuth routes. Grants: `lpa_one` (active, with a mandate, a webhook and
 /// activity; revocation is an attempt), `lpa_old` (revoked, named by its address, cleanup done),
-/// `lpa_plain` (active; revocation is not an attempt, no activity or mandates are configured) and
-/// `lpa_gone` (not this account's). A revoke of `lpa_one` is done for `DONE`, answered for another
+/// `lpa_plain` (active; revocation is not an attempt, no activity or mandates are configured, and its
+/// saved webhook address is one updates are not sent to) and `lpa_gone` (not this account's). A revoke of `lpa_one` is done for `DONE`, answered for another
 /// attempt for `ANOTHER`, a conflict for `CONFLICTED`, not answered in JSON for `UNANSWERED` (its
 /// lookup says done), and not past its first phase otherwise. The consent `tok_ok` is the seller's
 /// session `ses_consent`, which may also act for `acc_two`; `tok_used` is gone and `tok_signin`
@@ -13248,6 +13248,10 @@ fn ucp_oauth(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opt
         }
         ("GET", "/authorizations/lpa_one/webhook") => Json(json!({ "webhook": {
             "callback_url": "https://agent.example/hooks", "signing_secret_preview": "whsec_...abcd", "signing_secret_created_at": "2026-10-20T15:30:00.000Z",
+        } }))
+        .into_response(),
+        ("GET", "/authorizations/lpa_plain/webhook") => Json(json!({ "webhook": {
+            "callback_url": "https://10.0.0.8/hooks", "callback_url_accepted": false, "signing_secret_preview": "whsec_...wxyz",
         } }))
         .into_response(),
         ("GET", path) if path.starts_with("/authorizations/lpa_") && path.ends_with("/webhook") => {
@@ -13545,7 +13549,7 @@ async fn a_saved_webhook_shows_its_secret_once_and_nothing_keeps_it() {
 
     let (status, _, html) = pilot.send(post(&webhook, "buyer", "callback_url=http%3A%2F%2Fagent.example", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Enter an HTTPS callback URL.") && html.contains(r#"value="http://agent.example""#), "{html}");
+    assert!(text(&html).contains("Enter a public HTTPS address.") && html.contains(r#"value="http://agent.example""#), "{html}");
     let (_, headers, _) = pilot.send(post(&webhook, "buyer", "callback_url=+", false)).await;
     assert_eq!(query(headers["location"].to_str().unwrap())["said"], "webhook-disabled", "an empty address disables it");
     let (_, headers, _) =
@@ -13556,6 +13560,14 @@ async fn a_saved_webhook_shows_its_secret_once_and_nothing_keeps_it() {
     let (_, headers, _) =
         pilot.send(post(&format!("{AGENTS}/lpa_old"), "buyer", "callback_url=https%3A%2F%2Fx.example", false)).await;
     assert_eq!(query(headers["location"].to_str().unwrap())["said"], "grant-revoked");
+
+    // A saved address that updates are not sent to says so. One the answer does not mark says nothing.
+    let (_, _, html) = pilot.send(get(&format!("{AGENTS}/lpa_plain"), Some("buyer"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("Updates are paused.") && shown.contains("Save a new one."), "{shown}");
+    assert!(html.contains(r#"value="https://10.0.0.8/hooks""#), "{html}");
+    let (_, _, html) = pilot.send(get(&format!("{AGENTS}/lpa_one"), Some("buyer"))).await;
+    assert!(!text(&html).contains("Updates are paused."), "{html}");
 }
 
 #[tokio::test]
