@@ -6,7 +6,7 @@ import type { ProjectorRunResult } from "@chase-sets/event-core/projector";
 import {
   acceptsOutboundUrl,
   pinnedRequestOptions,
-  resolveOutboundDestination,
+  resolveOutboundDestinations,
   type OutboundDestinationLookup,
 } from "@chase-sets/platform-runtime/outbound-destination";
 import type { AgentWebhookOutbox, ClaimedAgentWebhookDelivery } from "./agent-webhook-outbox";
@@ -33,6 +33,12 @@ export type AgentWebhookSendRequest = Readonly<{
 
 /** Stored as the delivery's `last_error` when its callback URL is not a destination the platform sends to. */
 export const AGENT_WEBHOOK_DESTINATION_REFUSED = "callback_destination_refused";
+
+/** Stored when a try got no HTTP answer and another one is due. */
+export const AGENT_WEBHOOK_TRANSPORT_UNAVAILABLE = "delivery_transport_unavailable";
+
+/** Stored when the last try got no HTTP answer, so it is not known whether the update arrived. */
+export const AGENT_WEBHOOK_OUTCOME_UNKNOWN = "delivery_outcome_unknown";
 
 /**
  * Either the callback's HTTP status, or a refusal: nothing was sent because the
@@ -192,12 +198,12 @@ async function attemptDelivery(
       async () => true,
     );
     if (active && delivery.attemptCount < delivery.maxAttempts) {
-      await failDelivery(options, delivery, retryDelayMs, now, "delivery_transport_unavailable", null);
+      await failDelivery(options, delivery, retryDelayMs, now, AGENT_WEBHOOK_TRANSPORT_UNAVAILABLE, null);
     } else {
       await options.outbox.markFailed({
         deliveryId: delivery.deliveryId,
         claimOwnerId: options.claimOwnerId,
-        error: "delivery_outcome_unknown",
+        error: AGENT_WEBHOOK_OUTCOME_UNKNOWN,
         retryAt: null,
         now: now().toISOString(),
       });
@@ -274,10 +280,12 @@ export type AgentWebhookSenderOptions = Readonly<
 /**
  * Default HTTP sender. It checks the callback URL with the registration rule,
  * resolves the host once, requires every resolved address to be public, and
- * connects to the address it checked. One POST is made per call: a redirect or
- * any other non-2xx answer is returned as its status and never followed or
- * repeated here. DNS and the request share one bounded timeout. Anything that
- * goes wrong before an address is chosen is answered as the same refusal.
+ * connects only to the addresses it checked, in order: the next one is tried
+ * only while no connection has been made. At most one POST is sent per call: a
+ * redirect or any other non-2xx answer is returned as its status and never
+ * followed or repeated here. DNS, every connection attempt and the request share
+ * one bounded timeout. Anything that goes wrong before the addresses are known
+ * is answered as the same refusal.
  */
 export function createPinnedAgentWebhookSender(options: AgentWebhookSenderOptions = {}): AgentWebhookSender {
   const timeoutMs = options.timeoutMs ?? DEFAULT_SEND_TIMEOUT_MS;
@@ -288,15 +296,29 @@ export function createPinnedAgentWebhookSender(options: AgentWebhookSenderOption
     if (!url || !acceptsOutboundUrl(url, policy)) return { refused: "destination", retry: false };
 
     const controller = new AbortController();
+    const deadline = performance.now() + timeoutMs;
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const address = await Promise.race([
-        resolveOutboundDestination(url, { lookup: options.lookup, allowLoopback: policy.allowLoopback }),
+      const addresses = await Promise.race([
+        resolveOutboundDestinations(url, { lookup: options.lookup, allowLoopback: policy.allowLoopback }),
         rejectOnAbort(controller.signal),
-      ]).catch(() => null);
-      if (!address) return { refused: "destination", retry: true };
+      ]).catch(() => []);
+      if (!addresses.length) return { refused: "destination", retry: true };
       const transport = options.request ?? (url.protocol === "http:" ? httpRequest : httpsRequest);
-      return { status: await postPinned(url, address, request, controller.signal, transport) };
+      for (const [index, address] of addresses.entries()) {
+        // An address that never answers may use half of the time that is left, so the next one still has a turn.
+        const last = index === addresses.length - 1;
+        const connectTimeoutMs = last ? null : (deadline - performance.now()) / 2;
+        try {
+          return {
+            status: await postPinned(url, address, request, controller.signal, transport, connectTimeoutMs),
+          };
+        } catch (error) {
+          if (!(error instanceof AddressNotConnected)) throw error;
+          if (last || controller.signal.aborted) throw error.cause;
+        }
+      }
+      throw new Error("agent_webhook_address_missing");
     } finally {
       clearTimeout(timer);
     }
@@ -311,15 +333,29 @@ function rejectOnAbort(signal: AbortSignal): Promise<never> {
   });
 }
 
+/** The attempt ended before a connection to the address was made, so nothing was sent to it. */
+class AddressNotConnected extends Error {
+  constructor(cause: unknown) {
+    super("agent_webhook_address_not_connected", { cause });
+  }
+}
+
+/**
+ * POST to one checked address. The request is written only once the connection
+ * is made. Until then a failure, or `connectTimeoutMs` passing, rejects with
+ * `AddressNotConnected`; after it, any failure (TLS included) is final.
+ */
 function postPinned(
   url: URL,
   address: LookupAddress,
   request: AgentWebhookSendRequest,
   signal: AbortSignal,
   transport: AgentWebhookRequest,
+  connectTimeoutMs: number | null,
 ): Promise<number> {
   return new Promise((resolve, reject) => {
     const body = Buffer.from(request.body, "utf8");
+    let state: "connecting" | "connected" | "abandoned" = "connecting";
     const client = transport(
       url,
       {
@@ -335,7 +371,28 @@ function postPinned(
         else resolve(response.statusCode);
       },
     );
-    client.on("error", reject);
-    client.end(body);
+    const connectTimer =
+      connectTimeoutMs === null
+        ? undefined
+        : setTimeout(() => {
+            state = "abandoned";
+            const timedOut = new Error("agent_webhook_connect_timeout");
+            client.destroy(timedOut);
+            reject(new AddressNotConnected(timedOut));
+          }, connectTimeoutMs);
+    client.on("error", (error) => {
+      clearTimeout(connectTimer);
+      reject(state === "connected" ? error : new AddressNotConnected(error));
+    });
+    const connected = () => {
+      if (state !== "connecting") return;
+      state = "connected";
+      clearTimeout(connectTimer);
+      client.end(body);
+    };
+    client.once("socket", (socket) => {
+      if (socket.connecting) socket.once("connect", connected);
+      else connected();
+    });
   });
 }

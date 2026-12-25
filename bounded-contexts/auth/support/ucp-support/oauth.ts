@@ -37,6 +37,10 @@ import { DEFAULT_AUTH_SECURITY_LIFETIMES_MS } from "../../features/sessions/doma
 import { isGuestCheckoutActor } from "../runtime-support/runtime";
 import type { BcSchemaMigration } from "@chase-sets/bounded-context-module";
 import type { UcpOAuthAuthServices } from "./oauth-services";
+import {
+  AGENT_WEBHOOK_PROBLEM_DELIVERIES,
+  agentWebhookDeliveryProblem,
+} from "./agent-webhooks/agent-webhook-delivery-problem";
 import type { AgentWebhookOutbox } from "./agent-webhooks/agent-webhook-outbox";
 import { generateAgentWebhookSigningSecret, previewAgentWebhookSigningSecret } from "./agent-webhooks/webhook-signing";
 import {
@@ -900,7 +904,22 @@ export function createUcpOAuthRoutes(options: UcpOAuthRoutesOptions) {
     if (!client) {
       return c.json({ error: "not_found", error_description: "The OAuth client registration no longer exists." }, 404);
     }
-    return c.json({ webhook: webhookConfigurationToJson(client, webhookCallbackPolicy) });
+    const webhook = webhookConfigurationToJson(client, webhookCallbackPolicy);
+    if (!webhook) return c.json({ webhook });
+    const deliveries = await options.agentWebhookOutbox?.listForClient(
+      authorization.client_id,
+      AGENT_WEBHOOK_PROBLEM_DELIVERIES,
+      actor.accountId,
+    );
+    return c.json({
+      webhook: {
+        ...webhook,
+        delivery_problem: agentWebhookDeliveryProblem(deliveries ?? [], {
+          url: webhook.callback_url,
+          savedAt: webhook.signing_secret_created_at,
+        }),
+      },
+    });
   });
 
   app.put("/authorizations/:id/webhook", async (c) => {

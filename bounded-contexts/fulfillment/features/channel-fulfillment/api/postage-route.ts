@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import type { FulfillmentApiEnv } from "../../../api";
-import { weighedOunces } from "../domain/postage";
+import { channelPostageServices, weighedOunces, type ChannelPostageService } from "../domain/postage";
 import { t } from "../ui/localization/translator";
 import { labelSheetPartPackages, labelSheetSizes, type LabelSheetSize } from "./label-sheets";
 import type { PostageProviderMode } from "@chase-sets/postage-labels";
@@ -57,8 +57,24 @@ function weightsOf(value: unknown): value is Record<string, number> | undefined 
   );
 }
 
-/** A body with exactly `keys`, plus any of `optional` when sent: `separate` and `weights` by default. */
-function selection(input: unknown, keys: readonly string[], optional: readonly string[] = ["separate", "weights"]) {
+/** The service a seller chose for packages, by each package's first order: absent, or USPS services sold here. */
+function servicesOf(value: unknown): value is Record<string, ChannelPostageService> | undefined {
+  if (value === undefined) return true;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const entries = Object.entries(value);
+  return (
+    entries.length <= maxPostageOrders &&
+    entries.every(
+      ([id, service]) => recordId.test(id) && channelPostageServices.includes(service as ChannelPostageService),
+    )
+  );
+}
+
+/** What a seller may choose about the packages of their selection. */
+const choices = ["separate", "weights", "services"] as const;
+
+/** A body with exactly `keys`, plus any of `optional` when sent: the seller's `choices` by default. */
+function selection(input: unknown, keys: readonly string[], optional: readonly string[] = choices) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const record = input as Record<string, unknown>;
   return keys.every((key) => key in record) &&
@@ -196,12 +212,13 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
     // A review keeps the rates it gets, as the seller who asked, so it runs in their own context.
     const scope = writer(c);
     if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
-    const input = selection(await c.req.json().catch(() => null), ["recordIds"], ["separate", "weights", "attempt"]);
+    const input = selection(await c.req.json().catch(() => null), ["recordIds"], [...choices, "attempt"]);
     if (
       !input ||
       !recordIds(input.recordIds) ||
       !separateIds(input.separate) ||
       !weightsOf(input.weights) ||
+      !servicesOf(input.services) ||
       (input.attempt !== undefined && (typeof input.attempt !== "string" || !attemptId.test(input.attempt)))
     )
       return c.json({ error: { code: "validation_failed" } }, 400);
@@ -212,6 +229,7 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       input.separate ?? [],
       input.weights ?? {},
       input.attempt as string | undefined,
+      input.services ?? {},
     );
     if ("error" in result) return failure(c, result.error);
     return c.json(result);
@@ -227,6 +245,7 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       !recordIds(input.recordIds) ||
       !separateIds(input.separate) ||
       !weightsOf(input.weights) ||
+      !servicesOf(input.services) ||
       typeof input.attempt !== "string" ||
       !attemptId.test(input.attempt) ||
       typeof input.digest !== "string" ||
@@ -239,6 +258,7 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       digest: input.digest,
       separate: input.separate ?? [],
       weights: input.weights ?? {},
+      services: input.services ?? {},
     });
     if ("error" in result) return failure(c, result.error, "preview" in result ? { preview: result.preview } : {});
     return c.json(result);

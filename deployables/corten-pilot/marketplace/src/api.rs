@@ -3277,7 +3277,8 @@ pub struct PublicAccount {
     pub account_display_name: Option<String>,
     pub status: String,
     pub created_at: Option<String>,
-    pub active_listing_count: u64,
+    /// Every active listing; `None` when only a bounded count was asked for and there are more.
+    pub active_listing_count: Option<u64>,
     pub badges: Vec<String>,
     pub founder_number: Option<u32>,
     pub average_rating_as_seller: Option<String>,
@@ -3297,7 +3298,10 @@ pub struct PublicAccount {
     pub rating_4_count_as_buyer: u64,
     pub rating_5_count_as_buyer: u64,
     pub reviews: AccountReviews,
+    /// A page of the active listings.
     pub listings: Vec<AccountListing>,
+    /// Where the next page of listings starts; `None` on the last.
+    pub next_listing_cursor: Option<String>,
 }
 
 /// A page of an account's reviews, and how many there are in all.
@@ -6245,14 +6249,24 @@ struct ActivityPage {
 
 /// A grant's order-update webhook (`AgentGrantWebhook`). `signing_secret` is only in the answer
 /// to the save that made it. `callback_url_accepted` is in a read's answer: `false` when updates
-/// are not sent to the saved address.
+/// are not sent to the saved address. `delivery_problem` too: why the last update sent there failed.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct GrantWebhook {
     pub callback_url: String,
     pub callback_url_accepted: Option<bool>,
+    pub delivery_problem: Option<WebhookProblem>,
     pub signing_secret_preview: Option<String>,
     pub signing_secret: Option<String>,
+}
+
+/// Why the last order update to a webhook's address failed, and when.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct WebhookProblem {
+    pub reason: String,
+    pub response_status: Option<u16>,
+    pub at: String,
 }
 
 #[derive(Deserialize)]
@@ -7982,11 +7996,32 @@ pub struct GoalAdoption {
     pub selectable: bool,
 }
 
+/// A category a policy can use.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepricingCategory {
     pub id: String,
     pub name: String,
+    /// Its name told apart from the rest of the list; `None` from a Pricing that does not say it.
+    pub label: Option<String>,
+    /// The names above it, its game first; `None` when Pricing could not read them.
+    pub path: Option<Vec<String>>,
+}
+
+impl RepricingCategory {
+    /// What a seller reads.
+    pub fn label(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.name)
+    }
+
+    /// Whether some of these read the same because Pricing could not read where they are.
+    pub fn indistinct(categories: &[Self]) -> bool {
+        let mut labels = std::collections::HashSet::new();
+        categories
+            .iter()
+            .filter(|category| category.path.is_none())
+            .any(|category| !labels.insert(category.label().to_lowercase()))
+    }
 }
 
 /// A repricing policy as Pricing folds it (`RepricingPolicyState`): what its page shows.

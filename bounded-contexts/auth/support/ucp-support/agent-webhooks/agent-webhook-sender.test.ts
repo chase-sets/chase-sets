@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import { createServer, type ClientRequest, type IncomingHttpHeaders } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createSocketServer, type AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createPinnedAgentWebhookSender,
@@ -18,14 +18,38 @@ function sendRequest(url: string, body = '{"type":"order.updated"}'): AgentWebho
   };
 }
 
-/** A transport that records what it was asked to do and answers with one status. No socket is opened. */
-function fakeTransport(status: number | "hang" | "error" = 200) {
+/**
+ * A transport that records what it was asked to do and answers with one status.
+ * No socket is opened: `connections` says, by address, which ones are refused or
+ * never answer, and every other address connects. `attempted` lists each address
+ * a connection was asked for and `calls` each request whose body was written.
+ */
+function fakeTransport(
+  status: number | "hang" | "error" = 200,
+  connections: Readonly<Record<string, "refused" | "silent">> = {},
+) {
+  const attempted: unknown[] = [];
   const calls: { url: URL; options: Parameters<AgentWebhookRequest>[1]; body: Buffer; contacted: unknown[] }[] = [];
   const request = vi.fn<AgentWebhookRequest>((url, options, callback) => {
     const client = new EventEmitter() as ClientRequest;
+    const socket = Object.assign(new EventEmitter(), { connecting: true });
+    const contacted: unknown[] = [];
+    options.lookup?.(url.hostname, {}, (_error, address) => contacted.push(address));
+    attempted.push(...contacted);
+    const connection = connections[String(contacted[0])];
+    client.destroy = vi.fn((error?: Error) => {
+      queueMicrotask(() => client.emit("error", error ?? new Error("synthetic destroy")));
+      return client;
+    });
+    if (connection === "silent") {
+      options.signal?.addEventListener("abort", () => client.emit("error", new Error("synthetic abort")));
+    }
+    queueMicrotask(() => {
+      client.emit("socket", socket as never);
+      if (connection === "refused") client.emit("error", new Error(`synthetic refusal by ${contacted[0]}`));
+      else if (!connection) socket.emit("connect");
+    });
     client.end = vi.fn((body?: unknown) => {
-      const contacted: unknown[] = [];
-      options.lookup?.(url.hostname, {}, (_error, address) => contacted.push(address));
       calls.push({ url, options, body: body as Buffer, contacted });
       if (status === "error") {
         queueMicrotask(() => client.emit("error", new Error("synthetic connection failure")));
@@ -39,7 +63,7 @@ function fakeTransport(status: number | "hang" | "error" = 200) {
     }) as never;
     return client;
   });
-  return { request, calls };
+  return { request, calls, attempted };
 }
 
 describe("pinned agent webhook sender", () => {
@@ -193,6 +217,80 @@ describe("pinned agent webhook sender", () => {
     await expect(send(sendRequest("https://agent.example/hooks"))).rejects.toThrow("synthetic connection failure");
   });
 
+  const secondAddress = { address: "2606:4700:4700::1111", family: 6 };
+  const thirdAddress = { address: "1.1.1.1", family: 4 };
+
+  it("tries the next checked address when one refuses the connection, and posts once", async () => {
+    const lookup = vi.fn(async () => [publicAddress, secondAddress, thirdAddress]);
+    const { request, calls, attempted } = fakeTransport(202, { "8.8.8.8": "refused" });
+    const send = createPinnedAgentWebhookSender({ lookup, request });
+
+    await expect(send(sendRequest("https://agent.example/hooks"))).resolves.toEqual({ status: 202 });
+
+    expect(attempted).toEqual(["8.8.8.8", "2606:4700:4700::1111"]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].contacted).toEqual(["2606:4700:4700::1111"]);
+    expect(calls[0].options).toMatchObject({ agent: false, family: 6, servername: "agent.example" });
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("tries the next checked address when one does not answer the connection, within the same time limit", async () => {
+    const { request, calls, attempted } = fakeTransport(202, { "8.8.8.8": "silent" });
+    const send = createPinnedAgentWebhookSender({
+      lookup: async () => [publicAddress, secondAddress],
+      request,
+      timeoutMs: 200,
+    });
+
+    await expect(send(sendRequest("https://agent.example/hooks"))).resolves.toEqual({ status: 202 });
+
+    expect(attempted).toEqual(["8.8.8.8", "2606:4700:4700::1111"]);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].options.signal).toBe(request.mock.calls[0][1].signal);
+  });
+
+  it("rejects without posting when no checked address accepts a connection", async () => {
+    const { request, calls, attempted } = fakeTransport(202, {
+      "8.8.8.8": "refused",
+      "2606:4700:4700::1111": "refused",
+    });
+    const send = createPinnedAgentWebhookSender({ lookup: async () => [publicAddress, secondAddress], request });
+
+    await expect(send(sendRequest("https://agent.example/hooks"))).rejects.toThrow(
+      "synthetic refusal by 2606:4700:4700::1111",
+    );
+    expect(attempted).toHaveLength(2);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("stops at the time limit when no checked address answers", async () => {
+    const { request, calls } = fakeTransport(202, { "8.8.8.8": "silent", "2606:4700:4700::1111": "silent" });
+    const send = createPinnedAgentWebhookSender({
+      lookup: async () => [publicAddress, secondAddress],
+      request,
+      timeoutMs: 60,
+    });
+
+    await expect(send(sendRequest("https://agent.example/hooks"))).rejects.toThrow("synthetic abort");
+    expect(calls).toHaveLength(0);
+  });
+
+  it.each([
+    ["fails", "error", "synthetic connection failure"],
+    ["gets no answer", "hang", "synthetic abort"],
+  ] as const)("does not try another address when the request %s after connecting", async (_name, status, message) => {
+    const { request, calls } = fakeTransport(status);
+    const send = createPinnedAgentWebhookSender({
+      lookup: async () => [publicAddress, secondAddress],
+      request,
+      timeoutMs: 40,
+    });
+
+    await expect(send(sendRequest("https://agent.example/hooks"))).rejects.toThrow(message);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(1);
+  });
+
   it("stops waiting for a lookup after the timeout", async () => {
     const { request } = fakeTransport();
     const send = createPinnedAgentWebhookSender({ lookup: () => new Promise(() => undefined), request, timeoutMs: 20 });
@@ -263,6 +361,47 @@ describe("pinned agent webhook sender over a loopback receiver", () => {
       "agent-webhook-id": "ocl_1:evt_1:ord_1",
       "content-length": String(Buffer.byteLength(body, "utf8")),
     });
+  });
+
+  it("reaches a receiver that listens on only one of the host's addresses", async () => {
+    const { seen, port } = await receiver(204);
+    const lookup = vi.fn(async () => [
+      { address: "::1", family: 6 },
+      { address: "127.0.0.1", family: 4 },
+    ]);
+    const send = createPinnedAgentWebhookSender({ allowLoopback: true, lookup });
+
+    await expect(send(sendRequest(`http://localhost:${port}/hooks`))).resolves.toEqual({ status: 204 });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0].body).toBe('{"type":"order.updated"}');
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["http", "https"])("makes one connection when the server closes an %s connection", async (scheme) => {
+    let connections = 0;
+    const server = createSocketServer((socket) => {
+      connections += 1;
+      socket.on("error", () => undefined);
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const send = createPinnedAgentWebhookSender({
+        allowLoopback: true,
+        lookup: async () => [
+          { address: "127.0.0.1", family: 4 },
+          { address: "127.0.0.1", family: 4 },
+        ],
+      });
+
+      await expect(send(sendRequest(`${scheme}://localhost:${port}/hooks`))).rejects.toThrow();
+
+      expect(connections).toBe(1);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   it("does not follow a redirect", async () => {

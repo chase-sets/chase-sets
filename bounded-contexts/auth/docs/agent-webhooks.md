@@ -6,7 +6,7 @@ Auth stores an agent platform's callback URL and signing secret on its OAuth cli
 
 The connected-agents API addresses webhook configuration through an owned authorization (grant):
 
-- `GET /ucp/oauth/authorizations/:id/webhook` returns `callback_url`, a secret preview, and its creation time. `callback_url_accepted` is `false` when the stored callback is one deliveries are not sent to (see [Callback destinations](#callback-destinations)).
+- `GET /ucp/oauth/authorizations/:id/webhook` returns `callback_url`, a secret preview, and its creation time. `callback_url_accepted` is `false` when the stored callback is one deliveries are not sent to (see [Callback destinations](#callback-destinations)). `delivery_problem` says why the last delivery to it failed (see [Last delivery problem](#last-delivery-problem)).
 - `PUT /ucp/oauth/authorizations/:id/webhook` accepts `{ "callback_url": "https://agent.example/hooks" }` to replace the endpoint and rotate the secret, or `{ "callback_url": null }` to disable it. A replacement response returns the new secret exactly once.
 - `GET /ucp/oauth/authorizations/:id/webhook-deliveries` returns account-owned delivery summaries. Add `status=dead-letter` to limit the result to terminal failures.
 
@@ -22,7 +22,7 @@ A callback is a public HTTPS endpoint. Client registration and the webhook `PUT`
 
 A refused URL answers 400 (`invalid_client_metadata` at registration, `invalid_request` on `PUT`) with a description saying the callback must be a public HTTPS address, and nothing is stored or changed.
 
-The sender applies the same rule again to the stored URL before every attempt. It then resolves the host once, requires every address in the answer to be public, and connects to the address it checked; TLS still verifies the certificate against the host name. It makes one POST per attempt. A redirect is not followed: a 3xx answer is a failed attempt like any other non-2xx status. DNS and the request share one ten-second timeout.
+The sender applies the same rule again to the stored URL before every attempt. It then resolves the host once, requires every address in the answer to be public, and connects only to addresses it checked; TLS still verifies the certificate against the host name. When a host has several addresses and one does not accept a connection, the next is tried in the order of the answer. That stops as soon as a connection is made: a failure after it, including a TLS failure, ends the attempt. An attempt sends at most one POST. A redirect is not followed: a 3xx answer is a failed attempt like any other non-2xx status. DNS, every connection and the request share one ten-second timeout.
 
 When a delivery is not sent for this reason its `lastError` is `callback_destination_refused`:
 
@@ -30,6 +30,17 @@ When a delivery is not sent for this reason its `lastError` is `callback_destina
 - If the URL is acceptable but its host has no address the platform sends to, the delivery keeps the normal capped retry schedule and is refused again each time until that changes or attempts run out. A host that does not resolve, a lookup that fails or times out, and a host that resolves to a refused address are all recorded this way, with the same error and the same schedule.
 
 The platform does not rewrite a stored callback. One that the rule refuses stays visible on the webhook read with `callback_url_accepted: false`; order updates for it are still enqueued, are never sent, and appear in `webhook-deliveries` (and under `status=dead-letter`) with `callback_destination_refused`. The owner restores delivery by saving an accepted callback with `PUT`, which also rotates the secret. Deliveries that already failed are not sent again.
+
+### Last delivery problem
+
+`delivery_problem` on the webhook read is derived from the results `webhook-deliveries` returns; nothing else is stored for it. It is `null` or `{ reason, response_status, at }`, taken from the newest result among the account's 50 newest deliveries for the client:
+
+- `redirected`: the callback answered with a redirect. Save the address it leads to.
+- `destination-refused`: nothing was sent, because the host does not resolve or does not lead to a public address. The stored result does not say which.
+- `no-answer`: no HTTP answer came back, for example because the connection failed, the certificate was not valid or the time ran out.
+- `error-status`: the callback answered with another status outside 2xx, given in `response_status`.
+
+It is `null` once a delivery arrives and after the callback is saved again, because results for another address or from before the last save are not used. Failures that are not the callback's, such as `agent_grant_revoked`, are skipped. The connected-agents page shows the same reason in words.
 
 Loopback callbacks (`http://` or `https://` to `localhost`, `*.localhost`, `127.0.0.0/8` or `[::1]`) are accepted only when `DEPLOYMENT_ENVIRONMENT` is `dev`, `local` or `test`, so a development stack can deliver to a receiver on the same machine. Staging, preview and production refuse them at registration and at send time. Private addresses are refused in every environment.
 

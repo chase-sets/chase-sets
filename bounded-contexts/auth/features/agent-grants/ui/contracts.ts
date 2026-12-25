@@ -76,6 +76,12 @@ export type AgentGrantWebhook = Readonly<{
   callback_url: string;
   /** Present on reads. False when deliveries are not sent to the stored callback. */
   callback_url_accepted?: boolean;
+  /** Present on reads. Why the last delivery to this callback failed; null when it arrived or none was made. */
+  delivery_problem?: Readonly<{
+    reason: "redirected" | "destination-refused" | "no-answer" | "error-status";
+    response_status: number | null;
+    at: string;
+  }> | null;
   signing_secret_preview: string | null;
   signing_secret_created_at: string | null;
   signing_secret?: string;

@@ -3,7 +3,7 @@ import { toTransportEvent } from "@chase-sets/event-core/transport";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { withPgTransaction, type PgTransactionalPool, type PostgresEventStore } from "@chase-sets/event-core-postgres";
-import { buildChannelObservationHandlers, planChannelRecord } from "../integrations/observations";
+import { buildChannelObservationHandlers } from "../integrations/observations";
 import { buildChannelTrackingWriteBackHandlers } from "../integrations/tracking-writeback";
 import { buildChannelRecordProjectionHandlers } from "../read-model/projection";
 import type { ChannelPackagePlanPorts } from "./package-plan-ports";
@@ -37,9 +37,11 @@ import {
 } from "../../shipments/read-model/postage-operation-authority";
 import { PackageShippingError } from "../domain/package-shipping";
 import { createChannelPackages } from "./packages";
+import { packageSources } from "./package-rules";
 import { createChannelPostage, type PostageOperations } from "./postage";
 import { createTestModeLabelFunding, type ChannelAddressPort, type ChannelLabelFunding } from "./postage-contract";
 import { buildChannelPackageProjectionHandlers, readChannelPackageStates } from "../read-model/package-projection";
+import { createChannelShippingPreferences } from "./shipping-preferences";
 
 function postgresPostageOperations(pool: PgTransactionalPool): PostageOperations {
   const subjectKind = "channel-fulfillment-record" as const;
@@ -77,6 +79,7 @@ export function createChannelFulfillmentRuntime(
   const trackingWriteBackHandlers = buildChannelTrackingWriteBackHandlers(store, append);
   const provider = ports?.postageLabelProvider;
   const reader = createChannelPickReader(pool, store, ports ?? {});
+  const shippingPreferences = createChannelShippingPreferences({ store, policy: ports?.postagePolicyResolver });
   const postage = createChannelPostage({
     store,
     records: async (access, recordIds) =>
@@ -85,7 +88,8 @@ export function createChannelFulfillmentRuntime(
     unfinishedBatches: (input) => unfinishedPostageBatches(pool, input),
     queue: (access, cursor, exclude) => readyQueue(pool, ports ?? {}, access, cursor, exclude),
     unshipped: (accountId) => countUnshippedChannelPackages(pool, accountId),
-    plan: (order) => planChannelRecord(order, ports ?? {}),
+    sources: () => packageSources(ports ?? {}),
+    preferences: async (accountId) => (await shippingPreferences.saved(accountId))?.preferences,
     entries: (access, recordIds, includeDispatched) =>
       readChannelRecords(pool, store, access, recordIds, includeDispatched),
     slipLines: (accountId, records) => readSlipLines(records, accountId, ports ?? {}),
@@ -93,7 +97,6 @@ export function createChannelFulfillmentRuntime(
     operations: postgresPostageOperations(pool),
     provider,
     shipTo: ports?.channelShipToResolver,
-    shipFrom: ports?.storageLocationShipFromResolver,
     funding:
       (provider?.providerMode === "production" ? ports?.channelLabelFunding : undefined) ??
       createTestModeLabelFunding(provider),
@@ -118,6 +121,7 @@ export function createChannelFulfillmentRuntime(
       sort: (access: PickAccess, context: EventStoreContext) => readPickSort(pool, access, context),
     },
     postage,
+    shippingPreferences,
     packageShipping,
     observationHandlers,
     trackingWriteBackHandlers,
