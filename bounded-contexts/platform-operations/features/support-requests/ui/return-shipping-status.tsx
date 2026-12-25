@@ -3,7 +3,15 @@ import { Badge, LinkText, Stack, Text } from "@chase-sets/design-system";
 import type { CustomerSupportRequestListItem } from "./contracts";
 import type { CustomerRemedyRole } from "./customer-remedy-status";
 
+/** The return ended before it had a label, so none is on its way and nobody pays for one. */
+function closedWithoutLabel(labelStatus: string, status: string) {
+  return labelStatus === "pending" && (status === "cancelled" || status === "expired");
+}
+
 function statusPresentation(labelStatus: string, status: string) {
+  if (closedWithoutLabel(labelStatus, status)) {
+    return { tone: "neutral" as const, label: t("support.features.supportRequests.ui.returnShipping.closed") };
+  }
   if (labelStatus === "failed") {
     return { tone: "danger" as const, label: t("support.features.supportRequests.ui.returnShipping.failed") };
   }
@@ -61,9 +69,11 @@ export function ReturnShippingStatus({
           })}
         </Text>
       ) : null}
-      <Text size="sm" tone="secondary">
-        {payer}
-      </Text>
+      {closedWithoutLabel(shipping.label_status, shipping.status) ? null : (
+        <Text size="sm" tone="secondary">
+          {payer}
+        </Text>
+      )}
     </Stack>
   );
 }

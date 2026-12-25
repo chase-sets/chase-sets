@@ -223,7 +223,7 @@ fn MethodCard<'a>(p: Pilot, screen: &'a MethodsScreen, method: &'a PaymentMethod
                 <Fact name={p.payment_methods_added_on()} value={&day(p, &method.created_at)} />
             </FactList>
             if !ready {
-                <p>{p.payment_methods_unusable_about()}</p>
+                <p class={Unusable}>{p.payment_methods_unusable_about()}</p>
             }
             if screen.may_manage {
                 <RecordActions>
@@ -235,7 +235,7 @@ fn MethodCard<'a>(p: Pilot, screen: &'a MethodsScreen, method: &'a PaymentMethod
                             </button>
                         </form>
                     }
-                    <AskFirst id={&dialog} label={p.payment_methods_remove()} />
+                    <AskFirst id={&dialog} label={p.payment_methods_remove()} removes={true} />
                 </RecordActions>
                 <ConfirmDialog
                     p={p}

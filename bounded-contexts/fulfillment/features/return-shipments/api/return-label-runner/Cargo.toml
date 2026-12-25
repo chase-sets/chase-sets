@@ -7,11 +7,14 @@ publish = false
 [features]
 native-postgres = [
   "chase-sets-projection-runner/native-postgres",
+  "chase-sets-fulfillment-order-source-runner/native-postgres",
   "dep:chase-sets-easypost",
 ]
 
 [dependencies]
 chase-sets-easypost = { path = "../../../../../../infrastructure/easypost-postage/native", optional = true }
+# An address as Fulfillment's facts keep it.
+chase-sets-fulfillment-order-source-runner = { path = "../../../shipments/integrations/source/order-source-runner" }
 chase-sets-projection-runner = { path = "../../../../../../infrastructure/bounded-context-runtime/native-projection-runner" }
 serde_json = "1"
 

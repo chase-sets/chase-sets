@@ -86,6 +86,8 @@ const facts = (page) =>
   const { ctx, page } = await context({ javaScriptEnabled: false });
   await ctx.addCookies([{ name: "chase_sets_anonymous_reports", value: REPORTER, url: base }]);
   await page.goto(`${base}/listings/${LUGIA}`);
+  // The report is folded until it is wanted; its title opens it, with no script.
+  await page.getByText("Report this listing", { exact: true }).click();
   await page.getByLabel(/^Reason/).selectOption("counterfeit-concern");
   const [answer] = await Promise.all([
     page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/report")),

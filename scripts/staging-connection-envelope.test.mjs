@@ -565,7 +565,7 @@ describe("staging aggregate direct backend envelope", () => {
     const input = inputs();
     // Staging hands the host one long job, and no environment one that waits on another service.
     expect(input.nativeJobs + input.productionNativeJobs).not.toMatch(
-      /notification-dispatcher|return-|label-void|embedding|google-shopping/u,
+      /notification-dispatcher|return-|postage-|embedding|google-shopping/u,
     );
     expect(nativeDispatchPassSessions(input.nativeJobs, true)).toBe(2);
     expect(nativeDispatchPassSessions(input.productionNativeJobs, true)).toBe(0);
@@ -578,6 +578,8 @@ describe("staging aggregate direct backend envelope", () => {
     expect(nativeDispatchPassSessions("pricing.market-rollups-closer", true)).toBe(2);
     expect(nativeDispatchPassSessions("fulfillment.return-shipment-deadline-sweep", true)).toBe(2);
     expect(nativeDispatchPassSessions("fulfillment.return-label-purchase-reconciliation", true)).toBe(2);
+    expect(nativeDispatchPassSessions("fulfillment.support-return-labels", true)).toBe(2);
+    expect(nativeDispatchPassSessions("fulfillment.postage-operation-reconciliation", true)).toBe(2);
     expect(nativeDispatchPassSessions("discovery.search-embedding-enrichment", true)).toBe(2);
     expect(nativeDispatchPassSessions("job:discovery.google-shopping-full-sync-jobs.lane-1", true)).toBe(2);
     // And the wallets.

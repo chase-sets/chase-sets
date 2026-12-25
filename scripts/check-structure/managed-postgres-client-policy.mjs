@@ -276,7 +276,7 @@ const projectionRunner = {
   consumers: {
     "src/postgres/recovery.rs": "35f39e3beb554bf3fc09312056c136dcf6983c7d5718270de13b84a3d322481a",
     "src/postgres/retry.rs": "9039639cfbf79b680c96260b566994b995a7662a97d38a536e457dee211a6b98",
-    "src/pass.rs": "03ed364dbed78eca289a07cc81f8741490d28af5cf356191dd623dbd3428898d",
+    "src/pass.rs": "28d5afd631974003e926472412b58923308cf1ed0ed91a83476ca6180f1dbd6b",
     "src/postgres.rs": "bebdaf8a73d223cde8570a96b7e34a54bf57887984491716e81d7e090277f787",
     // Census only: copies a group's reference tables from a read-only source into the target.
     "src/postgres/reference.rs": "49dc4da361152ec8097627951d3bf197ece6ddd69ed66febaba5e6cd74332cf6",
@@ -287,7 +287,7 @@ const projectionRunner = {
     "src/postgres/source.rs": "480fa40ca3386b9976312c50b747d98206a792f41c2b4d8c43ffa11f1490796f",
     // A projection's constants and handlers without its type.
     "src/postgres/member.rs": "7265e9dfcd4f5de7e338d9c84a64e17019cd818e414d6aa17ddda25ff6dd2d40",
-    "src/postgres/target.rs": "9a718be741eb289c5315a2d364233e25ae29a21fa397e2dfc7f321cd65633480",
+    "src/postgres/target.rs": "68d7267aa900642a2ef0f4905b72abec7e9d7f3a57ba04918719014b27f63c1c",
     "src/postgres/lease.rs": "292fd7fc5615c9d5cbabd20aa93fd197133ba3b78a213dd55981bef43dcd4820",
     // Runs a scheduled job's due items under its lease and schedule row.
     "src/postgres/job.rs": "d78a566eb75c3d5a2d4c855f31d21406cfafdadbdcee00d0ccc4b3acd6441f3c",
@@ -357,7 +357,7 @@ const categoryHost = {
     // The registry of groups served through the shared runner's endpoints.
     "src/projections/shared.rs": "32326a9a256bb5facda55fccd932e8e5a8422a81e33bdd2f5afd54d3d1b8fcb5",
     // The registry of scheduled jobs served through the shared runner's job pass.
-    "src/projections/jobs.rs": "9547ef32bd167a14d0c47779e7f9d812634b9b1499d624dde7064f37a70335a6",
+    "src/projections/jobs.rs": "3ffe9ae20a620f33ffdf88c729e12efdc54a678133edca34899b1370cd79590e",
     // Every retention sweep, run by the one job that crosses contexts.
     "src/projections/retention.rs": "a5576b0993e68385b1930ee3360ab512e7b580861521b1cf33e1f0d766affd4e",
     // Runs the retention job against the parity test's databases.
@@ -373,7 +373,7 @@ const categoryHost = {
     "src/projections/work_signals.rs": "69c370f1c129532e20eb13140f6117a9163ba308bbc93df121411678d5d3bf91",
     // Runs the work signal cleanup against the parity test's databases.
     "examples/work_signal_cleanup_runner_parity.rs": "27ac405cf996c7fef9dadfa472536fe0ff90bafbd069bfde47679bc00e692a8e",
-    "src/projections/tests.rs": "dbc81bccddf0ab2390affb709da387a0b148b51d9a5b89a4561bf8469a757237",
+    "src/projections/tests.rs": "e336bf0472a15a1b4f12e4f0b373aac9d87484df362ef2736e2399ed3406d31d",
     // Rebuilds registered groups from a deployed environment's read-only sources into a disposable target.
     "src/bin/native-group-census.rs": "82f7f2a1c7117fd68a8a39d279b33c974d34c17352890b9baf72c887c6a2d538",
   },

@@ -112,7 +112,9 @@ jobs! {
     "platform-operations.seller-compliance-cohort-sweep" => cohorts::run_cohort_sweep, CohortSweep;
     "fulfillment.return-shipment-deadline-sweep" => return_labels::run_deadline_sweep, DeadlineSweep;
     "fulfillment.return-label-purchase-reconciliation" => return_labels::run_purchase_reconciliation, PurchaseReconciliation;
+    "fulfillment.support-return-labels" => return_labels::run_support_labels, SupportLabels;
     "fulfillment.postage-label-void-reconciliation" => postage::run_label_voids, LabelVoids, FURTHER;
+    "fulfillment.postage-operation-reconciliation" => postage::run_postage_operations, PostageOperations;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
     "channels.ebay-account-deletion-receipt-expiry" => ebay_receipts::run_receipt_expiry, ReceiptExpiry;
     "discovery.search-embedding-enrichment" => search_embeddings::run_enrichment, Enrichment;
@@ -155,7 +157,9 @@ pub const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
 pub const POSTAL: &[&str] = &[
     "fulfillment.return-shipment-deadline-sweep",
     "fulfillment.return-label-purchase-reconciliation",
+    "fulfillment.support-return-labels",
     "fulfillment.postage-label-void-reconciliation",
+    "fulfillment.postage-operation-reconciliation",
 ];
 pub const EASYPOST_KEY: &str = "NATIVE_EASYPOST_API_KEY";
 pub const EASYPOST_MODE: &str = "NATIVE_EASYPOST_MODE";

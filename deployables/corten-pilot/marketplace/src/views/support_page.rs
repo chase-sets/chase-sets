@@ -14,7 +14,10 @@ use corten::{
     prelude::*,
 };
 use corten_ui::RequiredWhen;
-use platform::ui::badge::{Badge, BadgeEmphasis};
+use platform::{
+    buttons::{destructive, outline, primary},
+    ui::badge::{Badge, BadgeEmphasis},
+};
 
 use super::{
     order_page::display_reference,
@@ -28,6 +31,52 @@ use crate::{
 };
 
 const NONE: [(&str, &str); 0] = [];
+
+/// What the viewer is asked for, where Who acts next sends them.
+#[derive(Id, Clone, Copy)]
+pub struct SupportPromptsTitleId;
+
+/// The viewer's next action, where Who acts next sends them.
+#[derive(Id, Clone, Copy)]
+pub struct SupportActionsTitleId;
+
+/// What accepting an offer does, which Accept offer is described by.
+#[derive(Id, Clone, Copy)]
+struct OfferAcceptAboutId;
+
+/// What declining an offer does, which Decline offer is described by.
+#[derive(Id, Clone, Copy)]
+struct OfferDeclineAboutId;
+
+/// What cancelling a case does, which Cancel case is described by.
+#[derive(Id, Clone, Copy)]
+struct CancelAboutId;
+
+/// What the viewer has to do next, by the part of the page it is in.
+#[derive(Clone, Copy)]
+enum ToDo {
+    Prompts,
+    Offer,
+    Respond,
+    Review,
+}
+
+/// The first thing the page asks of the viewer while the case waits on them, as the page orders them.
+fn to_do(screen: &SupportScreen) -> Option<ToDo> {
+    if screen.next_actor != Some(screen.viewer_role) || terminal(&screen.request.status) {
+        None
+    } else if !screen.prompts.is_empty() {
+        Some(ToDo::Prompts)
+    } else if screen.offer_decision {
+        Some(ToDo::Offer)
+    } else if !screen.responses.is_empty() {
+        Some(ToDo::Respond)
+    } else if screen.review {
+        Some(ToDo::Review)
+    } else {
+        None
+    }
+}
 
 /// An amount the API sent, in USD as marketplace shows it (`formatMoney(amount, "USD")`).
 fn usd(t: SupportMsg, amount: &str) -> String {
@@ -133,7 +182,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
                 <h1 class={Title}>{&request.flow.title}</h1>
                 <p class={Muted}>{reference}</p>
             </div>
-            <a class={(Button, Secondary)} href={url::SupportList::default()}>{t.page_back()}</a>
+            <a class={outline()} href={url::SupportList::default()}>{t.page_back()}</a>
         </header>
         <div class={Notices} role="status" aria-live="polite">
             if let Some(error) = &said.error {
@@ -156,7 +205,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
                         <input type="hidden" name={SupportInput::FIELDS.check_kind} value={&recovery.action_kind}>
                         <input type="hidden" name={SupportInput::FIELDS.check_attempt} value={&recovery.attempt}>
                         <input type="hidden" name={SupportInput::FIELDS.check_hash} value={&recovery.hash}>
-                        <button type="submit" class={Button}>{t.attempt_check_status()}</button>
+                        <button type="submit" class={primary()}>{t.attempt_check_status()}</button>
                     </form>
                 </div>
             }
@@ -181,7 +230,24 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
                     None => { <p class={Muted}>{t.deadline_none()}</p> }
                 }
             }
-            <p>{&request.flow.automation_summary}</p>
+            // What the flow does by itself is about the other party's turn: the one who has to act
+            // is sent to what they do, and a case that is over has nothing left to happen.
+            match to_do(screen) {
+                Some(ToDo::Prompts) => {
+                    <p><a class={Link} href={SupportPromptsTitleId.fragment()}>{t.page_prompts_title()}</a></p>
+                }
+                Some(ToDo::Offer) => {
+                    <p><a class={Link} href={SupportActionsTitleId.fragment()}>{t.page_offer_title()}</a></p>
+                }
+                Some(ToDo::Respond) => {
+                    <p><a class={Link} href={SupportActionsTitleId.fragment()}>{t.page_response_title()}</a></p>
+                }
+                Some(ToDo::Review) => {
+                    <p><a class={Link} href={SupportActionsTitleId.fragment()}>{t.page_review_submit()}</a></p>
+                }
+                None if !over && !acts => { <p>{&request.flow.automation_summary}</p> }
+                None => { {()} }
+            }
         </section>
         <section class={Section} aria-labelledby="support-overview-title">
             <h2 id="support-overview-title" class={PartTitle}>{t.page_overview_title()}</h2>
@@ -222,7 +288,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
         </section>
         if !screen.prompts.is_empty() {
             <section class={Section} aria-labelledby="support-prompts-title">
-                <h2 id="support-prompts-title" class={PartTitle}>{t.page_prompts_title()}</h2>
+                <h2 id={SupportPromptsTitleId} class={PartTitle} tabindex="-1">{t.page_prompts_title()}</h2>
                 <p class={Muted}>{t.page_prompts_description()}</p>
                 for item in &screen.prompts {
                     <EvidencePrompt t={t} screen={screen} item={item} />
@@ -231,7 +297,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
         }
         if actions {
             <section class={Section} aria-labelledby="support-actions-title">
-                <h2 id="support-actions-title" class={PartTitle}>{t.page_actions_title()}</h2>
+                <h2 id={SupportActionsTitleId} class={PartTitle} tabindex="-1">{t.page_actions_title()}</h2>
                 if let Some(offer) = request.pending_offer.as_ref().filter(|_| screen.offer_decision) {
                     <OfferDecision t={t} screen={screen} offer={offer} />
                 }
@@ -244,7 +310,7 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, screen: &'a SupportScreen) -> im
                             <input type="hidden" name={SupportInput::FIELDS.intent} value="escalate">
                             <input type="hidden" name={SupportInput::FIELDS.account} value={&screen.account}>
                             {SubmitKey::field(SupportInput::FIELDS.attempt)}
-                            <button type="submit" class={(Button, Secondary)}>{t.page_review_submit()}</button>
+                            <button type="submit" class={outline()}>{t.page_review_submit()}</button>
                         </fieldset>
                     </form>
                 }
@@ -343,7 +409,7 @@ fn EvidencePrompt<'a>(t: SupportMsg, screen: &'a SupportScreen, item: &'a Suppor
                         <textarea name={f.summary} rows="3" required maxlength="4000">{summary}</textarea>
                     </label>
                     <div class={End}>
-                        <button type="submit" class={Button}>{t.page_evidence_submit()}</button>
+                        <button type="submit" class={primary()}>{t.page_evidence_submit()}</button>
                     </div>
                 </fieldset>
             </form>
@@ -400,7 +466,7 @@ fn ResponseForm<'a>(t: SupportMsg, screen: &'a SupportScreen) -> impl Render {
                     <textarea name={f.summary} rows="3" required maxlength="4000">{summary}</textarea>
                 </label>
                 <div class={End}>
-                    <button type="submit" class={Button}>{t.page_response_submit()}</button>
+                    <button type="submit" class={primary()}>{t.page_response_submit()}</button>
                 </div>
             </fieldset>
         </form>
@@ -438,7 +504,9 @@ fn OfferDecision<'a>(t: SupportMsg, screen: &'a SupportScreen, offer: &'a Suppor
                         <input type="hidden" name={f.account} value={&screen.account}>
                         <input type="hidden" name={f.offer_id} value={&offer.offer_id}>
                         {SubmitKey::field(f.attempt)}
-                        <button type="submit" class={Button}>{t.page_offer_accept()}</button>
+                        <button type="submit" class={primary()} aria-describedby={OfferAcceptAboutId}>
+                            {t.page_offer_accept()}
+                        </button>
                     </fieldset>
                 </form>
                 <form method="post" action={here()}>
@@ -447,10 +515,17 @@ fn OfferDecision<'a>(t: SupportMsg, screen: &'a SupportScreen, offer: &'a Suppor
                         <input type="hidden" name={f.account} value={&screen.account}>
                         <input type="hidden" name={f.offer_id} value={&offer.offer_id}>
                         {SubmitKey::field(f.attempt)}
-                        <button type="submit" class={(Button, Secondary)}>{t.page_offer_decline()}</button>
+                        <button type="submit" class={outline()} aria-describedby={OfferDeclineAboutId}>
+                            {t.page_offer_decline()}
+                        </button>
                     </fieldset>
                 </form>
             </div>
+            <p class={Muted}>
+                <span id={OfferAcceptAboutId}>{t.page_offer_accept_about()}</span>
+                " "
+                <span id={OfferDeclineAboutId}>{t.page_offer_decline_about()}</span>
+            </p>
         </div>
     }
 }
@@ -468,6 +543,7 @@ fn CancelForm<'a>(t: SupportMsg, screen: &'a SupportScreen) -> impl Render {
         >
             <fieldset class={Plain} disabled={!screen.writes()}>
                 <legend class={Strong}>{t.page_cancel_title()}</legend>
+                <p id={CancelAboutId} class={Muted}>{t.page_cancel_about()}</p>
                 <input type="hidden" name={f.intent} value="cancel">
                 <input type="hidden" name={f.account} value={&screen.account}>
                 {SubmitKey::field(f.attempt)}
@@ -476,7 +552,9 @@ fn CancelForm<'a>(t: SupportMsg, screen: &'a SupportScreen) -> impl Render {
                     <textarea name={f.reason} rows="2" required maxlength="4000">{reason}</textarea>
                 </label>
                 <div class={End}>
-                    <button type="submit" class={(Button, Danger)}>{t.page_cancel_submit()}</button>
+                    <button type="submit" class={destructive()} aria-describedby={CancelAboutId}>
+                        {t.page_cancel_submit()}
+                    </button>
                 </div>
             </fieldset>
         </form>

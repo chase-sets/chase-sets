@@ -17,6 +17,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    buttons::{outline, primary},
     numeric_value::MoneyDisplay,
     theme::gap_3,
     ui::{
@@ -115,12 +116,14 @@ struct Words {
 }
 
 impl Words {
-    fn of(t: SellCheckoutMsg, account: bool) -> Self {
+    /// A sale adds to the seller's balance; a payout is the transfer to their bank. So what a sale
+    /// comes to is "what you get" here, and the words about it are the pilot's.
+    fn of(t: SellCheckoutMsg, p: Pilot, account: bool) -> Self {
         if account {
             Words {
                 eyebrow: t.signed_eyebrow(),
                 title: t.signed_title(),
-                description: t.signed_description(),
+                description: p.sale_review_description(),
                 back_to_sell_list: t.signed_back_to_sell_list(),
                 review_sell_list: t.signed_review_sell_list(),
                 review_sale: t.signed_review_sale(),
@@ -131,7 +134,7 @@ impl Words {
                 summary_product_line: t.signed_summary_product_line(),
                 summary_ready: t.signed_summary_ready(),
                 summary_needs_review: t.signed_summary_needs_review(),
-                estimated_payout: t.signed_summary_estimated_payout(),
+                estimated_payout: p.sale_review_you_get(),
                 mobile_summary: t.signed_mobile_summary(),
                 contact_title: t.signed_contact_title(),
                 contact_description: t.signed_contact_description(),
@@ -157,9 +160,9 @@ impl Words {
                 label_prepaid: t.signed_label_prepaid(),
                 label_later: t.signed_label_later(),
                 terms_title: t.signed_terms_title(),
-                terms_description: t.signed_terms_description(),
-                terms_accept: t.signed_terms_accept(),
-                terms_accept_description: t.signed_terms_accept_description(),
+                terms_description: p.sale_review_terms(),
+                terms_accept: p.sale_review_accept(),
+                terms_accept_description: p.sale_review_accept_text(),
                 side_effect_boundary: t.signed_side_effect_boundary(),
             }
         } else {
@@ -177,7 +180,7 @@ impl Words {
                 summary_product_line: t.guest_summary_product_line(),
                 summary_ready: t.guest_summary_ready(),
                 summary_needs_review: t.guest_summary_needs_review(),
-                estimated_payout: t.guest_summary_estimated_payout(),
+                estimated_payout: p.sale_review_you_get(),
                 mobile_summary: t.guest_mobile_summary(),
                 contact_title: t.guest_contact_title(),
                 contact_description: t.guest_contact_description(),
@@ -273,7 +276,7 @@ fn refused(errors: &Errors, fields: &[&str]) -> bool {
 /// The page.
 #[component(css)]
 pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen: &'a Screen) -> impl Render {
-    let w = Words::of(t, screen.account);
+    let w = Words::of(t, p, screen.account);
     let total = estimated(t, screen.payout_cents());
     let blocked = screen.recovery.is_some() || screen.attempt.is_some();
     let quantity: u64 = screen.lines.iter().map(|l| l.quantity).sum();
@@ -291,8 +294,8 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                 }
             </div>
             <p class={Row}>
-                <a class={(Button, Secondary)} href={back}>{w.back_to_sell_list}</a>
-                <a class={(Button, Secondary)} href={url::ShippingSetup::PATH}>{t.shipping_setup()}</a>
+                <a class={outline()} href={back}>{w.back_to_sell_list}</a>
+                <a class={outline()} href={url::ShippingSetup::PATH}>{t.shipping_setup()}</a>
             </p>
         </header>
         if let Some(attempt) = &screen.attempt {
@@ -302,13 +305,13 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
             <div class={Banner} data-tone="warning" role="status">
                 <p class={Strong}>{recovery_title(t, screen.account, recovery)}</p>
                 <p>{recovery_description(t, screen.account, recovery)}</p>
-                <p><a class={Button} href={back}>{w.review_sell_list}</a></p>
+                <p><a class={primary()} href={back}>{w.review_sell_list}</a></p>
             </div>
         }
         <div class={Layout}>
             <div class={Main}>
                 <PhoneSummary title={w.mobile_summary} note={Some(count.as_str())} amount={&total}>
-                    <Summary t={t} w={w} screen={screen} total={&total} count={&count} />
+                    <Summary t={t} p={p} w={w} screen={screen} total={&total} count={&count} />
                 </PhoneSummary>
                 <form id={SellCheckoutFormId} class={Form} method="post" novalidate={false}>
                     <input type="hidden" name="sessionId" value={&screen.session_id}>
@@ -329,7 +332,7 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                         </div>
                     }
                     if screen.account {
-                        <AccountSections t={t} w={w} screen={screen} />
+                        <AccountSections t={t} p={p} w={w} screen={screen} />
                     } else {
                         <GuestSections t={t} w={w} screen={screen} />
                     }
@@ -368,19 +371,19 @@ pub fn SellCheckoutPage<'a>(t: SellCheckoutMsg, s: SellListMsg, p: Pilot, screen
                         }
                     </section>
                     <p class={(Row, Desktop)}>
-                        <button class={Button} type="submit" disabled={blocked}>{w.review_sale}</button>
-                        <a class={(Button, Secondary)} href={back}>{w.back_to_sell_list}</a>
+                        <button class={primary()} type="submit" disabled={blocked}>{w.review_sale}</button>
+                        <a class={outline()} href={back}>{w.back_to_sell_list}</a>
                     </p>
                 </form>
                 <div class={Dock}>
                     <p class={Total}><span class={Big}>{&total}</span> <span class={Hint}>{w.estimated_payout}</span></p>
-                    <button class={Button} type="submit" form={SellCheckoutFormId} disabled={blocked}>{w.review_sale}</button>
+                    <button class={primary()} type="submit" form={SellCheckoutFormId} disabled={blocked}>{w.review_sale}</button>
                 </div>
             </div>
             <aside class={Aside} aria-label={w.summary_title}>
                 <div class={Card}>
                     <h2 class={PartTitle}>{w.summary_title}</h2>
-                    <Summary t={t} w={w} screen={screen} total={&total} count={&count} />
+                    <Summary t={t} p={p} w={w} screen={screen} total={&total} count={&count} />
                 </div>
             </aside>
         </div>
@@ -418,16 +421,23 @@ fn AttemptBanner<'a>(s: SellListMsg, p: Pilot, screen: &'a Screen, attempt: &'a 
                 for (name, value) in &attempt.resend {
                     <input type="hidden" name={name} value={value}>
                 }
-                <button class={Button} type="submit">{s.attempt_retry()}</button>
+                <button class={primary()} type="submit">{s.attempt_retry()}</button>
             </form>
         </div>
     }
 }
 
-/// The sale summary (`SummaryPanel`): how many items and whether they are ready, each line, and the
-/// estimated payout.
+/// The sale summary (`SummaryPanel`): how many items and whether they are ready, each line with what
+/// it brings in this sale, and their sum, which is what the seller gets.
 #[component(css = SellCheckoutPage)]
-fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a MoneyDisplay, count: &'a str) -> impl Render {
+fn Summary<'a>(
+    t: SellCheckoutMsg,
+    p: Pilot,
+    w: Words,
+    screen: &'a Screen,
+    total: &'a MoneyDisplay,
+    count: &'a str,
+) -> impl Render {
     let reassurance = if screen.account { t.signed_summary_reassurance() } else { t.guest_summary_reassurance() };
     let ready = screen.readiness.as_ref().is_some_and(|r| r.status == "ready");
     let lists = screen.estimate.iter().flat_map(|e| &e.lines).any(|l| l.listing.is_some());
@@ -459,6 +469,12 @@ fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a Mone
                             "×" {line.quantity.to_string()}
                         </p>
                         <p class={Hint}>{if line.is_offer() { w.summary_selected_offer } else { w.summary_product_line }}</p>
+                        // The amount beside a line is for the units that sell now, which can be fewer than it holds.
+                        if let Some(sold) = estimate.map(|e| e.sale_quantity).filter(|sold| *sold > 0 && *sold < line.quantity) {
+                            <p class={Hint}>
+                                {p.sale_review_sells_now(crate::text::pilot::SaleReviewSellsNow { sold, total: line.quantity }).to_string()}
+                            </p>
+                        }
                         if let Some(listing) = estimate.and_then(|e| e.listing.as_ref()) {
                             if let Some(price) = platform::money::cents(&listing.price_amount) {
                                 <p class={Hint}>
@@ -489,7 +505,7 @@ fn Summary<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen, total: &'a Mone
 
 /// An account's sections: the saved rows, each folding its fields.
 #[component(css = SellCheckoutPage)]
-fn AccountSections<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen) -> impl Render {
+fn AccountSections<'a>(t: SellCheckoutMsg, p: Pilot, w: Words, screen: &'a Screen) -> impl Render {
     let v = &screen.values;
     let e = &screen.errors;
     let payout = screen.payout.clone().unwrap_or(Payout::Unavailable);
@@ -507,7 +523,7 @@ fn AccountSections<'a>(t: SellCheckoutMsg, w: Words, screen: &'a Screen) -> impl
         t.signed_contact_supporting_phone(&v.phone).to_string()
     };
     let (payout_label, payout_text) = match &payout {
-        Payout::Ready => (t.signed_payout_ready(), t.signed_payout_ready_description().to_owned()),
+        Payout::Ready => (t.signed_payout_ready(), p.sale_review_payout_ready().to_owned()),
         Payout::NeedsSetup { status, missing } => {
             let requirements = if missing.is_empty() { status.clone() } else { missing.join(", ") };
             (t.signed_payout_needs_setup(), t.signed_payout_needs_setup_description(&requirements).to_string())
@@ -818,11 +834,12 @@ fn FieldError<'a>(errors: &'a Errors, name: &'static str) -> impl Render {
 }
 
 /// What the saved confirmation is called and says: a sale only when an offer was accepted.
-pub fn confirmation_words(t: SellCheckoutMsg, confirmation: &SellListConfirmation) -> (&'static str, &'static str) {
+pub fn confirmation_words(t: SellCheckoutMsg, p: Pilot, confirmation: &SellListConfirmation) -> (&'static str, &'static str) {
     let summary = &confirmation.handoff_summary;
     match (summary.accepted_offer_count > 0, summary.published_listing_count > 0) {
-        (true, true) => (t.signed_confirmation_title(), t.signed_confirmation_both_description()),
-        (true, false) => (t.signed_confirmation_title(), t.signed_confirmation_description()),
+        // An accepted offer is an order its buyer has yet to pay for.
+        (true, true) => (t.signed_confirmation_title(), p.sale_review_confirmed_both()),
+        (true, false) => (t.signed_confirmation_title(), p.sale_review_confirmed_offers()),
         (false, true) => (t.signed_confirmation_listings_title(), t.signed_confirmation_listings_description()),
         (false, false) => (t.signed_confirmation_none_title(), t.signed_confirmation_none_description()),
     }
@@ -838,7 +855,7 @@ pub fn SellConfirmationPage<'a>(
     confirmation: &'a SellListConfirmation,
 ) -> impl Render {
     let summary = &confirmation.handoff_summary;
-    let (title, description) = confirmation_words(t, confirmation);
+    let (title, description) = confirmation_words(t, p, confirmation);
     let (sold, listed) = (summary.accepted_offer_count > 0, summary.published_listing_count > 0);
     // What the confirm did; a count of none is not a fact worth a row.
     let counts = [
@@ -858,21 +875,27 @@ pub fn SellConfirmationPage<'a>(
             <p class={Row}>
                 // Where what was confirmed goes on: a sale, else a listing, else the list it came from.
                 if sold {
-                    <a class={Button} href={<url::Sales as Route>::PATH}>{t.signed_view_committed_sales()}</a>
+                    <a class={primary()} href={<url::Sales as Route>::PATH}>{t.signed_view_committed_sales()}</a>
                 } else if listed {
-                    <a class={Button} href={<url::SellerListings as Route>::PATH}>{p.sell_list_view_listings()}</a>
+                    <a class={primary()} href={<url::SellerListings as Route>::PATH}>{p.sell_list_view_listings()}</a>
                 }
                 if sold || listed {
-                    <a class={(Button, Secondary)} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
+                    <a class={outline()} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
                 } else {
-                    <a class={Button} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
+                    <a class={primary()} href={url::SellList::PATH}>{t.signed_back_to_sell_list()}</a>
                 }
             </p>
         </header>
         <div class={Layout}>
             <div class={Main}>
                 <section class={(Card, Section)} aria-labelledby="sell-confirmation-lines">
-                    <h2 id="sell-confirmation-lines" class={PartTitle}>{s.page_latest_confirmation_line_outcomes()}</h2>
+                    <h2 id="sell-confirmation-lines" class={PartTitle}>
+                        if sold || listed {
+                            {s.page_latest_confirmation_line_outcomes()}
+                        } else {
+                            {p.sale_review_kept_items()}
+                        }
+                    </h2>
                     <ul class={Lines}>
                         for line in &summary.line_outcomes {
                             <li class={Line}>
@@ -907,7 +930,7 @@ pub fn SellConfirmationPage<'a>(
                     <section class={(Card, Section)} aria-labelledby="sell-confirmation-next">
                         <h2 id="sell-confirmation-next" class={PartTitle}>{t.signed_confirmation_label_title()}</h2>
                         if sold {
-                            <p>{t.signed_confirmation_label_description()}</p>
+                            <p>{p.sale_review_next()}</p>
                         }
                         if listed {
                             <p>{p.sell_list_listing_next()}</p>

@@ -5,7 +5,7 @@
 //! is chosen until the person chooses. Resolve this order first? is drawn by the server after a submit
 //! that needs it, its heading focused; Continue with feedback only needs its acknowledgement
 //! (`required`) and Go back does not (`formnovalidate`). The page's one script (`draft`) keeps the form
-//! in the tab's session storage when Open an order issue is followed and fills it again the next time
+//! in the tab's session storage when Report a problem is followed and fills it again the next time
 //! the form opens, and counts marketplace's resolution funnel events; without it the page works the same.
 use corten::{form::HintId, prelude::*};
 use platform::{
@@ -191,7 +191,7 @@ fn ReviewForm<'a>(t: ReviewsMsg, p: Pilot, screen: &'a OrderReviewScreen) -> imp
     }
 }
 
-/// Resolve this order first?: Open an order issue (or why one cannot be opened), for a buyer the review
+/// Resolve this order first?: Report a problem (or why one cannot be opened), for a buyer the review
 /// alone with its acknowledgement, and Go back.
 #[component(css = OrderReviewPage)]
 fn Resolve<'a>(t: ReviewsMsg, p: Pilot, screen: &'a OrderReviewScreen) -> impl Render {
