@@ -27,6 +27,9 @@ registers the group as `order-reserve`, off unless a worker selects it.
   or its hold. A repeated fact finds them and changes nothing.
 - What is available, and whether a cancelled order's hold is still active, is
   read from the item's and the holds' own streams, not from a read model.
+- An item's stock changes may carry a Channels label in place of the seller's
+  tenant, if they name the seller's account. Any other event of an item, and
+  every event of a hold, carries the seller's tenant.
 
 Everything one fact writes commits with its ledger row and checkpoint, or not at
 all. The incumbent registers this as a projection whose handler appends, not as a
@@ -113,6 +116,7 @@ through:
 - a fact that is no object, a hold time this port does not read, and their repair
 - the rejections, a retry that is still blocked, and ones that decide once the
   fact, the hold or the stock is right, with the fact deferred behind one
+- an item whose history carries a Channels label, and histories where it may not
 
 A replay reserves nothing twice: each request finds its receipt, or the
 reservation its own stream already resolved. A request that was never resolved is
