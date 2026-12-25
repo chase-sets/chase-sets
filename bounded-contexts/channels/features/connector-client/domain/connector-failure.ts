@@ -35,7 +35,9 @@ type ConnectorSuccess =
   | "read-public"
   /** TCGplayer answered a signed-in read and Chase Sets took the answer. */
   | "read"
-  /** Chase Sets accepted the result of finished work. */
+  /** Chase Sets accepted a finished export or order pull, which only read from TCGplayer. */
+  | "finished-read"
+  /** Chase Sets accepted the result of a finished change. */
   | "finished";
 export type ConnectorEvent = ConnectorSuccess | ConnectorFailureKind;
 
@@ -45,8 +47,15 @@ const ends: Readonly<Record<ConnectorSuccess, readonly ConnectorFailureKind[]>> 
   reported: ["result-not-confirmed"],
   "read-public": ["result-not-confirmed", "read-failed"],
   read: ["result-not-confirmed", "read-failed", "sign-in", "wrong-seller"],
+  "finished-read": connectorFailureKinds.filter((kind) => kind !== "change-not-confirmed"),
   finished: connectorFailureKinds,
 };
+
+/**
+ * Failures only the seller can settle. The others pass by themselves and are cleared sooner, so one of
+ * them never takes the place of one of these.
+ */
+const needsSeller: readonly ConnectorFailureKind[] = ["change-not-confirmed", "sign-in", "wrong-seller"];
 
 export type ConnectorFailure = Readonly<{
   kind: ConnectorFailureKind;
@@ -58,7 +67,10 @@ export type KeptConnectorFailure = ConnectorFailure & Readonly<{ connectionId: s
 const isFailure = (value: unknown): value is ConnectorFailureKind =>
   connectorFailureKinds.some((kind) => kind === value);
 
-/** The failure still standing after a run's events, in order: a later failure replaces it, and a success may end it. */
+/**
+ * The failure still standing after a run's events, in order: a later failure replaces it unless only the
+ * standing one needs the seller, and a success may end it.
+ */
 export function standingFailure(
   kept: KeptConnectorFailure | null,
   events: readonly ConnectorEvent[],
@@ -67,8 +79,10 @@ export function standingFailure(
 ): KeptConnectorFailure | null {
   let standing = kept?.connectionId === connectionId ? kept : null;
   for (const event of events) {
-    if (isFailure(event)) standing = { connectionId, kind: event, at };
-    else if (standing && ends[event].includes(standing.kind)) standing = null;
+    if (isFailure(event)) {
+      if (!standing || !needsSeller.includes(standing.kind) || needsSeller.includes(event))
+        standing = { connectionId, kind: event, at };
+    } else if (standing && ends[event].includes(standing.kind)) standing = null;
   }
   return standing;
 }
@@ -84,9 +98,20 @@ export function parseKeptFailure(value: unknown): KeptConnectorFailure | null {
   }
 }
 
+/** Finished work that only read from TCGplayer, so it proves nothing about an earlier change. */
+const finishedReads: readonly string[] = [
+  "live-export-complete",
+  "order-pull-complete",
+  "order-pull-gaps",
+  "order-pull-pending",
+  "continuation-required",
+];
+
 /** What an accepted report says about its work, or null when it neither finished nor failed. */
-export function reportEvent(outcomes: ExecutorResult["outcomes"]): "finished" | ConnectorFailureKind | null {
-  let finished = false;
+export function reportEvent(
+  outcomes: ExecutorResult["outcomes"],
+): "finished" | "finished-read" | ConnectorFailureKind | null {
+  let finished: "finished" | "finished-read" | null = null;
   let failure: ConnectorFailureKind | null = null;
   for (const { outcome } of outcomes) {
     if (outcome.kind === "outcome-unknown") return "change-not-confirmed";
@@ -105,9 +130,10 @@ export function reportEvent(outcomes: ExecutorResult["outcomes"]): "finished" | 
             ? "result-not-confirmed"
             : "read-failed";
     // Work handed back or held says nothing by itself. A hold has its own words.
-    else if (outcome.kind !== "abandoned" || outcome.reason === "staged-satisfied") finished = true;
+    else if (finishedReads.includes(outcome.kind)) finished ??= "finished-read";
+    else if (outcome.kind !== "abandoned" || outcome.reason === "staged-satisfied") finished = "finished";
   }
-  return failure ?? (finished ? "finished" : null);
+  return failure ?? finished;
 }
 
 /** The failure in a TCGplayer read's own closed answer. */

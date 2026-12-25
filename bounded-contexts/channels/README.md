@@ -144,8 +144,11 @@ no page content, credential or order. The toolbar title says it in words, and so
 does the platform build's popup. The next success of that sort ends it: any
 accepted request ends "Chase Sets couldn't be reached", while a failed
 TCGplayer read stays until TCGplayer answers one, and an unconfirmed change
-until later work finishes. Pausing hides it; pairing again and unpairing remove
-it. Recording one never asks TCGplayer or the platform for anything sooner.
+until a later change finishes; a finished export or order pull does not end it.
+Only one failure is kept. An unconfirmed change, a TCGplayer sign-in and a wrong
+seller account need the seller, so only another of those three replaces one.
+Pausing hides it; pairing again and unpairing remove it. Recording one never
+asks TCGplayer or the platform for anything sooner.
 Work whose preparation fails before anything is sent is reported `abandoned`
 at once, so the platform offers it again instead of waiting out its lease, and
 the rest of that wake asks for no more work of that kind. A change that may have reached

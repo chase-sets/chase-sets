@@ -194,6 +194,11 @@ export function createConnectorOperationCoordinator(transport: Ports) {
   // What a request to Chase Sets failed with, so it is told apart from an error of this extension's own.
   const unanswered = new WeakSet<object>();
   const isUnanswered = (error: unknown) => typeof error === "object" && error !== null && unanswered.has(error);
+  const platformRequest = (request: Request) =>
+    ports.request(request).catch((error: unknown) => {
+      if (typeof error === "object" && error !== null) unanswered.add(error);
+      throw error;
+    });
   // The kinds of work a run gave back because it could not be prepared. The rest of the run asks for no more of them.
   const handedBack = new WeakMap<CoordinatorInput, ReadonlySet<string>>();
   /** A point in time on both clocks. */
@@ -355,7 +360,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
     signal?: AbortSignal,
     headers: Readonly<Record<string, string>> = {},
   ) {
-    const sent = ports.request(
+    const response = await platformRequest(
       new Request(
         `${origin.origin}/channel-connector/oauth/connections/${encodeURIComponent(input.connectionId)}/${action === "heartbeat" ? "claim" : action}`,
         {
@@ -373,10 +378,6 @@ export function createConnectorOperationCoordinator(transport: Ports) {
         },
       ),
     );
-    const response = await sent.catch((error: unknown) => {
-      if (typeof error === "object" && error !== null) unanswered.add(error);
-      throw error;
-    });
     if (response.ok) input.observe?.("answered");
     const time = serverTime(response);
     if (time) platformClock = { time: Date.parse(time), received: mark() };
@@ -1377,7 +1378,7 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       executor.providerRequests === "tcgplayer-staged-import"
         ? await prepareStagedImportDispatch({
             ...stagedPorts,
-            request: ports.request,
+            request: platformRequest,
             provider: (signal, prepare, send) =>
               budget.run(input.connectionId, "readback", "publication", signal, send, prepare),
             providerOrigin: executor.providerOrigin,
@@ -2051,7 +2052,13 @@ export function createConnectorOperationCoordinator(transport: Ports) {
       if (error instanceof StagedImportDispatchError) {
         // An unconfirmed import was already said when it happened. It only keeps new work waiting here.
         if (error.code !== "staged-import-outcome-unknown")
-          input.observe?.(error.code === "staged-import-read-failed" ? "read-failed" : "stopped");
+          input.observe?.(
+            error.code === "staged-import-read-failed"
+              ? "read-failed"
+              : error.code === "staged-import-policy-unavailable"
+                ? "chase-sets-unavailable"
+                : "stopped",
+          );
         return { outcome: "unknown", refusal: error.code };
       }
       if (isUnanswered(error)) input.observe?.("chase-sets-unavailable");

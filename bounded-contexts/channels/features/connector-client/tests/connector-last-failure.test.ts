@@ -4,6 +4,7 @@ import { createConnectorOperationCoordinator } from "../domain/operation-coordin
 import type { ConnectorFailureKind } from "../domain/connector-failure";
 import { backgroundFixture } from "./connector-background-test-support";
 import { coordinatorFixture } from "./coordinator-test-support";
+import { floorFixture } from "./staged-import-floor-test-support";
 
 const instant = Date.parse("2026-10-07T12:00:00.000Z");
 const sessionKey = "channel-connector-last-failure";
@@ -202,6 +203,85 @@ describe("connector-last-failure", () => {
     expect(await failure()).toBeUndefined();
   });
 
+  it.each(
+    (["change-not-confirmed", "sign-in", "wrong-seller"] as const).flatMap((kind) =>
+      (["chase-sets-unavailable", "stopped", "result-not-confirmed"] as const).map((later) => [kind, later] as const),
+    ),
+  )("keeps %s when %s follows, and after Chase Sets answers again", async (kind, later) => {
+    const { f, b, at, wake, failure } = await connector();
+    const coordinate = vi.mocked(b.ports.transport.coordinate!);
+    coordinate.mockImplementationOnce(async (input) => {
+      input.observe?.(kind);
+      return { outcome: "unknown" };
+    });
+    await wake();
+    expect(await failure()).toEqual({ kind, at });
+    if (later === "chase-sets-unavailable") {
+      f.request.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await wake();
+    } else if (later === "stopped") {
+      coordinate.mockRejectedValueOnce(new Error("private failure detail"));
+      await expect(wake()).rejects.toThrow("private failure detail");
+    } else {
+      coordinate.mockImplementationOnce(async (input) => {
+        input.observe?.(later);
+        return { outcome: "unknown" };
+      });
+      await wake();
+    }
+    expect(await failure()).toEqual({ kind, at });
+    // An ordinary run that Chase Sets answers says nothing about TCGplayer.
+    await wake();
+    expect(await failure()).toEqual({ kind, at });
+  });
+
+  it("keeps an unconfirmed change when a later export or order pull completes", async () => {
+    const { reportEvent, standingFailure } = await import("../domain/connector-failure");
+    const at = "2026-10-07T12:00:00.000Z";
+    const after = (kind: ConnectorFailureKind, outcome: string) => {
+      const event = reportEvent([{ outcome: { kind: outcome } }] as unknown as Parameters<typeof reportEvent>[0]);
+      return standingFailure({ connectionId: "connection_A", kind, at }, event ? [event] : [], "connection_A", at);
+    };
+    for (const read of [
+      "live-export-complete",
+      "order-pull-complete",
+      "order-pull-gaps",
+      "order-pull-pending",
+      "continuation-required",
+    ]) {
+      expect(after("change-not-confirmed", read)).toMatchObject({ kind: "change-not-confirmed" });
+      for (const kind of ["work-not-started", "read-failed", "sign-in", "wrong-seller"] as const)
+        expect(after(kind, read)).toBeNull();
+    }
+    expect(after("change-not-confirmed", "applied")).toBeNull();
+  });
+
+  it.each([
+    ["refuses", async () => new Response(null, { status: 503 })],
+    ["cannot be reached for", async () => Promise.reject(new TypeError("Failed to fetch"))],
+  ])("says Chase Sets was unavailable when it %s the staged import policy", async (_name, answer) => {
+    const f = await floorFixture();
+    const platform = f.request.getMockImplementation()!;
+    f.request.mockImplementation(async (request) =>
+      request.url.includes("dispatch-policy") ? answer() : platform(request),
+    );
+    const events: string[] = [];
+    const run = createConnectorOperationCoordinator(f.ports);
+    expect((await run.coordinate({ ...f.input, observe: (event) => events.push(event) })).outcome).toBe("unknown");
+    expect(events.filter((event) => event !== "answered")).toEqual(["chase-sets-unavailable"]);
+    expect(f.dispatch).not.toHaveBeenCalled();
+    expect(f.starts).toEqual([]);
+  });
+
+  it("still says the extension stopped when its own staged import plan is refused", async () => {
+    const f = await floorFixture([600_001]);
+    const events: string[] = [];
+    const run = createConnectorOperationCoordinator(f.ports);
+    await run.coordinate({ ...f.input, observe: (event) => events.push(event) });
+    expect(events.filter((event) => event !== "answered")).toEqual(["stopped"]);
+    expect(f.policyReads).toEqual([]);
+  });
+
   it("keeps a TCGplayer read that failed through idle runs until TCGplayer answers one", async () => {
     const { f, at, wake, failure } = await connector("granted");
     const answer = f.request.getMockImplementation()!;
@@ -353,8 +433,23 @@ describe("connector-last-failure", () => {
     expect(left("read-public")).not.toContain("read-failed");
     expect(left("read")).toEqual(["chase-sets-unavailable", "stopped", "work-not-started", "change-not-confirmed"]);
     expect(left("finished")).toEqual([]);
+    expect(left("finished-read")).toEqual(["change-not-confirmed"]);
     // A failure of another connection is never carried over.
     expect(standingFailure({ connectionId: "connection_B", kind: "stopped", at }, [], "connection_A", at)).toBeNull();
+  });
+
+  it("lets only a failure that needs the seller replace one that does", async () => {
+    const { connectorFailureKinds, standingFailure } = await import("../domain/connector-failure");
+    const at = "2026-10-07T12:00:00.000Z";
+    const later = "2026-10-07T13:00:00.000Z";
+    const needsSeller: readonly ConnectorFailureKind[] = ["change-not-confirmed", "sign-in", "wrong-seller"];
+    for (const kind of connectorFailureKinds)
+      for (const next of connectorFailureKinds)
+        expect(standingFailure({ connectionId: "connection_A", kind, at }, [next], "connection_A", later)).toEqual(
+          needsSeller.includes(kind) && !needsSeller.includes(next)
+            ? { connectionId: "connection_A", kind, at }
+            : { connectionId: "connection_A", kind: next, at: later },
+        );
   });
 
   it("classifies what a report or a read says, and nothing else, from its closed answer", async () => {
@@ -365,8 +460,9 @@ describe("connector-last-failure", () => {
     expect(report({ kind: "applied" })).toBe("finished");
     expect(report({ kind: "rejected", code: "validation" })).toBe("finished");
     expect(report({ kind: "order-pull-complete" }, { kind: "abandoned", reason: "claimant-cancelled" })).toBe(
-      "finished",
+      "finished-read",
     );
+    expect(report({ kind: "live-export-complete" }, { kind: "applied" })).toBe("finished");
     expect(report({ kind: "abandoned", reason: "staged-satisfied" })).toBe("finished");
     // Work handed back, or held with its own words, neither failed nor finished.
     expect(report({ kind: "abandoned", reason: "claimant-cancelled" })).toBeNull();

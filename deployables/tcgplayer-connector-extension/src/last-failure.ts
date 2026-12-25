@@ -2,7 +2,8 @@ import type { ConnectorFailureKind } from "@chase-sets/channels/client";
 
 /** What the seller reads when the extension could not finish its last piece of work, in both builds. */
 export const lastFailureMessages: Readonly<Record<ConnectorFailureKind, string>> = {
-  "chase-sets-unavailable": "Chase Sets couldn't be reached, so no new work was picked up. It tries again by itself.",
+  "chase-sets-unavailable":
+    "Chase Sets couldn't be reached, so the extension's work is waiting. It tries again by itself.",
   stopped: "The extension ran into a problem and stopped before it finished. It tries again by itself.",
   "work-not-started":
     "The extension couldn't start its last piece of work, so it changed nothing on TCGplayer. It tries again by itself.",
