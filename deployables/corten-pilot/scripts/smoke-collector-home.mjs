@@ -251,9 +251,9 @@ async function checkOtherPages(width) {
         await expect(sums.getByRole("row", { name: /^You keep before shipping/ })).toContainText("$108.30");
         await expect(comparison.getByText("Pokémon (English and Japanese)", { exact: false })).toBeVisible();
         if (width < 640) {
-          const labels = await comparison.locator("tbody td").evaluateAll((cells) => [
-            ...new Set(cells.map((cell) => getComputedStyle(cell, "::before").content)),
-          ]);
+          const labels = await comparison
+            .locator("tbody td")
+            .evaluateAll((cells) => [...new Set(cells.map((cell) => getComputedStyle(cell, "::before").content))]);
           assert.deepEqual(labels, ['"Chase Sets"', '"eBay"'], "each stacked answer names its marketplace");
         }
       }
