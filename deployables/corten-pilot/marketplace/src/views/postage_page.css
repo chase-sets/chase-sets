@@ -131,6 +131,8 @@
      focused control. */
   .page:has(:focus-visible:not(.confirm *), .weigh :focus-visible) .confirm {
     position: static;
+    border-color: transparent;
+    box-shadow: none;
   }
   .confirm button {
     flex: 1;

@@ -312,7 +312,7 @@
 /* Finish: at the bottom of the screen on a phone, in the checklist from 64rem. */
 .footer {
   position: sticky;
-  bottom: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + var(--space-2));
+  bottom: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px));
   z-index: 1;
   display: grid;
   gap: var(--space-3);
@@ -338,7 +338,14 @@
   align-items: end;
 }
 .footer-row button {
-  flex: 1 1 10rem;
+  flex: 1 1 8rem;
+}
+/* Over the items the footer keeps to the count, the packages and Finish. The slip is in the details
+   below, and the note is still read with the button. */
+@media (width < 64rem) {
+  .footer .wider {
+    display: none;
+  }
 }
 .field {
   display: grid;
@@ -399,5 +406,7 @@
   .footer {
     position: static;
     margin: 0;
+    border-color: var(--color-border);
+    box-shadow: none;
   }
 }
