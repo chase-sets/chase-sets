@@ -26,6 +26,8 @@ pub enum Halt {
 pub enum Kind {
     Purchase,
     Void,
+    /// The void of a label that was bought and that its shipment never had.
+    Unused,
 }
 
 impl Kind {
@@ -34,6 +36,7 @@ impl Kind {
         match text {
             "purchase-usps-label" => Some(Self::Purchase),
             "void-label" => Some(Self::Void),
+            "orphan-label-void" => Some(Self::Unused),
             _ => None,
         }
     }
@@ -63,6 +66,26 @@ impl Standing {
 
 pub type Event = (&'static str, Value);
 
+/// What the carrier calls a label it sold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sold<'a> {
+    pub shipment: &'a str,
+    pub label: &'a str,
+    pub tracking: &'a str,
+}
+
+impl<'a> Sold<'a> {
+    /// From a purchase's stored answer or an unused label's void, which name it alike.
+    pub fn read(of: &'a Value) -> Option<Self> {
+        let named = |field: &str| of.get(field).and_then(Value::as_str);
+        Some(Self {
+            shipment: named("providerShipmentId")?,
+            label: named("providerLabelId")?,
+            tracking: named("trackingIdentifier")?,
+        })
+    }
+}
+
 /// The members of `FulfillmentShipmentState` a postage operation reads.
 #[derive(Debug, Clone)]
 pub struct Shipment {
@@ -72,7 +95,9 @@ pub struct Shipment {
     origin: Option<Value>,
     destination: Option<Value>,
     packed: bool,
-    /// The label it has, or had last.
+    /// The provider's shipment of the label it has, or had last.
+    parcel: Option<String>,
+    /// That label.
     label: Option<String>,
     /// Every label it ever had.
     labels: Vec<String>,
@@ -94,6 +119,7 @@ impl Shipment {
             origin: None,
             destination: None,
             packed: false,
+            parcel: None,
             label: None,
             labels: Vec::new(),
             tracking: None,
@@ -119,6 +145,7 @@ impl Shipment {
             "fulfillment.shipment.packing-started" => self.packed = false,
             "fulfillment.shipment.package-prepared" => self.packed = true,
             ATTACHED => {
+                self.parcel = text("postageProviderShipmentId").map(str::to_owned);
                 self.label = text("postageProviderLabelId").map(str::to_owned);
                 self.tracking = text("trackingIdentifier").map(str::to_owned);
                 self.standing = Standing::Purchased;
@@ -163,6 +190,8 @@ impl Shipment {
                 let label = voided_label(request, label)?;
                 self.void_events(label, "submitted", None, None).map(drop)
             }
+            // It never had that label.
+            Kind::Unused => Ok(()),
         }
     }
 
@@ -174,22 +203,40 @@ impl Shipment {
             .ok_or(Halt::Refused)
     }
 
+    /// Whether it has this label, or had it and gave it up itself (`shipmentKnowsLabel`).
+    /// The provider's shipment names a label for certain. The other two are for labels
+    /// recorded without it, or replaced since.
+    pub fn knows(&self, sold: &Sold<'_>) -> bool {
+        let plain = |tracking: &str| -> String {
+            let kept = tracking.chars().filter(|c| !js::is_whitespace(*c));
+            kept.collect::<String>().to_uppercase()
+        };
+        let tracking = plain(sold.tracking);
+        self.parcel.as_deref() == Some(sold.shipment)
+            || self.label.as_deref() == Some(sold.label)
+            || self.labels.iter().any(|own| own == sold.label)
+            || (!tracking.is_empty()
+                && self.tracking.as_deref().map(plain).as_ref() == Some(&tracking))
+    }
+
     /// What a bought label records, from the answer stored with its operation, and when
-    /// it was bought. Nothing for a label the shipment already has.
-    pub fn attach(&self, request: &Value, bought: &Value) -> Result<(Vec<Event>, String), Halt> {
-        let named = |field: &str| bought.get(field).and_then(Value::as_str);
-        let (Some(label), Some(_), Some(tracking), Some(at)) = (
-            named("providerLabelId"),
-            named("providerShipmentId"),
-            named("trackingIdentifier"),
-            named("purchasedAt"),
-        ) else {
+    /// it was bought. No event for a label the shipment knows, and None for one that it
+    /// does not know and no longer takes.
+    pub fn attach(
+        &self,
+        request: &Value,
+        bought: &Value,
+    ) -> Result<Option<(Vec<Event>, String)>, Halt> {
+        let at = bought.get("purchasedAt").and_then(Value::as_str);
+        let (Some(sold), Some(at)) = (Sold::read(bought), at) else {
             return Err(Halt::Poisoned);
         };
-        if self.label.as_deref() == Some(label) || self.tracking.as_deref() == Some(tracking) {
-            return Ok((Vec::new(), at.to_owned()));
+        if self.knows(&sold) {
+            return Ok(Some((Vec::new(), at.to_owned())));
         }
-        self.awaits_label()?;
+        if self.awaits_label().is_err() {
+            return Ok(None);
+        }
         let required = |field: &str| required(bought.get(field));
         let optional = |field: &str| optional(bought.get(field));
         let amount = bought.get("postageAmountCents");
@@ -215,7 +262,7 @@ impl Shipment {
             "addressOverrideAudit": self.override_audit(request)?,
             "attachedAt": iso(bought.get("purchasedAt"))?,
         });
-        Ok((vec![(ATTACHED, event)], at.to_owned()))
+        Ok(Some((vec![(ATTACHED, event)], at.to_owned())))
     }
 
     /// What a purchase that bought nothing records (`RecordShipmentLabelPurchaseFailed`):

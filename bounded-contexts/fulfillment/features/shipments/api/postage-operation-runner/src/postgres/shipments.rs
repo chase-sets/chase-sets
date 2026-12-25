@@ -1,11 +1,11 @@
 //! `fulfillment.postage-operation-reconciliation`: a shipment's own label purchases and
 //! voids that their request left unfinished.
-use super::{CLAIM, FULFILLMENT};
+use super::{CLAIM, FULFILLMENT, REJECTED, release};
 use crate::{
     PROVIDER,
-    shipment::{Halt, Kind, Shipment},
+    shipment::{Halt, Kind, Shipment, Sold},
 };
-use chase_sets_easypost::{EasyPost, Label, Order, Refusal, Unsold};
+use chase_sets_easypost::{EasyPost, Label, Order, Refusal, RefundStatus, Unsold};
 use chase_sets_fulfillment_order_source_runner::{postgres::one_tenant, shipment::stream};
 use chase_sets_projection_runner::{
     js,
@@ -28,7 +28,8 @@ const BATCH: i64 = 100;
 /// No operation the carrier may be asked to sell or void for starts later in a pass than
 /// this.
 pub(crate) const STARTING: Duration = Duration::from_secs(3);
-/// Nor does a look for the label of an unknown purchase start later than this.
+/// Nor does a look for the label of an unknown purchase start later than this, or a
+/// request to take back a label nobody used.
 pub(crate) const LOOKING: Duration = Duration::from_secs(10);
 /// What a look found is stored no later than this. A pass that is later has a slow
 /// database, and leaves it to the next one, which looks again.
@@ -71,9 +72,11 @@ pub(crate) const STALE: &str =
     "SELECT operation.operation_id, operation.tenant_id, operation.subject_id, operation.status = 'ambiguous'
      FROM fulfillment_postage_label_operations AS operation
      WHERE (operation.status IN ('reserved', 'invoking', 'provider-succeeded')
-         OR (operation.status = 'ambiguous' AND operation.operation_kind = 'purchase-usps-label'
-       AND operation.provider_name = $2 AND operation.provider_mode = $3
-       AND operation.provider_idempotency_key <> ''))
+         OR (operation.status = 'ambiguous'
+             AND operation.operation_kind IN ('purchase-usps-label', 'orphan-label-void')
+             AND (operation.operation_kind = 'orphan-label-void'
+               OR (operation.provider_name = $2 AND operation.provider_mode = $3
+                 AND operation.provider_idempotency_key <> ''))))
        AND operation.subject_kind = 'shipment'
        AND EXISTS (
     SELECT 1 FROM fulfillment_shipment_tenant_resolutions AS authority
@@ -86,11 +89,13 @@ pub(crate) const STALE: &str =
      ORDER BY operation.status = 'ambiguous', CASE WHEN operation.status = 'ambiguous' THEN random() END,
        operation.updated_at ASC, operation.operation_id ASC
      LIMIT $1";
-/// `findPostageOperationByLocator`, and whether a purchase whose outcome is unknown is past
-/// `unknownPurchaseWaitMs`.
+/// `findPostageOperationByLocator`, whether a purchase whose outcome is unknown is past
+/// `unknownPurchaseWaitMs`, and whether another account's void is past
+/// `replacedAccountWaitMs`.
 pub(crate) const FIND: &str = "SELECT operation_kind, seller_account_id, status, lifecycle_generation, provider_name,
        provider_mode, provider_idempotency_key, provider_label_id, request_json, provider_result_json,
-       operation.updated_at <= now() - interval '30 minutes'
+       operation.updated_at <= now() - interval '30 minutes',
+       operation.updated_at <= now() - interval '48 hours'
      FROM fulfillment_postage_label_operations AS operation
      WHERE operation.operation_id = $1
        AND operation.tenant_id = $2
@@ -103,10 +108,11 @@ pub(crate) const FIND: &str = "SELECT operation_kind, seller_account_id, status,
       AND authority.tenant_id = operation.tenant_id
       AND authority.seller_account_id = operation.seller_account_id
   )";
-/// `expireInvokingPostageOperation`
+/// `expireInvokingPostageOperation`, with the worker's time. Whoever reads an operation's
+/// time keeps no more than its milliseconds, and finds it again only by the same.
 pub(crate) const EXPIRE: &str = "UPDATE fulfillment_postage_label_operations
      SET status = 'ambiguous', closed_reason = 'invocation-outcome-unknown',
-         claim_token = NULL, claim_expires_at = NULL, updated_at = now()
+         claim_token = NULL, claim_expires_at = NULL, updated_at = $3::text::timestamptz
      WHERE operation_id = $1 AND tenant_id = $2 AND status = 'invoking' AND claim_expires_at <= now()";
 /// `transitionPostageOperation`
 pub(crate) const MOVE: &str = "UPDATE fulfillment_postage_label_operations
@@ -121,6 +127,34 @@ pub(crate) const MOVE: &str = "UPDATE fulfillment_postage_label_operations
          updated_at = $5::text::timestamptz
      WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3
        AND lifecycle_generation = $4 AND claim_expires_at > $5::text::timestamptz AND status = $14";
+/// `voidUnusedPurchasedLabel`, which works out the names the incumbent computes beforehand
+/// (`opaqueProviderKey` is the last).
+pub(crate) const VOID_UNUSED: &str = r"WITH closed AS (
+       UPDATE fulfillment_postage_label_operations
+       SET status = 'failed-safe', closed_reason = 'label-voided', completed_at = $5::text::timestamptz, updated_at = $5::text::timestamptz
+       WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3
+         AND lifecycle_generation = $4 AND claim_expires_at > $5::text::timestamptz
+         AND operation_kind = 'purchase-usps-label' AND status = 'provider-succeeded'
+       RETURNING subject_kind, subject_id, tenant_id, seller_account_id, provider_name, provider_mode
+     ), digested AS (
+       SELECT *, encode(sha256(convert_to(E'unused-label-void/v1\n' || provider_name || E'\n' || provider_mode
+         || E'\n' || $6::text, 'UTF8')), 'hex') AS digest FROM closed
+     ), named AS (
+       SELECT *, 'cs_ful_' || translate(rtrim(encode(sha256(convert_to(E'postage-provider/v1\n' || digest, 'UTF8')),
+         'base64'), '='), '+/', '-_') AS provider_key FROM digested
+     )
+     INSERT INTO fulfillment_postage_label_operations (
+       operation_key, operation_id, operation_kind, subject_kind, subject_id, tenant_id, seller_account_id,
+       key_digest, request_hash, target_key, provider_name, provider_mode, idempotency_key,
+       provider_idempotency_key, provider_shipment_id, provider_label_id, tracking_identifier,
+       request_json, status, lifecycle_generation, provider_invoked, created_at, updated_at
+     ) SELECT 'postage-operation/v1:' || tenant_id || ':' || seller_account_id || ':' || digest,
+       'pop_' || gen_random_uuid()::text, 'orphan-label-void', subject_kind, subject_id, tenant_id, seller_account_id,
+       digest, digest, 'void:' || $6::text, provider_name, provider_mode, provider_key, provider_key,
+       $6::text, $7::text, $8::text, $9::text::jsonb, 'reserved', 0, false, $5::text::timestamptz, $5::text::timestamptz
+       FROM named
+     ON CONFLICT DO NOTHING
+     RETURNING operation_id";
 /// `quarantineShipmentTenantBinding`
 pub(crate) const QUARANTINE: &str = "UPDATE fulfillment_shipment_tenant_resolutions
      SET status = 'quarantined', tenant_id = NULL, seller_account_id = NULL,
@@ -140,6 +174,8 @@ pub(crate) const MISMATCH: &str = "postage-operation-authority-mismatch";
 /// Why a reservation is closed before it reaches the carrier.
 pub(crate) const ACCOUNT_CHANGED: &str = "postage-account-changed";
 pub(crate) const NOT_TAKEN: &str = "shipment-refuses-postage-operation";
+/// Why the void of an unused label is closed when its shipment has the label after all.
+pub(crate) const IN_USE: &str = "label-in-use";
 /// Why a purchase that bought nothing is closed: it failed before the label was asked for,
 /// or the carrier holds no label for it.
 pub(crate) const BEFORE_BUYING: &str = "refused-before-buying";
@@ -217,6 +253,9 @@ struct Operation {
     answer: Option<Value>,
     /// Untouched for so long that no answer is still on its way.
     overdue: bool,
+    /// Untouched for so long that its account, when another is asked now, is not coming
+    /// back.
+    forsaken: bool,
 }
 
 impl Operation {
@@ -258,11 +297,29 @@ enum Next<'a> {
     Look(Operation),
     /// Its stored answer is to be recorded on the shipment.
     Record(Claim<'a>),
+    /// The purchase is closed, and the void of its label is to be asked for.
+    Unused(Locator),
 }
 
 /// Takes one operation as far as it goes (`reconcilePostageOperationLocator`). True when
 /// that applied or closed it.
 async fn settle(steps: &mut Steps<'_>, easypost: &EasyPost, of: &Locator) -> Result<bool, Fault> {
+    let mut next = advance(steps, easypost, of).await?;
+    if let Next::Unused(void) = next {
+        // One there is no time for is reserved, and a later pass comes to it.
+        if steps.elapsed() < LOOKING {
+            advance(steps, easypost, &void).await?.left()?;
+        }
+        next = Next::Done;
+    }
+    next.left()
+}
+
+async fn advance<'a>(
+    steps: &mut Steps<'_>,
+    easypost: &EasyPost,
+    of: &'a Locator,
+) -> Result<Next<'a>, Fault> {
     let at = now()?;
     let asked_by = Instant::now() + ASKING.saturating_sub(steps.elapsed());
     let taken = steps.on(FULFILLMENT, async |handler: &mut Handler<'_>| {
@@ -285,10 +342,17 @@ async fn settle(steps: &mut Steps<'_>, easypost: &EasyPost, of: &Locator) -> Res
         });
         next = recorded.await?;
     }
-    match next {
-        Next::Done => Ok(true),
-        Next::Left(code) => Err(Fault::Failed(code.into())),
-        Next::Nothing | Next::Ask(_) | Next::Look(_) | Next::Record(_) => Ok(false),
+    Ok(next)
+}
+
+impl Next<'_> {
+    /// Whether an operation that went as far as it goes is applied or closed.
+    fn left(self) -> Result<bool, Fault> {
+        match self {
+            Self::Done => Ok(true),
+            Self::Left(code) => Err(Fault::Failed(code.into())),
+            _ => Ok(false),
+        }
     }
 }
 
@@ -311,12 +375,16 @@ async fn take<'a>(
     if operation.status == INVOKING {
         let expire = handler.prepare(EXPIRE).await?;
         let expired = handler
-            .execute(&expire, &[&of.operation, &of.tenant])
+            .execute(&expire, &[&of.operation, &of.tenant, &at])
             .await?;
         return Ok(match expired {
             0 => Next::Nothing,
             _ => Next::Left(UNKNOWN),
         });
+    }
+    let unused = Kind::named(&operation.kind) == Some(Kind::Unused);
+    if unused && [RESERVED, AMBIGUOUS].contains(&operation.status.as_str()) {
+        return take_unused(handler, easypost, of, &shipment, operation, at).await;
     }
     if operation.status == AMBIGUOUS {
         let named = operation.key.as_deref().is_some_and(|key| !key.is_empty());
@@ -374,6 +442,42 @@ async fn take<'a>(
     )
 }
 
+/// Claims the void of a label its shipment never used, unless nobody is to ask for it
+/// (the first half of `settleUnusedLabelVoid`). An unknown one is asked for like any
+/// other, since the carrier says how a refund stands before it is asked for one.
+async fn take_unused<'a>(
+    handler: &Handler<'_>,
+    easypost: &EasyPost,
+    of: &'a Locator,
+    shipment: &Shipment,
+    operation: Operation,
+    at: &str,
+) -> Result<Next<'a>, Error> {
+    let own = operation.is_of(easypost);
+    // A claim would start the wait for its account again.
+    if !own && !operation.forsaken {
+        return Ok(Next::Nothing);
+    }
+    let Some(known) = Sold::read(&operation.request).map(|sold| shipment.knows(&sold)) else {
+        return Ok(Next::Left("request-unreadable"));
+    };
+    let Some(claim) = hold(handler, of, Kind::Unused, operation, at).await? else {
+        return Ok(Next::Nothing);
+    };
+    let why = match (known, own) {
+        (true, _) => IN_USE,
+        (false, false) => ACCOUNT_CHANGED,
+        (false, true) => return Ok(Next::Ask(claim)),
+    };
+    let to = Move {
+        why: Some(why),
+        completed: Some(at),
+        ..Move::to(FAILED)
+    };
+    let closed = go(handler, &claim, &claim.operation.status, to, at).await?;
+    Ok(if closed { Next::Done } else { Next::Nothing })
+}
+
 /// Claims an operation as it was read. None when another request has it, or moved it.
 async fn hold<'a>(
     handler: &Handler<'_>,
@@ -422,6 +526,7 @@ async fn ask<'a>(
     let answer = match claim.kind {
         Kind::Purchase => purchase(easypost, &claim.operation).await,
         Kind::Void => void(easypost, &claim.operation).await,
+        Kind::Unused => return give_back(steps, easypost, claim).await,
     };
     let at = now()?;
     let answer = match answer {
@@ -451,6 +556,51 @@ async fn ask<'a>(
     }
     claim.answered(answer);
     Ok(Next::Record(claim))
+}
+
+/// Asks the carrier to take back a label nobody used, and records what it said (the
+/// second half of `settleUnusedLabelVoid`). Without an answer the void stays as it was
+/// for a later pass, which asks for nothing twice.
+async fn give_back<'a>(
+    steps: &mut Steps<'_>,
+    easypost: &EasyPost,
+    claim: Claim<'a>,
+) -> Result<Next<'a>, Fault> {
+    let operation = &claim.operation;
+    let label = Sold::read(&operation.request)
+        .ok_or_else(|| Fault::Failed("request-unreadable".into()))?;
+    let refund = easypost.refund(label.shipment).await;
+    let at = now()?;
+    let refund = match refund {
+        Ok(refund) => refund,
+        Err(error) => {
+            let Claim { of, token, .. } = &claim;
+            let held = (&*of.operation, &*of.tenant, &**token, operation.generation);
+            release(steps, held, &at).await?;
+            return Err(Fault::Failed(error.code()));
+        }
+    };
+    let refused = refund.status == RefundStatus::Rejected;
+    let result = js::stringify(&json!({
+        "refundStatus": refund.status.as_str(),
+        "refundReference": refund.reference,
+        "voidedAt": at,
+    }));
+    let to = Move {
+        invoked: Some(true),
+        result: Some(&result),
+        why: refused.then_some(REJECTED),
+        completed: Some(&at),
+        ..Move::to(if refused { FAILED } else { APPLIED })
+    };
+    let storing = async |handler: &mut Handler<'_>| {
+        go(handler, &claim, &operation.status, to, &at).await
+    };
+    Ok(if persist(steps, storing).await? {
+        Next::Done
+    } else {
+        Next::Nothing
+    })
 }
 
 /// Finds out what became of a purchase whose answer never came, by the label the carrier
@@ -608,7 +758,7 @@ impl Answer {
     fn at(mut self, kind: Kind, at: &str) -> Self {
         let when = match kind {
             Kind::Purchase => "purchasedAt",
-            Kind::Void => "voidedAt",
+            Kind::Void | Kind::Unused => "voidedAt",
         };
         self.result[when] = at.into();
         self
@@ -670,7 +820,8 @@ async fn void(easypost: &EasyPost, operation: &Operation) -> Result<Answer, Lost
 }
 
 /// Records a stored answer on the shipment and applies the operation with it
-/// (`finalizeAuthoritativePostageOperation`), or does neither.
+/// (`finalizeAuthoritativePostageOperation`), or does neither. A label the shipment has
+/// no use for is not recorded: its purchase is closed and its void reserved.
 async fn record<'a>(
     handler: &mut Handler<'_>,
     claim: &Claim<'a>,
@@ -687,9 +838,13 @@ async fn record<'a>(
     };
     let (shipment, request) = (&loaded.shipment, &operation.request);
     let decided = match claim.kind {
-        Kind::Purchase => shipment
-            .attach(request, answer)
-            .map(|(events, bought)| (events, Some(bought))),
+        Kind::Purchase => match shipment.attach(request, answer) {
+            Ok(None) => return void_unused(handler, claim, answer, at).await,
+            Ok(Some((events, bought))) => Ok((events, Some(bought))),
+            Err(halt) => Err(halt),
+        },
+        // One an older worker had voided the general way.
+        Kind::Unused => Ok((Vec::new(), Some(at.to_owned()))),
         Kind::Void => {
             let voided = answer.get("voidedAt").and_then(Value::as_str);
             shipment
@@ -718,6 +873,51 @@ async fn record<'a>(
         .append(&context, &stream(&of.shipment), loaded.version, &events)
         .await?;
     Ok(Next::Done)
+}
+
+/// Closes a purchase whose shipment does not take its label and reserves the one void that
+/// label can have.
+async fn void_unused<'a>(
+    handler: &Handler<'_>,
+    claim: &Claim<'a>,
+    answer: &Value,
+    at: &str,
+) -> Result<Next<'a>, Error> {
+    let Claim { of, operation, .. } = claim;
+    let sold = Sold::read(answer).ok_or(Error::State)?;
+    let request = js::stringify(&json!({
+        "purchaseOperationId": of.operation,
+        "providerShipmentId": sold.shipment,
+        "providerLabelId": sold.label,
+        "trackingIdentifier": sold.tracking,
+    }));
+    let reserve = handler.prepare(VOID_UNUSED).await?;
+    let rows = handler
+        .query(
+            &reserve,
+            &[
+                &of.operation,
+                &of.tenant,
+                &claim.token,
+                &operation.generation,
+                &at,
+                &sold.shipment,
+                &sold.label,
+                &sold.tracking,
+                &request,
+            ],
+        )
+        .await?;
+    // The claim lapsed, or the label's void was there before.
+    let Some(row) = rows.first() else {
+        return Ok(Next::Nothing);
+    };
+    Ok(Next::Unused(Locator {
+        operation: row.try_get(0).map_err(|_| Error::State)?,
+        tenant: of.tenant.clone(),
+        shipment: of.shipment.clone(),
+        unknown: false,
+    }))
 }
 
 fn context(of: &Locator, operation: &Operation) -> Context {
@@ -755,6 +955,7 @@ async fn find(handler: &Handler<'_>, of: &Locator) -> Result<Option<Operation>, 
         request: row.try_get(8).map_err(|_| Error::State)?,
         answer: row.try_get(9).map_err(|_| Error::State)?,
         overdue: row.try_get(10).map_err(|_| Error::State)?,
+        forsaken: row.try_get(11).map_err(|_| Error::State)?,
     }))
 }
 

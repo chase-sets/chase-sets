@@ -142,7 +142,7 @@ fn the_entries_and_words_are_the_incumbent_s() {
 
 mod shipment {
     use super::{AT, fact};
-    use crate::shipment::{ATTACHED, Halt, Kind, REFUND, Shipment, UNBOUGHT, VOIDED};
+    use crate::shipment::{ATTACHED, Halt, Kind, REFUND, Shipment, Sold, UNBOUGHT, VOIDED};
     use chase_sets_projection_runner::Fact;
     use serde_json::{Value, json};
 
@@ -276,19 +276,23 @@ mod shipment {
         let request = json!({ "addressOverride": null });
         let attach = |history: &[Fact], bought: &Value| fold(history).attach(&request, bought);
         let events = vec![(ATTACHED, attached(Value::Null))];
-        assert_eq!(attach(&packed(), &bought()), Ok((events, AT.to_owned())));
-        // The label it already has, by its own ID or its tracking number.
-        for (field, value) in [
-            ("providerLabelId", json!("pl_2")),
-            ("trackingIdentifier", json!("another")),
-        ] {
-            let own = json!({ "postageProviderLabelId": "pl_1", "trackingIdentifier": "9400" });
-            let mut same = bought();
-            same[field] = value;
-            let has = with(packed(), ATTACHED, own);
-            assert_eq!(attach(&has, &same), Ok((vec![], AT.to_owned())), "{field}");
+        let whole = Ok(Some((events, AT.to_owned())));
+        assert_eq!(attach(&packed(), &bought()), whole);
+        // A label it knows is no news, whatever became of the shipment.
+        let own = json!({ "postageProviderLabelId": "pl_1", "trackingIdentifier": "9400" });
+        let has = with(packed(), ATTACHED, own);
+        let sent = with(has.clone(), "fulfillment.shipment.dispatched", json!({}));
+        for history in [has, sent] {
+            assert_eq!(
+                attach(&history, &bought()),
+                Ok(Some((vec![], AT.to_owned())))
+            );
         }
-        assert_eq!(attach(&labelled("pl_0"), &bought()), Err(Halt::Refused));
+        // One it does not know and no longer takes is not recorded at all.
+        let cancelled = with(packed(), "fulfillment.shipment.cancelled", json!({}));
+        for history in [labelled("pl_0"), cancelled] {
+            assert_eq!(attach(&history, &bought()), Ok(None));
+        }
         for field in [
             "providerLabelId",
             "providerShipmentId",
@@ -311,6 +315,49 @@ mod shipment {
             let mut wrong = bought();
             wrong[field] = value;
             assert_eq!(attach(&packed(), &wrong), Err(Halt::Refused), "{field}");
+        }
+    }
+
+    #[test]
+    fn a_label_is_known_by_its_shipment_its_id_or_its_tracking_number() {
+        let label = |shipment, label, tracking| {
+            json!({
+                "postageProviderShipmentId": shipment, "postageProviderLabelId": label,
+                "trackingIdentifier": tracking,
+            })
+        };
+        let sold = |shipment, label, tracking| Sold {
+            shipment,
+            label,
+            tracking,
+        };
+        let first = with(packed(), ATTACHED, label("shp_1", "pl_1", " 94 00 ab"));
+        let voided = json!({ "refundStatus": "submitted", "refundReference": null });
+        let second = with(first.clone(), VOIDED, voided);
+        let second = with(second, ATTACHED, label("shp_2", "pl_2", "9500"));
+        let (first, second) = (fold(&first), fold(&second));
+        for known in [
+            sold("shp_1", "pl_9", "9"),
+            sold("shp_9", "pl_1", "9"),
+            sold("shp_9", "pl_9", "9400\u{a0}AB"),
+        ] {
+            assert!(first.knows(&known), "{known:?}");
+        }
+        assert!(!first.knows(&sold("shp_9", "pl_9", "9")));
+        // An earlier label is known by its own ID alone.
+        assert!(second.knows(&sold("shp_1", "pl_1", "9400AB")));
+        assert!(!second.knows(&sold("shp_1", "pl_9", "9400AB")));
+        // No number is not the same number.
+        let blank = fold(&with(packed(), ATTACHED, label("shp_1", "pl_1", " ")));
+        assert!(!blank.knows(&sold("shp_9", "pl_9", " ")));
+        assert!(!fold(&packed()).knows(&sold("shp_1", "pl_1", "9400AB")));
+
+        let bought = bought();
+        assert_eq!(Sold::read(&bought), Some(sold("shp_e", "pl_1", "9400")));
+        for field in ["providerShipmentId", "providerLabelId", "trackingIdentifier"] {
+            let mut lacks = bought.clone();
+            lacks[field] = Value::Null;
+            assert_eq!(Sold::read(&lacks), None, "{field}");
         }
     }
 
@@ -360,7 +407,7 @@ mod shipment {
             });
             let events = vec![(ATTACHED, attached(audit))];
             let attached = shipment.attach(&given(side), &bought());
-            assert_eq!(attached, Ok((events, AT.to_owned())), "{side}");
+            assert_eq!(attached, Ok(Some((events, AT.to_owned()))), "{side}");
         }
         let mut lacks = given("both");
         lacks["recipient"] = Value::Null;
@@ -461,7 +508,9 @@ mod shipment {
         assert_eq!(voids(&label, &Value::Null, None), Err(Halt::Refused));
         assert_eq!(Kind::named("purchase-usps-label"), Some(Kind::Purchase));
         assert_eq!(Kind::named("void-label"), Some(Kind::Void));
+        assert_eq!(Kind::named("orphan-label-void"), Some(Kind::Unused));
         assert_eq!(Kind::named("purchase-return-label"), None);
+        assert_eq!(fold(&packed()).takes(Kind::Unused, &json!({}), None), Ok(()));
     }
 }
 
@@ -481,6 +530,15 @@ mod sql {
         &sql[sql.find(word).unwrap()..]
     }
 
+    /// The incumbent's statement writes the database's time, and this job its own.
+    fn timed(sql: &str) -> String {
+        let own = sql.matches("updated_at = $").count();
+        assert_eq!((own, sql.contains("updated_at = now()")), (1, false));
+        let at = sql.find("updated_at = $").unwrap();
+        let end = at + sql[at..].find('\n').unwrap();
+        format!("{}updated_at = now(){}", &sql[..at], &sql[end..])
+    }
+
     /// Each statement keeps the incumbent's conditions, but for the casts that carry a
     /// time as text and the numbers of its parameters.
     #[test]
@@ -488,7 +546,7 @@ mod sql {
         let authority = authority();
         let open = from(OPEN_VOIDS, "WHERE");
         assert!(authority.contains(open), "{open}");
-        assert!(authority.contains(RELEASE));
+        assert!(authority.contains(&timed(RELEASE)));
         let close = CLOSE_PURCHASE.replace("::text::timestamptz", "::timestamptz");
         assert!(authority.contains(&close), "{close}");
         let claim = from(CLAIM, "WHERE").replace("$5::text::timestamptz", "$6");
@@ -520,7 +578,8 @@ mod sql {
                 STALE,
                 &[
                     "WHERE (operation.status IN ('reserved', 'invoking', 'provider-succeeded')",
-                    "OR (operation.status = 'ambiguous' AND operation.operation_kind = 'purchase-usps-label'",
+                    "OR (operation.status = 'ambiguous'
+             AND operation.operation_kind IN ('purchase-usps-label', 'orphan-label-void')",
                     "AND operation.subject_kind = 'shipment'",
                     "operation.updated_at ASC, operation.operation_id ASC",
                 ][..],
@@ -539,8 +598,31 @@ mod sql {
             }
         }
         assert!(authority.contains("AND operation.updated_at <= $1::timestamptz"));
-        for own in [EXPIRE, QUARANTINE] {
+        for own in [&timed(EXPIRE), QUARANTINE] {
             assert!(authority.contains(own), "{own}");
+        }
+        // The names in between are worked out in the statement, and compared by the
+        // parity test.
+        let void = VOID_UNUSED.replace("$5::text::timestamptz", "$5");
+        let (closed, rest) = void.split_once(", digested AS (").unwrap();
+        assert!(authority.contains(closed), "{closed}");
+        let columns = from(rest, "INSERT INTO").split("SELECT").next().unwrap();
+        assert!(authority.contains(columns), "{columns}");
+        for text in [
+            "'orphan-label-void', subject_kind, subject_id, tenant_id, seller_account_id,",
+            "'reserved', 0, false, $5, $5",
+            "ON CONFLICT DO NOTHING",
+        ] {
+            assert!(rest.contains(text), "{text}");
+            assert!(authority.contains(text), "{text}");
+        }
+        for text in [
+            "`unused-label-void/v1\\n${claim.provider_name}\\n${claim.provider_mode}\\n${request.providerShipmentId}`",
+            "`cs_ful_${createHash(\"sha256\").update(`postage-provider/v1\\n${keyDigest}`).digest(\"base64url\")}`",
+            "`postage-operation/v1:${claim.tenant_id}:${claim.seller_account_id}:${keyDigest}`",
+            "`void:${request.providerShipmentId}`",
+        ] {
+            assert!(authority.contains(text), "{text}");
         }
         let moved = MOVE
             .replace("$5::text::timestamptz", "$5")
@@ -556,7 +638,11 @@ mod sql {
             format!("performedByUserId: \"{ACTOR}\" as never,"),
             format!("closedReason: \"{UNKNOWN}\","),
             format!("reasonCode: \"{MISMATCH}\","),
-            format!("return \"{ACCOUNT_CHANGED}\";"),
+            format!("const postageAccountChanged = \"{ACCOUNT_CHANGED}\";"),
+            format!("return closeUnasked(\"{IN_USE}\");"),
+            format!("closedReason: refused ? \"{REJECTED}\" : null,"),
+            "providerResult: { refundStatus: refund.status, refundReference: refund.refundReference, voidedAt },".into(),
+            "const replacedAccountWaitMs = 48 * 60 * 60 * 1000;".into(),
             format!("return \"{NOT_TAKEN}\";"),
             format!("const refusedBeforeBuying = \"{BEFORE_BUYING}\";"),
             format!("const providerNotPurchased = \"{NOT_PURCHASED}\";"),
@@ -576,6 +662,7 @@ mod sql {
         assert!(worker.contains("const staleBefore = new Date(Date.now() - 5 * 60 * 1000)"));
         assert!(STALE.contains("now() - interval '5 minutes'"));
         assert!(FIND.contains("operation.updated_at <= now() - interval '30 minutes'"));
+        assert!(FIND.contains("operation.updated_at <= now() - interval '48 hours'"));
         // An attempt to store the answer to the last purchase ends before the pass, the
         // host's limit and the claim do, when the carrier and each round trip on the way
         // take their longest. Network time comes on top of a round trip's.
@@ -597,6 +684,11 @@ mod sql {
         // and record it as two answers may take.
         assert!(looked < shipments::LOOKED);
         assert!(shipments::LOOKED + shipments::STORING * 2 < schedule.pass_timeout);
+        // The last label to be taken back is asked for and recorded in time when the
+        // database is quick. A pass cut off before that is safe to repeat.
+        let refunded = shipments::LOOKING
+            + chase_sets_easypost::LIMIT * chase_sets_easypost::REFUND_REQUESTS;
+        assert!(refunded + shipments::STORING < schedule.pass_timeout);
         // The host's own limit counts from before the pass opens its two sessions, for
         // each of which connecting alone may take five seconds.
         let connecting = Duration::from_secs(5) * 2;

@@ -133,7 +133,8 @@ async function setup(raw: PgTransactionalPool, marker: string, major: number) {
   for (const target of [native, inc]) await bootstrapContextDatabase(fulfillmentModule, target);
   for (const c of [control, otherControl]) await c.query(platformControlPlaneSchemaSql);
   // What the README says the job needs, and no more.
-  await native.query(`GRANT SELECT,UPDATE ON fulfillment_postage_label_operations,fulfillment_shipment_tenant_resolutions TO postage_operation_target_writer;
+  await native.query(`GRANT SELECT,INSERT,UPDATE ON fulfillment_postage_label_operations TO postage_operation_target_writer;
+        GRANT SELECT,UPDATE ON fulfillment_shipment_tenant_resolutions TO postage_operation_target_writer;
         GRANT SELECT,INSERT ON event_store_events TO postage_operation_target_writer;
         GRANT SELECT,INSERT,UPDATE ON event_store_streams TO postage_operation_target_writer;
         GRANT USAGE ON SEQUENCE event_store_events_global_position_seq TO postage_operation_target_writer`);
@@ -218,6 +219,11 @@ const sells = (id: string, more?: Readonly<Record<string, unknown>>): Script => 
 });
 const refund = (id: string, status: string): Script => ({
   [`eps_${id}/refund`]: { body: { id: "eps_" + id, refund_status: status } },
+});
+
+/** How the refund of a label stands when the carrier is asked about its shipment. */
+const stands = (id: string, status: string | null): Script => ({
+  ["eps_" + id]: { body: { id: "eps_" + id, refund_status: status } },
 });
 
 /** One runtime's own copy of everything. */
@@ -307,16 +313,25 @@ const heads = (db: PgQueryable) =>
         FROM event_store_streams s
         LEFT JOIN event_store_events e ON e.stream_id=s.stream_id AND e.stream_version=s.current_version ORDER BY 1`,
   );
-// Every column of the operations but their times and claims, of which only whether they are there and new can agree.
+// Every column of the operations but their times and claims, of which only whether they are there and new can agree,
+// and the id of a void that a job reserved itself.
 const operations = (db: PgQueryable) =>
   all(
     db,
-    `SELECT to_jsonb(o)-ARRAY['created_at','updated_at','completed_at','claim_token','claim_expires_at','provider_result_json'] AS kept,
-        provider_result_json-ARRAY['purchasedAt','voidedAt'] AS answer,claim_token IS NULL AS free,claim_expires_at IS NULL AS unclaimed,
+    `SELECT to_jsonb(o)-ARRAY['created_at','updated_at','completed_at','claim_token','claim_expires_at','provider_result_json']
+          -CASE WHEN operation_kind='orphan-label-void' THEN 'operation_id' ELSE '' END AS kept,
+        operation_id ~ '^pop_' AS named,created_at>now()-interval '10 minutes' AS fresh,provider_result_json-ARRAY['purchasedAt','voidedAt'] AS answer,claim_token IS NULL AS free,claim_expires_at IS NULL AS unclaimed,
         claim_expires_at>now() AS held,updated_at>now()-interval '2 minutes' AS moved,completed_at IS NULL AS open,
         completed_at=COALESCE(provider_result_json->>'purchasedAt',provider_result_json->>'voidedAt')::timestamptz AS completed_with_answer,
         COALESCE(provider_result_json->>'purchasedAt',provider_result_json->>'voidedAt') ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$' AS timed
-        FROM fulfillment_postage_label_operations o ORDER BY operation_id`,
+        FROM fulfillment_postage_label_operations o ORDER BY operation_key`,
+  );
+// Operations moved at a time that JavaScript, which keeps no microseconds, would not find again.
+const unfindable = (db: PgQueryable) =>
+  all(
+    db,
+    `SELECT operation_id FROM fulfillment_postage_label_operations
+        WHERE updated_at>now()-interval '2 minutes' AND updated_at<>date_trunc('milliseconds',updated_at)`,
   );
 const tenants = (db: PgQueryable) =>
   all(
@@ -629,6 +644,7 @@ it.skipIf(!config)(
           expect(fact).toMatchObject({ minted: true, one_time: true, recent: true, timed: true });
         expect(await heads(native)).toEqual(await heads(inc));
         expect(await operations(native)).toEqual(await operations(inc));
+        expect(await unfindable(native)).toEqual([]);
         expect(await tenants(native)).toEqual(await tenants(inc));
         expect(await counts(native)).toEqual(await counts(inc));
         expect(await schedules(control)).toEqual(await schedules(otherControl));
@@ -639,13 +655,14 @@ it.skipIf(!config)(
         const moved: string[] = [];
         for (const { id, stands } of await all(
           native,
-          `SELECT operation_id AS id,status||COALESCE('/'||closed_reason,'') AS stands FROM fulfillment_postage_label_operations
+          `SELECT CASE WHEN operation_kind='orphan-label-void' THEN 'unused:'||substr(subject_id,5) ELSE operation_id END AS id,status||COALESCE('/'||closed_reason,'') AS stands FROM fulfillment_postage_label_operations
             UNION ALL SELECT shipment_id,status FROM fulfillment_shipment_tenant_resolutions
             UNION ALL SELECT stream_id||'@'||stream_version,event_type FROM event_store_events WHERE ${BY} ORDER BY 1`,
         )) {
           const [name, now] = [String(id), String(stands)];
-          const fact = name.includes("@");
-          if (fact ? !standing.has(name) : standing.has(name) && standing.get(name) !== now)
+          // A fact, or a void the job reserved, is news by being there.
+          const made = /@|^unused:/u.test(name) && !standing.has(name);
+          if (made || (standing.has(name) && standing.get(name) !== now))
             moved.push(
               name.replace(/^pop_|^fulfillment.shipment-|@.*$/gu, "") + "+" + now.replace("fulfillment.shipment.", ""),
             );
@@ -817,12 +834,15 @@ it.skipIf(!config)(
             },
           },
           key_silent: { hangsUp: true },
+          // Its shipment was cancelled meanwhile, so the label goes back.
+          ...stands("dropped-bought", null),
+          ...refund("dropped-bought", "submitted"),
           "?page_size=100": { body: { shipments: [{ id: "eps_other", reference: null }, latest], has_more: true } },
         });
         await again("k-looked", "test", false);
         for (const { db } of sides)
           await db.query(
-            "UPDATE fulfillment_postage_label_operations SET status='failed-safe' WHERE status='ambiguous' OR operation_id='pop_dropped-bought'",
+            "UPDATE fulfillment_postage_label_operations SET status='failed-safe' WHERE status='ambiguous'",
           );
         console.info("k: purchases looked for");
 
@@ -866,9 +886,87 @@ it.skipIf(!config)(
         ]);
         await buys("running", { status: "invoking", provider_invoked: true, claimed: 5 });
         await buys("stopped", { status: "invoking", provider_invoked: true, claimed: -5 });
+        // The carrier does not say how the refund of the label nobody took stands, so its void waits.
         easypost.says({});
         await again("e-answered");
         console.info("e: recovery");
+
+        // Labels that were bought and never used, which only their voids know of.
+        const unused = async (id: string, { request: more, ...row }: Row = {}, then?: readonly object[]) => {
+          await shipment(id, then);
+          await operation(id, {
+            operation_kind: "orphan-label-void",
+            request: {
+              purchaseOperationId: "pop_before",
+              providerShipmentId: "eps_" + id,
+              providerLabelId: "pl_" + id,
+              trackingIdentifier: "track_" + id,
+              ...more,
+            },
+            ...row,
+          });
+        };
+        const ageUnused = async (...ids: string[]) => {
+          for (const { db } of sides)
+            await db.query(
+              `UPDATE fulfillment_postage_label_operations SET updated_at=now()-interval '10 minutes'
+                  WHERE operation_kind='orphan-label-void' AND subject_id=ANY($1::text[])`,
+              [ids.map((id) => "shp_" + id)],
+            );
+        };
+        const twoDays = 48 * 60;
+        await ageUnused("gone");
+        await unused("away", { provider_mode: "production" });
+        await unused("moved-out", { provider_mode: "production", minutes: twoDays + 5 });
+        await unused("moved-off", { ...unknown(), provider_name: "another", minutes: twoDays + 6 });
+        await unused("returned");
+        await unused("submitted");
+        await unused("kept");
+        await unused("outage");
+        await unused("used", {}, [attach("used")]);
+        await unused("taken-up", { claimed: 5 });
+        await unused("cut-off", { status: "invoking", provider_invoked: true, claimed: -5 });
+        await unused("told", answered(taken("told", "submitted")));
+        // Purchases of labels their shipments know by another name, or had before the one they have.
+        await buys(
+          "renumbered",
+          answered({
+            ...label("renumbered"),
+            providerShipmentId: "eps_new",
+            providerLabelId: "pl_new",
+            trackingIdentifier: " TRACK_ReNumbered\u00a0",
+          }),
+          [attach("renumbered")],
+        );
+        await buys("replaced", answered({ ...label("replaced"), providerShipmentId: "eps_unsaid" }), [
+          attach("replaced"),
+          { type: "VoidShipmentLabel", postageProviderLabelId: "pl_replaced", refundStatus: "submitted", voidedAt: at(8) },
+          attach("replacing"),
+        ]);
+        // Labels of shipments that have another, of which the second was given back with the first.
+        await buys("surplus", answered(label("surplus")), [attach("chosen")]);
+        await buys("surplus-again", answered(label("surplus")), cancel("surplus-again"));
+        await unused("unsettled", unknown());
+        easypost.says({
+          ...stands("gone", "refunded"),
+          ...stands("returned", "refunded"),
+          ...stands("submitted", null),
+          ...refund("submitted", "submitted"),
+          ...stands("kept", null),
+          "eps_kept/refund": { status: 422, body: refusal },
+          "eps_outage": { status: 500, body: refusal },
+          ...stands("surplus", "not_applicable"),
+          ...stands("unsettled", "submitted"),
+        });
+        await again("l-unused");
+        await ageUnused("outage", "cut-off");
+        easypost.says({ ...stands("outage", "submitted"), ...stands("cut-off", "refunded") });
+        await again("l-again");
+        for (const { db } of sides)
+          await db.query(
+            "UPDATE fulfillment_postage_label_operations SET status='failed-safe' WHERE operation_id=ANY(ARRAY['pop_away','pop_taken-up'])",
+          );
+        console.info("l: labels nobody used");
 
         // Records that contradict each other set the shipment's tenant binding aside, and nothing is asked.
         await buys("answerless", answered(null));
@@ -923,15 +1021,16 @@ it.skipIf(!config)(
             },
           },
           ...sells("raced"),
-          // The shipment is cancelled while its label is bought. The answer is kept, and nothing is recorded.
+          // The shipment is cancelled while its label is bought. The label goes back, and nothing is recorded.
           "eps_raced/buy": { ...bought("raced"), first: () => commands(running, "raced", ...cancel("raced")) },
+          ...stands("raced", "submitted"),
           ...sells("after"),
           ...sells("locked"),
           "eps_locked/buy": { ...bought("locked"), first: () => hold("locked") },
         });
         await again("g-raced");
         await Promise.all(holds);
-        await age("slow", "raced");
+        await age("slow");
         await buys("later");
         easypost.says(sells("later"));
         await again("g-later");
