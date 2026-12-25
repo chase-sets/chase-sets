@@ -270,8 +270,11 @@ describe("Deploy Production wiring for the marketplace", () => {
 
   it("writes the rollback and both refusal recoveries into the runbook", () => {
     const runbook = read("docs/runbooks/production-marketplace-app.md");
+    // An earlier release_ref deploys nothing unforced and is refused when forced.
+    expect(runbook).not.toContain("deploy an earlier `release_ref` through Platform Deploy");
     for (const line of [
-      "Rollback is reverting to an earlier release",
+      "To roll back, revert the change on `main` and let the revert release.",
+      "(./doks-platform-operations.md#4-doks-emergency-helm-rollback)",
       "There is no switch back to marketplace-web.",
       "The response is to fix forward on staging, not to retry production.",
       '"corten-marketplace-image is required on production"',

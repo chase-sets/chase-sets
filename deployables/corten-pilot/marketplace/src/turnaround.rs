@@ -26,8 +26,8 @@ pub struct TurnaroundScreen {
     /// `None` when the read failed or was not made (`report_hidden`).
     pub report: Option<Turnaround>,
     pub report_hidden: bool,
+    /// `None` when the read failed.
     pub pricing: Option<PricingHealth>,
-    pub pricing_error: bool,
 }
 
 async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap, status: StatusCode) -> HtmlResult {
@@ -41,12 +41,7 @@ async fn render(req: &Req, viewer: &Viewer, config: &Shared, headers: &HeaderMap
     if let Err(error) = &pricing {
         tracing::warn!("turnaround quantity proxy read failed: {error}");
     }
-    let screen = TurnaroundScreen {
-        report: report.and_then(Result::ok),
-        report_hidden,
-        pricing_error: pricing.is_err(),
-        pricing: pricing.ok(),
-    };
+    let screen = TurnaroundScreen { report: report.and_then(Result::ok), report_hidden, pricing: pricing.ok() };
     let t: TurnaroundMsg = req.t();
     req.page_with_status(
         status,

@@ -115,6 +115,9 @@
   overflow-wrap: anywhere;
 }
 .status-rail a {
+  /* It is stretched over the tile, so the tile answers a press for it. */
+  --press-filter: none;
+  --press-scale: none;
   display: flex;
   min-height: 2.75rem;
   justify-content: space-between;
@@ -128,6 +131,9 @@
   content: "";
   position: absolute;
   inset: 0;
+}
+.status-rail > div:has(a:active) {
+  filter: brightness(0.9);
 }
 .status-rail svg {
   width: 1rem;

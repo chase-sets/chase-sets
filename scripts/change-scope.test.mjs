@@ -242,6 +242,7 @@ const cortenPilotCheckPaths = [
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^\.github\/actions\/corten-pilot-check\//,
+  /^packages\/design-system\/ROUTE_VISUAL_CONTRACT\.json$/,
   /^bounded-contexts\/[^/]+\/context\.json$/,
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
   /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
@@ -5168,6 +5169,14 @@ describe("change-scope", () => {
     const changedFilesJson = JSON.stringify(changedFiles);
     expect(shouldRunDiscoverySuggestionParity(changedFilesJson)).toBe(true);
     expect(shouldRunDiscoverySuggestionImage(changedFilesJson)).toBe(true);
+  });
+
+  it("requires the Corten pilot check when the route visual contract changes, whose states it tests", () => {
+    const designSystem = "packages/design-system/";
+    const select = (file) => classifyChanges({ changedFiles: [file], workspaces: [] }).cortenPilotCheckRequired;
+
+    expect(select(designSystem + "ROUTE_VISUAL_CONTRACT.json")).toBe(true);
+    expect(select(designSystem + "README.md")).toBe(false);
   });
 
   it("requires the Corten pilot check for Discovery export and serving inputs on their own", () => {

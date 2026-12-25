@@ -1,6 +1,6 @@
-//! The account's notification center (Notifications' `routes/account-notifications.tsx`), at
-//! `/account/notifications`: the feed of web notifications, and the settings (`view=settings`):
-//! the delivery channels and the account's Product alerts, which Discovery owns.
+//! The account's notification center, at `/account/notifications`: the feed of web notifications, and
+//! the settings (`view=settings`): the delivery channels and the account's Product alerts, which
+//! Discovery owns.
 //!
 //! | Form | Posts to | Then |
 //! |---|---|---|
@@ -330,7 +330,7 @@ fn render(req: &Req, viewer: &Viewer, screen: &Screen, notice: Option<&Notice>, 
     let p: Pilot = req.t();
     let again = matches!(screen, Screen::Settings(Some(Settings { alerts: Alerts::CatchingUp, .. }), _));
     let head = html! {
-        <meta name="description" content={t.route_description()}>
+        <meta name="description" content={p.notifications_about()}>
         if again {
             <ReadAgain after={Duration::from_secs(2)} />
         }
@@ -339,7 +339,7 @@ fn render(req: &Req, viewer: &Viewer, screen: &Screen, notice: Option<&Notice>, 
         status,
         html! {
             <Layout req={req} viewer={Some(viewer)} title={t.route_title()} head={head}>
-                <views::NotificationPage t={t} p={p} screen={screen} notice={notice} />
+                <views::NotificationPage p={p} viewer={viewer} screen={screen} notice={notice} />
             </Layout>
         },
     )
@@ -368,10 +368,10 @@ async fn refused(req: &Req, viewer: &Viewer, caller: &Api<'_>, form: Which, erro
         return sign_in(req);
     }
     tracing::warn!("a notification center write failed: {error}");
-    let t: NotificationsMsg = req.t();
+    let p: Pilot = req.t();
     let refusal = error.status().is_some_and(|s| s.is_client_error());
     let status = if refusal { StatusCode::UNPROCESSABLE_ENTITY } else { StatusCode::BAD_GATEWAY };
-    let message = error.refusal().filter(|_| refusal).unwrap_or(t.page_read_failure_description()).to_owned();
+    let message = if refusal { p.notifications_not_changed() } else { p.notifications_change_unknown() }.to_owned();
     match form {
         Which::Feed => {
             let feed = caller.feed().await.ok();
@@ -392,8 +392,8 @@ async fn refused(req: &Req, viewer: &Viewer, caller: &Api<'_>, form: Which, erro
 /// the feed's address.
 fn feed_after(req: &Req, feed: &Feed) -> HtmlResult {
     if let Some(script) = req.action() {
-        let t: NotificationsMsg = req.t();
-        return script.patch(html! { <views::FeedSection t={t} feed={feed} notice={None} /> });
+        let p: Pilot = req.t();
+        return script.patch(html! { <views::FeedSection p={p} feed={feed} notice={None} /> });
     }
     req.redirect(&url::Notifications::default())
 }
@@ -442,8 +442,8 @@ pub(crate) async fn set_preference(
     match caller.set_preference(&key, input.enabled == "true").await {
         Ok(preference) => match req.action() {
             Some(script) => {
-                let t: NotificationsMsg = req.t();
-                script.patch(html! { <views::PreferenceSwitch t={t} preference={&preference} /> })
+                let p: Pilot = req.t();
+                script.patch(html! { <views::PreferenceSwitch p={p} preference={&preference} /> })
             }
             None => req.redirect(&url::Notifications { place: Place::settings(Section::Preferences, None) }),
         },
@@ -468,9 +468,9 @@ pub(crate) async fn change_alert(
     let id = route.id;
     let Some(change) = AlertChange::read(&input.action) else {
         let caller = config.platform.caller(&headers, config.proto, None);
-        let t: NotificationsMsg = req.t();
+        let p: Pilot = req.t();
         let settings = settings(&caller, &caller, false).await.ok();
-        let notice = Notice::Alerts(t.page_read_failure_description().to_owned());
+        let notice = Notice::Alerts(p.notifications_not_changed().to_owned());
         return render(
             &req,
             &viewer,
@@ -540,10 +540,10 @@ async fn apply(
 /// so and that a reload shows it (502).
 fn unconfirmed<Kind: corten::answer::PatchingKind>(req: &Req, script: corten::Action<'_>, error: ApiError) -> HtmlResult<Kind> {
     tracing::warn!("the product alerts' read after a write failed: {error}");
-    let (t, p): (NotificationsMsg, Pilot) = (req.t(), req.t());
+    let p: Pilot = req.t();
     script.patch_with_status(
         StatusCode::BAD_GATEWAY,
-        html! { <views::AlertsSection t={t} p={p} alerts={&Alerts::Unconfirmed} notice={None} focus={false} /> },
+        html! { <views::AlertsSection p={p} alerts={&Alerts::Unconfirmed} notice={None} focus={false} /> },
     )
 }
 
@@ -555,10 +555,10 @@ fn alerts_patch<Kind: corten::answer::PatchingKind>(
     alerts: &Alerts,
     from: &url::Notifications,
 ) -> HtmlResult<Kind> {
-    let (t, p): (NotificationsMsg, Pilot) = (req.t(), req.t());
+    let p: Pilot = req.t();
     let again = matches!(alerts, Alerts::CatchingUp).then(|| ReadAgain { after: Duration::from_secs(2) }.from(from));
     script.patch(html! {
-        <views::AlertsSection t={t} p={p} alerts={alerts} notice={None} focus={false} />
+        <views::AlertsSection p={p} alerts={alerts} notice={None} focus={false} />
         {again}
     })
 }

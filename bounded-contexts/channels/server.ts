@@ -4,6 +4,7 @@ export {
   type EbayOAuthConfiguration,
 } from "./features/ebay-connection/domain/configuration";
 export {
+  acceptedChannelSkus,
   listHeldChannelPickOrders,
   listReadyChannelPickOrders,
   readReadyChannelPickSales,

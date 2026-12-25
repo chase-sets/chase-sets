@@ -1,6 +1,6 @@
 //! The account's saved payment methods (Payments' marketplace `account-payment-methods` route):
-//! each one with its readiness and whether it is the default, Set default and Remove, Refresh (ask
-//! the provider again about every one), and Add, which starts a Stripe setup and draws its secure
+//! each one, whether it can be used and whether it is the default, Make default and Remove, asking the
+//! provider again about every one, and Add, which starts a Stripe setup and draws its secure
 //! step on the page. Every rule is Payments': which methods the account has, whether one may be
 //! the default or removed, what a setup saved.
 //!
@@ -9,8 +9,8 @@
 //! failure is classified as marketplace's `classifySavedPaymentMethodAttemptFailure` does, by its
 //! code, then its status, and no answer at all is unconfirmed, never refused. An unconfirmed write
 //! is drawn again with its form holding the same attempt and saying Check again, which sends it
-//! once more; a conflict or an account that changed offers only Reload, which draws new attempts; a
-//! session that ended signs in and comes back. Set default and Remove redirect to the page read
+//! once more; a conflict or an account that changed says so on a page read again, with new attempts; a
+//! session that ended signs in and comes back. Make default and Remove redirect to the page read
 //! after their receipt.
 //!
 //! Add answers its POST with the page itself and `Cache-Control: no-store`, as the security page
@@ -24,7 +24,7 @@
 //! | Route | Answers |
 //! |---|---|
 //! | `GET /account/payment-methods?<place>` | the page, read after a change's receipt or a setup's outcome |
-//! | `POST /account/payment-methods` | Add, Set default, Remove or Refresh (`intent`) |
+//! | `POST /account/payment-methods` | Add, Make default, Remove or asking the provider again (`intent`) |
 use crate::recovery::attempt_text;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -40,7 +40,7 @@ use crate::{
     app::{ORDERS_MANAGE, Shared, read_failed, sign_in, url},
     auth::{PaymentBuyer, Viewer},
     recovery::valid_attempt,
-    text::PaymentMethodsMsg,
+    text::Pilot,
     views::{self, Layout},
 };
 
@@ -179,24 +179,26 @@ pub struct MethodsScreen {
     pub methods: Vec<PaymentMethod>,
     pub may_manage: bool,
     pub setup_result: Option<SetupResult>,
+    /// The page reads itself again until a pending setup is saved.
+    pub watching: bool,
     pub outcome: Option<Outcome>,
     /// The setup Add started: its secret is for this answer only.
     #[serde(skip)]
     pub setup: Option<SetupSession>,
-    /// A write the page could not make sense of (an unknown intent, Refresh failing), in its words.
+    /// A write the page could not make sense of (an unknown intent, the provider not answering), in its words.
     #[serde(skip)]
     pub failed: Option<&'static str>,
 }
 
 impl MethodsScreen {
-    /// The methods not removed: none is marketplace's empty state.
+    /// The methods the page shows: one that was removed is not.
     pub fn active(&self) -> impl Iterator<Item = &PaymentMethod> {
         self.methods.iter().filter(|m| m.readiness != "removed")
     }
 
-    /// The outcome for `form`, when the last attempt was that form's.
-    pub fn outcome_of(&self, form: &FormKey) -> Option<&Outcome> {
-        self.outcome.as_ref().filter(|o| o.form == form.key())
+    /// Whether `form` is off: the same change is not confirmed yet, and is asked about first.
+    pub fn held(&self, form: &FormKey) -> bool {
+        self.outcome.as_ref().is_some_and(|o| o.state == AttemptState::Unconfirmed && o.form == form.key())
     }
 }
 
@@ -220,7 +222,7 @@ pub(crate) async fn page(
 ) -> HtmlResult {
     let place = route.place;
     let caller = config.platform.caller(&headers, config.proto, None);
-    let t: PaymentMethodsMsg = req.t();
+    let p: Pilot = req.t();
     let mut failed = None;
     let mut watch = false;
     let setup = place.setup_reference_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
@@ -236,7 +238,7 @@ pub(crate) async fn page(
             // A setup Payments does not know for the account: nothing to wait for.
             Err(error) if error.status().is_some_and(|s| s.is_client_error()) => {
                 tracing::warn!("a setup's outcome was refused: {error}");
-                failed = Some(t.payment_method_update_failed());
+                failed = Some(p.payment_methods_setup_unknown());
                 None
             }
             // No answer: the setup may still save, so it is pending and read again, as the card's
@@ -297,11 +299,12 @@ async fn render(
         methods,
         may_manage: viewer.actor.can(ORDERS_MANAGE),
         setup_result: drawn.setup_result,
+        watching: drawn.watch,
         outcome: drawn.outcome,
         setup: drawn.setup,
         failed: drawn.failed,
     };
-    let t: PaymentMethodsMsg = req.t();
+    let p: Pilot = req.t();
     let watch = drawn.watch;
     let head = html! {
         <meta name="robots" content="noindex">
@@ -309,9 +312,9 @@ async fn render(
             <ReadAgain after={SETUP_EVERY} />
         }
     };
-    let view = html! { <views::PaymentMethodsPage t={t} screen={&screen} /> };
+    let view = html! { <views::PaymentMethodsPage t={req.t()} p={p} viewer={viewer} screen={&screen} /> };
     let page = html! {
-        <Layout req={req} viewer={Some(viewer)} title={t.saved_payment_methods()} head={head}>{view}</Layout>
+        <Layout req={req} viewer={Some(viewer)} title={p.payment_methods_title()} head={head}>{view}</Layout>
     };
     if status == StatusCode::OK && screen.setup.is_none() {
         req.screen(&screen, page)
@@ -320,7 +323,7 @@ async fn render(
     }
 }
 
-/// Add, Set default, Remove or Refresh. Add's answer carries the setup's secret, so no answer is
+/// Add, Make default, Remove or asking the provider again. Add's answer carries the setup's secret, so no answer is
 /// kept: the route's `no_store(post)` (the page's GET keeps its own caching).
 pub(crate) async fn write(
     req: Req,
@@ -330,21 +333,21 @@ pub(crate) async fn write(
     Form(input): Form<MethodInput>,
 ) -> HtmlResult {
     let (req, viewer, config, headers) = (&req, &viewer, &config, &headers);
-    let t: PaymentMethodsMsg = req.t();
+    let p: Pilot = req.t();
     let caller = config.platform.caller(headers, config.proto, None);
     if input.intent == "reconcile" {
         return match caller.reconcile_payment_methods().await {
             Ok(()) => req.redirect(&url::PaymentMethods::default()),
             Err(error) if error.status() == Some(StatusCode::UNAUTHORIZED) => sign_in(req),
             Err(error) => {
-                tracing::warn!("Refresh failed: {error}");
-                let drawn = Drawn { failed: Some(t.payment_method_update_failed()), ..Drawn::answer(None) };
+                tracing::warn!("the provider was not asked again: {error}");
+                let drawn = Drawn { failed: Some(p.payment_methods_recheck_failed()), ..Drawn::answer(None) };
                 render(req, viewer, config, headers, None, drawn, StatusCode::BAD_GATEWAY).await
             }
         };
     }
     let Some(form) = FormKey::of(&input.intent, &input.instrument_id) else {
-        let drawn = Drawn { failed: Some(t.choose_payment_method_action()), ..Drawn::answer(None) };
+        let drawn = Drawn { failed: Some(p.payment_methods_refused()), ..Drawn::answer(None) };
         return render(req, viewer, config, headers, None, drawn, StatusCode::UNPROCESSABLE_ENTITY).await;
     };
     let attempt = attempt_text(&input.attempt).to_owned();

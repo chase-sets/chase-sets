@@ -73,6 +73,14 @@ function acceptedSku(seller: string, line: PickSale) {
     : null;
 }
 
+/**
+ * The SKU each accepted line sold, whatever became of its order since. Blank when the channel has
+ * none, and null when the line does not prove it.
+ */
+export function acceptedChannelSkus(seller: string, lines: readonly PickSale[]) {
+  return lines.map((line) => acceptedSku(seller, line));
+}
+
 export async function readReadyChannelPickSales(db: PgQueryable, seller: string, lines: readonly PickSale[]) {
   const sales = lines.map((): { sku: string; refusedQuantity: number } | null => null);
   if (!lines.length) return sales;

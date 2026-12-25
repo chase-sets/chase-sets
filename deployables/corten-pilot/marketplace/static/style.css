@@ -67,6 +67,16 @@ main {
   padding: var(--space-6);
   padding-bottom: calc(var(--space-6) + var(--shell-bottom-nav-height) + env(safe-area-inset-bottom, 0px));
 }
+/* What the keyboard, a link or an error brings into view stops clear of the shell's top and bottom bars,
+   on every page. It has no weight, so a page with a bar of its own says how much more it needs. A
+   modal dialog scrolls by itself, over the bars; one drawn open in the page is under them. */
+:where(main) :where(a, button, input, select, textarea, summary, [tabindex]) {
+  scroll-margin-block: calc(var(--shell-header-height) + var(--space-3))
+    calc(var(--shell-bottom-nav-height) + env(safe-area-inset-bottom, 0px) + var(--space-3));
+}
+:where(dialog:modal) :where(a, button, input, select, textarea, summary, [tabindex]) {
+  scroll-margin-block: 0;
+}
 /* The error page's detail under corten dev: an API's long message wraps, not past a phone's edge. */
 main > pre {
   white-space: pre-wrap;
@@ -85,6 +95,20 @@ main > pre {
 }
 a {
   color: var(--color-primary);
+}
+/* A press answers at once on every page: the control darkens instead of the browser's own colored
+   flash. It has no weight, so a control that sets its own pressed `filter` keeps it. `Motion`'s Controls
+   adds movement to a group. Either one would shrink a link stretched over its tile back to its words
+   while it is held, and the release would miss it: such a link sets `--press-filter` and `--press-scale`
+   to `none`, and its tile darkens instead. */
+:root {
+  -webkit-tap-highlight-color: transparent;
+}
+:where(a[href], button, summary) {
+  touch-action: manipulation;
+}
+:where(a[href], button, summary):where(:active):where(:not(:disabled, [aria-disabled="true"], [aria-busy="true"])) {
+  filter: var(--press-filter, brightness(0.9));
 }
 :focus-visible {
   outline: 2px solid var(--color-ring);

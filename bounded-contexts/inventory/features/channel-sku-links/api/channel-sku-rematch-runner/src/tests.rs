@@ -1,0 +1,548 @@
+use crate::{
+    resolution::{Form, PRINTING_CONFIRMATION, Resolution, Statement, Target, resolve},
+    selection::{Choice, Schema, choices_json, read_choices},
+    vocabulary::{
+        CONDITIONS, Facts, LANGUAGE_CODES, LANGUAGES, PRINTINGS, Synonym, VARIANTS, language_code,
+    },
+};
+use serde_json::{Value, json};
+
+const VOCABULARY_TS: &str = include_str!(
+    "../../../../../../../contracts/tcgplayer-market-observations/option-vocabulary.ts"
+);
+const FACTS_TS: &str =
+    include_str!("../../../../../../../contracts/tcgplayer-market-observations/sku-facts.ts");
+
+/// The text after `from`, up to `to`.
+fn between<'a>(text: &'a str, from: &str, to: &str) -> &'a str {
+    let (_, text) = text.split_once(from).unwrap_or_else(|| panic!("{from}"));
+    text.split_once(to).unwrap_or_else(|| panic!("{to}")).0
+}
+
+/// Every quoted text, in order.
+fn quoted(text: &str) -> Vec<&str> {
+    text.split('"').skip(1).step_by(2).collect()
+}
+
+/// The entries of one of the vocabulary's lists: its key, then its names.
+fn entries(list: &str) -> Vec<Vec<&'static str>> {
+    let list = between(VOCABULARY_TS, &format!("export const {list} = ["), "\n]");
+    list.lines()
+        .map(quoted)
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+fn listed(lists: &[Synonym]) -> Vec<Vec<&'static str>> {
+    let entry = |(key, names): &Synonym| [&[*key][..], names].concat();
+    lists.iter().map(entry).collect()
+}
+
+#[test]
+fn its_vocabulary_is_the_one_catalog_and_inventory_share() {
+    assert_eq!(listed(CONDITIONS), entries("tcgplayerConditionSynonyms"));
+    assert_eq!(listed(LANGUAGES), entries("tcgplayerLanguageSynonyms"));
+    assert_eq!(listed(VARIANTS), entries("catalogCardVariantPrintings"));
+    let any = between(
+        VOCABULARY_TS,
+        "export const tcgplayerAnyPrintingSynonyms: readonly TcgplayerOptionSynonym[] = Object.freeze([",
+        "]);",
+    );
+    let every: Vec<_> = any
+        .split(',')
+        .filter_map(|list| list.trim().strip_prefix("..."))
+        .flat_map(entries)
+        .collect();
+    assert_eq!(listed(PRINTINGS), every);
+    let codes = between(
+        FACTS_TS,
+        "tcgplayerLanguageCodes: Readonly<Record<string, string>> = Object.freeze({",
+        "});",
+    );
+    let codes: Vec<_> = codes
+        .lines()
+        .filter_map(|line| line.trim().trim_end_matches(',').split_once(": "))
+        .map(|(name, code)| (name.trim_matches('"'), code.trim_matches('"')))
+        .collect();
+    assert_eq!(LANGUAGE_CODES, codes);
+}
+
+fn dimension(id: &str, name: &str, codes: &[&str]) -> Value {
+    let options: Vec<_> = codes
+        .iter()
+        .map(|code| json!({ "optionId": format!("opt_{code}"), "code": code, "label": code }))
+        .collect();
+    json!({ "dimensionId": id, "dimensionName": name, "required": true, "appliesWhen": [], "allowedOptions": options })
+}
+
+fn schema(dimensions: &[Value]) -> Option<Schema> {
+    let order: Vec<_> = dimensions
+        .iter()
+        .map(|of| json!({ "dimensionId": of["dimensionId"], "dimensionName": of["dimensionName"] }))
+        .collect();
+    let stored = json!({ "canonicalDimensionOrder": order, "dimensions": dimensions });
+    Schema::read(Some(&stored)).expect("a schema")
+}
+
+fn condition() -> Value {
+    dimension(
+        "dim_condition",
+        "Condition",
+        &["near-mint", "excellent", "good"],
+    )
+}
+fn printing() -> Value {
+    dimension("dim_printing", "Printing", &["normal", "holofoil"])
+}
+
+/// Catalog's seeded card: Form, then Condition for raw cards or a grade for slabs.
+fn card(forms: &[&str]) -> Option<Schema> {
+    let mut condition = condition();
+    condition["appliesWhen"] = json!([{ "dimensionId": "dim_form", "optionIds": ["opt_raw"] }]);
+    let mut grade = dimension("dim_grade", "Grade", &["gem-mint-10"]);
+    grade["appliesWhen"] = json!([{ "dimensionId": "dim_form", "optionIds": ["opt_graded"] }]);
+    schema(&[dimension("dim_form", "Form", forms), condition, grade])
+}
+
+fn target(schema: Option<Schema>) -> Target {
+    Target {
+        item: "cat_eevee".into(),
+        active: true,
+        language: "en".into(),
+        schema,
+        exact: None,
+        product_item: Some("cat_eevee".into()),
+        variant: None,
+        number: None,
+    }
+}
+
+fn facts(condition: &str, printing: &str, language: &str) -> Facts {
+    let facts = json!({
+        "skuId": "7001001", "productId": "610001", "condition": condition, "printing": printing, "language": language,
+    });
+    Facts::read(&facts).expect("facts")
+}
+
+fn choices(pairs: &[(&str, &str)]) -> Vec<Choice> {
+    let choice = |(dimension, option): &(&str, &str)| Choice {
+        dimension: format!("dim_{dimension}"),
+        option: format!("opt_{option}"),
+    };
+    pairs.iter().map(choice).collect()
+}
+
+fn raw(assertion: &str) -> Form {
+    Form {
+        raw: Some(Statement {
+            assertion: assertion.into(),
+            asserted_at: "2026-12-14T18:00:00.000Z".into(),
+        }),
+        may_be_slab: false,
+    }
+}
+
+/// A resolution in short: the Product, what is asked, or why it is held out.
+fn short(resolution: Resolution) -> String {
+    match resolution {
+        Resolution::Matched { product, .. } => product.id,
+        Resolution::NeedsYou {
+            question,
+            dimension,
+            options,
+            raw,
+            ..
+        } => {
+            let raw = raw.map_or(String::new(), |raw| format!(" or {}", raw.id));
+            format!("{question} {dimension} {}{raw}", options.join(","))
+        }
+        Resolution::Excluded(reason) => reason.into(),
+    }
+}
+
+fn short_of(facts: &Facts, target: &Target, form: &Form) -> String {
+    short(resolve(facts, Some(target), form, None))
+}
+
+#[test]
+fn facts_are_a_closed_record_of_plain_values() {
+    let stored = json!({
+        "skuId": "7", "productId": "6", "condition": "Near Mint", "printing": "Normal", "language": "English",
+    });
+    assert!(Facts::read(&stored).is_some());
+    for (key, value) in [
+        ("skuId", json!(7)),
+        ("skuId", json!("07")),
+        ("productId", json!("12345678901234567")),
+        ("condition", json!(" Near Mint")),
+        ("printing", json!("")),
+        ("language", json!("a\tb")),
+        ("language", json!("x".repeat(65))),
+        ("extra", json!("more")),
+    ] {
+        let mut changed = stored.clone();
+        changed[key] = value;
+        assert!(Facts::read(&changed).is_none(), "{changed}");
+    }
+    assert!(Facts::read(&json!(null)).is_none());
+}
+
+#[test]
+fn it_maps_the_facts_onto_the_items_options() {
+    let both = target(schema(&[condition(), printing()]));
+    let none = Form::default();
+    let near = facts("Near Mint", "Holofoil", "English");
+    let Resolution::Matched { product, evidence } = resolve(&near, Some(&both), &none, None) else {
+        panic!("not matched");
+    };
+    assert_eq!(
+        product.id,
+        "cat_eevee::dim_condition:opt_near-mint|dim_printing:opt_holofoil"
+    );
+    assert_eq!(
+        product.choices,
+        choices(&[("condition", "near-mint"), ("printing", "holofoil")])
+    );
+    assert_eq!(evidence, None);
+    for (condition, printing, language, expected) in [
+        (
+            "LP",
+            "Holo",
+            "EN",
+            "cat_eevee::dim_condition:opt_excellent|dim_printing:opt_holofoil",
+        ),
+        ("Damaged", "Normal", "English", "condition-not-in-catalog"),
+        (
+            "Near Mint",
+            "Surge Foil",
+            "English",
+            "printing-not-in-catalog",
+        ),
+        ("Near Mint", "Normal", "Japanese", "language-not-in-catalog"),
+        (
+            "Near Mint",
+            "Normal",
+            "Phyrexian",
+            "language-not-in-catalog",
+        ),
+    ] {
+        assert_eq!(
+            short_of(&facts(condition, printing, language), &both, &none),
+            expected
+        );
+    }
+    assert_eq!(language_code(" Chinese (S) "), Some("zh-hans"));
+
+    let mut inactive = both.clone();
+    inactive.active = false;
+    assert_eq!(short_of(&near, &inactive, &none), "not-in-catalog");
+    assert_eq!(short(resolve(&near, None, &none, None)), "not-in-catalog");
+    // Two options the printing may mean, and one the facts do not reach.
+    let holo = dimension("dim_printing", "Printing", &["normal", "holofoil", "foil"]);
+    let asked = target(schema(&[condition(), holo]));
+    assert_eq!(
+        short_of(&near, &asked, &none),
+        "choose-printing dim_printing opt_holofoil,opt_foil"
+    );
+    let edition = dimension("dim_edition", "Edition", &["first", "unlimited"]);
+    let details = target(schema(&[condition(), printing(), edition]));
+    assert_eq!(
+        short_of(&near, &details, &none),
+        "choose-details dim_edition opt_first,opt_unlimited"
+    );
+    // A sealed product has nothing to choose, and only a neutral printing fits it.
+    let sealed = target(None);
+    assert_eq!(
+        short_of(&facts("Sealed", "Normal", "English"), &sealed, &none),
+        "cat_eevee::"
+    );
+    assert_eq!(
+        short_of(&facts("Sealed", "Holofoil", "English"), &sealed, &none),
+        "printing-not-in-catalog"
+    );
+    assert_eq!(short_of(&near, &sealed, &none), "condition-not-in-catalog");
+}
+
+#[test]
+fn an_exact_reference_stands_only_where_the_facts_agree() {
+    let near = facts("Near Mint", "Holofoil", "English");
+    let edition = dimension("dim_edition", "Edition", &["first", "unlimited"]);
+    let with = |exact: &[(&str, &str)], item: Option<&str>| Target {
+        exact: Some(choices(exact)),
+        product_item: item.map(str::to_owned),
+        ..target(schema(&[condition(), printing(), edition.clone()]))
+    };
+    let agreeing = [
+        ("condition", "near-mint"),
+        ("printing", "holofoil"),
+        ("edition", "first"),
+    ];
+    let matched =
+        "cat_eevee::dim_condition:opt_near-mint|dim_printing:opt_holofoil|dim_edition:opt_first";
+    for (exact, item, expected) in [
+        (&agreeing[..], Some("cat_eevee"), matched),
+        (&agreeing[..], None, matched),
+        (
+            &agreeing[..],
+            Some("cat_flareon"),
+            "catalog-reference-conflict",
+        ),
+        (
+            &[("printing", "normal")][..],
+            None,
+            "catalog-reference-conflict",
+        ),
+        (
+            &[("edition", "gone")][..],
+            None,
+            "choose-details dim_edition opt_first,opt_unlimited",
+        ),
+    ] {
+        assert_eq!(
+            short_of(&near, &with(exact, item), &Form::default()),
+            expected
+        );
+    }
+    let stored = json!([{ "dimensionId": "dim_edition", "optionId": "opt_first" }]);
+    let read = read_choices(&stored).expect("choices");
+    assert_eq!(choices_json(&read), stored);
+}
+
+#[test]
+fn a_dimension_of_two_kinds_keeps_the_option_chosen_last() {
+    let mut both = dimension("condition", "Printing", &["near-mint", "normal"]);
+    both["required"] = json!(false);
+    let edition = dimension("dim_edition", "Edition", &["first"]);
+    let card = target(schema(&[both, edition]));
+    let near = facts("Near Mint", "Normal", "English");
+    let Resolution::NeedsYou {
+        question, selected, ..
+    } = resolve(&near, Some(&card), &Form::default(), None)
+    else {
+        panic!("not asked");
+    };
+    assert_eq!(question, "choose-details");
+    assert_eq!(
+        choices_json(&selected),
+        json!([{ "dimensionId": "condition", "optionId": "opt_normal" }])
+    );
+}
+
+#[test]
+fn a_raw_card_needs_the_sellers_word() {
+    let mut slab = target(card(&["raw", "graded"]));
+    slab.variant = Some("Standard Set".into());
+    let near = facts("NM", "Normal", "English");
+    let product = "cat_eevee::dim_form:opt_raw|dim_condition:opt_near-mint|dim_grade:-";
+    assert_eq!(
+        short_of(&near, &slab, &Form::default()),
+        format!("confirm-raw-listings dim_form opt_raw,opt_graded or {product}")
+    );
+    for assertion in ["all-raw", "raw-except-marked"] {
+        let resolved = resolve(&near, Some(&slab), &raw(assertion), None);
+        let Resolution::Matched {
+            product: of,
+            evidence,
+        } = resolved
+        else {
+            panic!("not matched");
+        };
+        assert_eq!(of.id, product);
+        assert_eq!(
+            evidence,
+            Some(json!({
+                "source": "seller-confirmed-raw", "assertion": assertion, "assertedAt": "2026-12-14T18:00:00.000Z",
+                "dimensionId": "dim_form", "optionIds": ["opt_raw", "opt_graded"],
+            }))
+        );
+    }
+    let marked = Form {
+        may_be_slab: true,
+        ..raw("all-raw")
+    };
+    assert_eq!(
+        short_of(&near, &slab, &marked),
+        "choose-form dim_form opt_raw,opt_graded"
+    );
+    let graded = target(card(&["graded"]));
+    assert_eq!(
+        short_of(
+            &near,
+            &Target {
+                variant: slab.variant.clone(),
+                ..graded
+            },
+            &raw("all-raw")
+        ),
+        "condition-not-in-catalog"
+    );
+    assert_eq!(
+        short_of(
+            &facts("PSA 10", "Normal", "English"),
+            &slab,
+            &raw("all-raw")
+        ),
+        "condition-not-in-catalog"
+    );
+}
+
+#[test]
+fn a_card_variant_proves_a_printing_or_the_seller_is_asked() {
+    let near = |printing: &str| facts("NM", printing, "English");
+    let of = |variant: Option<&str>| Target {
+        variant: variant.map(str::to_owned),
+        ..target(card(&["raw", "graded"]))
+    };
+    let product = "cat_eevee::dim_form:opt_raw|dim_condition:opt_near-mint|dim_grade:-";
+    for (variant, printing, expected) in [
+        (Some("Standard Set"), "Standard", product.to_owned()),
+        (
+            Some("Standard Set"),
+            "Holofoil",
+            "printing-not-in-catalog".into(),
+        ),
+        (
+            Some("Premium Parallel Set - Poke Ball"),
+            "Normal",
+            "printing-not-in-catalog".into(),
+        ),
+        (Some("Etched Foil"), "Foil", product.to_owned()),
+        (
+            None,
+            "Normal",
+            format!("choose-printing {PRINTING_CONFIRMATION} printing:normal"),
+        ),
+        (
+            Some("Character"),
+            "Reverse Holofoil",
+            format!("choose-printing {PRINTING_CONFIRMATION} printing:reverseholofoil"),
+        ),
+        (
+            Some("Character"),
+            "Foil Etched",
+            "printing-not-in-catalog".into(),
+        ),
+    ] {
+        assert_eq!(
+            short_of(&near(printing), &of(variant), &raw("all-raw")),
+            expected
+        );
+    }
+}
+
+#[test]
+fn a_listing_for_another_card_number_is_another_card() {
+    let near = facts("Near Mint", "Holofoil", "English");
+    let agree = |listing: Option<&str>, item: Option<&str>| {
+        let target = Target {
+            number: item.map(str::to_owned),
+            ..target(schema(&[condition(), printing()]))
+        };
+        short(resolve(&near, Some(&target), &Form::default(), listing))
+            != "catalog-reference-conflict"
+    };
+    for (listing, item) in [
+        ("025/165", "25"),
+        ("25", "025/165"),
+        ("TG05/TG30", "TG5"),
+        ("LOB-EN001", "LOB-001"),
+        ("LOB-001", "LOB-EN001"),
+        ("tg05/tg30", "TG5"),
+        ("GG05/GG70", "5"),
+        ("Promo", "25"),
+    ] {
+        assert!(agree(Some(listing), Some(item)), "{listing} {item}");
+    }
+    for (listing, item) in [
+        ("026/165", "25"),
+        ("4", "40"),
+        ("TG05/TG30", "GG05/GG70"),
+        ("SWSH050", "SM050"),
+        ("LOB-EN001", "MRD-EN001"),
+    ] {
+        assert!(!agree(Some(listing), Some(item)), "{listing} {item}");
+    }
+    assert!(agree(None, Some("25")) && agree(Some("025/165"), None));
+}
+
+#[cfg(feature = "native-postgres")]
+mod sql {
+    use crate::postgres::*;
+
+    const RUNTIME_TS: &str = include_str!("../../runtime.ts");
+    const STORE_TS: &str = include_str!("../../../read-model/store.ts");
+    const JOBS_TS: &str = include_str!("../../../../../support/runtime-support/worker-jobs.ts");
+
+    /// Text without its line breaks and indentation.
+    fn flat(text: &str) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn it_takes_the_incumbent_batch_lease_and_name() {
+        let schedule = &ChannelSkuRematch::SCHEDULE;
+        assert!(schedule.valid());
+        assert!(JOBS_TS.contains(&format!("workflowName: \"{}\",", schedule.name)));
+        assert!(RUNTIME_TS.contains(&format!("const REMATCH_BATCH = {BATCH};")));
+        assert!(RUNTIME_TS.contains("const REMATCH_LEASE_SECONDS = 600;"));
+        assert!(CLAIM.contains("interval '600 seconds'"));
+        assert!(schedule.pass_timeout > MATCHING);
+    }
+
+    #[test]
+    fn its_statements_choose_the_incumbents_rows() {
+        let store = flat(STORE_TS);
+        for (native, incumbent) in [
+            (
+                CLAIM,
+                "SET attempts = link.attempts + 1, claim_generation = link.claim_generation + 1, candidate_product_id = NULL, next_attempt_at = ",
+            ),
+            (
+                CLAIM,
+                "WHERE state = 'matching' AND facts IS NOT NULL AND NOT ignored AND next_attempt_at <= ",
+            ),
+            (
+                CLAIM,
+                "WHERE link.account_id = due.account_id AND link.provider_key = due.provider_key AND link.sku_id = due.sku_id",
+            ),
+            (FORGET, "SET facts = NULL, attempts = 0, next_attempt_at = "),
+            (
+                FORGET,
+                "WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3 AND state = 'matching' AND claim_generation = $4",
+            ),
+            (
+                STATE_FORM,
+                "ON CONFLICT (account_id, provider_key) DO NOTHING",
+            ),
+            (
+                GRADED,
+                "AND graded_item.graded_card IS NOT NULL AND graded_item.total_quantity > 0)",
+            ),
+            (
+                WRITE,
+                "WHERE account_id = $1 AND provider_key = 'tcgplayer' AND sku_id = $2 AND revision = $3",
+            ),
+        ] {
+            assert!(flat(native).contains(incumbent), "native: {incumbent}");
+            assert!(store.contains(incumbent), "incumbent: {incumbent}");
+        }
+        // The rules this job folds into one locked transaction.
+        let runtime = flat(RUNTIME_TS);
+        for rule in [
+            "if (facts && facts.skuId === row.skuId) { await resolveAndWrite(row, facts, { claimGeneration: row.claimGeneration }); }",
+            "if (item?.status === \"active\") return foil;",
+            "const catalogItemId = exact?.catalog_item_id ?? product?.catalog_item_id;",
+            "exactSelection: exact ? exact.selected_options : null,",
+            "row.listing.number || null,",
+            "return { state: \"excluded\", facts, reason: resolution.reason, catalogItemId: targetItemId };",
+        ] {
+            assert!(runtime.contains(rule), "{rule}");
+        }
+        for rule in [
+            "if (!sameAssertion(current, input.assertionRevision)) return \"assertion-changed\";",
+            "WHERE catalog_item_id = $1 FOR SHARE",
+        ] {
+            assert!(store.contains(rule), "{rule}");
+        }
+    }
+}

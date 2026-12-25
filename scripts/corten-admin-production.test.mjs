@@ -270,11 +270,14 @@ describe("Deploy Production wiring for the Corten admin", () => {
     expect(canary.run).toContain('canary_urls=("https://${public_domain}" "https://${admin_domain}")');
   });
 
-  it("writes the refusals, their recoveries and rollback by earlier release into the runbook", () => {
+  it("writes the refusals, their recoveries and rollback by revert into the runbook", () => {
     const runbook = read("docs/runbooks/production-admin-app.md");
+    // An earlier release_ref deploys nothing unforced and is refused when forced.
+    expect(runbook).not.toContain("deploy an earlier release_ref");
     for (const line of [
       "admin-corten serves admin.chasesets.com on every production deploy.",
-      "To roll back, deploy an earlier release_ref.",
+      "To roll back, revert the change on `main` and let the revert release.",
+      "(./doks-platform-operations.md#4-doks-emergency-helm-rollback)",
       '"corten-admin-image is required on production"',
       '"PROXIES is required on production"',
     ]) {

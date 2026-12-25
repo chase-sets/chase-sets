@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { listChangedFiles, toOutputMap } from "./change-scope.mjs";
-import { resolveReleaseDeploymentScope } from "./release-deployment-scope.mjs";
+import { classifyProductionRecoveryMode } from "./production-recovery-mode.mjs";
+import { parseReleaseDeploymentScopeArgs, resolveReleaseDeploymentScope } from "./release-deployment-scope.mjs";
 
 const productionCommit = "a".repeat(40);
 const deployableCommit = "b".repeat(40);
@@ -58,6 +59,8 @@ function resolveWithGit({
   changedFiles,
   diffFails = false,
   losslessDiff = Buffer.from(changedFiles.map((file) => `${file}\0`).join("")),
+  productionBound,
+  ancestry = "",
 }) {
   const baseDir = path.join(process.cwd(), "repo");
   const appended = [];
@@ -73,6 +76,7 @@ function resolveWithGit({
     "rev-parse origin/production": productionRef ? `${productionRef}\n` : "",
     [`rev-parse ${docsCommit}^`]: parentRef ? `${parentRef}\n` : failure(),
     [`merge-base ${base} ${docsCommit}`]: `${mergeBase}\n`,
+    [`merge-base --is-ancestor ${base} ${docsCommit}`]: ancestry,
     [`diff --no-renames --name-only ${mergeBase}...${docsCommit}`]: diffFails ? failure() : changedFiles.join("\n"),
     [`diff --no-renames --name-only -z ${mergeBase}...${docsCommit}`]: losslessDiff,
   });
@@ -82,6 +86,7 @@ function resolveWithGit({
       eventName,
       releaseCommit: docsCommit,
       forceDeploy,
+      productionBound,
       githubOutputPath: "github-output.txt",
       changedFilesOutPath: "changed-files.json",
       gitPath: "git",
@@ -423,45 +428,134 @@ describe("release deployment scope", () => {
     expect(JSON.parse(writes[0].value)).toEqual(["deployables/platform-api/src/main.ts", "docs/index.md"]);
   });
 
-  it("writes an empty changed-files file when a manual force deploy skips diff scoping", () => {
-    const writes = [];
-    const exec = execRecorder({ "fetch origin production": "" });
-
-    resolveReleaseDeploymentScope(
-      {
+  describe("manual force_deploy", () => {
+    const forced = (overrides) =>
+      resolveWithGit({
         eventName: "workflow_dispatch",
-        releaseCommit: docsCommit,
         forceDeploy: true,
-        githubOutputPath: "github-output.txt",
-        changedFilesOutPath: "changed-files.json",
-        gitPath: "git",
-      },
-      {
-        cwd: path.join(process.cwd(), "repo"),
-        execFileSync: exec.execFileSync,
-        appendFileSync: () => {},
-        writeFileSync: (outputPath, value) => writes.push({ outputPath, value }),
-        log: () => {},
-      },
-    );
+        productionRef: productionCommit,
+        ...overrides,
+      });
 
-    expect(writes).toHaveLength(1);
-    expect(JSON.parse(writes[0].value)).toEqual([]);
-  });
+    it("forces the deploy decision and still reports what the release really changes", () => {
+      const changedFiles = ["bounded-contexts/payments/src/migrations/0042-refund-totals.sql", "docs/index.md"];
+      const { result, appended, listedDiffs, writes, gitCalls } = forced({ changedFiles });
 
-  it("keeps manual force_deploy as an explicit deployment override", () => {
-    const { result, appended, listedDiffs, gitCalls } = resolveWithGit({
-      eventName: "workflow_dispatch",
-      forceDeploy: true,
-      productionRef: deployableCommit,
-      changedFiles: [previewCleanupSweep],
+      expect(result).toMatchObject({ deploy: true, reason: "manual-force", baseCommit: productionCommit });
+      expect(gitCalls.slice(0, 3)).toEqual([
+        ["fetch", "origin", "refs/heads/production"],
+        ["rev-parse", "--verify", "FETCH_HEAD^{commit}"],
+        ["merge-base", "--is-ancestor", productionCommit, docsCommit],
+      ]);
+      expect(listedDiffs).toEqual([{ base: productionCommit, head: docsCommit }]);
+      expect(result.output).toEqual({ ...toOutputMap(result.scope), deploy: "true" });
+      expect(appended[0].value).toContain("deploy=true");
+      expect(writes).toEqual([{ outputPath: "changed-files.json", value: `${JSON.stringify(changedFiles)}\n` }]);
+      // The restore-point decision reads exactly this file, so a forced migration release no longer looks routine.
+      expect(
+        classifyProductionRecoveryMode({
+          releaseCommit: docsCommit,
+          changedFilesJson: writes[0].value,
+          forceRestorePoint: false,
+          recoveryReason: "",
+          checkedAt: "2030-01-01T00:00:00Z",
+        }).record,
+      ).toMatchObject({ mode: "precreated-fork", restorePointRequired: true });
     });
 
-    expect(result.reason).toBe("manual-force");
-    expect(result.deploy).toBe(true);
-    expect(listedDiffs).toEqual([]);
-    expect(gitCalls).toEqual([["fetch", "origin", "production"]]);
-    expect(appended[0].value).toContain("deploy=true");
-    expect(appended[0].value).toContain("changed_files_json=[]");
+    it("deploys a change that scoping alone would skip", () => {
+      const { result } = forced({ changedFiles: ["docs/index.md"] });
+      expect(result.scope.deployRequired).toBe(false);
+      expect(result).toMatchObject({ deploy: true, reason: "manual-force" });
+      expect(result.output.deploy).toBe("true");
+    });
+
+    it("redeploys the marker commit itself, the emergency use that changes nothing", () => {
+      const { result, writes } = forced({ productionRef: docsCommit, changedFiles: [] });
+      expect(result).toMatchObject({ deploy: true, reason: "manual-force", baseCommit: docsCommit });
+      expect(JSON.parse(writes[0].value)).toEqual([]);
+    });
+
+    it("refuses a release that does not contain the production marker before writing any output", () => {
+      const effects = [];
+      const exec = execRecorder({
+        "rev-parse --verify FETCH_HEAD^{commit}": `${productionCommit}\n`,
+        [`merge-base --is-ancestor ${productionCommit} ${docsCommit}`]: failure(),
+      });
+      expect(() =>
+        resolveReleaseDeploymentScope(
+          {
+            eventName: "workflow_dispatch",
+            releaseCommit: docsCommit,
+            forceDeploy: true,
+            githubOutputPath: "github-output.txt",
+            changedFilesOutPath: "changed-files.json",
+          },
+          {
+            cwd: path.join(process.cwd(), "repo"),
+            execFileSync: exec.execFileSync,
+            appendFileSync: () => effects.push("output"),
+            writeFileSync: () => effects.push("changed-files"),
+            listChangedFiles: () => effects.push("diff"),
+            log: () => {},
+            workspaces: [],
+          },
+        ),
+      ).toThrow(`Forced release ${docsCommit} does not contain the production marker ${productionCommit}.`);
+      expect(effects).toEqual([]);
+      expect(exec.calls.at(-1)).toEqual(["merge-base", "--is-ancestor", productionCommit, docsCommit]);
+    });
+
+    it("refuses when git cannot answer the ancestry question", () => {
+      const unreadable = Object.assign(new Error("fatal: bad object"), { status: 128 });
+      for (const ancestry of [unreadable, new Error("spawn git ENOENT")]) {
+        expect(() => forced({ ancestry, changedFiles: ["docs/index.md"] })).toThrow(
+          "Cannot verify that the forced release contains the production marker.",
+        );
+      }
+    });
+
+    it.each([
+      ["failed marker fetch", productionCommit, true],
+      ["unresolved fetched marker", null, false],
+    ])("refuses a %s instead of deploying unscoped", (_name, productionRef, fetchFails) => {
+      expect(() => forced({ productionRef, fetchFails, changedFiles: ["docs/index.md"] })).toThrow(
+        "git command failed",
+      );
+    });
+
+    it("does not turn a failed release diff into an unscoped forced deploy", () => {
+      expect(() => forced({ changedFiles: [], diffFails: true })).toThrow("diff-failed");
+    });
+
+    it.each([
+      ["an older release", failure(), false],
+      ["an unreadable marker", "", true],
+    ])("keeps a staging-only recovery of %s unscoped and outside the marker rule", (_name, ancestry, fetchFails) => {
+      const { result, appended, listedDiffs, writes, gitCalls } = forced({
+        productionBound: false,
+        ancestry,
+        fetchFails,
+        changedFiles: [previewCleanupSweep],
+      });
+
+      expect(result).toMatchObject({ deploy: true, reason: "manual-force", baseCommit: null });
+      expect(listedDiffs).toEqual([]);
+      expect(gitCalls).toEqual([["fetch", "origin", "production"]]);
+      expect(appended[0].value).toContain("deploy=true");
+      expect(appended[0].value).toContain("changed_files_json=[]");
+      expect(writes).toEqual([{ outputPath: "changed-files.json", value: "[]\n" }]);
+    });
+
+    it("reads the production-bound flag strictly and defaults it on", () => {
+      const parse = (argv, env = {}) => parseReleaseDeploymentScopeArgs(argv, env);
+      expect(parse([]).productionBound).toBe(true);
+      expect(parse(["--production-bound", "false"]).productionBound).toBe(false);
+      expect(parse([], { PRODUCTION_BOUND: "false" }).productionBound).toBe(false);
+      // A missing or empty value keeps the marker rule on.
+      expect(parse(["--production-bound", ""]).productionBound).toBe(true);
+      expect(() => parse(["--production-bound", "maybe"])).toThrow("PRODUCTION_BOUND must be true or false.");
+      expect(() => parse(["--force-deploy", "yes"])).toThrow("FORCE_DEPLOY must be true or false.");
+    });
   });
 });

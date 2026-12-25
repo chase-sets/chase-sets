@@ -5,8 +5,7 @@ WORKDIR /app
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config \
-  && rm -rf /var/lib/apt/lists/* \
-  && npm install -g pnpm@11.0.9
+  && rm -rf /var/lib/apt/lists/*
 
 ENV CARGO_HOME=/usr/local/cargo
 ENV RUSTUP_HOME=/usr/local/rustup
@@ -14,44 +13,54 @@ ENV PATH=/usr/local/cargo/bin:$PATH
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh \
   && sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain 1.93.1 \
   && rm /tmp/rustup-init.sh
+# Cargo's built-in Git client takes more than twice as long to fetch the pinned Corten revision.
+ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
 
-FROM toolchain AS exported
+# The export needs only Node, so it runs beside the Rust toolchain and the dependency fetch.
+FROM ghcr.io/chase-sets/ci-mirror-node:24-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS exported
+WORKDIR /app
+RUN npm install -g pnpm@11.0.9
 COPY . .
 RUN pnpm run deps:install \
   && node --import tsx deployables/corten-pilot/scripts/export.mjs
 
-# Export from the full workspace, but key compilation on Cargo's inputs, not
-# the TypeScript source tree. Cargo discovers sibling targets by their real
-# entry points even when building just one package.
+# Key compilation on Cargo's inputs, not the TypeScript source tree. Cargo discovers sibling
+# targets by their real entry points even when building just one package. Dependencies are fetched
+# from the committed manifests; each app then takes its exported files.
 FROM toolchain AS workspace
-COPY --parents --from=exported \
-    /app/./deployables/corten-pilot/Cargo.toml \
-    /app/./deployables/corten-pilot/Cargo.lock \
-    /app/./deployables/corten-pilot/*/Cargo.toml \
-    /app/./deployables/corten-pilot/*/src/main.rs \
-    /app/./deployables/corten-pilot/*/src/lib.rs \
-    /app/./deployables/corten-pilot/platform/ \
-    /app/./bounded-contexts/discovery/features/item-detail/read-model/item-page-backend/ \
-    /app/./bounded-contexts/discovery/features/search/read-model/similar-items-backend/ \
-    /app/./bounded-contexts/discovery/features/search/read-model/suggestion-backend/ \
-    /app/./bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json \
-    /app/./infrastructure/event-core-postgres/native/ \
+COPY --parents \
+    deployables/corten-pilot/Cargo.toml \
+    deployables/corten-pilot/Cargo.lock \
+    deployables/corten-pilot/*/Cargo.toml \
+    deployables/corten-pilot/*/src/main.rs \
+    deployables/corten-pilot/*/src/lib.rs \
+    bounded-contexts/discovery/features/item-detail/read-model/item-page-backend/ \
+    bounded-contexts/discovery/features/search/read-model/similar-items-backend/ \
+    bounded-contexts/discovery/features/search/read-model/suggestion-backend/ \
+    bounded-contexts/discovery/features/search/domain/query-vocabulary-default.json \
+    infrastructure/event-core-postgres/native/ \
     /app/
 WORKDIR /app/deployables/corten-pilot
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    cargo fetch --locked --target "$(rustc --print host-tuple)"
 
 FROM workspace AS build-admin
+COPY --from=exported /app/deployables/corten-pilot/platform/ platform/
 COPY --from=exported /app/deployables/corten-pilot/admin/ admin/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     cargo build --release --locked -p corten-pilot-admin
 
 FROM workspace AS build-marketplace
+COPY --from=exported /app/deployables/corten-pilot/platform/ platform/
 COPY --from=exported /app/deployables/corten-pilot/marketplace/ marketplace/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     cargo build --release --locked -p corten-pilot-marketplace
 
 FROM workspace AS build-public
+COPY --from=exported /app/deployables/corten-pilot/platform/ platform/
 COPY --from=exported /app/deployables/corten-pilot/public/ public/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \

@@ -617,8 +617,9 @@ fn LineCard<'a>(t: SellListMsg, p: Pilot, line: &'a Line, surface: Surface, sele
     html! {
         <li class={Entry} data-ready={if ready.ready { "true" } else { "false" }}>
             <div class={Top}>
+                // The title beside it says what it is, so a photo that fails to load leaves a plain space.
                 if let Some(src) = line.thumbnail() {
-                    <img class={Thumb} src={src} alt={&row.item_title} width="96" height="96" loading="lazy" decoding="async">
+                    <img class={Thumb} src={src} alt="" width="96" height="96" loading="lazy" decoding="async">
                 }
                 <div class={Tight}>
                     <p class={Badges}>

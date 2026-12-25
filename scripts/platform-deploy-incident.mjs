@@ -117,7 +117,7 @@ const ROOT_CAUSES = Object.freeze({
   "production-marker-identity-mismatch": {
     summary: "The production Helm identity does not match the captured rollback target.",
     remediation:
-      "Do not retry blindly or mutate the production marker. Inspect the captured rollback and Helm identity receipts, then use the authorized production marker recovery procedure after confirming the served release.",
+      "Do not retry blindly or mutate the production marker. Inspect the captured rollback and Helm identity receipts, confirm the served release, then follow Production Marker Recovery in docs/runbooks/doks-platform-operations.md.",
     phase: "production-marker",
     affectedComponent: "production-marker",
   },

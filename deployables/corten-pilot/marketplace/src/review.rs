@@ -57,7 +57,6 @@ pub struct ReviewPlace {
 pub struct ReplyRefused {
     pub message: String,
     pub field: bool,
-    pub recovery: bool,
     pub draft: String,
     pub locked: Option<Locked>,
 }
@@ -74,20 +73,31 @@ pub struct ReviewScreen {
     pub reply: Option<ReplyRefused>,
 }
 
+/// Whether `account` wrote the review.
+pub fn owns(review: &ReviewItem, account: &str) -> bool {
+    review.author_account_id == account
+}
+
+/// The role `account` had in the review's order (`reviewRoleForViewer`).
+pub fn role_in(review: &ReviewItem, account: &str) -> Role {
+    let author = if review.author_role == "seller" { Role::Seller } else { Role::Buyer };
+    if owns(review, account) { author } else { author.other() }
+}
+
+/// The name of the other person in the review's order, when the API has one.
+pub fn other_name<'a>(review: &'a ReviewItem, account: &str) -> Option<&'a str> {
+    if owns(review, account) { review.subject_display_name.as_deref() } else { review.author_display_name.as_deref() }
+}
+
 impl ReviewScreen {
     /// Whether the account wrote it.
     pub fn owns(&self) -> bool {
-        self.review.author_account_id == self.viewer_account
+        owns(&self.review, &self.viewer_account)
     }
 
-    /// The role the account had in the order (`reviewRoleForViewer`).
+    /// The role the account had in the order.
     pub fn role(&self) -> Role {
-        let author = if self.review.author_role == "seller" { Role::Seller } else { Role::Buyer };
-        match (self.owns(), author) {
-            (true, role) => role,
-            (false, Role::Buyer) => Role::Seller,
-            (false, Role::Seller) => Role::Buyer,
-        }
+        role_in(&self.review, &self.viewer_account)
     }
 
     /// Back to the list the review is on, in the account's role.
@@ -105,21 +115,16 @@ impl ReviewScreen {
         }
     }
 
-    /// Report review's place: anyone signed in, on an active, revealed review that is not held and
-    /// whose feedback was not redacted (`canReportReview`).
+    /// Report review's place: on someone else's active, revealed review that is not held and whose
+    /// feedback was not redacted (`canReportReview`, less the account's own).
     pub fn can_report(&self) -> bool {
-        self.review.reportable() && self.review.feedback_redacted_at.is_none()
+        !self.owns() && self.review.reportable() && self.review.feedback_redacted_at.is_none()
     }
 
     /// Respond to this review: only the account reviewed, once, on an active, revealed review that is
     /// not held (`canComposeReply`). A withdrawn reply keeps its id, so it cannot be posted again.
     pub fn can_reply(&self) -> bool {
         self.review.subject_account_id == self.viewer_account && self.review.reportable() && self.review.reply_id.is_none()
-    }
-
-    /// The account's reply, while the review and the reply are both shown.
-    pub fn shown_reply(&self) -> Option<&str> {
-        self.review.reply()
     }
 }
 
@@ -178,14 +183,14 @@ fn render(req: &Req, viewer: &Viewer, screen: &ReviewScreen, status: StatusCode)
 }
 
 /// The review is not readable yet after its reply (`ReviewDetailRecoveryPage`): it says so, reads
-/// itself again in two seconds, and offers Refresh review.
+/// itself again in two seconds, and offers Check now.
 fn preparing(req: &Req, viewer: &Viewer, id: &str, place: ReviewPlace) -> HtmlResult {
-    let t: ReviewsMsg = req.t();
+    let p: Pilot = req.t();
     let again = url::Review { id, place }.href();
     let head = html! { <ReadAgain after={Duration::from_secs(2)} /> };
-    let view = html! { <views::ReviewPreparing t={t} again={&again} /> };
+    let view = html! { <views::ReviewPreparing p={p} again={&again} /> };
     req.page(html! {
-        <Layout req={req} viewer={Some(viewer)} title={t.route_detail_review_preparing()} head={head}>{view}</Layout>
+        <Layout req={req} viewer={Some(viewer)} title={p.reviews_updating()} head={head}>{view}</Layout>
     })
 }
 
@@ -202,7 +207,7 @@ pub(crate) async fn write(
     match input.intent.as_str() {
         "report-review" => {
             let from = url::Review { id: &id, place: ReviewPlace::default() }.href();
-            match reviews::send_report(req.t(), req.t(), &caller, &id, &input, &from).await {
+            match reviews::send_report(req.t(), &caller, &id, &input, &from).await {
                 Reported::Sent => req.redirect(&url::Review {
                     id: &id,
                     place: ReviewPlace { reported: Some(id.clone()), ..ReviewPlace::default() },
@@ -244,26 +249,24 @@ async fn again(
 async fn reply(req: &Req, viewer: &Viewer, caller: &ApiCaller<'_>, id: &str, attempt: &str, feedback: String) -> HtmlResult {
     let p: Pilot = req.t();
     let t: ReviewsMsg = req.t();
-    let refused = |message: &str, field: bool, recovery: bool, status: StatusCode, draft: String| {
-        let reply = ReplyRefused { message: message.to_owned(), field, recovery, draft, locked: None };
+    let refused = |message: &str, field: bool, status: StatusCode, draft: String| {
+        let reply = ReplyRefused { message: message.to_owned(), field, draft, locked: None };
         again(req, viewer, caller, id, status, move |s| s.reply = Some(reply))
     };
     let locked = |locked: Locked, draft: String| {
-        let (message, status) = match locked {
-            Locked::Conflict => (t.attempt_changed_request(), StatusCode::CONFLICT),
-            Locked::Unconfirmed => (t.attempt_unconfirmed(), StatusCode::BAD_GATEWAY),
-        };
-        let reply = ReplyRefused { message: message.to_owned(), field: false, recovery: false, draft, locked: Some(locked) };
+        let status = ReviewNotice::locked_status(locked);
+        let message = views::unsettled(p, locked).1.to_owned();
+        let reply = ReplyRefused { message, field: false, draft, locked: Some(locked) };
         again(req, viewer, caller, id, status, move |s| s.reply = Some(reply))
     };
     if feedback.trim().is_empty() {
-        return refused(p.reviews_reply_required(), true, false, StatusCode::UNPROCESSABLE_ENTITY, feedback).await;
+        return refused(p.reviews_reply_required(), true, StatusCode::UNPROCESSABLE_ENTITY, feedback).await;
     }
     if feedback.encode_utf16().count() > MOST_REPLY {
-        return refused(p.reviews_reply_too_long(), true, false, StatusCode::UNPROCESSABLE_ENTITY, feedback).await;
+        return refused(p.reviews_reply_too_long(), true, StatusCode::UNPROCESSABLE_ENTITY, feedback).await;
     }
     let Some(attempt) = marketplace_attempt::presented(attempt) else {
-        return refused(t.attempt_not_sent(), false, false, StatusCode::UNPROCESSABLE_ENTITY, feedback).await;
+        return refused(p.reviews_not_sent(), false, StatusCode::UNPROCESSABLE_ENTITY, feedback).await;
     };
     match caller.reply_to_review(id, attempt, &feedback).await {
         Ok(receipt) => {
@@ -280,7 +283,7 @@ async fn reply(req: &Req, viewer: &Viewer, caller: &ApiCaller<'_>, id: &str, att
             match marketplace_attempt::observe(caller, "review.reply", "review", id, attempt, &request).await {
                 Observed::Committed { .. } => req.redirect(&url::Review { id, place: ReviewPlace::default() }),
                 Observed::Conflict => locked(Locked::Conflict, feedback).await,
-                Observed::Absent => refused(t.attempt_not_observed(), false, false, StatusCode::BAD_GATEWAY, feedback).await,
+                Observed::Absent => refused(p.reviews_not_found(), false, StatusCode::BAD_GATEWAY, feedback).await,
                 Observed::Unsettled => locked(Locked::Unconfirmed, feedback).await,
             }
         }
@@ -291,17 +294,17 @@ async fn reply(req: &Req, viewer: &Viewer, caller: &ApiCaller<'_>, id: &str, att
                 let code = error.code().unwrap_or_default();
                 if let Some(message) = recovery(t, code) {
                     let status = status.filter(StatusCode::is_client_error).unwrap_or(StatusCode::UNPROCESSABLE_ENTITY);
-                    return refused(message, code != "rate_limited", true, status, feedback).await;
+                    return refused(message, code != "rate_limited", status, feedback).await;
                 }
                 match status {
                     Some(status) if status.is_client_error() => {
-                        let message = error.refusal().unwrap_or(t.route_detail_reply_failed()).to_owned();
-                        refused(&message, false, false, StatusCode::UNPROCESSABLE_ENTITY, feedback).await
+                        let message = error.refusal().unwrap_or(p.reviews_reply_failed()).to_owned();
+                        refused(&message, false, StatusCode::UNPROCESSABLE_ENTITY, feedback).await
                     }
                     // The API failed: nothing says it was posted, and the words are kept.
                     _ => {
                         tracing::warn!("a review reply failed: {error}");
-                        refused(t.route_detail_reply_failed(), false, false, StatusCode::BAD_GATEWAY, feedback).await
+                        refused(p.reviews_reply_failed(), false, StatusCode::BAD_GATEWAY, feedback).await
                     }
                 }
             }

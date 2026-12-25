@@ -156,6 +156,11 @@
 .wide {
   width: 100%;
 }
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
 
 /* Save this order's forms: a field over its input, the passkey's form above a rule, the link's below. */
 .form {

@@ -13,7 +13,10 @@ use corten::{
     prelude::*,
 };
 use corten_ui::CopyButton;
-use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
+use platform::{
+    buttons::{destructive, ghost, outline, primary},
+    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+};
 
 use super::account_home_page::humanized;
 use crate::{
@@ -21,7 +24,7 @@ use crate::{
         ConsentAsk, ConsentScreen, DecideInput, GrantScreen, ListScreen, MandateInput, Place, Posted, RAILS, Revocation,
         RevokeInput, SwitchInput, WebhookInput, cap_field, cap_words, dollars, granted, said_words,
     },
-    api::AgentGrant,
+    api::{AgentGrant, GrantSpend},
     app::url,
     text::{AgentsMsg, Pilot},
 };
@@ -119,9 +122,17 @@ fn when(t: AgentsMsg, at: &str) -> String {
     )
 }
 
-/// The list's spend line (`agentGrantSpendSummary`): today's spend of the daily cap.
-fn spend_summary(t: AgentsMsg, grant: &AgentGrant) -> String {
-    match (&grant.spending_mandate, &grant.spend) {
+/// What a grant has spent, once it has: until then an agent cannot pay, whatever its limits say.
+fn spent(grant: &AgentGrant) -> Option<&GrantSpend> {
+    grant.spend.as_ref().filter(|s| s.daily_cents > 0 || s.monthly_cents > 0)
+}
+
+/// The list's spend line (`agentGrantSpendSummary`): today's spend, of the daily cap when there is one.
+fn spend_summary(t: AgentsMsg, p: Pilot, grant: &AgentGrant) -> String {
+    match (&grant.spending_mandate, spent(grant)) {
+        (Some(mandate), Some(spend)) if mandate.daily_cap_cents.is_none() => {
+            p.agents_spent_daily(&dollars(t, spend.daily_cents)).to_string()
+        }
         (Some(mandate), Some(spend)) => t
             .presentation_daily_spend_summary(crate::text::agents_msg::PresentationDailySpendSummary {
                 spent: &dollars(t, spend.daily_cents),
@@ -141,7 +152,7 @@ fn rail_words(t: AgentsMsg, rail: &str) -> &'static str {
 
 /// The list.
 #[component(css)]
-pub fn AgentsPage<'a>(t: AgentsMsg, screen: &'a ListScreen) -> impl Render {
+pub fn AgentsPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a ListScreen) -> impl Render {
     let url = screen.mcp_url.as_str();
     let assistants = [
         (
@@ -179,9 +190,9 @@ pub fn AgentsPage<'a>(t: AgentsMsg, screen: &'a ListScreen) -> impl Render {
             <p class={Label} id="connector-label">{t.list_connect_url_label()}</p>
             <pre class={Code} aria-labelledby="connector-label"><code id={McpUrlId}>{url}</code></pre>
             <div class={Links}>
-                <CopyButton text={McpUrlId} label={t.list_connect_copy()} copied={t.list_connect_copied()} class={()} />
+                <CopyButton text={McpUrlId} label={t.list_connect_copy()} copied={t.list_connect_copied()} class={outline()} />
                 <a
-                    class={(Button, Secondary)}
+                    class={ghost()}
                     href="https://ucp.dev/latest/specification/overview"
                     target="_blank"
                     rel="noreferrer"
@@ -220,7 +231,7 @@ pub fn AgentsPage<'a>(t: AgentsMsg, screen: &'a ListScreen) -> impl Render {
                                 </div>
                                 <div>
                                     <dt>{t.list_spend()}</dt>
-                                    <dd>{&spend_summary(t, grant)}</dd>
+                                    <dd>{&spend_summary(t, p, grant)}</dd>
                                 </div>
                                 <div>
                                     <dt>{t.list_granted()}</dt>
@@ -266,16 +277,15 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Re
     let id = grant.id.as_str();
     let name = grant.name();
     let revocation = screen.revocation();
-    let state = match revocation {
-        None => t.detail_revocation_editing(),
-        Some(Revocation::Succeeded) => t.detail_revocation_succeeded(),
-        Some(Revocation::AlreadyRevokedCleanupComplete) => t.detail_revocation_already_complete(),
-        Some(Revocation::FailedSafe) => t.detail_revocation_failed_safe(),
-        Some(Revocation::Conflict) => t.detail_revocation_conflict(),
-        Some(Revocation::Ambiguous) => t.detail_revocation_ambiguous(),
-        Some(Revocation::ReauthRequired) => t.detail_revocation_reauth(),
-        Some(Revocation::RouteDenied) => t.detail_revocation_denied(),
-    };
+    let state = revocation.map(|revocation| match revocation {
+        Revocation::Succeeded => t.detail_revocation_succeeded(),
+        Revocation::AlreadyRevokedCleanupComplete => t.detail_revocation_already_complete(),
+        Revocation::FailedSafe => t.detail_revocation_failed_safe(),
+        Revocation::Conflict => t.detail_revocation_conflict(),
+        Revocation::Ambiguous => t.detail_revocation_ambiguous(),
+        Revocation::ReauthRequired => t.detail_revocation_reauth(),
+        Revocation::RouteDenied => t.detail_revocation_denied(),
+    });
     let banner = screen.said.map(|said| said_words(p, said));
     let stuck = revocation.is_some_and(Revocation::stuck);
     let r = RevokeInput::FIELDS;
@@ -298,12 +308,14 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Re
                 </div>
             }
             if screen.detail.revocation_active {
-                <p class={Muted}>{state}</p>
+                if let Some(state) = state {
+                    <p class={Muted}>{state}</p>
+                }
             }
         </div>
         if screen.revocable() {
             <div class={Actions}>
-                <button type="button" class={Danger} command="show-modal" commandfor={RevokeGrantDialogId} disabled={stuck}>
+                <button type="button" class={outline()} command="show-modal" commandfor={RevokeGrantDialogId} disabled={stuck}>
                     {t.detail_revoke()}
                 </button>
                 <dialog id={RevokeGrantDialogId} class={Dialog} aria-labelledby="revoke-title" aria-describedby="revoke-text">
@@ -311,10 +323,10 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Re
                     <p id="revoke-text" class={Muted}>{t.detail_revoke_confirm_description(name)}</p>
                     <form class={Buttons} method="post" action={url::AgentRevoke { id }}>
                         <input type="hidden" name={r.attempt_id} value={&screen.attempt}>
-                        <button type="button" class={Secondary} command="close" commandfor={RevokeGrantDialogId}>
+                        <button type="button" class={ghost()} command="close" commandfor={RevokeGrantDialogId}>
                             {t.detail_cancel()}
                         </button>
-                        <button type="submit" class={Danger}>{t.detail_revoke()}</button>
+                        <button type="submit" class={destructive()}>{t.detail_revoke()}</button>
                     </form>
                 </dialog>
             </div>
@@ -330,13 +342,21 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Re
         </section>
         <section class={Part} aria-labelledby="spend-title">
             <h2 id="spend-title" class={PartTitle}>{t.detail_spend()}</h2>
-            match (&grant.spending_mandate, &grant.spend) {
+            match (&grant.spending_mandate, spent(grant)) {
                 (Some(mandate), Some(spend)) => {
                     <p>
-                        {t.detail_spend_today(crate::text::agents_msg::DetailSpendToday { spent: &dollars(t, spend.daily_cents), cap: &cap_words(t, mandate.daily_cap_cents) })}
+                        if mandate.daily_cap_cents.is_none() {
+                            {p.agents_spent_today(&dollars(t, spend.daily_cents))}
+                        } else {
+                            {t.detail_spend_today(crate::text::agents_msg::DetailSpendToday { spent: &dollars(t, spend.daily_cents), cap: &cap_words(t, mandate.daily_cap_cents) })}
+                        }
                     </p>
                     <p>
-                        {t.detail_spend_this_month(crate::text::agents_msg::DetailSpendThisMonth { spent: &dollars(t, spend.monthly_cents), cap: &cap_words(t, mandate.monthly_cap_cents) })}
+                        if mandate.monthly_cap_cents.is_none() {
+                            {p.agents_spent_this_month(&dollars(t, spend.monthly_cents))}
+                        } else {
+                            {t.detail_spend_this_month(crate::text::agents_msg::DetailSpendThisMonth { spent: &dollars(t, spend.monthly_cents), cap: &cap_words(t, mandate.monthly_cap_cents) })}
+                        }
                     </p>
                     <p class={Muted}>{t.detail_spend_per_order_cap(&cap_words(t, mandate.max_per_order_cents))}</p>
                 }
@@ -427,6 +447,7 @@ fn MandateForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Rend
     html! {
         <section class={Part} aria-labelledby="mandate-title">
             <h2 id="mandate-title" class={PartTitle}>{t.detail_mandate()}</h2>
+            <p class={Muted}>{p.agents_limits_about()}</p>
             <form class={Form} method="post" action={url::AgentMandate { id: &grant.id }}>
                 if refused {
                     <p id={MandateErrorId} class={Error} tabindex="-1" autofocus>{p.agents_amount_invalid()}</p>
@@ -474,7 +495,7 @@ fn MandateForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Rend
                     }
                 </fieldset>
                 <div class={Links}>
-                    <button type="submit">{t.detail_mandate_save()}</button>
+                    <button type="submit" class={primary()}>{t.detail_mandate_save()}</button>
                 </div>
             </form>
         </section>
@@ -515,9 +536,9 @@ fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Rend
                     >
                 </label>
                 <div class={Links}>
-                    <button type="submit">{t.detail_webhook_save()}</button>
+                    <button type="submit" class={primary()}>{t.detail_webhook_save()}</button>
                     if current.is_some() {
-                        <button type="submit" class={Danger} formaction={url::AgentWebhookDisable { id }} formnovalidate>
+                        <button type="submit" class={outline()} formaction={url::AgentWebhookDisable { id }} formnovalidate>
                             {t.detail_webhook_disable()}
                         </button>
                     }
@@ -536,7 +557,7 @@ fn WebhookForm<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Rend
                         text={SigningSecretId}
                         label={t.detail_webhook_secret_copy()}
                         copied={t.detail_webhook_secret_copied()}
-                        class={()}
+                        class={outline()}
                     />
                 </div>
             }
@@ -585,7 +606,7 @@ pub fn AgentConsentPage<'a>(t: AgentsMsg, screen: &'a ConsentScreen) -> impl Ren
                     }
                 </section>
                 <div class={Decisions}>
-                    for (decision, words, tone) in [("approve", t.consent_approve(), None), ("deny", t.consent_deny(), Some(Secondary))] {
+                    for (decision, words, tone) in [("approve", t.consent_approve(), primary()), ("deny", t.consent_deny(), outline())] {
                         <form method="post" action={url::OAuthAuthorize}>
                             <input type="hidden" name={d.consent_token} value={token}>
                             <input type="hidden" name={d.decision} value={decision}>
@@ -597,7 +618,7 @@ pub fn AgentConsentPage<'a>(t: AgentsMsg, screen: &'a ConsentScreen) -> impl Ren
                     <form class={Decisions} method="post" action={url::AgentConsent { ask: ConsentAsk::default() }}>
                         <input type="hidden" name={s.consent_token} value={token}>
                         <input type="hidden" name={s.account_id} value={&membership.account_id}>
-                        <button type="submit" class={Secondary}>{t.consent_switch_account(&membership.account_name)}</button>
+                        <button type="submit" class={outline()}>{t.consent_switch_account(&membership.account_name)}</button>
                     </form>
                 }
             }
