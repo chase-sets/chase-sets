@@ -378,19 +378,82 @@ export async function getCapturedPaymentByOrderId(db: PgQueryable, orderId: stri
   return row ? mapPaymentRow(row) : null;
 }
 
-export async function getOrderPaymentInput(
+/**
+ * The payments of this order that can still be captured and that their payment page does not show
+ * as captured. The record made when a payment is created names its orders and is written before the
+ * Payment's first event, so it does not wait on any projection; it stays active for as long as the
+ * payment can be captured. With the buyer known the lookup is narrowed to that buyer's payments.
+ */
+export async function listPaymentsOfOrderNotCapturedOnPaymentPage(
   db: PgQueryable,
-  orderId: string,
-): Promise<Readonly<{ order_id: string; total_amount: string }> | null> {
-  const result = await db.query<{ order_id: string; total_amount: string }>(
-    `SELECT order_id, total_amount::text AS total_amount
-     FROM payments_order_inputs
+  params: Readonly<{ orderId: string; buyerAccountId: string | null }>,
+): Promise<string[]> {
+  const result = await db.query<{ payment_id: string }>(
+    `SELECT reservation.payment_id
+     FROM payments_payment_creation_reservations AS reservation
+     WHERE reservation.status = 'active'
+       ${params.buyerAccountId === null ? "" : "AND reservation.buyer_account_id = $2"}
+       AND reservation.order_ids ? $1
+       AND NOT EXISTS (
+         SELECT 1
+         FROM payments_payment_pages AS page
+         WHERE page.payment_id = reservation.payment_id
+           AND page.captured_at IS NOT NULL
+       )
+     ORDER BY reservation.payment_id`,
+    params.buyerAccountId === null ? [params.orderId] : [params.orderId, params.buyerAccountId],
+  );
+
+  return result.rows.map((row) => row.payment_id);
+}
+
+/** What Payments has read of an order: its total, who bought it, and whether its cancellation has been read. */
+export type OrderPaymentInputRow = Readonly<{
+  order_id: string;
+  total_amount: string;
+  buyer_account_id: string;
+  status: string;
+  cancelled_at: string | null;
+}>;
+
+const orderPaymentInputSelect = `SELECT
+       order_id,
+       total_amount::text AS total_amount,
+       buyer_account_id,
+       status,
+       cancelled_at::text AS cancelled_at
+     FROM payments_order_inputs`;
+
+export async function getOrderPaymentInput(db: PgQueryable, orderId: string): Promise<OrderPaymentInputRow | null> {
+  const result = await db.query<OrderPaymentInputRow>(
+    `${orderPaymentInputSelect}
      WHERE order_id = $1`,
     [orderId],
   );
 
   return result.rows[0] ?? null;
 }
+
+export async function listOrderPaymentInputs(
+  db: PgQueryable,
+  orderIds: readonly string[],
+): Promise<Map<string, OrderPaymentInputRow>> {
+  if (orderIds.length === 0) {
+    return new Map();
+  }
+
+  const result = await db.query<OrderPaymentInputRow>(
+    `${orderPaymentInputSelect}
+     WHERE order_id = ANY($1)`,
+    [orderIds],
+  );
+
+  return new Map(result.rows.map((row) => [row.order_id, row]));
+}
+
+/** Whether Payments has read the order's cancellation. Reading the order again from its first event clears it until the cancellation is read again. */
+export const orderCancellationIsRead = (input: Pick<OrderPaymentInputRow, "status" | "cancelled_at">) =>
+  input.status === "cancelled" || (input.cancelled_at ?? null) !== null;
 
 export async function findPaymentIdByProcessorReference(
   db: PgQueryable,

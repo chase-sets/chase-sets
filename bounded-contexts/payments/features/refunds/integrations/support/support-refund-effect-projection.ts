@@ -7,8 +7,12 @@ import type { RefundId } from "../../../../support/runtime-support/common";
 import type { RefundServices } from "../../api/runtime";
 import type { RefundCausationInput } from "../../domain/causation";
 import { refundIdForRemedy, refundIdForSupportRequest } from "../../domain/causation";
-import { reserveRefundForEffect } from "../refund-effect-retry";
-import { getCapturedPaymentByOrderId, getOrderPaymentInput } from "../../../payments/read-model/queries";
+import {
+  awaitOrderInputForRefundEffect,
+  readCapturedPaymentForRefundEffect,
+  reserveRefundForEffect,
+} from "../refund-effect-retry";
+import { getOrderPaymentInput } from "../../../payments/read-model/queries";
 import {
   moneyToCents,
   centsToMoneyAmount,
@@ -61,6 +65,28 @@ function remainingRefundableOrderAmount(
   const cap = payment.order_refund_caps.length > 0 ? orderMoneyAmount(payment.order_refund_caps, orderId) : fallbackCap;
   const refunded = orderMoneyAmount(payment.order_refunded_amounts, orderId);
   return clampMoneyDifference(cap, refunded);
+}
+
+/**
+ * The captured payment and the total of the order a support refund is for, or null when no captured
+ * payment is recorded for it. Both are written by projections that run on their own, so a capture
+ * that is recorded and not on the payment page yet, or an order with a captured payment that
+ * Payments has not read yet, asks for the event again instead of being taken as absent.
+ */
+async function readOrderForSupportRefund(
+  db: PgQueryable,
+  refunds: RefundServices,
+  event: Readonly<{ id: unknown }>,
+  orderId: string,
+) {
+  const orderInput = await getOrderPaymentInput(db, orderId);
+  const payment = await readCapturedPaymentForRefundEffect(db, refunds, event, {
+    orderId,
+    buyerAccountId: orderInput?.buyer_account_id ?? null,
+  });
+  if (!payment) return null;
+  if (!orderInput) return awaitOrderInputForRefundEffect(event, orderId, "the creation");
+  return { payment, orderInput };
 }
 
 export function createPaymentsSupportRefundEffectId(supportRequestId: string): string {
@@ -285,13 +311,14 @@ async function issueClaimedRefund(
     reason: string;
     causation?: RefundCausationInput | null;
     capToRemainingRefundable?: boolean;
+    event: Readonly<{ id: unknown }>;
     context: EventStoreContext;
   }>,
 ) {
   // A refund that cannot be reserved fails this event as a whole, so nothing half-recorded is
   // left behind. A payment that is not ready yet is delivered again; any other refusal stops the
   // request's events until an operator has looked at it.
-  const result = await reserveRefundForEffect(() =>
+  const result = await reserveRefundForEffect(params.event, () =>
     refunds.issueRefund(
       {
         refundId: params.refundId,
@@ -455,11 +482,8 @@ export function buildPaymentsSupportRefundEffectHandlers(
         return;
       }
 
-      const [payment, orderInput] = await Promise.all([
-        getCapturedPaymentByOrderId(db, data.orderId),
-        getOrderPaymentInput(db, data.orderId),
-      ]);
-      if (!payment || !orderInput) {
+      const order = await readOrderForSupportRefund(db, refunds, event, data.orderId);
+      if (!order) {
         await insertSkippedSupportRefundEffect(db, {
           supportRequestId: data.supportRequestId,
           orderId: data.orderId,
@@ -470,6 +494,7 @@ export function buildPaymentsSupportRefundEffectHandlers(
         });
         return;
       }
+      const { payment, orderInput } = order;
 
       const requestedAmount =
         data.resolution.resolutionType === "partial-refund"
@@ -535,6 +560,7 @@ export function buildPaymentsSupportRefundEffectHandlers(
         amount,
         reason: `Support ${data.supportRequestId}: ${data.resolution.summary}`,
         capToRemainingRefundable: true,
+        event,
         context: { tenantId: event.tenantId, audit: event.audit, trace: event.trace },
       });
     },
@@ -566,11 +592,8 @@ export function buildPaymentsSupportRefundEffectHandlers(
         return;
       }
 
-      const [payment, orderInput] = await Promise.all([
-        getCapturedPaymentByOrderId(db, row.order_id),
-        getOrderPaymentInput(db, row.order_id),
-      ]);
-      if (!payment || !orderInput) {
+      const order = await readOrderForSupportRefund(db, refunds, event, row.order_id);
+      if (!order) {
         await db.query(
           `UPDATE payments_support_refund_effects
            SET status = 'failed',
@@ -581,6 +604,7 @@ export function buildPaymentsSupportRefundEffectHandlers(
         );
         return;
       }
+      const { payment, orderInput } = order;
 
       const remainingOrderAmount = remainingRefundableOrderAmount(payment, row.order_id, orderInput.total_amount);
       if (compareMoney(remainingOrderAmount, "0.00") <= 0) {
@@ -636,6 +660,7 @@ export function buildPaymentsSupportRefundEffectHandlers(
           refundTriggerEvidenceRef: fact.causationId,
           policyVersion: fact.policyVersion,
         },
+        event,
         context: { tenantId: event.tenantId, audit: event.audit, trace: event.trace },
       });
     },
@@ -700,11 +725,8 @@ export function buildPaymentsSupportRefundEffectHandlers(
         return;
       }
 
-      const [payment, orderInput] = await Promise.all([
-        getCapturedPaymentByOrderId(db, data.orderId),
-        getOrderPaymentInput(db, data.orderId),
-      ]);
-      if (!payment || !orderInput) {
+      const order = await readOrderForSupportRefund(db, refunds, event, data.orderId);
+      if (!order) {
         await db.query(
           `UPDATE payments_support_refund_effects
            SET status = 'failed',
@@ -715,6 +737,7 @@ export function buildPaymentsSupportRefundEffectHandlers(
         );
         return;
       }
+      const { payment, orderInput } = order;
 
       // Re-derive the safe-to-refund amount against live payment state: the
       // promised amount was capped once already at resolution time, but
@@ -758,6 +781,7 @@ export function buildPaymentsSupportRefundEffectHandlers(
         amount,
         reason: `Support ${data.supportRequestId}: return refund released after inspection window.`,
         capToRemainingRefundable: true,
+        event,
         context: { tenantId: event.tenantId, audit: event.audit, trace: event.trace },
       });
     },

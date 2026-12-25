@@ -1,5 +1,5 @@
+import { createProjectionDependencyWaitError } from "@chase-sets/bounded-context-runtime";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
-import { createTransientProjectionError } from "@chase-sets/event-core/projector";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import { processorRefundUpdate, type PaymentProcessorWebhookEvent } from "@chase-sets/payment-processing";
@@ -11,11 +11,14 @@ import {
   type PaymentWebhookResult,
 } from "../../payments/api/webhook-transaction";
 import {
+  getCapturedPaymentByOrderId,
   getPaymentById,
   getPaymentProviderOperationStatus,
   getRefundEffectOperation,
+  listPaymentsOfOrderNotCapturedOnPaymentPage,
   parkSubmittedRefundEffectOperation,
   recordPaymentReconciliationRun,
+  type PaymentDetailRow,
 } from "../../payments/read-model/queries";
 import type { RefundCommand, RefundEvent, RefundState } from "../domain/domain";
 
@@ -296,16 +299,86 @@ export async function resumeParkedRefundEffect(
 /** The code of a refund reservation that came before its payment could take one; the same request succeeds later. */
 export const REFUND_PAYMENT_NOT_READY = "refund_payment_not_ready";
 
+const PAYMENT_PAGE_PROJECTION = "payments-payment-projection";
+const ORDER_INPUT_PROJECTION = "payments-order-input-projection";
+
+/** The event a refund effect is deciding on. */
+type RefundEffectEvent = Readonly<{ id: unknown }>;
+
+/**
+ * Asks for the event to be delivered again because what it needs to read has not been written yet.
+ * The projections that write it run on their own, so the same event is decided once they have.
+ */
+function awaitRefundEffectRead(event: RefundEffectEvent, message: string, cause?: unknown): never {
+  const wait = createProjectionDependencyWaitError(message, String(event.id));
+  if (cause !== undefined) wait.cause = cause;
+  throw wait;
+}
+
+/**
+ * Lets one refund effect at a time decide on each of these orders, until its event is committed. An
+ * order's cancellation and the capture of its payment are delivered separately and each decides
+ * from what the other has recorded, so they take turns: whichever comes second sees the first.
+ */
+export async function decideOrderRefundEffectsInTurn(db: PgQueryable, orderIds: readonly string[]): Promise<void> {
+  for (const orderId of [...new Set(orderIds)].sort()) {
+    await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      `payments:order-refund-effect:${orderId}`,
+    ]);
+  }
+}
+
+/** Asks for the event again until Payments has read the order it is about. */
+export function awaitOrderInputForRefundEffect(event: RefundEffectEvent, orderId: string, awaiting: string): never {
+  return awaitRefundEffectRead(event, `${ORDER_INPUT_PROJECTION} has not applied ${awaiting} of order ${orderId} yet.`);
+}
+
+/** What a refund effect asks of the Payment records themselves, which no projection has to catch up with. */
+export type RecordedPaymentCaptures = Readonly<{
+  paymentCaptureIsRecorded: (paymentId: string) => Promise<boolean>;
+}>;
+
+/**
+ * The captured payment of an order, as a refund effect may act on it. The payment page follows the
+ * Payment's own events, a moment behind in normal running and further while it is rebuilt. A capture
+ * that is recorded and not on the page yet asks for the event to be delivered again, so a refund
+ * effect is told there is no captured payment only when none is recorded. A payment captured after
+ * that answer is refunded when its capture is delivered.
+ */
+export async function readCapturedPaymentForRefundEffect(
+  db: PgQueryable,
+  payments: RecordedPaymentCaptures,
+  event: RefundEffectEvent,
+  order: Readonly<{ orderId: string; buyerAccountId: string | null }>,
+): Promise<PaymentDetailRow | null> {
+  const payment = await getCapturedPaymentByOrderId(db, order.orderId);
+  if (payment) return payment;
+  for (const paymentId of await listPaymentsOfOrderNotCapturedOnPaymentPage(db, order)) {
+    if (await payments.paymentCaptureIsRecorded(paymentId)) {
+      awaitRefundEffectRead(
+        event,
+        `${PAYMENT_PAGE_PROJECTION} has not applied the capture of payment ${paymentId} yet.`,
+      );
+    }
+  }
+  // The page may have caught up between the reads above; this one is taken after them.
+  return getCapturedPaymentByOrderId(db, order.orderId);
+}
+
 /**
  * Reserves a refund for an effect projection. A payment that is not recorded or captured yet asks
  * for the event to be delivered again; every other refusal is final for the event as it stands.
  */
-export async function reserveRefundForEffect<T>(reserve: () => Promise<T>): Promise<T> {
+export async function reserveRefundForEffect<T>(event: RefundEffectEvent, reserve: () => Promise<T>): Promise<T> {
   try {
     return await reserve();
   } catch (error) {
     if (error instanceof PaymentsDomainError && error.code === REFUND_PAYMENT_NOT_READY) {
-      throw createTransientProjectionError(error.message, { cause: error });
+      awaitRefundEffectRead(
+        event,
+        `${PAYMENT_PAGE_PROJECTION} has not caught up with this refund: ${error.message}`,
+        error,
+      );
     }
     throw error;
   }

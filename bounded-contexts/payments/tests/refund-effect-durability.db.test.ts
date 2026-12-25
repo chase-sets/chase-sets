@@ -11,7 +11,11 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { ProviderDefinitiveRefusalError, ProviderIdempotencyConflictError } from "@chase-sets/http/provider-errors";
+import {
+  ProviderAdapterError,
+  ProviderDefinitiveRefusalError,
+  ProviderIdempotencyConflictError,
+} from "@chase-sets/http/provider-errors";
 import type {
   CreateProcessorRefundInput,
   PaymentProcessorWebhookEvent,
@@ -22,11 +26,13 @@ import type { JsonObject } from "@chase-sets/primitives/json";
 import { module as paymentsModule } from "../index";
 import { buildPaymentsOrderInputProjectionHandlers } from "../features/payments/integrations/order-input/order-input-projection";
 import { buildPaymentProjectionHandlers } from "../features/payments/read-model/projection";
-import { listParkedRefundEffectOperations } from "../features/payments/read-model/queries";
+import { listParkedRefundEffectOperations, reservePaymentCreation } from "../features/payments/read-model/queries";
 import { refundIdForCancelledOrder, refundIdForSupportRequest } from "../features/refunds/domain/causation";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const contextNames = ["payments", "ordering", "fulfillment", "platform-operations", "settlement"] as const;
+const orderInputKey = "payments-order-input-projection:ordering:v3";
+const paymentPageProjection = "payments-payment-projection";
 const cancellationKey = "payments-order-cancellation-refund-effect:ordering:v1";
 const capturedPaymentKey = "payments-order-cancellation-refund-effect:payments:v1";
 const supportKey = "payments-support-refund-effect:platform-operations:v1";
@@ -120,9 +126,32 @@ describe("refund reservations survive a processor that fails or does not answer 
           ports: {},
         })),
     ]);
+    const runner = (key: string) => runtime.subscriptionRunners.find((candidate) => candidate.checkpointKey === key)!;
+    const readers = {
+      "order-input": runner(orderInputKey),
+      "payment-page": runtime.subscriptionRunners.find(
+        (candidate) => candidate.projectionName === paymentPageProjection,
+      )!,
+      capture: runner(capturedPaymentKey),
+      cancellation: runner(cancellationKey),
+      support: runner(supportKey),
+    };
     return {
       services: runtime.services.payments as PaymentsServices,
-      runner: (key: string) => runtime.subscriptionRunners.find((runner) => runner.checkpointKey === key)!,
+      runner,
+      /**
+       * One pass of each named reader, in the order given, as the worker runs them: a pass that asks
+       * for its event again is tried again later and does not stop the readers after it.
+       */
+      pass: async (...names: (keyof typeof readers)[]) => {
+        for (const name of names) await readers[name].runOnce().catch(() => undefined);
+      },
+      /** Every reader, a few times over, until what one writes has been read by the others. */
+      settle: async () => {
+        for (let round = 0; round < 3; round += 1) {
+          for (const reader of Object.values(readers)) await reader.runOnce().catch(() => undefined);
+        }
+      },
     };
   }
 
@@ -139,6 +168,62 @@ describe("refund reservations survive a processor that fails or does not answer 
     });
   }
 
+  const orderStream = (orderId: string) => `ordering.order-${orderId.replace(/^ord_/, "")}`;
+  const orderCreated = (orderId: string, total: string): JsonObject => ({
+    orderId,
+    sourceType: "cart-checkout",
+    sourceReferenceId: null,
+    buyerAccountId: "acc_synthetic_buyer",
+    sellerAccountId: "acc_synthetic_seller",
+    totalAmount: total,
+    commercialTermsSnapshot: {
+      marketplaceSalesFeeAmount: "0.00",
+      sellerNetAmount: total,
+      termsScheduleId: null,
+      termsAgreementId: null,
+      termsResolvedAt: now,
+    },
+  });
+  const paymentCreated = (orderId: string, total: string): JsonObject => ({
+    paymentId: paymentIdFor(orderId),
+    buyerAccountId: "acc_synthetic_buyer",
+    orderIds: [orderId],
+    orderRefundCaps: [{ orderId, amount: total }],
+    amount: total,
+    balanceCreditAmount: "0.00",
+    processorAmount: total,
+    marketplaceSalesFeeAmount: "0.00",
+    marketplaceCheckoutFeeAmount: "0.00",
+    sellerNetAmount: total,
+    sellerPayoutAmount: total,
+    sellerPayouts: [],
+    currencyCode: "usd",
+    processorName: "stripe",
+    processorPaymentKind: "payment-intent",
+    processorPaymentReference: `pi_synthetic_${orderId}`,
+    processorClientSecret: null,
+    processorStatus: "succeeded",
+    sourceContext: null,
+    sourceReferenceId: null,
+    createdAt: now,
+  });
+  const paymentCaptured = (orderId: string, total: string): JsonObject => ({
+    paymentId: paymentIdFor(orderId),
+    orderIds: [orderId],
+    marketplaceCheckoutFeeAmount: "0.00",
+    orderRefundCaps: [{ orderId, amount: total }],
+    processorStatus: "succeeded",
+    capturedAt: now,
+  });
+  /** The record made when a payment is created, before its first event. */
+  const reservePayment = (orderId: string) =>
+    reservePaymentCreation(pools.payments, {
+      paymentId: paymentIdFor(orderId),
+      buyerAccountId: "acc_synthetic_buyer",
+      orderIds: [orderId],
+      createdAt: now,
+    });
+
   /**
    * One order with a captured Payment: the Payment's own events, and the read models Payments keeps
    * of both. With `captureRead` off, the capture is in the Payment's events and not yet in its read
@@ -146,55 +231,13 @@ describe("refund reservations survive a processor that fails or does not answer 
    */
   async function prepareOrder(orderId: string, total: string, captureRead = true) {
     await buildPaymentsOrderInputProjectionHandlers(pools.payments)["ordering.order.created"]!({
-      data: {
-        orderId,
-        sourceType: "cart-checkout",
-        sourceReferenceId: null,
-        buyerAccountId: "acc_synthetic_buyer",
-        sellerAccountId: "acc_synthetic_seller",
-        totalAmount: total,
-        commercialTermsSnapshot: {
-          marketplaceSalesFeeAmount: "0.00",
-          sellerNetAmount: total,
-          termsScheduleId: null,
-          termsAgreementId: null,
-          termsResolvedAt: now,
-        },
-      },
+      data: orderCreated(orderId, total),
       timing: { recordedAt: now },
     } as never);
     const paymentId = paymentIdFor(orderId);
-    const created: JsonObject = {
-      paymentId,
-      buyerAccountId: "acc_synthetic_buyer",
-      orderIds: [orderId],
-      orderRefundCaps: [{ orderId, amount: total }],
-      amount: total,
-      balanceCreditAmount: "0.00",
-      processorAmount: total,
-      marketplaceSalesFeeAmount: "0.00",
-      marketplaceCheckoutFeeAmount: "0.00",
-      sellerNetAmount: total,
-      sellerPayoutAmount: total,
-      sellerPayouts: [],
-      currencyCode: "usd",
-      processorName: "stripe",
-      processorPaymentKind: "payment-intent",
-      processorPaymentReference: `pi_synthetic_${orderId}`,
-      processorClientSecret: null,
-      processorStatus: "succeeded",
-      sourceContext: null,
-      sourceReferenceId: null,
-      createdAt: now,
-    };
-    const captured: JsonObject = {
-      paymentId,
-      orderIds: [orderId],
-      marketplaceCheckoutFeeAmount: "0.00",
-      orderRefundCaps: [{ orderId, amount: total }],
-      processorStatus: "succeeded",
-      capturedAt: now,
-    };
+    const created = paymentCreated(orderId, total);
+    const captured = paymentCaptured(orderId, total);
+    await reservePayment(orderId);
     await append("payments", `payments.payment-${paymentId}`, [
       { eventType: "payments.payment-created", payload: created },
       { eventType: "payments.payment-captured", payload: captured },
@@ -206,11 +249,60 @@ describe("refund reservations survive a processor that fails or does not answer 
     return applyCapture;
   }
 
-  const cancelOrder = (orderId: string) =>
-    append("ordering", `ordering.order-${orderId.replace(/^ord_/, "")}`, [
+  /**
+   * One order as its events record it, with nothing read yet: every read model of it is written
+   * only when its reader runs. `payment` says how far the order's payment got; the returned function
+   * records the capture of a payment that was only started.
+   */
+  async function recordOrder(orderId: string, total: string, payment: "captured" | "started" | "none" = "captured") {
+    await append("ordering", orderStream(orderId), [
+      { eventType: "ordering.order.created", payload: orderCreated(orderId, total) },
+    ]);
+    const paymentStream = `payments.payment-${paymentIdFor(orderId)}`;
+    const capture = () =>
+      append("payments", paymentStream, [
+        { eventType: "payments.payment-captured", payload: paymentCaptured(orderId, total) },
+      ]);
+    if (payment === "none") return capture;
+    await reservePayment(orderId);
+    await append("payments", paymentStream, [
+      { eventType: "payments.payment-created", payload: paymentCreated(orderId, total) },
+    ]);
+    if (payment === "captured") await capture();
+    return capture;
+  }
+
+  /** Records the order's cancellation. Nothing has read it yet. */
+  const recordCancellation = (orderId: string) =>
+    append("ordering", orderStream(orderId), [
       {
         eventType: "ordering.order.cancelled",
         payload: { orderId, reason: "seller-cannot-fulfill", cancelledAt: now },
+      },
+    ]);
+
+  /** Records the order's cancellation, which Payments has read by the time the refund is decided. */
+  async function cancelOrder(orderId: string) {
+    await recordCancellation(orderId);
+    await buildPaymentsOrderInputProjectionHandlers(pools.payments)["ordering.order.cancelled"]!({
+      data: { orderId, cancelledAt: now },
+    } as never);
+  }
+
+  const resolveSupportRequest = (supportRequestId: string, orderId: string, refundAmount: string | null = null) =>
+    append("platform-operations", `support.support-request-${supportRequestId.replace(/^sup_/, "")}`, [
+      {
+        eventType: "support.support-request.resolved",
+        payload: {
+          supportRequestId,
+          orderId,
+          resolution: {
+            resolutionType: refundAmount === null ? "full-refund" : "partial-refund",
+            refundAmount,
+            summary: "Synthetic resolution",
+            resolvedAt: now,
+          },
+        },
       },
     ]);
 
@@ -224,6 +316,7 @@ describe("refund reservations survive a processor that fails or does not answer 
     return result.rows[0];
   }
   const cancellationEffect = (orderId: string) => effect("payments_order_cancellation_refund_effects", orderId);
+  const supportEffect = (orderId: string) => effect("payments_support_refund_effects", orderId);
 
   async function operation(refundId: string) {
     const result = await pools.payments.query(
@@ -1128,5 +1221,306 @@ describe("refund reservations survive a processor that fails or does not answer 
     ).toEqual(["4.00", "6.00"]);
     expect(await errors(supportKey)).toEqual({ poison: [], blocked: [] });
     expect(await errors(cancellationKey)).toEqual({ poison: [], blocked: [] });
+  });
+
+  const refundedOnce = (refundId: string) => [
+    expect.objectContaining({ refundId, amount: "10.00", idempotencyKey: operationKeyFor(refundId) }),
+  ];
+  const noneHeld = { poison: [], blocked: [] };
+
+  it("refunds a cancelled order whose capture was decided first and is not on the payment page yet", async () => {
+    const orderId = "ord_synthetic_page_behind";
+    const refundId = refundIdForCancelledOrder(orderId);
+    await recordOrder(orderId, "10.00");
+    const { pass } = mount();
+
+    // The capture is decided while the order is not cancelled. The cancellation is then decided
+    // after Payments has read it, and before the payment page has the capture.
+    await pass("order-input", "capture");
+    await recordCancellation(orderId);
+    await pass("order-input", "cancellation");
+
+    expect(await cancellationEffect(orderId)).toBeUndefined();
+    expect(sends).toEqual([]);
+    expect(await errors(cancellationKey)).toEqual(noneHeld);
+
+    await pass("payment-page", "cancellation", "capture");
+
+    expect(sends).toEqual(refundedOnce(refundId));
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(await errors(cancellationKey)).toEqual(noneHeld);
+    expect(await errors(capturedPaymentKey)).toEqual(noneHeld);
+  });
+
+  it("refunds a cancelled order whose cancellation is delivered before Payments has read it", async () => {
+    const orderId = "ord_synthetic_cancellation_unread";
+    const refundId = refundIdForCancelledOrder(orderId);
+    await recordOrder(orderId, "10.00");
+    const { pass } = mount();
+
+    // The cancellation is delivered while Payments has read neither it nor the capture. The capture
+    // is then decided while the order still reads as not cancelled.
+    await pass("order-input");
+    await recordCancellation(orderId);
+    await pass("cancellation");
+    expect(await cancellationEffect(orderId)).toBeUndefined();
+    await pass("payment-page", "capture");
+    expect(await cancellationEffect(orderId)).toBeUndefined();
+    expect(sends).toEqual([]);
+
+    await pass("order-input", "cancellation", "capture");
+
+    expect(sends).toEqual(refundedOnce(refundId));
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(await errors(cancellationKey)).toEqual(noneHeld);
+  });
+
+  it("refunds a cancelled order that Payments had not read at all when its cancellation was delivered", async () => {
+    const orderId = "ord_synthetic_order_unread";
+    const refundId = refundIdForCancelledOrder(orderId);
+    await recordOrder(orderId, "10.00");
+    await recordCancellation(orderId);
+    const { pass } = mount();
+
+    await pass("payment-page", "capture", "cancellation");
+    expect(await cancellationEffect(orderId)).toBeUndefined();
+    expect(sends).toEqual([]);
+
+    await pass("order-input", "cancellation", "capture");
+
+    expect(sends).toEqual(refundedOnce(refundId));
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(await errors(cancellationKey)).toEqual(noneHeld);
+    expect(await errors(capturedPaymentKey)).toEqual(noneHeld);
+  });
+
+  it("decides an order's cancellation only once another refund effect deciding on that order has finished", async () => {
+    const orderId = "ord_synthetic_in_turn";
+    const refundId = refundIdForCancelledOrder(orderId);
+    await recordOrder(orderId, "10.00");
+    const { pass, settle } = mount();
+    await settle();
+    await recordCancellation(orderId);
+    await pass("order-input");
+
+    // Another refund effect is deciding on the order and has not committed yet.
+    const other = await pools.payments.connect();
+    try {
+      await other.query("BEGIN");
+      await other.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+        `payments:order-refund-effect:${orderId}`,
+      ]);
+      let decided = false;
+      const deciding = pass("cancellation").then(() => {
+        decided = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 750));
+      expect(decided).toBe(false);
+      expect(await cancellationEffect(orderId)).toBeUndefined();
+      expect(sends).toEqual([]);
+
+      await other.query("COMMIT");
+      await deciding;
+    } finally {
+      await other.query("ROLLBACK").catch(() => undefined);
+      other.release();
+    }
+
+    expect(sends).toEqual(refundedOnce(refundId));
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(await errors(cancellationKey)).toEqual(noneHeld);
+  });
+
+  it("ends the cancellation of an order that was never paid without a refund, and goes on to the next order", async () => {
+    const unpaid = "ord_synthetic_never_paid";
+    const started = "ord_synthetic_payment_started";
+    const paid = "ord_synthetic_paid_after";
+    await recordOrder(unpaid, "10.00", "none");
+    await recordOrder(started, "10.00", "started");
+    await recordOrder(paid, "10.00");
+    const { settle } = mount();
+    await recordCancellation(unpaid);
+    await recordCancellation(started);
+    await recordCancellation(paid);
+
+    await settle();
+
+    for (const orderId of [unpaid, started]) {
+      expect(await cancellationEffect(orderId)).toMatchObject({
+        refund_id: null,
+        requested_amount: null,
+        status: "skipped",
+        failure_message: "Captured payment was not found for self-service cancellation.",
+      });
+    }
+    // Neither order holds back the cancellation recorded after it.
+    expect(sends).toEqual(refundedOnce(refundIdForCancelledOrder(paid)));
+    expect(await cancellationEffect(paid)).toMatchObject({ status: "refund-requested" });
+    expect(await errors(cancellationKey)).toEqual(noneHeld);
+  });
+
+  it("refunds a payment captured after its order's cancellation was decided, also while the order is read again", async () => {
+    const orderId = "ord_synthetic_late_capture";
+    const refundId = refundIdForCancelledOrder(orderId);
+    const capture = await recordOrder(orderId, "10.00", "started");
+    const { pass, settle } = mount();
+    await recordCancellation(orderId);
+    await settle();
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "skipped" });
+
+    // Reading the order again from its first event shows it as not cancelled until its cancellation is read again.
+    await pools.payments.query(
+      "UPDATE payments_order_inputs SET status = 'pending-reservation', cancelled_at = NULL WHERE order_id = $1",
+      [orderId],
+    );
+    await capture();
+    await pass("payment-page", "capture");
+
+    expect(sends).toEqual(refundedOnce(refundId));
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(await errors(capturedPaymentKey)).toEqual(noneHeld);
+  });
+
+  it("refunds a support resolution delivered before the payment page has the capture", async () => {
+    const orderId = "ord_synthetic_support_page_behind";
+    const supportRequestId = "sup_synthetic_page_behind";
+    const refundId = refundIdForSupportRequest(supportRequestId);
+    await recordOrder(orderId, "10.00");
+    const { pass } = mount();
+    await pass("order-input");
+    await resolveSupportRequest(supportRequestId, orderId);
+
+    await pass("support");
+    expect(await supportEffect(orderId)).toBeUndefined();
+    expect(sends).toEqual([]);
+    expect(await errors(supportKey)).toEqual(noneHeld);
+
+    await pass("payment-page", "support");
+
+    expect(sends).toEqual(refundedOnce(refundId));
+    expect(await supportEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(await errors(supportKey)).toEqual(noneHeld);
+  });
+
+  it("refunds a support resolution delivered before Payments has read the order", async () => {
+    const orderId = "ord_synthetic_support_order_unread";
+    const supportRequestId = "sup_synthetic_order_unread";
+    const refundId = refundIdForSupportRequest(supportRequestId);
+    await recordOrder(orderId, "10.00");
+    const { pass } = mount();
+    await pass("payment-page");
+    await resolveSupportRequest(supportRequestId, orderId);
+
+    await pass("support");
+    expect(await supportEffect(orderId)).toBeUndefined();
+    expect(sends).toEqual([]);
+
+    await pass("order-input", "support");
+
+    expect(sends).toEqual(refundedOnce(refundId));
+    expect(await supportEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(await errors(supportKey)).toEqual(noneHeld);
+  });
+
+  it("ends a support refund for an order with no captured payment, and goes on to the next request", async () => {
+    const unpaid = "ord_synthetic_support_unpaid";
+    const paid = "ord_synthetic_support_paid";
+    await recordOrder(unpaid, "10.00", "started");
+    await recordOrder(paid, "10.00");
+    const { settle } = mount();
+    await resolveSupportRequest("sup_synthetic_unpaid", unpaid);
+    await resolveSupportRequest("sup_synthetic_paid", paid);
+
+    await settle();
+
+    expect(await supportEffect(unpaid)).toMatchObject({
+      refund_id: null,
+      status: "skipped",
+      failure_message: "Captured payment was not found for support refund.",
+    });
+    expect(sends).toEqual(refundedOnce(refundIdForSupportRequest("sup_synthetic_paid")));
+    expect(await supportEffect(paid)).toMatchObject({ status: "refund-requested" });
+    expect(await errors(supportKey)).toEqual(noneHeld);
+  });
+
+  it.each([
+    {
+      name: "order cancellation",
+      key: cancellationKey,
+      ask: (orderId: string) => recordCancellation(orderId),
+      refundId: (orderId: string) => refundIdForCancelledOrder(orderId),
+      effectOf: (orderId: string) => cancellationEffect(orderId),
+    },
+    {
+      name: "support resolution",
+      key: supportKey,
+      ask: (orderId: string) => resolveSupportRequest(orderId.replace(/^ord_/, "sup_"), orderId),
+      refundId: (orderId: string) => refundIdForSupportRequest(orderId.replace(/^ord_/, "sup_")),
+      effectOf: (orderId: string) => supportEffect(orderId),
+    },
+  ])("lets the next buyer's refund through when the processor refuses one: $name", async (source) => {
+    const refused = "ord_synthetic_one_refused";
+    const next = "ord_synthetic_next_buyer";
+    await recordOrder(refused, "10.00");
+    await recordOrder(next, "10.00");
+    const { settle, services } = mount();
+    await settle();
+    answer = async (input) => {
+      if (input.orderIds[0] === refused) await refuse();
+    };
+
+    await source.ask(refused);
+    await source.ask(next);
+    await settle();
+
+    expect(sends.map((send) => send.refundId)).toEqual([source.refundId(refused), source.refundId(next)]);
+    expect(await source.effectOf(next)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    // The refused one waits for an operator, who can see it and resume it; no later request waits behind it.
+    expect(await source.effectOf(refused)).toMatchObject({ status: "manual-review", requested_amount: "10.00" });
+    expect(await errors(source.key)).toEqual(noneHeld);
+    expect((await scan(services)).attention_items).toContainEqual(parkedAttention(source.refundId(refused)));
+  });
+
+  it.each([
+    ["a server error", new ProviderAdapterError("provider_unavailable", "Try again.", 500)],
+    ["a rejected API key", new ProviderAdapterError("authentication", "Invalid API Key.", 401)],
+    ["a key without permission", new ProviderAdapterError("authentication", "Not permitted.", 403)],
+    [
+      "a processor balance that is too low for now",
+      new ProviderAdapterError("balance_insufficient", "Insufficient funds.", 400, false, "balance_insufficient"),
+    ],
+  ])("tries again with the same refund after %s, without ending or parking it", async (_case, failure) => {
+    const orderId = "ord_synthetic_passing_fault";
+    const refundId = refundIdForCancelledOrder(orderId);
+    await recordOrder(orderId, "10.00");
+    const { settle, services } = mount();
+    await settle();
+    answer = async () => {
+      throw failure;
+    };
+
+    await recordCancellation(orderId);
+    await settle();
+    const retried = await reconcile(services, refundId);
+
+    expect(sends.length).toBeGreaterThan(1);
+    // The pass says the refund is still being tried; it is not handed to an operator.
+    const noted = retried.attention_items.filter((item) => item.operation_key === operationKeyFor(refundId));
+    expect(noted.map((item) => item.reason)).toEqual([
+      "Webhook provider operation is still pending and will be retried.",
+    ]);
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "processing", requested_amount: "10.00" });
+    expect(await operation(refundId)).toMatchObject({ status: "pending", idempotency_key: operationKeyFor(refundId) });
+    // No outcome is known, so none is recorded and the buyer is told nothing.
+    expect(await eventTypes(`payments.refund-${refundId}`)).toEqual(["payments.refund-requested"]);
+    expect(await errors(cancellationKey)).toEqual(noneHeld);
+
+    answer = async () => {};
+    await reconcile(services, refundId);
+
+    for (const send of sends) expect(send).toEqual(sends[0]);
+    expect(sends[0]).toMatchObject({ refundId, amount: "10.00", idempotencyKey: operationKeyFor(refundId) });
+    expect(await cancellationEffect(orderId)).toMatchObject({ status: "refund-requested", requested_amount: "10.00" });
+    expect(await operation(refundId)).toMatchObject({ status: "succeeded" });
   });
 });

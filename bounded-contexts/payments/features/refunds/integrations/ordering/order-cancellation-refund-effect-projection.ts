@@ -6,10 +6,16 @@ import { moneyToCents, centsToMoneyAmount } from "@chase-sets/primitives/money";
 import type { RefundId } from "../../../../support/runtime-support/common";
 import type { RefundServices } from "../../api/runtime";
 import { refundIdForCancelledOrder } from "../../domain/causation";
-import { reserveRefundForEffect } from "../refund-effect-retry";
 import {
-  getCapturedPaymentByOrderId,
-  getOrderPaymentInput,
+  awaitOrderInputForRefundEffect,
+  decideOrderRefundEffectsInTurn,
+  readCapturedPaymentForRefundEffect,
+  reserveRefundForEffect,
+} from "../refund-effect-retry";
+import {
+  listOrderPaymentInputs,
+  orderCancellationIsRead,
+  type OrderPaymentInputRow,
   type PaymentDetailRow,
 } from "../../../payments/read-model/queries";
 
@@ -18,11 +24,7 @@ type CapturedPaymentForCancellationRefund = Pick<
   "payment_id" | "order_ids" | "marketplace_checkout_fee_amount" | "order_refund_caps" | "order_refunded_amounts"
 >;
 
-type PaymentOrderInputForRefund = Readonly<{
-  order_id: string;
-  total_amount: string;
-  status: string;
-}>;
+type PaymentOrderInputForRefund = Pick<OrderPaymentInputRow, "order_id" | "total_amount">;
 
 function orderMoneyAmount(entries: readonly { orderId: string; amount: string }[] | undefined, orderId: string) {
   return entries?.find((entry) => entry.orderId === orderId)?.amount ?? "0.00";
@@ -39,25 +41,20 @@ function remainingRefundableOrderAmount(
   return centsToMoneyAmount(remainingCents < 0n ? 0n : remainingCents);
 }
 
-async function loadOrderInputs(
-  db: PgQueryable,
-  orderIds: readonly string[],
-): Promise<Map<string, PaymentOrderInputForRefund>> {
+/** The orders among these whose cancellation this projection has already decided on once. */
+async function ordersWithCancellationEffect(db: PgQueryable, orderIds: readonly string[]): Promise<Set<string>> {
   if (orderIds.length === 0) {
-    return new Map();
+    return new Set();
   }
 
-  const result = await db.query<PaymentOrderInputForRefund>(
-    `SELECT
-       order_id,
-       total_amount::text AS total_amount,
-       status
-     FROM payments_order_inputs
-     WHERE order_id = ANY($1)`,
+  const result = await db.query<{ order_id: string }>(
+    `SELECT order_id
+     FROM payments_order_cancellation_refund_effects
+     WHERE order_id = ANY($1::text[])`,
     [orderIds],
   );
 
-  return new Map(result.rows.map((row) => [row.order_id, row]));
+  return new Set(result.rows.map((row) => row.order_id));
 }
 
 function orderTotalsFromInputs(orderInputs: ReadonlyMap<string, PaymentOrderInputForRefund>): Map<string, number> {
@@ -152,12 +149,13 @@ async function issueCancellationRefund(
     orderId: string;
     orderInput: Readonly<{ total_amount: string }>;
     now: string;
+    event: Readonly<{ id: unknown }>;
     tenantId: EventStoreContext["tenantId"];
     audit: EventStoreContext["audit"];
     trace: EventStoreContext["trace"];
   }>,
 ) {
-  const orderInputs = await loadOrderInputs(db, params.payment.order_ids);
+  const orderInputs = await listOrderPaymentInputs(db, params.payment.order_ids);
   const orderTotals = orderTotalsFromInputs(orderInputs);
   const checkoutFeeCents = Number(moneyToCents(params.payment.marketplace_checkout_fee_amount));
   const allocatedCheckoutFeeCents = allocateCheckoutFeeCents({
@@ -197,7 +195,7 @@ async function issueCancellationRefund(
   // A refund that cannot be reserved fails this event as a whole, so nothing half-recorded is
   // left behind. A payment that is not ready yet is delivered again; any other refusal stops the
   // order's events until an operator has looked at it.
-  const result = await reserveRefundForEffect(() =>
+  const result = await reserveRefundForEffect(params.event, () =>
     refunds.issueRefund(
       {
         refundId: claimed,
@@ -283,14 +281,25 @@ export function buildPaymentsOrderCancellationRefundEffectHandlers(
         cancelledAt: string;
       };
 
-      const [payment, orderInput] = await Promise.all([
-        getCapturedPaymentByOrderId(db, data.orderId),
-        getOrderPaymentInput(db, data.orderId),
-      ]);
-      if (!payment || !orderInput) {
+      // The refund is decided from what Payments has read of the order and of its payment. Both are
+      // written by projections that run on their own, so each is waited for instead of being taken
+      // as absent: an order whose cancellation is not read yet, or a capture that is recorded and
+      // not on the payment page yet, asks for this event again.
+      await decideOrderRefundEffectsInTurn(db, [data.orderId]);
+      const orderInput = (await listOrderPaymentInputs(db, [data.orderId])).get(data.orderId);
+      if (!orderInput || !orderCancellationIsRead(orderInput)) {
+        return awaitOrderInputForRefundEffect(event, data.orderId, "the cancellation");
+      }
+      const payment = await readCapturedPaymentForRefundEffect(db, refunds, event, {
+        orderId: data.orderId,
+        buyerAccountId: orderInput.buyer_account_id ?? null,
+      });
+      if (!payment) {
+        // No capture is recorded for the order. One recorded later finds the order cancelled and
+        // takes this claim over, so an order that was never paid ends here.
         await claimCancellationRefundEffect(db, {
           orderId: data.orderId,
-          paymentId: payment?.payment_id ?? null,
+          paymentId: null,
           amount: null,
           status: "skipped",
           failureMessage: "Captured payment was not found for self-service cancellation.",
@@ -304,6 +313,7 @@ export function buildPaymentsOrderCancellationRefundEffectHandlers(
         orderId: data.orderId,
         orderInput,
         now: data.cancelledAt,
+        event,
         tenantId: event.tenantId,
         audit: event.audit,
         trace: event.trace,
@@ -316,25 +326,40 @@ export function buildPaymentsOrderCancellationRefundEffectHandlers(
         marketplaceCheckoutFeeAmount: string;
         capturedAt: string;
       };
-      const orderInputs = await loadOrderInputs(db, data.orderIds ?? []);
-      const cancelledOrderInputs = (data.orderIds ?? [])
-        .map((orderId) => orderInputs.get(orderId))
-        .filter((orderInput): orderInput is PaymentOrderInputForRefund => orderInput?.status === "cancelled");
+      const orderIds = data.orderIds ?? [];
+      await decideOrderRefundEffectsInTurn(db, orderIds);
+      const [orderInputs, decidedOrders] = await Promise.all([
+        listOrderPaymentInputs(db, orderIds),
+        ordersWithCancellationEffect(db, orderIds),
+      ]);
+      // An order is known to be cancelled when its cancellation is read, or when this projection has
+      // already decided on that cancellation: the read can be cleared for a while when the order is
+      // read again from its first event. An order whose cancellation is read later is refunded when
+      // the cancellation is delivered, which then finds this capture recorded.
+      const cancelledOrderIds = orderIds.filter((orderId) => {
+        const orderInput = orderInputs.get(orderId);
+        return decidedOrders.has(orderId) || (orderInput !== undefined && orderCancellationIsRead(orderInput));
+      });
 
-      for (const orderInput of cancelledOrderInputs) {
+      for (const orderId of cancelledOrderIds) {
+        const orderInput = orderInputs.get(orderId);
+        if (!orderInput) {
+          return awaitOrderInputForRefundEffect(event, orderId, "the creation");
+        }
         await issueCancellationRefund(db, refunds, {
           payment: {
             payment_id: data.paymentId,
-            order_ids: data.orderIds ?? [],
+            order_ids: orderIds,
             marketplace_checkout_fee_amount: data.marketplaceCheckoutFeeAmount,
             order_refund_caps:
               (data as { orderRefundCaps?: CapturedPaymentForCancellationRefund["order_refund_caps"] })
                 .orderRefundCaps ?? [],
             order_refunded_amounts: [],
           },
-          orderId: orderInput.order_id,
+          orderId,
           orderInput,
           now: data.capturedAt,
+          event,
           tenantId: event.tenantId,
           audit: event.audit,
           trace: event.trace,

@@ -74,12 +74,6 @@ export class ProviderIdempotencyConflictError extends ProviderAdapterError {
   }
 }
 
-/** Whether the provider answered that it will not do this. Any other failure leaves the outcome unknown. */
-export function isProviderRefusal(error: unknown): boolean {
-  const status = error instanceof ProviderAdapterError ? error.providerStatus : undefined;
-  return status !== undefined && status >= 400 && status < 500 && status !== 409 && status !== 429;
-}
-
 export type ProviderWebhookEndpoint = "payments" | "settlement" | "channels-ebay-account-deletion";
 
 export type ProviderWebhookFailureClass =

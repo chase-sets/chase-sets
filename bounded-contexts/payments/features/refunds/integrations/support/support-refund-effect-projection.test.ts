@@ -946,4 +946,135 @@ describe("payments support refund effect projection", () => {
 
     expect(issueRefund).not.toHaveBeenCalled();
   });
+
+  const supportEvents = {
+    resolved: () => ({
+      ...baseEvent(),
+      type: "support.support-request.resolved",
+      data: {
+        supportRequestId: "sup_01ABC",
+        orderId: "ord_1",
+        resolution: {
+          resolutionType: "full-refund",
+          refundAmount: null,
+          summary: "Immediate resolution.",
+          resolvedAt: "2026-05-31T14:00:00.000Z",
+        },
+      },
+    }),
+    "return-refund-released": () => ({
+      ...baseEvent(),
+      type: "support.support-request.return-refund-released",
+      data: { supportRequestId: "sup_01ABC", orderId: "ord_1", releasedAt: "2026-06-06T00:00:00.000Z" },
+    }),
+    "refund-released.v1": () => platformCoverageReleasedFact(),
+  } as const;
+
+  /** A support effect that is ready for each kind of event, with the reads of the order's payment as given. */
+  function supportReads(reads: Readonly<{ capturedOnPage: boolean; orderRead: boolean }>) {
+    return {
+      query: vi.fn(async (sql: string, _values?: readonly unknown[]) => {
+        if (sql.includes("SELECT requested_amount")) {
+          return {
+            rows: [
+              {
+                requested_amount: "12.00",
+                return_shipping_deduction_amount: "0.00",
+                resolution_type: "return-for-refund",
+              },
+            ],
+          };
+        }
+        if (sql.includes("SELECT order_id, payment_id, status")) {
+          return { rows: [{ order_id: "ord_1", payment_id: "pay_1", status: "awaiting-return" }] };
+        }
+        if (sql.includes("FROM payments_payment_creation_reservations")) {
+          return { rows: reads.capturedOnPage ? [] : [{ payment_id: "pay_1" }] };
+        }
+        if (sql.includes("FROM payments_payment_pages")) {
+          return {
+            rows: reads.capturedOnPage
+              ? [{ payment_id: "pay_1", order_refund_caps: [], order_refunded_amounts: [] }]
+              : [],
+          };
+        }
+        if (sql.includes("FROM payments_order_inputs")) {
+          return {
+            rows: reads.orderRead ? [{ order_id: "ord_1", total_amount: "12.00", buyer_account_id: "acc_buyer" }] : [],
+          };
+        }
+        return { rows: [], rowCount: 0 };
+      }),
+    };
+  }
+
+  const supportEventKinds = ["resolved", "return-refund-released", "refund-released.v1"] as const;
+
+  async function deliver(
+    db: ReturnType<typeof supportReads>,
+    kind: (typeof supportEventKinds)[number],
+    captureRecorded: boolean,
+  ) {
+    const issueRefund = vi.fn();
+    const paymentCaptureIsRecorded = vi.fn(async () => captureRecorded);
+    const handlers = buildPaymentsSupportRefundEffectHandlers(
+      db as never,
+      {
+        issueRefund,
+        paymentCaptureIsRecorded,
+      } as never,
+    );
+    const failure = await Promise.resolve()
+      .then(() => handlers[`support.support-request.${kind}`]?.(supportEvents[kind]() as never))
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+    const writes = db.query.mock.calls.filter(([sql]) => /INSERT|UPDATE/.test(sql));
+    return { failure, issueRefund, writes };
+  }
+
+  it.each(supportEventKinds)("asks for %s again while a recorded capture is not on the payment page", async (kind) => {
+    const db = supportReads({ capturedOnPage: false, orderRead: true });
+
+    const { failure, issueRefund, writes } = await deliver(db, kind, true);
+
+    expect(isTransientProjectionError(failure)).toBe(true);
+    expect((failure as Error).message).toContain("payments-payment-projection");
+    expect(issueRefund).not.toHaveBeenCalled();
+    expect(writes).toEqual([]);
+    const lookup = db.query.mock.calls.find(([sql]) => sql.includes("FROM payments_payment_creation_reservations"));
+    expect(lookup?.[1]).toEqual(["ord_1", "acc_buyer"]);
+  });
+
+  it.each(supportEventKinds)(
+    "asks for %s again while the order of a captured payment has not been read",
+    async (kind) => {
+      const db = supportReads({ capturedOnPage: true, orderRead: false });
+
+      const { failure, issueRefund, writes } = await deliver(db, kind, true);
+
+      expect(isTransientProjectionError(failure)).toBe(true);
+      expect((failure as Error).message).toContain("payments-order-input-projection");
+      expect(issueRefund).not.toHaveBeenCalled();
+      expect(writes).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["resolved", "skipped", "Captured payment was not found for support refund."],
+    ["return-refund-released", "failed", "Captured payment was not found when the return refund released."],
+    ["refund-released.v1", "failed", "Captured payment was not found when the remedy refund released."],
+  ] as const)("ends %s without a refund when no captured payment is recorded", async (kind, status, message) => {
+    const db = supportReads({ capturedOnPage: false, orderRead: true });
+
+    const { failure, issueRefund, writes } = await deliver(db, kind, false);
+
+    expect(failure).toBeNull();
+    expect(issueRefund).not.toHaveBeenCalled();
+    expect(writes).toHaveLength(1);
+    const [sql, values] = writes[0] as unknown as [string, readonly unknown[]];
+    expect(`${sql} ${JSON.stringify(values)}`).toContain(status);
+    expect(values).toContain(message);
+  });
 });

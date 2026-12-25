@@ -591,7 +591,12 @@ describe("refund runtime money safety", () => {
       },
       refundContext,
     );
-    expect(second.outcome).toBe("not-refundable");
+    // The first refund has not completed, so the answer names it as what still has to finish.
+    expect(second).toEqual({
+      outcome: "not-refundable",
+      refundId: "rfd_support_b",
+      reason: "Order has no remaining refundable amount while refund rfd_support_a has not completed.",
+    });
     expect(createRefund).toHaveBeenCalledTimes(1);
   });
 
@@ -802,6 +807,12 @@ describe("refund reservation durability", () => {
     ["a server error", new ProviderAdapterError("provider_unavailable", "Try again.", 500)],
     ["an outage", new ProviderAdapterError("provider_unavailable", "Unavailable.", 503)],
     ["a refusal that is not about this refund", new ProviderAdapterError("configuration", "Bad request.", 400)],
+    [
+      "a processor balance that is too low for now",
+      new ProviderAdapterError("balance_insufficient", "Insufficient funds.", 400, false, "balance_insufficient"),
+    ],
+    ["a request the processor timed out", new ProviderAdapterError("unknown", "Request timed out.", 408)],
+    ["a request that failed on something it depends on", new ProviderAdapterError("unknown", "Dependency.", 424)],
   ])("keeps a refund in progress through %s", async (_case, failure) => {
     const { createRefund, operations, effects, delays, services, submit, refundEvents } = runtime({
       effects: [processingEffect("rfd_fault")],

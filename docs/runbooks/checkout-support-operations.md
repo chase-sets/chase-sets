@@ -262,3 +262,14 @@ open. Resume the recorded refund instead (step 4).
 10. The processor reports a refund it failed through its `refund.failed` and
     `refund.updated` events. Both must be enabled on the Payments webhook
     endpoint; the endpoint check lists an event that is not.
+11. A cancellation or support refund is decided from what Payments has read
+    of the order and of its payment. While the order, its cancellation or a
+    recorded capture has not been read yet, the refund effect projection asks
+    for its event again and decides nothing, and the events behind it in that
+    projection wait with it. This clears by itself once
+    `payments-order-input-projection` and `payments-payment-projection` have
+    caught up. If either has the order's or the payment's stream blocked, use
+    the blocked-stream retry there first. An effect that is `skipped` with
+    "Captured payment was not found" had no capture recorded when it was
+    decided; a payment of a cancelled order that is captured later is refunded
+    when its capture is delivered.

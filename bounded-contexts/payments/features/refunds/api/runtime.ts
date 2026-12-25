@@ -159,6 +159,12 @@ export type RefundServices = Readonly<{
   commandHandler: CommandHandler<RefundCommand, RefundState, RefundEvent>;
   issueRefund: (params: IssueRefundParams, context: EventStoreContext) => Promise<IssueRefundOutcome>;
   /**
+   * Whether the Payment's own record shows it captured. Its payment page shows the same a moment
+   * later, so a refund effect that does not find a capture on the page asks here before it
+   * concludes that the order was not paid.
+   */
+  paymentCaptureIsRecorded: (paymentId: string) => Promise<boolean>;
+  /**
    * Puts a parked refund back in line to be submitted, for the amount it was reserved with, once
    * the payment processor confirms it does not already hold it. It sends nothing itself. The
    * operator's reason is kept with the record of what was decided.
@@ -265,10 +271,19 @@ export async function prepareRefund(
     const { state: paymentState } = await paymentRepository.load(`payments.payment-${params.paymentId}`);
     const remaining = remainingRefundableAmountForOrders(paymentState, orderIds as OrderId[], refundId);
     if (compareMoney(remaining, "0.00") <= 0) {
+      // A refund that has not completed keeps its amount held, also while it waits for an operator.
+      // Naming it shows that the order is not refunded yet and which refund still has to finish.
+      const holding = paymentState.refundRequests
+        .filter((request) => request.refundId !== refundId)
+        .filter((request) => request.orderIds.some((orderId) => (orderIds as readonly string[]).includes(orderId)))
+        .map((request) => request.refundId);
       return {
         outcome: "not-refundable",
         refundId,
-        reason: "Order has no remaining refundable amount.",
+        reason:
+          holding.length > 0
+            ? `Order has no remaining refundable amount while refund ${holding.join(", ")} has not completed.`
+            : "Order has no remaining refundable amount.",
       } as const;
     }
     if (compareMoney(amount, remaining) > 0) {
@@ -566,6 +581,10 @@ export function createRefundRuntime(deps: RefundRuntimeDeps): RefundServices {
 
   return {
     commandHandler: refundCommandHandler,
+    async paymentCaptureIsRecorded(paymentId) {
+      const { state } = await paymentAggregate(deps.eventStore).repository.load(`payments.payment-${paymentId}`);
+      return state.capturedAt !== null;
+    },
     async issueRefund(params, context) {
       // The reservation is the refund request, the Payment's hold on the amount and the provider
       // operation that will submit it. They commit together with the caller's transaction, before

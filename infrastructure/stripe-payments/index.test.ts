@@ -2317,9 +2317,13 @@ describe("Stripe payment processor gateway", () => {
 
     it.each([
       [400, "parameter_invalid_integer"],
+      [400, "balance_insufficient"],
       [400, undefined],
       [401, "api_key_expired"],
+      [402, "charge_already_refunded"],
       [403, "charge_disputed"],
+      [408, undefined],
+      [424, "charge_not_refundable"],
       [429, "rate_limit"],
       [500, "charge_already_refunded"],
     ] as const)("does not report an answer of %s %s as a refusal of that refund", async (status, code) => {
@@ -2336,6 +2340,32 @@ describe("Stripe payment processor gateway", () => {
         vi.unstubAllGlobals();
       }
     });
+
+    it.each([
+      [404, "resource_missing"],
+      [400, "charge_already_refunded"],
+    ] as const)(
+      "does not report an answer of %s %s to the checkout session lookup as a refusal of the refund",
+      async (status, code) => {
+        const { gateway, fetchMock } = gatewayAnswering(refused(status, code));
+        try {
+          const failure = await gateway
+            .createRefund({ ...refundInput, processorPaymentReference: "cs_synthetic" })
+            .then(
+              () => null,
+              (error: unknown) => error,
+            );
+          expect(failure).toBeInstanceOf(ProviderAdapterError);
+          expect(failure).not.toBeInstanceOf(ProviderDefinitiveRefusalError);
+          // Only the lookup was sent, so no refund was asked for.
+          expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+            "https://stripe.test/v1/checkout/sessions/cs_synthetic",
+          ]);
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      },
+    );
 
     const refund = (id: string, amount: number, status: string, metadata: Record<string, string> = {}) => ({
       id,

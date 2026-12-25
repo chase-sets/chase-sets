@@ -194,7 +194,7 @@ describe("payments order cancellation refund effect projection", () => {
           return { rows: [] };
         }
         if (sql.includes("FROM payments_order_inputs")) {
-          return { rows: [{ order_id: "ord_1", total_amount: "10.00" }] };
+          return { rows: [{ order_id: "ord_1", total_amount: "10.00", status: "cancelled" }] };
         }
         if (sql.includes("INSERT INTO payments_order_cancellation_refund_effects")) {
           return { rowCount: 1, rows: [{ order_id: "ord_1", refund_id: null }] };
@@ -716,5 +716,199 @@ describe("payments order cancellation refund effect projection", () => {
       expect.stringContaining("status = 'skipped'"),
       expect.arrayContaining(["ord_1", "Order has no remaining refundable amount."]),
     );
+  });
+
+  async function failureOf(run: () => unknown) {
+    return Promise.resolve()
+      .then(run)
+      .then(
+        () => null,
+        (error: unknown) => error,
+      );
+  }
+
+  const wroteAnEffect = (db: { query: { mock: { calls: unknown[][] } } }) =>
+    db.query.mock.calls.some(([sql]) => /INSERT|UPDATE/.test(String(sql)));
+
+  it.each([
+    ["has not been read", []],
+    ["is read without its cancellation", [{ order_id: "ord_1", total_amount: "10.00", status: "pending-payment" }]],
+  ])("asks for the cancellation again while the order %s", async (_state, orderInputs) => {
+    const issueRefund = vi.fn();
+    const db = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("FROM payments_payment_pages")) return { rows: [paymentRow] };
+        if (sql.includes("FROM payments_order_inputs")) return { rows: orderInputs };
+        return { rows: [] };
+      }),
+    };
+    const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
+
+    const failure = await failureOf(() => handlers["ordering.order.cancelled"]?.(cancellationEvent()));
+
+    expect(isTransientProjectionError(failure)).toBe(true);
+    expect((failure as Error).message).toContain("payments-order-input-projection");
+    expect(issueRefund).not.toHaveBeenCalled();
+    expect(wroteAnEffect(db)).toBe(false);
+  });
+
+  /** A cancelled order with a payment that its payment page does not show as captured. */
+  function paymentNotOnPage(captureRecorded: boolean) {
+    const refunds = { issueRefund: vi.fn(), paymentCaptureIsRecorded: vi.fn(async () => captureRecorded) };
+    const db = {
+      query: vi.fn(async (sql: string, _values?: readonly unknown[]) => {
+        if (sql.includes("FROM payments_payment_creation_reservations")) return { rows: [{ payment_id: "pay_1" }] };
+        if (sql.includes("FROM payments_payment_pages")) return { rows: [] };
+        if (sql.includes("FROM payments_order_inputs")) {
+          return {
+            rows: [{ order_id: "ord_1", total_amount: "10.00", status: "cancelled", buyer_account_id: "acc_buyer" }],
+          };
+        }
+        if (sql.includes("INSERT INTO payments_order_cancellation_refund_effects")) {
+          return { rowCount: 1, rows: [{ order_id: "ord_1", refund_id: null }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    return { db, refunds, handlers: buildPaymentsOrderCancellationRefundEffectHandlers(db as never, refunds as never) };
+  }
+
+  it("asks for the cancellation again while a recorded capture is not on the payment page", async () => {
+    const { db, refunds, handlers } = paymentNotOnPage(true);
+
+    const failure = await failureOf(() => handlers["ordering.order.cancelled"]?.(cancellationEvent()));
+
+    expect(isTransientProjectionError(failure)).toBe(true);
+    expect((failure as Error).message).toContain("payments-payment-projection");
+    expect((failure as Error).message).toContain("pay_1");
+    expect(refunds.paymentCaptureIsRecorded).toHaveBeenCalledWith("pay_1");
+    expect(refunds.issueRefund).not.toHaveBeenCalled();
+    expect(wroteAnEffect(db)).toBe(false);
+    const lookup = db.query.mock.calls.find(([sql]) => sql.includes("FROM payments_payment_creation_reservations"));
+    expect(lookup?.[1]).toEqual(["ord_1", "acc_buyer"]);
+  });
+
+  it("ends the cancellation without a refund when the order's payment was started and never captured", async () => {
+    const { db, refunds, handlers } = paymentNotOnPage(false);
+
+    await handlers["ordering.order.cancelled"]?.(cancellationEvent());
+
+    expect(refunds.paymentCaptureIsRecorded).toHaveBeenCalledWith("pay_1");
+    expect(refunds.issueRefund).not.toHaveBeenCalled();
+    expect(db.query).toHaveBeenCalledWith(
+      expect.stringContaining("INSERT INTO payments_order_cancellation_refund_effects"),
+      expect.arrayContaining(["ord_1", null, null, null, "skipped"]),
+    );
+  });
+
+  it("refunds an order whose cancellation was already decided while the order is being read again", async () => {
+    const issueRefund = vi.fn(async () => ({ outcome: "requested", refundId: "rfd_1", version: 2, amount: "10.33" }));
+    const db = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("WHERE order_id = ANY($1::text[])")) return { rows: [{ order_id: "ord_1" }] };
+        if (sql.includes("WHERE order_id = ANY($1)")) {
+          return {
+            rows: [
+              { order_id: "ord_1", total_amount: "10.00", status: "pending-payment", cancelled_at: null },
+              { order_id: "ord_2", total_amount: "20.00", status: "pending-payment", cancelled_at: null },
+            ],
+          };
+        }
+        if (sql.includes("INSERT INTO payments_order_cancellation_refund_effects")) {
+          return { rowCount: 1, rows: [{ order_id: "ord_1", refund_id: "rfd_reclaimed" }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
+
+    await handlers["payments.payment-captured"]?.(paymentCapturedEvent());
+
+    expect(issueRefund).toHaveBeenCalledTimes(1);
+    expect(issueRefund).toHaveBeenCalledWith(
+      expect.objectContaining({ refundId: "rfd_reclaimed", paymentId: "pay_1", orderIds: ["ord_1"], amount: "10.33" }),
+      expect.objectContaining({ tenantId: "tnt_test" }),
+    );
+  });
+
+  it("asks for the capture again when an order with a decided cancellation has not been read", async () => {
+    const issueRefund = vi.fn();
+    const db = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("WHERE order_id = ANY($1::text[])")) return { rows: [{ order_id: "ord_1" }] };
+        return { rows: [] };
+      }),
+    };
+    const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
+
+    const failure = await failureOf(() => handlers["payments.payment-captured"]?.(paymentCapturedEvent()));
+
+    expect(isTransientProjectionError(failure)).toBe(true);
+    expect((failure as Error).message).toContain("payments-order-input-projection");
+    expect(issueRefund).not.toHaveBeenCalled();
+    expect(wroteAnEffect(db)).toBe(false);
+  });
+
+  it.each([
+    ["ordering.order.cancelled", () => cancellationEvent(), ["payments:order-refund-effect:ord_1"]],
+    [
+      "payments.payment-captured",
+      () => paymentCapturedEvent({ orderIds: ["ord_2", "ord_1", "ord_2"] }),
+      ["payments:order-refund-effect:ord_1", "payments:order-refund-effect:ord_2"],
+    ],
+  ] as const)("takes its turn on each order before %s reads anything about it", async (type, event, turns) => {
+    const db = { query: vi.fn(async (_sql: string, _values?: readonly unknown[]) => ({ rows: [] })) };
+    const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund: vi.fn() } as never);
+
+    await failureOf(() => handlers[type]?.(event()));
+
+    const calls = db.query.mock.calls.map(([sql, values]) => [sql, values?.[0]] as const);
+    const taken = calls.slice(0, turns.length);
+    expect(taken.every(([sql]) => sql === "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")).toBe(true);
+    expect(taken.map(([, key]) => key)).toEqual(turns);
+    expect(calls.slice(turns.length).some(([sql]) => sql.includes("pg_advisory_xact_lock"))).toBe(false);
+    expect(calls.length).toBeGreaterThan(turns.length);
+  });
+
+  it("goes on to a payment's next cancelled order when the refund of one is parked", async () => {
+    const issueRefund = vi.fn(async (params: { refundId: string; orderIds: readonly string[] }) =>
+      params.orderIds[0] === "ord_1"
+        ? {
+            outcome: "parked",
+            refundId: params.refundId,
+            version: 2,
+            amount: "10.33",
+            reason: `Refund ${params.refundId} is parked until an operator resumes it.`,
+          }
+        : { outcome: "reserved", refundId: params.refundId, version: 1, amount: "20.66" },
+    );
+    const db = {
+      query: vi.fn(async (sql: string, values: readonly unknown[] = []) => {
+        if (sql.includes("WHERE order_id = ANY($1)")) {
+          return {
+            rows: [
+              { order_id: "ord_1", total_amount: "10.00", status: "cancelled" },
+              { order_id: "ord_2", total_amount: "20.00", status: "cancelled" },
+            ],
+          };
+        }
+        if (sql.includes("INSERT INTO payments_order_cancellation_refund_effects")) {
+          return { rowCount: 1, rows: [{ order_id: values[0], refund_id: values[2] }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    const handlers = buildPaymentsOrderCancellationRefundEffectHandlers(db as never, { issueRefund } as never);
+
+    await expect(handlers["payments.payment-captured"]?.(paymentCapturedEvent())).resolves.toBeUndefined();
+
+    expect(issueRefund.mock.calls.map(([params]) => params.orderIds)).toEqual([["ord_1"], ["ord_2"]]);
+    const updates = db.query.mock.calls
+      .filter(([sql]) => sql.includes("UPDATE payments_order_cancellation_refund_effects"))
+      .map(([sql, values]) => [sql.includes("SET status = 'manual-review'"), values?.[0]]);
+    expect(updates).toEqual([
+      [true, "ord_1"],
+      [false, "ord_2"],
+    ]);
   });
 });
