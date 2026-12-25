@@ -538,7 +538,7 @@ pub fn RefRecordForm<'a, I: Id + AttrValue + Copy>(
                             <label class={Label} for={ReferenceRowId(row_id)}>{t.ref_record_reference_record()}</label>
                             <ComboBox field={picker} />
                         </div>
-                        <button type="submit" class={small::destructive()} name={f.rerow} value={row} formnovalidate>
+                        <button type="submit" class={small::outline()} name={f.rerow} value={row} formnovalidate>
                             {t.ref_record_remove()}
                         </button>
                     </div>
@@ -711,7 +711,7 @@ pub fn FieldRulesForm<'a, I: Id + AttrValue + Copy>(
                         <input type="checkbox" name={f.required} value={row} checked={*required}>
                         {t.blueprint_required_3()}
                     </label>
-                    <button type="submit" class={small::destructive()} name={f.rerow} value={row} formnovalidate>
+                    <button type="submit" class={small::outline()} name={f.rerow} value={row} formnovalidate>
                         {t.blueprint_remove()}
                     </button>
                 </div>
@@ -753,7 +753,7 @@ pub fn DimensionRulesForm<'a, I: Id + AttrValue + Copy>(
                             <input type="checkbox" name={f.required} value={row} checked={rule.required}>
                             {t.blueprint_required_4()}
                         </label>
-                        <button type="submit" class={small::destructive()} name={f.rerow} value={row} formnovalidate>
+                        <button type="submit" class={small::outline()} name={f.rerow} value={row} formnovalidate>
                             {t.blueprint_remove_2()}
                         </button>
                     </div>
@@ -815,7 +815,7 @@ pub fn OptionForm<'a, I: Id + AttrValue + Copy>(
                             <span class={Label}>{t.dimension_label()}</span>
                             <input type="text" name={f.label_value} value={*value}>
                         </label>
-                        <button type="submit" class={small::destructive()} name={f.relabel} value={row} formnovalidate>
+                        <button type="submit" class={small::outline()} name={f.relabel} value={row} formnovalidate>
                             {t.dimension_remove()}
                         </button>
                     </div>

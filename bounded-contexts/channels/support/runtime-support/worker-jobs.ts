@@ -174,25 +174,35 @@ export function createChannelsReconciliationRunners(
   }>,
 ): readonly WorkerRunner[] {
   return [
+    // A health result that cannot be delivered still lets every connection run, then fails the pass so the runner
+    // reports it.
     createScheduledJobRunner("channels-drift-reconciliation", 60_000, input.controlPlane, async () => {
-      await input.services.reconciliation.deliverHealthObservations(
-        input.services.connectionHealth,
-        accountScopedWorkerContext,
-      );
-      const results = await input.services.reconciliation.reconcileDueConnections(
-        {
-          registry: input.registry ?? input.services.providerRegistry,
-          sourceAttempt: 1,
-          readConnectionHealth: input.services.connectionHealth.readConnectionHealth,
-          limit: 100,
-        },
-        accountScopedWorkerContext,
-      );
-      await input.services.reconciliation.deliverHealthObservations(
-        input.services.connectionHealth,
-        accountScopedWorkerContext,
-      );
-      return results.length;
+      const { reconciliation, connectionHealth } = input.services;
+      const failures: unknown[] = [];
+      let reconciled = 0;
+      const deliverHealth = async () => {
+        await reconciliation.deliverHealthObservations(connectionHealth, accountScopedWorkerContext);
+      };
+      const reconcile = async () => {
+        const results = await reconciliation.reconcileDueConnections(
+          {
+            registry: input.registry ?? input.services.providerRegistry,
+            sourceAttempt: 1,
+            readConnectionHealth: connectionHealth.readConnectionHealth,
+            limit: 100,
+          },
+          accountScopedWorkerContext,
+        );
+        reconciled = results.length;
+      };
+      for (const step of [deliverHealth, reconcile, deliverHealth])
+        try {
+          await step();
+        } catch (error) {
+          failures.push(error);
+        }
+      if (failures.length) throw failures[0];
+      return reconciled;
     }),
     // TCGplayer connection housekeeping. Seller market evidence withdrawals queued by disconnects
     // are published here, apart from the disconnect transaction. A failure in one half still lets

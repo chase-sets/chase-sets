@@ -155,7 +155,7 @@ pub fn RemoveForm<'a, I: Id + AttrValue + Copy>(id: I, action: &'a str, label: &
     html! {
         <form class={Inline} id={id} method="post" action={action} data-patch>
             {errors.form_message()}
-            <button type="submit" class={small::destructive()}>{label}</button>
+            <button type="submit" class={small::outline()}>{label}</button>
         </form>
     }
 }

@@ -4155,17 +4155,20 @@ describe("payment runtime", () => {
       expect(replay).toEqual({ detached: 0, alreadyRemoved: 0, instrumentIds: [] });
       expect(processorGateway.detachSavedPaymentMethod).toHaveBeenCalledTimes(owner ? 0 : 1);
       if (!owner) expect(processorGateway.detachSavedPaymentMethod).toHaveBeenCalledWith("pm_agent_card");
-      expect(readAllEvents().filter((event) => event.eventType !== "payments.agent-grant-cleanup.completed")).toEqual([
-        expect.objectContaining({
-          eventType: "payments.checkout-affordances-published",
-          payload: expect.objectContaining({
-            accountId: "acc_buyer",
-            savedCheckoutInstruments: expect.arrayContaining([
-              expect.objectContaining({ instrumentId: "sci_agent_card", readiness: "removed" }),
-            ]),
-          }),
+      const publication = expect.objectContaining({
+        eventType: "payments.checkout-affordances-published",
+        payload: expect.objectContaining({
+          accountId: "acc_buyer",
+          savedCheckoutInstruments: expect.arrayContaining([
+            expect.objectContaining({ instrumentId: "sci_agent_card", readiness: "removed" }),
+          ]),
         }),
-      ]);
+      });
+      // Owner cleanup records its completion with the publication. Without one, a repeat publishes again,
+      // because the earlier run may have stopped before it did.
+      expect(readAllEvents().filter((event) => event.eventType !== "payments.agent-grant-cleanup.completed")).toEqual(
+        owner ? [publication] : [publication, publication],
+      );
       expect(db.readSavedCheckoutInstruments()).toEqual(
         expect.arrayContaining([
           expect.objectContaining({

@@ -4,10 +4,12 @@ import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import {
   createPostgresAggregateSnapshotStore,
   createPostgresEventStore,
+  EVENT_STORE_MAX_PAYLOAD_BYTES,
   withPgTransaction,
   type PgQueryable,
 } from "@chase-sets/event-core-postgres";
 import type { EventStoreContext, StoredEvent } from "@chase-sets/event-core/storage";
+import type { JsonObject } from "@chase-sets/primitives/json";
 import { classifyChannelDrift } from "../domain/classification";
 import { APPLIED_MEMBERSHIP_UNAVAILABLE, ChannelDriftError } from "../domain/contracts";
 import { LISTING_DIFFERENCES_PAGE_SIZE, listingDifferenceKey, parseListingDifferenceKey } from "../domain/differences";
@@ -31,7 +33,10 @@ import type {
 } from "../domain/contracts";
 import { mapChannelDriftToHealthObservation } from "../domain/health";
 import {
+  applyDriftMemberChanges,
   decodeRetainedDriftGeneration,
+  driftMemberChanges,
+  inIdentityOrder,
   openListingDifferenceKeeper,
   retainDriftGeneration,
   type DriftGenerationMember,
@@ -97,6 +102,10 @@ const RUN_SNAPSHOT_SCHEMA_VERSION = 1;
 const LISTINGS_PER_PAGE = 1_000;
 /** Findings one run keeps beside the sale lines it may read. More than this leaves the run incomplete. */
 const OPEN_FINDINGS_KEPT = 5_000;
+const HEALTH_OBSERVATIONS_PER_DELIVERY = 100;
+const HEALTH_FAILURES_PER_DELIVERY = 100;
+/** Room for the fields that name the run beside the differences one event records. */
+const DRIFT_CHANGES_MAX_BYTES = EVENT_STORE_MAX_PAYLOAD_BYTES - 1_024;
 
 export function createChannelReconciliationRuntime(
   dependencies: ChannelReconciliationRuntimeDependencies,
@@ -149,7 +158,17 @@ export function createChannelReconciliationRuntime(
       const heldInline = hold.held && publication?.execution === "inline";
       // Outbound holds must not prevent recovery from locally persisted capture evidence.
       if (hold.held && !snapshotAgeScope && !heldInline) {
-        return finishRun(dependencies, connection, claim, "held", counts, false, policy.cadenceMs, startedAt, context);
+        return await finishRun(
+          dependencies,
+          connection,
+          claim,
+          "held",
+          counts,
+          false,
+          policy.cadenceMs,
+          startedAt,
+          context,
+        );
       }
 
       const compared = heldInline
@@ -802,7 +821,8 @@ export function createChannelReconciliationRuntime(
             : stateComparisonAvailable && saleComplete
               ? "completed"
               : "bounded-unknown";
-      return finishRun(
+      // Awaited here, so a run that cannot be stored is closed below instead of keeping its claim.
+      return await finishRun(
         dependencies,
         connection,
         claim,
@@ -816,7 +836,12 @@ export function createChannelReconciliationRuntime(
         health,
         listingOnly,
       );
-    } catch {
+    } catch (error) {
+      warnReconciliationFailure(
+        "a channel comparison could not be finished",
+        { connectionId: connection.connectionId },
+        error,
+      );
       return finishRun(
         dependencies,
         connection,
@@ -860,8 +885,9 @@ export function createChannelReconciliationRuntime(
               contextForAccount(connection.accountId),
             ),
           );
-        } catch {
+        } catch (error) {
           // A connection that cannot be claimed/finalized must not starve later due connections.
+          warnReconciliationFailure("a channel comparison was not recorded", { connectionId }, error);
         }
       }
       return results;
@@ -877,25 +903,74 @@ export function createChannelReconciliationRuntime(
     readPendingHealthObservations: (input) => readPendingHealthObservations(dependencies.db, input),
     deliverHealthObservations: async (health, contextForAccount) => {
       let consumed = 0;
-      for (const observation of await readPendingHealthObservations(dependencies.db, { limit: 100 })) {
-        const connection = await readReconciliationConnection(dependencies.db, observation.connectionId);
-        if (!connection) continue;
-        const result = await health.submitObservation(observation, contextForAccount(connection.accountId));
-        if (result.outcome === "policy-unavailable") continue;
-        if (result.outcome === "conflicting-terminal") throw new Error("Conflicting reconciliation health delivery.");
-        const { sourceWorkId, sourceAttempt, resultOrdinal } = observation;
-        consumed += (
-          await acknowledgeHealthObservations(dependencies.db, {
-            observations: [{ sourceWorkId, sourceAttempt, resultOrdinal }],
-            consumedAt: now(),
-          })
-        ).consumed;
+      const failures: unknown[] = [];
+      // Connections whose oldest result cannot be delivered now. The rest of theirs wait behind it, in order.
+      const waiting = new Set<string>();
+      for (
+        let more = true;
+        more && consumed < HEALTH_OBSERVATIONS_PER_DELIVERY && failures.length < HEALTH_FAILURES_PER_DELIVERY;
+      ) {
+        const pending = await readPendingHealthObservations(dependencies.db, {
+          limit: HEALTH_OBSERVATIONS_PER_DELIVERY,
+          exceptConnectionIds: [...waiting],
+        });
+        more = pending.length === HEALTH_OBSERVATIONS_PER_DELIVERY;
+        for (const observation of pending) {
+          const { connectionId, sourceWorkId, sourceAttempt, resultOrdinal } = observation;
+          if (waiting.has(connectionId)) continue;
+          if (failures.length >= HEALTH_FAILURES_PER_DELIVERY) break;
+          const fail = (error: unknown) => {
+            failures.push(error);
+            warnReconciliationFailure("a health result was not delivered", { connectionId, sourceWorkId }, error);
+          };
+          try {
+            const connection = await readReconciliationConnection(dependencies.db, connectionId);
+            const result = connection
+              ? await health.submitObservation(observation, contextForAccount(connection.accountId))
+              : null;
+            if (!result || result.outcome === "policy-unavailable") {
+              waiting.add(connectionId);
+              continue;
+            }
+            // Health keeps the result it already has for this run, so sending this one again can never succeed.
+            if (result.outcome === "conflicting-terminal")
+              fail(
+                new Error(
+                  `Conflicting reconciliation health delivery. Connection ${connectionId}, work ${sourceWorkId}.`,
+                ),
+              );
+            consumed += (
+              await acknowledgeHealthObservations(dependencies.db, {
+                observations: [{ sourceWorkId, sourceAttempt, resultOrdinal }],
+                consumedAt: now(),
+              })
+            ).consumed;
+          } catch (error) {
+            fail(error);
+            waiting.add(connectionId);
+          }
+        }
       }
+      if (failures.length) throw failures[0];
       return { consumed };
     },
     acknowledgeHealthObservations: (input) =>
       acknowledgeHealthObservations(dependencies.db, { ...input, consumedAt: now() }),
   };
+}
+
+/** Leaves out the message, which can repeat what a provider answered. */
+function warnReconciliationFailure(
+  what: string,
+  subject: Readonly<{ connectionId: string; sourceWorkId?: string }>,
+  error: unknown,
+): void {
+  const code = (error as Readonly<{ code?: unknown }> | null)?.code;
+  console.warn(`[channels] ${what}`, {
+    ...subject,
+    errorName: error instanceof Error ? error.name : "unknown",
+    errorCode: typeof code === "string" && /^[\w-]{1,64}$/.test(code) ? code : null,
+  });
 }
 
 export async function readChannelOutboundHold(
@@ -1095,6 +1170,40 @@ async function finishRun(
   health: ChannelHealthObservationV1 | null = null,
   listingOnly = false,
 ): Promise<ChannelReconciliationRunResult> {
+  const run = {
+    connectionId: connection.connectionId,
+    generation: claim.generation,
+    runFingerprint: claim.runFingerprint,
+  };
+  const finished = { ...run, state, counts: { ...counts }, clean, completedAt };
+  let events: Readonly<{ eventType: string; payload: JsonObject }>[] = [
+    { eventType: "channels.channel-reconciliation.finished", payload: { ...finished, driftGeneration } },
+  ];
+  // A seller can have more differences than one event holds. Such a run records what it changed instead.
+  if (
+    driftGeneration &&
+    Buffer.byteLength(JSON.stringify(events[0]!.payload), "utf8") > EVENT_STORE_MAX_PAYLOAD_BYTES
+  ) {
+    const parts = driftMemberChanges(claim.driftGeneration, driftGeneration, DRIFT_CHANGES_MAX_BYTES);
+    const { generation, fingerprint, resolution } = driftGeneration;
+    const unchanged =
+      parts.length === 0 &&
+      claim.driftGeneration?.generation === generation &&
+      claim.driftGeneration.resolution === resolution;
+    driftGeneration = unchanged
+      ? claim.driftGeneration
+      : { ...driftGeneration, members: inIdentityOrder(driftGeneration.members) };
+    events = [
+      ...parts.map((changes) => ({
+        eventType: "channels.channel-reconciliation.drift-changed",
+        payload: { ...run, ...changes },
+      })),
+      {
+        eventType: "channels.channel-reconciliation.finished",
+        payload: unchanged ? finished : { ...finished, driftSummary: { generation, fingerprint, resolution } },
+      },
+    ];
+  }
   await withPgTransaction(dependencies.db, async (db) => {
     const result = await db.query(
       `UPDATE channel_reconciliation_state SET state=$3,revision=revision+1,counts=$4::jsonb,lease_expires_at=NULL,
@@ -1146,25 +1255,11 @@ async function finishRun(
       expectedVersion: claim.streamVersion,
       context,
       wakeSourceContextName: "channels",
-      events: [
-        {
-          eventType: "channels.channel-reconciliation.finished",
-          payload: {
-            connectionId: connection.connectionId,
-            generation: claim.generation,
-            runFingerprint: claim.runFingerprint,
-            state,
-            counts: { ...counts },
-            clean,
-            completedAt,
-            driftGeneration,
-          },
-        },
-      ],
+      events,
     });
   });
   await saveRunSnapshot(dependencies, connection.connectionId, {
-    version: claim.streamVersion + 1,
+    version: claim.streamVersion + events.length,
     generation: claim.generation,
     state,
     runFingerprint: claim.runFingerprint,
@@ -2001,6 +2096,7 @@ async function loadRunHistory(
   let leaseExpiresAt: string | null = snapshot?.leaseExpiresAt ?? null;
   let policyRevision = snapshot?.policyRevision ?? 0;
   let driftGeneration = snapshot?.driftGeneration ?? null;
+  let changedMembers: readonly DriftGenerationMember[] | null = null;
   for (const event of events) {
     if (event.eventType === "channels.channel-reconciliation.due") {
       if (state === "running" || state === "due") invalidRunHistory("a run became due while another run was active");
@@ -2055,6 +2151,22 @@ async function loadRunHistory(
       state = "running";
       continue;
     }
+    if (event.eventType === "channels.channel-reconciliation.drift-changed") {
+      if (state !== "running" || runFingerprint === null) invalidRunHistory("a run changed drift without a start");
+      const payload = closedEventPayload(event, ["connectionId", "generation", "members", "removed", "runFingerprint"]);
+      if (
+        payload.connectionId !== connectionId ||
+        positiveEventInteger(payload.generation, "generation") !== generation ||
+        eventDigest(payload.runFingerprint, "runFingerprint") !== runFingerprint
+      ) {
+        invalidRunHistory("a drift change does not match its active run");
+      }
+      changedMembers = applyDriftMemberChanges(changedMembers ?? driftGeneration?.members ?? [], {
+        members: payload.members,
+        removed: payload.removed,
+      });
+      continue;
+    }
     if (event.eventType === "channels.channel-reconciliation.finished") {
       if (state !== "running" || runFingerprint === null) invalidRunHistory("a run finished without an active start");
       const payload = closedEventPayload(event, [
@@ -2063,6 +2175,7 @@ async function loadRunHistory(
         "connectionId",
         "counts",
         ...("driftGeneration" in event.payload ? ["driftGeneration"] : []),
+        ...("driftSummary" in event.payload ? ["driftSummary"] : []),
         "generation",
         "runFingerprint",
         "state",
@@ -2079,8 +2192,21 @@ async function loadRunHistory(
       }
       if (typeof payload.clean !== "boolean") invalidRunHistory("a finish event has an invalid clean flag");
       validateEventCounts(payload.counts);
-      if ("driftGeneration" in payload) {
-        const next = decodeRetainedDriftGeneration(payload.driftGeneration);
+      if (
+        ("driftSummary" in payload && "driftGeneration" in payload) ||
+        (changedMembers && !("driftSummary" in payload))
+      )
+        invalidRunHistory("a finish event does not say which drift it leaves");
+      if ("driftGeneration" in payload || "driftSummary" in payload) {
+        const next = decodeRetainedDriftGeneration(
+          "driftSummary" in payload
+            ? {
+                ...(payload.driftSummary as Record<string, unknown>),
+                members: inIdentityOrder(changedMembers ?? driftGeneration?.members ?? []),
+              }
+            : payload.driftGeneration,
+        );
+        changedMembers = null;
         if (
           (driftGeneration && !next) ||
           (next &&
@@ -2103,10 +2229,7 @@ async function loadRunHistory(
                 previous !== undefined &&
                 member.kind === previous.kind &&
                 member.expectedFingerprint === previous.expectedFingerprint &&
-                member.observedFingerprint === previous.observedFingerprint &&
-                member.settlement === previous.settlement &&
-                member.decisionRevision === previous.decisionRevision &&
-                member.recoveryRequested === previous.recoveryRequested
+                member.observedFingerprint === previous.observedFingerprint
               );
             });
           if (

@@ -543,7 +543,10 @@ pub fn CoveragePart<'a>(
                             <input type="hidden" name={f.intent} value="accept">
                             <input type="hidden" name={f.mapping_ids} value={&available.join(",")}>
                             <input type="hidden" name={f.all} value="1">
-                            <button type="submit" class={small::primary()}>{&accept_all}</button>
+                            // A draft's one filled action is the publish that has to come first.
+                            <button type="submit" class={if draft { small::outline() } else { small::primary() }}>
+                                {&accept_all}
+                            </button>
                         </form>
                     }
                     <Trigger dialog={ScopeProposeDialogId} label={t.coverage_propose_mapping()} secondary={true} />
@@ -615,7 +618,7 @@ fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, propose_ac
                             <form method="post" action={action}>
                                 <input type="hidden" name={f.intent} value="accept">
                                 <input type="hidden" name={f.mapping_ids} value={&m.mapping_id}>
-                                <button type="submit" class={small::primary()}>{t.coverage_accept()}</button>
+                                <button type="submit" class={small::outline()}>{t.coverage_accept()}</button>
                             </form>
                             <ReasonForm
                                 t={t}
@@ -657,7 +660,7 @@ fn NoEquivalentForm<'a>(t: Cat, action: &'a str, provider: &'a str, unit: &'a st
     let f = ProposeInput::FIELDS;
     html! {
         <details class={Fold}>
-            <summary class={small::primary()}>{t.coverage_disposition_no_equivalent()}</summary>
+            <summary class={small::outline()}>{t.coverage_disposition_no_equivalent()}</summary>
             <form method="post" action={action} class={ReasonForm} aria-label={t.coverage_disposition_no_equivalent()}>
                 <input type="hidden" name={f.provider_key} value={provider}>
                 <input type="hidden" name={f.unit_key} value={unit}>
@@ -680,7 +683,7 @@ fn ReasonForm<'a>(t: Cat, action: &'a str, intent: &'a str, mapping: &'a str, la
     let f = MappingInput::FIELDS;
     html! {
         <details class={Fold}>
-            <summary class={small::destructive()}>{label}</summary>
+            <summary class={small::outline()}>{label}</summary>
             <form method="post" action={action} class={ReasonForm} aria-label={title}>
                 <input type="hidden" name={f.intent} value={intent}>
                 <input type="hidden" name={f.mapping_ids} value={mapping}>

@@ -775,7 +775,7 @@ pub fn dimension_page<'a>(
         (t.dimension_status(), dimension.status.clone()),
         (t.dimension_updated(), when(t, &dimension.updated_at)),
     ];
-    let count = t.dimension_option_count(d.options.len()).to_string();
+    let count = p.catalog_options(d.options.len()).to_string();
     let list = url::Dimensions::default().href();
     let (edit_action, lifecycle_action) = (url::DimensionEdit { id }.href(), url::DimensionLifecycle { id }.href());
     let (add_action, reorder_action) =

@@ -27,41 +27,7 @@ export function decodeRetainedDriftGeneration(value: unknown): RetainedDriftGene
     (row.resolution !== null && row.resolution !== "handled-on-channel" && row.resolution !== "recovered-automatically")
   )
     invalid();
-  const members = row.members.map((value): DriftGenerationMember => {
-    const member = closed(value, [
-      "identity",
-      "kind",
-      "expectedFingerprint",
-      "observedFingerprint",
-      "settlement",
-      "decisionRevision",
-      "recoveryRequested",
-    ]);
-    if (
-      typeof member.identity !== "string" ||
-      member.identity.length < 1 ||
-      member.identity.length > 512 ||
-      (member.kind !== "foreign-edit" &&
-        member.kind !== "structural" &&
-        member.kind !== "repairable" &&
-        member.kind !== "source-unavailable") ||
-      (member.settlement !== "open" && member.settlement !== "accepted" && member.settlement !== "recovered") ||
-      typeof member.decisionRevision !== "number" ||
-      !Number.isSafeInteger(member.decisionRevision) ||
-      member.decisionRevision < 0 ||
-      typeof member.recoveryRequested !== "boolean"
-    )
-      invalid();
-    return {
-      identity: member.identity,
-      kind: member.kind,
-      settlement: member.settlement,
-      expectedFingerprint: member.expectedFingerprint === null ? null : digest(member.expectedFingerprint),
-      observedFingerprint: member.observedFingerprint === null ? null : digest(member.observedFingerprint),
-      decisionRevision: member.decisionRevision,
-      recoveryRequested: member.recoveryRequested,
-    };
-  });
+  const members = row.members.map(decodeDriftGenerationMember);
   const result: RetainedDriftGeneration = {
     generation: row.generation,
     fingerprint: digest(row.fingerprint),
@@ -85,6 +51,103 @@ export function decodeRetainedDriftGeneration(value: unknown): RetainedDriftGene
   )
     invalid();
   return result;
+}
+
+function decodeDriftGenerationMember(value: unknown): DriftGenerationMember {
+  const member = closed(value, [
+    "identity",
+    "kind",
+    "expectedFingerprint",
+    "observedFingerprint",
+    "settlement",
+    "decisionRevision",
+    "recoveryRequested",
+  ]);
+  if (
+    typeof member.identity !== "string" ||
+    member.identity.length < 1 ||
+    member.identity.length > 512 ||
+    (member.kind !== "foreign-edit" &&
+      member.kind !== "structural" &&
+      member.kind !== "repairable" &&
+      member.kind !== "source-unavailable") ||
+    (member.settlement !== "open" && member.settlement !== "accepted" && member.settlement !== "recovered") ||
+    typeof member.decisionRevision !== "number" ||
+    !Number.isSafeInteger(member.decisionRevision) ||
+    member.decisionRevision < 0 ||
+    typeof member.recoveryRequested !== "boolean"
+  )
+    invalid();
+  return {
+    identity: member.identity,
+    kind: member.kind,
+    settlement: member.settlement,
+    expectedFingerprint: member.expectedFingerprint === null ? null : digest(member.expectedFingerprint),
+    observedFingerprint: member.observedFingerprint === null ? null : digest(member.observedFingerprint),
+    decisionRevision: member.decisionRevision,
+    recoveryRequested: member.recoveryRequested,
+  };
+}
+
+/** Part of what a run changed in the members it was handed. A run with many changes records several of these. */
+export type DriftMemberChanges = Readonly<{
+  members: readonly DriftGenerationMember[];
+  removed: readonly string[];
+}>;
+
+/** What changed between two generations, in parts whose JSON stays under `maxBytes` each. */
+export function driftMemberChanges(
+  previous: RetainedDriftGeneration | null,
+  next: RetainedDriftGeneration,
+  maxBytes: number,
+): readonly DriftMemberChanges[] {
+  const before = new Map(previous?.members.map((member) => [member.identity, member]));
+  const kept = new Set(next.members.map((member) => member.identity));
+  const parts: { members: DriftGenerationMember[]; removed: string[] }[] = [];
+  let bytes = 0;
+  const partFor = (value: unknown) => {
+    const size = Buffer.byteLength(JSON.stringify(value), "utf8") + 1;
+    if (parts.length === 0 || bytes + size > maxBytes) {
+      parts.push({ members: [], removed: [] });
+      bytes = 0;
+    }
+    bytes += size;
+    return parts.at(-1)!;
+  };
+  for (const identity of before.keys()) if (!kept.has(identity)) partFor(identity).removed.push(identity);
+  for (const member of next.members)
+    if (!sameMember(before.get(member.identity), member)) partFor(member).members.push(member);
+  return parts;
+}
+
+/** The members after one part of a run's changes, or an error when the part does not fit the members before it. */
+export function applyDriftMemberChanges(
+  members: readonly DriftGenerationMember[],
+  changes: Readonly<{ members: unknown; removed: unknown }>,
+): readonly DriftGenerationMember[] {
+  if (!Array.isArray(changes.members) || !Array.isArray(changes.removed)) invalid();
+  const after = new Map(members.map((member) => [member.identity, member]));
+  for (const identity of changes.removed) if (!after.delete(identity)) invalid();
+  for (const member of changes.members.map(decodeDriftGenerationMember)) after.set(member.identity, member);
+  return inIdentityOrder([...after.values()]);
+}
+
+/** One order for members rebuilt from their changes, whatever order they were recorded in. */
+export function inIdentityOrder(members: readonly DriftGenerationMember[]): readonly DriftGenerationMember[] {
+  return [...members].sort((a, b) => (a.identity < b.identity ? -1 : a.identity > b.identity ? 1 : 0));
+}
+
+function sameMember(a: DriftGenerationMember | undefined, b: DriftGenerationMember): boolean {
+  return (
+    a !== undefined &&
+    a.identity === b.identity &&
+    a.kind === b.kind &&
+    a.settlement === b.settlement &&
+    a.expectedFingerprint === b.expectedFingerprint &&
+    a.observedFingerprint === b.observedFingerprint &&
+    a.decisionRevision === b.decisionRevision &&
+    a.recoveryRequested === b.recoveryRequested
+  );
 }
 
 function closed(value: unknown, keys: readonly string[]): Record<string, unknown> {
