@@ -18,7 +18,7 @@ import type { AccountId, LedgerEntryId } from "@chase-sets/primitives/typed-ids"
 import { module as settlementModule } from "../../../index";
 import { createWalletRuntime, WALLET_SNAPSHOT_SCHEMA_VERSION } from "../api/runtime";
 import { evolveWallet, initialWalletState, type WalletEvent, type WalletState } from "../domain/domain";
-import { COMPLETE_WALLET_HISTORY, EARLY_WALLET_HISTORY, IRREGULAR_WALLET_HISTORY } from "./wallet-history-fixture";
+import { COMPLETE_WALLET_HISTORY, EARLY_WALLET_HISTORY, IRREGULAR_WALLET_HISTORY } from "./wallet-history.test-data";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 if (!databaseBaseUrl && process.env.CI) {

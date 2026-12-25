@@ -7,7 +7,7 @@ import {
   EARLY_WALLET_HISTORY,
   EVERY_WALLET_EVENT_TYPE,
   IRREGULAR_WALLET_HISTORY,
-} from "./wallet-history-fixture";
+} from "./wallet-history.test-data";
 
 /**
  * What each snapshot version folds the fixture histories into. Never edit a line that has been released:
