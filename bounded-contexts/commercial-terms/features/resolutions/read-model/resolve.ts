@@ -321,13 +321,13 @@ async function resolveListingTermsBasis(
   ]);
 
   assert(schedule || agreement, `No active commercial terms were found for account ${params.accountId}.`);
+  // PostgreSQL returns the window's times as text such as "2026-07-01 14:00:00+00". As text that sorts before every
+  // ISO time on the same day, so the first and last day need the instants.
   const foundersWindowActive =
-    account.founders_window_started_at !== null &&
-    account.founders_window_started_at !== undefined &&
-    account.founders_window_ends_at !== null &&
-    account.founders_window_ends_at !== undefined &&
-    account.founders_window_started_at <= effectiveAt &&
-    account.founders_window_ends_at > effectiveAt;
+    !!account.founders_window_started_at &&
+    !!account.founders_window_ends_at &&
+    instantOf(account.founders_window_started_at, params.accountId) <= instantOf(effectiveAt, params.accountId) &&
+    instantOf(account.founders_window_ends_at, params.accountId) > instantOf(effectiveAt, params.accountId);
   assert(
     !foundersWindowActive ||
       (agreement?.marketplace_sales_fee_percentage_bps === 0 &&
@@ -351,6 +351,12 @@ async function resolveListingTermsBasis(
       schedule?.shipping_allowance_percentage_bps ??
       DEFAULT_SHIPPING_ALLOWANCE_PERCENTAGE_BPS,
   };
+}
+
+function instantOf(value: string, accountId: string): number {
+  const instant = Date.parse(value);
+  assert(!Number.isNaN(instant), `Founders window times are not readable for account ${accountId}.`);
+  return instant;
 }
 
 function quoteFromListingTermsBasis(basis: ListingTermsBasis, rawAmount: string): ResolvedCommercialTerms {

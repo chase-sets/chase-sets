@@ -923,7 +923,7 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = reviews_api(&method, &uri, &headers, &body) {
         return answer;
     }
-    if let Some(answer) = public_accounts(&method, uri.path(), session, &body) {
+    if let Some(answer) = public_accounts(&method, &uri, session, &body) {
         return answer;
     }
     if let Some(action) = uri.path().strip_prefix("/api/marketplace/account/sales/channel-postage/")
@@ -3071,13 +3071,18 @@ fn public_listings(method: &Method, path: &str, headers: &HeaderMap, body: &str)
     })
 }
 
+/// Where the second page of `stocked`'s listings starts.
+const STOCKED_NEXT: &str = "1777593600000000~USD~749.00~lst_psa_8";
+
 /// An account's public page, its chips and its reviews' reports, as the stand-in answers them:
 /// `chase-sets` (old slug `old-chase`, id `acc_chase`) is an active seller with 23 reviews and
-/// two listings; `quiet` has nothing yet and its chips fail; `closed` is closed; `down` fails;
+/// two listings; `stocked` has 1500 listings, of which two pages of one and an empty one are read;
+/// `quiet` has nothing yet and its chips fail; `closed` is closed; `down` fails;
 /// any other is unknown. A review's report needs an account (a visitor is a 401): `other` reported
 /// it already, `stale` sent too many, and `rev_refused` cannot be reported. It needs its
 /// `attemptId`, as `report_attempt` answers it.
-fn public_accounts(method: &Method, path: &str, session: &str, body: &str) -> Option<Response> {
+fn public_accounts(method: &Method, uri: &Uri, session: &str, body: &str) -> Option<Response> {
+    let path = uri.path();
     if let Some(review) = path.strip_prefix("/api/marketplace/reviews/").and_then(|r| r.strip_suffix("/report")) {
         if *method != Method::POST {
             return None;
@@ -3153,6 +3158,18 @@ fn public_accounts(method: &Method, path: &str, session: &str, body: &str) -> Op
             a["rating_5_count_as_buyer"] = json!(3);
             a["reviews"] = json!({ "items": [review("rev_1", "buyer", 5, "included"), review("rev_refused", "seller", 3, "context-only")], "total": 23 });
             a["listings"] = json!([listing("lst_psa_8", "psa-8", "CHI-ANNEX-2"), listing("lst_stl", "stl-copy", "STL-1")]);
+            Json(a).into_response()
+        }
+        "stocked" | "acc_stocked" => {
+            let mut a = account("stocked", "acc_stocked", "active");
+            let query = uri.query().unwrap_or_default();
+            a["active_listing_count"] = if query.contains("listingCount=bounded") { Value::Null } else { json!(1500) };
+            if !query.contains("listingsAfter=") {
+                a["listings"] = json!([listing("lst_psa_8", "psa-8", "STL-1")]);
+                a["next_listing_cursor"] = json!(STOCKED_NEXT);
+            } else if query.contains("lst_psa_8") {
+                a["listings"] = json!([listing("lst_stl", "stl-copy", "STL-1")]);
+            }
             Json(a).into_response()
         }
         "quiet" | "acc_quiet" => Json(account("quiet", "acc_quiet", "active")).into_response(),
@@ -9654,8 +9671,11 @@ async fn an_old_slug_or_id_moves_an_unknown_account_is_not_found_and_a_closed_on
 async fn a_change_to_an_account_draws_its_standing_and_listings_again_and_not_its_feedback() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/accounts/chase-sets?role=seller&page=2", None)).await;
-    assert!(html.contains(r#"<corten-live src="/accounts/acc_chase/live"></corten-live>"#), "{html}");
-    let events = pilot.events(get("/accounts/acc_chase/live", None), 1).await;
+    assert!(
+        html.contains(r#"<corten-live src="/accounts/acc_chase/live?role=seller&amp;page=2&amp;count=2"></corten-live>"#),
+        "{html}"
+    );
+    let events = pilot.events(get("/accounts/acc_chase/live?role=seller&page=2&count=2", None), 1).await;
     let (event, cursor, data) = &events[0];
     assert_eq!((event.as_str(), cursor.as_str()), ("patch", "c2"));
     assert!(data.contains(r#"id="account-head""#) && data.contains(r#"id="account-listings""#), "{data}");
@@ -9663,7 +9683,64 @@ async fn a_change_to_an_account_draws_its_standing_and_listings_again_and_not_it
     assert!(!data.contains(r#"id="feedback""#) && !data.contains("/report"), "the feedback keeps its dialogs: {data}");
     let calls = pilot.stand.calls.lock().unwrap().clone();
     assert!(calls.iter().any(|c| c.path == "/api/realtime/public/events?topic=public-account%3Aacc_chase"), "{calls:?}");
-    assert!(calls.iter().any(|c| c.path == "/api/marketplace/accounts/acc_chase?limit=10&offset=0"), "{calls:?}");
+    assert!(
+        calls.iter().any(|c| c.path == "/api/marketplace/accounts/acc_chase?limit=10&offset=0&listingCount=bounded"),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_change_to_an_account_counts_every_listing_when_the_address_has_no_count_to_keep() {
+    let pilot = Pilot::new().await;
+    for live in ["/accounts/acc_stocked/live", "/accounts/acc_stocked/live?count=", "/accounts/acc_stocked/live?count=many"] {
+        let events = pilot.events(get(live, None), 1).await;
+        assert!(text(&events[0].2).contains("Active listings 1500"), "{live}: {events:?}");
+        assert_eq!(account_reads(&pilot).last().unwrap(), "/api/marketplace/accounts/acc_stocked?limit=10&offset=0", "{live}");
+    }
+}
+
+#[tokio::test]
+async fn an_accounts_listings_are_read_a_page_at_a_time_with_links_to_the_next_and_the_first() {
+    let pilot = Pilot::new().await;
+    let next = format!("/accounts/stocked?listings={STOCKED_NEXT}#account-listings");
+    let (status, _, html) = pilot.send(get("/accounts/stocked", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("/listings/psa-8") && !html.contains("/listings/stl-copy"), "{html}");
+    assert!(html.contains(&format!(r#"href="{next}">Next page</a>"#)) && !html.contains(">First page</a>"), "{html}");
+    assert!(text(&html).contains("Active listings 1500"), "{html}");
+
+    let (_, _, html) = pilot.send(get(next.split('#').next().unwrap(), None)).await;
+    assert_eq!(
+        account_reads(&pilot).last().unwrap(),
+        &format!("/api/marketplace/accounts/stocked?limit=10&offset=0&listingsAfter={STOCKED_NEXT}")
+    );
+    assert!(html.contains("/listings/stl-copy") && !html.contains("/listings/psa-8"), "{html}");
+    assert!(html.contains(r#"href="/accounts/stocked#account-listings">First page</a>"#), "{html}");
+    assert!(!html.contains(">Next page</a>"), "{html}");
+    assert!(html.contains(r#"<link rel="canonical" href="http://localhost:7753/accounts/stocked""#), "{html}");
+
+    // Past the last listing the page says so, which is not an account selling nothing.
+    let (_, _, html) = pilot.send(get("/accounts/stocked?listings=1~USD~1.00~lst_gone", None)).await;
+    let page = text(&html);
+    assert!(page.contains("There are no more listings after this point.") && page.contains("First page"), "{page}");
+    assert!(!page.contains("Nothing here yet") && !page.contains("selling anything"), "{page}");
+}
+
+#[tokio::test]
+async fn a_change_to_an_account_keeps_the_page_of_listings_and_the_count_it_was_drawn_with() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(&format!("/accounts/stocked?listings={STOCKED_NEXT}"), None)).await;
+    let live = format!("/accounts/acc_stocked/live?listings={STOCKED_NEXT}&count=1500");
+    assert!(html.contains(&format!(r#"<corten-live src="{}"></corten-live>"#, live.replace('&', "&amp;"))), "{html}");
+    let events = pilot.events(get(&live, None), 1).await;
+    let data = &events[0].2;
+    assert!(data.contains("/listings/stl-copy") && !data.contains("/listings/psa-8"), "{data}");
+    assert!(text(data).contains("Active listings 1500"), "{data}");
+    assert!(data.contains(r#"href="/accounts/stocked#account-listings">First page</a>"#), "{data}");
+    assert_eq!(
+        account_reads(&pilot).last().unwrap(),
+        &format!("/api/marketplace/accounts/acc_stocked?limit=10&offset=0&listingCount=bounded&listingsAfter={STOCKED_NEXT}")
+    );
 }
 
 #[tokio::test]
@@ -10756,6 +10833,20 @@ fn fulfillment(method: &Method, uri: &Uri) -> Option<Response> {
             "shipping_evidence_tier": "tracked-parcel", "address_override_changed_side": "recipient",
             "address_override_reason": "Buyer asked for suite", "error_message": "Rate unavailable.",
         }]);
+        let unused = [
+            ("reserved", None, None),
+            ("effect-applied", Some("submitted"), None),
+            ("effect-applied", Some("refunded"), None),
+            ("failed-safe", Some("rejected"), Some("provider-refund-rejected")),
+            ("failed-safe", None, Some("postage-account-changed")),
+            ("failed-safe", None, Some("label-in-use")),
+        ];
+        for (n, (status, refund, reason)) in unused.into_iter().enumerate() {
+            detail["postage_label_operations"].as_array_mut().unwrap().push(json!({
+                "operation_key": format!("op_unused_{n}"), "operation_kind": "orphan-label-void", "status": status,
+                "refund_status": refund, "closed_reason": reason,
+            }));
+        }
         detail["postage_provider_events"] = json!([{
             "provider_event_id": "evt_1", "provider_name": "easypost", "provider_mode": "test", "event_kind": "tracker.updated",
             "status": "in_transit", "tracking_identifier": "1ZDONE", "processing_result": "applied", "status_detail": null,
@@ -10957,6 +11048,20 @@ async fn a_sale_shipment_folds_its_label_history_and_a_delivered_one_offers_no_a
     // What the seller reads: the label and its refund in words, what the order needs, the problem.
     assert!(shown.contains("We couldn’t buy this label No rate for this package."), "{shown}");
     assert!(shown.contains("Label refund We asked the carrier to refund this label. Reference rfd_9"), "{shown}");
+    // A label the shipment never used, by how its refund stands. It used the sixth after all.
+    for refund in [
+        "We’ll ask the carrier to refund it.",
+        "We asked the carrier to refund it.",
+        "The carrier refunded it.",
+        "The carrier refused to refund it.",
+        "We’ve changed postage accounts since, so we can’t follow up on a refund.",
+    ] {
+        let notice = format!(
+            "A label this shipment didn’t use A label bought for this shipment was never used. {refund} You weren’t charged for it, and there’s nothing you need to do."
+        );
+        assert_eq!(shown.matches(&notice).count(), 1, "{refund}: {shown}");
+    }
+    assert_eq!(shown.matches("A label this shipment didn’t use").count(), 5, "{shown}");
     assert!(shown.contains("This order needs A package, not a letter"), "{shown}");
     assert!(shown.contains("Label Not bought Postage $5.99 Packages 1"), "{shown}");
     assert!(shown.contains("Problems Carrier delay Missed scan. Reported Mar 21, 2026, 9:00 AM UTC"), "{shown}");
@@ -13199,8 +13304,9 @@ fn every_agent_activity_reason_has_its_own_sentence() {
 
 /// The stand-in UCP OAuth routes. Grants: `lpa_one` (active, with a mandate, a webhook and
 /// activity; revocation is an attempt), `lpa_old` (revoked, named by its address, cleanup done),
-/// `lpa_plain` (active; revocation is not an attempt, no activity or mandates are configured) and
-/// `lpa_gone` (not this account's). A revoke of `lpa_one` is done for `DONE`, answered for another
+/// `lpa_plain` (active; revocation is not an attempt, no activity or mandates are configured, and its
+/// saved webhook address is one updates are not sent to), `lpa_failing_{reason}` (active, or revoked for
+/// `revoked`; the last update to its webhook failed for that reason) and `lpa_gone` (not this account's). A revoke of `lpa_one` is done for `DONE`, answered for another
 /// attempt for `ANOTHER`, a conflict for `CONFLICTED`, not answered in JSON for `UNANSWERED` (its
 /// lookup says done), and not past its first phase otherwise. The consent `tok_ok` is the seller's
 /// session `ses_consent`, which may also act for `acc_two`; `tok_used` is gone and `tok_signin`
@@ -13256,6 +13362,28 @@ fn ucp_oauth(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opt
             "callback_url": "https://agent.example/hooks", "signing_secret_preview": "whsec_...abcd", "signing_secret_created_at": "2026-10-20T15:30:00.000Z",
         } }))
         .into_response(),
+        ("GET", "/authorizations/lpa_plain/webhook") => Json(json!({ "webhook": {
+            "callback_url": "https://10.0.0.8/hooks", "callback_url_accepted": false, "signing_secret_preview": "whsec_...wxyz",
+        } }))
+        .into_response(),
+        ("GET", path) if path.starts_with("/authorizations/lpa_failing_") && path.ends_with("/webhook") => {
+            let reason = path.trim_start_matches("/authorizations/lpa_failing_").trim_end_matches("/webhook");
+            let status = WEBHOOK_PROBLEMS.iter().find(|(known, ..)| *known == reason).and_then(|(_, status, _)| *status);
+            let reason = if reason == "revoked" { "no-answer" } else { reason };
+            Json(json!({ "webhook": {
+                "callback_url": "https://agent.example/hooks", "callback_url_accepted": true, "signing_secret_preview": "whsec_...wxyz",
+                "delivery_problem": { "reason": reason, "response_status": status, "at": "2026-10-22T10:00:00.000Z" },
+            } }))
+            .into_response()
+        }
+        ("GET", path) if path.starts_with("/authorizations/lpa_failing_") && !path.ends_with("/activity") => {
+            let id = path.trim_start_matches("/authorizations/");
+            let status = if id == "lpa_failing_revoked" { "revoked" } else { "active" };
+            Json(json!({
+                "authorization": grant(id, status, Some("Failing Agent"), false), "revocation_active": true, "revocation_available": true,
+            }))
+            .into_response()
+        }
         ("GET", path) if path.starts_with("/authorizations/lpa_") && path.ends_with("/webhook") => {
             Json(json!({ "webhook": null })).into_response()
         }
@@ -13330,6 +13458,14 @@ fn ucp_oauth(method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Opt
         _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
     })
 }
+
+/// Each reason Auth gives for a failed order update, with the status it had and what the page says to change.
+const WEBHOOK_PROBLEMS: [(&str, Option<u16>, &str); 4] = [
+    ("redirected", Some(308), "This address redirects to another one. Save the final address instead."),
+    ("destination-refused", None, "Check the host name, or save a different address."),
+    ("no-answer", None, "Check that the server at this address is online and its HTTPS certificate is valid."),
+    ("error-status", Some(503), "The server at this address answered with error 503. Check that server."),
+];
 
 /// The UCP OAuth writes the pilot sent: method, path and body.
 fn ucp_writes(pilot: &Pilot) -> Vec<(Method, String, Value)> {
@@ -13551,7 +13687,7 @@ async fn a_saved_webhook_shows_its_secret_once_and_nothing_keeps_it() {
 
     let (status, _, html) = pilot.send(post(&webhook, "buyer", "callback_url=http%3A%2F%2Fagent.example", false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&html).contains("Enter an HTTPS callback URL.") && html.contains(r#"value="http://agent.example""#), "{html}");
+    assert!(text(&html).contains("Enter a public HTTPS address.") && html.contains(r#"value="http://agent.example""#), "{html}");
     let (_, headers, _) = pilot.send(post(&webhook, "buyer", "callback_url=+", false)).await;
     assert_eq!(query(headers["location"].to_str().unwrap())["said"], "webhook-disabled", "an empty address disables it");
     let (_, headers, _) =
@@ -13562,6 +13698,35 @@ async fn a_saved_webhook_shows_its_secret_once_and_nothing_keeps_it() {
     let (_, headers, _) =
         pilot.send(post(&format!("{AGENTS}/lpa_old"), "buyer", "callback_url=https%3A%2F%2Fx.example", false)).await;
     assert_eq!(query(headers["location"].to_str().unwrap())["said"], "grant-revoked");
+
+    // A saved address that updates are not sent to says so. One the answer does not mark says nothing.
+    let (_, _, html) = pilot.send(get(&format!("{AGENTS}/lpa_plain"), Some("buyer"))).await;
+    let shown = text(&html);
+    assert!(shown.contains("Updates are paused.") && shown.contains("Save a new one."), "{shown}");
+    assert!(html.contains(r#"value="https://10.0.0.8/hooks""#), "{html}");
+    let (_, _, html) = pilot.send(get(&format!("{AGENTS}/lpa_one"), Some("buyer"))).await;
+    assert!(!text(&html).contains("Updates are paused."), "{html}");
+}
+
+#[tokio::test]
+async fn a_webhook_says_why_its_last_update_failed_and_what_to_change() {
+    let pilot = Pilot::new().await;
+    for (reason, _, words) in WEBHOOK_PROBLEMS {
+        let (status, _, html) = pilot.send(get(&format!("{AGENTS}/lpa_failing_{reason}"), Some("buyer"))).await;
+        assert_eq!(status, StatusCode::OK, "{reason}: {html}");
+        let shown = text(&html);
+        assert!(shown.contains(&format!("{words} Last tried Oct 22, 2026")), "{reason}: {shown}");
+        for (other, _, others) in WEBHOOK_PROBLEMS.iter().filter(|(other, ..)| *other != reason) {
+            assert!(!shown.contains(others), "{reason} also says {other}: {shown}");
+        }
+        assert!(html.contains(r#"value="https://agent.example/hooks""#), "the address to change is in the form: {html}");
+    }
+    // A reason the page does not know, a connection nothing can be changed on, a stopped address and no problem say nothing.
+    for grant in ["lpa_failing_later", "lpa_failing_revoked", "lpa_plain", "lpa_one"] {
+        let (status, _, html) = pilot.send(get(&format!("{AGENTS}/{grant}"), Some("buyer"))).await;
+        assert_eq!(status, StatusCode::OK, "{grant}: {html}");
+        assert!(!text(&html).contains("Last tried"), "{grant}: {html}");
+    }
 }
 
 #[tokio::test]
@@ -18751,7 +18916,15 @@ fn recommendations(stand: &Stand, session: &str, method: &Method, path: &str, bo
     };
     let job = |status: &str| {
         let message = if status == "completed" { "Applied 1 recommendation." } else { "Applying recommendations." };
-        json!({ "jobId": "rjob_1", "status": status, "progress": { "phase": "processing", "completed": 0, "total": 1, "message": message }, "result": null, "errorMessage": null })
+        // Sent with each checkpoint too, before the job is done with the recommendation.
+        let result = json!({
+            "appliedCount": 1, "failedCount": 1, "unconfirmedRecommendationIds": ["rec_1", "rec_2"],
+            "refusedRecommendations": [
+                { "recommendationId": "rec_4", "reason": "The listing's price has changed." },
+                { "recommendationId": "rec_3", "reason": "Not said on one that is applied." },
+            ],
+        });
+        json!({ "jobId": "rjob_1", "status": status, "progress": { "phase": "processing", "completed": 0, "total": 1, "message": message }, "result": result, "errorMessage": null })
     };
     Some(match (method.as_str(), path) {
         ("GET", "/api/marketplace/account/recommendations") if session == "pricer_empty" => {
@@ -18767,10 +18940,12 @@ fn recommendations(stand: &Stand, session: &str, method: &Method, path: &str, bo
             ];
             if done() {
                 items.push(row("rec_3", "Mewtwo", "applied", "draft-listing-price-update", "competition"));
+                // Read before the list has the job's outcome.
+                items.push(row("rec_4", "Blastoise", "proposed", "active-listing-price-update", "competition"));
             }
             Json(json!({ "items": items, "total": items.len() })).into_response()
         }
-        ("POST", "/api/marketplace/account/recommendations/apply") if body.contains("[]") => {
+        ("POST", "/api/marketplace/account/recommendations/apply") if body.contains(r#""recommendationIds":[]"#) => {
             refusal(StatusCode::BAD_REQUEST, "validation_failed", "Select at least one recommendation.")
         }
         (
@@ -18841,6 +19016,9 @@ async fn recommendations_are_for_a_seller_with_pricing_view_and_their_actions_ne
     assert_eq!(stats, ["2", "4", "10", "2"], "{html}");
     assert!(html.contains(r#"value="refresh-recommendations""#) && html.contains(r#"value="apply-recommendations""#));
     assert!(html.contains(r#"name="recommendationId" value="rec_1""#), "a proposed one can be picked");
+    assert_eq!(html.matches(r#"name="approvedPrice""#).count(), 1, "{html}");
+    assert!(html.contains(r#"name="approvedPrice" value="rec_1|12.25|USD|14.00""#), "with the prices it shows: {html}");
+    assert!(!words.contains("couldn't confirm") && !words.contains("couldn&#39;t confirm"), "no job is followed: {words}");
     assert!(
         html.contains(r#"value="rec_2" aria-label="Select recommendation for Pikachu" disabled"#),
         "an applied one cannot: {html}"
@@ -18872,8 +19050,11 @@ async fn an_empty_recommendations_list_uses_the_shared_empty_state_surface() {
 #[tokio::test]
 async fn a_recommendation_job_is_followed_live_and_the_list_is_read_again_once_it_finished() {
     let pilot = Pilot::new().await;
-    let (status, headers, _) =
-        pilot.send(post(RECS_SCREEN, "pricer", "intent=apply-recommendations&recommendationId=rec_1", false)).await;
+    // The form carries the prices of every row it shows; only a picked one's go to Pricing.
+    let form = "intent=apply-recommendations&recommendationId=rec_1&recommendationId=rec_5\
+        &approvedPrice=rec_1%7C12.25%7CUSD%7C14.00&approvedPrice=rec_4%7C3.00%7CUSD%7C2.00\
+        &approvedPrice=rec_5%7C3.00%7CUSD%7C&approvedPrice=rec_1";
+    let (status, headers, _) = pilot.send(post(RECS_SCREEN, "pricer", form, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers[header::LOCATION].to_str().unwrap(), "/account/repricing?jobId=rjob_1");
     let sent = pilot
@@ -18885,7 +19066,17 @@ async fn a_recommendation_job_is_followed_live_and_the_list_is_read_again_once_i
         .rev()
         .find(|c| c.path.ends_with("/recommendations/apply"))
         .map(|c| c.body.clone());
-    assert_eq!(serde_json::from_str::<Value>(&sent.unwrap()).unwrap(), json!({ "recommendationIds": ["rec_1"] }));
+    assert_eq!(
+        serde_json::from_str::<Value>(&sent.unwrap()).unwrap(),
+        json!({
+            "recommendationIds": ["rec_1", "rec_5"],
+            "approvedPrices": [
+                { "recommendationId": "rec_1", "priceAmount": "12.25", "priceCurrencyCode": "USD", "currentPriceAmount": "14.00" },
+                // One whose listing is still to be created.
+                { "recommendationId": "rec_5", "priceAmount": "3.00", "priceCurrencyCode": "USD", "currentPriceAmount": null },
+            ],
+        })
+    );
 
     let (_, _, html) = pilot.send(get("/account/repricing?jobId=rjob_1", Some("pricer"))).await;
     assert!(
@@ -18894,6 +19085,7 @@ async fn a_recommendation_job_is_followed_live_and_the_list_is_read_again_once_i
     );
     assert!(html.contains(r#"<noscript data-corten-head><meta http-equiv="refresh" content="2"></noscript>"#));
     assert!(html.contains(r#"value="refresh-recommendations" disabled"#), "the actions are off while it runs");
+    assert!(!html.contains("data-recommendation-unconfirmed"), "it may still be confirmed while the job runs");
 
     // The first event: the notice only; the next (the job finished): the part, read again.
     let events = pilot.events(get("/account/repricing/jobs/rjob_1/live", Some("pricer")), 3).await;
@@ -18915,6 +19107,34 @@ async fn a_recommendation_job_is_followed_live_and_the_list_is_read_again_once_i
         "{part}"
     );
     assert!(!part.contains(r#"value="refresh-recommendations" disabled"#), "the actions are on again");
+    // The one Pricing could not confirm says so in its row. An applied one needs no word.
+    let row = |id: &str| {
+        let at = part.find(&format!(r#"<tr data-recommendation="{id}""#)).unwrap();
+        text(&part[at..at + part[at..].find("</tr>").unwrap()])
+    };
+    let unconfirmed = "We couldn&#39;t confirm this one. Check your listing, then try again.";
+    assert!(row("rec_1").contains(unconfirmed), "{}", row("rec_1"));
+    assert!(!row("rec_2").contains(unconfirmed) && !row("rec_3").contains(unconfirmed), "{part}");
+    // One Pricing refused has its reason, although the list does not have it yet.
+    assert!(row("rec_4").contains("The listing&#39;s price has changed."), "{}", row("rec_4"));
+    assert!(!row("rec_3").contains("Not said"), "{}", row("rec_3"));
+
+    // Without the prices the page showed, nothing is sent.
+    let applies = || pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path.ends_with("/recommendations/apply")).count();
+    let before = applies();
+    for form in [
+        "intent=apply-recommendations&recommendationId=rec_1",
+        "intent=apply-recommendations&recommendationId=rec_1&approvedPrice=rec_1%7C12.25%7CUSD",
+        "intent=apply-recommendations&recommendationId=rec_1&recommendationId=rec_4&approvedPrice=rec_1%7C12.25%7CUSD%7C14.00",
+    ] {
+        let (status, _, html) = pilot.send(post(RECS_SCREEN, "pricer", form, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{form}");
+        assert!(
+            text(&html).contains("Check the prices below, then choose again.") && !html.contains("Items without"),
+            "{form}: {html}"
+        );
+    }
+    assert_eq!(applies(), before);
 
     // Pricing's refusal is drawn with its words; an unknown intent says so; a job not there is none.
     let (status, _, html) = pilot.send(post(RECS_SCREEN, "pricer", "intent=apply-recommendations", false)).await;

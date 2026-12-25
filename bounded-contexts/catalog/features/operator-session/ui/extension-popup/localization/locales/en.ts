@@ -18,6 +18,18 @@ export const catalogOperatorExtensionEnglishTranslations = {
   "catalog.operatorExtension.error": "Forwarding stopped. Check the session, then retry or pair again.",
   "catalog.operatorExtension.re-pair-required": "The grant is no longer valid. Pair again with a new grant.",
   "catalog.operatorExtension.upgrade-required": "Update required. Saved state has not been changed.",
+  "catalog.operatorExtension.failureAt": "{time}: {message}",
+  "catalog.operatorExtension.failure.poll-unavailable": "Chase Sets wasn't available, so no work was picked up.",
+  "catalog.operatorExtension.failure.poll-refused": "Chase Sets refused the check for work.",
+  "catalog.operatorExtension.failure.poll-invalid-response":
+    "The answer from Chase Sets couldn't be read. The extension may need an update.",
+  "catalog.operatorExtension.failure.poll-exception": "The extension hit a problem while checking for work.",
+  "catalog.operatorExtension.failure.dispatch-unavailable": "Chase Sets didn't confirm it received the result.",
+  "catalog.operatorExtension.failure.dispatch-refused": "Chase Sets didn't accept the result.",
+  "catalog.operatorExtension.failure.dispatch-expired":
+    "The request ran out of time before a result was sent. Check this computer's clock if it keeps happening.",
+  "catalog.operatorExtension.failure.dispatch-exception":
+    "The extension hit a problem while doing the work, so there is no result.",
   "catalog.operatorExtension.cookiePresent": "Browser session present",
   "catalog.operatorExtension.cookieAbsent": "No applicable browser session",
   "catalog.operatorExtension.offboarding":

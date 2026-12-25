@@ -9,11 +9,13 @@ import type { MobileMessagingConfig, NotificationEmailConfig } from "@chase-sets
  * it: the worker asks it before it takes the host. A job that addresses people
  * also names the worker setting that lists them. One that asks Stripe is served
  * only beside the account the worker itself moves money on, one that asks EasyPost
- * only beside the account the worker buys labels on, and one that sends notifications
- * only once the host knows how the worker sends email. One that looks for something
- * wrong acts only when it finds it, so its pass is then a warning. A long one works
- * through many products or cards one at a time, for seconds where the others take milliseconds.
- * One whose TypeScript runner is a lane of durable work rather than a schedule says so.
+ * only beside the account the worker buys labels on, one that asks Voyage only beside
+ * the account the worker embeds with, one that queues work for Google only with what
+ * the worker would queue, and one that sends notifications only once the host knows how
+ * the worker sends email. One that looks for something wrong acts only when it finds
+ * it, so its pass is then a warning. A long one works through many products or cards one
+ * at a time, for seconds where the others take milliseconds. One whose TypeScript runner
+ * is a lane of durable work rather than a schedule says so.
  *
  * Both runtimes take the same lease and claim the same schedule row, so while a
  * job moves between them only one runs it for each interval. A notification
@@ -72,6 +74,19 @@ export const NATIVE_JOBS = Object.freeze({
   }),
   // Marketplace: marks every order for publication again after a source rebuild.
   "marketplace.review-opportunity-backfill": Object.freeze({
+    targetContextName: "marketplace",
+    intervalMs: 60_000,
+  }),
+  // Marketplace: brings a hundred managed offers on one product to what their policies ask at its market price.
+  "marketplace.managed-offer-work": Object.freeze({
+    targetContextName: "marketplace",
+    furtherContextNames: Object.freeze(["pricing"] as const),
+    intervalMs: 1_000,
+    pendingSql:
+      "SELECT 1 FROM marketplace_managed_offer_work" + " WHERE status <> 'completed' AND available_at <= now() LIMIT 1",
+  }),
+  // Marketplace: asks for that work on every managed offer in turn.
+  "marketplace.managed-offer-recovery": Object.freeze({
     targetContextName: "marketplace",
     intervalMs: 60_000,
   }),
@@ -174,11 +189,30 @@ export const NATIVE_JOBS = Object.freeze({
     intervalMs: 300_000,
     asksEasyPost: true,
   }),
+  // Fulfillment: buys the return label a support case asks for, and voids a cancelled one's.
+  "fulfillment.support-return-labels": Object.freeze({
+    targetContextName: "fulfillment",
+    intervalMs: 5_000,
+    // What the runner would claim: a void waits until its case's label is settled.
+    pendingSql:
+      "SELECT 1 FROM fulfillment_support_return_label_work work WHERE work.due_at <= now()" +
+      " AND (work.operation = 'issue' OR NOT EXISTS (SELECT 1 FROM fulfillment_support_return_label_work issue" +
+      " WHERE issue.support_request_id = work.support_request_id AND issue.operation = 'issue'" +
+      " AND issue.due_at IS NOT NULL)) LIMIT 1",
+    asksEasyPost: true,
+  }),
   // Fulfillment: follows channel label voids the carrier has not settled, and gives a refunded label's
   // postage back to the seller's wallet.
   "fulfillment.postage-label-void-reconciliation": Object.freeze({
     targetContextName: "fulfillment",
     furtherContextNames: Object.freeze(["settlement"] as const),
+    intervalMs: 300_000,
+    asksEasyPost: true,
+  }),
+  // Fulfillment: finishes the label purchases and voids of shipments that their request left unfinished.
+  // It buys labels.
+  "fulfillment.postage-operation-reconciliation": Object.freeze({
+    targetContextName: "fulfillment",
     intervalMs: 300_000,
     asksEasyPost: true,
   }),
@@ -191,6 +225,28 @@ export const NATIVE_JOBS = Object.freeze({
   "channels.ebay-account-deletion-receipt-expiry": Object.freeze({
     targetContextName: "channels",
     intervalMs: 1_800_000,
+  }),
+  // Discovery: gives the search texts that changed a vector from Voyage, one batch at a time.
+  "discovery.search-embedding-enrichment": Object.freeze({
+    targetContextName: "discovery",
+    intervalKey: "discoverySearchEmbeddings.intervalMs",
+    // Its parameter is the model the worker embeds with.
+    pendingSql:
+      "SELECT 1 FROM discovery_search_items AS item WHERE item.status = 'active'" +
+      " AND (item.embedding_updated_at IS NULL OR item.embedding_model IS DISTINCT FROM $1) LIMIT 1",
+    asksVoyage: true,
+  }),
+  // Discovery: queues a sync of the listings Google still has and should not, and of those it will soon forget.
+  "discovery.google-shopping-maintenance": Object.freeze({
+    targetContextName: "discovery",
+    intervalKey: "googleShoppingMaintenanceIntervalMs",
+    queuesForGoogle: true,
+  }),
+  // Discovery: queues a question to Google about every listing it was sent.
+  "discovery.google-shopping-diagnostics": Object.freeze({
+    targetContextName: "discovery",
+    intervalKey: "googleShoppingDiagnosticsIntervalMs",
+    queuesForGoogle: true,
   }),
   // Channels: takes in what sellers' TCGplayer orders say and accepts those whose cards were never matched to stock.
   "channels-order-fulfillment-observations": Object.freeze({
@@ -264,6 +320,11 @@ export const NATIVE_JOBS = Object.freeze({
 export type NativeJobName = keyof typeof NATIVE_JOBS;
 type IntervalKey = Extract<(typeof NATIVE_JOBS)[NativeJobName], { intervalKey: string }>["intervalKey"];
 type RecipientsKey = Extract<(typeof NATIVE_JOBS)[NativeJobName], { recipientsKey: string }>["recipientsKey"];
+/** The worker's own settings that the jobs' intervals and recipients come from. */
+type NativeJobSettings = Readonly<
+  Record<Exclude<IntervalKey, "discoverySearchEmbeddings.intervalMs">, number | null> &
+    Record<RecipientsKey, readonly string[]> & { discoverySearchEmbeddings: Readonly<{ intervalMs: number }> }
+>;
 
 /** A job the host is to serve, at the interval it claims its schedule for and, if it addresses people, to whom. */
 export type NativeJobSchedule = Readonly<{ name: NativeJobName; intervalMs: number; recipients?: readonly string[] }>;
@@ -276,6 +337,28 @@ export type NativeEasyPostAccount = Readonly<{
   apiKey: string;
   apiBaseUrl?: string | undefined;
   mode: "test" | "production";
+}>;
+
+/** The Voyage account the job that asks Voyage uses: its API key, the model, and how the worker asks for a batch. */
+export type NativeVoyageAccount = Readonly<{
+  apiKey: string;
+  model: string;
+  batchSize: number;
+  timeoutMs: number;
+  maxAttempts: number;
+  retryBackoffBaseMs: number;
+  retryBackoffMaxMs: number;
+}>;
+
+/**
+ * What the jobs that queue work for Google queue: whether it is to be sent at all, how
+ * many listings at a time, and how long ago Google last heard of those it hears of again.
+ */
+export type NativeGoogleShopping = Readonly<{
+  mode: "dry-run" | "live";
+  maintenanceBatchSize: number;
+  refreshWindowDays: number;
+  diagnosticsBatchSize: number;
 }>;
 
 /** How a job that sends notifications sends email: not at all, or from one SES account. */
@@ -317,6 +400,14 @@ export function nativeJobAsksEasyPost(name: NativeJobName) {
   return "asksEasyPost" in NATIVE_JOBS[name];
 }
 
+export function nativeJobAsksVoyage(name: NativeJobName) {
+  return "asksVoyage" in NATIVE_JOBS[name];
+}
+
+export function nativeJobQueuesForGoogle(name: NativeJobName) {
+  return "queuesForGoogle" in NATIVE_JOBS[name];
+}
+
 export function nativeJobSends(name: NativeJobName) {
   return "sends" in NATIVE_JOBS[name];
 }
@@ -328,7 +419,9 @@ export function nativeJobSends(name: NativeJobName) {
  * projection.
  */
 export function nativeJobRunsApart(name: NativeJobName) {
-  return "long" in NATIVE_JOBS[name] || nativeJobSends(name) || nativeJobAsksEasyPost(name);
+  return (
+    "long" in NATIVE_JOBS[name] || nativeJobSends(name) || nativeJobAsksEasyPost(name) || nativeJobAsksVoyage(name)
+  );
 }
 
 /**
@@ -377,6 +470,53 @@ export function validNativeEasyPostAccount({ apiKey, apiBaseUrl }: NativeEasyPos
 
 function onThisMachine({ hostname }: URL) {
   return ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+}
+
+/**
+ * Whether the host takes this account (chase_sets_discovery_voyage's `Voyage::new`): a
+ * key a bearer authorization can carry, a plainly named model, a batch Voyage takes and a
+ * request that ends within a pass, all in whole numbers. It refuses its whole
+ * configuration over any other.
+ */
+export function validNativeVoyageAccount(voyage: NativeVoyageAccount) {
+  const { batchSize, timeoutMs, maxAttempts, retryBackoffBaseMs, retryBackoffMaxMs } = voyage;
+  return (
+    /^[!-~]+$/u.test(voyage.apiKey) &&
+    /^[A-Za-z0-9._-]{1,96}$/u.test(voyage.model) &&
+    [batchSize, timeoutMs, maxAttempts, retryBackoffBaseMs, retryBackoffMaxMs].every(validNativeJobInterval) &&
+    batchSize <= 1_000 &&
+    timeoutMs <= 45_000
+  );
+}
+
+/** The host's settings for how its job asks Voyage. */
+export function nativeVoyageEnvironment(voyage: NativeVoyageAccount): Readonly<Record<string, string>> {
+  return {
+    NATIVE_VOYAGE_API_KEY: voyage.apiKey,
+    NATIVE_VOYAGE_MODEL: voyage.model,
+    NATIVE_VOYAGE_BATCH_SIZE: String(voyage.batchSize),
+    NATIVE_VOYAGE_TIMEOUT_MS: String(voyage.timeoutMs),
+    NATIVE_VOYAGE_MAX_ATTEMPTS: String(voyage.maxAttempts),
+    NATIVE_VOYAGE_RETRY_BACKOFF_BASE_MS: String(voyage.retryBackoffBaseMs),
+    NATIVE_VOYAGE_RETRY_BACKOFF_MAX_MS: String(voyage.retryBackoffMaxMs),
+  };
+}
+
+/** Whether the host takes these settings: positive numbers, which its jobs round and bound as the worker's do. */
+export function validNativeGoogleShopping(settings: NativeGoogleShopping) {
+  return [settings.maintenanceBatchSize, settings.refreshWindowDays, settings.diagnosticsBatchSize].every(
+    (value) => Number.isFinite(value) && value > 0,
+  );
+}
+
+/** The host's settings for what its jobs queue for Google. */
+export function nativeGoogleShoppingEnvironment(settings: NativeGoogleShopping): Readonly<Record<string, string>> {
+  return {
+    NATIVE_GOOGLE_SHOPPING_MODE: settings.mode,
+    NATIVE_GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE: String(settings.maintenanceBatchSize),
+    NATIVE_GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS: String(settings.refreshWindowDays),
+    NATIVE_GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE: String(settings.diagnosticsBatchSize),
+  };
 }
 
 /**
@@ -461,13 +601,16 @@ export function loadNativeJobs(value: string | undefined, categoryHost: "off" | 
  */
 export function nativeJobSchedules(
   names: readonly NativeJobName[],
-  settings: Readonly<Record<IntervalKey, number | null> & Record<RecipientsKey, readonly string[]>>,
+  settings: NativeJobSettings,
 ): readonly NativeJobSchedule[] {
   return Object.freeze(
     names.flatMap((name): readonly NativeJobSchedule[] => {
       const job = NATIVE_JOBS[name];
       if ("intervalMs" in job) return [Object.freeze({ name, intervalMs: job.intervalMs })];
-      const configured = settings[job.intervalKey];
+      const configured =
+        job.intervalKey === "discoverySearchEmbeddings.intervalMs"
+          ? settings.discoverySearchEmbeddings.intervalMs
+          : settings[job.intervalKey];
       if (!configured) return [];
       const intervalMs = Math.max(1, Math.floor(configured));
       if (!validNativeJobInterval(intervalMs))
