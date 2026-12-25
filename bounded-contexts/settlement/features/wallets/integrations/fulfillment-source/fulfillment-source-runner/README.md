@@ -84,6 +84,12 @@ One race ends better here. When another command moves the wallet's stream betwee
 the read and the append, this runner rolls the page back and decides the fact again
 in the same pass, up to the shared runner's limit.
 
+The incumbent starts a wallet command from the stream's aggregate snapshot where it has
+one, and stores one at every hundredth event. The native groups and jobs that move a
+wallet always read the whole stream and store none. A snapshot is a cache: when one of
+their appends is the hundredth, the incumbent goes on from the snapshot before it until
+one of its own commands crosses the next hundred.
+
 A staging proof credit's receipt in a wallet's history is not checked here. The
 incumbent validates it on every fold, so a receipt that no longer matches its
 constants would quarantine that seller's labels there while this runner posts them.
