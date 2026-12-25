@@ -524,7 +524,10 @@ fn SignupPanel<'a>(t: HomeMsg, screen: &'a Screen, panel: Panel) -> impl Render 
                 <input type="hidden" name="utm_content" value={text(&source.utm_content)}>
                 <input type="hidden" name="utm_term" value={text(&source.utm_term)}>
                 <input type="hidden" name="referred_by_signup_id" value={text(&source.referred_by)}>
-                <button class={(KitButton { variant: ButtonVariant::Primary, size: ButtonSize::Lg }, Button, Block)} type="submit">
+                <button
+                    class={(KitButton { variant: ButtonVariant::Primary, size: ButtonSize::Lg }, Button, Block)}
+                    type="submit"
+                >
                     {t.waitlist_submit()}
                     <KitIcon glyph={glyphs::CHEVRON_RIGHT} />
                 </button>
@@ -979,11 +982,21 @@ pub fn PromoBar<'a>(p: Pilot, promos: &'a [Promo], web: &'a str) -> impl Render 
             </div>
             if several {
                 <div class={PromoControls} hidden>
-                    <button class={KitButton { variant: ButtonVariant::Ghost, size: ButtonSize::Icon }} type="button" data-promo-step="-1" aria-label={p.promo_previous()}>
+                    <button
+                        class={KitButton { variant: ButtonVariant::Ghost, size: ButtonSize::Icon }}
+                        type="button"
+                        data-promo-step="-1"
+                        aria-label={p.promo_previous()}
+                    >
                         <Icon name={IconName::ChevronLeft} />
                     </button>
                     <span class={PromoCount} aria-live="polite">{&count}</span>
-                    <button class={KitButton { variant: ButtonVariant::Ghost, size: ButtonSize::Icon }} type="button" data-promo-step="1" aria-label={p.promo_next()}>
+                    <button
+                        class={KitButton { variant: ButtonVariant::Ghost, size: ButtonSize::Icon }}
+                        type="button"
+                        data-promo-step="1"
+                        aria-label={p.promo_next()}
+                    >
                         <Icon name={IconName::ChevronRight} />
                     </button>
                     <button
