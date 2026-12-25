@@ -127,11 +127,14 @@ export type RefreshCandidate = Readonly<{
 
 export type PricingRecommendationJobAction = "refresh" | "apply" | "dismiss";
 
-/** The suggested price the seller was shown when asking to apply a recommendation. */
+/** The prices the seller was shown when asking to apply a recommendation. */
 export type PricingRecommendationApprovedPrice = Readonly<{
   recommendationId: string;
+  /** The suggested price. */
   priceAmount: string;
   priceCurrencyCode: string;
+  /** The listing's price beside it, in the same currency. Null for a listing that is still to be created. */
+  currentPriceAmount: string | null;
 }>;
 
 export type PricingRecommendationJobPayload = Readonly<{
@@ -154,15 +157,19 @@ export type PricingRecommendationJobResult = Readonly<{
   noRecommendationCount?: number;
   appliedCount?: number;
   failedCount?: number;
-  /** Recommendations whose outcome is not known. They keep their status and can be applied again. */
-  unconfirmedCount?: number;
+  alreadyHandledCount?: number;
+  unconfirmedRecommendationIds?: readonly string[];
   dismissedCount?: number;
 }>;
 
 export type PricingRecommendationApplyResult = Readonly<{
   appliedCount: number;
+  /** Refused, each with its reason on the recommendation. */
   failedCount: number;
-  unconfirmedCount?: number;
+  /** Applied or dismissed by another request, so there was nothing left to do. */
+  alreadyHandledCount?: number;
+  /** Recommendations whose outcome is not known. They keep their status and can be applied again. */
+  unconfirmedRecommendationIds?: readonly string[];
 }>;
 
 /** `refused` is recorded with its reason. `unconfirmed` is not recorded: it may have been applied, or may pass later. */
@@ -171,6 +178,15 @@ type RecommendationDecision =
   | Readonly<{ status: "refused"; reason: string }>
   | Readonly<{ status: "unconfirmed" }>;
 
+type CurrentRecommendation = Readonly<{
+  state: PricingRecommendationState;
+  /** How many of its suggestions were applied, and when the last one was. */
+  appliedCount: number;
+  lastAppliedAt: string | null;
+  /** Where in the event log its suggested price was last set. */
+  suggestedAtPosition: bigint;
+}>;
+
 const RECORD_DECISION_ATTEMPTS = 3;
 /** How often a price is judged against its listing again after the listing changed while the price was sent. */
 const PRICE_UPDATE_ROUNDS = 3;
@@ -178,6 +194,12 @@ const LISTING_PRICE_CHANGED = "The listing's price has changed since this was re
 const SUGGESTED_PRICE_CHANGED = "The suggested price has changed. Check it, then apply it again.";
 const SUGGESTED_PRICE_NOT_SHOWN = "Check the suggested price, then apply it again.";
 const NEWER_RECOMMENDATION = "Another recommendation for this listing is newer, so this one was not used.";
+/** What the seller reads when a job stops. The error behind it is only logged. */
+const JOB_STOPPED: Readonly<Record<PricingRecommendationJobAction, string>> = {
+  refresh: "We couldn't finish refreshing these. Try again.",
+  apply: "We couldn't finish applying these. Check the list, then apply the rest again.",
+  dismiss: "We couldn't finish dismissing these. Try again.",
+};
 
 type PricingRecommendationWorkUnitPayload = Readonly<{
   recommendationId: string;
@@ -526,8 +548,8 @@ async function listRefreshCandidates(db: PgQueryable, accountId: string, asOf: s
   ];
 }
 
-function isSelectedProposedRecommendation(row: AccountRecommendationListItem) {
-  return row.status === "proposed" || row.status === "failed";
+function isSettled(status: PricingRecommendationState["status"]) {
+  return status === "applied" || status === "dismissed";
 }
 
 export type PricingRecommendationServices = Readonly<{
@@ -578,11 +600,13 @@ export type PricingRecommendationServices = Readonly<{
       requestId: string;
       /** When the request first ran. Recommendations applied since then are counted, so a rerun reports them too. */
       firstRunAt?: string | null;
+      /** When the seller asked. A price applied since then answers the request, even if it is suggested again. */
+      requestedAt?: string | null;
       recommendationIds: readonly string[];
       /** Only a price given here is sent. */
       approvedPrices: readonly PricingRecommendationApprovedPrice[];
       marketplaceListings: PricingMarketplaceListingGateway;
-      /** Told the error behind an unconfirmed outcome, which the seller only sees counted. */
+      /** Told the error behind an unconfirmed outcome, which the seller does not see. */
       onUnconfirmed?: (error: unknown) => void;
     }>,
     context: EventStoreContext,
@@ -623,6 +647,8 @@ export type PricingRecommendationServices = Readonly<{
     laneName?: string | null;
     marketplaceListingGatewayForAccount: (accountId: string) => PricingMarketplaceListingGateway;
     onUnconfirmed?: (error: unknown) => void;
+    /** Told the error that stopped a job, which the seller does not see. */
+    onJobFailed?: (error: unknown, job: Readonly<{ jobId: string; action: PricingRecommendationJobAction }>) => void;
     signal?: AbortSignal;
     throwIfLeaseLost?: () => void;
   }) => Promise<number>;
@@ -658,34 +684,37 @@ export function createPricingRecommendationRuntime(
       workflowName: "pricing.recommendations",
     },
   );
+  const codec = createPassthroughDomainEventCodec<PricingRecommendationEvent>();
   const { commandHandler } = createAggregateCommandHandler({
     eventStore: deps.eventStore,
-    codec: createPassthroughDomainEventCodec<PricingRecommendationEvent>(),
+    codec,
     initialState: () => initialPricingRecommendationState,
     evolve: evolvePricingRecommendation,
     decide: decidePricingRecommendation,
   });
 
-  /**
-   * The drafts this recommendation has led to, from its own stream because the feed can be behind: how many of its
-   * suggestions were applied, and the listing of the current one if that is applied already.
-   */
-  const readRecommendationDrafts = async (recommendationId: string) => {
-    const history = await readCompleteStream(deps.eventStore, {
-      streamId: `pricing.recommendation-${recommendationId}`,
-      omitPayloadOf: ["pricing.recommendation.proposed", "pricing.recommendation.failed"],
-    });
+  /** A recommendation from its own stream, because the feed can be behind. */
+  const readRecommendation = async (recommendationId: string): Promise<CurrentRecommendation> => {
+    let state = initialPricingRecommendationState;
     let appliedCount = 0;
-    let currentListingId: string | null = null;
-    for (const event of history) {
-      if (event.eventType === "pricing.recommendation.applied") {
+    let lastAppliedAt: string | null = null;
+    let suggestedAtPosition = 0n;
+    for (const stored of await readCompleteStream(deps.eventStore, {
+      streamId: `pricing.recommendation-${recommendationId}`,
+    })) {
+      const event = codec.decode(stored);
+      state = evolvePricingRecommendation(state, event);
+      if (event.type === "pricing.recommendation.applied") {
         appliedCount += 1;
-        currentListingId = String(event.payload.appliedListingId);
-      } else if (event.eventType === "pricing.recommendation.proposed") {
-        currentListingId = null;
+        lastAppliedAt = stored.recordedAt;
+      } else if (
+        event.type === "pricing.recommendation.proposed" ||
+        event.type === "pricing.recommendation.published"
+      ) {
+        suggestedAtPosition = BigInt(stored.globalPosition);
       }
     }
-    return { appliedCount, currentListingId };
+    return { state, appliedCount, lastAppliedAt, suggestedAtPosition };
   };
 
   const refreshRecommendations: PricingRecommendationServices["refreshRecommendations"] = async (
@@ -766,14 +795,45 @@ export function createPricingRecommendationRuntime(
       accountId: params.accountId,
       recommendationIds: params.recommendationIds,
     });
-    const selectedRows = rows.filter(isSelectedProposedRecommendation);
     const progressCheckpoint = jobContext ? createPricingJobProgressCheckpoint(jobContext) : null;
-    const { marketplaceListings } = params;
-    const { firstRunAt } = params;
-    const appliedEarlier = firstRunAt
-      ? rows.filter((row) => row.status === "applied" && new Date(row.updated_at) >= new Date(firstRunAt)).length
-      : 0;
-    const counts = { applied: appliedEarlier, refused: 0, unconfirmed: 0 };
+    const { marketplaceListings, firstRunAt, requestedAt } = params;
+    const counts = { applied: 0, refused: 0, handled: 0 };
+    const unconfirmedIds: string[] = [];
+    const unconfirmed = (error: unknown): RecommendationDecision => {
+      if (isPricingRecommendationJobHandoff(error, jobContext)) {
+        throw error;
+      }
+      params.onUnconfirmed?.(error);
+      return { status: "unconfirmed" };
+    };
+
+    const recommendations = new Map<string, CurrentRecommendation>();
+    for (const { recommendation_id: recommendationId } of rows) {
+      jobContext?.throwIfCancelled();
+      try {
+        recommendations.set(recommendationId, await readRecommendation(recommendationId));
+      } catch (error) {
+        unconfirmed(error);
+      }
+    }
+
+    const openRows: AccountRecommendationListItem[] = [];
+    for (const row of rows) {
+      const recommendation = recommendations.get(row.recommendation_id);
+      const appliedSince = (time: string | null | undefined) =>
+        Boolean(time && recommendation?.lastAppliedAt && new Date(recommendation.lastAppliedAt) >= new Date(time));
+      if (appliedSince(firstRunAt)) {
+        counts.applied += 1;
+      } else if (
+        appliedSince(requestedAt) ||
+        isSettled(recommendation?.state.status ?? null) ||
+        isSettled(row.status)
+      ) {
+        counts.handled += 1;
+      } else {
+        openRows.push(row);
+      }
+    }
 
     type PriceUpdate = Readonly<{
       recommendationId: string;
@@ -785,14 +845,21 @@ export function createPricingRecommendationRuntime(
     }>;
     // A listing keeps an earlier suggestion of the other kind after it is published or unpublished, so one request
     // can hold two for it. Only the newest is used, whatever became of it, so no run falls back to an older price.
-    const newestByListingId = new Map<string, AccountRecommendationListItem>();
+    // The feed's times cannot order them: a published price keeps the time of the market reading before it. Null when
+    // one of them could not be read, because that one may be the newest.
+    const newestByListingId = new Map<string, CurrentRecommendation | null>();
     for (const row of rows) {
       if (row.action_type === "draft-listing-create" || !row.listing_id) {
         continue;
       }
+      const recommendation = recommendations.get(row.recommendation_id) ?? null;
       const newest = newestByListingId.get(row.listing_id);
-      if (!newest || isNewerRecommendation(row, newest)) {
-        newestByListingId.set(row.listing_id, row);
+      if (
+        newest === undefined ||
+        recommendation === null ||
+        (newest !== null && recommendation.suggestedAtPosition > newest.suggestedAtPosition)
+      ) {
+        newestByListingId.set(row.listing_id, recommendation);
       }
     }
 
@@ -809,51 +876,48 @@ export function createPricingRecommendationRuntime(
         : SUGGESTED_PRICE_CHANGED;
     };
 
-    const priceUpdates = new Map<string, PriceUpdate>();
-    const refusedBeforeSending = new Map<string, string>();
+    const priceUpdates: PriceUpdate[] = [];
+    const priceDecisions = new Map<string, RecommendationDecision>();
 
-    for (const row of selectedRows) {
+    for (const row of openRows) {
       if (row.action_type === "draft-listing-create") {
         continue;
       }
-      if (row.recommended_list_amount === null) {
-        refusedBeforeSending.set(row.recommendation_id, "Recommendation is missing a recommended price.");
+      const { recommendation_id: recommendationId, listing_id: listingId } = row;
+      const refuse = (reason: string) => priceDecisions.set(recommendationId, { status: "refused", reason });
+      const recommendation = recommendations.get(recommendationId);
+      const newest = listingId ? newestByListingId.get(listingId) : recommendation;
+      if (!recommendation || !newest) {
+        priceDecisions.set(recommendationId, { status: "unconfirmed" });
         continue;
       }
-      if (!row.listing_id) {
-        refusedBeforeSending.set(row.recommendation_id, "Recommendation is missing a listing target.");
+      const { recommendedListAmount, marketCurrency, currentPriceAmount } = recommendation.state;
+      if (recommendedListAmount === null || marketCurrency === null) {
+        refuse("Recommendation is missing a recommended price.");
         continue;
       }
-      if (newestByListingId.get(row.listing_id) !== row) {
-        refusedBeforeSending.set(row.recommendation_id, NEWER_RECOMMENDATION);
+      if (!listingId) {
+        refuse("Recommendation is missing a listing target.");
+        continue;
+      }
+      if (newest !== recommendation) {
+        refuse(NEWER_RECOMMENDATION);
         continue;
       }
       if (!row.current_price_currency_code) {
-        refusedBeforeSending.set(
-          row.recommendation_id,
-          "Listing price is incomplete. A seller-authored currency is required.",
-        );
+        refuse("Listing price is incomplete. A seller-authored currency is required.");
         continue;
       }
-      priceUpdates.set(row.recommendation_id, {
-        recommendationId: row.recommendation_id,
-        listingId: row.listing_id,
-        priceAmount: moneyString(Number(row.recommended_list_amount)),
-        priceCurrencyCode: row.market_currency,
-        recommendedAgainstAmount: row.current_price_amount,
+      priceUpdates.push({
+        recommendationId,
+        listingId,
+        priceAmount: moneyString(recommendedListAmount),
+        priceCurrencyCode: marketCurrency,
+        recommendedAgainstAmount: currentPriceAmount,
       });
     }
 
-    const priceDecisions = new Map<string, RecommendationDecision>();
-    const unconfirmed = (error: unknown): RecommendationDecision => {
-      if (isPricingRecommendationJobHandoff(error, jobContext)) {
-        throw error;
-      }
-      params.onUnconfirmed?.(error);
-      return { status: "unconfirmed" };
-    };
-
-    /** What the listing itself settles, or null when the price can be sent over the one it was recommended against. */
+    /** What the listing itself settles, or null when it still has the price the seller agreed to replace. */
     const decideFromListing = (
       update: PriceUpdate,
       listing: PricingMarketplaceListing | null,
@@ -868,7 +932,10 @@ export function createPricingRecommendationRuntime(
       if (refusal !== null) {
         return { status: "refused", reason: refusal };
       }
-      return listingHasPrice(listing, update.recommendedAgainstAmount, update.priceCurrencyCode)
+      const seenPriceAmount = approvedPrices.get(update.recommendationId)!.currentPriceAmount;
+      return [update.recommendedAgainstAmount, seenPriceAmount].every((amount) =>
+        listingHasPrice(listing, amount, update.priceCurrencyCode),
+      )
         ? null
         : { status: "refused", reason: LISTING_PRICE_CHANGED };
     };
@@ -911,12 +978,12 @@ export function createPricingRecommendationRuntime(
             const listing = await marketplaceListings.readListing(update.listingId);
             const settled = decideFromListing(update, listing);
             if (settled) {
-              priceDecisions.set(update.listingId, settled);
+              priceDecisions.set(update.recommendationId, settled);
             } else {
               bulkUpdates.push({ update, version: listing!.version });
             }
           } catch (error) {
-            priceDecisions.set(update.listingId, unconfirmed(error));
+            priceDecisions.set(update.recommendationId, unconfirmed(error));
           }
         }
         if (bulkUpdates.length === 0) {
@@ -957,39 +1024,32 @@ export function createPricingRecommendationRuntime(
             continue;
           }
           priceDecisions.set(
-            update.listingId,
+            update.recommendationId,
             await decideFromOutcome(update, version, outcome).catch((error: unknown) => unconfirmed(error)),
           );
         }
         return conflicting;
       });
 
-    let pendingUpdates: readonly PriceUpdate[] = [...priceUpdates.values()];
+    let pendingUpdates: readonly PriceUpdate[] = priceUpdates;
     for (let round = 1; pendingUpdates.length > 0 && round <= PRICE_UPDATE_ROUNDS; round += 1) {
       jobContext?.throwIfCancelled();
       pendingUpdates = await sendPriceUpdates(pendingUpdates);
     }
-    for (const { listingId } of pendingUpdates) {
+    for (const { recommendationId, listingId } of pendingUpdates) {
       priceDecisions.set(
-        listingId,
+        recommendationId,
         unconfirmed(new Error(`Listing ${listingId} changed each time its price was sent.`)),
       );
     }
 
-    const decidePriceUpdate = (row: AccountRecommendationListItem): RecommendationDecision => {
-      const refusal = refusedBeforeSending.get(row.recommendation_id);
-      return refusal !== undefined
-        ? { status: "refused", reason: refusal }
-        : priceDecisions.get(priceUpdates.get(row.recommendation_id)!.listingId)!;
-    };
-
-    const decideDraft = async (row: AccountRecommendationListItem): Promise<RecommendationDecision> => {
-      const {
-        recommendation_id: recommendationId,
-        inventory_item_id: inventoryItemId,
-        quantity_cap: quantityCap,
-      } = row;
-      if (row.recommended_list_amount === null) {
+    const decideDraft = async (recommendationId: string): Promise<RecommendationDecision> => {
+      const recommendation = recommendations.get(recommendationId);
+      if (!recommendation) {
+        return { status: "unconfirmed" };
+      }
+      const { recommendedListAmount, marketCurrency, inventoryItemId, quantityCap } = recommendation.state;
+      if (recommendedListAmount === null || marketCurrency === null) {
         return { status: "refused", reason: "Recommendation is missing a recommended price." };
       }
       if (!inventoryItemId) {
@@ -998,14 +1058,13 @@ export function createPricingRecommendationRuntime(
       if (!quantityCap) {
         return { status: "refused", reason: "Recommendation is missing a draft quantity cap." };
       }
-      const priceAmount = moneyString(Number(row.recommended_list_amount));
-      const drafts = await readRecommendationDrafts(recommendationId);
-      const draftListingId = listingIdForPricingRecommendation(recommendationId, drafts.appliedCount);
-      let listingId = drafts.currentListingId ?? draftListingId;
+      const priceAmount = moneyString(recommendedListAmount);
+      const draftListingId = listingIdForPricingRecommendation(recommendationId, recommendation.appliedCount);
+      let listingId = draftListingId;
       let refusal: string | null = null;
       let listing = await marketplaceListings.readListing(listingId);
-      if (!listing && !drafts.currentListingId) {
-        const notApproved = approvalRefusal(recommendationId, priceAmount, row.market_currency);
+      if (!listing) {
+        const notApproved = approvalRefusal(recommendationId, priceAmount, marketCurrency);
         if (notApproved !== null) {
           return { status: "refused", reason: notApproved };
         }
@@ -1019,10 +1078,10 @@ export function createPricingRecommendationRuntime(
                   params.requestId,
                   recommendationId,
                   priceAmount,
-                  row.market_currency,
+                  marketCurrency,
                 ),
                 priceAmount,
-                priceCurrencyCode: row.market_currency,
+                priceCurrencyCode: marketCurrency,
                 quantityCap,
                 listingIdOverride: draftListingId,
               },
@@ -1049,7 +1108,7 @@ export function createPricingRecommendationRuntime(
           reason: "The listing made from this recommendation was withdrawn. To sell this item, create a new listing.",
         };
       }
-      return listingHasPrice(listing, priceAmount, row.market_currency) && listing.quantityCap === quantityCap
+      return listingHasPrice(listing, priceAmount, marketCurrency) && listing.quantityCap === quantityCap
         ? { status: "applied", listingId }
         : {
             status: "refused",
@@ -1058,22 +1117,17 @@ export function createPricingRecommendationRuntime(
     };
 
     /** A refresh can hold the recommendation's stream for a moment, so a failed record is tried again. */
-    const recordDecision = async (
-      row: AccountRecommendationListItem,
-      decision: Exclude<RecommendationDecision, { status: "unconfirmed" }>,
-    ) => {
-      const at = new Date().toISOString();
-      const priceAmount = row.recommended_list_amount ?? undefined;
-      const command: PricingRecommendationCommand =
-        decision.status === "applied"
-          ? { type: "MarkRecommendationApplied", appliedListingId: decision.listingId, appliedAt: at, priceAmount }
-          : { type: "MarkRecommendationFailed", errorMessage: decision.reason, failedAt: at, priceAmount };
+    const record = async (recommendationId: string, command: PricingRecommendationCommand) => {
       for (let attempt = 1; ; attempt += 1) {
         try {
-          await runPricingJobSideEffect(jobContext, () =>
-            commandHandler({ streamId: `pricing.recommendation-${row.recommendation_id}`, command, context }),
-          );
-          return;
+          return await runPricingJobSideEffect(jobContext, async () => {
+            const { state } = await commandHandler({
+              streamId: `pricing.recommendation-${recommendationId}`,
+              command,
+              context,
+            });
+            return state.status;
+          });
         } catch (error) {
           if (isPricingRecommendationJobHandoff(error, jobContext) || attempt === RECORD_DECISION_ATTEMPTS) {
             throw error;
@@ -1082,27 +1136,66 @@ export function createPricingRecommendationRuntime(
       }
     };
 
+    /** Records the decision, so that everything counted as refused has its reason on the recommendation. */
+    const recordDecision = async (
+      recommendationId: string,
+      decision: Exclude<RecommendationDecision, { status: "unconfirmed" }>,
+    ): Promise<keyof typeof counts> => {
+      const at = new Date().toISOString();
+      const priceAmount = recommendations.get(recommendationId)?.state.recommendedListAmount ?? undefined;
+      if (decision.status === "applied") {
+        await record(recommendationId, {
+          type: "MarkRecommendationApplied",
+          appliedListingId: decision.listingId,
+          appliedAt: at,
+          priceAmount,
+        });
+        return "applied";
+      }
+      let status = await record(recommendationId, {
+        type: "MarkRecommendationFailed",
+        errorMessage: decision.reason,
+        failedAt: at,
+        priceAmount,
+      });
+      if (status === "proposed") {
+        // Another price was suggested meanwhile, and the reason above was not about that one.
+        status = await record(recommendationId, {
+          type: "MarkRecommendationFailed",
+          errorMessage: SUGGESTED_PRICE_CHANGED,
+          failedAt: at,
+        });
+      }
+      return isSettled(status) ? "handled" : "refused";
+    };
+
     const result = (): PricingRecommendationApplyResult => ({
       appliedCount: counts.applied,
       failedCount: counts.refused,
-      ...(counts.unconfirmed > 0 ? { unconfirmedCount: counts.unconfirmed } : {}),
+      ...(counts.handled > 0 ? { alreadyHandledCount: counts.handled } : {}),
+      ...(unconfirmedIds.length > 0 ? { unconfirmedRecommendationIds: [...unconfirmedIds] } : {}),
     });
 
-    for (const [index, row] of selectedRows.entries()) {
+    for (const [index, { recommendation_id: recommendationId, action_type: actionType }] of openRows.entries()) {
       jobContext?.throwIfCancelled();
       let decision: RecommendationDecision;
       try {
-        decision = await (row.action_type === "draft-listing-create" ? decideDraft(row) : decidePriceUpdate(row));
+        decision =
+          actionType === "draft-listing-create"
+            ? await decideDraft(recommendationId)
+            : priceDecisions.get(recommendationId)!;
         if (decision.status !== "unconfirmed") {
-          await recordDecision(row, decision);
+          counts[await recordDecision(recommendationId, decision)] += 1;
         }
       } catch (error) {
         // Nothing was refused, so the recommendation stays as it was and the seller can apply it again.
         decision = unconfirmed(error);
       }
-      counts[decision.status] += 1;
+      if (decision.status === "unconfirmed") {
+        unconfirmedIds.push(recommendationId);
+      }
       await progressCheckpoint?.checkpoint(
-        pricingJobProgress("processing", index + 1, selectedRows.length, "Applying recommendations."),
+        pricingJobProgress("processing", index + 1, openRows.length, "Applying recommendations."),
         result(),
       );
     }
@@ -1119,7 +1212,7 @@ export function createPricingRecommendationRuntime(
       accountId: params.accountId,
       recommendationIds: params.recommendationIds,
     });
-    const selectedRows = rows.filter(isSelectedProposedRecommendation);
+    const selectedRows = rows.filter((row) => !isSettled(row.status));
     const progressCheckpoint = jobContext ? createPricingJobProgressCheckpoint(jobContext) : null;
     let dismissedCount = 0;
     let completed = 0;
@@ -1297,6 +1390,7 @@ export function createPricingRecommendationRuntime(
                     accountId: claimed.payload.accountId,
                     requestId: claimed.jobId,
                     firstRunAt: claimed.startedAt,
+                    requestedAt: claimed.createdAt,
                     recommendationIds: claimed.payload.recommendationIds,
                     approvedPrices: claimed.payload.approvedPrices ?? [],
                     marketplaceListings: input.marketplaceListingGatewayForAccount(claimed.payload.accountId),
@@ -1332,6 +1426,8 @@ export function createPricingRecommendationRuntime(
         if (isPricingRecommendationJobHandoff(error, input)) {
           return 0;
         }
+        const { action } = claimed.payload;
+        input.onJobFailed?.(error, { jobId: claimed.jobId, action });
         await requirePricingRecommendationJobClaim(
           jobStore.fail({
             jobId: claimed.jobId,
@@ -1339,9 +1435,9 @@ export function createPricingRecommendationRuntime(
             progress: {
               ...claimed.progress,
               phase: "failed",
-              message: error instanceof Error ? error.message : "Pricing recommendation job failed.",
+              message: JOB_STOPPED[action],
             },
-            errorMessage: error instanceof Error ? error.message : "Pricing recommendation job failed.",
+            errorMessage: JOB_STOPPED[action],
           }),
         );
         return 1;
@@ -1532,17 +1628,19 @@ function pricingRecommendationCommandSnapshot(
 
 /** What the seller reads when an apply request ends. */
 export function appliedRecommendationsMessage(result: PricingRecommendationApplyResult): string {
-  const { appliedCount: applied, failedCount: refused, unconfirmedCount: unconfirmed = 0 } = result;
-  const parts = [
+  const { appliedCount: applied, failedCount: refused, alreadyHandledCount: handled = 0 } = result;
+  const unconfirmed = result.unconfirmedRecommendationIds?.length ?? 0;
+  return [
+    applied + refused + unconfirmed === 0 && "Nothing to apply.",
     applied > 0 && `${applied} ${applied === 1 ? "recommendation" : "recommendations"} applied.`,
     refused === 1 && "1 wasn't applied. The reason is next to it.",
     refused > 1 && `${refused} weren't applied. The reason is next to each one.`,
+    handled > 0 && `${handled} ${handled === 1 ? "was" : "were"} already applied or dismissed.`,
     unconfirmed === 1 && "1 couldn't be confirmed. Check its price, then try again.",
     unconfirmed > 1 && `${unconfirmed} couldn't be confirmed. Check their prices, then try again.`,
-  ].filter(Boolean);
-  return parts.length > 0
-    ? parts.join(" ")
-    : "Nothing to apply. These recommendations were already applied or dismissed.";
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 function listingHasPrice(
@@ -1555,12 +1653,6 @@ function listingHasPrice(
     moneyNumber(listing.priceAmount) === moneyNumber(priceAmount) &&
     listing.priceCurrencyCode === priceCurrencyCode
   );
-}
-
-/** By when each was suggested. The id decides between equals, so every run of a request picks the same one. */
-function isNewerRecommendation(row: AccountRecommendationListItem, other: AccountRecommendationListItem): boolean {
-  const difference = new Date(row.market_observed_at).getTime() - new Date(other.market_observed_at).getTime();
-  return difference === 0 ? row.recommendation_id > other.recommendation_id : difference > 0;
 }
 
 /** One draft per applied suggestion: until one is recorded as applied, every request for it resumes the same draft. */

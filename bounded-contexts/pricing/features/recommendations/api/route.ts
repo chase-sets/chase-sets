@@ -65,19 +65,30 @@ function parseRecommendationIds(value: unknown) {
     : [];
 }
 
-/** Entries that do not name a price are left out, so their recommendations are not sent. */
-function parseApprovedPrices(value: unknown): PricingRecommendationApprovedPrice[] {
-  return Array.isArray(value)
-    ? value.flatMap((item: unknown) => {
-        const { recommendationId, priceAmount, priceCurrencyCode } = (item ?? {}) as Record<string, unknown>;
-        const price = {
-          recommendationId: String(recommendationId ?? "").trim(),
-          priceAmount: String(priceAmount ?? "").trim(),
-          priceCurrencyCode: String(priceCurrencyCode ?? "").trim(),
-        };
-        return Object.values(price).every(Boolean) ? [price] : [];
-      })
-    : [];
+function parseAmount(value: unknown) {
+  const amount = String(value ?? "").trim();
+  return /^\d+(\.\d+)?$/.test(amount) ? amount : null;
+}
+
+/** The prices the seller was shown for each recommendation, or null when the request does not give all of them. */
+function parseApprovedPrices(
+  value: unknown,
+  recommendationIds: readonly string[],
+): readonly PricingRecommendationApprovedPrice[] | null {
+  const approvedPrices = (Array.isArray(value) ? value : []).flatMap((item: unknown) => {
+    const entry = (item ?? {}) as Record<string, unknown>;
+    const recommendationId = String(entry.recommendationId ?? "").trim();
+    const priceAmount = parseAmount(entry.priceAmount);
+    const priceCurrencyCode = String(entry.priceCurrencyCode ?? "").trim();
+    const currentPriceAmount = parseAmount(entry.currentPriceAmount);
+    // Null says that no listing was shown. Leaving the field out says nothing.
+    const saysCurrentPrice = currentPriceAmount !== null || entry.currentPriceAmount === null;
+    return priceAmount !== null && priceCurrencyCode && saysCurrentPrice
+      ? [{ recommendationId, priceAmount, priceCurrencyCode, currentPriceAmount }]
+      : [];
+  });
+  const approvedIds = new Set(approvedPrices.map(({ recommendationId }) => recommendationId));
+  return recommendationIds.every((id) => approvedIds.has(id)) ? approvedPrices : null;
 }
 
 export function createAccountRecommendationRoutes(services: PricingRecommendationServices) {
@@ -214,15 +225,26 @@ export function createAccountRecommendationRoutes(services: PricingRecommendatio
     }
 
     const body = await c.req.json().catch(() => ({}));
+    const recommendationIds = parseRecommendationIds((body as { recommendationIds?: unknown }).recommendationIds);
+    const approvedPrices = parseApprovedPrices(
+      (body as { approvedPrices?: unknown }).approvedPrices,
+      recommendationIds,
+    );
+    if (!approvedPrices) {
+      return c.json(
+        {
+          error: {
+            code: "validation_failed",
+            message: t("pricing.features.recommendations.api.route.approved.prices.required"),
+          },
+        },
+        400,
+      );
+    }
 
     try {
       const job = await services.enqueueRecommendationJob(
-        {
-          action: "apply",
-          accountId: access.actor.accountId,
-          recommendationIds: parseRecommendationIds((body as { recommendationIds?: unknown }).recommendationIds),
-          approvedPrices: parseApprovedPrices((body as { approvedPrices?: unknown }).approvedPrices),
-        },
+        { action: "apply", accountId: access.actor.accountId, recommendationIds, approvedPrices },
         context,
       );
       return c.json(toPricingRecommendationJobStatus(job), 202);

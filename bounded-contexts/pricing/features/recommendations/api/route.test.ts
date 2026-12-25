@@ -89,22 +89,62 @@ function buildApp(services = createServices(), actor = pricingActor()) {
 }
 
 describe("pricing recommendation API routes", () => {
-  it("hands the prices the seller was shown to the apply request", async () => {
-    const services = createServices();
-    const price = { recommendationId: "rec_1", priceAmount: "17.99", priceCurrencyCode: "USD" };
-    const apply = (body: unknown) =>
+  describe("applying at the prices the seller was shown", () => {
+    const price = {
+      recommendationId: "rec_1",
+      priceAmount: "17.99",
+      priceCurrencyCode: "USD",
+      currentPriceAmount: "20.00",
+    };
+    const newListing = { ...price, recommendationId: "rec_2", currentPriceAmount: null };
+    const apply = (services: PricingRecommendationServices, body: unknown) =>
       buildApp(services).request("/account/recommendations/apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-    const unreadable = [null, "rec_1", { recommendationId: "rec_1" }, { ...price, priceAmount: "" }];
-    expect((await apply({ recommendationIds: ["rec_1"], approvedPrices: [...unreadable, price] })).status).toBe(202);
-    expect((await apply({ recommendationIds: ["rec_1"] })).status).toBe(202);
-    expect(vi.mocked(services.enqueueRecommendationJob).mock.calls.map(([params]) => params)).toEqual([
-      { action: "apply", accountId: expect.any(String), recommendationIds: ["rec_1"], approvedPrices: [price] },
-      { action: "apply", accountId: expect.any(String), recommendationIds: ["rec_1"], approvedPrices: [] },
-    ]);
+
+    it("hands them to the job", async () => {
+      const services = createServices();
+      const recommendationIds = ["rec_1", "rec_2"];
+      const approvedPrices = [price, newListing];
+      expect((await apply(services, { recommendationIds, approvedPrices })).status).toBe(202);
+      expect(services.enqueueRecommendationJob).toHaveBeenCalledExactlyOnceWith(
+        { action: "apply", accountId: expect.any(String), recommendationIds, approvedPrices },
+        expect.anything(),
+      );
+    });
+
+    it.each([
+      ["no prices", undefined],
+      ["something else than a list", price],
+      ["nothing that can be read", [null, "rec_1"]],
+      ["no suggested price", [{ ...price, priceAmount: "" }]],
+      ["a suggested price that is no amount", [{ ...price, priceAmount: "about 18" }]],
+      ["no currency", [{ ...price, priceCurrencyCode: undefined }]],
+      ["no listing price", [{ ...price, currentPriceAmount: undefined }]],
+      ["an empty listing price", [{ ...price, currentPriceAmount: "" }]],
+      ["a price for another recommendation only", [newListing]],
+    ])("asks for them when the request has %s", async (_case, approvedPrices) => {
+      const services = createServices();
+      const response = await apply(services, { recommendationIds: ["rec_1"], approvedPrices });
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toEqual({
+        error: {
+          code: "validation_failed",
+          message:
+            'Reload the page, check the prices, then apply again. The request needs an "approvedPrices" entry for each recommendation, with recommendationId, priceAmount, priceCurrencyCode and currentPriceAmount.',
+        },
+      });
+      expect(services.enqueueRecommendationJob).not.toHaveBeenCalled();
+    });
+
+    it("refuses the whole request when one of its recommendations has no price", async () => {
+      const services = createServices();
+      const body = { recommendationIds: ["rec_1", "rec_2"], approvedPrices: [price] };
+      expect((await apply(services, body)).status).toBe(400);
+      expect(services.enqueueRecommendationJob).not.toHaveBeenCalled();
+    });
   });
 
   it("denies every recommendation mutation for a resolved unverified owner without invoking its service", async () => {
@@ -158,7 +198,16 @@ describe("pricing recommendation API routes", () => {
 
   it.each([
     ["refresh", "/account/recommendations/refresh", {}],
-    ["apply", "/account/recommendations/apply", { recommendationIds: ["rec_1"] }],
+    [
+      "apply",
+      "/account/recommendations/apply",
+      {
+        recommendationIds: ["rec_1"],
+        approvedPrices: [
+          { recommendationId: "rec_1", priceAmount: "17.99", priceCurrencyCode: "USD", currentPriceAmount: "20.00" },
+        ],
+      },
+    ],
     ["dismiss", "/account/recommendations/dismiss", { recommendationIds: ["rec_1"] }],
   ])("returns the durable job snapshot for %s writes", async (action, path, body) => {
     const services = createServices();

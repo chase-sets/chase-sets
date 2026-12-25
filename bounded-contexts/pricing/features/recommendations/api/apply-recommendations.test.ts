@@ -7,6 +7,7 @@ import {
   evolvePricingRecommendation,
   initialPricingRecommendationState,
   type PricingRecommendationEvent,
+  type PricingRecommendationState,
   type ProposeRecommendationCommand,
 } from "../domain/domain";
 import {
@@ -156,8 +157,14 @@ function setup(prices: Record<string, string> = { lst_1: "20.00" }) {
   const { eventStore: memoryStore, streams } = createInMemoryEventStore();
   /** Appends to recommendation streams that fail with a passing lock, or run something first. */
   const appends: { conflicts: number; before?: () => Promise<unknown> } = { conflicts: 0 };
+  /** Recommendations whose stream cannot be read. */
+  const unreadable = new Set<string>();
   const eventStore: typeof memoryStore = {
     ...memoryStore,
+    readStream: async (input) => {
+      if (unreadable.has(input.streamId.replace("pricing.recommendation-", ""))) throw new Error("Connection reset.");
+      return memoryStore.readStream(input);
+    },
     appendToStream: async (input) => {
       const { before } = appends;
       delete appends.before;
@@ -171,6 +178,8 @@ function setup(prices: Record<string, string> = { lst_1: "20.00" }) {
   };
   /** Statuses the feed still shows although the stream has moved on. */
   const staleStatuses = new Map<string, string>();
+  /** Whole rows the feed still shows although the stream has moved on. */
+  const staleRows = new Map<string, PricingRecommendationState>();
   const state = (recommendationId: string) =>
     (streams.get(`pricing.recommendation-${recommendationId}`) ?? []).reduce(
       (current, event) =>
@@ -185,7 +194,7 @@ function setup(prices: Record<string, string> = { lst_1: "20.00" }) {
   const db: PgQueryable = {
     query: async <T>(_sql: string, values?: readonly unknown[]) => ({
       rows: (values?.[1] as readonly string[]).map((id) => {
-        const row = state(id);
+        const row = staleRows.get(id) ?? state(id);
         return {
           recommendation_id: id,
           action_type: row.actionType,
@@ -212,11 +221,12 @@ function setup(prices: Record<string, string> = { lst_1: "20.00" }) {
   /** The prices a page loaded now shows for these recommendations. */
   const shown = (...recommendationIds: string[]) =>
     recommendationIds.map((recommendationId) => {
-      const { recommendedListAmount, marketCurrency } = state(recommendationId);
+      const { recommendedListAmount, marketCurrency, currentPriceAmount } = state(recommendationId);
       return {
         recommendationId,
         priceAmount: recommendedListAmount!.toFixed(2),
         priceCurrencyCode: marketCurrency!,
+        currentPriceAmount: currentPriceAmount?.toFixed(2) ?? null,
       };
     });
   const run = (
@@ -224,12 +234,14 @@ function setup(prices: Record<string, string> = { lst_1: "20.00" }) {
     recommendationIds: string[],
     firstRunAt?: string,
     approvedPrices = shown(...recommendationIds),
+    requestedAt?: string,
   ) =>
     services.applyRecommendations(
       {
         accountId: "acc_1",
         requestId,
         firstRunAt,
+        requestedAt,
         recommendationIds,
         approvedPrices,
         marketplaceListings: marketplace.gateway,
@@ -240,11 +252,30 @@ function setup(prices: Record<string, string> = { lst_1: "20.00" }) {
   return {
     ...marketplace,
     unconfirmed,
+    unreadable,
     staleStatuses,
+    staleRows,
     appends,
     state,
     suggest: (command: ProposeRecommendationCommand) =>
       services.commandHandler({ streamId: `pricing.recommendation-${command.recommendationId}`, command, context }),
+    publish: (recommendationId: string, recommendedListAmount: number) =>
+      services.commandHandler({
+        streamId: `pricing.recommendation-${recommendationId}`,
+        command: {
+          type: "PublishRecommendation",
+          recommendedListAmount,
+          reason: "Set by the pricing team.",
+          publishedAt: "2026-12-01T00:00:00.000Z",
+        },
+        context,
+      }),
+    markApplied: (recommendationId: string, appliedListingId: string) =>
+      services.commandHandler({
+        streamId: `pricing.recommendation-${recommendationId}`,
+        command: { type: "MarkRecommendationApplied", appliedListingId, appliedAt: "2026-12-03T00:00:00.000Z" },
+        context,
+      }),
     dismiss: (recommendationId: string) =>
       services.commandHandler({
         streamId: `pricing.recommendation-${recommendationId}`,
@@ -299,7 +330,7 @@ describe("applying price recommendations", () => {
     await expect(f.apply("job_1", "rec_active")).resolves.toEqual({
       appliedCount: 0,
       failedCount: 0,
-      unconfirmedCount: 1,
+      unconfirmedRecommendationIds: ["rec_active"],
     });
     await expect(f.apply("job_1", "rec_active")).resolves.toEqual({ appliedCount: 1, failedCount: 0 });
     expect(f.writes).toEqual(["lst_1 17.99 USD"]);
@@ -321,6 +352,7 @@ describe("applying price recommendations", () => {
     await expect(f.run("job_2", ["rec_active", "rec_other"], later)).resolves.toEqual({
       appliedCount: 0,
       failedCount: 0,
+      alreadyHandledCount: 2,
     });
   });
 
@@ -344,8 +376,58 @@ describe("applying price recommendations", () => {
     f.staleStatuses.set("rec_active", "proposed");
     await f.apply("job_1", "rec_active");
     f.edit("lst_1", { price: "25.00" });
-    await expect(f.apply("job_2", "rec_active")).resolves.toEqual({ appliedCount: 0, failedCount: 1 });
+    await expect(f.apply("job_2", "rec_active")).resolves.toEqual({
+      appliedCount: 0,
+      failedCount: 0,
+      alreadyHandledCount: 1,
+    });
     expect(f.listings.get("lst_1")?.price).toBe("25.00");
+  });
+
+  it("does not apply a second request over a price the seller set back after the first", async () => {
+    const f = setup();
+    await f.suggest(suggestion());
+    const approved = f.shown("rec_active");
+    // The feed has not caught up with the first request when the second runs.
+    f.staleStatuses.set("rec_active", "proposed");
+    await f.run("job_1", ["rec_active"], undefined, approved);
+    f.edit("lst_1", { price: "20.00" });
+    await expect(f.run("job_2", ["rec_active"], undefined, approved)).resolves.toEqual({
+      appliedCount: 0,
+      failedCount: 0,
+      alreadyHandledCount: 1,
+    });
+    expect(f.writes).toEqual(["lst_1 17.99 USD"]);
+  });
+
+  it("sends nothing for a request made before the price was applied, although it is suggested again", async () => {
+    const f = setup();
+    await f.suggest(suggestion());
+    const approved = f.shown("rec_active");
+    const requestedAt = new Date().toISOString();
+    await f.run("job_1", ["rec_active"], requestedAt, approved, requestedAt);
+    f.edit("lst_1", { price: "20.00" });
+    await f.suggest(suggestion({ marketPriceAmount: 18.5 }));
+
+    // Another request that was queued next to it, and then a second run of the first.
+    const later = new Date(Date.now() + 1_000).toISOString();
+    await expect(f.run("job_2", ["rec_active"], later, approved, requestedAt)).resolves.toEqual({
+      appliedCount: 0,
+      failedCount: 0,
+      alreadyHandledCount: 1,
+    });
+    await expect(f.run("job_1", ["rec_active"], requestedAt, approved, requestedAt)).resolves.toEqual({
+      appliedCount: 1,
+      failedCount: 0,
+    });
+    expect(f.writes).toEqual(["lst_1 17.99 USD"]);
+    expect(f.state("rec_active").status).toBe("proposed");
+
+    // A request made since then is a new decision.
+    await expect(f.run("job_3", ["rec_active"], later, undefined, later)).resolves.toEqual({
+      appliedCount: 1,
+      failedCount: 0,
+    });
   });
 
   it("does not send an unrecorded price again under a later request", async () => {
@@ -405,7 +487,7 @@ describe("applying price recommendations", () => {
     await expect(f.apply("job_1", "rec_active")).resolves.toEqual({
       appliedCount: 0,
       failedCount: 0,
-      unconfirmedCount: 1,
+      unconfirmedRecommendationIds: ["rec_active"],
     });
     expect(f.priceCalls).toHaveLength(3);
     expect(f.unconfirmed).toEqual([expect.objectContaining({ message: expect.stringContaining("lst_1 changed") })]);
@@ -475,7 +557,11 @@ describe("applying price recommendations", () => {
     await f.suggest(draftSuggestion());
     await f.apply("job_1", "rec_create");
     f.staleStatuses.set("rec_create", "proposed");
-    await expect(f.apply("job_2", "rec_create")).resolves.toEqual({ appliedCount: 1, failedCount: 0 });
+    await expect(f.apply("job_2", "rec_create")).resolves.toEqual({
+      appliedCount: 0,
+      failedCount: 0,
+      alreadyHandledCount: 1,
+    });
     expect(f.createCalls).toHaveLength(1);
   });
 
@@ -530,6 +616,40 @@ describe("applying price recommendations", () => {
 
       await expect(f.apply("job_2", "rec_active")).resolves.toEqual({ appliedCount: 1, failedCount: 0 });
       expect(f.listings.get("lst_1")?.price).toBe("4.99");
+    });
+
+    it("does not send the same suggestion over a listing price the page did not show", async () => {
+      const f = setup();
+      await f.suggest(suggestion());
+      const approved = f.shown("rec_active");
+      f.edit("lst_1", { price: "25.00" });
+      await f.suggest(suggestion({ currentPriceAmount: 25 }));
+      await expect(f.run("job_1", ["rec_active"], undefined, approved)).resolves.toEqual(refused);
+      expect(f.priceCalls).toEqual([]);
+      expect(f.listings.get("lst_1")?.price).toBe("25.00");
+      expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: changed });
+
+      // The page now shows both prices, so the seller can decide again.
+      await expect(f.apply("job_2", "rec_active")).resolves.toEqual({ appliedCount: 1, failedCount: 0 });
+    });
+
+    it("sends nothing for an update that does not say which listing price was shown", async () => {
+      const f = setup();
+      await f.suggest(suggestion());
+      const approved = f.shown("rec_active").map((price) => ({ ...price, currentPriceAmount: null }));
+      await expect(f.run("job_1", ["rec_active"], undefined, approved)).resolves.toEqual(refused);
+      expect(f.priceCalls).toEqual([]);
+    });
+
+    it("judges the suggestion as it is now while the feed still shows the one before", async () => {
+      const f = setup();
+      await f.suggest(suggestion());
+      const approved = f.shown("rec_active");
+      f.staleRows.set("rec_active", f.state("rec_active"));
+      await f.suggest(suggestion({ marketPriceAmount: 5, recommendedListAmount: 4.99 }));
+      await expect(f.run("job_1", ["rec_active"], undefined, approved)).resolves.toEqual(refused);
+      expect(f.writes).toEqual([]);
+      expect(f.state("rec_active")).toMatchObject({ status: "failed", lastError: suggestionChanged });
     });
 
     it("does not take the same amount in another currency as approved", async () => {
@@ -611,6 +731,49 @@ describe("applying price recommendations", () => {
       expect(f.writes).toEqual(["lst_1 14.99 USD"]);
     });
 
+    it("goes by which was suggested last, not by the time it carries", async () => {
+      const f = setup();
+      await f.suggest(newer);
+      await f.suggest(older);
+      await expect(f.apply("job_1", "rec_active", "rec_newer")).resolves.toEqual({ appliedCount: 1, failedCount: 1 });
+      expect(f.writes).toEqual(["lst_1 17.99 USD"]);
+      expect(f.state("rec_newer").lastError).toBe(notUsed);
+    });
+
+    it("counts a published price as the newest suggestion", async () => {
+      const f = setup();
+      await f.suggest(older);
+      await f.suggest(newer);
+      await f.publish("rec_active", 16.5);
+      await expect(f.apply("job_1", "rec_active", "rec_newer")).resolves.toEqual({ appliedCount: 1, failedCount: 1 });
+      expect(f.writes).toEqual(["lst_1 16.50 USD"]);
+      expect(f.state("rec_newer").lastError).toBe(notUsed);
+    });
+
+    it("does not take a refusal or a market reading for a newer suggestion", async () => {
+      const f = setup();
+      await f.suggest(older);
+      await f.suggest(newer);
+      f.refusals.set("lst_1", "Listing not ready.");
+      await f.apply("job_1", "rec_active");
+      f.refusals.clear();
+      await expect(f.apply("job_2", "rec_active", "rec_newer")).resolves.toEqual({ appliedCount: 1, failedCount: 1 });
+      expect(f.writes).toEqual(["lst_1 14.99 USD"]);
+    });
+
+    it.each(["rec_active", "rec_newer"])("sends neither when it cannot tell which is newer: %s", async (unreadable) => {
+      const f = setup();
+      await f.suggest(older);
+      await f.suggest(newer);
+      f.unreadable.add(unreadable);
+      await expect(f.apply("job_1", "rec_active", "rec_newer")).resolves.toEqual({
+        appliedCount: 0,
+        failedCount: 0,
+        unconfirmedRecommendationIds: ["rec_active", "rec_newer"],
+      });
+      expect(f.priceCalls).toEqual([]);
+    });
+
     it("uses only the newer one when they suggest the same price", async () => {
       const f = setup();
       await f.suggest(older);
@@ -642,6 +805,7 @@ describe("applying price recommendations", () => {
       await expect(f.run("job_1", ["rec_active", "rec_newer"], undefined, approved)).resolves.toEqual({
         appliedCount: 0,
         failedCount: 1,
+        alreadyHandledCount: 1,
       });
       expect(f.writes).toEqual([]);
       expect(f.state("rec_active").lastError).toBe(notUsed);
@@ -683,9 +847,43 @@ describe("applying price recommendations", () => {
   });
 
   describe("when the outcome is not a plain yes", () => {
-    const unconfirmed = { appliedCount: 0, failedCount: 0, unconfirmedCount: 1 };
+    const unconfirmed = (...unconfirmedRecommendationIds: string[]) => ({
+      appliedCount: 0,
+      failedCount: 0,
+      unconfirmedRecommendationIds,
+    });
     const applied = { appliedCount: 1, failedCount: 0 };
     const passing = () => new Error("Connection reset.");
+
+    it("says why on the row when another price was suggested before the refusal was recorded", async () => {
+      const f = setup();
+      await f.suggest(suggestion());
+      f.refusals.set("lst_1", "Listing not ready.");
+      f.appends.before = () => f.suggest(suggestion({ marketPriceAmount: 15, recommendedListAmount: 14.99 }));
+      await expect(f.apply("job_1", "rec_active")).resolves.toEqual({ appliedCount: 0, failedCount: 1 });
+      expect(f.state("rec_active")).toMatchObject({
+        status: "failed",
+        recommendedListAmount: 14.99,
+        lastError: "The suggested price has changed. Check it, then apply it again.",
+      });
+    });
+
+    it.each(["applied", "dismissed"] as const)(
+      "does not count a refusal for a recommendation that was %s meanwhile",
+      async (status) => {
+        const f = setup();
+        await f.suggest(suggestion());
+        f.refusals.set("lst_1", "Listing not ready.");
+        f.appends.before = () =>
+          status === "applied" ? f.markApplied("rec_active", "lst_1") : f.dismiss("rec_active");
+        await expect(f.apply("job_1", "rec_active")).resolves.toEqual({
+          appliedCount: 0,
+          failedCount: 0,
+          alreadyHandledCount: 1,
+        });
+        expect(f.state("rec_active").status).toBe(status);
+      },
+    );
 
     it.each(["bulk", "read"] as const)(
       "leaves a price ready to apply again after a passing %s failure",
@@ -693,7 +891,7 @@ describe("applying price recommendations", () => {
         const f = setup();
         await f.suggest(suggestion());
         f.failures[port] = passing();
-        await expect(f.apply("job_1", "rec_active")).resolves.toEqual(unconfirmed);
+        await expect(f.apply("job_1", "rec_active")).resolves.toEqual(unconfirmed("rec_active"));
         expect(f.state("rec_active")).toMatchObject({ status: "proposed", lastError: null });
         await expect(f.apply("job_2", "rec_active")).resolves.toEqual(applied);
       },
@@ -703,7 +901,7 @@ describe("applying price recommendations", () => {
       const f = setup();
       await f.suggest(draftSuggestion());
       f.failures.create = passing();
-      await expect(f.apply("job_1", "rec_create")).resolves.toEqual(unconfirmed);
+      await expect(f.apply("job_1", "rec_create")).resolves.toEqual(unconfirmed("rec_create"));
       expect(f.state("rec_create")).toMatchObject({ status: "proposed", lastError: null });
       await expect(f.apply("job_2", "rec_create")).resolves.toEqual(applied);
     });
@@ -729,7 +927,10 @@ describe("applying price recommendations", () => {
       await f.suggest(suggestion());
       await f.suggest(suggestion({ recommendationId: "rec_other", listingId: "lst_2" }));
       f.failures.read = passing();
-      await expect(f.apply("job_1", "rec_active", "rec_other")).resolves.toEqual({ ...unconfirmed, appliedCount: 1 });
+      await expect(f.apply("job_1", "rec_active", "rec_other")).resolves.toEqual({
+        ...unconfirmed("rec_active"),
+        appliedCount: 1,
+      });
       expect(f.writes).toHaveLength(1);
     });
 
@@ -762,14 +963,26 @@ describe("applying price recommendations", () => {
     [{ appliedCount: 1, failedCount: 0 }, "1 recommendation applied."],
     [{ appliedCount: 3, failedCount: 0 }, "3 recommendations applied."],
     [
-      { appliedCount: 2, failedCount: 1, unconfirmedCount: 1 },
+      { appliedCount: 2, failedCount: 1, unconfirmedRecommendationIds: ["rec_1"] },
       "2 recommendations applied. 1 wasn't applied. The reason is next to it. 1 couldn't be confirmed. Check its price, then try again.",
     ],
     [
-      { appliedCount: 0, failedCount: 2, unconfirmedCount: 2 },
+      { appliedCount: 0, failedCount: 2, unconfirmedRecommendationIds: ["rec_1", "rec_2"] },
       "2 weren't applied. The reason is next to each one. 2 couldn't be confirmed. Check their prices, then try again.",
     ],
-    [{ appliedCount: 0, failedCount: 0 }, "Nothing to apply. These recommendations were already applied or dismissed."],
+    [
+      { appliedCount: 1, failedCount: 0, alreadyHandledCount: 1 },
+      "1 recommendation applied. 1 was already applied or dismissed.",
+    ],
+    [
+      { appliedCount: 0, failedCount: 1, alreadyHandledCount: 2 },
+      "1 wasn't applied. The reason is next to it. 2 were already applied or dismissed.",
+    ],
+    [
+      { appliedCount: 0, failedCount: 0, alreadyHandledCount: 1 },
+      "Nothing to apply. 1 was already applied or dismissed.",
+    ],
+    [{ appliedCount: 0, failedCount: 0 }, "Nothing to apply."],
   ])("says what happened to each recommendation: %j", (result, message) => {
     expect(appliedRecommendationsMessage(result)).toBe(message);
   });

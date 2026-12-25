@@ -10942,6 +10942,7 @@ export const englishTranslations = {
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.starting.at": "Starting at {amount}",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.trades.count": "{count} trades",
   "pricing.features.publicMarketPages.ui.marketPriceHistoryPage.view.active.listings": "View active listings",
+  "pricing.features.recommendations.api.route.approved.prices.required": "Reload the page, check the prices, then apply again. The request needs an \"approvedPrices\" entry for each recommendation, with recommendationId, priceAmount, priceCurrencyCode and currentPriceAmount.",
   "pricing.features.recommendations.api.route.authentication.context.missing": "Authentication context missing.",
   "pricing.features.recommendations.api.route.authentication.context.missing.2": "Authentication context missing.",
   "pricing.features.recommendations.api.route.authentication.context.missing.3": "Authentication context missing.",

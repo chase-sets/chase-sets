@@ -124,7 +124,11 @@ describeDb("a queued price recommendation request", () => {
             recommendationIds: [recommendationId],
             ...(priceAmount === null
               ? {}
-              : { approvedPrices: [{ recommendationId, priceAmount, priceCurrencyCode: "USD" }] }),
+              : {
+                  approvedPrices: [
+                    { recommendationId, priceAmount, priceCurrencyCode: "USD", currentPriceAmount: listing.price },
+                  ],
+                }),
           },
           context,
         ),
@@ -168,7 +172,26 @@ describeDb("a queued price recommendation request", () => {
     expect(f.listing.price).toBe("25.00");
     expect(f.calls).toHaveLength(1);
     await expect(f.services.getRecommendationJob(requests[1]!.jobId)).resolves.toMatchObject({
-      result: { appliedCount: 0, failedCount: 1 },
+      result: { appliedCount: 0, failedCount: 0, alreadyHandledCount: 1 },
+      progress: { message: "Nothing to apply. 1 was already applied or dismissed." },
+    });
+  });
+
+  it("keeps a price the seller set that is the same as the one before the first request", async () => {
+    const f = await setup();
+    await f.suggest(17.99);
+    await f.request();
+    const second = await f.request();
+    await f.run();
+    await f.project();
+    f.listing.price = "20.00";
+    f.listing.version += 1;
+    await f.suggest(17.99);
+    await f.run();
+    expect(f.listing.price).toBe("20.00");
+    expect(f.calls).toHaveLength(1);
+    await expect(f.services.getRecommendationJob(second.jobId)).resolves.toMatchObject({
+      result: { appliedCount: 0, failedCount: 0, alreadyHandledCount: 1 },
     });
   });
 
@@ -241,7 +264,7 @@ describeDb("a queued price recommendation request", () => {
     await f.project();
     await expect(f.services.getRecommendationJob(job.jobId)).resolves.toMatchObject({
       status: "completed",
-      result: { appliedCount: 0, failedCount: 0, unconfirmedCount: 1 },
+      result: { appliedCount: 0, failedCount: 0, unconfirmedRecommendationIds: [recommendationId] },
       progress: { message: "1 couldn't be confirmed. Check its price, then try again." },
     });
     await expect(f.services.getAccountRecommendation(recommendationId, "acc_seller")).resolves.toMatchObject({

@@ -143,6 +143,7 @@ const approved = (...rows: readonly AccountRecommendationListItem[]) =>
     recommendationId: row.recommendation_id,
     priceAmount: Number(row.recommended_list_amount).toFixed(2),
     priceCurrencyCode: row.market_currency,
+    currentPriceAmount: row.current_price_amount?.toFixed(2) ?? null,
   }));
 
 async function seedRecommendation(
@@ -669,7 +670,9 @@ describe("pricing recommendation runtime", () => {
         accountId: "acc_1",
         requestId: "job_1",
         recommendationIds: ["rec_create"],
-        approvedPrices: [{ recommendationId: "rec_create", priceAmount: "5.00", priceCurrencyCode: "USD" }],
+        approvedPrices: [
+          { recommendationId: "rec_create", priceAmount: "5.00", priceCurrencyCode: "USD", currentPriceAmount: null },
+        ],
         marketplaceListings: gateway,
       },
       context,
@@ -786,7 +789,11 @@ describe("pricing recommendation runtime", () => {
         context,
       );
 
-    await expect(apply()).resolves.toEqual({ appliedCount: 1, failedCount: 0, unconfirmedCount: 2 });
+    await expect(apply()).resolves.toEqual({
+      appliedCount: 1,
+      failedCount: 0,
+      unconfirmedRecommendationIds: ["rec_unknown", "rec_conflict"],
+    });
     // Only the unknown target is still a selected proposed recommendation on the retry.
     rows.recommendations = recommendations.filter((row) => row.recommendation_id === "rec_unknown");
     rerun = true;
