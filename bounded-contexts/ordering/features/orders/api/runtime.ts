@@ -1659,6 +1659,22 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
   };
   const orderHandlerInTransaction = (client: PgQueryable) =>
     orderAggregate(eventStoreInTransaction(client)).commandHandler;
+  /** Cancels an order and gives the buyer's purchase limit back, both or neither. */
+  const cancelOrderAndReleaseLimits = (
+    orderId: string,
+    order: Parameters<typeof releasePurchaseLimitClaimsForOrder>[1] | null,
+    cancellation: Readonly<{ cancelledAt: string; reason: string }>,
+    context: EventStoreContext,
+  ) =>
+    withPgTransaction(deps.db, async (client) => {
+      // The append comes last: its event store lock is held until the commit.
+      if (order) await releasePurchaseLimitClaimsForOrder(client, order);
+      return orderHandlerInTransaction(client)({
+        streamId: `ordering.order-${orderId}`,
+        command: { type: "CancelOrder", ...cancellation },
+        context,
+      });
+    });
   // A direct CreateOrder carries no per-call admission context, so it always
   // honors a bound source's creator fence; production creation goes through
   // `createOrdersFromPlan` and never reaches this read.
@@ -2904,16 +2920,12 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         );
       }
 
-      const result = await commandHandler({
-        streamId: `ordering.order-${params.orderId}`,
-        command: {
-          type: "CancelOrder",
-          cancelledAt: new Date().toISOString(),
-          reason: "buyer-cancelled",
-        },
+      const result = await cancelOrderAndReleaseLimits(
+        params.orderId,
+        order,
+        { cancelledAt: new Date().toISOString(), reason: "buyer-cancelled" },
         context,
-      });
-      await releasePurchaseLimitClaimsForOrder(deps.db, order);
+      );
 
       return { orderId: params.orderId, version: result.version };
     },
@@ -2929,16 +2941,12 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
         );
       }
 
-      const result = await commandHandler({
-        streamId: `ordering.order-${params.orderId}`,
-        command: {
-          type: "CancelOrder",
-          cancelledAt: new Date().toISOString(),
-          reason: "seller-cancelled",
-        },
+      const result = await cancelOrderAndReleaseLimits(
+        params.orderId,
+        order,
+        { cancelledAt: new Date().toISOString(), reason: "seller-cancelled" },
         context,
-      });
-      await releasePurchaseLimitClaimsForOrder(deps.db, order);
+      );
 
       return { orderId: params.orderId, version: result.version };
     },
@@ -3112,7 +3120,6 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
           continue;
         }
 
-        let orderCancelled = false;
         try {
           // Checking the payment takes time, so decide from the order as it is now.
           const current = await getPendingPaymentOrderPastDeadline(deps.db, { now, orderId: candidate.order_id });
@@ -3128,32 +3135,21 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
             defer(candidate.order_id, "payment-unverified");
             continue;
           }
-          const result = await commandHandler({
-            streamId: `ordering.order-${candidate.order_id}`,
-            command: {
-              type: "CancelOrder",
-              cancelledAt: now,
-              reason: "payment-deadline",
-            },
+          const result = await cancelOrderAndReleaseLimits(
+            candidate.order_id,
+            await getOrderPurchaseLimitReleaseInput(deps.db, candidate.order_id),
+            { cancelledAt: now, reason: "payment-deadline" },
             context,
-          });
-          if (result.storedEvents.length > 0) {
-            cancelled += 1;
-            orderCancelled = true;
-            const order = await getOrderPurchaseLimitReleaseInput(deps.db, candidate.order_id);
-            if (order) {
-              await releasePurchaseLimitClaimsForOrder(deps.db, order);
-            }
-          } else {
-            progressed += 1;
-          }
+          );
+          if (result.storedEvents.length > 0) cancelled += 1;
+          else progressed += 1;
         } catch (error) {
           if (isPaymentDeadlineRaceProgression(error)) {
             progressed += 1;
             continue;
           }
           failed += 1;
-          if (!orderCancelled) defer(candidate.order_id, "cancel-failed");
+          defer(candidate.order_id, "cancel-failed");
         }
       }
       // The next pass goes on after the order that got no answer, or after the last one checked, so no order holds
