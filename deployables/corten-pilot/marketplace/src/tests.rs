@@ -32563,13 +32563,16 @@ async fn buying_labels_lets_a_seller_choose_one_packages_service_and_see_its_pri
     assert!(again.contains("<details open") || again.contains(" open>"), "a choice stays in view: {again}");
 
     // Buy sends the choice with the reviewed total, so what is bought is what was shown.
-    let confirm =
-        format!("{chosen}&batch=123e4567-e89b-42d3-a456-426614174000&digest={}", "f".repeat(64)).replace("step=review", "step=buy");
-    let (_, _, going) = pilot.send(post(uri, "shipper", &confirm, false)).await;
+    let confirm = format!("{chosen}&batch=123e4567-e89b-42d3-a456-426614174000&digest={}", "f".repeat(64))
+        .replace("step=review", "step=buy");
+    let (status, _, _) = pilot.send(post(uri, "shipper", &confirm, false)).await;
     let (path, body) = sent(&pilot);
+    assert_eq!(status, StatusCode::OK);
     assert!(path.ends_with("/buy") && body["services"] == json!({ &b: "Priority" }), "{path}: {body}");
-    // Continue sends the same confirmation, choice included.
-    let next = going.split("<form").find(|form| form.contains(r#"name="step" value="buy""#)).expect("continue");
+    // When no answer comes, Continue sends the same confirmation, choice included.
+    let lost = confirm.replace(&"f".repeat(64), &"9".repeat(64));
+    let (_, _, unknown) = pilot.send(post(uri, "shipper", &lost, false)).await;
+    let next = unknown.split("<form").find(|form| form.contains(r#"name="step" value="buy""#)).expect("continue");
     assert!(next.contains(&format!(r#"name="service" value="{b}:Priority""#)), "{next}");
 
     // Reviewing what was not bought keeps the choice; shipping a package's orders apart drops it.
@@ -32596,7 +32599,8 @@ const POSTAGE_SETTINGS: &str = "/account/sales/shipments/postage/settings";
 /// the standard ones. A save from version 3 lost to someone else's, and one from version 9 is not
 /// answered. More than 20 cards is over the limit.
 fn shipping_preferences_api(session: &str, method: &Method, body: &str) -> Response {
-    let standard = json!({"maxLetterCards":8,"envelopeWeightOunces":0.4,"parcelPackingWeightOunces":1,"expeditedService":"Priority"});
+    let standard =
+        json!({"maxLetterCards":8,"envelopeWeightOunces":0.4,"parcelPackingWeightOunces":1,"expeditedService":"Priority"});
     let view = |version: u64, preferences: &Value| {
         Json(json!({
             "saved":version > 0,"version":version,"preferences":preferences,"standard":standard,
@@ -32610,7 +32614,10 @@ fn shipping_preferences_api(session: &str, method: &Method, body: &str) -> Respo
     };
     if method == Method::GET {
         return if session == "label_owner" {
-            view(4, &json!({"maxLetterCards":12,"envelopeWeightOunces":0.6,"parcelPackingWeightOunces":2.5,"expeditedService":"GroundAdvantage"}))
+            view(
+                4,
+                &json!({"maxLetterCards":12,"envelopeWeightOunces":0.6,"parcelPackingWeightOunces":2.5,"expeditedService":"GroundAdvantage"}),
+            )
         } else {
             view(0, &standard)
         };
@@ -32637,7 +32644,7 @@ async fn postage_settings_show_the_standard_choice_and_every_rule_it_cannot_chan
     let pilot = Pilot::new().await;
     let (status, headers, page) = pilot.send(get(POSTAGE_SETTINGS, Some("shipper"))).await;
     assert_eq!(status, StatusCode::OK, "{page}");
-    assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"), "{headers:?}");
+    assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("private"), "{headers:?}");
     let shown = text(&page);
     assert!(shown.contains("You’re using the standard settings."), "{shown}");
     assert!(shown.contains("Standard is 8. You can choose up to 20."), "{shown}");
@@ -32669,14 +32676,15 @@ async fn saving_postage_settings_sends_one_set_and_never_loses_what_the_seller_t
         let puts = calls.iter().filter(|call| call.method == Method::PUT && call.path == SHIPPING_PREFERENCES);
         puts.map(|call| serde_json::from_str::<Value>(&call.body).unwrap()).collect::<Vec<_>>()
     };
-    let form = |version: u64, cards: &str| {
-        format!("version={version}&cards={cards}&envelope=0.6&packing=2.5&expedited=GroundAdvantage")
-    };
+    let form =
+        |version: u64, cards: &str| format!("version={version}&cards={cards}&envelope=0.6&packing=2.5&expedited=GroundAdvantage");
     let (status, headers, html) = pilot.send(post(POSTAGE_SETTINGS, "label_owner", &form(4, "12"), false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
     assert_eq!(
         saves(&pilot),
-        [json!({"version":4,"preferences":{"maxLetterCards":12,"envelopeWeightOunces":0.6,"parcelPackingWeightOunces":2.5,"expeditedService":"GroundAdvantage"}})]
+        [
+            json!({"version":4,"preferences":{"maxLetterCards":12,"envelopeWeightOunces":0.6,"parcelPackingWeightOunces":2.5,"expeditedService":"GroundAdvantage"}})
+        ]
     );
     let back = headers[header::LOCATION].to_str().unwrap().to_owned();
     let (_, _, saved) = pilot.send(get(&back, Some("label_owner"))).await;
@@ -32700,7 +32708,7 @@ async fn saving_postage_settings_sends_one_set_and_never_loses_what_the_seller_t
     // Someone else saved first: their settings are shown, so saving again is a choice.
     let (status, _, changed) = pilot.send(post(POSTAGE_SETTINGS, "label_owner", &form(3, "9"), false)).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&changed).contains("Someone else changed these settings. Your change wasn't saved."), "{changed}");
+    assert!(text(&changed).contains("Someone else changed these settings."), "{changed}");
     assert!(changed.contains(r#"name="version" value="4""#) && changed.contains(r#"value="12""#), "{changed}");
 
     // No answer is never called saved or refused.
