@@ -302,6 +302,21 @@ pub struct IntakeCommand {
     /// What each copy cost, with its currency.
     pub acquisition_cost_amount: Option<String>,
     pub acquisition_cost_currency_code: Option<String>,
+    /// One cost for all the cards instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<IntakeCost>,
+}
+
+/// One cost for many cards, in a receipt's own terms.
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "kind", rename_all_fields = "camelCase")]
+pub enum IntakeCost {
+    /// What they cost together, shared out by Inventory.
+    #[serde(rename = "actual")]
+    Total { total_amount: String, currency_code: String },
+    /// A share of each card's market value, in hundredths of a percent, less a deduction from each copy.
+    #[serde(rename = "market-rate-v2")]
+    Rate { rate_bps: u64, deduction_cents: u64 },
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -310,6 +325,27 @@ pub struct IntakeLine {
     pub catalog_item_id: String,
     pub selected_options: Vec<Selected>,
     pub quantity: u64,
+    /// The market value the seller was shown with `cost`: a null for a card without one, and left out
+    /// until there is a cost to show.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub market_unit_amount: Option<serde_json::Value>,
+}
+
+/// What a cost comes to for one line, before anything is added.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntakeLineCost {
+    /// None when the card has no market value.
+    pub market_unit_amount: Option<String>,
+    /// What each copy costs; none when that is not known.
+    pub units: Vec<IntakeUnits>,
+}
+
+/// Copies that cost the same.
+#[derive(Clone, Debug, Deserialize)]
+pub struct IntakeUnits {
+    pub quantity: u64,
+    pub amount: String,
 }
 
 /// A refused intake, which added nothing, and the card it was refused for.
@@ -323,11 +359,30 @@ pub struct IntakeRefusal {
 pub trait StockIntakeCalls {
     /// What each of at most 100 cards can be counted in as.
     async fn intake_cards(&self, ids: &[&str]) -> Result<Vec<IntakeCard>, ApiError>;
+    /// Works `cost` out for each line at today's market values, and adds nothing.
+    async fn intake_costs(&self, lines: &[IntakeLine], cost: &IntakeCost) -> Result<Vec<IntakeLineCost>, IntakeRefusal>;
     /// Counts every line in, or none: how many copies were added, and the write's receipt.
     async fn add_stock(&self, attempt: &str, body: &IntakeCommand) -> Result<(u64, Option<Receipt>), IntakeRefusal>;
 }
 
 const INTAKE: &str = "/api/inventory/stock-intake";
+
+impl From<reqwest::Error> for IntakeRefusal {
+    fn from(error: reqwest::Error) -> Self {
+        Self { error: error.into(), card: None }
+    }
+}
+
+/// Why Inventory refused, and the card it named.
+async fn intake_refused(status: StatusCode, res: reqwest::Response) -> IntakeRefusal {
+    let body: serde_json::Value = res.json().await.unwrap_or_default();
+    let error = &body["error"];
+    let text = |value: &serde_json::Value| value.as_str().filter(|text| !text.is_empty()).map(str::to_owned);
+    IntakeRefusal {
+        error: ApiError::Status { status, code: text(&error["code"]), message: text(&error["message"]).unwrap_or_default() },
+        card: text(&error["line"]["catalogItemId"]),
+    }
+}
 
 impl StockIntakeCalls for Caller<'_> {
     async fn intake_cards(&self, ids: &[&str]) -> Result<Vec<IntakeCard>, ApiError> {
@@ -342,23 +397,30 @@ impl StockIntakeCalls for Caller<'_> {
         Ok(self.read::<Cards>(&format!("{INTAKE}/cards?catalogItemIds={ids}"), INVENTORY).await?.cards)
     }
 
+    async fn intake_costs(&self, lines: &[IntakeLine], cost: &IntakeCost) -> Result<Vec<IntakeLineCost>, IntakeRefusal> {
+        #[derive(Deserialize)]
+        struct Costs {
+            lines: Vec<IntakeLineCost>,
+        }
+        let body = serde_json::json!({ "lines": lines, "cost": cost });
+        let res = self.request(Method::POST, &format!("{INTAKE}/cost-preview"), INVENTORY).json(&body).send().await?;
+        let status = StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        if !status.is_success() {
+            return Err(intake_refused(status, res).await);
+        }
+        Ok(res.json::<Costs>().await?.lines)
+    }
+
     async fn add_stock(&self, attempt: &str, body: &IntakeCommand) -> Result<(u64, Option<Receipt>), IntakeRefusal> {
-        let unnamed = |error: reqwest::Error| IntakeRefusal { error: error.into(), card: None };
         let req = self.request(Method::POST, INTAKE, INVENTORY).header(ATTEMPT_HEADER, attempt).json(body);
-        let res = req.send().await.map_err(unnamed)?;
+        let res = req.send().await?;
         let status = StatusCode::from_u16(res.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
         let receipt = Receipt::from_response(res.headers());
         if status.is_success() {
-            let body: serde_json::Value = res.json().await.map_err(unnamed)?;
+            let body: serde_json::Value = res.json().await?;
             return Ok((body["quantityAdded"].as_u64().unwrap_or_default(), receipt));
         }
-        let body: serde_json::Value = res.json().await.unwrap_or_default();
-        let error = &body["error"];
-        let text = |value: &serde_json::Value| value.as_str().filter(|text| !text.is_empty()).map(str::to_owned);
-        Err(IntakeRefusal {
-            error: ApiError::Status { status, code: text(&error["code"]), message: text(&error["message"]).unwrap_or_default() },
-            card: text(&error["line"]["catalogItemId"]),
-        })
+        Err(intake_refused(status, res).await)
     }
 }
 /// An inventory item as its page reads it (`InventoryItemDetail`): the list's fields, where it
@@ -7922,11 +7984,32 @@ pub struct GoalAdoption {
     pub selectable: bool,
 }
 
+/// A category a policy can use.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepricingCategory {
     pub id: String,
     pub name: String,
+    /// Its name told apart from the rest of the list; `None` from a Pricing that does not say it.
+    pub label: Option<String>,
+    /// The names above it, its game first; `None` when Pricing could not read them.
+    pub path: Option<Vec<String>>,
+}
+
+impl RepricingCategory {
+    /// What a seller reads.
+    pub fn label(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.name)
+    }
+
+    /// Whether some of these read the same because Pricing could not read where they are.
+    pub fn indistinct(categories: &[Self]) -> bool {
+        let mut labels = std::collections::HashSet::new();
+        categories
+            .iter()
+            .filter(|category| category.path.is_none())
+            .any(|category| !labels.insert(category.label().to_lowercase()))
+    }
 }
 
 /// A repricing policy as Pricing folds it (`RepricingPolicyState`): what its page shows.

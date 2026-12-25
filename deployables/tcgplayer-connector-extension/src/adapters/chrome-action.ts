@@ -1,5 +1,6 @@
 import type { buildConnectorManifest, ConnectorBackgroundPorts, ConnectorStatus } from "@chase-sets/channels/client";
 import { chromeListener } from "./chrome-listener";
+import { lastFailureText } from "../last-failure";
 
 type Hosts = Parameters<typeof buildConnectorManifest>[0]["hostRegistry"];
 const prompt =
@@ -84,9 +85,9 @@ export function chromeAction(
         }),
       );
     },
-    setBadge: ({ state, stagedHold, workRefused }) =>
-      chrome.action.setBadgeText({ text: stagedHold || workRefused ? "!" : badges[state] }),
-    setTitle: async ({ state, stagedHold, needsHistoryAccess, workRefused }) => {
+    setBadge: ({ state, stagedHold, workRefused, lastFailure }) =>
+      chrome.action.setBadgeText({ text: stagedHold || workRefused || lastFailure ? "!" : badges[state] }),
+    setTitle: async ({ state, stagedHold, needsHistoryAccess, workRefused, lastFailure }) => {
       // A refused pairing gets no work, so it has nothing to ask TCGplayer access for.
       const paired = state === "paired-idle" && !stagedHold && !workRefused;
       const supported = paired && ((await orders.access()) === "required" || (await messaging.access()) === "required");
@@ -96,13 +97,14 @@ export function chromeAction(
       const show = supported && (needsHistoryAccess ?? session.orderHistoryPrompt);
       useAccessPage = Boolean(show && session.orderHistoryDeclined);
       // The refusal comes first: a hold it was told about earlier cannot be acted on until it pairs again.
+      // The access prompt stays ahead of the last failure, because the next click answers it.
       displayed = workRefused
         ? workRefusedTitle
         : stagedHold
           ? [stagedHold.summary, stagedHold.nextAction].filter(Boolean).join(" ")
           : show
             ? prompt
-            : state;
+            : (lastFailureText(lastFailure) ?? state);
       if (show && !session.orderHistoryPrompt) await chrome.storage.session.set({ orderHistoryPrompt: true });
       if (!show && session.orderHistoryPrompt)
         await chrome.storage.session.remove(["orderHistoryPrompt", "orderHistoryDeclined"]);

@@ -50,13 +50,14 @@ import {
   catalogApiPermissionMiddleware,
   createCatalogProviderConnectionsReadSource,
   createCatalogSavedListProductLookup,
+  listCategoriesWithAncestors,
   listResolvedProductMeasuresByProductIds,
   readChannelItemSets,
   readChannelPickProducts,
   readCatalogProviderReadiness,
   type CatalogOperatorAuthority,
 } from "@chase-sets/catalog/server";
-import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
+import { createBuyerOfferPricing, createPricingHostPorts, type PricingHostPorts } from "@chase-sets/pricing/server";
 import {
   isChannelsServices,
   connectorAuditMiddleware,
@@ -150,6 +151,7 @@ import {
   getSellerCohortWeeklyGmv,
   createPricingPolicyConsoleSource,
   createRepricingAttentionSourceFromReadModel,
+  loadCurrentMarketAmounts,
   readListingPricingAuthority,
 } from "@chase-sets/pricing/server";
 import {
@@ -524,6 +526,11 @@ export function createPlatformApiHost(
             storageLocationShipFromResolver: (id, seller) => getStorageLocation(inventoryPool, id, seller),
           } satisfies ChannelPackagePlanPorts)
         : {}),
+      ...(catalogPool
+        ? ({
+            catalogCategoryAncestry: (categoryIds) => listCategoriesWithAncestors(catalogPool, categoryIds),
+          } satisfies Pick<PricingHostPorts, "catalogCategoryAncestry">)
+        : {}),
       ...(marketplacePool ? { pricingPredicateConsumerPool: marketplacePool } : {}),
       ...(listingTargets
         ? {
@@ -560,6 +567,12 @@ export function createPlatformApiHost(
         },
       }),
       ...(pricingPool ? { managedOfferPricing: createBuyerOfferPricing(pricingPool) } : {}),
+      ...(pricingPool
+        ? {
+            readStockMarketPrices: (products: Parameters<typeof loadCurrentMarketAmounts>[1]) =>
+              loadCurrentMarketAmounts(pricingPool, products),
+          }
+        : {}),
       ...(commercialTermsResolver ? { commercialTermsResolver } : {}),
       ...(fulfillmentPool && settlementPool
         ? {

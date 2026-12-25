@@ -4,7 +4,7 @@ This glossary defines the canonical terminology for the Fulfillment bounded cont
 
 ## Channel Fulfillment Record
 
-A **Channel Fulfillment Record** is a seller-private packing obligation for a sale already recorded by Inventory. Its identity is the connection, provider and external order reference. It commits the accepted line and destination facts, each sale location's ship-from snapshot and the package plan once. A missing origin or measurement requires attention, not a guessed value.
+A **Channel Fulfillment Record** is a seller-private packing obligation for a sale already recorded by Inventory. Its identity is the connection, provider and external order reference. It commits the accepted line and destination facts, each sale location's ship-from snapshot and the package plan once. An order Channels reports in parts makes a record only from its complete, verified set of parts. A missing origin or measurement requires attention, not a guessed value.
 
 It is neither a Shipment nor a buyer Order. It grants no payment, inventory, settlement or review effect. A conflicting tenant or seller permanently quarantines its postage authority.
 
@@ -15,6 +15,14 @@ A **Channel Pick List** groups the exact products needed for a selection of read
 ## Channel Package
 
 A **Channel Package** is the seller's physical package for one or more Channel Fulfillment Records sharing a destination. Packing, the packing slip, the bought label and dispatch belong to the package, while each member record retains its own external reference and shipment write-back history.
+
+## Channel Shipping Preferences
+
+**Channel Shipping Preferences** are one seller account's choice of how its channel orders are packed and sent: the most cards in a letter, what an envelope and a parcel's packing weigh, and the service for expedited orders. Until a seller saves their own, the active postage policy decides. They never change a carrier or value rule: a package too thick, heavy or valuable for a letter ships as a parcel. A postage review pins the preferences it used, and a confirmed batch keeps them whatever is saved later.
+
+## Service Choice
+
+A **Service Choice** is the USPS service a seller picks for one Channel Package in its postage review, from those its size, value and the buyer's shipping choice allow. It belongs to that review and its purchase, not to later packages.
 
 ## Shipment
 
