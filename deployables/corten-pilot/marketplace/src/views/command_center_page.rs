@@ -478,6 +478,8 @@ fn CenterStatus<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a C
 
 #[cfg(test)]
 mod tests {
+    use corten::i18n::Messages as _;
+
     use super::{item_caption, item_title};
     use crate::{
         api::CommandCenterItem,
