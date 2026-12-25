@@ -98,12 +98,10 @@ It differs from the incumbent:
 - A stored request that lacks something is closed with one message for all. The incumbent
   names the first thing it lacks, or says that EasyPost did not answer.
 - A shipment that EasyPost lists under the purchase's key but without an id is
-  `carrier-unreadable`, and the purchase stays open. The incumbent takes one that shows no
-  label as not found.
+  `carrier-unreadable`, and the purchase stays open.
 - What a look found later than 45 seconds into a pass is not stored. The next pass looks
   again.
-- It claims an operation for two minutes. The incumbent's minute can end before a slow
-  purchase is recorded.
+- It claims an operation for two minutes, which is longer than a purchase can take.
 - A statement of this job ends after two seconds, and a pass starts to mark nothing as
   `invoking` after its first five, so that a slow database does not use up the time to
   store what the carrier answered. An operation it did not mark in time stays `reserved`,

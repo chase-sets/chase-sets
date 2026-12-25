@@ -33,14 +33,12 @@ account with `chase_sets_easypost::keep` before the first pass.
   a hundred of them would hold up every later one.
 - A fact recorded while the refund is asked for does not matter unless the parcel is
   in custody by then. The incumbent refuses any, and settles on its next pass. If the
-  parcel is in custody, neither records the void: the operation stays pending although
+  parcel is in custody, the void is not recorded: the operation stays pending although
   the refund was asked for, and the return is no longer one to expire.
 - A shipment that EasyPost lists under the purchase's key but without an id is
-  `carrier-unreadable` and looked for again. The incumbent takes one that shows no label
-  as not bought.
-- An answer that cannot be read asks for no refund. The incumbent goes on to ask.
-- A refund that failed is stored with one general sentence. The incumbent stores what
-  the carrier said, which can repeat an address.
+  `carrier-unreadable` and looked for again.
+- An answer that cannot be read asks for no refund.
+- A refund that failed is stored with one general sentence.
 - A pass starts no item after its first ten seconds. One whose every request takes its
   longest ends after about 55 seconds. If the database is slow as well, it can pass its
   60 seconds, which restarts the host; the next pass asks the carrier how the refund
@@ -57,17 +55,13 @@ The support label job differs in these too:
 - A purchase fails at once only when it ended before the label was asked for: no rate for
   the service, or a refusal of the shipment (4xx, but not 408). After anything else, any
   refusal of the label itself included, the purchase stays pending, and the purchase
-  reconciliation finds out what became of it. The incumbent looks for the label at once,
-  and fails the purchase when it finds none yet.
-- A return and its purchase keep a general sentence about the failure. The incumbent
-  keeps what the carrier said, which can repeat an address.
+  reconciliation finds out what became of it. The incumbent looks for the label at once.
+- A return and its purchase keep a general sentence about the failure.
 - A pass claims nothing after its first three seconds and asks nothing after five. What
   it did not reach waits for the next.
-
-- A return can be cancelled while its label is being bought. The native job then ends the
-  work with `label-left-over`, where the incumbent tries it again for as long as the work
-  stands. Neither asks for the money back, so somebody has to do that at EasyPost: the
-  purchase is in `fulfillment_return_shipment_label_operations`.
+- When a return is cancelled while its label is being bought, the work ends with
+  `label-left-over`. Ask EasyPost for that money back by hand: the purchase is in
+  `fulfillment_return_shipment_label_operations`.
 
 As with the incumbent, a cancelled case's label whose parcel is already in custody is
 asked about again, up to once an hour, for as long as the work stands.
@@ -79,9 +73,10 @@ A pass names each item it could not settle, by return and a short code:
 
 The support label job names its work by support case and operation. These are final:
 `invalid-return-linkage`, `duplicate-authorization`, `policy-cancelled`,
-`label-left-over`, `label-purchase-rejected`, `not-purchased`, `refund-refused`, `carrier-no-rate` and, for
-an issue, `carrier-refused-<status>` with a 4xx other than 408. Everything else is tried
-again after one minute, then two, four and so on up to an hour: the codes above, and
+`label-left-over`, `label-purchase-rejected`, `not-purchased`, `refund-refused`,
+`carrier-no-rate` and, for an issue whose shipment was refused, `carrier-refused-<status>`
+with a 4xx other than 408. Everything else is tried again after one minute, then two, four
+and so on up to an hour: the codes above, and
 `source-missing`, `flow-unsupported`, `package-missing`, `address-unreadable`,
 `case-unreadable`, `context-unreadable` and `too-late-to-ask`.
 
@@ -107,11 +102,11 @@ The host binds Fulfillment and the control plane. The target role needs:
   `fulfillment_shipment_line_pages`
 
 Before the cutover, confirm that the worker's pods reach EasyPost directly, since the
-host uses no proxy, and that the configured address is the one that sells labels. An
-address that answers 404 to every request settles nothing: a stale purchase is
-`not-purchased` only when EasyPost lists the account's latest hundred shipments and
-none of them is this one.
-A key that EasyPost refuses also ends the support label job's work for good: every label
-that is due fails with `carrier-refused-401` or `carrier-refused-403`. Before turning that
-job on, count the work that is due: with a production account its first passes buy a label
-for each case that waits.
+host uses no proxy, and that the configured address is the one that sells labels. At an
+address that answers 404 to every request the first two jobs settle nothing: a stale
+purchase is `not-purchased` only when EasyPost lists the account's latest hundred
+shipments and none of them is this one. The support label job fails every label that is due
+there for good (`carrier-refused-404`), and so it does with a key that EasyPost refuses
+(`carrier-refused-401` or `carrier-refused-403`). Before turning that job on, count the
+work that is due: with a production account its first passes buy a label for each case that
+waits.

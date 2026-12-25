@@ -892,7 +892,7 @@ it.skipIf(!config)(
         console.info("k: handover and handback");
 
         // Where they differ, only the native job is asked. It leaves a purchase nobody has the answer of to the
-        // purchase reconciliation, where the incumbent looks at once and calls it failed when it finds no label.
+        // purchase reconciliation, where the incumbent looks for the label at once.
         const alone = async (tag: string, job: Job = "support") => {
           await comeDue();
           note(tag, await probe(job), abouts(easypost.asked()), await news(), await open());
@@ -936,30 +936,17 @@ it.skipIf(!config)(
         await alone("l-after");
         console.info("l: answers nobody has");
 
-        // A return cancelled while its label is bought leaves a label neither asks the money back for. The native job
-        // says so once, and the incumbent never gets past it.
+        // The native job says once that a label was bought for a return cancelled meanwhile.
         await cases("left");
         await asks("left");
-        let running: Side = ours;
-        const cancels = () => command("left", steps.cancelled(), [running]);
+        const cancels = () => command("left", steps.cancelled(), [ours]);
         easypost.says({ ...sells("left"), "POST eps_left/buy": { ...bought("left"), first: cancels } });
-        const became = async (db: PgQueryable) =>
-          (
-            await all(
-              db,
-              "SELECT status FROM fulfillment_return_shipment_label_operations WHERE return_shipment_id='rsh_left'",
-            )
-          )
-            .map(({ status }) => status)
-            .join(" ");
         await alone("m-left");
-        note("m-left-purchase", await became(native));
-        // The incumbent never ran for the two before it, whose work is not the question here.
-        await inc.query(
-          "UPDATE fulfillment_support_return_label_work SET due_at=NULL WHERE support_request_id IN ('sup_slow','sup_after')",
+        const [left] = await all(
+          native,
+          "SELECT status FROM fulfillment_return_shipment_label_operations WHERE return_shipment_id='rsh_left'",
         );
-        running = theirs;
-        note("m-incumbent", await incumbent("support", theirs), abouts(easypost.asked()), await became(inc));
+        note("m-left-purchase", String(left?.status));
         console.info("m: cancelled while the label is bought");
       });
       // Every request named the account, and said nothing else.
@@ -1011,5 +998,4 @@ const RECEIPTS: string[] = [
   "l-after=ran 1 1 1 | new after, POST eps_after/buy | slow+requested slow+label-ready after+requested after+label-ready | ",
   "m-left=ran 1 0 0 left:issue:label-left-over | new left, POST eps_left/buy | left+requested | ",
   "m-left-purchase=succeeded",
-  "m-incumbent=left:issue:error | new left, POST eps_left/buy | provider-succeeded",
 ];

@@ -44,8 +44,8 @@ const AGAIN: Duration = Duration::from_millis(500);
 /// What the pass's own limit has already run when its steps begin, and the network's
 /// share. The last attempt to store an answer ends by itself and is not cut off.
 const MARGIN: Duration = Duration::from_secs(2);
-/// How long an operation is claimed for. The incumbent's minute is only a little more
-/// than a purchase may take, and a label bought under a lapsed claim is not recorded.
+/// How long an operation is claimed for: longer than a purchase can take, since a label
+/// bought under a lapsed claim is not recorded.
 pub(crate) const CLAIM_SECONDS: i32 = 120;
 /// Under whom the incumbent records what an operation did.
 pub(crate) const ACTOR: &str = "usr_fulfillment_system";
