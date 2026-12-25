@@ -84,9 +84,9 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.appRoot.unknownError": "Unknown error",
   "publicPresence.brand": "Chase Sets",
   "publicPresence.compare.chaseSets.availability":
-    "Prelaunch. Access is by invitation, and you can request early access now. Joining the list doesn’t guarantee an invitation or a start date.",
+    "Trading isn’t open yet. When it opens, it starts by invitation, and you can request early access now. Joining the list doesn’t guarantee an invitation or a start date.",
   "publicPresence.compare.chaseSets.coverage":
-    "Five games at launch: Magic: The Gathering, Pokemon (English and Japanese), Yu-Gi-Oh!, Disney Lorcana, and One Piece. Curated catalogs cover raw and graded cards.",
+    "Five games at launch: Magic: The Gathering, Pokémon (English and Japanese), Yu-Gi-Oh!, Disney Lorcana, and One Piece. Curated catalogs cover raw and graded cards.",
   "publicPresence.compare.chaseSets.feeLock":
     "Every listing locks its fee the moment you create it. Later schedule changes never raise the fee on an existing listing.",
   "publicPresence.compare.chaseSets.payouts":
@@ -127,7 +127,7 @@ export const publicPresenceEnglishTranslations = {
     "Chase Sets publishes one standard seller fee schedule: a percentage of the item price with a per-item cap, and no separate seller payment-processing fee. Every listing locks its fee the moment it is created. The calculator on this page loads the current numbers live from the published schedule.",
   "publicPresence.compare.faq.chaseSetsFees.question": "What does Chase Sets charge sellers?",
   "publicPresence.compare.faq.keepMore.answer":
-    "It depends on the sale price and order size, so run your own numbers. The calculator on this page applies each marketplace's published schedule to the same order, rounding competitor fees down in the competitor's favor. For Chase Sets it uses the standard schedule. The Founders offer, a proposed 0% sales fee on listings created in a 60-day window, is a draft under review and is not included.",
+    "It depends on the sale price and order size, so run your own numbers. The calculator on this page applies each marketplace's published schedule to the same order, rounding competitor fees down in the competitor's favor. For Chase Sets it uses the standard schedule and takes off Order Protection. The Founders offer, a proposed 0% sales fee on listings created in a 60-day window, is a draft under review and is not included.",
   "publicPresence.compare.faq.keepMore.question": "Will I keep more of the sale on Chase Sets than on {competitor}?",
   "publicPresence.compare.faq.title": "Questions sellers ask",
   "publicPresence.compare.honesty.title": "Where {competitor} is ahead today",
@@ -177,7 +177,7 @@ export const publicPresenceEnglishTranslations = {
     "The sales fee is set when you list an item. Sellers also pay for Order Protection. The Founders offer is a draft, not a current discount. Buyers see processing costs before payment: {checkoutCardRate} + {checkoutCardFixed} by card, {checkoutBankRate} by bank account, $0.00 with Chase Sets balance.",
   "publicPresence.faq.fees.question": "What do sellers pay during beta?",
   "publicPresence.faq.launch.answer":
-    "Trading is by invitation. You can request early access now. Joining the list doesn’t guarantee an invitation or a start date.",
+    "Trading isn’t open yet. When it opens, it starts by invitation, and you can request early access now. Joining the list doesn’t guarantee an invitation or a start date.",
   "publicPresence.faq.launch.question": "Is Chase Sets live yet?",
   "publicPresence.faq.safety.answer":
     "Before you pay, checkout shows item details, seller profile, shipping, and return options. After you buy, support reviews tracking, payment status, and order details.",
@@ -187,7 +187,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.faq.shipping.question": "How does shipping work?",
   "publicPresence.faq.title": "Marketplace questions",
   "publicPresence.footer.description":
-    "Public policies cover privacy, support, checkout, fees, refunds, returns, and protection. Checkout itself isn't open yet.",
+    "Public policies cover privacy, support, checkout, fees, refunds, returns, and protection. Trading isn’t open yet.",
   "publicPresence.footer.title": "Chase Sets prelaunch",
   "publicPresence.home.description":
     "Request early access to buy and sell trading card singles, graded cards, and sealed products.",
@@ -195,7 +195,7 @@ export const publicPresenceEnglishTranslations = {
     "We’re building a marketplace where you can match the printing and condition you want, then see what shipping adds to the whole order.",
   "publicPresence.home.discordCta": "Join the founders circle on Discord",
   "publicPresence.home.feeCalculator.caption":
-    "Marketplace fee, seller-paid payment processing, and what you keep selling {total}: Chase Sets versus TCGplayer and eBay.",
+    "Marketplace fee, seller-paid payment processing, Order Protection, and what you keep before shipping when selling {total}: Chase Sets versus TCGplayer and eBay.",
   "publicPresence.home.feeCalculator.capNote":
     "The per-item cap kicked in: {rate} would be {uncapped} per card, but Chase Sets never charges more than {cap} per item.",
   "publicPresence.home.feeCalculator.cards.error": "Enter a whole number of cards from 1 to 100.",
@@ -213,10 +213,14 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.home.feeCalculator.perCardNote": "{count} cards at {price} each — {total} total.",
   "publicPresence.home.feeCalculator.price.error": "Enter a price from $0.01 to $9,999.99.",
   "publicPresence.home.feeCalculator.price.label": "Sale price per card",
+  "publicPresence.home.feeCalculator.protectionNote":
+    "Order Protection is 1% of the order’s items, rounded up to the next cent. You put up to {percentage} of the item price toward Order Protection and shipping. Order Protection comes out first, and the rest can go toward the buyer’s shipping, so these amounts are before shipping.",
   "publicPresence.home.feeCalculator.row.marketplaceFee": "Marketplace fee",
   "publicPresence.home.feeCalculator.row.processing": "Payment processing",
   "publicPresence.home.feeCalculator.row.processing.chaseSets": "None — buyer-side at checkout",
-  "publicPresence.home.feeCalculator.row.youKeep": "You keep",
+  "publicPresence.home.feeCalculator.row.protection": "Order Protection",
+  "publicPresence.home.feeCalculator.row.protection.competitor": "No separate fee",
+  "publicPresence.home.feeCalculator.row.youKeep": "You keep before shipping",
   "publicPresence.home.feeCalculator.share.action": "Copy share link",
   "publicPresence.home.feeCalculator.share.copied": "Link copied",
   "publicPresence.home.feeCalculator.sourceNote":
@@ -224,14 +228,11 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.home.feeCalculator.title": "What you actually keep",
   "publicPresence.home.disclosure.howCalculated": "How we calculated this",
   "publicPresence.home.finalCta.description": "Tell us what you collect or sell and which tools you’d use first.",
-  "publicPresence.home.finalCta.byline": "{name}, {role}",
   "publicPresence.home.finalCta.title": "What would you chase first?",
   "publicPresence.home.foundersOffer.action": "Read the draft terms",
   "publicPresence.home.foundersOffer.description":
     "We’re considering a seller fee discount and numbered badges for early members. The offer isn’t in effect.",
   "publicPresence.home.foundersOffer.title": "Founders offer draft",
-  "publicPresence.home.founderStory.name": "Todd Skelton",
-  "publicPresence.home.founderStory.role": "Founder, Chase Sets",
   "publicPresence.home.gameRoster.description": "Pick a game to add it to your early access request.",
   "publicPresence.home.gameRoster.game.disneyLorcana": "Disney Lorcana",
   "publicPresence.home.gameRoster.game.magicTheGathering": "Magic: The Gathering",
@@ -257,10 +258,8 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.home.collection.kicker": "For collectors and shops",
   "publicPresence.home.collection.search": "Search the marketplace",
   "publicPresence.home.collection.seller": "Seller access",
-  "publicPresence.home.collection.browse": "What’s coming at launch",
   "publicPresence.home.collection.invited": "Already invited?",
   "publicPresence.home.collection.startDetail": "Use your invitation to go straight in, or ask for one.",
-  "publicPresence.home.collection.notInvited": "Not invited yet?",
   "publicPresence.home.collection.pick": "Explore three sets",
   "publicPresence.home.collection.catalog": "From the catalog",
   "publicPresence.home.collection.examplePrints": "Featured print",
@@ -274,25 +273,16 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.home.collection.sellerPlan":
     "We’re building tools to keep stock in sync across your channels and bring the exceptions to you.",
   "publicPresence.home.collection.buyerPlan": "Here’s what we’re designing for the last three cards on your list.",
-  "publicPresence.home.collection.singles": "Trading card singles",
-  "publicPresence.home.collection.singlesDetail": "From deck staples to rare foils",
-  "publicPresence.home.collection.graded": "Graded cards",
-  "publicPresence.home.collection.gradedDetail": "Find the right printing, grader, and grade",
-  "publicPresence.home.collection.sealed": "Sealed products",
-  "publicPresence.home.collection.sealedDetail": "Booster boxes and collection boxes",
   "publicPresence.home.collection.access": "Early access",
   "publicPresence.home.collection.example": "Sample order",
   "publicPresence.home.collection.finish": "Three cards to go",
-  "publicPresence.home.collection.compare": "Compare shipping",
-  "publicPresence.home.collection.close": "Close",
-  "publicPresence.home.collection.copies":
-    "Compare two ways to buy the same three singles. Both carts match on printing, language, finish and condition.",
-  "publicPresence.home.collection.choose": "Compare ways to buy",
+  "publicPresence.home.collection.copies": "Both carts match on printing, language, finish and condition.",
   "publicPresence.home.collection.split": "Lowest item prices",
   "publicPresence.home.collection.together": "One seller",
   "publicPresence.home.collection.items": "3 cards",
-  "publicPresence.home.collection.twoPackages": "Shipping · 2 packages",
-  "publicPresence.home.collection.onePackage": "Shipping · 1 package",
+  "publicPresence.home.collection.shipping": "Shipping",
+  "publicPresence.home.collection.twoPackages": "2 packages",
+  "publicPresence.home.collection.onePackage": "1 package",
   "publicPresence.home.collection.total": "Estimated before tax",
   "publicPresence.home.collection.lesson":
     "The cards cost more from one seller, but paying for shipping once saves $1.25 overall.",
@@ -505,7 +495,7 @@ export const publicPresenceEnglishTranslations = {
   "publicPresence.waitlist.game.disneyLorcana": "Disney Lorcana",
   "publicPresence.waitlist.game.magicTheGathering": "Magic: The Gathering",
   "publicPresence.waitlist.game.onePieceCardGame": "One Piece Card Game",
-  "publicPresence.waitlist.game.pokemon": "Pokemon",
+  "publicPresence.waitlist.game.pokemon": "Pokémon",
   "publicPresence.waitlist.game.yuGiOh": "Yu-Gi-Oh!",
   "publicPresence.waitlist.games.description": "Select every game you currently sell or plan to sell.",
   "publicPresence.waitlist.games.label": "Games you sell",
@@ -529,7 +519,8 @@ export const publicPresenceEnglishTranslations = {
     "Finding the cards needed to finish collections or decks.",
   "publicPresence.waitlist.interests": "First priority",
   "publicPresence.waitlist.interests.description": "Choose what matters most to you.",
-  "publicPresence.waitlist.noCommitment": "No live transactions happen during prelaunch.",
+  "publicPresence.waitlist.noCommitment":
+    "Trading isn’t open yet. When it opens, it starts by invitation, and you can request early access now.",
   "publicPresence.waitlist.storeUrl.placeholder": "https://",
   "publicPresence.waitlist.role": "What do you want to do?",
   "publicPresence.waitlist.role.both": "Purchase and sell",
