@@ -1736,7 +1736,7 @@ async function focusStaysInSight(js) {
     },
     listings: async () => {
       await main.locator('[name="listingIds"]').first().check();
-      await expect(main.getByRole("button", { name: "Clear", exact: true })).toBeVisible();
+      await expect(main.getByRole("button", { name: "Clear selection", exact: true })).toBeVisible();
     },
     "your offers": async () => {
       await main.getByLabel("Select your offer for Pikachu").check();
