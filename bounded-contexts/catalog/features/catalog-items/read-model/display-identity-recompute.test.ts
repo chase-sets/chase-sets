@@ -150,6 +150,7 @@ describe("display identity recomputation work", () => {
 
     const requeue = queries.filter((sql) => sql.includes("reason = 'repair'"));
     expect(requeue).toHaveLength(requeues);
+    expect(db.work.status).toBe(publishes ? "pending" : "running");
     // An item that is already waiting keeps its place.
     if (requeues) expect(requeue[0]).toContain("status <> 'pending'");
   });
@@ -460,6 +461,7 @@ describe("display identity recomputation work", () => {
             {
               pending_with_error: "2",
               oldest_pending_at: "2026-06-06T12:00:00.000Z",
+              last_completed_at: "2026-06-06T11:00:00.000Z",
               latest_failure_message: "resolver failed",
             },
           ] as T[],
@@ -473,6 +475,7 @@ describe("display identity recomputation work", () => {
       completed: 8,
       pendingWithError: 2,
       oldestPendingAt: "2026-06-06T12:00:00.000Z",
+      lastCompletedAt: "2026-06-06T11:00:00.000Z",
       latestFailureMessage: "resolver failed",
     });
   });
@@ -544,7 +547,10 @@ describe("display identity recomputation work", () => {
   });
 
   it("does not complete an item that another worker has since taken back", async () => {
-    const db = recomputeDb({ existingHash: null });
+    const db = recomputeDb({
+      existingHash: null,
+      lastPublishedCopy: { language_code: "en", title: "Pikachu 58/102", subtitle: "Base Set" },
+    });
 
     await processCatalogItemDisplayIdentityRecomputeBatch(db, commandHandler(), {} as never, {
       afterPersist: async () => db.takeOver(),
@@ -553,8 +559,16 @@ describe("display identity recomputation work", () => {
     expect(db.work).toMatchObject({ status: "running", claimedAt: "claimed-by-another-worker" });
   });
 
-  it("does not requeue an item that another worker has since taken back", async () => {
-    const db = recomputeDb({ existingHash: null });
+  it.each([
+    ["does not requeue an item it published nothing for when another worker has it", false, "running"],
+    ["requeues an item it may have published when it fails after another worker took it", true, "pending"],
+  ])("%s", async (_case, publishes, status) => {
+    const db = recomputeDb({
+      existingHash: null,
+      ...(publishes
+        ? {}
+        : { lastPublishedCopy: { language_code: "en", title: "Pikachu 58/102", subtitle: "Base Set" } }),
+    });
 
     await expect(
       processCatalogItemDisplayIdentityRecomputeBatch(db, commandHandler(), {} as never, {
@@ -565,7 +579,7 @@ describe("display identity recomputation work", () => {
       }),
     ).resolves.toMatchObject({ failed: 1 });
 
-    expect(db.work).toMatchObject({ status: "running", claimedAt: "claimed-by-another-worker" });
+    expect(db.work).toMatchObject({ status, claimedAt: "claimed-by-another-worker" });
   });
 });
 

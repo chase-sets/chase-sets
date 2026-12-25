@@ -211,6 +211,7 @@ export async function processCatalogItemDisplayIdentityRecomputeBatch(
       postponed += 1;
       await postponeDisplayIdentityWork(db, row.catalog_item_id, claimedAt);
     };
+    let published = false;
     try {
       const item = await loadDisplayIdentityItem(db, row.catalog_item_id);
 
@@ -226,10 +227,12 @@ export async function processCatalogItemDisplayIdentityRecomputeBatch(
       }
 
       const result = await resolveAndPersistCatalogItemDisplayIdentity(db, item, new Date().toISOString());
-      const published = !(await lastPublishedCopyMatches(db, result));
-      if (published) {
+      if (!(await lastPublishedCopyMatches(db, result))) {
+        // Set first: an error from here on does not prove that nothing was published.
+        published = true;
         const refusal = await publishDisplayIdentity(commandHandler, context, result, Number(item.stream_version));
         if (refusal !== null) {
+          published = false;
           await postpone(refusal);
           continue;
         }
@@ -255,7 +258,10 @@ export async function processCatalogItemDisplayIdentityRecomputeBatch(
       if (message !== claim.lastError) {
         newFailures += 1;
       }
-      await markDisplayIdentityWorkFailed(db, row.catalog_item_id, claimedAt, message);
+      const reopened = await markDisplayIdentityWorkFailed(db, row.catalog_item_id, claimedAt, message);
+      if (published && !reopened) {
+        await queueDisplayIdentityWorkAgain(db, row.catalog_item_id);
+      }
     }
   }
 
@@ -516,14 +522,14 @@ async function postponeDisplayIdentityWork(db: PgQueryable, itemId: string, clai
 }
 
 // The retry delay doubles from one minute to a little over four hours. The claim
-// has already counted this attempt.
+// has already counted this attempt. Returns false when the claim is gone.
 async function markDisplayIdentityWorkFailed(
   db: PgQueryable,
   itemId: string,
   claimedAt: string,
   message: string,
-): Promise<void> {
-  await db.query(
+): Promise<boolean> {
+  const result = await db.query(
     `UPDATE catalog_item_display_identity_recompute_work
      SET status = 'pending',
        last_error = $3,
@@ -532,4 +538,5 @@ async function markDisplayIdentityWorkFailed(
      WHERE catalog_item_id = $1 AND status = 'running' AND updated_at = $2::timestamptz`,
     [itemId, claimedAt, message],
   );
+  return (result.rowCount ?? 0) > 0;
 }
