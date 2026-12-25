@@ -105,6 +105,12 @@ kubectl --namespace chase-sets-platform get events --sort-by=.lastTimestamp
 
 The deploy helper renders the checked-in runtime contract, applies the environment Secret, runs the Helm upgrade, waits for bootstrap and workload readiness, verifies ingress, and emits release-health evidence. Do not hand-edit generated values or live Deployments.
 
+### Forced Deploys
+
+`force_deploy=true` deploys a release whose changes since the `production` marker would not select a deploy, for example to activate Agent Grant revocation on a commit that is already serving. It overrides only that decision. The release is still compared with the marker, so its real changed files choose the restore-point mode and the exposure categories, exactly as for an unforced release.
+
+A forced release that can reach production needs a readable `production` marker and a release commit that is the marker commit or descends from it. Otherwise `Resolve deployment scope` stops the run before staging or production is touched, with `Forced release <sha> does not contain the production marker <sha>`. The marker only moves forward: an older or diverged commit would be upgraded in production and then refused at marker publication, leaving Helm on a release that no later run can capture. To go back, revert on `main` and release the revert, or use [DOKS Emergency Helm Rollback](#4-doks-emergency-helm-rollback). Staging-only recovery never reaches production and is exempt from this rule.
+
 ### Admission-Webhook Transient Retry (#9662)
 
 The DOKS control plane can briefly lose its konnectivity bridge to an admission webhook in the middle of a production `helm upgrade --atomic`. Helm then reports `UPGRADE FAILED` with a Certificate patch whose `webhook.cert-manager.io` call ends `No agent available`, and its atomic rollback usually fails the same way. Production retries that one cause once, in the same job:

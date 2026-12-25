@@ -472,6 +472,7 @@ jobs:
             --event-name "${{ github.event_name }}" \
             --release-commit "${{ steps.release.outputs.release_commit }}" \
             --force-deploy "${{ github.event_name == 'workflow_dispatch' && inputs.force_deploy == true && 'true' || 'false' }}" \
+            --production-bound "${{ inputs.staging_recovery_only == true && 'false' || 'true' }}" \
             --changed-files-out "${RUNNER_TEMP}/release-changed-files.json" \
             --github-output "$GITHUB_OUTPUT"
 

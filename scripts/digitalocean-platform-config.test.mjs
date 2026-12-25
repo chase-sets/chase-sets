@@ -3922,19 +3922,24 @@ describe("DigitalOcean platform configuration", () => {
     expect(scope).toContain(
       "--force-deploy \"${{ github.event_name == 'workflow_dispatch' && inputs.force_deploy == true && 'true' || 'false' }}\"",
     );
+    // Only a staging-only recovery, which never reaches production, is exempt from the marker rule.
+    expect(scope).toContain("--production-bound \"${{ inputs.staging_recovery_only == true && 'false' || 'true' }}\"");
+    const sameSha = "c".repeat(40);
     const parsed = parseReleaseDeploymentScopeArgs(
-      ["--event-name", "workflow_dispatch", "--release-commit", "synthetic-same-sha", "--force-deploy", "true"],
+      ["--event-name", "workflow_dispatch", "--release-commit", sameSha, "--force-deploy", "true"],
       {},
     );
+    expect(parsed.productionBound).toBe(true);
+    // The served commit is the marker: the release diff is empty and the forced setup still deploys.
     expect(
       resolveReleaseDeploymentScope(parsed, {
-        execFileSync: () => "",
+        execFileSync: (_command, args) => (args[0] === "rev-parse" ? `${sameSha}\n` : ""),
+        appendFileSync: () => undefined,
         log: () => undefined,
-        listChangedFiles: () => {
-          throw new Error("Forced same-SHA deployment must not diff-skip");
-        },
+        listChangedFiles: () => [],
+        workspaces: [],
       }),
-    ).toMatchObject({ deploy: true, reason: "manual-force" });
+    ).toMatchObject({ deploy: true, reason: "manual-force", baseCommit: sameSha });
   });
 
   it("threads the exact graph-owned authority and v2 trust trigger to both database-grant provisioners", () => {
