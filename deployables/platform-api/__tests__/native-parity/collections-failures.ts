@@ -173,7 +173,7 @@ export async function relayed(bench: Bench) {
     ["no such path without a session", 401, at("/nothing", "nobody")],
     ["a method the path does not have", 404, at("/saved-lists", "owner", { method: "POST", body: {} })],
     ["a method nobody has", 404, at("/account/list-additions", "owner", { method: "DELETE" })],
-    ["a list with an escape in its id", 200, at(`/saved-lists/${lists.binder.replace("_", "%5F")}`, "owner")],
+    ["a list with an escape in its id", 200, at(`/saved-lists/${lists.binder.replaceAll("_", "%5F")}`, "owner")],
     ["a path with a slash at its end", 404, at("/saved-lists/", "owner")],
     ["a path with two slashes", 404, at("//saved-lists", "owner")],
   ] as const satisfies readonly (readonly [string, number, Ask])[])
