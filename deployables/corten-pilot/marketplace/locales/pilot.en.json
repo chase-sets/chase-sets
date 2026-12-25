@@ -2153,7 +2153,9 @@
     "docs_left_short": "{package}. Not all of its items are packed.",
     "docs_left_test": "{package}. Its label is a test label, not valid for shipping.",
     "docs_left_tracking": "{package}. Its label has no tracking number.",
-    "docs_left_gone": "A package no longer in this batch"
+    "docs_left_gone": "A package no longer in this batch",
+    "docs_replaced": "A newer label replaced this one, so it can’t be marked shipped. Void it if you won’t use it.",
+    "docs_replacing": "A replacement for this label was started and isn’t finished, so this one can’t be marked shipped yet."
   },
   "shipment": {
     "items_one": "{count} item",

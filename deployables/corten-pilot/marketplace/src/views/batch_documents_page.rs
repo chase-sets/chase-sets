@@ -13,6 +13,8 @@
 //! link and on its slip.
 //! A label the seller will not use can be given back from its place in that list, folded under
 //! `Void label`; the package then says how that stands and where to buy a new one.
+//! A label that a newer one replaced, or that a purchase not yet settled is replacing, says so and
+//! is not offered to mark shipped.
 //!
 //! Last comes Mark as shipped, while a package with a real label is not: one button for all of them,
 //! with the packages to choose from folded above it, all chosen. One package has its own button in
@@ -181,13 +183,18 @@ pub fn BatchDocumentsPage<'a>(
                         class={Each}
                         open={documents.sheets.is_empty()
                             || documents.to_mark_shipped_count > 0
-                            || documents.packages.iter().any(|slip| slip.void_note.is_some())}
+                            || documents.packages.iter().any(|slip| slip.void_note.is_some() || slip.replaced || slip.replacing)}
                     >
                         <summary>{t.postage_docs_each_label()}</summary>
                         <ol class={Labels}>
                             for slip in &documents.packages {
                                 <li id={slip.package_id.as_deref().map(LabelRowId)}>
                                     <span>{package_name(t, slip, documents.package_count)}</span>
+                                    if slip.replaced || slip.replacing {
+                                        <p class={Note}>
+                                            {if slip.replaced { t.postage_docs_replaced() } else { t.postage_docs_replacing() }}
+                                        </p>
+                                    }
                                     if let Some(note) = &slip.void_note { <p class={Note}>{note}</p> }
                                     if let Some(href) = &slip.label_url {
                                         if slip.test_label { <strong class={Test}>{t.postage_docs_test_label()}</strong> }

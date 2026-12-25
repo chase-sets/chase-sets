@@ -158,6 +158,12 @@ pub struct Slip {
     pub void_note: Option<String>,
     #[serde(default)]
     pub tracking_number: Option<String>,
+    /// A later label was bought in its place and still stands, so this one does not ship.
+    #[serde(default)]
+    pub replaced: bool,
+    /// A purchase that replaces it is not settled, so it cannot be marked shipped until it is.
+    #[serde(default)]
+    pub replacing: bool,
 }
 
 /// One size and provider mode's sheet as one PDF, for one hundred of the batch's packages.
