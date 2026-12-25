@@ -290,7 +290,8 @@ async fn render(
     let view = html! {
         <views::SellerListingPage
             t={t}
-            p={req.t()} clock={clock}
+            p={req.t()}
+            clock={clock}
             r={req.t()}
             s={req.t()}
             id={id}

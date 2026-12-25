@@ -382,7 +382,8 @@ fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, clock: Clock, screen: &'a OffersScr
                         for offer in group {
                             <OfferCard
                                 t={t}
-                                p={p} clock={clock}
+                                p={p}
+                                clock={clock}
                                 offer={offer}
                                 managed={screen.managed.get(&offer.offer_id).map(String::as_str)}
                                 change={screen.change}

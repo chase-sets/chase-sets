@@ -295,7 +295,14 @@ pub fn ImportsPage<'a>(req: &'a Req, t: ImportsMsg, p: Pilot, m: InventoryMsg, s
                     if let Some(fixing) = &screen.fixing {
                         <FixDialog t={t} p={p} m={m} screen={screen} batch={&detail.batch.batch_id} fixing={fixing} />
                     }
-                    <Summary t={t} p={p} clock={clock} screen={screen} batch={&detail.batch} can_import={commit_ready(detail).is_some()} />
+                    <Summary
+                        t={t}
+                        p={p}
+                        clock={clock}
+                        screen={screen}
+                        batch={&detail.batch}
+                        can_import={commit_ready(detail).is_some()}
+                    />
                     <Review t={t} p={p} m={m} screen={screen} detail={detail} />
                     if expired || screen.upload.error.is_some() || screen.location_writes_wait() {
                         <UploadForm t={t} p={p} screen={screen} />

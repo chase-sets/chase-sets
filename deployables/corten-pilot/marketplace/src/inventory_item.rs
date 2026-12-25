@@ -326,7 +326,18 @@ async fn render(
     let title = t.item_route_inventory_item_marketplace();
     let head = html! { <meta name="description" content={t.item_route_inspect_a_specific_inventory_item_its()}> };
     let again = url::StockItem { id, place: place.clone(), check: check.again() };
-    let view = html! { <views::InventoryItemPage t={t} p={p} clock={clock} m={m} viewer={viewer} screen={&screen} drafts={&drafts} again={&again} /> };
+    let view = html! {
+        <views::InventoryItemPage
+            t={t}
+            p={p}
+            clock={clock}
+            m={m}
+            viewer={viewer}
+            screen={&screen}
+            drafts={&drafts}
+            again={&again}
+        />
+    };
     req.screen_with_status(
         code,
         &screen,

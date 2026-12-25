@@ -354,7 +354,14 @@ async fn render(
     let t: SellerListingsMsg = req.t();
     let returning_to_settings = place.settings_action.is_some() || place.availability_action.is_some();
     let view = html! {
-        <views::SellerListingsPage t={t} p={req.t()} clock={clock} r={req.t()} screen={&screen} returning_to_settings={returning_to_settings} />
+        <views::SellerListingsPage
+            t={t}
+            p={req.t()}
+            clock={clock}
+            r={req.t()}
+            screen={&screen}
+            returning_to_settings={returning_to_settings}
+        />
     };
     let page = html! {
         <Layout req={req} viewer={Some(viewer)} title={t.route_listings_marketplace()} head={()}>{view}</Layout>

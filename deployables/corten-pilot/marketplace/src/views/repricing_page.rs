@@ -294,7 +294,8 @@ pub fn RepricingPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'a Re
         }
         <ConfigurationNotes t={t} requested={screen.requested.as_ref()} requests={&screen.requests} />
         <HaltPart
-            t={t} clock={clock}
+            t={t}
+            clock={clock}
             halt={&screen.halt}
             failed={screen.halt_failed}
             manage={screen.manage}
@@ -531,7 +532,9 @@ fn DryRunsPart<'a>(t: RepricingMsg, clock: Clock, runs: &'a [RepricingDryRun]) -
                     <tbody>
                         for run in runs {
                             <tr>
-                                <th scope="row" data-label={t.list_dry_runs_column_requested()}>{clock.moment(&run.requested_at)}</th>
+                                <th scope="row" data-label={t.list_dry_runs_column_requested()}>
+                                    {clock.moment(&run.requested_at)}
+                                </th>
                                 <td data-label={t.list_dry_runs_column_status()}>
                                     <span class={Badge { tone: dry_run_status(t, &run.status).1, emphasis: BadgeEmphasis::Soft }}>
                                         {dry_run_status(t, &run.status).0}
@@ -1521,7 +1524,8 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: 
         }
         <ConfigurationNotes t={t} requested={screen.requested.as_ref()} requests={&screen.requests} />
         <HaltPart
-            t={t} clock={clock}
+            t={t}
+            clock={clock}
             halt={&screen.halt}
             failed={screen.halt_failed}
             manage={screen.manage}

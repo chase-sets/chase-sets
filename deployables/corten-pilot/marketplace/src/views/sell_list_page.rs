@@ -445,7 +445,15 @@ fn Review<'a>(t: SellListMsg, p: Pilot, clock: Clock, screen: &'a SellListScreen
                     <h2 id="sell-list-items-title" class={PartTitle}>{t.page_review_items()}</h2>
                     <ul class={Cards}>
                         for line in &screen.lines {
-                            <LineCard t={t} p={p} clock={clock} line={line} surface={screen.surface} selectable={screen.account} held={held} />
+                            <LineCard
+                                t={t}
+                                p={p}
+                                clock={clock}
+                                line={line}
+                                surface={screen.surface}
+                                selectable={screen.account}
+                                held={held}
+                            />
                         }
                     </ul>
                 </section>

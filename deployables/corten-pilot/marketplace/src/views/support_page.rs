@@ -212,7 +212,9 @@ pub fn SupportPage<'a>(t: SupportMsg, p: Pilot, clock: Clock, screen: &'a Suppor
                                 }
                             </span>
                             " "
-                            <span class={Muted}>{screen.deadline.as_deref().map_or_else(|| t.not_applicable().to_owned(), |at| clock.moment(at))}</span>
+                            <span class={Muted}>
+                                {screen.deadline.as_deref().map_or_else(|| t.not_applicable().to_owned(), |at| clock.moment(at))}
+                            </span>
                         </p>
                     }
                     None => { <p class={Muted}>{t.deadline_none()}</p> }

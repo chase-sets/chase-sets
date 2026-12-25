@@ -1010,7 +1010,8 @@ pub fn restock_page<'a>(
                 <DecisionList>
                     for (decision, restock, write_off) in &cards {
                         <DecisionCard
-                            t={t} clock={clock}
+                            t={t}
+                            clock={clock}
                             m={m}
                             viewer={viewer}
                             decision={decision}

@@ -323,7 +323,9 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, clock: Clock, screen: &'a Listings
             if !available && a.available_again_at.is_some() {
                 <div class={Banner}>
                     <p class={Strong}>{t.list_scheduled_restore_title()}</p>
-                    <p>{t.list_scheduled_restore_notice(&a.available_again_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at)))}</p>
+                    <p>
+                        {t.list_scheduled_restore_notice(&a.available_again_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at)))}
+                    </p>
                 </div>
             }
             <div class={Grid}>
@@ -740,7 +742,13 @@ fn BulkForm<'a>(t: SellerListingsMsg, p: Pilot, screen: &'a ListingsScreen) -> i
             <div class={Bar}>
                 <output ref={count} class={Strong}></output>
                 <p class={Row}>
-                    <button class={primary()} type="submit" name={f.intent} value="bulk-pause-listings" disabled={screen.blocked()}>
+                    <button
+                        class={primary()}
+                        type="submit"
+                        name={f.intent}
+                        value="bulk-pause-listings"
+                        disabled={screen.blocked()}
+                    >
                         {t.list_pause_selected()}
                     </button>
                     <button
@@ -906,65 +914,69 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, clock: Clock, fees: &'a [FeeLoc
     };
     html! {
         <div id={FeeReportId}>
-        <Fold title={t.list_fee_lock_report()} note={Some(count.as_str())} open={false}>
-            if fees.is_empty() {
-                <p class={Strong}>{t.list_no_fee_locks()}</p>
-                <p class={Muted}>{t.list_fee_lock_report_empty()}</p>
-            } else {
-                <ul class={Listings}>
-                    for row in fees {
-                        <li class={Card}>
-                            <p class={Strong}>{row.item_title.as_deref().unwrap_or(&row.inventory_item_id)}</p>
-                            if row.product_summary.is_some() {
-                                <p class={Tags}>
-                                    for option in options(row.product_summary.as_deref()) {
-                                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
-                                            {option}
-                                        </span>
-                                    }
-                                </p>
-                            }
-                            <dl class={Lines}>
-                                <div>
-                                    <dt>{t.list_locked_fee()}</dt>
-                                    <dd>
-                                        <span>
-                                            {money(t, row.marketplace_sales_fee_unit_amount.as_deref(), row.price_currency_code.as_deref())}
-                                        </span>
-                                        <span class={Hint}>
-                                            {t.list_seller_net_report(&money(t, row.seller_net_unit_amount.as_deref(), row.price_currency_code.as_deref()))}
-                                        </span>
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt>{t.list_terms_source()}</dt>
-                                    <dd>
-                                        <span>{terms_source(t, p, row)}</span>
-                                        <span class={Hint}>{row.terms_resolved_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at))}</span>
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt>{t.list_status()}</dt>
-                                    <dd>
-                                        <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>
-                                            {status(p, &row.status)}
-                                        </span>
-                                    </dd>
-                                </div>
-                                <div>
-                                    <dt>{t.list_cap()}</dt>
-                                    <dd>{p.seller_listings_up_to(row.quantity_cap)}</dd>
-                                </div>
-                                <div>
-                                    <dt>{t.list_updated()}</dt>
-                                    <dd>{row.updated_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at))}</dd>
-                                </div>
-                            </dl>
-                        </li>
-                    }
-                </ul>
-            }
-        </Fold>
+            <Fold title={t.list_fee_lock_report()} note={Some(count.as_str())} open={false}>
+                if fees.is_empty() {
+                    <p class={Strong}>{t.list_no_fee_locks()}</p>
+                    <p class={Muted}>{t.list_fee_lock_report_empty()}</p>
+                } else {
+                    <ul class={Listings}>
+                        for row in fees {
+                            <li class={Card}>
+                                <p class={Strong}>{row.item_title.as_deref().unwrap_or(&row.inventory_item_id)}</p>
+                                if row.product_summary.is_some() {
+                                    <p class={Tags}>
+                                        for option in options(row.product_summary.as_deref()) {
+                                            <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                                {option}
+                                            </span>
+                                        }
+                                    </p>
+                                }
+                                <dl class={Lines}>
+                                    <div>
+                                        <dt>{t.list_locked_fee()}</dt>
+                                        <dd>
+                                            <span>
+                                                {money(t, row.marketplace_sales_fee_unit_amount.as_deref(), row.price_currency_code.as_deref())}
+                                            </span>
+                                            <span class={Hint}>
+                                                {t.list_seller_net_report(&money(t, row.seller_net_unit_amount.as_deref(), row.price_currency_code.as_deref()))}
+                                            </span>
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt>{t.list_terms_source()}</dt>
+                                        <dd>
+                                            <span>{terms_source(t, p, row)}</span>
+                                            <span class={Hint}>
+                                                {row.terms_resolved_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at))}
+                                            </span>
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt>{t.list_status()}</dt>
+                                        <dd>
+                                            <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>
+                                                {status(p, &row.status)}
+                                            </span>
+                                        </dd>
+                                    </div>
+                                    <div>
+                                        <dt>{t.list_cap()}</dt>
+                                        <dd>{p.seller_listings_up_to(row.quantity_cap)}</dd>
+                                    </div>
+                                    <div>
+                                        <dt>{t.list_updated()}</dt>
+                                        <dd>
+                                            {row.updated_at.as_deref().map_or_else(|| t.list_not_set().to_owned(), |at| clock.moment(at))}
+                                        </dd>
+                                    </div>
+                                </dl>
+                            </li>
+                        }
+                    </ul>
+                }
+            </Fold>
         </div>
     }
 }

@@ -757,7 +757,15 @@ fn Sales<'a>(t: ItemMsg, clock: Clock, screen: &'a ItemScreen, address: &'a Addr
                     </div>
                 }
                 Some(History::Read { stats, series }) => {
-                    <SalesRead t={t} clock={clock} stats={stats} series={series} title={&screen.item.title} address={address} slug={slug} />
+                    <SalesRead
+                        t={t}
+                        clock={clock}
+                        stats={stats}
+                        series={series}
+                        title={&screen.item.title}
+                        address={address}
+                        slug={slug}
+                    />
                 }
                 // A refused form's page does not read the history again: the page itself does.
                 None => {

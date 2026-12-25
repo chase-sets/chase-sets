@@ -175,7 +175,12 @@ pub fn AgentsPage<'a>(
                     <p class={Label} id="connector-label">{t.list_connect_url_label()}</p>
                     <pre class={Code} aria-labelledby="connector-label"><code id={McpUrlId}>{url}</code></pre>
                     <div class={Links}>
-                        <CopyButton text={McpUrlId} label={t.list_connect_copy()} copied={t.list_connect_copied()} class={outline()} />
+                        <CopyButton
+                            text={McpUrlId}
+                            label={t.list_connect_copy()}
+                            copied={t.list_connect_copied()}
+                            class={outline()}
+                        />
                         <a
                             class={ghost()}
                             href="https://ucp.dev/latest/specification/overview"
@@ -222,7 +227,9 @@ pub fn AgentsPage<'a>(
                                 </div>
                                 <div>
                                     <dt>{t.list_granted()}</dt>
-                                    <dd>{&clock.known_moment(&grant.granted_at).unwrap_or_else(|| t.value_date_unavailable().to_owned())}</dd>
+                                    <dd>
+                                        {&clock.known_moment(&grant.granted_at).unwrap_or_else(|| t.value_date_unavailable().to_owned())}
+                                    </dd>
                                 </div>
                             </dl>
                         </a>
@@ -321,7 +328,9 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScre
         <section class={Part} aria-labelledby="agent-title">
             <h2 id="agent-title" class={PartTitle}>{t.detail_agent()}</h2>
             <p class={Muted}>{&grant.platform_profile_url}</p>
-            <p class={Muted}>{t.detail_connected_on(&clock.known_moment(&grant.granted_at).unwrap_or_else(|| t.value_date_unavailable().to_owned()))}</p>
+            <p class={Muted}>
+                {t.detail_connected_on(&clock.known_moment(&grant.granted_at).unwrap_or_else(|| t.value_date_unavailable().to_owned()))}
+            </p>
         </section>
         <section class={Part} aria-labelledby="scopes-title">
             <h2 id="scopes-title" class={PartTitle}>{t.detail_scopes()}</h2>
@@ -364,7 +373,9 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, clock: Clock, screen: &'a GrantScre
                                 <dl class={Facts}>
                                     <div>
                                         <dt>{t.detail_activity_when()}</dt>
-                                        <dd>{&clock.known_moment(&call.occurred_at).unwrap_or_else(|| t.value_date_unavailable().to_owned())}</dd>
+                                        <dd>
+                                            {&clock.known_moment(&call.occurred_at).unwrap_or_else(|| t.value_date_unavailable().to_owned())}
+                                        </dd>
                                     </div>
                                     <div>
                                         <dt>{t.detail_activity_tool()}</dt>

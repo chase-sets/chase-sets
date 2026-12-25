@@ -286,7 +286,16 @@ pub fn InventoryItemPage<'a>(
                     } else {
                         <ul class={Holds}>
                             for hold in &screen.item.holds {
-                                <HoldCard t={t} p={p} clock={clock} m={m} viewer={viewer} screen={screen} hold={hold} drafts={drafts} />
+                                <HoldCard
+                                    t={t}
+                                    p={p}
+                                    clock={clock}
+                                    m={m}
+                                    viewer={viewer}
+                                    screen={screen}
+                                    hold={hold}
+                                    drafts={drafts}
+                                />
                             }
                         </ul>
                     }

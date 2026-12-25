@@ -316,10 +316,14 @@ fn CaseRow<'a>(
                                     {t.deadline_due(crate::text::support_msg::DeadlineDue { value: c.value, unit: c.unit })}
                                 }
                             </span>
-                            <span class={(Small, Muted)}>{row.next_deadline.as_deref().map_or_else(|| t.list_not_applicable().to_owned(), |at| clock.moment(at))}</span>
+                            <span class={(Small, Muted)}>
+                                {row.next_deadline.as_deref().map_or_else(|| t.list_not_applicable().to_owned(), |at| clock.moment(at))}
+                            </span>
                         </div>
                     }
-                    None => { {row.next_deadline.as_deref().map_or_else(|| t.list_not_applicable().to_owned(), |at| clock.moment(at))} }
+                    None => {
+                        {row.next_deadline.as_deref().map_or_else(|| t.list_not_applicable().to_owned(), |at| clock.moment(at))}
+                    }
                 }
             </td>
             <td data-label={t.list_resolution()}>
