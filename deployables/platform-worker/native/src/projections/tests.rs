@@ -2947,6 +2947,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_discovery_google_shopping_sync_runner::postgres as google_shopping;
     use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
     use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
+    use chase_sets_inventory_channel_sku_rematch_runner::postgres as sku_rematch;
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
@@ -3083,6 +3084,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 <google_shopping::Diagnostics as Job>::SCHEDULE.name,
                 "discovery.google-shopping-diagnostics.run"
+            ),
+            (
+                sku_rematch::ChannelSkuRematch::SCHEDULE.name,
+                "inventory.channel-sku-rematch.run"
             ),
             (
                 retention::RetentionSweeps::SCHEDULE.name,

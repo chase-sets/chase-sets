@@ -9,6 +9,7 @@
 //! | `POST /catalog/scopes/{id}/coverage` | a mapping's accept, reject or revoke, or Accept all available |
 //! | `POST /catalog/scopes/{id}/coverage/propose` | Propose mapping (and accept it) |
 //! | `POST /catalog/scopes/{id}/publish` | Confirm canonical record |
+//! | `POST /catalog/scopes/{id}/review-jobs/{job_id}/cancel` | a candidate review job's cancel |
 //! | `POST /catalog/scopes/{id}/aliases` | an edition's alias candidate: accept, reject, revoke or defer |
 //!
 //! The scope, with its language editions and journey as the Catalog API composes them, is the
@@ -76,8 +77,8 @@ pub mod url {
         AliasRejected,
         AliasRevoked,
         AliasDeferred,
-        /// A command from the import-to-promotion section the API accepted, or the job it
-        /// cancelled (the daily workbench's words, `daily::Ran`).
+        /// A command from the import-to-promotion section the API accepted, or the import or
+        /// candidate review job cancelled (the daily workbench's words, `daily::Ran`).
         Queued,
         Cancelled,
     }
@@ -170,6 +171,12 @@ pub mod url {
         pub id: &'a str,
         #[route(query)]
         pub via: ViaQuery,
+    }
+
+    #[route("/catalog/scopes/{id}/review-jobs/{job_id}/cancel", post = crate::catalog::scope::cancel_review_job)]
+    pub struct ScopeReviewJobCancel<'a> {
+        pub id: &'a str,
+        pub job_id: &'a str,
     }
 
     /// An alias candidate's command (`alias.accept`, `alias.reject`, `alias.revoke`,
@@ -282,7 +289,7 @@ pub struct Edition {
     pub accepted: Vec<AliasCandidate>,
 }
 
-/// The candidate review jobs: active, the latest failed, and a page of completed ones.
+/// The candidate review jobs: active, the latest failed or cancelled, and a page of completed ones.
 #[derive(Clone, Debug, Serialize, ToJson)]
 pub struct Jobs {
     pub active: Vec<ReviewJob>,
@@ -738,6 +745,19 @@ pub(crate) async fn publish(
     let rest = under(&id, &["publish"]);
     let sent = command(&caller(&config, &headers, None), Method::POST, Kind::ReferenceRecords, &rest, None).await;
     answer(&req, &staff.viewer, &config, &headers, &id, sent, ScopeDone::CanonicalConfirmed, None, via).await
+}
+
+/// Cancels a candidate review job: the candidate in progress finishes and no later one starts.
+pub(crate) async fn cancel_review_job(
+    req: Req,
+    corten::Caller(staff): corten::Caller<Staff<CatalogAccess>>,
+    State(config): State<Shared>,
+    headers: HeaderMap,
+    Params(route): Params<crate::catalog::scope::url::ScopeReviewJobCancel<'_>>,
+) -> HtmlResult {
+    let rest = format!("/merge-candidate-bulk-jobs{}", under(&route.job_id, &["cancel"]));
+    let sent = command(&caller(&config, &headers, None), Method::POST, Kind::SourceObservations, &rest, None).await;
+    answer(&req, &staff.viewer, &config, &headers, &route.id, sent, ScopeDone::Cancelled, None, Via::Scope).await
 }
 
 /// An alias candidate's command (`handleAliasReviewCommand`). Defer writes nothing (the candidate

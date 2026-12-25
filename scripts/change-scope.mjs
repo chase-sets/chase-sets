@@ -228,6 +228,8 @@ const cortenPilotCheckPatterns = [
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
   /^\.github\/actions\/corten-pilot-check\//,
+  // The marketplace and public tests draw every state this contract lists.
+  /^packages\/design-system\/ROUTE_VISUAL_CONTRACT\.json$/,
   boundedContextManifest,
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
   // The marketplace's option labels are tested against Catalog's list.
@@ -365,6 +367,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/identity/features/users/read-model/user-runner",
   "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection",
   "bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner",
+  "bounded-contexts/inventory/features/channel-sku-links/api/channel-sku-rematch-runner",
   "bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner",
   "bounded-contexts/inventory/features/holds/read-model/hold-runner",
   "bounded-contexts/inventory/features/import-batches/api/import-retention-runner",

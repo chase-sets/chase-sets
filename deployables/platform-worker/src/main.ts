@@ -175,7 +175,13 @@ import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
-import { nativeEmail, nativeJobRunsApart, nativeJobSchedules, type NativeJobName } from "./native-jobs";
+import {
+  nativeEmail,
+  nativeJobIncumbent,
+  nativeJobRunsApart,
+  nativeJobSchedules,
+  type NativeJobName,
+} from "./native-jobs";
 
 import { runStartupRetry } from "./startup-retry";
 
@@ -655,7 +661,6 @@ const jobComposition = createPlatformWorkerJobComposition(
     }),
   },
 );
-const inventoryImportJobRunners = jobComposition["inventory-jobs"];
 const bulkJobRunners = jobComposition.jobs;
 const hostedJobRunners = discoveryCategory.state === "native" ? Object.values(discoveryCategory.jobRunners) : [];
 // A notification dispatcher the host took over runs in its incumbent's place in the
@@ -664,14 +669,17 @@ const hostedJobRunners = discoveryCategory.state === "native" ? Object.values(di
 const dispatchRunners = jobComposition.dispatch.map(
   (incumbent) => hostedJobRunners.find((native) => native.name === incumbent.name) ?? incumbent,
 );
-// Each other job the host took over leaves the scheduled lane. Its runner takes the place
-// of one this worker composed, never adds a job this worker would not run.
+// Each other job the host took over leaves the scheduled lane or Inventory's. Its runner takes
+// the place of one this worker composed, never adds a job this worker would not run.
 const nativeJobRunners = hostedJobRunners.filter((runner) =>
-  jobComposition.scheduled.some((incumbent) => incumbent.name === runner.name),
+  [...jobComposition.scheduled, ...jobComposition["inventory-jobs"]].some(
+    (incumbent) => incumbent.name === nativeJobIncumbent(runner.name),
+  ),
 );
-const scheduledJobRunners = jobComposition.scheduled.filter(
-  (runner) => !nativeJobRunners.some((native) => native.name === runner.name),
-);
+const remainsInTypeScript = (runner: Readonly<{ name: string }>) =>
+  !nativeJobRunners.some((native) => nativeJobIncumbent(native.name) === runner.name);
+const scheduledJobRunners = jobComposition.scheduled.filter(remainsInTypeScript);
+const inventoryJobRunners = jobComposition["inventory-jobs"].filter(remainsInTypeScript);
 // Projection-group-level wake kill switch (WORKER_WAKE_DISABLED_PROJECTIONS):
 // disabled `<target-context>:<projection-name>` keys are removed from the wake
 // scheduler's hosted groups and marked disabled in the relay interest index,
@@ -877,7 +885,7 @@ const runnerGroups = [
   createRunnerGroup("projections", projectionRunners, config.projectionMaxConcurrentRunners),
   createRunnerGroup("operations", projectionOperationRunners, config.projectionOperations.runnerCount),
   createRunnerGroup("jobs", bulkJobRunners, config.jobMaxConcurrentRunners),
-  createRunnerGroup("inventory-jobs", inventoryImportJobRunners, config.inventoryImportBatchJobMaxConcurrentRunners),
+  createRunnerGroup("inventory-jobs", inventoryJobRunners, config.inventoryImportBatchJobMaxConcurrentRunners),
   createRunnerGroup("dispatch", dispatchRunners, config.dispatchMaxConcurrentRunners),
   createRunnerGroup("scheduled", scheduledJobRunners, config.scheduledMaxConcurrentRunners),
   // Apart from the scheduled lane: a native job can wait more than a minute for one of

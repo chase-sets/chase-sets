@@ -1425,9 +1425,9 @@ export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE =
 /**
  * Admits one pass at a time across the fleet of the jobs that can take a minute: those
  * that wait on another company's service (the notification dispatchers on a mail
- * provider, the label jobs on EasyPost, the search embeddings on Voyage) and Pricing's
- * long ones. They run beside the host's other passes, so that they hold back no
- * projection. The connection budget counts it as a second holder.
+ * provider, the label jobs on EasyPost, the search embeddings on Voyage) and the long
+ * ones. They run beside the host's other passes, so that they hold back no projection.
+ * The connection budget counts it as a second holder.
  */
 export const NOTIFICATION_DISPATCH_ADMISSION_LEASE = "projection-host-admission:notification-dispatch";
 /**

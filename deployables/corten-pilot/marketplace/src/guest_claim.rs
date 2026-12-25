@@ -264,13 +264,25 @@ async fn claim_with_link(
         _ => None,
     };
     let (t, p): (PaymentMsg, Pilot) = (req.t(), req.t());
-    let (status, title, says) = match error.status() {
-        Some(StatusCode::UNAUTHORIZED | StatusCode::BAD_REQUEST) => {
-            (StatusCode::UNAUTHORIZED, p.guest_claim_link_expired_title(), p.guest_claim_link_expired())
-        }
-        Some(StatusCode::TOO_MANY_REQUESTS) => {
-            (StatusCode::TOO_MANY_REQUESTS, p.guest_claim_link_rate_limited_title(), p.guest_claim_link_rate_limited())
-        }
+    let (status, title, says, next) = match error.status() {
+        Some(StatusCode::UNAUTHORIZED | StatusCode::BAD_REQUEST) if viewer.is_some() => (
+            StatusCode::UNAUTHORIZED,
+            p.guest_claim_link_expired_title(),
+            p.guest_claim_link_expired_account(),
+            views::NoticeNext::Purchases,
+        ),
+        Some(StatusCode::UNAUTHORIZED | StatusCode::BAD_REQUEST) => (
+            StatusCode::UNAUTHORIZED,
+            p.guest_claim_link_expired_title(),
+            p.guest_claim_link_expired(),
+            views::NoticeNext::SignIn,
+        ),
+        Some(StatusCode::TOO_MANY_REQUESTS) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            p.guest_claim_link_rate_limited_title(),
+            p.guest_claim_link_rate_limited(),
+            views::NoticeNext::Wait,
+        ),
         _ => return read_failed(req, viewer.as_ref(), error, None),
     };
     let head = html! { <meta name="robots" content="noindex"> };
@@ -278,7 +290,7 @@ async fn claim_with_link(
         status,
         html! {
             <Layout req={req} viewer={viewer.as_ref()} title={title} head={head}>
-                <views::PaymentNotice t={t} title={title} says={says} guest={true} />
+                <views::PaymentNotice t={t} p={p} title={title} says={says} next={next} />
             </Layout>
         },
     )

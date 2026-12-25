@@ -347,6 +347,9 @@ infrastructure/**/target
 !bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner/**/*.rs
 !bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner/**/Cargo.toml
 !bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner/**/Cargo.lock
+!bounded-contexts/inventory/features/channel-sku-links/api/channel-sku-rematch-runner/**/*.rs
+!bounded-contexts/inventory/features/channel-sku-links/api/channel-sku-rematch-runner/**/Cargo.toml
+!bounded-contexts/inventory/features/channel-sku-links/api/channel-sku-rematch-runner/**/Cargo.lock
 !bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner/**/*.rs
 !bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner/**/Cargo.toml
 !bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner/**/Cargo.lock
@@ -826,6 +829,7 @@ bounded-contexts/identity/features/shipping-addresses/read-model/shipping-addres
 bounded-contexts/identity/features/users/read-model/user-runner/**/target
 bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-projection/**/target
 bounded-contexts/inventory/features/channel-allocations/read-model/channel-allocation-runner/**/target
+bounded-contexts/inventory/features/channel-sku-links/api/channel-sku-rematch-runner/**/target
 bounded-contexts/inventory/features/hold-collisions/read-model/hold-collision-runner/**/target
 bounded-contexts/inventory/features/holds/read-model/hold-runner/**/target
 bounded-contexts/inventory/features/import-batches/api/import-retention-runner/**/target
