@@ -136,7 +136,9 @@ async function requestBatchWithRetry(input: VoyageRequestInput): Promise<Embeddi
     } catch (error) {
       const typed = toVoyageError(error);
       lastError = typed;
-      if (input.signal?.aborted || !typed.retryable || attempt === input.maxAttempts) {
+      // A wait longer than the backoff allows is the caller's to schedule, not to sit through here.
+      const askedToWaitTooLong = (typed.retryAfterMs ?? 0) > input.retryBackoffMaxMs;
+      if (input.signal?.aborted || !typed.retryable || askedToWaitTooLong || attempt === input.maxAttempts) {
         throw typed;
       }
       const exponential = Math.min(input.retryBackoffMaxMs, input.retryBackoffBaseMs * 2 ** Math.max(0, attempt - 1));

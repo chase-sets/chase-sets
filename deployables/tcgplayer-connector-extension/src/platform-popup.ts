@@ -1,4 +1,4 @@
-import { createStatusRelay, frameHeight, popupFrame } from "./platform-popup-view";
+import { createStatusRelay, frameHeight, popupFrame, readCatalog } from "./platform-popup-view";
 
 const popupFrameElement = document.querySelector<HTMLIFrameElement>("iframe");
 if (!popupFrameElement) throw new Error("platform-popup-frame-refused");
@@ -32,14 +32,7 @@ async function load() {
   } catch {
     seller = { ok: false };
   }
-  let catalog: unknown[];
-  try {
-    catalog = await Promise.all(
-      ["staging", "production"].map((environment) => chrome.runtime.sendMessage({ action: "status", environment })),
-    );
-  } catch {
-    catalog = [{ state: "unavailable" }, { state: "unavailable" }];
-  }
+  const catalog = await readCatalog((message) => chrome.runtime.sendMessage(message));
   relay.publish({ seller, catalog });
 }
 

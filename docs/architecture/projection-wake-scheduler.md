@@ -53,9 +53,9 @@ The effective reservation is observable: each loop's status (in `/internal/worke
 Before enabling an additional hot-path source context (registry `priorityLane: "hot"`) or raising lane throughput, walk the chain:
 
 1. **Worker loop:** `WORKER_WAKE_MAX_CONCURRENT_RUNNERS >= WORKER_WAKE_HOT_LANE_RUNNER_COUNT + 1`. Raise the hot lane runner count when the hot-lane queue age p95 alert (`platform-worker-wake-alerts`) fires or the wake-intent summary shows sustained queued hot intents with idle standard/bulk lanes; raise wake concurrency alongside it to keep the reservation real.
-2. **Worker database pool:** the sum of all runner group concurrencies (projections, operations, jobs, inventory import, dispatch, scheduled, wakes) must stay at or below `DATABASE_POOL_MAX`; the worker capacity assertion fails startup and the Terraform `worker_runner_capacity` check fails the plan otherwise. The renderer's `doksStagingWorkerEnvOverrides` sets staging pool `12` for four projection runners and wake concurrency `3`. Production runs wake concurrency `2` with `1`/`1`/`1` lane runners and a worker pool maximum of `8`; any production wake increase needs the Helm worker `DATABASE_POOL_MAX` (platform-worker base env in `infrastructure/helm/platform/runtime-values.json`) raised alongside it; the worker capacity assertion refuses startup otherwise.
+2. **Worker database pool:** the sum of all runner group concurrencies (projections, operations, jobs, inventory import, dispatch, scheduled, wakes) must stay at or below `DATABASE_POOL_MAX`; the worker capacity assertion fails startup otherwise. The renderer's `doksStagingWorkerEnvOverrides` sets staging pool `12` for four projection runners and wake concurrency `3`. Production runs wake concurrency `2` with `1`/`1`/`1` lane runners and a worker pool maximum of `8`; any production wake increase needs the Helm worker `DATABASE_POOL_MAX` (platform-worker base env in `infrastructure/helm/platform/runtime-values.json`) raised alongside it; the worker capacity assertion refuses startup otherwise.
 3. **Control-plane wake store:** every lane runner adds one claim query per poll interval plus claim/complete/fail traffic per intent against `platform_projection_wake_intents`; the registry's `wakeStoreLoadEstimate` for the new source context indicates expected intent volume. Watch the wake-intent summary (stale claims, oldest ages) after enabling.
-4. **Cluster connection budget and deployment overlap:** pool maxima, relay listener connections, and rolling-deploy doubling are modeled in the plan-time `wake_connection_budget` check; see `docs/architecture/push-wake-connection-budget.md` before changing pool sizes or instance counts.
+4. **Cluster connection budget and deployment overlap:** pool maxima, relay listener connections, and rolling-deploy doubling are computed by `scripts/staging-connection-envelope.mjs`, not by a Terraform check; see `docs/architecture/push-wake-connection-budget.md` before changing pool sizes or instance counts.
 
 Load-level proof that hot paths stay near real time under representative background backlog and relay reconnect bursts is owned by the SLO/load-proof work (#1237) in staging and production proof mode.
 
@@ -77,7 +77,7 @@ Variables other than those named above are unset in Helm in every environment; t
 | --- | --- | --- |
 | `WORKER_PROJECTION_WAKE_SCHEDULER_ENABLED` | `true` | Consumer-side kill switch for the wake scheduler runners. |
 | `WORKER_WAKE_PUSH_DISPATCH_ENABLED` | `true` | Enables push nudges and the wake-store listener in `deployables/platform-worker/src/main.ts`; disabling it leaves scheduler polling intact. |
-| `WORKER_WAKE_MAX_CONCURRENT_RUNNERS` | `2` (`3` in staging) | Concurrency budget for the `wakes` runner group (counted by the worker capacity assertion and the Terraform worker capacity check). Keep it at least the hot lane runner count + 1 so the hot-lane reservation is effective. |
+| `WORKER_WAKE_MAX_CONCURRENT_RUNNERS` | `2` (`3` in staging) | Concurrency budget for the `wakes` runner group (counted by the worker capacity assertion). Keep it at least the hot lane runner count + 1 so the hot-lane reservation is effective. |
 | `WORKER_WAKE_POLL_INTERVAL_MS` | `1000` | Poll cadence of the `wakes` runner group loop. |
 | `WORKER_WAKE_HOT_LANE_RUNNER_COUNT` | `1` | Hot lane runner instances; also the requested reserved-slot count for the wakes loop (clamped to wake concurrency - 1 while other lanes exist). |
 | `WORKER_WAKE_STANDARD_LANE_RUNNER_COUNT` | `1` (`2` in staging) | Standard lane runner instances. |
@@ -90,7 +90,7 @@ Variables other than those named above are unset in Helm in every environment; t
 | `WORKER_WAKE_MAX_ATTEMPTS` | `10` | Attempt budget before attempts-exhausted alerting. |
 | `WORK_SIGNAL_CLEANUP_INTERVAL_MS` | `60000` | Work-signal retention cleanup interval. |
 
-Staging and production share this contract; only scale values differ. The Terraform worker capacity check includes the wake concurrency so deployed concurrency cannot exceed the worker database pool.
+Staging and production share this contract; only scale values differ. The worker's startup capacity assertion includes the wake concurrency, so a worker whose concurrency exceeds its database pool does not start.
 
 ## Observability
 

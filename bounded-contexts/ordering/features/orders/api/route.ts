@@ -165,17 +165,6 @@ function parseAuthenticityCheckOptIn(value: unknown) {
   return { selected: true as const, quoteFingerprint };
 }
 
-function parseCheckoutReservations(value: unknown) {
-  return Array.isArray(value)
-    ? value.map((reservation: Record<string, unknown>) => ({
-        holdId: String(reservation.holdId ?? ""),
-        sellerAccountId: String(reservation.sellerAccountId ?? ""),
-        inventoryItemId: String(reservation.inventoryItemId ?? ""),
-        quantity: Number(reservation.quantity ?? 0),
-      }))
-    : [];
-}
-
 /**
  * Reads a request body without letting a malformed payload throw. An
  * unparseable body is indistinguishable from an invalid one: both are 400.
@@ -350,7 +339,6 @@ export function createAccountPurchaseOrderRoutes(services: OrderingOrderServices
           fulfillmentPreviewRevision:
             typeof body.fulfillmentPreviewRevision === "string" ? body.fulfillmentPreviewRevision : null,
           acknowledgedMaterialChanges: body.acknowledgedMaterialChanges === true,
-          checkoutReservations: parseCheckoutReservations(body.checkoutReservations),
           customerAccountIsGuest:
             !access.actor.permissions.includes("orders.manage") &&
             access.actor.permissions.includes("guest-checkout.manage"),

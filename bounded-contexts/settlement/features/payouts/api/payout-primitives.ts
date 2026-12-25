@@ -326,16 +326,15 @@ export function createPayoutPrimitives(
     return { changed: result.newEvents.length > 0, needsReview: false };
   }
 
-  async function getCommittedPayoutLedgerEntry(accountId: string, ledgerEntryId: LedgerEntryId) {
+  /** Finds the wallet's committed entries by ID, all from one read of its history. */
+  async function loadCommittedPayoutLedger(accountId: string) {
     const events = await readCompleteStream(deps.eventStore, {
       streamId: `settlement.wallet-${accountId}`,
     });
-    return (
-      events
-        .filter((event) => event.eventType === "settlement.wallet.ledger-entry-posted")
-        .map((event) => event.payload as PayoutWalletLedgerEntry)
-        .find((entry) => entry.ledgerEntryId === ledgerEntryId) ?? null
-    );
+    const entries = events
+      .filter((event) => event.eventType === "settlement.wallet.ledger-entry-posted")
+      .map((event) => event.payload as PayoutWalletLedgerEntry);
+    return (ledgerEntryId: LedgerEntryId) => entries.find((entry) => entry.ledgerEntryId === ledgerEntryId) ?? null;
   }
 
   /**
@@ -612,9 +611,10 @@ export function createPayoutPrimitives(
       result.cause === "transfer-refused" || result.cause === "payout-refused" ? result.cause : undefined;
     const cause = params.cause ?? keptRefusal;
     const transfer = await loadPayoutTransfer(result.payout);
+    const committedEntry = await loadCommittedPayoutLedger(payout.account_id);
     const awaitsCredit =
-      (await getCommittedPayoutLedgerEntry(payout.account_id, payoutDebitLedgerEntryId(payout.payout_id))) !== null &&
-      (await getCommittedPayoutLedgerEntry(payout.account_id, payoutReversalLedgerEntryId(payout.payout_id))) === null;
+      committedEntry(payoutDebitLedgerEntryId(payout.payout_id)) !== null &&
+      committedEntry(payoutReversalLedgerEntryId(payout.payout_id)) === null;
     const reviewReason = awaitsCredit
       ? await returnPayoutTransfer(result.payout, transfer, cause)
       : transfer.reference && !transfer.returned
@@ -648,9 +648,8 @@ export function createPayoutPrimitives(
       },
     ] as const;
     for (const reversal of reversals) {
-      const debitEntry = await getCommittedPayoutLedgerEntry(payout.account_id, reversal.debitLedgerEntryId);
-      const reversalEntry = await getCommittedPayoutLedgerEntry(payout.account_id, reversal.reversalLedgerEntryId);
-      if (!debitEntry || reversalEntry) {
+      const debitEntry = committedEntry(reversal.debitLedgerEntryId);
+      if (!debitEntry || committedEntry(reversal.reversalLedgerEntryId)) {
         continue;
       }
       const reversalAmount = normalizeMoneyAmount(debitEntry.amount ?? reversal.fallbackAmount, {
@@ -681,6 +680,9 @@ export function createPayoutPrimitives(
         if (!isDuplicateLedgerEntryError(error)) {
           throw error;
         }
+        // Another run posted this reversal after the ledger was read, and recording it is that run's work. If it
+        // stops before it records, the operation is missing from the record, but the money is returned once.
+        continue;
       }
       await recordOperation({
         kind: "payout-reversal-posted",

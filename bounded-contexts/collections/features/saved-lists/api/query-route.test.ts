@@ -4,10 +4,14 @@ import type { CollectionsApiEnv } from "../../../api";
 import { buildCollectionsApi } from "../../../api";
 import { SavedListQueryError } from "../read-model/queries";
 
-function appWithActor(readModels: Record<string, unknown>, accountId = "acc_owner") {
+function appWithActor(
+  readModels: Record<string, unknown>,
+  accountId = "acc_owner",
+  permissions: readonly string[] = ["accounts.view"],
+) {
   const root = new Hono<CollectionsApiEnv>();
   root.use("*", async (c, next) => {
-    c.set("actor", { accountId, permissions: [] });
+    c.set("actor", { accountId, permissions });
     await next();
   });
   root.route(
@@ -78,5 +82,18 @@ describe("Saved List query API", () => {
 
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: { code: "authentication_required" } });
+  });
+
+  it.each(["/saved-lists", "/saved-lists/svl_owned"])("requires accounts.view for %s", async (path) => {
+    const loadMyCollectionModule = vi.fn();
+    const loadDetail = vi.fn();
+    const app = appWithActor({ loadMyCollectionModule, loadDetail }, "acc_owner", ["orders.view"]);
+
+    const response = await app.request(path);
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: "authorization_forbidden" } });
+    expect(loadMyCollectionModule).not.toHaveBeenCalled();
+    expect(loadDetail).not.toHaveBeenCalled();
   });
 });

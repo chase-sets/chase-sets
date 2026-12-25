@@ -58,6 +58,13 @@ export type OperationsAttentionRuntimeReads = Readonly<{
   loadWakeStatus: () => Promise<{ generatedAt: string; wakeStore: WakeStoreStatus } | null>;
 }>;
 
+export type ListOrdersPastPaymentDeadline = (params: Readonly<{ deadlineBefore: string; limit: number }>) => Promise<
+  Readonly<{
+    items: readonly Readonly<{ order_id: string; display_reference: string; payment_deadline_at: string }>[];
+    total: number | "unknown";
+  }>
+>;
+
 export type PlatformOperationsHostPorts = Readonly<{
   providerConnectionsCrossContext?: ProviderConnectionsCrossContextPort;
   notificationOutbox?: NotificationOutbox;
@@ -97,6 +104,8 @@ export type PlatformOperationsHostPorts = Readonly<{
   payoutReviewHoldCrossContext?: PayoutReviewHoldCrossContextPort;
   /** Host-runtime projection and wake reads for the operations attention API. */
   operationsAttentionRuntimeReads?: OperationsAttentionRuntimeReads;
+  /** Ordering's read of unpaid orders held past their payment deadline, for the operations attention API. */
+  listOrdersPastPaymentDeadline?: ListOrdersPastPaymentDeadline;
 }>;
 
 export type PlatformOperationsServices = Readonly<{
@@ -122,6 +131,7 @@ export type PlatformOperationsServices = Readonly<{
   accountAppeals: AccountAppealRuntime;
   sellerComplianceCohorts: ReturnType<typeof createCohortEvaluationRuntime>;
   operationsAttentionRuntimeReads?: OperationsAttentionRuntimeReads;
+  listOrdersPastPaymentDeadline?: ListOrdersPastPaymentDeadline;
 }>;
 
 export function createPlatformOperationsServices(
@@ -262,5 +272,6 @@ export function createPlatformOperationsServices(
       historyReader: createPolicyHistoryReader({ pool, eventStore }),
     }),
     operationsAttentionRuntimeReads: ports.operationsAttentionRuntimeReads,
+    listOrdersPastPaymentDeadline: ports.listOrdersPastPaymentDeadline,
   };
 }

@@ -9,6 +9,7 @@ import {
   clearGuestCheckoutCookie,
   clearSessionCookie,
   getSafeReturnTo,
+  readCookie,
 } from "./http";
 
 describe("Auth same-site path caller matrix", () => {
@@ -105,6 +106,16 @@ function setCookieHeaders(write: (headers: Headers, request?: Request) => void) 
     return headers.getSetCookie();
   });
 }
+
+describe("auth cookie reading", () => {
+  it("treats a cookie whose value cannot be decoded as absent and keeps the others", () => {
+    const request = new Request("https://marketplace.example.test/sign-in", {
+      headers: { cookie: "other=%; chase_sets_session=ses%20a; chase_sets_account_selection=%E0%A4%A" },
+    });
+    expect(readCookie(request, "chase_sets_session")).toBe("ses a");
+    expect(readCookie(request, "chase_sets_account_selection")).toBeNull();
+  });
+});
 
 describe("auth cookie headers", () => {
   beforeEach(() => {

@@ -342,6 +342,20 @@ export async function loadSavedListDetail(
   };
 }
 
+/** Whether the read model shows this line id in a List other than `listId`. */
+export async function isSavedListLineInAnotherList(
+  db: PgQueryable,
+  input: Readonly<{ lineId: SavedListLineId; listId: SavedListId }>,
+): Promise<boolean> {
+  const result = await db.query(
+    `SELECT line_id FROM collections_saved_list_lines
+     WHERE line_id = $1 AND list_id <> $2
+     LIMIT 1`,
+    [input.lineId, input.listId],
+  );
+  return result.rows.length > 0;
+}
+
 export async function loadMyCollectionSavedListsModule(
   db: PgQueryable,
   input: SavedListSummaryQuery,
