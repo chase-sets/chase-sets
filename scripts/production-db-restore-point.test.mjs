@@ -110,7 +110,7 @@ describe("production database restore point", () => {
       {
         ...baseOptions,
         workflowRunId: "12346",
-        checkedAt: "2026-06-28T12:00:00.000Z",
+        checkedAt: "2026-06-28T11:30:00.000Z",
       },
       async (command, args) => {
         calls.push({ command, args });
@@ -126,7 +126,7 @@ describe("production database restore point", () => {
               id: "db-unhealthy-restore",
               name: `cs-prod-rp-${basePreMigrateStateFingerprint}-12340-1`,
               status: "forking",
-              createdAt: "2026-06-28T11:45:00Z",
+              createdAt: "2026-06-28T11:15:00Z",
             },
           ]),
         };
@@ -150,7 +150,7 @@ describe("production database restore point", () => {
         status: "reused",
         reused: true,
         reusedClusterId: "db-reused-restore",
-        freshnessHours: 6,
+        freshnessHours: 2,
       },
     });
   });
@@ -242,6 +242,26 @@ describe("production database restore point", () => {
         "--output",
         "json",
       ]);
+    });
+
+    it.each([
+      ["reuses a fork that is two hours old", "2026-06-28T11:30:00.000Z", "db-100"],
+      ["takes a new fork once the last one is older than two hours", "2026-06-28T11:30:01.000Z", "db-101"],
+    ])("%s", async (_case, checkedAt, expected) => {
+      const { run } = production(history([1576, "deployed"]));
+      await run("100", "2026-06-28T09:30:00.000Z");
+      const second = await run("101", checkedAt);
+      expect(second.record.restorePoint.clusterId).toBe(expected);
+    });
+
+    it.each([3, -1, Number.NaN])("refuses a reuse limit of %s hours", async (reuseFreshnessHours) => {
+      const { state, run } = production(history([1576, "deployed"]));
+      const result = await run("100", "2026-06-28T09:30:00.000Z", { reuseFreshnessHours });
+      expect(result.passesRestorePointGate).toBe(false);
+      expect(result.record.errors).toEqual([
+        "PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS must be from 0 to 2, so that cleanup cannot delete a fork its release still needs.",
+      ]);
+      expect(state.calls.filter(([command]) => command === "doctl")).toEqual([]);
     });
 
     it.each([
@@ -1141,7 +1161,7 @@ describe("production database restore point", () => {
       forkPollIntervalMs: 5_000,
       preflightPrefix: "cs-prod-rp-",
       preflightMinAgeHours: 6,
-      reuseFreshnessHours: 6,
+      reuseFreshnessHours: 2,
       preflightHoldNames: [],
     });
   });

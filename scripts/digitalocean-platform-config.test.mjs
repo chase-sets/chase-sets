@@ -23,6 +23,8 @@ import { listContextManifests } from "./lib/repo.mjs";
 import { GIT_LISTING_MAX_BUFFER } from "./lib/git-listing.mjs";
 import { classifyPlatformDeployRun, parsePlatformDeployIncidentOptions } from "./platform-deploy-incident.mjs";
 import { platformDeployRunScope, stagingRecoveryEvidence } from "./release-dispatch-contract.mjs";
+import { DEFAULT_MIN_AGE_HOURS } from "./production-db-restore-point-cleanup.mjs";
+import { DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS } from "./production-db-restore-point.mjs";
 import {
   assertNoDestructiveChanges,
   destructiveChangeApprovalFromText,
@@ -4665,6 +4667,27 @@ describe("DigitalOcean platform configuration", () => {
     );
     expect(platformProductionRestorePointCleanupWorkflow).toContain('--min-age-hours "$MIN_AGE_HOURS"');
     expect(platformProductionRestorePointCleanupWorkflow).toContain("PRODUCTION_DB_RESTORE_POINT_CLEANUP_HOLD_NAMES");
+  });
+
+  it("never reaps a reused restore point before its deploy job must have ended, plus an hour to hold it", () => {
+    const deploy = parse(platformProductionWorkflow).jobs["deploy-production"];
+    const sweep = deploy.steps.find((step) => step.name === "Clean up expired restore-point forks");
+    const cleanup = parse(platformProductionRestorePointCleanupWorkflow);
+    const scheduled = Object.values(cleanup.jobs)
+      .flatMap((job) => job.steps)
+      .find((step) => step.env?.MIN_AGE_HOURS);
+    const cleanupAges = [
+      DEFAULT_MIN_AGE_HOURS,
+      Number(/--min-age-hours (\d+) /.exec(sweep.run)[1]),
+      Number(cleanup.on.workflow_dispatch.inputs.min_age_hours.default),
+      Number(/\|\| '(\d+)' }}$/.exec(scheduled.env.MIN_AGE_HOURS)[1]),
+    ];
+    const latestNeed =
+      DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS * 60 + Number(deploy["timeout-minutes"]) + 60;
+    expect(latestNeed).toBeGreaterThan(60);
+    for (const hours of cleanupAges) {
+      expect(hours * 60).toBeGreaterThanOrEqual(latestNeed);
+    }
   });
 
   it("resets context data without disabling protection or replacing the managed staging cluster", () => {

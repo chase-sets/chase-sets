@@ -20,7 +20,9 @@ const execFile = promisify(execFileCallback);
 export const PRODUCTION_DB_RESTORE_POINT_VERSION = "production-db-restore-point/v1";
 export const DEFAULT_PRODUCTION_DB_RESTORE_POINT_FORK_TIMEOUT_MS = 75 * 60 * 1000;
 export const DEFAULT_PRODUCTION_DB_RESTORE_POINT_FORK_POLL_INTERVAL_MS = 30 * 1000;
-export const DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS = 6;
+// Also the most that may be asked for. A deploy job can need the fork it reused for up to three hours, and the cleanup
+// deletes forks at DEFAULT_MIN_AGE_HOURS. Two hours leaves the job its full time and an operator an hour to hold the fork.
+export const DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS = 2;
 
 const HELM_HISTORY_TIMEOUT_MS = 60 * 1000;
 const DATABASE_AVAILABLE_STATUSES = new Set(["online"]);
@@ -925,8 +927,10 @@ function validateOptions(options) {
     errors.push("PRODUCTION_DB_RESTORE_POINT_FORK_POLL_SECONDS must be greater than zero.");
   }
   const reuseFreshnessHours = options.reuseFreshnessHours ?? DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS;
-  if (!Number.isFinite(reuseFreshnessHours) || reuseFreshnessHours < 0) {
-    errors.push("PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS must be zero or greater.");
+  if (!(reuseFreshnessHours >= 0 && reuseFreshnessHours <= DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS)) {
+    errors.push(
+      `PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS must be from 0 to ${DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS}, so that cleanup cannot delete a fork its release still needs.`,
+    );
   }
   return errors;
 }
