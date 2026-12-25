@@ -113,8 +113,16 @@ describe("Pricing feature requests", () => {
     await expectRequest("POST", "/account/recommendations/refresh", {});
 
     fetch.mockResolvedValueOnce(Response.json(job, { status: 202 }));
-    expect(await api.applyRecommendations(recommendationIds)).toEqual(job);
-    await expectRequest("POST", "/account/recommendations/apply", { recommendationIds });
+    const approvedPrices = [
+      {
+        recommendationId: recommendation.id,
+        priceAmount: "17.99",
+        priceCurrencyCode: "USD",
+        currentPriceAmount: "20.00",
+      },
+    ];
+    expect(await api.applyRecommendations(approvedPrices)).toEqual(job);
+    await expectRequest("POST", "/account/recommendations/apply", { recommendationIds, approvedPrices });
 
     fetch.mockResolvedValueOnce(Response.json(job, { status: 202 }));
     expect(await api.dismissRecommendations(recommendationIds)).toEqual(job);
@@ -300,7 +308,9 @@ describe("Pricing authoring client", () => {
   });
   it("preserves category, budget and scope-preview reads", async () => {
     const { api, fetch, expectRequest } = createRecordingPricingClient();
-    const categories = [{ id: "cat_synthetic", name: "Synthetic", status: "active", listingCount: 1 }];
+    const categories = [
+      { id: "cat_synthetic", name: "Synthetic", status: "active", listingCount: 1, path: [], label: "Synthetic" },
+    ];
     const budget = { day: "2026-11-17", changesUsed: 0 };
     const body = { scope: dryRunBody.scope, excludedListingIds: ["listing_a"], replacingPolicyId: policy.policyId };
     const preview = { matching: 1, governed: 1, shadowedBy: [], takenFrom: [] };

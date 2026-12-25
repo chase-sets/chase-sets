@@ -3,7 +3,6 @@
 .form,
 .about,
 .field,
-.copies,
 .list {
   display: grid;
   align-content: start;
@@ -26,8 +25,7 @@
 }
 .intro,
 .about,
-.field,
-.copies {
+.field {
   gap: var(--space-1);
 }
 .back {
@@ -60,9 +58,13 @@
   border-radius: var(--radius-md);
   background: var(--color-warning-soft);
 }
+/* What is wrong with a count has the whole row to say it in, under the row. */
 .wrong {
+  grid-column: 1 / -1;
+  justify-self: end;
   color: var(--color-danger);
   font-size: 0.875rem;
+  text-align: end;
 }
 .find,
 .how {
@@ -84,14 +86,7 @@
 .words {
   flex-basis: 16rem;
 }
-.cost > summary,
-.kept > summary {
-  display: list-item;
-  align-content: center;
-  min-height: var(--control-height);
-  font-weight: 600;
-  cursor: pointer;
-}
+/* A cost is short, so its boxes do not stretch over the whole fold. */
 .cost .field {
   max-width: 16rem;
 }
@@ -104,10 +99,14 @@
   display: grid;
   grid-template-columns: 3rem minmax(0, 1fr) 5rem;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-1) var(--space-3);
   min-width: 0;
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--color-border);
+}
+/* The count's box is the row's last column. */
+.copies {
+  display: contents;
 }
 /* A card and what it costs, which can be a few words long. */
 .costed {
@@ -121,6 +120,9 @@
 }
 .kept .row {
   grid-template-columns: minmax(0, 1fr) 5rem;
+}
+.kept .row:last-child {
+  border-bottom: 0;
 }
 .picture {
   display: grid;
@@ -168,18 +170,22 @@
   align-items: center;
   gap: var(--space-3);
 }
-/* The one button that adds stays in reach under a long list, above a phone's bottom bar. */
+/* The one button that adds stays in reach under a long list, above a phone's bottom bar. It is a
+   panel of its own, so the rows that pass under it are not read as part of it. */
 .bar {
   position: sticky;
   bottom: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px));
   z-index: 1;
   display: flex;
   gap: var(--space-3);
-  padding: var(--space-3) 0;
-  background: var(--color-background);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
 }
-/* A field reached by keyboard is never under that bar. */
-.form :is(input, select, summary, a, .pager button) {
+/* A field reached by keyboard is never under that bar, nor a fold's title brought into view. */
+.form :is(input, select, summary, summary *, a, .pager button) {
   scroll-margin-block-end: calc(
     var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px) + var(--control-height) + 2 * var(--space-4)
   );

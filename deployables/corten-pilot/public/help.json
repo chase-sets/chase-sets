@@ -880,7 +880,7 @@
       "description": "What to do about a declined payment, a charge you do not recognize, a wrong or duplicate charge, and how payment issues are handled.",
       "audience": "buyer",
       "category": "buying",
-      "reviewed_at": "2026-07-13",
+      "reviewed_at": "2026-12-25",
       "href": "/help/buying/payment-problems",
       "headings": [
         {
@@ -1031,7 +1031,7 @@
           "content": [
             {
               "type": "text",
-              "value": "A payment problem asks you to attach the charge reference or the payment error you saw, plus a refund reference if your question is about a refund. Those details let support and the payment team trace the exact charge without a back-and-forth."
+              "value": "You can open a payment problem without a reference. After you open it, the case asks for the charge reference or the payment error you saw, or a refund reference if your question is about a refund. One of these is enough, and it helps support and the payment team trace the exact charge."
             }
           ]
         },
@@ -1462,7 +1462,7 @@
           "content": [
             {
               "type": "text",
-              "value": "Not yet. Trading is by invitation. You can join the waitlist to request early access, and invitations go out in numbered beta waves. Joining the waitlist does not guarantee an invitation, and no launch or wave dates are promised."
+              "value": "Not yet. Trading isn't open yet. When it opens, it starts by invitation. You can join the waitlist to request early access, and invitations go out in numbered beta waves. Joining the waitlist does not guarantee an invitation, and no launch or wave dates are promised."
             }
           ]
         },
@@ -1570,7 +1570,7 @@
           "content": [
             {
               "type": "text",
-              "value": "Checkout shows the shipping method, estimate, items from the same seller, and any earned shipping allowance before payment. Sellers buy USPS labels in-product with tracking attached automatically; "
+              "value": "Checkout shows the shipping method, estimate, items from the same seller, and any earned shipping allowance before payment. Sellers buy USPS labels in-product. Parcels get tracking automatically; low-value cards sent as letter mail have no tracking. "
             },
             {
               "type": "link",
@@ -3089,7 +3089,7 @@
       "description": "Use the review-first inventory import to bring stock into Chase Sets from a native CSV, understand seller-SKU resolution and quantity modes, and turn accepted rows into draft listings.",
       "audience": "seller",
       "category": "selling",
-      "reviewed_at": "2026-07-13",
+      "reviewed_at": "2026-12-25",
       "href": "/help/selling/inventory-csv-import",
       "headings": [
         {
@@ -3175,7 +3175,7 @@
             },
             {
               "type": "text",
-              "value": ". To move a TCGplayer or eBay export instead, use the provider profiles described in the "
+              "value": ". You can also upload a TCGplayer, eBay, Shopify, Whatnot, or CardTrader CSV by choosing that source on the same page. The "
             },
             {
               "type": "link",
@@ -3184,7 +3184,7 @@
             },
             {
               "type": "text",
-              "value": "; the review, SKU, and import behavior below is the same."
+              "value": " covers TCGplayer and eBay files; the review and import steps below are the same."
             }
           ]
         },
@@ -3252,19 +3252,19 @@
             [
               {
                 "type": "code",
-                "value": "storageLocation"
-              },
-              {
-                "type": "text",
-                "value": " — the visible name of an active storage location. "
-              },
-              {
-                "type": "code",
                 "value": "storageLocationId"
               },
               {
                 "type": "text",
-                "value": " is also accepted."
+                "value": " — the location's id, which the template and the inventory export fill in for you. You can use "
+              },
+              {
+                "type": "code",
+                "value": "storageLocation"
+              },
+              {
+                "type": "text",
+                "value": " with the visible name of an active storage location instead."
               }
             ],
             [
@@ -3314,7 +3314,7 @@
               },
               {
                 "type": "text",
-                "value": " (such as "
+                "value": " (three capital letters, such as "
               },
               {
                 "type": "code",
@@ -3323,6 +3323,24 @@
               {
                 "type": "text",
                 "value": ") — what you paid, when you want to track cost. Include both or neither."
+              }
+            ],
+            [
+              {
+                "type": "code",
+                "value": "acquisitionOccurredAt"
+              },
+              {
+                "type": "text",
+                "value": " — when you got the stock, if you want to record it. Use a date and time with a timezone, such as "
+              },
+              {
+                "type": "code",
+                "value": "2026-12-01T15:00:00Z"
+              },
+              {
+                "type": "text",
+                "value": "."
               }
             ],
             [
@@ -3366,7 +3384,15 @@
               },
               {
                 "type": "text",
-                "value": " — include all three when you want the import to create a draft listing."
+                "value": " — include all three when you want the import to create a draft listing. The cap cannot be more than "
+              },
+              {
+                "type": "code",
+                "value": "totalQuantity"
+              },
+              {
+                "type": "text",
+                "value": "."
               }
             ],
             [
@@ -3457,7 +3483,31 @@
             },
             {
               "type": "text",
-              "value": ". Seller SKUs are owned by Inventory and scoped to your account, so the same SKU text can safely map to different products for different sellers. Unknown or duplicate SKU mappings stay in import review rather than resolving to the wrong product."
+              "value": ". Seller SKUs are owned by Inventory and scoped to your account, so the same SKU text can safely map to different products for different sellers. Unknown or duplicate SKU mappings stay in import review rather than resolving to the wrong product. If a row also has a barcode in a "
+            },
+            {
+              "type": "code",
+              "value": "GTIN"
+            },
+            {
+              "type": "text",
+              "value": ", "
+            },
+            {
+              "type": "code",
+              "value": "UPC"
+            },
+            {
+              "type": "text",
+              "value": ", or "
+            },
+            {
+              "type": "code",
+              "value": "EAN"
+            },
+            {
+              "type": "text",
+              "value": " column, Chase Sets tries the barcode before the SKU."
             }
           ]
         },
@@ -3545,7 +3595,7 @@
               },
               {
                 "type": "text",
-                "value": " treats the number as a signed adjustment to existing stock."
+                "value": " treats the number as a signed adjustment to existing stock. It cannot be zero."
               }
             ],
             [
@@ -3555,7 +3605,7 @@
               },
               {
                 "type": "text",
-                "value": " treats the number as the exact count to sync to."
+                "value": " treats the number as the exact count to sync to. Zero is allowed."
               }
             ]
           ]
@@ -3632,6 +3682,15 @@
             {
               "type": "text",
               "value": " listing next to the inventory item. Rows with problems stay on the review page so you can fix a catalog or option choice and import them after that; they are never imported silently."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "value": "Finish an import within 24 hours of uploading the file. After that it expires, and you upload the file again."
             }
           ]
         },
@@ -4250,7 +4309,7 @@
       "description": "Move an existing TCGplayer or eBay CSV into Chase Sets, review the result, create draft listings, and reprice them in bulk without overstating what beta supports.",
       "audience": "seller",
       "category": "selling",
-      "reviewed_at": "2026-07-12",
+      "reviewed_at": "2026-12-25",
       "href": "/help/selling/seller-migration-tcgplayer-ebay",
       "headings": [
         {
@@ -4321,7 +4380,7 @@
           "content": [
             {
               "type": "text",
-              "value": "This is a beta on-ramp, not a promise of a one-click marketplace migration or a provider sync. The current importer accepts CSV files; it does not store your TCGplayer or eBay credentials or schedule later provider syncs."
+              "value": "This is a beta on-ramp, not a promise of a one-click marketplace migration or a provider sync. The CSV importer reads the file you upload; it does not store your TCGplayer or eBay credentials or schedule later provider syncs. Bulk reprice may not be available for your account yet."
             }
           ]
         },
@@ -4431,7 +4490,7 @@
               },
               {
                 "type": "text",
-                "value": ", and "
+                "value": ", "
               },
               {
                 "type": "code",
@@ -4439,7 +4498,15 @@
               },
               {
                 "type": "text",
-                "value": " when you want stock, condition, and a starting listing price carried into review."
+                "value": ", and "
+              },
+              {
+                "type": "code",
+                "value": "Currency"
+              },
+              {
+                "type": "text",
+                "value": ", so that stock, condition, and a starting listing price carry into review."
               }
             ],
             [
@@ -4550,6 +4617,72 @@
             {
               "type": "text",
               "value": " when present. When it is absent in a TCGplayer row, the source SKU is used as the account SKU candidate; keep your own SKU scheme stable if you plan to reprice by SKU later."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "value": "Every row with stock needs both a price and a currency. If your file has no "
+            },
+            {
+              "type": "code",
+              "value": "Currency"
+            },
+            {
+              "type": "text",
+              "value": " column, add one with a code such as "
+            },
+            {
+              "type": "code",
+              "value": "USD"
+            },
+            {
+              "type": "text",
+              "value": ". For a sold-out row with a quantity of 0, or a row that takes stock away, leave both the price and the currency blank. Rows that do not follow these rules stay in review and are not imported."
+            }
+          ]
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "value": "An unedited TCGplayer inventory and pricing export, with columns such as "
+            },
+            {
+              "type": "code",
+              "value": "TCGplayer Id"
+            },
+            {
+              "type": "text",
+              "value": ", "
+            },
+            {
+              "type": "code",
+              "value": "Total Quantity"
+            },
+            {
+              "type": "text",
+              "value": ", and "
+            },
+            {
+              "type": "code",
+              "value": "Add to Quantity"
+            },
+            {
+              "type": "text",
+              "value": ", is the exception. It is read for stock only, so it needs no currency and you can leave its prices as they are. Upload it with "
+            },
+            {
+              "type": "strong",
+              "value": "Replace stock"
+            },
+            {
+              "type": "text",
+              "value": ". Its prices are not carried into draft listings, and custom listings that have no TCGplayer SKU are skipped."
             }
           ]
         },
@@ -4702,6 +4835,23 @@
           ]
         },
         {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "value": "Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like "
+            },
+            {
+              "type": "code",
+              "value": "1.23E+11"
+            },
+            {
+              "type": "text",
+              "value": ". Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The price and currency rules are the same as for TCGplayer files: both for a row with stock, neither for a sold-out row."
+            }
+          ]
+        },
+        {
           "type": "heading",
           "level": 2,
           "id": "reprice-listings-in-bulk",
@@ -4727,7 +4877,7 @@
             },
             {
               "type": "text",
-              "value": ". Download its template or use a CSV with these headers: "
+              "value": ". If the page says bulk reprice is not available for your account yet, change prices on your listings instead. Otherwise, download its template or use a CSV with these headers: "
             },
             {
               "type": "code",
@@ -5470,7 +5620,7 @@
       "description": "One page for creators and press: what Chase Sets is, how access works, the draft Founders offer, live marketplace fees, and Order Protection.",
       "audience": "buyer",
       "category": "getting-started",
-      "reviewed_at": "2026-07-12",
+      "reviewed_at": "2026-12-25",
       "href": "/press",
       "headings": [
         {
@@ -5888,7 +6038,7 @@
             },
             {
               "type": "text",
-              "value": ". Chase Sets does not publish user or sales counts during prelaunch, so please do not cite traction numbers from third parties."
+              "value": ". Apart from a rounded waitlist count on the home page, Chase Sets does not publish user or sales counts during prelaunch, so please do not cite traction numbers from third parties."
             }
           ]
         }

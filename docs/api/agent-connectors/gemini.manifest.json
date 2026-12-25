@@ -90,6 +90,8 @@
     "payments.confirm-payment-method-setup",
     "payments.get-payment",
     "payments.get-refund-status",
+    "fulfillment.get-channel-shipping-preferences",
+    "fulfillment.update-channel-shipping-preferences",
     "fulfillment.list-shipments",
     "fulfillment.get-tracking",
     "fulfillment.purchase-label",

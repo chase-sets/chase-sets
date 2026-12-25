@@ -22,6 +22,7 @@ use crate::{
     text::{Pilot, ShipmentsMsg},
 };
 use platform::{
+    buttons::{outline, primary},
     search::{SearchBox, SearchGlyph},
     theme::gap_1,
     ui::{
@@ -137,7 +138,7 @@ pub fn PackingPage<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a st
                     title={t.pack_route_update_pending_title()}
                     description={t.pack_route_update_pending_description()}
                 />
-                <p class={Actions}><a class={Secondary} href={&back}>{t.packing_back()}</a></p>
+                <p class={Actions}><a class={outline()} href={&back}>{t.packing_back()}</a></p>
                 <div class={(Banner, Info)} role="status">
                     <p class={Strong}>{t.pack_route_update_pending_title()}</p>
                     <p class={Muted}>{t.pack_route_update_pending_description()}</p>
@@ -211,7 +212,7 @@ fn PackingView<'a>(
                     <h1 class={Title}>{t.packing_title()}</h1>
                     <p class={Muted}>{&description}</p>
                 </div>
-                <p class={Actions}><a class={Secondary} href={back}>{t.packing_back()}</a></p>
+                <p class={Actions}><a class={outline()} href={back}>{t.packing_back()}</a></p>
             </header>
             <KitSteps label={t.packing_title()} layout={StepsLayout::Row} steps={&steps} />
             <PackingStatus t={t} p={p} viewer={viewer} id={id} outcome={&screen.outcome} />
@@ -229,7 +230,7 @@ fn PackingView<'a>(
                         attempt={AttemptInput::FIELDS.attempt}
                         enabled={writes}
                     >
-                        <button type="submit" class={Primary}>{t.packing_start_packing()}</button>
+                        <button type="submit" class={primary()}>{t.packing_start_packing()}</button>
                     </WriteForm>
                 </div>
             }
@@ -245,7 +246,7 @@ fn PackingView<'a>(
                         <p class={Strong}>{t.packing_packed_title()}</p>
                         <p class={Muted}>{t.packing_packed_description()}</p>
                     </div>
-                    <a class={Primary} href={&shipment}>{t.packing_continue_to_label()}</a>
+                    <a class={primary()} href={&shipment}>{t.packing_continue_to_label()}</a>
                 </div>
             }
             <div class={Workstation}>
@@ -335,10 +336,10 @@ fn PackingStatus<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str,
                         <p class={Strong}>{p.packing_unconfirmed_title()}</p>
                         <p class={Muted}>{p.packing_unconfirmed()}</p>
                         <p class={Actions}>
-                            <a class={Secondary} href={&again}>{p.packing_check()}</a>
+                            <a class={outline()} href={&again}>{p.packing_check()}</a>
                             <button
                                 type="button"
-                                class={Secondary}
+                                class={outline()}
                                 hidden
                                 on:connect={handlers::reveal(target)}
                                 on:click={handlers::discard(account, id, attempt.as_str(), p.packing_discard_confirmation(), &page)}
@@ -447,7 +448,7 @@ fn Scan<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, screen: 
                             aria-describedby="packing-scan-note packing-scan-feedback"
                         >
                     </span>
-                    <button type="submit" class={Primary}>{t.packing_scan_confirm()}</button>
+                    <button type="submit" class={primary()}>{t.packing_scan_confirm()}</button>
                 </div>
             </WriteForm>
             <p
@@ -614,7 +615,7 @@ fn Footer<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, s: &'a
             <WriteForm p={p} viewer={viewer} id={id} action={&action} attempt={f.attempt} enabled={enabled}>
                 <div class={FooterRow}>
                     <a
-                        class={Secondary}
+                        class={outline()}
                         href={&slip}
                         target="_blank"
                         rel="noopener"
@@ -635,7 +636,7 @@ fn Footer<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str, s: &'a
                             value={s.package_count.unwrap_or(1)}
                         >
                     </label>
-                    <button type="submit" class={Primary} disabled={!all} aria-describedby="packing-finish-note">
+                    <button type="submit" class={primary()} disabled={!all} aria-describedby="packing-finish-note">
                         {t.packing_complete_packing()}
                     </button>
                 </div>
@@ -695,7 +696,7 @@ fn Details<'a>(t: ShipmentsMsg, p: Pilot, s: &'a ShipmentDetail) -> impl Render 
             </div>
             <div class={Card}>
                 <a
-                    class={Secondary}
+                    class={outline()}
                     href={&slip}
                     target="_blank"
                     rel="noopener"
@@ -722,7 +723,7 @@ pub fn ShipmentPending(t: ShipmentsMsg) -> impl Render {
                 title={t.pack_route_update_pending_title()}
                 description={t.pack_route_update_pending_description()}
             />
-            <p class={Actions}><a class={Secondary} href={&back}>{t.packing_back()}</a></p>
+            <p class={Actions}><a class={outline()} href={&back}>{t.packing_back()}</a></p>
         </div>
     }
 }

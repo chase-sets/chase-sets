@@ -15,10 +15,10 @@ import type { RepricingPolicyState } from "../domain/domain";
 import type { RepricingHaltState } from "../domain/halt";
 import type {
   RepricingAuthoringPrerequisites,
+  RepricingCategory,
   RepricingScopePreview,
   RepricingScopePreviewInput,
   getRepricingBudget,
-  listRepricingCategories,
 } from "../read-model/controls";
 import { parseConfigurationResponse } from "./configuration-response";
 
@@ -70,7 +70,7 @@ export function createRepricingPoliciesClient(policies: HonoClientResource, head
     async getRepricingAuthoringPrerequisites(): Promise<RepricingAuthoringPrerequisites> {
       return parseJsonResponse(await policies["authoring-prerequisites"].$get({ header: headers }));
     },
-    async listRepricingCategories(): Promise<Awaited<ReturnType<typeof listRepricingCategories>>> {
+    async listRepricingCategories(): Promise<readonly RepricingCategory[]> {
       return parseJsonResponse(await policies.categories.$get({ header: headers }));
     },
     async previewRepricingScope(body: Omit<RepricingScopePreviewInput, "accountId">): Promise<RepricingScopePreview> {

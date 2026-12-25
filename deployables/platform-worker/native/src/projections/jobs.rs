@@ -5,10 +5,14 @@
 use crate::{dispatchers, durable_jobs, retention, work_signals};
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
 use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
+use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
 use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
+use chase_sets_discovery_embedding_enrichment_runner::postgres as search_embeddings;
+use chase_sets_discovery_google_shopping_sync_runner::postgres as google_shopping;
 use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
 use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
 use chase_sets_inventory_channel_sku_rematch_runner::postgres as sku_rematch;
+use chase_sets_marketplace_managed_offer_work_runner::postgres as managed_offers;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
@@ -86,6 +90,8 @@ jobs! {
     "marketplace.review-opportunity-reminder-sweep" => reviews::run_reminders, Reminders;
     "marketplace.review-opportunity-publication" => opportunities::run_publication, Publication;
     "marketplace.review-opportunity-backfill" => opportunities::run_backfill, Backfill;
+    "marketplace.managed-offer-work" => managed_offers::run_work, ManagedOfferWork, FURTHER;
+    "marketplace.managed-offer-recovery" => managed_offers::run_recovery, ManagedOfferRecovery;
     "settlement.spend-hold-sweep" => wallets::run_spend_holds, SpendHolds;
     "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds;
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;
@@ -103,9 +109,15 @@ jobs! {
     "platform-operations.seller-compliance-cohort-sweep" => cohorts::run_cohort_sweep, CohortSweep;
     "fulfillment.return-shipment-deadline-sweep" => return_labels::run_deadline_sweep, DeadlineSweep;
     "fulfillment.return-label-purchase-reconciliation" => return_labels::run_purchase_reconciliation, PurchaseReconciliation;
+    "fulfillment.support-return-labels" => return_labels::run_support_labels, SupportLabels;
     "fulfillment.postage-label-void-reconciliation" => postage::run_label_voids, LabelVoids, FURTHER;
+    "fulfillment.postage-operation-reconciliation" => postage::run_postage_operations, PostageOperations;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
     "channels.ebay-account-deletion-receipt-expiry" => ebay_receipts::run_receipt_expiry, ReceiptExpiry;
+    "discovery.search-embedding-enrichment" => search_embeddings::run_enrichment, Enrichment;
+    "discovery.google-shopping-maintenance" => google_shopping::run_maintenance, Maintenance;
+    "discovery.google-shopping-diagnostics" => google_shopping::run_diagnostics, Diagnostics;
+    "channels-order-fulfillment-observations" => order_observations::run_order_observations, OrderObservations;
     "inventory.channel-sku-rematch" => sku_rematch::run_channel_sku_rematch, ChannelSkuRematch;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
@@ -139,11 +151,43 @@ pub const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
 pub const POSTAL: &[&str] = &[
     "fulfillment.return-shipment-deadline-sweep",
     "fulfillment.return-label-purchase-reconciliation",
+    "fulfillment.support-return-labels",
     "fulfillment.postage-label-void-reconciliation",
+    "fulfillment.postage-operation-reconciliation",
 ];
 pub const EASYPOST_KEY: &str = "NATIVE_EASYPOST_API_KEY";
 pub const EASYPOST_MODE: &str = "NATIVE_EASYPOST_MODE";
 pub const EASYPOST_BASE: &str = "NATIVE_EASYPOST_API_BASE_URL";
+
+/// The job that asks Voyage. The worker names its account with it, and how it asks
+/// (`VOYAGE`), before its first pass.
+pub const EMBEDDING: &str = "discovery.search-embedding-enrichment";
+/// The key, the model and then whole numbers: the texts of a batch, the time one request
+/// may take, the requests one batch may take, and the first and longest wait between them.
+pub const VOYAGE: [&str; 7] = [
+    "NATIVE_VOYAGE_API_KEY",
+    "NATIVE_VOYAGE_MODEL",
+    "NATIVE_VOYAGE_BATCH_SIZE",
+    "NATIVE_VOYAGE_TIMEOUT_MS",
+    "NATIVE_VOYAGE_MAX_ATTEMPTS",
+    "NATIVE_VOYAGE_RETRY_BACKOFF_BASE_MS",
+    "NATIVE_VOYAGE_RETRY_BACKOFF_MAX_MS",
+];
+
+/// The jobs that queue work for Google, and reach no service themselves. The worker says
+/// with either what they queue (`GOOGLE_SHOPPING`), before their first pass.
+pub const QUEUING: &[&str] = &[
+    "discovery.google-shopping-maintenance",
+    "discovery.google-shopping-diagnostics",
+];
+/// Whether the work is to be sent, `live` or `dry-run`, and then numbers as the worker has
+/// them: a sync's listings, the days until Google hears of one again, and a question's rows.
+pub const GOOGLE_SHOPPING: [&str; 4] = [
+    "NATIVE_GOOGLE_SHOPPING_MODE",
+    "NATIVE_GOOGLE_SHOPPING_MAINTENANCE_BATCH_SIZE",
+    "NATIVE_GOOGLE_SHOPPING_REFRESH_WINDOW_DAYS",
+    "NATIVE_GOOGLE_SHOPPING_DIAGNOSTICS_BATCH_SIZE",
+];
 
 /// Whether a job sends notifications. The worker says with one how it sends email
 /// (`EMAIL_PROVIDER`: `noop` for not at all, or `amazon-ses` with every one of
@@ -186,6 +230,17 @@ pub fn interval(text: &str) -> Option<i32> {
     text.parse()
         .ok()
         .filter(|ms: &i32| *ms > 0 && ms.to_string() == text)
+}
+
+/// A whole number of anything else, written the same way.
+pub fn whole(text: &str) -> Option<u32> {
+    interval(text)?.try_into().ok()
+}
+
+/// A positive number as the worker writes it, which may have a fraction.
+pub fn number(text: &str) -> Option<f64> {
+    let number = text.parse().ok();
+    number.filter(|n: &f64| n.is_finite() && *n > 0.0)
 }
 
 /// Each registered job is well formed and named apart from the others, in its

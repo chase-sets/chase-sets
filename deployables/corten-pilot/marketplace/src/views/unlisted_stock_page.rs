@@ -433,36 +433,65 @@ fn Rows<'a>(p: Pilot, screen: &'a StockScreen) -> impl Render {
         StockView::LeftOut if editable => Some(p.unlisted_stock_left_out_hint()),
         _ => None,
     };
+    // Where every price shown came the same way, that is said once, not under each of them.
+    let shared = match screen.items.as_slice() {
+        [first, rest @ ..] if !rest.is_empty() => {
+            price_basis(first).filter(|shared| rest.iter().all(|item| price_basis(item) == Some(*shared)))
+        }
+        _ => None,
+    };
+    let all = shared.map(|shared| match shared {
+        Basis::Rules => p.unlisted_stock_basis_all_rules(),
+        Basis::Market => p.unlisted_stock_basis_all_market(),
+        Basis::Seller => p.unlisted_stock_basis_all_seller(),
+    });
     html! {
         if let Some(hint) = hint { <p class={Muted}>{hint}</p> }
+        if let Some(all) = all { <p class={Muted} data-price-basis>{all}</p> }
         <ul class={List}>
             for (at, item) in screen.items.iter().enumerate() {
-                <ItemRow p={p} screen={screen} item={item} at={at} />
+                <ItemRow p={p} screen={screen} item={item} at={at} own_basis={all.is_none()} />
             }
         </ul>
     }
 }
 
+/// How an item's price was reached.
+#[derive(Clone, Copy, PartialEq)]
+enum Basis {
+    Rules,
+    Market,
+    Seller,
+}
+
+fn price_basis(item: &UnlistedItem) -> Option<Basis> {
+    match item.price_basis.as_deref() {
+        Some("rules") => Some(Basis::Rules),
+        Some("market") => Some(Basis::Market),
+        Some("seller") if item.price_amount.is_some() => Some(Basis::Seller),
+        _ => None,
+    }
+}
+
 #[component(css = UnlistedStockPage)]
-fn ItemRow<'a>(p: Pilot, screen: &'a StockScreen, item: &'a UnlistedItem, at: usize) -> impl Render {
+fn ItemRow<'a>(p: Pilot, screen: &'a StockScreen, item: &'a UnlistedItem, at: usize, own_basis: bool) -> impl Render {
     let name = item.title.as_deref().unwrap_or(p.unlisted_stock_untitled());
     let about =
         item.subtitle.as_deref().into_iter().chain(options(item.product_summary.as_deref())).collect::<Vec<_>>().join(" \u{b7} ");
-    let basis = match item.price_basis.as_deref() {
-        Some("rules") => Some(p.unlisted_stock_basis_rules()),
-        Some("market") => Some(p.unlisted_stock_basis_market()),
-        Some("seller") if item.price_amount.is_some() => Some(p.unlisted_stock_basis_seller()),
-        _ => None,
-    };
+    let basis = price_basis(item).filter(|_| own_basis).map(|basis| match basis {
+        Basis::Rules => p.unlisted_stock_basis_rules(),
+        Basis::Market => p.unlisted_stock_basis_market(),
+        Basis::Seller => p.unlisted_stock_basis_seller(),
+    });
     html! {
         <li class={Listing}>
             <div class={About}>
                 <h3 class={Name}>{name}</h3>
                 if !about.is_empty() { <p class={Muted}>{about}</p> }
-                <p class={Muted}>{p.unlisted_stock_quantity(item.quantity)}</p>
-                if let Some(code) = &item.reason { <p>{reason(p, code, item.listing_id.is_some())}</p> }
+                <p class={(Muted, Count)}>{p.unlisted_stock_quantity(item.quantity)}</p>
+                if let Some(code) = &item.reason { <p class={Why}>{reason(p, code, item.listing_id.is_some())}</p> }
                 if screen.view == StockView::NotListed {
-                    <p>
+                    <p class={Why}>
                         if let Some(id) = &item.listing_id {
                             <a href={url::SellerListing { id, place: Default::default() }}>{p.unlisted_stock_finish()}</a>
                         } else {

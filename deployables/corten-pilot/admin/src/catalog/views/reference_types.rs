@@ -166,7 +166,7 @@ pub fn ref_type_page<'a>(
         (t.ref_type_description(), ref_type.description.clone().filter(|d| !d.is_empty()).unwrap_or_else(dash)),
         (t.ref_type_attribute_keys(), if keys.is_empty() { dash() } else { keys }),
         (t.ref_type_status(), ref_type.status.clone()),
-        (t.ref_type_updated(), ref_type.updated_at.clone()),
+        (t.ref_type_updated(), super::when(t, &ref_type.updated_at)),
     ];
     let list = url::RefTypes::default().href();
     let (edit_action, lifecycle_action) = (url::RefTypeEdit { id }.href(), url::RefTypeLifecycle { id }.href());

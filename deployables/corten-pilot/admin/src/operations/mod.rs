@@ -108,6 +108,7 @@ pub fn open_href(link: &DeepLink) -> Option<String> {
     // A page the pilot serves opens here.
     let own = crate::support::feedback::serves(&path)
         .or_else(|| crate::support::requests::serves(&path))
+        .or_else(|| crate::support::serves(&path))
         .or_else(|| crate::reported::serves(&path))
         .or_else(|| crate::projections::serves(&path));
     if let Some(own) = own {

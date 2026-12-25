@@ -120,6 +120,8 @@ export type SellListLineConfirmationOutcome = Readonly<{
   references?: Readonly<{
     offerIds?: readonly string[];
     listingId?: string | null;
+    /** The acceptance batch these Offers belong to, when the sale ended before every Offer in it was accepted. */
+    unfinishedOfferBatchId?: string;
   }>;
 }>;
 
@@ -371,7 +373,10 @@ export const decideCheckoutSellList: AggregateDecider<
     }
     case "ConfirmSellListCheckout":
       assert(state.sellerAccountId !== null, "Sell list has not been initialized.");
-      assert(state.lines.length > 0, "Sell list must contain at least one line.");
+      // A sold line may already have left the list, so the sale is recorded without one.
+      const soldSomething =
+        command.handoffSummary.acceptedOfferCount + command.handoffSummary.publishedListingCount > 0;
+      assert(state.lines.length > 0 || soldSomething, "Sell list must contain at least one line.");
       assert(!state.confirmationIds.includes(command.confirmationId), "Sell List checkout is already confirmed.");
       const completedLineIds = normalizeCompletedLineIds(state, command.completedLineIds);
       const remainingLineQuantities = normalizeRemainingLineQuantities(
@@ -380,7 +385,7 @@ export const decideCheckoutSellList: AggregateDecider<
         command.remainingLineQuantities,
       );
       assert(
-        completedLineIds.length > 0 || remainingLineQuantities.length > 0,
+        completedLineIds.length > 0 || remainingLineQuantities.length > 0 || soldSomething,
         "Sell list checkout must confirm or partially keep at least one line.",
       );
       return [

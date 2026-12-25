@@ -1,5 +1,5 @@
 use corten::{prelude::*, view::AttrValue};
-use platform::ui::table::TableLayout;
+use platform::ui::table::{CellLabel, TableLayout};
 
 use super::{
     Draft, StatusPill,
@@ -14,6 +14,7 @@ use crate::{
         url,
     },
     text::{Cat, Pilot},
+    views::small,
 };
 
 /// A record's page: breadcrumbs back to its list, its name, and what follows.
@@ -94,21 +95,23 @@ pub fn LifecycleForm<'a, I: Id + AttrValue + Copy>(
                 if step.confirm {
                     let dialog = super::id_with(&id, &format!("-{}", step.action));
                     let title = t.lifecycle_confirm_action_title(step.label).to_string();
-                    <button type="button" class={(Small, Danger)} command="show-modal" commandfor={&dialog}>{step.label}</button>
+                    <button type="button" class={small::destructive()} command="show-modal" commandfor={&dialog}>
+                        {step.label}
+                    </button>
                     <dialog class={Confirm} id={&dialog} role="alertdialog" aria-label={&title}>
                         <h3>{&title}</h3>
                         <p>{t.lifecycle_confirm_action_description(step.label.to_lowercase())}</p>
                         <div class={Buttons}>
-                            <button type="button" class={(Small, Secondary)} command="close" commandfor={&dialog}>
+                            <button type="button" class={small::outline()} command="close" commandfor={&dialog}>
                                 {t.lifecycle_cancel()}
                             </button>
-                            <button type="submit" class={(Small, Danger)} name={f.action} value={step.action}>
+                            <button type="submit" class={small::destructive()} name={f.action} value={step.action}>
                                 {step.label}
                             </button>
                         </div>
                     </dialog>
                 } else {
-                    <button type="submit" class={Small} name={f.action} value={step.action}>{step.label}</button>
+                    <button type="submit" class={small::primary()} name={f.action} value={step.action}>{step.label}</button>
                 }
             }
         </form>
@@ -130,12 +133,12 @@ pub fn OptionLifecycleForm<'a, I: Id + AttrValue + Copy>(
             {errors.form_message()}
             <input type="hidden" name={f.status} value={status}>
             if status == "active" {
-                <button type="submit" class={(Small, Secondary)} name={f.action} value="deprecate">
+                <button type="submit" class={small::outline()} name={f.action} value="deprecate">
                     {t.dimension_deprecate_2()}
                 </button>
             }
             if status == "deprecated" {
-                <button type="submit" class={(Small, Secondary)} name={f.action} value="reactivate">
+                <button type="submit" class={small::outline()} name={f.action} value="reactivate">
                     {t.dimension_reactivate()}
                 </button>
             }
@@ -150,7 +153,7 @@ pub fn RemoveForm<'a, I: Id + AttrValue + Copy>(id: I, action: &'a str, label: &
     html! {
         <form class={Inline} id={id} method="post" action={action} data-patch>
             {errors.form_message()}
-            <button type="submit" class={(Small, Danger)}>{label}</button>
+            <button type="submit" class={small::destructive()}>{label}</button>
         </form>
     }
 }
@@ -166,7 +169,7 @@ pub fn Opener<'a>(action: &'a str, after_write: Option<&'a str>, label: &'a str)
             if let Some(after_write) = after_write {
                 <input type="hidden" name={f.after_write} value={after_write}>
             }
-            <button type="submit" class={Small}>{label}</button>
+            <button type="submit" class={small::primary()}>{label}</button>
         </form>
     }
 }
@@ -193,7 +196,7 @@ pub fn OptionTable<'a>(
         if dimension.options.is_empty() {
             <Empty title={t.dimension_no_options()} description={t.dimension_add_an_option_to_this_dimension()} />
         } else {
-            <Table label={&label} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={&label} head={&head} all={None} layout={TableLayout::Stack}>
                 for option in &dimension.options {
                     <OptionRow t={t} dimension={dimension} option={option} refused={refused} />
                 }
@@ -256,12 +259,28 @@ pub fn OptionRow<'a>(
     let dash = "\u{2014}";
     html! {
         <tr>
-            <td>{&option.code}</td>
-            <td>{if option.label.is_empty() { dash } else { &option.label }}</td>
-            <td>{option.numeric_value.map(|n| n.to_string()).unwrap_or_else(|| dash.to_owned())}</td>
-            <td>{option.display_order}</td>
-            <td><StatusPill status={&option.status} toned={false} /></td>
             <td>
+                <CellLabel>{t.dimension_code()}</CellLabel>
+                {&option.code}
+            </td>
+            <td>
+                <CellLabel>{t.dimension_label()}</CellLabel>
+                {if option.label.is_empty() { dash } else { &option.label }}
+            </td>
+            <td>
+                <CellLabel>{t.dimension_numeric_value()}</CellLabel>
+                {option.numeric_value.map(|n| n.to_string()).unwrap_or_else(|| dash.to_owned())}
+            </td>
+            <td>
+                <CellLabel>{t.dimension_order()}</CellLabel>
+                {option.display_order}
+            </td>
+            <td>
+                <CellLabel>{t.dimension_status()}</CellLabel>
+                <StatusPill status={&option.status} toned={false} />
+            </td>
+            <td>
+                <CellLabel>{t.dimension_actions()}</CellLabel>
                 <div class={RowActions}>
                     if dimension.dimension.status != "archived" {
                         <Trigger dialog={&dialog} label={t.dimension_edit_2()} secondary />

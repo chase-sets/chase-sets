@@ -1,14 +1,31 @@
 use corten::prelude::*;
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
+
+/// The kit's Badge for a status or a tag, tinted with its tone. Neutral is tinted too: outlined, it
+/// would stand out more than the critical one beside it.
+pub const fn toned(tone: BadgeTone) -> Badge {
+    Badge { tone, emphasis: BadgeEmphasis::Soft }
+}
+
+/// `toned`, for a page that names its tones in words (its `data-tone`, or a component's argument).
+pub fn toned_by_name(tone: &str) -> Badge {
+    toned(match tone {
+        "good" | "success" => BadgeTone::Success,
+        "warn" | "warning" => BadgeTone::Warning,
+        "bad" | "danger" => BadgeTone::Destructive,
+        "info" => BadgeTone::Info,
+        _ => BadgeTone::Neutral,
+    })
+}
 
 /// A policy's status, toned as admin-web tones it: active is success, retired neutral, any
-/// other status (a draft) a warning. (Not `Badge`: the UI kit's `Badge` would share its style
-/// symbol, and only the Linux link fails, todd-skelton/corten#570.)
-#[component(css)]
+/// other status (a draft) a warning.
+#[component]
 pub fn StatusBadge<'a>(status: &'a str) -> impl Render {
     let tone = match status {
-        "active" => Success,
-        "retired" => Neutral,
-        _ => Warning,
+        "active" => BadgeTone::Success,
+        "retired" => BadgeTone::Neutral,
+        _ => BadgeTone::Warning,
     };
-    html! { <span class={(Pill, tone)}>{status}</span> }
+    html! { <span class={toned(tone)}>{status}</span> }
 }

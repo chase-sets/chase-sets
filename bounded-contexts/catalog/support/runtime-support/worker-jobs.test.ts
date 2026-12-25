@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { composeWorkerJobs } from "@chase-sets/platform-runtime/worker-jobs";
 import { contextManifest, module as catalog } from "../../index";
+import {
+  DISPLAY_IDENTITY_SOURCE_PROJECTIONS,
+  resolveCatalogItemDisplayIdentity,
+} from "../../features/catalog-items/read-model/display-identity";
 import { readCatalogDurableWorkflowStatuses } from "./worker-jobs";
 
 const JOB_ID = "catalog.display-identity-recompute";
@@ -13,7 +17,17 @@ const health = {
   oldestPendingAt: "2026-12-24 12:00:00+00",
   latestFailureMessage: null as string | null,
 };
-const batch = { selected: 3, processed: 2, changed: 1, unchanged: 1, missing: 1, failed: 0, newFailures: 0 };
+const batch = {
+  selected: 3,
+  processed: 2,
+  changed: 1,
+  unchanged: 1,
+  missing: 1,
+  postponed: 0,
+  failed: 0,
+  newFailures: 0,
+};
+const nothingDone = { ...batch, processed: 0, changed: 0, unchanged: 0, missing: 0 };
 const currentProjection = {
   projectionName: "catalog-item-projection",
   targetContextName: "catalog",
@@ -23,6 +37,10 @@ const currentProjection = {
   outstandingEventCount: "0",
   blockedStreamCount: 0,
 };
+const currentProjections = DISPLAY_IDENTITY_SOURCE_PROJECTIONS.map((projectionName) => ({
+  ...currentProjection,
+  projectionName: projectionName as string,
+}));
 
 function setup(
   options: Readonly<{
@@ -35,7 +53,13 @@ function setup(
   type Input = Parameters<typeof catalog.workerJobFactories.createCatalogDisplayIdentityRecomputeRunners>[0] &
     Parameters<typeof catalog.workerJobFactories.createCatalogProviderScopeRefreshRunners>[0] &
     Parameters<typeof catalog.workerJobFactories.createCatalogBulkJobRunners>[0];
-  const process = vi.fn(async () => options.batch ?? batch);
+  const claimedPasses = vi.fn();
+  const process = vi.fn(async (_context: unknown, pass: { sourcesAreCurrent: () => Promise<boolean> }) => {
+    if (!(await pass.sourcesAreCurrent())) return nothingDone;
+    claimedPasses();
+    return options.batch ?? batch;
+  });
+  let projections = options.projections ?? currentProjections;
   const recordScheduledRunnerCompleted = vi.fn(async () => undefined);
   const claimScheduledRunner = vi.fn(async () => true);
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
@@ -47,12 +71,12 @@ function setup(
       },
     },
   };
-  const projectionGroups = (options.projections ?? [currentProjection]).map((status) => ({
+  const projectionGroups = projections.map((status, index) => ({
     projectionName: status.projectionName,
     targetContextName: status.targetContextName,
     subscriptionRunners: [],
-    refreshStatus: async () => status,
-    getStatus: () => status,
+    refreshStatus: async () => projections[index],
+    getStatus: () => projections[index],
   }));
   const input = {
     services,
@@ -66,7 +90,23 @@ function setup(
   } as unknown as Input;
   const runnerFor = (profile: "landing" | "proof" | "public") =>
     composeWorkerJobs([entry], input, profile).scheduled.find(({ name }) => name === JOB_ID);
-  return { runnerFor, process, claimScheduledRunner, recordScheduledRunnerCompleted, logger, services };
+  const setProjections = (next: readonly (typeof currentProjection)[]) => {
+    projections = next;
+  };
+  const readStatus = async () =>
+    (await Promise.all(readCatalogDurableWorkflowStatuses(services.catalog))).find(
+      (status) => status?.workflowName === JOB_ID,
+    )?.summary;
+  return {
+    runnerFor,
+    process,
+    claimedPasses,
+    setProjections,
+    readStatus,
+    claimScheduledRunner,
+    recordScheduledRunnerCompleted,
+    logger,
+  };
 }
 
 describe("Catalog display identity recompute job", () => {
@@ -81,11 +121,12 @@ describe("Catalog display identity recompute job", () => {
     expect(job.process).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tenantId: "tnt_identity" }), {
       limit: 50,
       maxDurationMs: 5_000,
+      sourcesAreCurrent: expect.any(Function),
     });
     expect(job.logger.info).toHaveBeenLastCalledWith("Catalog display identity recompute sweep completed.", {
       type: JOB_ID,
       result: batch,
-      health,
+      health: { ...health, held: null },
     });
     expect(job.recordScheduledRunnerCompleted).toHaveBeenCalledWith({ runnerName: JOB_ID });
   });
@@ -93,56 +134,134 @@ describe("Catalog display identity recompute job", () => {
   it("logs the queue once, before the first pass changes it", async () => {
     const job = setup();
     const runner = job.runnerFor("proof")!;
-    job.process.mockImplementationOnce(async () => {
+    job.claimedPasses.mockImplementationOnce(() => {
       expect(job.logger.info.mock.calls).toEqual([
-        ["Catalog display identity recompute queue before the first pass.", { type: JOB_ID, health }],
+        [
+          "Catalog display identity recompute queue before the first pass.",
+          { type: JOB_ID, health: { ...health, held: null } },
+        ],
       ]);
-      return batch;
     });
 
     await runner.runOnce();
     await runner.runOnce();
 
-    expect(job.process).toHaveBeenCalledTimes(2);
+    expect(job.claimedPasses).toHaveBeenCalledTimes(2);
     expect(job.logger.info).toHaveBeenCalledTimes(3);
   });
 
   it.each([
     [
       "is behind, as during a replay",
-      [{ ...currentProjection, caughtUp: false, state: "behind", outstandingEventCount: "12" }],
-      { state: "behind", outstandingEventCount: "12", blockedStreamCount: 0, revisionStale: false },
+      { caughtUp: false, state: "behind", outstandingEventCount: "12" },
+      "behind, 12 event(s) outstanding, 0 blocked",
     ],
     [
       "has a blocked item",
-      [{ ...currentProjection, caughtUp: false, state: "degraded", blockedStreamCount: 1 }],
-      { state: "degraded", outstandingEventCount: "0", blockedStreamCount: 1, revisionStale: false },
+      { caughtUp: false, state: "degraded", blockedStreamCount: 1 },
+      "degraded, 0 event(s) outstanding, 1 blocked",
     ],
     [
       "still has to be rebuilt for a new revision",
-      [{ ...currentProjection, revisionStale: true }],
-      { state: "caught-up", outstandingEventCount: "0", blockedStreamCount: 0, revisionStale: true },
+      { revisionStale: true },
+      "waiting for a rebuild, 0 event(s) outstanding, 0 blocked",
     ],
-    ["is not mounted here", [{ ...currentProjection, projectionName: "catalog-field-projection" }], null],
-  ])("skips the pass without failing while the item projection %s", async (_case, projections, projection) => {
-    const job = setup({ projections });
+    ["is not mounted here", { projectionName: "another-projection" }, "not mounted in this worker"],
+  ])("skips the pass without failing while a source projection %s", async (_case, change, reason) => {
+    const job = setup({
+      projections: currentProjections.map((projection) =>
+        projection.projectionName === "catalog-field-projection" ? { ...projection, ...change } : projection,
+      ),
+    });
 
     await expect(job.runnerFor("proof")!.runOnce()).resolves.toMatchObject({ processed: 0 });
 
-    expect(job.process).not.toHaveBeenCalled();
+    expect(job.claimedPasses).not.toHaveBeenCalled();
     expect(job.logger.info.mock.calls).toEqual([
       [
-        "Catalog display identity recompute skipped: the catalog item projection is not current.",
-        { type: JOB_ID, projection },
+        "Catalog display identity recompute held: a projection it reads is not current.",
+        {
+          type: JOB_ID,
+          health: {
+            ...health,
+            held: {
+              since: expect.any(String),
+              checkedAt: expect.any(String),
+              reason: `catalog-field-projection: ${reason}`,
+            },
+          },
+        },
       ],
     ]);
     expect(job.recordScheduledRunnerCompleted).toHaveBeenCalledWith({ runnerName: JOB_ID });
   });
 
-  it("checks a projection group that Catalog declares", () => {
-    expect(contextManifest.projectionGroups.map(({ projectionName }) => projectionName)).toContain(
-      currentProjection.projectionName,
+  it.each(DISPLAY_IDENTITY_SOURCE_PROJECTIONS)("holds the pass while %s is behind", async (projectionName) => {
+    const job = setup({
+      projections: currentProjections.map((projection) =>
+        projection.projectionName === projectionName ? { ...projection, caughtUp: false, state: "behind" } : projection,
+      ),
+    });
+
+    await job.runnerFor("proof")!.runOnce();
+
+    expect(job.claimedPasses).not.toHaveBeenCalled();
+  });
+
+  it("guards the projection group of every table the resolver reads", async () => {
+    const tables = new Set<string>();
+    const db = {
+      query: async (sql: string) => {
+        for (const [, table] of sql.matchAll(/\b(?:FROM|JOIN)\s+([a-z]+_[a-z_]+)/gi)) tables.add(table!);
+        return { rows: [], rowCount: 0 };
+      },
+    };
+    await resolveCatalogItemDisplayIdentity(db as never, {
+      catalog_item_id: "cat_1",
+      title: "Pikachu",
+      subtitle: null,
+      blueprint_id: null,
+      category_ids: [],
+      field_values: [{ fieldId: "fld_expansion", value: { referenceId: "ref_base" } }],
+    });
+    // The event store is the source itself. The job passes the item row in.
+    tables.delete("event_store_events");
+    tables.add("catalog_items");
+
+    const owners = [...tables].map(
+      (table) =>
+        contextManifest.projectionGroups.find((group) => (group.ownedTables as readonly string[]).includes(table))
+          ?.projectionName ?? `no projection group owns ${table}`,
     );
+    expect([...new Set(owners)].sort()).toEqual([...DISPLAY_IDENTITY_SOURCE_PROJECTIONS].sort());
+  });
+
+  it("reports how long it has been held and why, until a pass goes through", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T12:00:00.000Z") });
+    try {
+      const behind = currentProjections.map((projection) => ({ ...projection, caughtUp: false, state: "behind" }));
+      const job = setup({ projections: behind });
+      const runner = job.runnerFor("proof")!;
+      expect(await job.readStatus()).toEqual({ ...health, held: null });
+
+      await runner.runOnce();
+      vi.setSystemTime(new Date("2026-12-24T14:30:00.000Z"));
+      await runner.runOnce();
+
+      expect(await job.readStatus()).toMatchObject({
+        held: {
+          since: "2026-12-24T12:00:00.000Z",
+          checkedAt: "2026-12-24T14:30:00.000Z",
+          reason: expect.stringContaining("catalog-item-projection: behind"),
+        },
+      });
+
+      job.setProjections(currentProjections);
+      await runner.runOnce();
+      expect(await job.readStatus()).toEqual({ ...health, held: null });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("is off unless switched on and never runs on the landing profile", () => {
@@ -160,7 +279,7 @@ describe("Catalog display identity recompute job", () => {
     expect(job.logger.info).toHaveBeenLastCalledWith("Catalog display identity recompute sweep completed.", {
       type: JOB_ID,
       result: repeatedBatch,
-      health: failingHealth,
+      health: { ...failingHealth, held: null },
     });
     expect(job.recordScheduledRunnerCompleted).toHaveBeenCalledWith({ runnerName: JOB_ID });
   });
@@ -189,8 +308,6 @@ describe("Catalog display identity recompute job", () => {
   });
 
   it("reports queue health on the worker status surface", async () => {
-    const statuses = await Promise.all(readCatalogDurableWorkflowStatuses(setup().services.catalog));
-
-    expect(statuses).toContainEqual({ workflowName: JOB_ID, summary: health });
+    expect(await setup().readStatus()).toEqual({ ...health, held: null });
   });
 });

@@ -135,7 +135,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../../../api/listing-attempt.ts"),
             "",
             "",
-            0x24a3_fb6e_ca71_01d7,
+            0xadf6_cb02_7d52_afb6,
         ),
         (
             include_str!("../../../../../../support/request-support/listing-attempt.ts"),
@@ -189,7 +189,7 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "function attemptFor(",
             "function assertExpectedListingVersion(",
-            0xb374_714f_7c6b_7469,
+            0x2ea3_2d93_4299_004d,
         ),
         (
             runtime,

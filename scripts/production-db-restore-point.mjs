@@ -20,8 +20,11 @@ const execFile = promisify(execFileCallback);
 export const PRODUCTION_DB_RESTORE_POINT_VERSION = "production-db-restore-point/v1";
 export const DEFAULT_PRODUCTION_DB_RESTORE_POINT_FORK_TIMEOUT_MS = 75 * 60 * 1000;
 export const DEFAULT_PRODUCTION_DB_RESTORE_POINT_FORK_POLL_INTERVAL_MS = 30 * 1000;
-export const DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS = 6;
+// Also the most that may be asked for. A deploy job can need the fork it reused for up to three hours, and the cleanup
+// deletes forks at DEFAULT_MIN_AGE_HOURS. Two hours leaves the job its full time and an operator an hour to hold the fork.
+export const DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS = 2;
 
+const HELM_HISTORY_TIMEOUT_MS = 60 * 1000;
 const DATABASE_AVAILABLE_STATUSES = new Set(["online"]);
 const DATABASE_FAILURE_STATUSES = new Set(["error", "errored", "failed"]);
 const SAFE_DATABASE_SUMMARY_FORMAT = "ID,Name,Status,Created";
@@ -48,6 +51,9 @@ export function parseProductionDbRestorePointArgs(argv, env = process.env) {
       readOption(argv, "--pre-migrate-state-key") ??
       readEnv("PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY", env) ??
       readEnv("PRODUCTION_DB_RESTORE_POINT_STATE_KEY", env),
+    productionMarkerCommit: readOption(argv, "--production-marker-commit") ?? readEnv("PRODUCTION_MARKER_COMMIT", env),
+    helmRelease: readOption(argv, "--helm-release") ?? readEnv("CHASE_SETS_HELM_RELEASE", env),
+    helmNamespace: readOption(argv, "--helm-namespace") ?? readEnv("CHASE_SETS_KUBERNETES_NAMESPACE", env),
     workflowRunId: readOption(argv, "--workflow-run-id") ?? readEnv("GITHUB_RUN_ID", env),
     workflowRunAttempt: readOption(argv, "--workflow-run-attempt") ?? readEnv("GITHUB_RUN_ATTEMPT", env),
     releaseMode: readOption(argv, "--release-mode") ?? readEnv("RELEASE_MODE", env) ?? "normal",
@@ -109,6 +115,40 @@ export function buildPreMigrateStateFingerprint(preMigrateStateKey) {
     .update(String(preMigrateStateKey ?? "").trim())
     .digest("hex")
     .slice(0, 16);
+}
+
+// The marker moves only after a release succeeds, but migrations run in a Helm hook before that. Helm records a
+// revision before it runs hooks, so the revision separates a database that a failed release may have migrated from
+// the one its restore point was taken from. An operator's fixed key replaces only the marker, never the revision.
+async function resolvePreMigrateStateKey(options, exec) {
+  const markerCommit = emptyToNull(options.productionMarkerCommit);
+  const state = emptyToNull(options.preMigrateStateKey) ?? (markerCommit && `production-marker:${markerCommit}`);
+  if (!state) {
+    return { key: null, errors: [] };
+  }
+  let problem = "Helm returned no usable production release history";
+  try {
+    const { stdout } = await exec(
+      "helm",
+      ["history", options.helmRelease, "--namespace", options.helmNamespace, "--output", "json"],
+      { maxBuffer: 1024 * 1024 * 4, timeout: HELM_HISTORY_TIMEOUT_MS },
+    ).catch((error) => {
+      const code = readErrorField(error, "code");
+      const outcome = code === null ? `signal ${readErrorField(error, "signal") ?? "unknown"}` : `exit code ${code}`;
+      problem = `Production Helm history could not be read (helm ${outcome})`;
+      throw error;
+    });
+    const revisions = JSON.parse(stdout).map((entry) => entry.revision);
+    if (revisions.length > 0 && revisions.every((revision) => Number.isSafeInteger(revision) && revision > 0)) {
+      return { key: `${state}/helm-revision:${Math.max(...revisions)}`, errors: [] };
+    }
+  } catch {
+    // Helm errors can quote release values, so the record gets only the exit code or signal.
+  }
+  return {
+    key: null,
+    errors: [`${problem}, so the pre-migrate state is unknown.`],
+  };
 }
 
 export async function createDigitalOceanDatabaseFork(options, exec) {
@@ -280,8 +320,9 @@ export async function runProductionDbRestorePoint(options, dependencies = {}) {
 export async function createProductionDbRestorePoint(options, dependencies = {}) {
   const normalizedDependencies = normalizeDependencies(dependencies);
   const exec = normalizedDependencies.execFile;
-  const errors = validateOptions(options);
-  const preMigrateStateKey = emptyToNull(options.preMigrateStateKey);
+  const preMigrateState = await resolvePreMigrateStateKey(options, exec);
+  const preMigrateStateKey = preMigrateState.key;
+  const errors = validateOptions({ ...options, preMigrateStateKey, preMigrateStateErrors: preMigrateState.errors });
   const preMigrateStateFingerprint = preMigrateStateKey ? buildPreMigrateStateFingerprint(preMigrateStateKey) : null;
   const baseRecord = {
     schemaVersion: PRODUCTION_DB_RESTORE_POINT_VERSION,
@@ -860,7 +901,12 @@ function validateOptions(options) {
     errors.push("PRODUCTION_DATABASE_CLUSTER_ID is required.");
   }
   if (!options.bypass && !options.skip && !isNonEmptyString(options.preMigrateStateKey)) {
-    errors.push("PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY is required.");
+    // After a failed Helm read, asking for the key would mislead: a fixed one needs the revision too.
+    errors.push(
+      ...(options.preMigrateStateErrors?.length
+        ? options.preMigrateStateErrors
+        : ["PRODUCTION_DB_RESTORE_POINT_PRE_MIGRATE_STATE_KEY is required."]),
+    );
   }
   if (options.bypass && options.skip) {
     errors.push("PRODUCTION_DB_RESTORE_POINT_BYPASS and PRODUCTION_DB_RESTORE_POINT_SKIP cannot both be true.");
@@ -881,8 +927,10 @@ function validateOptions(options) {
     errors.push("PRODUCTION_DB_RESTORE_POINT_FORK_POLL_SECONDS must be greater than zero.");
   }
   const reuseFreshnessHours = options.reuseFreshnessHours ?? DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS;
-  if (!Number.isFinite(reuseFreshnessHours) || reuseFreshnessHours < 0) {
-    errors.push("PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS must be zero or greater.");
+  if (!(reuseFreshnessHours >= 0 && reuseFreshnessHours <= DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS)) {
+    errors.push(
+      `PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS must be from 0 to ${DEFAULT_PRODUCTION_DB_RESTORE_POINT_REUSE_FRESHNESS_HOURS}, so that cleanup cannot delete a fork its release still needs.`,
+    );
   }
   return errors;
 }

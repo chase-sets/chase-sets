@@ -57,20 +57,6 @@ fn decimal(value: f64, digits: usize) -> Option<Decimal> {
     Decimal::parse(text)
 }
 
-/// A catalog key's part as `scripts/export.mjs` writes it: `storeWinShare` is `store_win_share`.
-fn snake(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 4);
-    let mut previous = None::<char>;
-    for c in text.chars() {
-        if c.is_ascii_uppercase() && previous.is_some_and(|p| p.is_ascii_lowercase() || p.is_ascii_digit()) {
-            out.push('_');
-        }
-        out.push(c.to_ascii_lowercase());
-        previous = Some(c);
-    }
-    out
-}
-
 /// The page's words: Pricing's own (a goal's name, a skip reason) and the ones written for this page.
 #[derive(Clone, Copy)]
 struct Words {
@@ -223,24 +209,10 @@ impl Words {
             .map_or_else(|| self.t.health_goals_label_generic().to_owned(), |g| self.goal(g))
     }
 
-    /// What a goal does.
-    fn goal_explained(self, goal: &HealthGoal) -> String {
-        let t = self.t;
-        if let Some(m) = t.by_key(&format!("health.goals.explanation.{}", goal.goal_id), &goal.parameters) {
-            return m.to_string();
-        }
-        let none: [(&str, &str); 0] = [];
-        let features: Vec<String> = goal
-            .required_curve_features
-            .iter()
-            .map(|f| t.by_key(&format!("health.goals.feature.{}", snake(f)), &none).map_or_else(|| f.clone(), |m| m.to_string()))
-            .collect();
-        let parameters: Vec<String> = goal.parameters.iter().map(|(k, v)| format!("{k}: {v}")).collect();
-        t.health_goals_explanation_generic(crate::text::repricing_msg::HealthGoalsExplanationGeneric {
-            features: &features.join(", "),
-            parameters: &parameters.join(", "),
-        })
-        .to_string()
+    /// What a goal does, when Pricing has written it. A goal with no words of its own gets none: its
+    /// feature and parameter names are Pricing's, not a seller's.
+    fn goal_explained(self, goal: &HealthGoal) -> Option<String> {
+        self.t.by_key(&format!("health.goals.explanation.{}", goal.goal_id), &goal.parameters).map(|m| m.to_string())
     }
 
     /// The policy's price floor, as its summary says it.
@@ -302,7 +274,7 @@ pub fn PricingHealthPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a HealthScreen
                             <strong>{p.health_failed()}</strong>
                             <p>{p.health_failed_text()}</p>
                             <p class={Row}>
-                                <a class={button(ButtonVariant::Secondary)} href={&screen.here} data-reload>
+                                <a class={button(ButtonVariant::Outline)} href={&screen.here} data-reload>
                                     {p.health_reload()}
                                 </a>
                             </p>
@@ -399,7 +371,7 @@ fn Body<'a>(w: Words, data: &'a PricingHealth) -> impl Render {
                             }
                         </select>
                     </label>
-                    <button type="submit" class={button(ButtonVariant::Secondary)}>{p.health_show()}</button>
+                    <button type="submit" class={button(ButtonVariant::Outline)}>{p.health_show()}</button>
                 </form>
             }
             match &data.target {
@@ -422,7 +394,7 @@ fn Body<'a>(w: Words, data: &'a PricingHealth) -> impl Render {
 #[component(css = PricingHealthPage)]
 fn Command<'a>(policy: &'a str, intent: &'static str, label: &'a str, primary: bool, disabled: bool) -> impl Render {
     let f = HealthForm::FIELDS;
-    let variant = if primary { ButtonVariant::Primary } else { ButtonVariant::Secondary };
+    let variant = if primary { ButtonVariant::Primary } else { ButtonVariant::Outline };
     html! {
         <form method="post" action={url::PricingHealth { place: Place::of(policy) }}>
             <input type="hidden" name={f.policy_id} value={policy}>
@@ -853,7 +825,9 @@ fn Goals<'a>(w: Words, data: &'a PricingHealth, target: &'a HealthPolicy) -> imp
                     for goal in &data.goals {
                         <li>
                             <h3 class={SubTitle}>{w.goal(goal)}</h3>
-                            <p class={Muted}>{w.goal_explained(goal)}</p>
+                            if let Some(explained) = w.goal_explained(goal) {
+                                <p class={Muted}>{explained}</p>
+                            }
                         </li>
                     }
                 </ul>
@@ -1053,7 +1027,7 @@ fn Choice<'a>(w: Words, data: &'a PricingHealth, c: &'a HealthCandidate, target:
         } else if let Some(hash) = &target.body_hash {
             <button
                 type="button"
-                class={button(ButtonVariant::Secondary)}
+                class={button(ButtonVariant::Outline)}
                 command="show-modal"
                 commandfor={ApplyGoalDialogId(&c.dry_run_id)}
                 aria-label={p.health_switch_to(goal).to_string()}
@@ -1199,13 +1173,10 @@ fn Grade<'a>(w: Words, goals: &'a [HealthGoal], grade: &'a HealthGrade) -> impl 
     let values = grade.values.as_ref().filter(|_| grade.status == "disclosed");
     html! {
         <tr>
-            <th scope="row" class={GoalCell}>
-                {goal}
-                <span class={(Line, Small)}>{p.health_version(&w.count(grade.goal_version))}</span>
-            </th>
+            <th scope="row" class={GoalCell}>{goal}</th>
             <td>
                 <CellLabel>{p.health_grade_method()}</CellLabel>
-                <span>{method}<span class={(Line, Small)}>{&grade.model}</span></span>
+                <span>{method}</span>
             </td>
             <td>
                 <CellLabel>{p.health_grade_period()}</CellLabel>

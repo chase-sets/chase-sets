@@ -126,6 +126,11 @@ impl<'a> Target<'a> {
     pub(crate) fn member(&self) -> Member<'a> {
         self.member
     }
+    /// Gives the pass that starts now a whole cascade budget: a recovery step
+    /// runs its passes back to back on one target.
+    pub(crate) fn begin_pass(&mut self) {
+        self.pass_refreshed = 0;
+    }
     pub fn drained(&self) -> bool {
         self.state == State::Idle
     }

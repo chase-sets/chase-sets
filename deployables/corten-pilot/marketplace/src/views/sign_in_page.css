@@ -48,6 +48,13 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+/* Three fit across from 390px. Narrower, a word would split in two: one under the other there. */
+@media (width < 24.375rem) {
+  .body nav.methods:has(> :nth-child(3)):not(:has(> :nth-child(4))) {
+    grid-auto-flow: row;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 /* The shown method's forms, in the card's column: a wrapper for their submit's analytics only. */
 .forms {
   display: contents;

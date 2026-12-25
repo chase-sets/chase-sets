@@ -266,9 +266,6 @@ fn MemberCard<'a>(p: Pilot, member: &'a Membership, you: bool, only_owner: bool,
             } else if only_owner {
                 <p class={About}>{p.account_pages_team_only_owner()}</p>
             } else {
-                <RecordActions>
-                    <AskFirst id={&dialog} label={p.account_pages_team_remove()} />
-                </RecordActions>
                 <Fold title={p.account_pages_team_change_role()} note={None} open={false}>
                     <form method="post" action={url::Team::default()}>
                         <input type="hidden" name={f.intent} value="change-role">
@@ -287,6 +284,9 @@ fn MemberCard<'a>(p: Pilot, member: &'a Membership, you: bool, only_owner: bool,
                         </FormBody>
                     </form>
                 </Fold>
+                <RecordActions>
+                    <AskFirst id={&dialog} label={p.account_pages_team_remove()} removes={true} />
+                </RecordActions>
                 <ConfirmDialog
                     p={p}
                     id={&dialog}
@@ -373,7 +373,7 @@ fn InvitationCard<'a>(p: Pilot, invitation: &'a Invitation, may: May<'a>, said: 
                             {p.account_pages_team_send_again()}
                         </button>
                     </form>
-                    <AskFirst id={&dialog} label={p.account_pages_team_cancel()} />
+                    <AskFirst id={&dialog} label={p.account_pages_team_cancel()} removes={true} />
                 </RecordActions>
                 <ConfirmDialog
                     p={p}

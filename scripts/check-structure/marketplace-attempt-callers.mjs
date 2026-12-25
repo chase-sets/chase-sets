@@ -396,6 +396,7 @@ export const marketplaceListingCallerPartition = new Map([
     "typed-owner-fixture",
   ],
   ["bounded-contexts/marketplace/features/listings/api/mcp.ts", "mcp-attempt-boundary"],
+  ["bounded-contexts/marketplace/features/listings/api/listing-failure.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/features/listings/api/pricing-worker-audit.test.ts", "typed-owner-fixture"],
   ["bounded-contexts/marketplace/features/listings/api/route.ts", "http-attempt-boundary"],
   ["bounded-contexts/marketplace/features/listings/api/runtime.test.ts", "typed-owner-fixture"],

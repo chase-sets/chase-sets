@@ -7,7 +7,7 @@
 //! is opened, from the blueprint's detail read then, which has every rule the blueprint's own
 //! table has (chase-sets/chase-sets#10823).
 use corten::prelude::*;
-use platform::ui::table::TableLayout;
+use platform::ui::table::{CellLabel, TableLayout};
 
 use super::{
     ActionBar, AttachForm, Bar, BlueprintForm, BlueprintRow, Bulk, BulkRows, CatalogDialog, DetailPage, DimensionRulesForm,
@@ -217,7 +217,7 @@ pub fn blueprint_page<'a>(
         (t.blueprint_name(), blueprint.name.clone()),
         (t.blueprint_description(), blueprint.description.clone().filter(|d| !d.is_empty()).unwrap_or_else(|| "\u{2014}".into())),
         (t.blueprint_status(), blueprint.status.clone()),
-        (t.blueprint_updated(), blueprint.updated_at.clone()),
+        (t.blueprint_updated(), super::when(t, &blueprint.updated_at)),
     ];
     let order = blueprint.canonical_dimension_order.iter().map(|d| d.dimension_name.as_str()).collect::<Vec<_>>().join(", ");
     let order = if order.is_empty() { not_set() } else { order };
@@ -410,7 +410,10 @@ fn components<'a>(t: Cat, blueprint: &'a BlueprintDetail, draft: bool, removal: 
             let action = url::Detach { id, component_id: &component.component_id }.href();
             html! {
                 <tr>
-                    <td>{&component.name}</td>
+                    <td>
+                        <CellLabel>{t.blueprint_component()}</CellLabel>
+                        {&component.name}
+                    </td>
                     <td>
                         if draft {
                             <RemoveForm id={ids::RuleId(&key)} action={&action} label={t.blueprint_detach()} errors={&errors} />
@@ -425,7 +428,7 @@ fn components<'a>(t: Cat, blueprint: &'a BlueprintDetail, draft: bool, removal: 
         if blueprint.components.is_empty() {
             <Empty title={t.blueprint_no_components_attached()} description="" />
         } else {
-            <Table label={t.blueprint_components()} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={t.blueprint_components()} head={&head} all={None} layout={TableLayout::Stack}>
                 for row in rows {
                     {row}
                 }
@@ -440,11 +443,17 @@ fn field_rules<'a>(t: Cat, blueprint: &'a BlueprintDetail) -> impl Render + 'a {
         if blueprint.field_rules.is_empty() {
             <Empty title={t.blueprint_no_field_rules()} description="" />
         } else {
-            <Table label={t.blueprint_field_rules()} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={t.blueprint_field_rules()} head={&head} all={None} layout={TableLayout::Stack}>
                 for rule in &blueprint.field_rules {
                     <tr>
-                        <td>{if rule.field_name.is_empty() { &rule.field_id } else { &rule.field_name }}</td>
-                        <td>{if rule.required { t.blueprint_yes() } else { t.blueprint_no() }}</td>
+                        <td>
+                            <CellLabel>{t.blueprint_field()}</CellLabel>
+                            {if rule.field_name.is_empty() { &rule.field_id } else { &rule.field_name }}
+                        </td>
+                        <td>
+                            <CellLabel>{t.blueprint_required()}</CellLabel>
+                            {if rule.required { t.blueprint_yes() } else { t.blueprint_no() }}
+                        </td>
                     </tr>
                 }
             </Table>
@@ -459,13 +468,25 @@ fn dimension_rules<'a>(t: Cat, blueprint: &'a BlueprintDetail) -> impl Render + 
         if blueprint.dimension_rules.is_empty() {
             <Empty title={t.blueprint_no_dimension_rules()} description="" />
         } else {
-            <Table label={t.blueprint_dimension_rules()} head={&head} all={None} layout={TableLayout::Scroll}>
+            <Table label={t.blueprint_dimension_rules()} head={&head} all={None} layout={TableLayout::Stack}>
                 for rule in &blueprint.dimension_rules {
                     <tr>
-                        <td>{if rule.dimension_name.is_empty() { &rule.dimension_id } else { &rule.dimension_name }}</td>
-                        <td>{if rule.required { t.blueprint_yes_2() } else { t.blueprint_no_2() }}</td>
-                        <td>{allowed(rule.allowed_options.iter().map(|o| o.code.as_str()).collect())}</td>
-                        <td>{applicability(t, &rule.applies_when)}</td>
+                        <td>
+                            <CellLabel>{t.blueprint_dimension()}</CellLabel>
+                            {if rule.dimension_name.is_empty() { &rule.dimension_id } else { &rule.dimension_name }}
+                        </td>
+                        <td>
+                            <CellLabel>{t.blueprint_required_2()}</CellLabel>
+                            {if rule.required { t.blueprint_yes_2() } else { t.blueprint_no_2() }}
+                        </td>
+                        <td>
+                            <CellLabel>{t.blueprint_allowed_options()}</CellLabel>
+                            {allowed(rule.allowed_options.iter().map(|o| o.code.as_str()).collect())}
+                        </td>
+                        <td>
+                            <CellLabel>{t.blueprint_applies_when()}</CellLabel>
+                            {applicability(t, &rule.applies_when)}
+                        </td>
                     </tr>
                 }
             </Table>
