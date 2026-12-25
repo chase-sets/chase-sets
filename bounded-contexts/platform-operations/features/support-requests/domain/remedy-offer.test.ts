@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AccountId, CoverageId, RemedyId, SupportRequestId } from "@chase-sets/primitives/typed-ids";
+import { COMMAND_KEY_MAX_LENGTH, readCommandKey } from "@chase-sets/primitives/command-key";
 import { normalizeSupportRequestRemedyAuthorizedV1 } from "@chase-sets/event-core/platform-coverage-facts";
 import { PLATFORM_REMEDY_LAUNCH_POLICY_VALUE, type PlatformRemedyPolicyValue } from "./platform-remedy-policy";
 import {
@@ -10,7 +11,12 @@ import {
   type RemedyApprovalWorkflow,
 } from "./remedy-approval";
 import type { RemedyEffect, RemedyExecution } from "./remedy";
-import { describeSupportRemedyOffer, type SupportRemedyOfferRequest } from "./remedy-offer";
+import { remedyEffectKinds } from "./remedy";
+import {
+  describeSupportRemedyOffer,
+  REMEDY_EFFECT_ACTION_KEY_MAX_LENGTH,
+  type SupportRemedyOfferRequest,
+} from "./remedy-offer";
 
 const now = "2026-07-14T02:00:00.000Z";
 const version = "platform-operations.platform-remedies:compiled-v1";
@@ -274,5 +280,25 @@ describe("support remedy offer", () => {
         release: { idempotencyKey: "rmd_remedy:operator-release", allowed: false },
       },
     ]);
+  });
+
+  it("offers only retry and waiver keys that the routes accept, from the longest key a fact can carry", () => {
+    const ulid = "01JZ6DKP7S7Z4AZ5N5E6K7M8N9";
+    const factKey = `${"k".repeat(COMMAND_KEY_MAX_LENGTH)}:acc_${ulid}:coverage-requested`;
+    const offered = (["failed-retryable", "failed-terminal"] as const).flatMap((status) => {
+      const effects = remedyEffectKinds.map((kind) => ({
+        ...effect(kind, status),
+        facts: [{ idempotencyKey: factKey } as never],
+      }));
+      const remedy = { remedyId: `rmd_${ulid}`, effects } as unknown as RemedyExecution;
+      return offer({ remedy, remedy_approval: reserved() }, []).effects.flatMap(({ retry, waive }) =>
+        [retry, waive].flatMap((action) => (action ? [action.idempotencyKey] : [])),
+      );
+    });
+
+    expect(offered.length).toBeGreaterThan(remedyEffectKinds.length);
+    for (const key of offered) {
+      expect(readCommandKey(key, { maxLength: REMEDY_EFFECT_ACTION_KEY_MAX_LENGTH })).toEqual({ key, error: null });
+    }
   });
 });

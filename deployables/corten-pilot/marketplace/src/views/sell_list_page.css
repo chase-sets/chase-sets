@@ -141,9 +141,9 @@
   border-block-start: 1px solid var(--color-border);
   font-weight: 600;
 }
-/* The last confirmation, under the list and no wider than it needs to be read. */
+/* The last confirmation, under the list: as wide as the cards above it until the summary stands
+   beside them, then no wider than it needs to be read. */
 .latest {
-  max-width: 40rem;
   margin-block-start: var(--space-6);
 }
 .outcomes {
@@ -363,6 +363,11 @@
   .cta > button,
   .cta > a {
     flex: 0 0 auto;
+  }
+}
+@media (min-width: 64rem) {
+  .latest {
+    max-width: 40rem;
   }
 }
 @media (min-width: 90rem) {

@@ -1,12 +1,24 @@
 /* The public collection, invitation and launch terms on the design system's tokens. */
 .home {
+  position: relative;
   display: grid;
   gap: clamp(1.25rem, 3vw, 2.5rem);
   min-width: 0;
   padding-bottom: clamp(5rem, 9vw, 8rem);
+  isolation: isolate;
+}
+/* The page's glow, faded out before the page's own edges: this box is narrower than the screen, so
+   a glow that reached them would end in a straight line down each side. */
+.home::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
   background:
     radial-gradient(circle at 8% 22%, color-mix(in srgb, var(--color-primary) 8%, transparent), transparent 26rem),
     radial-gradient(circle at 92% 68%, color-mix(in srgb, var(--color-primary) 7%, transparent), transparent 30rem);
+  mask-image: linear-gradient(90deg, transparent, currentcolor 18%, currentcolor 82%, transparent);
+  content: "";
+  pointer-events: none;
 }
 .section {
   position: relative;
