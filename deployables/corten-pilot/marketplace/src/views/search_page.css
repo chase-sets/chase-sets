@@ -167,8 +167,10 @@
   font-size: 1.25rem;
 }
 /* The kit's hover color outranks one class, so the search arrow says its own again. */
-.mast .submit:hover {
-  color: var(--color-primary);
+@media (hover: hover) {
+  .mast .submit:hover {
+    color: var(--color-primary);
+  }
 }
 .submit[aria-busy="true"] .submit-icon {
   display: none;
