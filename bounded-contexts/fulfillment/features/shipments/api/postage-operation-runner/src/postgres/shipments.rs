@@ -30,6 +30,9 @@ const BATCH: i64 = 100;
 pub(crate) const STARTING: Duration = Duration::from_secs(3);
 /// Nor does a look for the label of an unknown purchase start later than this.
 pub(crate) const LOOKING: Duration = Duration::from_secs(10);
+/// What a look found is stored no later than this. A pass that is later has a slow
+/// database, and leaves it to the next one, which looks again.
+pub(crate) const LOOKED: Duration = Duration::from_secs(45);
 /// A pass starts to mark nothing as being asked for later than this, so that a slow
 /// database spends its time before the carrier is asked and not after.
 pub(crate) const ASKING: Duration = Duration::from_secs(5);
@@ -465,7 +468,7 @@ async fn look<'a>(
         .recovered(key, insurance.and_then(Value::as_str))
         .await
         .map_err(|e| Fault::Failed(e.code()))?;
-    if label.is_none() && !operation.overdue {
+    if (label.is_none() && !operation.overdue) || steps.elapsed() > LOOKED {
         return Ok(Next::Nothing);
     }
     let at = now()?;

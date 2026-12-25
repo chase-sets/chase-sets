@@ -588,13 +588,15 @@ mod sql {
         let stored = answered + shipments::STORING;
         assert!(stored < schedule.pass_timeout);
         assert!(shipments::STARTING < shipments::ASKING);
-        // The last look for a label ends in time as well: an operation and its shipment are
-        // read before it with nine statements at most, and after it the answer is stored,
-        // which an attempt that did not get to leaves for the next pass.
+        // The last look for a label ends in time as well, even when an operation and its
+        // shipment are read before it with nine statements that take their longest.
         let looked = shipments::LOOKING
-            + statement * 9
             + chase_sets_easypost::LIMIT * chase_sets_easypost::PURCHASED_REQUESTS;
-        assert!(looked < schedule.pass_timeout);
+        assert!(looked + statement * 9 < schedule.pass_timeout);
+        // What it found is stored when the database was quick, with as long to store it
+        // and record it as two answers may take.
+        assert!(looked < shipments::LOOKED);
+        assert!(shipments::LOOKED + shipments::STORING * 2 < schedule.pass_timeout);
         // The host's own limit counts from before the pass opens its two sessions, for
         // each of which connecting alone may take five seconds.
         let connecting = Duration::from_secs(5) * 2;

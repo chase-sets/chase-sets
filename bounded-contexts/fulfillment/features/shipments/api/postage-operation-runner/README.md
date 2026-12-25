@@ -96,7 +96,9 @@ It differs from the incumbent:
 - An `ambiguous` purchase that has no key, or that another EasyPost account or mode
   reserved, is not read at all. The incumbent reads it and leaves it.
 - A stored request that lacks something is closed with one message for all. The incumbent
-  names the first thing it lacks.
+  names the first thing it lacks, or says that EasyPost did not answer.
+- What a look found later than 45 seconds into a pass is not stored. The next pass looks
+  again.
 - It claims an operation for two minutes. The incumbent's minute can end before a slow
   purchase is recorded.
 - A statement of this job ends after two seconds, and a pass starts to mark nothing as
