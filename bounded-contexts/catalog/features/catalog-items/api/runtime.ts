@@ -275,7 +275,7 @@ export type CatalogItemServices = Readonly<{
   ) => Promise<BulkRemoveDraftResult>;
   processDisplayIdentityRecomputeBatch: (
     context: EventStoreContext,
-    options?: Readonly<{ limit?: number }>,
+    options?: Readonly<{ limit?: number; maxDurationMs?: number; sourcesAreCurrent?: () => Promise<boolean> }>,
   ) => Promise<DisplayIdentityRecomputeBatchResult>;
   getDisplayIdentityRecomputeHealth: () => Promise<DisplayIdentityRecomputeHealth>;
   purgeCompletedDisplayIdentityRecomputeWork: (options?: DisplayIdentityRecomputeRetentionOptions) => Promise<number>;

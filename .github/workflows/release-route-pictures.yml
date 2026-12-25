@@ -1,36 +1,26 @@
 name: Release Route Pictures
 
-# After a release, draws every page and state in packages/design-system/ROUTE_VISUAL_CONTRACT.json from the
-# released code and keeps the pictures. The pages run against the pilot's own test fixtures on this runner:
-# nothing here reads staging or production. No release or merge waits for it. A release that lands while
-# another is being drawn waits, and only the newest waiting one is drawn.
+# Draws every page and state in packages/design-system/ROUTE_VISUAL_CONTRACT.json from the released code and
+# keeps the pictures. The pages run against the pilot's own test fixtures on this runner: nothing here reads
+# staging or production. No release or merge waits for it.
+#
+# It looks for a new release on a schedule. GitHub starts no `workflow_run` for a deploy that the release
+# workflow dispatches with its own token, which is how releases run. Releases between two looks are not drawn;
+# the newest one is.
 on:
-  workflow_run:
-    workflows: [Platform Deploy]
-    types: [completed]
-    branches: [main]
+  schedule:
+    - cron: "23 */4 * * *"
   workflow_dispatch: {}
 
 permissions: {}
 
-# Every finished deploy starts a run, cancelled ones included. GitHub keeps one waiting run per group, so a run
-# that will do nothing gets a group of its own and cannot take the place of a release that is waiting.
 concurrency:
-  group: >-
-    release-route-pictures${{ github.event_name == 'workflow_run' &&
-    !(github.event.workflow_run.conclusion == 'success' &&
-    github.event.workflow_run.display_title == 'Platform Deploy') &&
-    format('-{0}', github.run_id) || '' }}
+  group: release-route-pictures
   cancel-in-progress: false
 
 jobs:
   released:
     name: Find the Released Commit
-    # A staging recovery releases nothing to production.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.display_title == 'Platform Deploy')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -39,9 +29,8 @@ jobs:
     outputs:
       pictured: ${{ steps.release.outputs.pictured }}
     steps:
-      # The deployed marker, not the deploy run's own commit, which can be a later main than it released. A
-      # deploy run that changed nothing leaves it where it was, and its pictures are already kept. A run by
-      # hand draws them again.
+      # The marker a finished deploy moves to the commit it released. When it has not moved since the last look,
+      # its pictures are already kept. A run by hand draws them again.
       - name: Read the released commit and whether its pictures are kept
         id: release
         env:
