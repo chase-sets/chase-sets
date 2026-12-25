@@ -11166,9 +11166,9 @@ async fn integration_health_draws_the_apis_composed_surface_for_its_address() {
     assert!(html.contains(r#"href="/catalog/source-observations/obs_1""#), "the pilot's observation page: {html}");
     assert!(html.contains(r#"href="/catalog/providers/tcgplayer""#), "the pilot's provider page: {html}");
     assert!(html.contains(r#"aria-hidden="true">Ingestion unit</span>"#), "a stacked row names its cells: {html}");
-    let stop = "<strong>Imports are stopped.</strong><p>The work it covers is stopped or limited until someone clears it. \
-                Metric: catalog_import_kill_switch. Clear the stop.</p>";
-    assert!(html.contains(stop), "a stop says what it means and what to do: {html}");
+    let stop = "<strong>Imports are stopped.</strong><p class=\"integrations-page__words\">The work it covers is stopped or \
+                limited until someone clears it. Metric: catalog_import_kill_switch. Clear the stop.</p>";
+    assert!(html.contains(stop), "a stop says what it means and what to do, in words that wrap: {html}");
     assert!(html.contains(">import-kill-switch</small>") && !html.contains("failing closed"), "its id is kept, small: {html}");
     // Only a blocked control stops work: a degraded one, or a status this page does not know, warns.
     let words = html.replace("&#39;", "'");
