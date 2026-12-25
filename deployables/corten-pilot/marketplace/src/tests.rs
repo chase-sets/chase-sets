@@ -586,8 +586,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "slab_seller" | "unlinked_seller" => actor(&["inventory.view", "inventory.manage"]),
             // Sellers whose storage locations (`stock_dark`) or recent imports (`batches_dark`)
             // cannot be read for now.
-            // `stock_empty` and `batches_empty` have none yet.
-            "stock_dark" | "stock_empty" | "batches_dark" | "batches_empty" => actor(&["inventory.view", "inventory.manage"]),
+            // `stock_empty` and `batches_empty` have none yet, and `stock_many` has enough to search.
+            "stock_dark" | "stock_empty" | "stock_many" | "batches_dark" | "batches_empty" => actor(&["inventory.view", "inventory.manage"]),
             // Sellers whose proceeds turnaround cannot be read for now (`turnaround_dark`), has
             // nothing recorded yet (`turnaround_empty`), had every channel fee netted
             // (`turnaround_net`), or has a fee Inventory could not split across refused units
@@ -18093,8 +18093,8 @@ fn inventory_item(id: &str, title: Option<&str>, available: i64, cost: Option<(&
     })
 }
 
-/// The inventory items, as the stand-in answers them: two items, a page as the address asks; a
-/// read waiting for 43 is still catching up. A create at `loc_refused` is refused; a sale with the
+/// The inventory items, as the stand-in answers them: two items (`stock_many` has three more), a page
+/// of those the search finds as the address asks; a read waiting for 43 is still catching up. A create at `loc_refused` is refused; a sale with the
 /// note `Refused` is refused, and one of 5 records 2 and takes stock from `ord_1`.
 fn inventory_items(stand: &Stand, method: &Method, uri: &Uri, headers: &HeaderMap, body: &str) -> Option<Response> {
     let rest = uri.path().strip_prefix(INVENTORY_ITEMS)?;
@@ -18112,17 +18112,28 @@ fn inventory_items(stand: &Stand, method: &Method, uri: &Uri, headers: &HeaderMa
             let all = if session.contains("chase_sets_session=stock_empty") {
                 vec![]
             } else {
-                vec![
+                let mut all = vec![
                     inventory_item("inv_1", Some("Charizard"), 2, Some(("4.25", Some("USD")))),
                     inventory_item("inv_2", None, 0, Some(("5.00", None))),
-                ]
+                ];
+                if session.contains("chase_sets_session=stock_many") {
+                    for (id, title) in [("inv_3", "Blastoise"), ("inv_4", "Venusaur"), ("inv_5", "Dark Charizard")] {
+                        all.push(inventory_item(id, Some(title), 1, None));
+                    }
+                }
+                all
             };
             let q = query(&uri.to_string());
+            let search = q.get("search").map(|s| s.trim().to_lowercase()).unwrap_or_default();
+            let named = |item: &Value| format!("{} {}", item["item_title"], item["item_subtitle"]).to_lowercase();
+            let all: Vec<Value> =
+                all.into_iter().filter(|item| search.split_whitespace().all(|word| named(item).contains(word))).collect();
             let limit: usize = q.get("limit").and_then(|l| l.parse().ok()).unwrap_or(50);
             let offset: usize = q.get("offset").and_then(|o| o.parse().ok()).unwrap_or(0);
             let page: Vec<Value> = all.iter().skip(offset).take(limit).cloned().collect();
-            Json(json!({ "items": page, "total": all.len(), "count": page.len(), "limit": limit, "offset": offset }))
-                .into_response()
+            // Inventory counts a search's matches on any page, but a page of everything past the last one has no count.
+            let total = if page.is_empty() && search.is_empty() { 0 } else { all.len() };
+            Json(json!({ "items": page, "total": total, "count": page.len(), "limit": limit, "offset": offset })).into_response()
         }
         ("GET", "/inv_1") => match waits_for(headers).as_deref() {
             Some("43") => refusal(StatusCode::SERVICE_UNAVAILABLE, "projection_freshness_timeout", "Not caught up."),
@@ -18331,6 +18342,98 @@ async fn an_inventory_page_past_the_last_one_leads_back_and_a_started_addition_c
         let form = at(r#"data-surface-role="inventory-create""#);
         assert!(form < at(r#"data-surface-role="inventory-list""#), "{started}: {html}");
     }
+}
+
+/// The address the stock list was last read from.
+fn last_stock_read(pilot: &Pilot) -> String {
+    let read = pilot.inventory_calls().into_iter().rfind(|c| c.path.starts_with("/api/inventory/items?"));
+    read.expect("the items were read").path
+}
+
+#[tokio::test]
+async fn the_inventory_list_finds_items_and_keeps_the_search_through_pages_and_sales() {
+    let pilot = Pilot::new().await;
+    // The box is a GET form of the page, so it works without a script.
+    let (_, _, html) = pilot.send(get("/account/inventory?limit=25", Some("stock_many"))).await;
+    let form = html.split(r#"role="search" aria-label="Search your stock""#).nth(1).expect("the search");
+    let form = form.split("</form>").next().unwrap();
+    assert!(form.contains(r#"name="search" value="""#) && form.contains(r#"maxlength="100""#), "{form}");
+    assert!(form.contains(r#"name="limit" value="25""#), "it keeps how many items a page shows: {form}");
+    assert!(form.contains(">Search by name, set, number or SKU</label>"), "{form}");
+    assert!(hrefs(&html, "Clear search").is_empty(), "nothing to clear yet: {html}");
+    assert_eq!(last_stock_read(&pilot), "/api/inventory/items?limit=25&offset=0", "no search is asked for");
+
+    let (status, _, html) = pilot.send(get("/account/inventory?search=%20charizard%20&limit=1", Some("stock_many"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(last_stock_read(&pilot), "/api/inventory/items?limit=1&offset=0&search=charizard");
+    let page = text(&html);
+    assert!(page.contains("2 items match “charizard”") && page.contains("Page 1 of 2"), "{page}");
+    assert!(page.contains("Charizard") && !page.contains("Blastoise"), "{page}");
+    assert!(html.contains(r#"name="search" value="charizard""#), "the box says what was asked: {html}");
+    assert_eq!(hrefs(&html, "Next page"), ["/account/inventory?search=charizard&amp;limit=1&amp;offset=1"], "{html}");
+    assert_eq!(hrefs(&html, "Clear search"), ["/account/inventory?limit=1"], "{html}");
+    assert!(html.contains(r#"href="/account/inventory?search=charizard&amp;limit=1&amp;sale=inv_1""#), "{html}");
+
+    // A sale from the second page of a search comes back to it, and so does a refused one.
+    let here = "search=charizard&limit=1&offset=1&sale=inv_5";
+    let (_, _, html) = pilot.send(get(&format!("/account/inventory?{here}"), Some("stock_many"))).await;
+    assert!(html.contains("<dialog"), "{html}");
+    assert_eq!(hrefs(&html, "Close"), ["/account/inventory?search=charizard&amp;limit=1&amp;offset=1"], "{html}");
+    let sale = format!("/account/inventory/items/inv_5/offline-sales?{here}");
+    let sold = format!("idempotencyKey={}&quantity=1&channel=in-store&collisionMode=protect-orders", new_attempt());
+    let (status, headers, html) = pilot.send(post(&sale, "stock_many", &sold, false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(to.starts_with("/account/inventory?search=charizard&limit=1&offset=1&"), "{to}");
+    let (status, _, html) = pilot.send(post(&sale, "stock_many", &format!("{sold}&note=Refused"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(html.contains(r#"name="search" value="charizard""#), "{html}");
+
+    // So does adding stock from there, by its steps (GETs of the form's fields) and when it is refused.
+    let (_, _, html) = pilot.send(get("/account/inventory?search=charizard&choose=cat_card", Some("stock_many"))).await;
+    let form = html.split(r#"data-surface-role="inventory-create""#).nth(1).expect("Add stock");
+    assert!(form.contains(r#"<input type="hidden" name="search" value="charizard">"#), "{form}");
+    let body = format!("inventoryMutationAttemptId={}&catalogItemId=cat_card", new_attempt());
+    let (status, _, html) = pilot.send(post("/account/inventory?search=charizard", "stock_many", &body, false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+    assert!(text(&html).contains("2 items match “charizard”"), "{html}");
+}
+
+#[tokio::test]
+async fn a_stock_search_that_finds_nothing_says_so_and_a_page_past_its_last_leads_back() {
+    let pilot = Pilot::new().await;
+    let (status, _, html) = pilot.send(get("/account/inventory?search=m%26m%25", Some("stock_many"))).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    let read = "/api/inventory/items?limit=100&offset=0&search=m%26m%25";
+    assert_eq!(last_stock_read(&pilot), read, "one value, whatever was typed");
+    let page = text(&html);
+    assert!(
+        page.contains("Nothing in your stock matches “m&amp;m%”") || page.contains("Nothing in your stock matches “m&m%”"),
+        "{page}"
+    );
+    assert!(page.contains("Check the spelling or try fewer words."), "{page}");
+    assert_eq!(hrefs(&html, "Clear search"), ["/account/inventory"], "one way back to everything: {html}");
+    assert!(!html.contains("Nothing in stock yet"), "there is stock, and the search did not find it: {html}");
+    // The list keeps its place above Add stock.
+    let at = |text: &str| html.find(text).unwrap_or_else(|| panic!("{text}: {html}"));
+    assert!(at(r#"data-surface-role="inventory-list""#) < at(r#"data-surface-role="inventory-create""#), "{html}");
+
+    let (_, _, html) = pilot.send(get("/account/inventory?search=base&limit=25&offset=100", Some("stock_many"))).await;
+    assert!(text(&html).contains("There is no more stock on this page."), "{html}");
+    assert_eq!(hrefs(&html, "Back to first page"), ["/account/inventory?search=base&amp;limit=25"], "{html}");
+    assert!(!html.contains("Nothing in your stock matches"), "{html}");
+    let (_, _, html) = pilot.send(get("/account/inventory?limit=25&offset=100", Some("stock_many"))).await;
+    assert!(html.contains(r#"aria-label="Search your stock""#), "a page past the end can still be searched: {html}");
+
+    // Inventory reads the first 100 characters, so the page says no more than that was looked for.
+    let long = "é".repeat(100);
+    let (_, _, html) = pilot.send(get(&format!("/account/inventory?search={}", "%C3%A9".repeat(130)), Some("stock_many"))).await;
+    assert!(html.contains(&format!(r#"name="search" value="{long}""#)), "{html}");
+    assert_eq!(last_stock_read(&pilot), format!("/api/inventory/items?limit=100&offset=0&search={}", "%C3%A9".repeat(100)));
+
+    // Nothing in stock at all: no box to look through it with.
+    let (_, _, html) = pilot.send(get(INVENTORY_SCREEN, Some("stock_empty"))).await;
+    assert!(!html.contains(r#"aria-label="Search your stock""#), "{html}");
 }
 
 #[tokio::test]

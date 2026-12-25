@@ -139,6 +139,26 @@
   display: grid;
   gap: var(--space-3);
 }
+/* The search under its label, with its button beside it at every width, so on a phone the first item
+   still starts on the first screen. */
+.search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  max-width: 36rem;
+}
+.search > label {
+  grid-column: 1 / -1;
+}
+/* How many match, wrapping beside Clear search rather than pushing it onto a line of its own. */
+.found {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: start;
+}
 /* An item's name opens it. It is a link that reads as the name: the text colour, underlined when
    pointed at or focused. */
 .name {
