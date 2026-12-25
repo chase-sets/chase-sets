@@ -74,8 +74,8 @@ pub(crate) const CLAIM: &str = "UPDATE fulfillment_postage_label_operations
      RETURNING claim_token";
 /// How long a void is claimed for. The incumbent's `leaseMs`.
 pub(crate) const CLAIM_SECONDS: i32 = 60;
-/// `releasePostageOperationClaim`, with the worker's time. Whoever reads an operation's
-/// time keeps no more than its milliseconds, and finds it again only by the same.
+/// `releasePostageOperationClaim`, with the worker's time, as every other statement here
+/// has it.
 pub(crate) const RELEASE: &str = "UPDATE fulfillment_postage_label_operations
      SET claim_token = NULL, claim_expires_at = NULL, updated_at = $5::text::timestamptz
      WHERE operation_id = $1 AND tenant_id = $2 AND claim_token = $3 AND lifecycle_generation = $4";
