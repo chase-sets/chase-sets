@@ -19,6 +19,7 @@ import { module as inventoryModule } from "../../../index";
 import { createInventoryServices } from "../../../support/runtime-support/services";
 import { withInventoryMutationAttempt } from "../../../support/runtime-support/mutation-attempt";
 import { createInventoryImportBatchRuntime, indexInventoryImportCommitRows } from "../api/runtime";
+import { listItemIdsAheadOfStockList } from "../read-model/queries";
 
 const databaseBaseUrl = process.env.TEST_DATABASE_URL;
 const describeDb = databaseBaseUrl ? describe : describe.skip;
@@ -466,7 +467,12 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
   /** A marketplace-style batch: each row is a card, a count and the row number it had in the file. */
   async function checkRows(
     quantityMode: "add" | "replace",
-    rows: readonly Readonly<{ rowNumber: number; catalogItemId: string; quantity: number }>[],
+    rows: readonly Readonly<{
+      rowNumber: number;
+      catalogItemId: string;
+      quantity: number;
+      storageLocationId?: string;
+    }>[],
   ) {
     const inventory = createInventoryServices(pools.inventory);
     for (const catalogItemId of new Set(rows.map((row) => row.catalogItemId))) {
@@ -479,9 +485,9 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
       {
         accountId,
         quantityMode,
-        parsedRows: rows.map(({ rowNumber, catalogItemId, quantity }) => ({
+        parsedRows: rows.map(({ rowNumber, catalogItemId, quantity, storageLocationId = "loc_c51b_synthetic" }) => ({
           rowNumber,
-          values: { catalogItemId, storageLocationId: "loc_c51b_synthetic", totalQuantity: String(quantity) },
+          values: { catalogItemId, storageLocationId, totalQuantity: String(quantity) },
         })),
       },
       withInventoryMutationAttempt(context, randomUUID()),
@@ -613,6 +619,98 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
     ]);
   });
 
+  describe("an item whose stock changed since the stock list was updated", () => {
+    const unreadable =
+      "We can't read this item's stock history, so its stock can't change. This row was not imported. Contact support.";
+    /** Imports one row for an item with 1 left, where the list still says 2, and one row for another item. */
+    const importAfterSale = async (mode: "add" | "replace", quantity: number, saleTenantId: string) => {
+      const { inventory, batchId } = await checkRows(mode, [
+        { rowNumber: 2, catalogItemId: "cat_sold", quantity },
+        { rowNumber: 3, catalogItemId: "cat_after", quantity: 4 },
+      ]);
+      await stockItem(inventory, "inv_c51b_sold", "cat_sold", 2);
+      await inventory.items.adjustItem(
+        { accountId, itemId: "inv_c51b_sold", quantityDelta: -1, reason: "Sold", reasonCode: "correction" },
+        withInventoryMutationAttempt(context, randomUUID()),
+      );
+      await pools.inventory.query(
+        "UPDATE event_store_events SET tenant_id = $1 WHERE stream_id = 'inventory.item-inv_c51b_sold' AND stream_version > 1",
+        [saleTenantId],
+      );
+      const { jobId } = await commitRows(inventory, batchId);
+      await inventory.importBatches.processNextImportBatchJob(claim);
+      await drainInventory(inventory);
+      expect((await inventory.importBatches.getImportBatchJob(jobId))?.status).toBe("completed");
+      const { rows } = (await inventory.importBatches.getBatch(batchId, accountId))!;
+      return { rows: rows.map((row) => [row.status, row.validation_errors]), stock: await stockByCard() };
+    };
+
+    it("needs no readable history for a row that changes nothing", async () => {
+      expect(await importAfterSale("replace", 1, "tnt_unknown")).toEqual({
+        rows: [
+          ["committed", []],
+          ["committed", []],
+        ],
+        stock: { cat_sold: 1, cat_after: 4 },
+      });
+    });
+
+    it.each([
+      ["replace", 3],
+      ["replace", 0],
+      ["add", 2],
+      ["add", -1],
+    ] as const)("refuses only the row that needs a history we can't read, for %s %i", async (mode, quantity) => {
+      expect(await importAfterSale(mode, quantity, "tnt_unknown")).toEqual({
+        rows: [
+          ["rejected", [unreadable]],
+          ["committed", []],
+        ],
+        stock: { cat_sold: 1, cat_after: 4 },
+      });
+    });
+
+    it.each([
+      ["replace", 3, 3],
+      ["replace", 0, 0],
+      ["add", 2, 3],
+    ] as const)("counts an earlier channel sale, for %s %i", async (mode, quantity, total) => {
+      expect(await importAfterSale(mode, quantity, "tnt_channels_worker")).toEqual({
+        rows: [
+          ["committed", []],
+          ["committed", []],
+        ],
+        stock: { cat_sold: total, cat_after: 4 },
+      });
+    });
+
+    it.each([
+      { name: "ended", released: true, status: "committed", total: 0 },
+      { name: "still needs it", released: false, status: "rejected", total: 1 },
+    ])("empties an item whose hold $name by the real holds", async ({ released, status, total }) => {
+      const { inventory, batchId } = await checkRows("replace", [
+        { rowNumber: 2, catalogItemId: "cat_sold", quantity: 0 },
+      ]);
+      await stockItem(inventory, "inv_c51b_sold", "cat_sold", 2);
+      const attempt = () => withInventoryMutationAttempt(context, randomUUID());
+      const { holdId } = await inventory.holds.createHold(
+        { accountId, itemId: "inv_c51b_sold", quantity: 1, reason: "Order", purpose: "manual", sourceRef: null },
+        attempt(),
+      );
+      await drainInventory(inventory);
+      if (released) await inventory.holds.releaseHold({ accountId, holdId, releaseReason: "manual" }, attempt());
+      await inventory.items.adjustItem(
+        { accountId, itemId: "inv_c51b_sold", quantityDelta: -1, reason: "Sold", reasonCode: "correction" },
+        attempt(),
+      );
+      await commitRows(inventory, batchId);
+      await inventory.importBatches.processNextImportBatchJob(claim);
+      await drainInventory(inventory);
+      expect((await inventory.importBatches.getBatch(batchId, accountId))!.rows).toMatchObject([{ status }]);
+      expect(await stockByCard()).toEqual({ cat_sold: total });
+    });
+  });
+
   describe("stock an import created that the stock list does not show yet", () => {
     const card = "cat_unlisted";
     const checkQuantities = (mode: "add" | "replace", quantities: readonly number[]) =>
@@ -695,6 +793,30 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
         },
       ]);
       expect(await readEntries(second.inventory)).toEqual([2]);
+    });
+
+    it("is counted only at the location it was imported to", async () => {
+      await pools.inventory.query(
+        `INSERT INTO inventory_storage_locations (storage_location_id, account_id, name, ship_from_code, ship_from_address)
+         SELECT 'loc_c51b_other', account_id, 'Other shelf', ship_from_code, ship_from_address
+         FROM inventory_storage_locations WHERE storage_location_id = 'loc_c51b_synthetic'`,
+      );
+      const { inventory, batchId } = await checkRows("add", [
+        { rowNumber: 2, catalogItemId: card, quantity: 2 },
+        { rowNumber: 3, catalogItemId: card, quantity: 3, storageLocationId: "loc_c51b_other" },
+      ]);
+      await commitRows(inventory, batchId);
+      await inventory.importBatches.processNextImportBatchJob(claim);
+      const [here, there] = (await inventory.importBatches.getBatch(batchId, accountId))!.rows;
+      const target = { catalog_item_id: card, product_id: here!.product_id!, storage_location_id: "loc_c51b_synthetic" };
+      const ahead = (change: Partial<typeof target> = {}, account: string = accountId) =>
+        listItemIdsAheadOfStockList(pools.inventory, account, { ...target, ...change });
+      expect(await ahead()).toEqual([here!.committed_inventory_item_id]);
+      expect(await ahead({ storage_location_id: "loc_c51b_other" })).toEqual([there!.committed_inventory_item_id]);
+      expect(await ahead({ product_id: `${card}::condition:other` })).toEqual([]);
+      expect(await ahead({ catalog_item_id: "cat_after" })).toEqual([]);
+      expect(await ahead({}, "acc_c51b_other")).toEqual([]);
+      expect((await readEntries(inventory)).sort()).toEqual([2, 3]);
     });
 
     it.each<{ name: string; files: readonly (readonly ["add" | "replace", number])[]; total: number }>([
@@ -1127,14 +1249,15 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
       expect(await totals()).toEqual([1, 1]);
     });
 
-    it("gives each certificate of one Add file an entry of its own", async () => {
+    it("gives each certificate of an Add file an entry of its own", async () => {
       const inventory = createInventoryServices(pools.inventory);
-      const file = slabs([
-        [1, 1, "11111111"],
-        [2, 1, "22222222"],
-      ]);
-      await importChecked(inventory, (await checkFile(inventory, "ebay-csv", file, "add")).batch_id);
+      const importCards = async (...cards: Parameters<typeof slabs>[0]) =>
+        importChecked(inventory, (await checkFile(inventory, "ebay-csv", slabs(cards), "add")).batch_id);
+      await importCards([1, 1, "11111111"], [2, 1, "22222222"]);
       expect(await totals()).toEqual([1, 1]);
+      // The stock list shows both by now, and the next card still doesn't join one of them.
+      await importCards([3, 1, "33333333"]);
+      expect(await totals()).toEqual([1, 1, 1]);
     });
 
     it("keeps two graded cards when their file comes again before the stock list shows them", async () => {

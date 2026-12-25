@@ -34,7 +34,11 @@ import type { InventoryItemServices } from "../../inventory-items/api/runtime";
 import { InventoryStockChangePending } from "../../inventory-items/api/stock-reservations";
 import { listNativeInventoryExportItems } from "../../inventory-items/read-model/queries";
 import { getStorageLocation, listStorageLocations } from "../../storage-locations/read-model/queries";
-import { InsufficientStockError, InventoryDomainError } from "../../../support/runtime-support/common";
+import {
+  InsufficientStockError,
+  InventoryDomainError,
+  StockHistoryUnreadableError,
+} from "../../../support/runtime-support/common";
 import {
   withInventoryMutationAttempt,
   withInventoryMutationChildAttempt,
@@ -95,6 +99,7 @@ import {
   ImportRowStockRefused,
   insufficientStockMessage,
   severalEntriesToReduceMessage,
+  unreadableStockMessage,
   type InventoryImportRowRefusal,
 } from "../domain/stock-refusals";
 import {
@@ -715,12 +720,18 @@ function storageLocationLabelForRow(row: NormalizedInventoryImportRow): string |
   return rowValueForKey(row.values, keys) ?? rowValueForKey(row.rawRow, keys);
 }
 
-/** What two names of one location share in any script: their letters, marks and digits, without case. */
+/** The same for two spellings of one name: case and spaces around it don't count, everything else does. */
 function storageLocationNameKey(name: string): string {
-  return name
+  return name.trim().normalize("NFC").toLowerCase();
+}
+
+/** The words and numbers of a name, to suggest the location a seller probably meant. Never enough to use it. */
+function storageLocationNameWords(name: string): string {
+  const words = name
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "");
+    .match(/[\p{L}\p{M}]+|\p{N}+/gu);
+  return (words ?? []).join(" ");
 }
 
 async function resolveStorageLocationIdByLabel(
@@ -732,18 +743,25 @@ async function resolveStorageLocationIdByLabel(
   const locations = await listStorageLocations(db, { accountId, includeArchived: false });
   const labelKey = storageLocationNameKey(label);
   const matches = locations.filter((location) => storageLocationNameKey(location.name) === labelKey);
-  const validLocationNames = locations.map((location) => location.name).join(", ");
 
-  if (labelKey && matches.length === 1) {
+  if (matches.length === 1) {
     return matches[0].storage_location_id;
   }
 
-  // A name of symbols only says too little to tell one location from another.
-  if (!labelKey || matches.length > 1) {
+  if (matches.length > 1) {
     errors.push(`Storage location '${label}' is ambiguous. Use storageLocationId instead.`);
     return null;
   }
 
+  const labelWords = storageLocationNameWords(label);
+  const close = locations.filter((location) => labelWords && storageLocationNameWords(location.name) === labelWords);
+  if (close.length > 0) {
+    const closeNames = close.map((location) => `'${location.name}'`).join(" or ");
+    errors.push(`Storage location '${label}' was not found. Did you mean ${closeNames}? Use the exact name.`);
+    return null;
+  }
+
+  const validLocationNames = locations.map((location) => location.name).join(", ");
   errors.push(
     validLocationNames
       ? `Storage location '${label}' was not found. Valid active storage locations: ${validLocationNames}.`
@@ -1025,6 +1043,7 @@ function requireStockForRow(entries: readonly StockEntry[], quantityDelta: numbe
 /** What the seller reads on a row whose stock can't change; null for any other failure. */
 function stockRefusalMessage(row: Pick<InventoryImportCommitInputRow, "quantity_mode">, error: unknown): string | null {
   if (error instanceof ImportRowStockRefused) return error.message;
+  if (error instanceof StockHistoryUnreadableError) return unreadableStockMessage;
   return error instanceof InsufficientStockError ? insufficientStockMessage(row.quantity_mode, error) : null;
 }
 
@@ -1749,16 +1768,16 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
 
   /**
    * The seller's entries of one stock as a row about to change it must see them: those in the stock list, then
-   * those an import created that the list doesn't show yet. An entry the list is behind on is read from its own
-   * history. Otherwise a file imported again before the list catches up would count its stock twice. The lock
-   * makes rows for one stock take turns, so it must be taken in the transaction that writes the row's stock.
+   * those an import created that the list doesn't show yet. An entry the list is behind on gets its total from its
+   * own events. Otherwise a file imported again before the list catches up would count its stock twice. The list's
+   * holds may be old for it too, so it shows none here; adjusting it checks the real ones. The lock makes rows for
+   * one stock take turns, so it must be taken in the transaction that writes the row's stock.
    */
   async function lockStockEntries(
     accountId: AccountId,
     target: InventoryImportStockTarget,
     items: InventoryItemServices,
-    context: EventStoreContext,
-  ): Promise<Readonly<{ listed: readonly StockEntry[]; unlisted: readonly StockEntry[] }>> {
+  ): Promise<readonly StockEntry[]> {
     const key = stockTargetKey(target)!;
     await deps.db.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
       `inventory-import-stock/${accountId}/${key}`,
@@ -1766,16 +1785,21 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     // Asked first, so an item the list catches up on in between is still read from one of the two.
     const aheadIds = await listItemIdsAheadOfStockList(deps.db, accountId, target);
     const inList = (await readStockEntries(deps.db, accountId, [target])).get(key) ?? [];
-    const current = new Map<string, Pick<StockEntry, "total_quantity" | "held_quantity">>();
-    for (const itemId of aheadIds) {
-      const stock = await items.readCurrentStock({ accountId, itemId }, context);
-      current.set(itemId, { total_quantity: stock.totalQuantity, held_quantity: stock.heldQuantity });
-    }
-    const listed = inList.map((entry) => ({ ...entry, ...current.get(entry.item_id) }));
-    for (const entry of inList) current.delete(entry.item_id);
+    const totals = new Map<string, number>();
+    for (const itemId of aheadIds) totals.set(itemId, await items.readCurrentTotal({ accountId, itemId }));
+    const listed = inList.map((entry) => {
+      const total_quantity = totals.get(entry.item_id);
+      return total_quantity === undefined ? entry : { ...entry, total_quantity, held_quantity: 0 };
+    });
+    for (const entry of inList) totals.delete(entry.item_id);
     // An import keeps no certificate number, so an entry it created names no card.
-    const unlisted = [...current].map(([item_id, stock]) => ({ item_id, ...stock, names_card: false }));
-    return { listed, unlisted };
+    const unlisted = [...totals].map(([item_id, total_quantity]) => ({
+      item_id,
+      total_quantity,
+      held_quantity: 0,
+      names_card: false,
+    }));
+    return [...listed, ...unlisted];
   }
 
   /**
@@ -1799,10 +1823,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
     }
     const target = { catalog_item_id, product_id, storage_location_id };
     const key = stockTargetKey(target)!;
-    const { listed, unlisted } = await lockStockEntries(params.accountId, target, write.items, write.context("item"));
-    // A row that names one card by its certificate never adds it to a card another row just created.
-    const addsOwnCard = row.quantity_mode === "add" && row.raw_row.namesOneCard === "true";
-    const entries = addsOwnCard ? listed : [...listed, ...unlisted];
+    const entries = await lockStockEntries(params.accountId, target, write.items);
 
     const create = async (totalQuantity: number) => {
       if (totalQuantity <= 0) return { inventoryItemId: null, listingQuantity: 0 };
@@ -1857,6 +1878,8 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
 
     if (row.quantity_mode === "add") {
       const quantityDelta = row.quantity_delta ?? 0;
+      // A row that names one card by its certificate never joins an entry, which could be another card's.
+      if (quantityDelta > 0 && row.raw_row.namesOneCard === "true") return create(quantityDelta);
       const oldest = entries[0];
       const available = (entry: StockEntry) => entry.total_quantity - entry.held_quantity;
       if (

@@ -2,7 +2,7 @@ import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { CompleteStreamReader } from "@chase-sets/event-core/complete-stream";
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
-import { InventoryDomainError } from "./common";
+import { InventoryDomainError, StockHistoryUnreadableError } from "./common";
 import { loadInventoryStockHolds, readInventoryStockHistory, validateInventoryItemStockHistory } from "./stock-history";
 import type { InventoryItemState } from "../../features/inventory-items/domain/domain";
 import {
@@ -48,7 +48,7 @@ export async function loadAuthoritativeInventoryStockSnapshot(input: {
   const holds = await loadInventoryStockHolds(input);
   const heldQuantity = holds.filter((hold) => hold.active).reduce((total, hold) => total + hold.quantity, 0);
   if (!Number.isSafeInteger(heldQuantity) || heldQuantity > aggregate.state.totalQuantity) {
-    throw new InventoryDomainError("Inventory stock history is unavailable; reconciliation is required.");
+    throw new StockHistoryUnreadableError();
   }
   return {
     itemId: input.itemId,

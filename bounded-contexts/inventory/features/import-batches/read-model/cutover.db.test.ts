@@ -217,6 +217,29 @@ describeDb("inventory cutover baseline and shadow fence", () => {
     else await expect(verified).rejects.toMatchObject({ reason: "shadow-stale" });
   });
 
+  it("calls a row without a seller SKU or product unresolved, not a duplicate", async () => {
+    await activateCutoverBaseline(db, { accountId, runId, oldWriterStopped: true, stoppedAt });
+    await db.query(
+      `INSERT INTO inventory_import_batches(batch_id,account_id,status,source_key,total_count,accepted_count,rejected_count,created_at,updated_at)
+       VALUES('batch_cutover_unnamed',$1,'accepted','tcgplayer-live',2,2,0,now(),now())`,
+      [accountId],
+    );
+    await db.query(
+      `INSERT INTO inventory_import_batch_rows(row_id,batch_id,row_number,status,total_quantity,seller_sku,raw_row,created_at,updated_at)
+       VALUES('row_cutover_named','batch_cutover_unnamed',1,'accepted',5,'SKU-CUTOVER','{}',now(),now()),
+             ('row_cutover_unnamed','batch_cutover_unnamed',2,'accepted',1,NULL,'{"tcgplayerSku":"7001009"}',now(),now())`,
+    );
+    await db.query(
+      `INSERT INTO inventory_import_connector_shadows(batch_id,account_id,provider_key,connection_id,snapshot_id,export_sequence,job_id,input_id,captured_at)
+       VALUES('batch_cutover_unnamed',$1,'tcgplayer','connection_cutover','snapshot_cutover_unnamed',1,'job_cutover_unnamed','input_cutover_unnamed',$2)`,
+      [accountId, shadowCapturedAt],
+    );
+    await expect(verifyCutoverShadow(db, { accountId, shadowBatchId: "batch_cutover_unnamed" })).rejects.toMatchObject({
+      reason: "shadow-drift",
+      drift: [{ reason: "unresolved", sku: "7001009" }],
+    });
+  });
+
   describe("with a Live export from the seller's connector", () => {
     const header = [
       "TCGplayer Id",

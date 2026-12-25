@@ -233,7 +233,11 @@ export async function verifyCutoverShadow(
     const name = sku || row.listing_sku;
     const identity = sku ? `sku:${sku}` : row.product_id && `product:${row.product_id}`;
     const quantity = Number(row.total_quantity ?? 0);
-    if (!identity || seen.has(identity)) {
+    if (!identity) {
+      drift.push({ reason: "unresolved", sku: name });
+      continue;
+    }
+    if (seen.has(identity)) {
       drift.push({
         reason: "duplicate",
         sku: row.seller_sku ?? row.listing_sku,
