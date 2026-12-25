@@ -1439,6 +1439,13 @@ impl PhotoAssets {
             .map(|a| a.public_url.as_str())
             .filter(|url| !url.is_empty())
     }
+
+    /// The photo's thumbnail, and never its source: the seller's list answers no thumbnail for a photo
+    /// that is not at a public address, and its source is not at one either.
+    pub fn public_thumbnail(&self) -> Option<&str> {
+        let thumbnail = self.variants.iter().find(|a| a.role.as_deref() == Some("thumbnail"))?;
+        Some(thumbnail.public_url.as_str()).filter(|url| !url.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

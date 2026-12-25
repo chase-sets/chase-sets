@@ -14729,7 +14729,7 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             .into_response()
         }
         ("GET", "/listings") => Json(json!({
-            // The first has its seller's photo; the second has only the catalog's picture.
+            // The first shows its seller's photo; the second can show only the catalog's picture.
             "items": [({
                 let mut active = row("lst_active", "active", true);
                 active["evidence"][0]["assetSet"] = json!({ "kind": "listing-photo", "source": null, "variants": [
@@ -14740,7 +14740,11 @@ fn listing_list(session: &str, method: &Method, uri: &Uri, headers: &HeaderMap, 
             }), ({
                 let mut draft = row("lst_draft", "draft", false);
                 draft["follows_stock"] = json!(true);
-                draft["evidence"] = json!([]);
+                // Its photo is stored at an older address, so the API answers no rendition of it.
+                draft["evidence"][0]["assetSet"] = json!({
+                    "kind": "listing-photo", "variants": [],
+                    "source": { "role": "source", "publicUrl": "https://cdn.example/ph_1_older.webp" },
+                });
                 draft["catalog_picture"] = catalog_picture();
                 draft
             })],
@@ -15879,6 +15883,8 @@ async fn a_listing_shows_its_sellers_photo_else_the_catalogs_picture_labelled_as
     assert!(without.contains(r#"srcset="https://assets.chasesets.com/charizard-224.webp 224w, https://assets.chasesets.com/charizard-448.webp 448w""#), "{without}");
     assert!(without.contains(r#"width="224" height="312""#), "{without}");
     assert!(text(without).contains("Catalog picture"), "{without}");
+    // Its photo still counts, at an address nothing links to.
+    assert!(text(without).contains("1 photo") && !html.contains("ph_1_older"), "{without}");
     assert!(!html.contains("data-missing-picture"), "{html}");
     // Neither yet: the row keeps its place and says nothing of a picture.
     let (_, _, html) = pilot.send(get(LISTINGS, Some("shop_floor"))).await;

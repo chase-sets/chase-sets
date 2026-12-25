@@ -724,9 +724,36 @@ export async function getActiveQuantityCapForInventoryItem(
 
 const SELLER_LISTING_STATUSES = new Set(["draft", "active", "paused", "withdrawn"]);
 
+/**
+ * A seller's photos at the addresses buyers get: each rendition's is rebuilt from its storage key, and one
+ * whose key is refused is left out. The photo itself stays, so counts and readiness do not change.
+ */
+function withCurrentPhotoUrls(row: MarketplaceListingListRow, base: string): MarketplaceListingListRow {
+  return {
+    ...row,
+    evidence: row.evidence.map((photo) => ({
+      ...photo,
+      assetSet: {
+        ...photo.assetSet,
+        variants: photo.assetSet.variants.flatMap((variant) => {
+          const publicUrl = listingPhotoPublicUrl(base, row.listing_id, photo.photoId, variant);
+          return publicUrl === null ? [] : [{ ...variant, publicUrl }];
+        }),
+      },
+    })),
+  };
+}
+
 export async function listSellerListings(
   db: PgQueryable,
-  params: Readonly<{ accountId: string; limit?: number; offset?: number; status?: string; search?: string }>,
+  params: Readonly<{
+    accountId: string;
+    limit?: number;
+    offset?: number;
+    status?: string;
+    search?: string;
+    photoDelivery?: ListingPhotoDelivery | undefined;
+  }>,
 ): Promise<{ items: MarketplaceListingListRow[]; total: number }> {
   const limit = Math.max(1, Math.min(params.limit ?? 50, 250));
   const offset = Math.max(0, params.offset ?? 0);
@@ -772,8 +799,11 @@ export async function listSellerListings(
     ),
   ]);
 
+  // Without a usable photo address of its own, a host answers the stored ones.
+  const photoBase = listingPhotoPublicBase(params.photoDelivery);
+  const items = itemsResult.rows.map(mapListingRow);
   return {
-    items: itemsResult.rows.map(mapListingRow),
+    items: photoBase ? items.map((row) => withCurrentPhotoUrls(row, photoBase)) : items,
     total: Number(countResult.rows[0]?.count ?? 0),
   };
 }

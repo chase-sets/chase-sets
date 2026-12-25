@@ -849,7 +849,7 @@ fn Rows<'a>(t: SellerListingsMsg, p: Pilot, page: &'a ListingPage, filters: &'a 
 #[component(css = SellerListingsPage)]
 fn ListingPicture<'a>(p: Pilot, row: &'a ListingRow, title: &'a str) -> impl Render {
     let photos = row.active_photos();
-    let photo = photos.iter().find_map(|photo| Some((*photo, photo.asset_set.as_ref()?.thumbnail()?)));
+    let photo = photos.iter().find_map(|photo| Some((*photo, photo.asset_set.as_ref()?.public_thumbnail()?)));
     let catalog = row.catalog_picture.as_ref().filter(|_| photo.is_none());
     let catalog = catalog.and_then(|picture| Some((picture, product_picture(Some(&picture.url))?)));
     html! {

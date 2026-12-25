@@ -769,7 +769,9 @@ type MarketplaceListingCoreServices = Readonly<{
     params: Readonly<{ now?: string; limit?: number }> | undefined,
     context: EventStoreContext,
   ) => Promise<{ checked: number; started: number; skipped: number }>;
-  listSellerListings: (params: Parameters<typeof listSellerListings>[1]) => ReturnType<typeof listSellerListings>;
+  listSellerListings: (
+    params: Omit<Parameters<typeof listSellerListings>[1], "photoDelivery">,
+  ) => ReturnType<typeof listSellerListings>;
   getSellerListingStatusCounts: (accountId: string) => ReturnType<typeof getSellerListingStatusCounts>;
   listSellerInventoryItemSupply: (
     params: Parameters<typeof listSellerInventoryItemSupply>[1],
@@ -3476,7 +3478,8 @@ export function createMarketplaceListingRuntime(deps: ListingRuntimeDeps): Marke
 
       return { checked: candidates.length, started, skipped };
     },
-    listSellerListings: (params) => listSellerListings(deps.db, params),
+    listSellerListings: (params) =>
+      listSellerListings(deps.db, { ...params, photoDelivery: deps.listingPhotoStorage?.publicDelivery }),
     getSellerListingStatusCounts: (accountId) => getSellerListingStatusCounts(deps.db, accountId),
     listSellerInventoryItemSupply: (params) => listSellerInventoryItemSupply(deps.db, params),
     hasSellerSupplyLocationNamed: (params) => hasSellerSupplyLocationNamed(deps.db, params),

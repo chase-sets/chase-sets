@@ -309,6 +309,15 @@ describe("marketplace listing runtime", () => {
           expect(gallery?.[0]?.assets.map((item) => item.publicUrl)).toEqual([`${expectedBase}/${key}`]);
         expect(JSON.stringify(row)).not.toMatch(/acc_seller|storageKey|localhost:8080/);
       }
+      // The seller's own list keeps every photo and follows the same rule for its addresses.
+      const [mine] = (await services.listSellerListings({ accountId: "acc_seller" })).items;
+      expect(mine?.evidence.map((photo) => photo.photoId)).toEqual(["lpho_1", "legacy"]);
+      if (expectedBase)
+        expect(mine?.evidence.map((photo) => photo.assetSet.variants.map((variant) => variant.publicUrl))).toEqual([
+          [`${expectedBase}/${key}`],
+          [],
+        ]);
+      else expect(mine?.evidence[1]?.assetSet.variants[0]?.publicUrl).toBe(legacy.publicUrl);
       expect(asset.publicUrl).toBe(stale);
     },
   );
