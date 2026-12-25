@@ -3,6 +3,7 @@ import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { PgQueryFunction, PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { ProviderAdapterError } from "@chase-sets/http/provider-errors";
 import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processing/test-support";
 import type {
   PaymentProcessorGateway,
@@ -209,11 +210,14 @@ describe("wallet-funding-fee-gross-up", () => {
   it("uses the unchanged checkout fingerprint and charges requested plus fee", async () => {
     const h = harness();
     const quoted = await h.runtime.create(createInput, context);
-    expect(quoted.quote.quote_fingerprint).toBe(h.quote.quote_fingerprint);
-    expect(quoted.quote).toMatchObject({
-      marketplace_checkout_fee_amount: "0.61",
-      processor_amount: "10.61",
-      quote_fingerprint: "marketplace-checkout-fee-v1|card|10.00|0.00|10.00|0.61|10.61|10.61",
+    expect(h.quote.quote_fingerprint).toBe("marketplace-checkout-fee-v1|card|10.00|0.00|10.00|0.61|10.61|10.61");
+    expect(quoted).toMatchObject({
+      outcome: "quoted",
+      quote: {
+        marketplace_checkout_fee_amount: "0.61",
+        processor_amount: "10.61",
+        quote_fingerprint: h.quote.quote_fingerprint,
+      },
     });
     expect(h.gateway.createPaymentSession).not.toHaveBeenCalled();
     await h.runtime.create({ ...createInput, quoteFingerprint: h.quote.quote_fingerprint }, context);
@@ -370,7 +374,10 @@ describe("wallet-funding-prepaid-balance-switch", () => {
       publishableKey: "pk_seed_offline",
     });
     on = false;
-    await expect(h.runtime.create(confirmed, context)).rejects.toMatchObject({ code: "funding_prepaid_balance_off" });
+    expect(await h.runtime.create(confirmed, context)).toMatchObject({
+      outcome: "created",
+      processorClientSecret: null,
+    });
     expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({
       paymentState: "unavailable",
       confirmation: null,
@@ -405,6 +412,102 @@ describe("wallet-funding-prepaid-balance-switch", () => {
     unbound.gateway.cancelPayment = vi.fn(async () => providerResult("cancelled", "canceled"));
     await unbound.runtime.reconcile(context);
     expect(unbound.gateway.cancelPayment).not.toHaveBeenCalled();
+  });
+});
+
+describe("wallet-funding-started-already", () => {
+  const confirmed = { ...createInput, quoteFingerprint: harness().quote.quote_fingerprint };
+  async function paid() {
+    const h = harness();
+    await h.runtime.create(confirmed, context);
+    await h.runtime.command(
+      fundingId,
+      { type: "ObserveFunding", outcome: "captured", processorPaymentReference: "pi_synthetic", at },
+      context,
+    );
+    return h;
+  }
+  it.each<[string, Partial<WalletFundingRuntimeDeps>]>([
+    ["the setting was turned off", { prepaidBalanceSwitch: { acceptsFunding: () => false } }],
+    ["the fee changed", { checkoutProcessingFeePolicyResolver: undefined }],
+    [
+      "the limits were lowered",
+      { resolveLimits: async () => ({ ...defaultWalletFundingLimits, maximumAmount: "5.00" }) },
+    ],
+    [
+      "the account left good standing",
+      {
+        walletFundingEligibilityResolver: { resolve: async () => ({ goodStanding: false, paymentsTerms: "accepted" }) },
+      },
+    ],
+  ])("answers with the paid payment when it is sent again after %s", async (_name, change) => {
+    const later = harness({ eventStore: (await paid()).store, ...change });
+    for (const input of [confirmed, createInput])
+      expect(await later.runtime.create(input, context)).toMatchObject({
+        outcome: "created",
+        funding: { capturedAt: at, status: "captured" },
+        processorClientSecret: null,
+      });
+    expect(later.gateway.createPaymentSession).not.toHaveBeenCalled();
+  });
+  it("answers with a payment whose creation answer was lost, and creates no other", async () => {
+    const h = harness();
+    vi.mocked(h.gateway.createPaymentSession).mockRejectedValueOnce(new Error("synthetic timeout"));
+    await h.runtime.create(confirmed, context);
+    const later = harness({ eventStore: h.store, prepaidBalanceSwitch: { acceptsFunding: () => false } });
+    expect(await later.runtime.create(confirmed, context)).toMatchObject({
+      outcome: "reconciliation-required",
+      processorClientSecret: null,
+    });
+    expect(later.gateway.createPaymentSession).not.toHaveBeenCalled();
+  });
+  it("still answers with the payment when its card secret cannot be read", async () => {
+    const h = harness();
+    await h.runtime.create(confirmed, context);
+    h.gateway.retrieveWalletFundingConfirmation = vi.fn(async () => {
+      throw new Error("synthetic outage");
+    });
+    expect(await h.runtime.create(confirmed, context)).toMatchObject({
+      outcome: "created",
+      processorClientSecret: null,
+    });
+  });
+  it.each([
+    ["another account", { accountId: "acc_other" as const }],
+    ["another amount", { requestedAmount: "11.00" }],
+    ["another saved card", { savedInstrumentId: "sci_other" }],
+    ["another quote", { quoteFingerprint: "synthetic-other" }],
+  ])("refuses the same id for %s without provider work", async (_name, patch) => {
+    const h = await paid();
+    h.gateway.retrieveWalletFundingConfirmation = vi.fn(async () => confirmation);
+    await expect(h.runtime.create({ ...confirmed, ...patch }, context)).rejects.toMatchObject({
+      code: "funding_identity_conflict",
+    });
+    expect(h.gateway.createPaymentSession).toHaveBeenCalledOnce();
+    expect(h.gateway.retrieveWalletFundingConfirmation).not.toHaveBeenCalled();
+  });
+  it("checks a funding that was quoted and never started like a new one", async () => {
+    const h = harness();
+    await h.runtime.command(
+      fundingId,
+      {
+        type: "Quote",
+        quote: {
+          fundingId,
+          accountId: identity.accountId,
+          requestedAmount: "10.00",
+          feeAmount: h.quote.marketplace_checkout_fee_amount,
+          grossAmount: h.quote.processor_amount,
+          currencyCode: "usd",
+          quoteFingerprint: h.quote.quote_fingerprint,
+          quotedAt: at,
+          savedInstrumentId: null,
+        },
+      },
+      context,
+    );
+    const off = harness({ eventStore: h.store, prepaidBalanceSwitch: { acceptsFunding: () => false } });
+    await expect(off.runtime.create(confirmed, context)).rejects.toMatchObject({ code: "funding_prepaid_balance_off" });
   });
 });
 
@@ -499,16 +602,26 @@ describe("wallet-funding-check", () => {
     const events = await h.store.readStream({ streamId: `payments.wallet-funding-${fundingId}` });
     expect(events.filter((event) => event.eventType === "payments.wallet-funding-captured")).toHaveLength(1);
   });
-  it("answers unknown when the provider cannot be reached and keeps the recorded state", async () => {
-    const h = await created();
-    h.gateway.retrievePaymentResult = vi.fn(async () => {
-      throw new Error("synthetic outage");
-    });
-    expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({
-      status: "pending-confirmation",
-      paymentState: "unknown",
-      confirmation: null,
-    });
+  it("answers unknown when the provider cannot be reached, keeps the recorded state and logs why without secrets", async () => {
+    const logged = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const h = await created();
+      h.gateway.retrievePaymentResult = vi.fn(async () => {
+        throw new ProviderAdapterError("provider_unavailable", "synthetic outage sk_live_synthetic_secret", 503);
+      });
+      expect(await h.runtime.check(identity.accountId, fundingId, context)).toMatchObject({
+        status: "pending-confirmation",
+        paymentState: "unknown",
+        confirmation: null,
+      });
+      expect(logged).toHaveBeenCalledExactlyOnceWith(
+        "[payments] a wallet funding could not be checked",
+        expect.objectContaining({ fundingId, error: "ProviderAdapterError", providerStatus: 503 }),
+      );
+      expect(JSON.stringify(logged.mock.calls)).not.toContain("synthetic_secret");
+    } finally {
+      logged.mockRestore();
+    }
   });
   it("finds a payment whose creation answer was lost, without creating another", async () => {
     const h = harness();
@@ -1264,6 +1377,124 @@ describe("wallet-funding-route-isolation", () => {
       "refund_identity_conflict",
     );
     expect(h.gateway.createRefund).not.toHaveBeenCalled();
+  });
+});
+
+describe("wallet-funding-route-answers", () => {
+  const agentGrant = {
+    grantId: "lpa_synthetic",
+    platformProfileUrl: "https://agent.example/.well-known/ucp",
+    scopes: ["dev.ucp.shopping.checkout:manage"] as const,
+    rolePermissions: ["orders.view", "orders.manage"],
+  };
+  const id = "wfp_01ARZ3NDEKTSV4RRFFQ69G5FAV" as const;
+  const refundId = "wfr_01ARZ3NDEKTSV4RRFFQ69G5FAV";
+  const input = { fundingId: id, requestedAmount: "10.00", currencyCode: "usd", paymentMethodCategory: "card" };
+  const confirmed = { ...input, quoteFingerprint: harness().quote.quote_fingerprint };
+  function app(h: ReturnType<typeof harness>, agent = false) {
+    const hono = new Hono<AuthenticatedApiEnv>();
+    hono.use("*", async (c, next) => {
+      c.set("actor", {
+        tenantId: "tnt_synthetic",
+        accountId: "acc_synthetic",
+        userId: "usr_synthetic",
+        sessionId: "synthetic-session",
+        membershipId: "synthetic-membership",
+        roleKey: "owner",
+        permissions: ["orders.view", "orders.manage"],
+        ...(agent ? { agentGrant } : {}),
+      });
+      c.set("context", context);
+      await next();
+    });
+    hono.route("/account", createWalletFundingRoutes(h.runtime));
+    return {
+      get: (path = "") => hono.request(`/account/wallet-fundings${path}`),
+      post: (path: string, body: unknown) =>
+        hono.request(`/account/wallet-fundings${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: typeof body === "string" ? body : JSON.stringify(body),
+        }),
+    };
+  }
+
+  it("refuses an agent every write before any provider work, and lets it read", async () => {
+    const h = harness();
+    expect((await app(h).post("", confirmed)).status).toBe(201);
+    h.gateway.retrievePaymentResult = vi.fn(async () => providerResult("captured", "succeeded"));
+    const before = await h.store.readStream({ streamId: `payments.wallet-funding-${id}` });
+    const agent = app(h, true);
+    for (const [path, body] of [
+      ["", input],
+      ["", { ...confirmed, fundingId: "wfp_01ARZ3NDEKTSV4RRFFQ69G5FAW", savedInstrumentId: "sci_synthetic_card" }],
+      [`/${id}/check`, {}],
+      [`/${id}/refunds`, { refundId, amount: "1.00" }],
+    ] as const) {
+      const response = await agent.post(path, body);
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({ error: { code: "funding_agent_forbidden" } });
+    }
+    expect(h.gateway.createPaymentSession).toHaveBeenCalledOnce();
+    expect(h.gateway.retrievePaymentResult).not.toHaveBeenCalled();
+    expect(h.gateway.createRefund).not.toHaveBeenCalled();
+    expect(await h.store.readStream({ streamId: `payments.wallet-funding-${id}` })).toEqual(before);
+    for (const path of ["", "/availability", `/${id}`]) expect((await agent.get(path)).status).toBe(200);
+  });
+
+  it("answers an unexpected failure as its own, never as a refusal, and logs it without its message", async () => {
+    const logged = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const h = harness({
+        walletFundingEligibilityResolver: {
+          resolve: async () => {
+            throw Object.assign(new Error("synthetic secret"), { code: "concurrency_conflict" });
+          },
+        },
+      });
+      const response = await app(h).post("", confirmed);
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ error: { code: "funding_request_failed" } });
+      const refund = harness();
+      vi.spyOn(refund.runtime, "refund").mockRejectedValue(new Error("synthetic secret"));
+      const refunded = await app(refund).post(`/${id}/refunds`, { refundId, amount: "1.00" });
+      expect(refunded.status).toBe(500);
+      expect(await refunded.json()).toEqual({ error: { code: "refund_request_failed" } });
+      expect(logged).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(logged.mock.calls)).not.toContain("secret");
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it.each([
+    ["", "{", "funding_input_invalid"],
+    ["", "null", "funding_input_invalid"],
+    ["", { ...confirmed, fundingId: "wfp_1" }, "funding_input_invalid"],
+    [`/${id}/refunds`, "{", "refund_input_invalid"],
+    [`/${id}/refunds`, { refundId: "wfr_1", amount: "1.00" }, "refund_input_invalid"],
+    ["/wfp_1/refunds", { refundId, amount: "1.00" }, "refund_input_invalid"],
+  ])("answers what it cannot read as invalid input: %s %j", async (path, body, code) => {
+    const response = await app(harness()).post(path, body);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: { code } });
+  });
+
+  it("says a payment was started even when its creation answer was lost", async () => {
+    const h = harness();
+    vi.mocked(h.gateway.createPaymentSession).mockRejectedValueOnce(new Error("synthetic timeout"));
+    await app(h).post("", confirmed);
+    expect(await (await app(h).get(`/${id}`)).json()).toMatchObject({ status: "quoted", paymentStarted: true });
+  });
+
+  it("answers a payment sent again after the setting was turned off with that payment", async () => {
+    let on = true;
+    const h = harness({ prepaidBalanceSwitch: { acceptsFunding: () => on } });
+    await app(h).post("", confirmed);
+    on = false;
+    const response = await app(h).post("", confirmed);
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ fundingId: id, outcome: "created", processorClientSecret: null });
   });
 });
 

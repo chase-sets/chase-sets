@@ -34,6 +34,7 @@ import {
   type WalletFundingCommand,
   type WalletFundingEvent,
   type WalletFundingId,
+  type WalletFundingQuote,
   type WalletFundingState,
 } from "../domain/domain";
 import {
@@ -42,6 +43,7 @@ import {
   type PrepaidRefundAuthority,
   type PrepaidRefundReservation,
 } from "./prepaid-refund-authority";
+import { logWalletFundingFailure } from "./failure-log";
 import { defaultWalletFundingLimits, decodeWalletFundingLimits, type WalletFundingLimits } from "./limits-policy";
 import { refundObservationConflict, type WalletFundingRefundObservation } from "../domain/refund-operation";
 
@@ -132,6 +134,24 @@ function walletFundingAggregate(eventStore: EventStore) {
     return (await aggregate.repository.load(stream(fundingId))).state;
   }
   return { command, stateFor };
+}
+
+/** Whether a card payment was started for a funding. Its status can still say quoted when the creation answer was lost. */
+export function walletFundingPaymentStarted(state: WalletFundingState): boolean {
+  return state.submissionClaimed || state.processorPaymentReference !== null;
+}
+
+/** Refuses an id sent again for anything but the payment it started. */
+function requireSameFunding(quote: WalletFundingQuote, input: CreateWalletFundingInput) {
+  fundingRule(
+    quote.accountId === input.accountId &&
+      quote.requestedAmount === input.requestedAmount &&
+      quote.currencyCode === input.currencyCode &&
+      input.paymentMethodCategory === "card" &&
+      quote.savedInstrumentId === (input.savedInstrumentId ?? null) &&
+      (!input.quoteFingerprint || quote.quoteFingerprint === input.quoteFingerprint),
+    "funding_identity_conflict",
+  );
 }
 
 export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
@@ -264,6 +284,31 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       state: result.outcome === "failed" ? "declined" : "ready",
       processorClientSecret: session.processorClientSecret,
       publishableKey,
+    };
+  }
+  /**
+   * What sending a started funding's id again answers: that payment, whatever has changed since. Its
+   * card secret is included only while the account may still pay for it.
+   */
+  async function startedPayment(fundingId: WalletFundingId, state: WalletFundingState) {
+    let processorClientSecret: string | null = null;
+    if (state.quote && state.processorPaymentReference && !state.capturedAt && state.status !== "cancelled") {
+      try {
+        await requireFundingOpen(state.quote.accountId);
+        const confirmation = await deps.processorGateway.retrieveWalletFundingConfirmation?.(
+          fundingId,
+          state.processorPaymentReference,
+        );
+        processorClientSecret = confirmation?.processorClientSecret ?? null;
+      } catch (error) {
+        if (!(error instanceof PaymentsDomainError))
+          logWalletFundingFailure("a started wallet funding's card step could not be read", error, fundingId);
+      }
+    }
+    return {
+      outcome: state.processorPaymentReference ? ("created" as const) : ("reconciliation-required" as const),
+      funding: state,
+      processorClientSecret,
     };
   }
   async function settle(fundingId: WalletFundingId, refundId: string, context: EventStoreContext) {
@@ -453,7 +498,8 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       let payment: Awaited<ReturnType<typeof currentPayment>>;
       try {
         payment = await currentPayment(accountId, fundingId, before, context);
-      } catch {
+      } catch (error) {
+        logWalletFundingFailure("a wallet funding could not be checked", error, fundingId);
         payment = { state: "unknown" };
       }
       const funding = await stateFor(fundingId);
@@ -469,8 +515,18 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
             : null,
       };
     },
+    /**
+     * Quotes an amount, or starts its card payment once the quote is sent back. An id whose payment was
+     * started answers with that payment before anything else is checked, so sending it again after the
+     * fee, the limits, the account or the setting changed never reads as nothing having been started.
+     */
     async create(input: CreateWalletFundingInput, context: EventStoreContext) {
       const requestedAmount = normalizeMoneyAmount(input.requestedAmount, { fieldName: "Requested amount" });
+      const known = await stateFor(input.fundingId);
+      if (known.quote && walletFundingPaymentStarted(known)) {
+        requireSameFunding(known.quote, { ...input, requestedAmount });
+        return startedPayment(input.fundingId, known);
+      }
       const limits = await eligible({ ...input, requestedAmount });
       if (!deps.checkoutProcessingFeePolicyResolver) throw new MarketplaceCheckoutFeePolicyUnavailableError();
       const policy = await deps.checkoutProcessingFeePolicyResolver.resolveCheckoutProcessingFeePolicy();
@@ -522,23 +578,7 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
       fundingRule(quoted.state.quote, "funding_quote_required");
       await reserveWalletFundingCreation(deps.pool, quoted.state.quote, limits);
       const claimed = await command(input.fundingId, { type: "ClaimCreation", at: now() }, context);
-      if (claimed.newEvents.length === 0) {
-        const confirmation =
-          claimed.state.processorPaymentReference && !claimed.state.capturedAt
-            ? await deps.processorGateway.retrieveWalletFundingConfirmation?.(
-                input.fundingId,
-                claimed.state.processorPaymentReference,
-              )
-            : null;
-        return {
-          outcome: claimed.state.processorPaymentReference
-            ? ("created" as const)
-            : ("reconciliation-required" as const),
-          funding: claimed.state,
-          processorClientSecret: confirmation?.processorClientSecret ?? null,
-          quote,
-        };
-      }
+      if (claimed.newEvents.length === 0) return startedPayment(input.fundingId, claimed.state);
       let result;
       try {
         result = await deps.processorGateway.createPaymentSession({
@@ -564,8 +604,14 @@ export function createWalletFundingRuntime(deps: WalletFundingRuntimeDeps) {
               }
             : {}),
         });
-      } catch {
-        return { outcome: "reconciliation-required" as const, funding: claimed.state, quote };
+      } catch (error) {
+        logWalletFundingFailure("a wallet funding's payment creation was not confirmed", error, input.fundingId);
+        return {
+          outcome: "reconciliation-required" as const,
+          funding: claimed.state,
+          processorClientSecret: null,
+          quote,
+        };
       }
       const created = await command(
         input.fundingId,
