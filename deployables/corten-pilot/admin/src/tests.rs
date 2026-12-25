@@ -2596,7 +2596,12 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
         }))
         .into_response(),
         (Method::GET, "/source-observations/merge-candidate-bulk-jobs/failed") if query.contains("scp_paf") => Json(json!({
-            "items": [job("job_fail", "merge-candidate-promote", "failed", Value::Null, json!("The candidate moved."))]
+            "items": [
+                job("job_fail", "merge-candidate-promote", "failed", Value::Null, json!("The candidate moved.")),
+                { "jobId": "job_stopped", "kind": "merge-candidate-promote", "status": "cancelled",
+                  "progress": { "completed": 1, "total": 3 }, "cancellation": { "done": 1, "left": 2 },
+                  "result": null, "errorMessage": null }
+            ]
         }))
         .into_response(),
         (Method::GET, "/source-observations/bulk-jobs/active" | "/source-observations/merge-candidate-bulk-jobs/failed") => {
@@ -2610,6 +2615,10 @@ fn scope_api(method: &Method, path: &str, query: &str, body: &str) -> Option<Res
             written(StatusCode::OK, "map_1")
         }
         (Method::POST, "/reference-records/scp_paf/publish") => written(StatusCode::OK, "scp_paf"),
+        (Method::POST, "/source-observations/merge-candidate-bulk-jobs/job_run/cancel") => written(StatusCode::OK, "job_run"),
+        (Method::POST, "/source-observations/merge-candidate-bulk-jobs/job_done/cancel") => {
+            refusal(StatusCode::CONFLICT, "bulk_job_already_ended", "This job already ended, so there was nothing to cancel.")
+        }
         _ => return None,
     };
     Some(answer)
@@ -5457,6 +5466,42 @@ async fn a_scopes_page_draws_its_journey_coverage_jobs_and_editions_from_the_cat
 }
 
 #[tokio::test]
+async fn a_scopes_running_review_job_can_be_cancelled_and_a_cancelled_one_says_what_it_left() {
+    let pilot = Pilot::new().await;
+    let action = |job: &str| format!("/catalog/scopes/scp_paf/review-jobs/{job}/cancel");
+    let (_, _, html) = pilot.send(get("/catalog/scopes/scp_paf", Some("staff"))).await;
+    // Only the job still running offers Cancel.
+    assert!(html.contains(&format!(r#"<form method="post" action="{}">"#, action("job_run"))), "{html}");
+    assert!(html.contains("Cancel job") && html.matches("/review-jobs/").count() == 1, "{html}");
+    assert!(html.contains("Cancelled: 1 processed, 2 left. A new job continues with what is left."), "{html}");
+    assert!(html.contains("Cancelling a sync batch does not stop these jobs."), "{html}");
+
+    let (status, headers, _) = pilot.send(post(&action("job_run"), "", false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let to = headers[header::LOCATION].to_str().unwrap().to_owned();
+    assert!(to.starts_with("/catalog/scopes/scp_paf?") && to.contains("done=cancelled"), "{to}");
+    let sent = pilot.catalog_writes();
+    assert!(
+        sent.iter().any(|c| c.path == "/api/catalog/source-observations/merge-candidate-bulk-jobs/job_run/cancel"),
+        "{:?}",
+        sent.iter().map(|c| &c.path).collect::<Vec<_>>()
+    );
+
+    // One that ended meanwhile: the page again, with the API's reason.
+    let (status, _, html) = pilot.send(post(&action("job_done"), "", false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("This job already ended, so there was nothing to cancel."), "{html}");
+
+    // A Catalog viewer sees the jobs without the command, and cannot send it.
+    let before = pilot.catalog_writes().len();
+    let (_, _, html) = pilot.send(get("/catalog/scopes/scp_paf", Some("catalog-viewer"))).await;
+    assert!(html.contains(r#"data-candidate-review-job-id="job_run""#) && !html.contains("Cancel job"), "{html}");
+    let (status, _, _) = pilot.send(post_as("catalog-viewer", &action("job_run"), "", false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "catalog.manage is needed");
+    assert_eq!(pilot.catalog_writes().len(), before, "nothing was sent");
+}
+
+#[tokio::test]
 async fn a_scopes_page_keeps_its_members_health_and_their_jobs_recovery() {
     let pilot = Pilot::new().await;
     let health = |html: &str| {
@@ -7914,6 +7959,7 @@ async fn the_sync_batch_page_offers_its_forms_to_who_may_write_and_follows_a_run
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("1 completed · 1 failed · 1 running · 0 queued"), "{html}");
     assert!(html.contains(r#"name="intent" value="cancel""#) && html.contains("Cancel batch"), "{html}");
+    assert!(html.contains("It does not stop a candidate promotion"), "{html}");
     assert!(html.contains("New work is paused for: scrydex."), "{html}");
     assert!(
         html.contains(r#"name="scopeRecordId" value="scp_sv1""#) && !html.contains(r#"name="scopeRecordId" value="scp_paf""#),

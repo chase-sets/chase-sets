@@ -102,13 +102,25 @@ function mergePoolOptions(
   };
 }
 
+/** Ends every distinct pool, and only once all have settled throws what any of them failed with. */
 export async function closeContextPools(pools: Readonly<Record<string, unknown>>): Promise<void> {
   const contextWaiters =
     "contextWaiters" in pools
       ? Object.values(pools.contextWaiters as Readonly<Record<string, PgTransactionalPool>>)
       : [];
   const uniquePools = [...new Set([...Object.values(pools), ...contextWaiters])].filter(isPgTransactionalPool);
-  await Promise.all(uniquePools.map((pool) => (pool as PgTransactionalPool & { end: () => Promise<void> }).end()));
+  const results = await Promise.allSettled(
+    uniquePools.map(async (pool) => (pool as PgTransactionalPool & { end: () => Promise<void> }).end()),
+  );
+  const failures = results.flatMap((result) => (result.status === "rejected" ? [result.reason as unknown] : []));
+  if (failures.length === 1) {
+    throw failures[0];
+  }
+  if (failures.length > 1) {
+    // The structured log keeps only an error's name and message, so the message carries each failure.
+    const messages = failures.map((failure) => (failure instanceof Error ? failure.message : String(failure)));
+    throw new AggregateError(failures, `${failures.length} database pools failed to close: ${messages.join("; ")}`);
+  }
 }
 
 function isPgTransactionalPool(value: unknown): value is PgTransactionalPool {

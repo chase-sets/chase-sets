@@ -4693,6 +4693,15 @@
               "if": null,
               "outputReferences": ["steps.artifact.outputs.artifact-digest", "steps.artifact.outputs.artifact-id"],
               "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event_name == 'schedule' && github.run_attempt == 1 }}",
+              "outputReferences": [],
+              "artifact": null
             }
           ],
           "secretReferences": []
@@ -5684,6 +5693,15 @@
                 "ifNoFilesFound": "error",
                 "runId": null
               }
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event_name == 'schedule' && github.run_attempt == 1 }}",
+              "outputReferences": [],
+              "artifact": null
             }
           ],
           "secretReferences": []
@@ -7827,6 +7845,15 @@
                 "ifNoFilesFound": "error",
                 "runId": null
               }
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event_name == 'schedule' && github.run_attempt == 1 }}",
+              "outputReferences": [],
+              "artifact": null
             }
           ],
           "secretReferences": []
@@ -13447,6 +13474,15 @@
               "run": false,
               "if": "${{ contains(needs.*.result, 'failure') }}",
               "outputReferences": [],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event.schedule == '17 10 * * *' && github.run_attempt == 1 && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.discover-preview-cleanup.outputs.result != 'warning' }}",
+              "outputReferences": ["needs.discover-preview-cleanup.outputs.result"],
               "artifact": null
             }
           ],

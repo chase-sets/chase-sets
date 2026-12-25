@@ -935,6 +935,22 @@ const tools: readonly McpToolDescriptor[] = [
     [],
     "source-observation",
   ),
+  opRead(
+    "list-merge-candidate-bulk-jobs",
+    "List Merge Candidate Bulk Jobs",
+    "catalog.view",
+    { scopeRecordId: stringProperty("Scope Record identifier.") },
+    ["scopeRecordId"],
+    "merge-candidate-bulk-job",
+  ),
+  opWrite(
+    "cancel-merge-candidate-bulk-job",
+    "Cancel Merge Candidate Bulk Job",
+    "catalog.manage",
+    idempotent({ jobId: stringProperty("Merge candidate bulk job identifier.") }),
+    ["jobId", ...writeRequired],
+    "merge-candidate-bulk-job",
+  ),
   opWrite(
     "cancel-scope-sync-batch",
     "Cancel Scope Sync Batch",
@@ -964,21 +980,22 @@ const tools: readonly McpToolDescriptor[] = [
   ),
 ];
 
-const toolsWithWorkflowGuidance = tools.map((tool) =>
-  tool.name === "catalog.publish-reference-record"
-    ? {
-        ...tool,
-        description:
-          "Publish a Reference Record. The Catalog Scope Record appears after projection; poll catalog.get-scope-record before mapping it.",
-      }
-    : tool.name === "catalog.propose-scope-mapping"
-      ? {
-          ...tool,
-          description:
-            "Propose a Provider Scope Mapping. The mapping projection may lag; poll catalog.get-scope-coverage before previewing the Scope Sync Batch.",
-        }
-      : tool,
-);
+const workflowGuidance: Readonly<Record<string, string>> = {
+  "catalog.publish-reference-record":
+    "Publish a Reference Record. The Catalog Scope Record appears after projection; poll catalog.get-scope-record before mapping it.",
+  "catalog.propose-scope-mapping":
+    "Propose a Provider Scope Mapping. The mapping projection may lag; poll catalog.get-scope-coverage before previewing the Scope Sync Batch.",
+  "catalog.cancel-scope-sync-batch":
+    "Cancel a Scope Sync Batch. This stops its imports, not candidate promotions; stop those with catalog.cancel-merge-candidate-bulk-job.",
+  "catalog.list-merge-candidate-bulk-jobs":
+    "List the bulk promotions and deferrals of merge candidates you started in a scope that are queued, running, failed or cancelled.",
+  "catalog.cancel-merge-candidate-bulk-job":
+    "Stop a bulk promotion or deferral of merge candidates you started. The candidate in progress finishes, no later one starts, and nothing already done is undone. A cancelled job never resumes; start a new job to do the rest.",
+};
+const toolsWithWorkflowGuidance = tools.map((tool) => {
+  const description = workflowGuidance[tool.name];
+  return description ? { ...tool, description } : tool;
+});
 
 export const catalogService = {
   ...baseCatalogService,
