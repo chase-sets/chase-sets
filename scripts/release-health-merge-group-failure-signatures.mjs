@@ -604,7 +604,9 @@ export async function collectMergeGroupFailureSignatures(options) {
             String(candidate.title).includes(`[${observation.signature.rootCauseSignature}]`),
         );
       }
-      const previous = parseCircuitMarker((replaced ?? issue)?.body);
+      let previous = parseCircuitMarker((replaced ?? issue)?.body);
+      // A recovered circuit keeps its own measurement, so its next incident starts without one.
+      if (replaced && previous?.state === "recovered") previous = { ...previous, thresholdCrossing: null };
       const failedAt = Date.parse(observation.occurrence.observedAt);
       const key = observationKey(observation.occurrence);
       if (failedAt <= Date.parse(previous?.recoveredAt ?? previous?.lastRecoveredAt)) continue;

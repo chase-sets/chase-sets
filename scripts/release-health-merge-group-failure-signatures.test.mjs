@@ -1970,6 +1970,29 @@ describe("automatic deploys without a workflow_run event", () => {
     expect(github.marker(50)).toMatchObject({ state: "recovered", thresholdCrossing: null });
   });
 
+  it("leaves a recovered repeat's measurement on its own incident when the failure returns in a new one", async () => {
+    const github = fakeGitHub({
+      issues: [incident(50, 100)],
+      deploys: [deploy(101, 25, "failure"), deploy(100, 0, "failure")],
+    });
+    await github.pass(26);
+    const crossing = { observedAt: minute(25), detectedAt: minute(26) };
+    github.state.deploys.unshift(...[104, 103, 102].map((id) => deploy(id, 30 + (id - 102) * 5, "success")));
+    await github.pass(45);
+    expect(github.marker(50)).toMatchObject({ state: "recovered", thresholdCrossing: crossing });
+
+    github.state.issues.unshift(incident(51, 105));
+    github.state.deploys.unshift(deploy(105, 200, "failure"));
+    await github.pass(201);
+    expect(github.marker(51)).toMatchObject({ state: "observed", thresholdCrossing: null });
+    expect(github.marker(50)).toMatchObject({ state: "recovered", thresholdCrossing: crossing });
+
+    github.state.deploys.unshift(deploy(106, 210, "failure"));
+    await github.pass(212);
+    expect(github.marker(51).thresholdCrossing).toEqual({ observedAt: minute(210), detectedAt: minute(212) });
+    expect(github.marker(50).thresholdCrossing).toEqual(crossing);
+  });
+
   it("moves the circuit to the new incident when the same failure returns", async () => {
     const github = fakeGitHub({ issues: [incident(50, 100)], deploys: [deploy(100, 0, "failure")] });
     await github.pass(5);
