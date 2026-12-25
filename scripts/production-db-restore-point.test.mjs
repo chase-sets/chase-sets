@@ -1212,6 +1212,8 @@ describe("production database restore point", () => {
   });
 
   it("keeps fork names bounded and traceable", () => {
-    expect(buildRestorePointName(baseOptions)).toBe(baseRestorePointName);
+    expect(buildRestorePointName({ ...baseOptions, preMigrateStateKey: basePreMigrateStateKey })).toBe(
+      baseRestorePointName,
+    );
   });
 });
