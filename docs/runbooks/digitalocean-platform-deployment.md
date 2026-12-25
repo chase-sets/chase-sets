@@ -106,7 +106,11 @@ Durable resources use `prevent_destroy`. A deliberate rebuild requires owner con
 
 The App Platform applications were destroyed in staging and production on 2026-07-19 under [#4055 App Platform decommission + Terraform/module cleanup](https://github.com/chase-sets/chase-sets/issues/4055). No removal is pending, and **Platform Deploy** no longer has a plan-only mode for one.
 
-The staging, production and pull request plans refuse a destructive change unless `.github/deployment/production-destructive-change-approved.md` contains the exact current plan fingerprint and address list. While that file exists, a mismatch prints the expected fingerprint. The format has no pending state, so write a new approval only after the owner has posted it. Never reuse an earlier fingerprint, never use `terraform state rm`, and never enqueue the pull request that removes a resource before approval.
+**Platform Deploy** refuses a destructive change in its staging or production platform plan unless `.github/deployment/production-destructive-change-approved.md` holds an active approval with the exact fingerprint of the current plan and the address of every resource it deletes. The pull request plan for the production cluster reads the same file. **Platform DOKS Foundation Apply** does not read it and refuses every destructive change, with one exception: a staging plan whose only destructive change is replacing the disposable preview node pool.
+
+The refusal prints the expected fingerprint only when the file holds an active approval that lists at least one address. With `Approval state: no-active-approval`, or without the file, it lists resources and their actions but no fingerprint. In that case compute it from the plan's JSON with `destructiveChangesApprovalFingerprint(destructiveResourceChanges(plan))` from `scripts/terraform-plan-inspection.mjs`.
+
+The format has no pending state, so write a new approval only after the owner has posted it. Never reuse an earlier fingerprint, never use `terraform state rm`, and never enqueue the pull request that removes a resource before approval.
 
 ## Terraform Errored State Recovery
 
