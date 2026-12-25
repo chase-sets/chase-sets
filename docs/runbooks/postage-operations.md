@@ -97,7 +97,7 @@ Return labels keep their own ledger, `fulfillment_return_shipment_label_operatio
 
 The label a return does have is also refunded only by the account that bought it. While another provider account or mode is configured, nothing asks the provider: the void of a cancelled case is tried again at least once an hour, a lapsed return stays open, and both log `This return label was bought with another postage account, so its refund has to be requested there.` The `void-label` row names that account. If it is not coming back, request the refund in its console. The return does not close by itself then.
 
-The support request shows these reasons to operators only. It does not name the account, so read that from the row. A return that has a label of its own, in use or voided, shows none of them. The job then logs each one once as `A return label purchase or refund was not settled.` with the return shipment and, as its detail, the reason and the account: `unused-label-refund-refused`, `unused-label-account-changed` or `label-purchase-unconfirmed`. This lists all of them:
+The support request shows operators, and nobody else, why a purchase or the refund of an unused label was given up. It does not name the account, so read that from the row. A return that has a label of its own, in use or voided, shows none of this. The job then logs each one once as `A return label purchase or refund was not settled.` with the return shipment and, as its detail, the reason and the account: `unused-label-refund-refused`, `unused-label-account-changed` or `label-purchase-unconfirmed`. This lists all of them:
 
 ```sql
 SELECT unused.return_shipment_id,
