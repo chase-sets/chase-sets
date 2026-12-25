@@ -339,8 +339,9 @@ export const discoveryMarketSchemaMigrations: readonly BcSchemaMigration[] = [
       // A concurrent build may leave an invalid index without a ledger receipt.
       // Earlier code ignores the index, so rolling back can leave it in place.
       `DROP INDEX CONCURRENTLY IF EXISTS discovery_market_listings_inventory_item_idx`,
+      // Leave updated_at out: indexing it would stop price changes from updating rows in place.
       `CREATE INDEX CONCURRENTLY discovery_market_listings_inventory_item_idx
-  ON discovery_market_listings (inventory_item_id, updated_at DESC)`,
+  ON discovery_market_listings (inventory_item_id)`,
     ],
   },
   {

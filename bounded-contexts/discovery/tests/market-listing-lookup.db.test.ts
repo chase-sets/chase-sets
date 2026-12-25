@@ -162,7 +162,7 @@ describeDb("Discovery market listing lookups on Postgres", () => {
     await bootstrapContextDatabase(discoveryModule, pool);
     const rebuilt = await index();
     expect(rebuilt?.valid).toBe(true);
-    expect(rebuilt?.definition).toContain("(inventory_item_id, updated_at DESC)");
+    expect(rebuilt?.definition).toContain("(inventory_item_id)");
 
     await bootstrapContextDatabase(discoveryModule, pool);
     expect(await index()).toEqual(rebuilt);
