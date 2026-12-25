@@ -315,6 +315,14 @@ console.log(html ?? "unavailable");`,
     }
   });
 
+  it("starts the revocation status bundle in the runtime image, because the next release depends on it", async () => {
+    const dockerfile = await readFile(path.join(repoRoot, "Dockerfile"), "utf8");
+    const runtime = dockerfile.split(" AS runtime")[1];
+    expect(runtime.slice(runtime.indexOf("ENV NODE_ENV=production"))).toContain(
+      "node --enable-source-maps dist/activate-agent-grant-revocation.js --support",
+    );
+  });
+
   it("builds the product cards HTML before bundling Platform API in the image", async () => {
     const dockerfile = await readFile(path.join(repoRoot, "Dockerfile"), "utf8");
     const [buildStage] = dockerfile.split(" AS runtime");
