@@ -147,6 +147,23 @@ describe("provider option queries for a stopped ingestion unit", () => {
       expect(held.items).toEqual(open.items);
     });
 
+    it("is refused only once every unit of the provider is stopped", async () => {
+      const provider = recordingProviders();
+      const lorcast = { providerKey: "lorcast", profileKey: "no-such-profile", queryKind: "sets" };
+      const sets = LORCAST_SETS.ingestionUnitKey;
+      const cards = LORCAST_CARDS.ingestionUnitKey;
+
+      for (const stop of REFUSING_STOPS) {
+        await expect(query(lorcast, { [stop]: [sets, cards] }, provider.registry)).rejects.toBeInstanceOf(
+          CatalogIntegrationRolloutControlError,
+        );
+      }
+      expect(provider.listOptions).not.toHaveBeenCalled();
+
+      await query(lorcast, { providerApiEmergencyStopUnits: [cards] }, provider.registry);
+      expect(provider.listOptions).toHaveBeenCalledTimes(1);
+    });
+
     it("does not fall back to a stopped unit", async () => {
       const provider = recordingProviders();
       const scryfall = { providerKey: "scryfall", profileKey: "no-such-profile", queryKind: "sets" };

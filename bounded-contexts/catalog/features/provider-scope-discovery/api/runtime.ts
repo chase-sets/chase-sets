@@ -5,6 +5,7 @@ import type { TcgplayerSetNameObservationRecorder } from "../../operator-session
 import { tcgplayerExtensionSealedProductUnitKeys } from "../../source-observations/api/providers/tcgplayer/adapter";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { isConcurrentChange } from "../../../support/runtime-support/concurrent-change";
 import {
   providerScopeMappingStreamId,
   type ProviderScopeMappingCommand,
@@ -16,6 +17,7 @@ import type {
   ReferenceRecordEvent,
   ReferenceRecordState,
 } from "../../reference-data/domain/domain";
+import { CatalogIntegrationRolloutControlError } from "../../source-observations/api/governance/catalog-integration-rollout-controls";
 import { parseCatalogIntegrationUnitKey } from "../../source-observations/api/integration-unit";
 import {
   catalogProviderIntegrationProfileVersions,
@@ -154,6 +156,7 @@ export type ProviderScopeDiscoveryServices = Readonly<{
 const SCHEDULED_ACTOR = "system:scheduled-provider-scope-refresh";
 const MAX_OPTION_PAGES_PER_TARGET = 25;
 const OBSERVATIONS_PER_TRANSACTION = 25;
+const OBSERVATION_WRITE_ATTEMPTS = 3;
 
 export function createProviderScopeDiscoveryRuntime(
   deps: CatalogRuntimeDeps & Readonly<{ extensionObservationPool?: PgTransactionalPool }>,
@@ -197,9 +200,16 @@ export function createProviderScopeDiscoveryRuntime(
     if (!deps.extensionObservationPool || !handlerInTransaction) {
       return write(db, ports);
     }
-    return withPgTransaction(deps.extensionObservationPool, (transaction) =>
-      write(transaction, { ...ports, providerScopeMappingCommandHandler: handlerInTransaction(transaction) }),
-    );
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await withPgTransaction(deps.extensionObservationPool, (transaction) =>
+          write(transaction, { ...ports, providerScopeMappingCommandHandler: handlerInTransaction(transaction) }),
+        );
+      } catch (error) {
+        // The database kept nothing of this batch, so it is written again as if for the first time.
+        if (attempt === OBSERVATION_WRITE_ATTEMPTS || !isConcurrentChange(error)) throw error;
+      }
+    }
   }
 
   async function refreshProvider(input: {
@@ -209,23 +219,27 @@ export function createProviderScopeDiscoveryRuntime(
     context: EventStoreContext;
     triggeredBy: string;
     now: Date;
+    scheduledTurn: Date | null;
   }): Promise<ProviderScopeRefreshProviderResult> {
-    async function recordFailedRun(errorMessage: string): Promise<ProviderScopeRefreshProviderResult> {
+    let observationCount = 0;
+    let newObservationCount = 0;
+    let mappingsProposed = 0;
+
+    /** Batches written before a failure stay written, so a failed run counts them too. */
+    async function finish(
+      status: ProviderScopeRefreshProviderResult["status"],
+      errorMessage: string | null = null,
+    ): Promise<ProviderScopeRefreshProviderResult> {
+      const { providerKey, triggeredBy, scheduledTurn } = input;
       await recordProviderRefreshRun(db, {
-        providerKey: input.providerKey,
-        status: "failed",
-        observationCount: 0,
+        providerKey,
+        status,
+        observationCount,
         errorMessage,
-        triggeredBy: input.triggeredBy,
+        triggeredBy,
+        scheduledTurn,
       });
-      return {
-        providerKey: input.providerKey,
-        status: "failed",
-        observationCount: 0,
-        newObservationCount: 0,
-        mappingsProposed: 0,
-        errorMessage,
-      };
+      return { providerKey, status, observationCount, newObservationCount, mappingsProposed, errorMessage };
     }
 
     // Read one provider at a time, so a profile that cannot be read fails its own provider only.
@@ -238,32 +252,17 @@ export function createProviderScopeDiscoveryRuntime(
         classifyProviderScopeDiscoveryTarget,
       );
     } catch (error) {
-      return recordFailedRun(
+      return finish(
+        "failed",
         `An active provider profile could not be read: ${error instanceof Error ? error.message : "unknown reason"}`,
       );
     }
 
     if (targets.length === 0) {
-      await recordProviderRefreshRun(db, {
-        providerKey: input.providerKey,
-        status: "skipped-no-targets",
-        observationCount: 0,
-        triggeredBy: input.triggeredBy,
-      });
-      return {
-        providerKey: input.providerKey,
-        status: "skipped-no-targets",
-        observationCount: 0,
-        newObservationCount: 0,
-        mappingsProposed: 0,
-        errorMessage: null,
-      };
+      return finish("skipped-no-targets");
     }
 
     try {
-      let observationCount = 0;
-      let newObservationCount = 0;
-      let mappingsProposed = 0;
       const currentScanObservations = new Map<string, ProviderScopeObservationRecord[]>();
       const pendingTargets: Array<
         Readonly<{
@@ -272,8 +271,12 @@ export function createProviderScopeDiscoveryRuntime(
         }>
       > = [];
       const durableObservationIdentities = new Set<string>();
+      const stoppedUnits = new Map<string, string>();
 
       for (const target of targets) {
+        if (stoppedUnits.has(target.ingestionUnitKey)) {
+          continue;
+        }
         let parentValue: string | null = null;
         if (target.parentRequired) {
           const parentObservations = target.parentScope
@@ -286,7 +289,15 @@ export function createProviderScopeDiscoveryRuntime(
           parentValue = parent.parentValue;
         }
 
-        const options = await collectTargetOptions(ports, target, parentValue);
+        let options: readonly ProviderScopeObservationInput[];
+        try {
+          options = await collectTargetOptions(ports, target, parentValue);
+        } catch (error) {
+          // An operator stopped this unit. The provider's other units are still refreshed.
+          if (!(error instanceof CatalogIntegrationRolloutControlError)) throw error;
+          stoppedUnits.set(target.ingestionUnitKey, error.message);
+          continue;
+        }
         assertUniqueDurableObservationIdentities(options, durableObservationIdentities);
         pendingTargets.push({ target, observations: options });
         const scanKey = currentScanKey(target, target.providerScope);
@@ -311,22 +322,13 @@ export function createProviderScopeDiscoveryRuntime(
         }
       }
 
-      await recordProviderRefreshRun(db, {
-        providerKey: input.providerKey,
-        status: "succeeded",
-        observationCount,
-        triggeredBy: input.triggeredBy,
-      });
-      return {
-        providerKey: input.providerKey,
-        status: "succeeded",
-        observationCount,
-        newObservationCount,
-        mappingsProposed,
-        errorMessage: null,
-      };
+      if (stoppedUnits.size > 0) {
+        const reasons = [...new Set(stoppedUnits.values())].join(" ");
+        return finish("failed", `${reasons} Not refreshed: ${[...stoppedUnits.keys()].join(", ")}.`);
+      }
+      return finish("succeeded");
     } catch (error) {
-      return recordFailedRun(error instanceof Error ? error.message : "Provider scope refresh failed.");
+      return finish("failed", error instanceof Error ? error.message : "Provider scope refresh failed.");
     }
   }
 
@@ -477,6 +479,7 @@ export function createProviderScopeDiscoveryRuntime(
             context: input.context,
             triggeredBy,
             now,
+            scheduledTurn: now,
           }),
         );
       }
@@ -504,6 +507,7 @@ export function createProviderScopeDiscoveryRuntime(
         context: input.context,
         triggeredBy: input.triggeredBy ?? "manual",
         now,
+        scheduledTurn: null,
       });
 
       // A manual run also settles the next scheduled slot so an operator
@@ -512,7 +516,7 @@ export function createProviderScopeDiscoveryRuntime(
       await db.query(
         `UPDATE catalog_provider_refresh_schedule
          SET next_run_at = $2::timestamptz + make_interval(secs => $3 / 1000.0),
-             last_run_started_at = $2::timestamptz,
+             last_run_started_at = GREATEST(last_run_started_at, $2::timestamptz),
              updated_at = now()
          WHERE provider_key = $1`,
         [providerKey, now.toISOString(), cadence.intervalMs],

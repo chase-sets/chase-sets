@@ -155,6 +155,30 @@ describe("source observation runtime: bulk review jobs", () => {
     expect(harness.appendedEvents).toEqual([]);
   });
 
+  it("completes an old job that has outcomes and no units", async () => {
+    const harness = createBulkReviewJobHarness(0, {
+      status: "running",
+      progressTotal: 2,
+      carriedOutcomes: [
+        { observationId: "obs_carried_1", status: "rejected" },
+        { observationId: "obs_carried_2", status: "rejected" },
+      ],
+    });
+    const services = createSourceObservationRuntime(
+      harness.deps,
+      {} as CatalogItemServices,
+      {} as ReferenceDataServices,
+    );
+
+    await expect(services.processNextBulkReviewJob({ claimOwnerId: "worker-idle", claimTtlMs: 10_000 })).resolves.toBe(
+      1,
+    );
+
+    expect(harness.job.status).toBe("completed");
+    expect(harness.job.error_message).toBeNull();
+    expect(harness.job.result).toMatchObject({ requested: 2, rejected: 2, failed: 0 });
+  });
+
   it("reconciles terminal bulk review jobs whose stale parent total is no longer reachable", async () => {
     const harness = createBulkReviewJobHarness(2, {
       status: "running",

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { createEventStoreError } from "@chase-sets/event-core/event-store";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { createInMemoryObservationStore } from "../../operator-session/tests/set-name-observation-fixture";
+import {
+  createCatalogIntegrationRolloutControlPolicy,
+  type CatalogIntegrationRolloutControlConfig,
+} from "../../source-observations/api/governance/catalog-integration-rollout-controls";
 import type { CatalogProviderOptionQueryPage } from "../../source-observations/api/provider-option-query-cache";
 import { catalogProviderIntegrationProfileVersions } from "../../source-observations/api/provider-integration-profiles";
 import type { ProviderScopeDiscoveryPorts } from "./runtime";
@@ -32,7 +37,13 @@ describe("what a provider refresh keeps when it fails part way", () => {
     const harness = refreshHarness(60);
     harness.failMappingAt(26);
 
-    await expect(harness.refresh()).resolves.toMatchObject({ status: "failed" });
+    await expect(harness.refresh()).resolves.toMatchObject({
+      status: "failed",
+      observationCount: 25,
+      newObservationCount: 25,
+      mappingsProposed: 25,
+    });
+    expect(harness.store.runs.at(-1)).toMatchObject({ status: "failed", observationCount: 25 });
     expect(harness.observedSets()).toHaveLength(25);
     expect(harness.mappedSets()).toEqual(harness.observedSets());
 
@@ -64,26 +75,150 @@ describe("what a provider refresh keeps when it fails part way", () => {
     expect(marks.at(-1)).toBe("COMMIT");
     expect(harness.askedInTransaction()).toBe(false);
   });
+
+  it("writes a provider's product lines together, however many there are", async () => {
+    // Only TCGplayer's profiles list product lines, and the server never asks TCGplayer for them.
+    const profiles = catalogProviderIntegrationProfileVersions
+      .filter((version) => version.providerKey === "tcgplayer")
+      .map((version) => ({
+        ...version,
+        profile: {
+          ...version.profile,
+          capabilities: [...version.profile.capabilities, "provider-option-query" as const],
+        },
+      }));
+    const harness = refreshHarness(60, "tcgplayer", {}, profiles);
+
+    await expect(harness.refresh()).resolves.toMatchObject({ status: "succeeded" });
+
+    const batches: string[][] = [];
+    for (const { sql, params } of harness.store.statements) {
+      if (sql === "BEGIN") batches.push([]);
+      if (sql.includes("INSERT INTO catalog_provider_scope_observations")) batches.at(-1)!.push(String(params[2]));
+    }
+    const productLines = batches.filter((batch) => batch.includes("product-line"));
+    expect(productLines.length).toBeGreaterThan(0);
+    expect(productLines.every((batch) => batch.length === 60)).toBe(true);
+  });
 });
 
-function refreshHarness(setCount: number) {
+describe("a provider refresh that meets another writer", () => {
+  const deadlock = Object.assign(new Error("deadlock detected"), { code: "40P01" });
+  const refusedAppend = createEventStoreError("concurrency_conflict", "Retryable Postgres conflict.", {
+    postgresCode: "40001",
+  });
+
+  it.each([
+    ["the database's own error", deadlock],
+    ["the event store's error", refusedAppend],
+  ])("writes the batch again after %s", async (_name, error) => {
+    const harness = refreshHarness(30);
+    harness.failMappingAt(27, error);
+
+    await expect(harness.refresh()).resolves.toMatchObject({
+      status: "succeeded",
+      observationCount: 30,
+      newObservationCount: 30,
+      mappingsProposed: 30,
+    });
+    expect(harness.observedSets()).toHaveLength(30);
+    expect(new Set(harness.mappedSets()).size).toBe(30);
+  });
+
+  it("gives up after the third attempt", async () => {
+    const harness = refreshHarness(1);
+    harness.failMappingAt("always", deadlock);
+
+    await expect(harness.refresh()).resolves.toMatchObject({
+      status: "failed",
+      observationCount: 0,
+      errorMessage: "deadlock detected",
+    });
+    expect(harness.store.statements.filter(({ sql }) => sql === "BEGIN")).toHaveLength(3);
+    expect(harness.observedSets()).toEqual([]);
+  });
+
+  it("does not repeat a batch that was refused for another reason", async () => {
+    const harness = refreshHarness(1);
+    harness.failMappingAt("always");
+
+    await expect(harness.refresh()).resolves.toMatchObject({ status: "failed" });
+    expect(harness.store.statements.filter(({ sql }) => sql === "BEGIN")).toHaveLength(1);
+  });
+});
+
+describe("a provider refresh while an ingestion unit is stopped", () => {
+  const observedUnits = (harness: ReturnType<typeof refreshHarness>) =>
+    new Set(harness.store.observations().map(({ unitKey }) => unitKey));
+
+  it.each(["mtgjson", "lorcanajson", "lorcast"])(
+    "refreshes the other units of %s and names the stopped one",
+    async (providerKey) => {
+      const open = refreshHarness(2, providerKey);
+      await expect(open.refresh()).resolves.toMatchObject({ status: "succeeded" });
+      const units = [...observedUnits(open)];
+      expect(units.length).toBeGreaterThan(1);
+
+      for (const stopped of units) {
+        const harness = refreshHarness(2, providerKey, { providerApiEmergencyStopUnits: [stopped] });
+
+        const result = await harness.refresh();
+
+        expect(result).toMatchObject({ status: "failed", observationCount: (units.length - 1) * 2 });
+        expect(result.errorMessage).toMatch(new RegExp(`Not refreshed: ${stopped}\\.$`));
+        expect(observedUnits(harness)).toEqual(new Set(units.filter((unit) => unit !== stopped)));
+        expect(harness.store.runs).toEqual([
+          expect.objectContaining({
+            status: "failed",
+            observationCount: result.observationCount,
+            error: result.errorMessage,
+          }),
+        ]);
+      }
+    },
+  );
+
+  it("writes nothing while the whole provider is stopped", async () => {
+    const harness = refreshHarness(2, "lorcast", { providerApiEmergencyStop: ["lorcast"] });
+
+    await expect(harness.refresh()).resolves.toMatchObject({
+      status: "failed",
+      observationCount: 0,
+      errorMessage: expect.stringContaining("Not refreshed: "),
+    });
+    expect(harness.store.observations()).toEqual([]);
+  });
+});
+
+function refreshHarness(
+  setCount: number,
+  providerKey = "scryfall",
+  controls: CatalogIntegrationRolloutControlConfig = {},
+  profiles = catalogProviderIntegrationProfileVersions.filter((version) => version.providerKey === providerKey),
+) {
+  const policy = createCatalogIntegrationRolloutControlPolicy(controls);
   const store = createInMemoryObservationStore();
   const mapped: string[] = [];
   let mappings = 0;
-  let failAt: number | null = null;
+  let failAt: number | "always" | null = null;
+  let failure = new Error("mapping refused");
   let askedInTransaction = false;
 
   const ports: Partial<ProviderScopeDiscoveryPorts> = {
-    listProfileVersions: async () =>
-      catalogProviderIntegrationProfileVersions.filter((version) => version.providerKey === "scryfall"),
+    listProfileVersions: async () => profiles,
     queryIntegrationOptions: async (query) => {
       const boundaries = store.statements.filter(({ sql }) => ["BEGIN", "COMMIT", "ROLLBACK"].includes(sql));
       askedInTransaction ||= boundaries.at(-1)?.sql === "BEGIN";
+      policy.assertAllowed({
+        capability: "provider-option-query",
+        providerKey: query.providerKey,
+        unitKey: query.ingestionUnitKey,
+      });
       return optionPage(query.providerKey, query.queryKind, setCount);
     },
     providerScopeMappingCommandHandler: async ({ command }) => {
       mappings += 1;
-      if (mappings === failAt) throw new Error("mapping refused");
+      if (failAt === "always" || mappings === failAt) throw failure;
       if (command.type === "ProposeProviderScopeMapping") mapped.push(String(command.candidate.evidence.externalId));
       return { state: {} as never, version: 1, newEvents: [{} as never], storedEvents: [] };
     },
@@ -92,10 +227,11 @@ function refreshHarness(setCount: number) {
 
   return {
     store,
-    refresh: () => store.runtime.runProviderRefreshNow({ providerKey: "scryfall", context: TEST_CONTEXT }),
-    failMappingAt(position: number | null) {
+    refresh: () => store.runtime.runProviderRefreshNow({ providerKey, context: TEST_CONTEXT }),
+    failMappingAt(position: number | "always" | null, error = new Error("mapping refused")) {
       mappings = 0;
       failAt = position;
+      failure = error;
     },
     observedSets: () => store.observations().map(({ externalId }) => externalId),
     mappedSets: () => mapped,

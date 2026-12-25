@@ -5,6 +5,7 @@ import { type DurableJobWorkUnitRecord } from "@chase-sets/platform-runtime/dura
 import { withPgTransaction, type PgQueryable, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { createId } from "@chase-sets/primitives/typed-ids";
 import type { CatalogRuntimeDeps } from "../../../support/authoring-support/runtime-support";
+import { isConcurrentChange } from "../../../support/runtime-support/concurrent-change";
 import {
   getSourceObservationDetail,
   listSourceObservationIdsForReapply,
@@ -107,12 +108,6 @@ type BulkReviewJobInput = Readonly<{
 
 function isTransactionalPool(db: PgQueryable): db is PgTransactionalPool {
   return typeof (db as { connect?: unknown }).connect === "function";
-}
-
-/** A serialization failure or deadlock: another transaction changed a row this one held or read. */
-function isConcurrentChange(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code;
-  return code === "40001" || code === "40P01";
 }
 
 export type SourceObservationBulkReviewJobRuntimeDeps = Readonly<{

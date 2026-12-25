@@ -812,6 +812,71 @@ INSERT INTO catalog_provider_scope_observations (
     expect(schedule?.lastRunError).toContain("provider transport unavailable");
   });
 
+  it("leaves the outcome of a run that started later than the scheduled one", async () => {
+    let released = () => {};
+    const waiting = new Promise<void>((resolve) => (released = resolve));
+    let asked = () => {};
+    const askedOnce = new Promise<void>((resolve) => (asked = resolve));
+    const scheduled = buildRuntime({
+      optionPagesByQueryKind: {},
+      queryIntegrationOptions: async () => {
+        asked();
+        await waiting;
+        throw new Error("the older run failed");
+      },
+    }).runtime.processScheduledRefresh({ context: TEST_CONTEXT });
+    await askedOnce;
+
+    const { runtime } = buildRuntime({ optionPagesByQueryKind: {} });
+    await expect(
+      runtime.runProviderRefreshNow({ providerKey: "tcgdex", context: TEST_CONTEXT, triggeredBy: "user:test" }),
+    ).resolves.toMatchObject({ status: "succeeded" });
+    released();
+    await expect(scheduled).resolves.toMatchObject({ failures: 1 });
+
+    const schedule = (await runtime.listRefreshSchedules()).find((entry) => entry.providerKey === "tcgdex");
+    expect(schedule).toMatchObject({ lastRunStatus: "succeeded", lastRunError: null, lastRunTriggeredBy: "user:test" });
+  });
+
+  it("records a scheduled run that started while an older manual run was still going", async () => {
+    let released = () => {};
+    const waiting = new Promise<void>((resolve) => (released = resolve));
+    let asked = () => {};
+    const askedOnce = new Promise<void>((resolve) => (asked = resolve));
+    const { runtime } = buildRuntime({
+      optionPagesByQueryKind: {},
+      queryIntegrationOptions: async () => {
+        asked();
+        await waiting;
+        return optionPage([]);
+      },
+    });
+    let scheduledReleased = () => {};
+    const scheduledWaiting = new Promise<void>((resolve) => (scheduledReleased = resolve));
+    let scheduledAsked = () => {};
+    const scheduledAskedOnce = new Promise<void>((resolve) => (scheduledAsked = resolve));
+    const later = buildRuntime({
+      optionPagesByQueryKind: {},
+      queryIntegrationOptions: async () => {
+        scheduledAsked();
+        await scheduledWaiting;
+        throw new Error("the newer run failed");
+      },
+    }).runtime;
+
+    const manual = runtime.runProviderRefreshNow({ providerKey: "tcgdex", context: TEST_CONTEXT });
+    await askedOnce;
+    const scheduled = later.processScheduledRefresh({ context: TEST_CONTEXT, now: new Date(Date.now() + 1_000) });
+    await scheduledAskedOnce;
+    released();
+    await expect(manual).resolves.toMatchObject({ status: "succeeded" });
+    scheduledReleased();
+    await expect(scheduled).resolves.toMatchObject({ failures: 1 });
+
+    const schedule = (await runtime.listRefreshSchedules()).find((entry) => entry.providerKey === "tcgdex");
+    expect(schedule).toMatchObject({ lastRunStatus: "failed", lastRunError: "the newer run failed" });
+  });
+
   it("keeps nothing of a set whose mapping could not be written, and proposes it on the next run", async () => {
     const optionPagesByQueryKind = {
       expansions: [

@@ -159,10 +159,13 @@ export async function claimDueProviderRefreshes(
   return result.rows.map(toScheduleRecord);
 }
 
+// A scheduled run names the turn it was claimed for. When another run has started since, that
+// one's outcome is the newer, and the older run leaves it alone.
 export async function recordProviderRefreshRun(
   db: PgQueryable,
   input: Readonly<{
     providerKey: string;
+    scheduledTurn?: Date | null;
     status: ProviderRefreshRunStatus;
     observationCount: number;
     errorMessage?: string | null;
@@ -178,7 +181,8 @@ export async function recordProviderRefreshRun(
          last_run_error = $5,
          last_run_triggered_by = $6,
          updated_at = now()
-     WHERE provider_key = $1`,
+     WHERE provider_key = $1
+       AND ($7::timestamptz IS NULL OR last_run_started_at = $7::timestamptz)`,
     [
       input.providerKey.trim().toLowerCase(),
       (input.completedAt ?? new Date()).toISOString(),
@@ -186,6 +190,7 @@ export async function recordProviderRefreshRun(
       input.observationCount,
       input.errorMessage?.trim() || null,
       input.triggeredBy,
+      input.scheduledTurn?.toISOString() ?? null,
     ],
   );
 }
