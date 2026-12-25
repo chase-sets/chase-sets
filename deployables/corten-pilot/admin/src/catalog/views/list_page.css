@@ -83,7 +83,7 @@
 }
 /* The kit clips a stacked table's head unless it holds a link or a button, which would leave the
    select-all box in the tab order but out of sight. With the box, the head is a line above the
-   rows and only its names stay clipped. */
+   rows and only its names stay clipped. Until https://github.com/corten-run/corten/issues/3730 closes. */
 @media not (--wide) {
   .table > thead:has(input:not([hidden])) {
     position: static;
