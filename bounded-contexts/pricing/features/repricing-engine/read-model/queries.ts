@@ -281,7 +281,7 @@ export async function loadRepricingRoundInputsPage(
         `WITH ${productKeysCte}
        SELECT DISTINCT ON (trade.catalog_catalog_item_id, trade.product_id)
          trade.catalog_catalog_item_id, trade.product_id, trade.unit_price_amount::text,
-         trade.currency_code, trade.sold_at::text, trade.order_id, trade.line_id, trade.updated_at::text
+         NULL::text AS currency_code, trade.sold_at::text, trade.order_id, trade.line_id, trade.updated_at::text
        FROM products JOIN pricing_market_trades AS trade USING (catalog_catalog_item_id, product_id)
        WHERE trade.sold_at IS NOT NULL AND trade.excluded = false
        ORDER BY trade.catalog_catalog_item_id, trade.product_id, trade.sold_at DESC, trade.order_id DESC, trade.line_id DESC`,

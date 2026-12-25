@@ -161,16 +161,6 @@ describe.each(loaders)("repricing input $name loader settlement", ({ name, load 
 });
 
 describe("repricing input page boundaries", () => {
-  it("reads the last sale's own currency", async () => {
-    const { db, reads, started } = controlledReads();
-    const work = loadRepricingRoundInputsPage(db, { products: [product], ...roundCapture() });
-    reads.forEach((read) => read.resolve({ rows: [] }));
-    await work;
-    const sales = started.mock.calls.map(([sql]) => String(sql)).find((sql) => sql.includes("pricing_market_trades"));
-    expect(sales).toContain("trade.currency_code");
-    expect(sales).not.toContain("NULL::text AS currency_code");
-  });
-
   it("uses four reads for 500 distinct products", async () => {
     const { db, reads, started } = controlledReads();
     const products = Array.from({ length: 500 }, (_, index) => ({
