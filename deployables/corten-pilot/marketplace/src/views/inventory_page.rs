@@ -449,7 +449,13 @@ fn SearchForm<'a>(p: Pilot, screen: &'a InventoryScreen) -> impl Render {
     let (limit, _) = screen.place.bounds();
     let search = screen.place.searching();
     html! {
-        <form class={Search} method="get" action={url::Inventory::default()} role="search" aria-label={p.inventory_search_title()}>
+        <form
+            class={Search}
+            method="get"
+            action={url::Inventory::default()}
+            role="search"
+            aria-label={p.inventory_search_title()}
+        >
             if limit != DEFAULT_LIMIT {
                 <input type="hidden" name={f.limit} value={limit}>
             }
