@@ -3343,7 +3343,14 @@ fn only_the_job_that_asks_voyage_comes_with_its_account() {
     }
     for name in numbers {
         assert!(job_config(&[(name, Some("1"))]).is_some(), "{name}");
-        for bad in [None, Some(""), Some("0"), Some("-1"), Some("+5"), Some("1.5")] {
+        for bad in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("-1"),
+            Some("+5"),
+            Some("1.5"),
+        ] {
             assert!(job_config(&[(name, bad)]).is_none(), "{name} {bad:?}");
         }
     }
@@ -3388,7 +3395,14 @@ fn only_the_jobs_that_queue_work_for_google_come_with_what_they_queue() {
         for good in ["0.5", "1e+21"] {
             assert!(job_config(&[(name, Some(good))]).is_some(), "{name} {good}");
         }
-        for bad in [None, Some(""), Some("0"), Some("-1"), Some("NaN"), Some("inf")] {
+        for bad in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("-1"),
+            Some("NaN"),
+            Some("inf"),
+        ] {
             assert!(job_config(&[(name, bad)]).is_none(), "{name} {bad:?}");
         }
     }
