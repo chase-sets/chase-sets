@@ -58,7 +58,7 @@ use crate::{
     app::{Shared, read_failed, url},
     auth::{PaymentBuyer, Session, Viewer},
     text::{PaymentMsg, Pilot},
-    views::{self, Layout},
+    views::{self, Layout, NoticeNext},
 };
 
 /// How long the page watches a payment that waits for the buyer, as marketplace's does.
@@ -542,9 +542,10 @@ pub(crate) fn not_found(req: &Req, viewer: &Viewer, payer: Payer) -> HtmlResult 
             <Layout req={req} viewer={Some(viewer)} title={t.payment_not_found()} head={head}>
                 <views::PaymentNotice
                     t={t}
+                    p={req.t()}
                     title={t.payment_not_found()}
                     says={t.payment_not_found_description()}
-                    guest={payer.guest()}
+                    next={if payer.guest() { NoticeNext::SignIn } else { NoticeNext::Purchases }}
                 />
             </Layout>
         },
@@ -565,9 +566,10 @@ pub(crate) fn preparing(req: &Req, viewer: &Viewer, payer: Payer) -> HtmlResult 
             <Layout req={req} viewer={Some(viewer)} title={t.payment_preparing()} head={head}>
                 <views::PaymentNotice
                     t={t}
+                    p={req.t()}
                     title={t.payment_preparing()}
                     says={t.payment_preparing_description()}
-                    guest={payer.guest()}
+                    next={if payer.guest() { NoticeNext::Wait } else { NoticeNext::Purchases }}
                 />
             </Layout>
         },
@@ -586,9 +588,10 @@ pub(crate) fn expired(req: &Req, viewer: Option<&Viewer>) -> HtmlResult {
             <Layout req={req} viewer={viewer} title={p.guest_payment_link_expired_title()} head={head}>
                 <views::PaymentNotice
                     t={t}
+                    p={req.t()}
                     title={p.guest_payment_link_expired_title()}
                     says={p.guest_payment_link_expired()}
-                    guest={true}
+                    next={NoticeNext::SignIn}
                 />
             </Layout>
         },
