@@ -453,4 +453,39 @@ describe("support operations queue read-model query", () => {
       failure_reason: failureReason,
     });
   });
+
+  it("returns only what the buyer needs about a return label", async () => {
+    const row = (costPayer: string) => ({
+      support_request_id: "sup_1",
+      buyer_account_id: "acc_buyer",
+      seller_account_id: "acc_seller",
+      return_shipping: {
+        label_status: "ready",
+        cost_payer: costPayer,
+        postage_amount_cents: 451,
+        postage_currency: "USD",
+        failure_reason: "provider-timeout",
+      },
+    });
+    const read = async (costPayer: string) => {
+      const list = await listBuyerSupportRequests(buildDb([], "1", [row(costPayer)]), { buyerAccountId: "acc_buyer" });
+      const detail = await getAccountSupportRequest(buildDb([], "0", [row(costPayer)]), "sup_1", "acc_buyer");
+      expect(list.items[0]?.return_shipping).toEqual(detail?.return_shipping);
+      return detail?.return_shipping;
+    };
+
+    expect(await read("seller")).toMatchObject({
+      postage_amount_cents: null,
+      postage_currency: null,
+      failure_reason: null,
+    });
+    expect(await read("buyer")).toMatchObject({
+      postage_amount_cents: 451,
+      postage_currency: "USD",
+      failure_reason: null,
+    });
+
+    const seller = await getAccountSupportRequest(buildDb([], "0", [row("seller")]), "sup_1", "acc_seller");
+    expect(seller?.return_shipping).toMatchObject({ postage_amount_cents: 451, failure_reason: "provider-timeout" });
+  });
 });

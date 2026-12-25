@@ -6968,10 +6968,10 @@
           },
           "providerEvents": {
             "type": "array",
-            "description": "Provider tracking events.",
+            "description": "Carrier scans for a purchase, or postage provider events for a sale.",
             "items": {
               "type": "object",
-              "description": "Postage provider event.",
+              "description": "For a purchase, only status, status_detail (the carrier's status text) and occurred_at. A sale also has the provider's details.",
               "additionalProperties": true,
               "properties": {}
             }
@@ -8299,7 +8299,8 @@
             "required": [
               "can_request",
               "unavailable_reasons",
-              "unavailable_reason_details"
+              "unavailable_reason_details",
+              "paused_until"
             ],
             "properties": {
               "can_request": {
@@ -8336,6 +8337,13 @@
                     }
                   }
                 }
+              },
+              "paused_until": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "When the pause after a failed payout ends, or null."
               }
             }
           }

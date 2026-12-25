@@ -25,7 +25,7 @@ export type CustomerSupportRequestListRow = SupportRequestListRow &
 
 function customerListRow(row: SupportRequestListRow, role: "buyer" | "seller"): CustomerSupportRequestListRow {
   return {
-    ...withoutUnusedLabel(row),
+    ...row,
     customerRemedyStatus: projectCustomerRemedyStatus(row, role),
     nextDeadline: row.seller_response_due_at ?? row.support_review_due_at ?? row.seller_condition_attestation_due_at,
   };
@@ -383,6 +383,19 @@ function withoutUnusedLabel<T extends SupportRequestListRow>(row: T): T {
   };
 }
 
+/** What either party reads. It comes before the buyer's own narrowing, which drops the reason this looks at. */
+function customerRow<T extends SupportRequestListRow>(row: T): T {
+  return withoutUnusedLabel(withCompatibleResolution(row));
+}
+
+/** The buyer's page shows what a return label cost only when the buyer pays for it. */
+function withBuyerReturnLabel<T extends SupportRequestListRow>(row: T): T {
+  const shipping = row.return_shipping;
+  if (!shipping) return row;
+  const cost = shipping.cost_payer === "buyer" ? {} : { postage_amount_cents: null, postage_currency: null };
+  return { ...row, return_shipping: { ...shipping, ...cost, failure_reason: null } };
+}
+
 export async function listBuyerSupportRequests(
   db: PgQueryable,
   params: Readonly<{ buyerAccountId: string; limit?: number; offset?: number }>,
@@ -405,7 +418,7 @@ export async function listBuyerSupportRequests(
   ]);
 
   return {
-    items: itemsResult.rows.map((row) => customerListRow(withCompatibleResolution(row), "buyer")),
+    items: itemsResult.rows.map((row) => customerListRow(withBuyerReturnLabel(customerRow(row)), "buyer")),
     total: Number(countResult.rows[0]?.count ?? 0),
   };
 }
@@ -432,9 +445,7 @@ export async function listSellerSupportRequests(
   ]);
 
   return {
-    items: itemsResult.rows.map((row) =>
-      customerListRow(withoutBuyerReturnLabel(withCompatibleResolution(row)), "seller"),
-    ),
+    items: itemsResult.rows.map((row) => customerListRow(withoutBuyerReturnLabel(customerRow(row)), "seller")),
     total: Number(countResult.rows[0]?.count ?? 0),
   };
 }
@@ -639,10 +650,10 @@ export async function getAccountSupportRequest(
 
   const row = result.rows[0];
   if (!row) return null;
-  const compatible = withoutUnusedLabel(withCompatibleResolution(row));
+  const compatible = customerRow(row);
   return compatible.seller_account_id === accountId && compatible.buyer_account_id !== accountId
     ? withoutBuyerReturnLabel(compatible)
-    : compatible;
+    : withBuyerReturnLabel(compatible);
 }
 
 export async function getSupportOperationsRequest(

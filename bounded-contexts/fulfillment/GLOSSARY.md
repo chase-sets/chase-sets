@@ -10,7 +10,7 @@ It is neither a Shipment nor a buyer Order. It grants no payment, inventory, set
 
 ## Channel Pick List
 
-A **Channel Pick List** groups the exact products needed for a selection of ready Channel Fulfillment Records. The Storage Location's ship-from code orders locations and its seller-assigned name labels the shelf or bin. The stable Storage Location ID, never a label or an address, determines access and grouping. An allocation identifies a package within one record, not by package ID alone. A refused sale quantity is already short, even before the picker reports missing units.
+A **Channel Pick List** groups the exact products needed for a selection of ready Channel Fulfillment Records. The Storage Location's ship-from code orders locations and its seller-assigned name labels the shelf or bin. Within a location, rows are sorted by set and collector number, or by name if the picker last chose that. The stable Storage Location ID, never a label or an address, determines access and grouping. An allocation identifies a package within one record, not by package ID alone. A refused sale quantity is already short, even before the picker reports missing units.
 
 ## Channel Package
 
@@ -59,7 +59,8 @@ A **Postage Operation** is Fulfillment's durable provider-command receipt for a 
 
 Notes:
 
-- `ambiguous` means provider invocation may have occurred and no reissue is authorized. The reconciliation job asks the provider for a Shipment purchase's label by the operation's key: it attaches one it finds, and closes the operation when there is still none 30 minutes later.
+- `ambiguous` means provider invocation may have occurred and no reissue is authorized. The reconciliation job asks the provider for a Shipment purchase's label by the operation's key: it attaches one it finds, and closes the operation when there is still none 30 minutes later. It asks how an `orphan-label-void` refund stands before it requests one.
+- `orphan-label-void` gives back a label bought for a Shipment that takes no label any more, because it was cancelled or already has another one. The label never becomes a Shipment fact, so the seller is not charged for it and its refund changes only the operation. It closes as `failed-safe` when the provider refuses the refund, when the postage account that bought the label is no longer the configured one, and when the Shipment uses the label after all.
 - `failed-safe` means the operation no longer holds its label target, so a new one may start. A purchase closed this way bought nothing, or its label was voided since.
 - `confirming` is a client read-only state while a keyed owner receipt is absent or unavailable.
 - `effect-applied` means the matching subject fact is authoritative; it is the only provider-operation success state exposed by recovery.
@@ -103,6 +104,7 @@ Notes:
 
 - Packing Slips are owned by Fulfillment.
 - Packing Slips do not include prices or payment details.
+- A channel order's Packing Slip names each card's set, number, condition, printing and language when they are known, and never its Storage Location or SKU.
 - A **Letter Packing Slip** is formatted for standard 8.5x11 paper workflows.
 - A **Thermal 4x6 Packing Slip** is formatted for thermal-label printer workflows.
 

@@ -275,17 +275,18 @@ Provider-owned embedded flows resolve this neutral contract; browser adapters do
 
 Use the real marketplace and admin applications as the default visual validation surfaces, and use `pnpm run test:design-system` for component-level regression checks.
 
-Every route in `ROUTE_VISUAL_CONTRACT.json` must declare the canonical rendered
-assertion set: `landmark`, `focus`, `overflow`, `actions`, and `states`. Capture
-scripts are responsible for proving those assertions across every contract
-viewport, theme, motion mode, forced-colors mode, and loading/ready/empty/error
-state. A route is not visually adopted by listing its path alone.
+`ROUTE_VISUAL_CONTRACT.json` lists the pages whose pictures are kept, and the cells
+(viewport, theme, motion and forced colors) each is pictured in. For every page it says how
+the loading, ready, empty and error states are reached and what each must show: its heading,
+its next step and, where the heading alone does not tell it apart, words from the page. A
+state a page cannot have is marked `notApplicable` with the reason.
 
-Each route must also declare `stateCoverage` for all four states. Use
-`"required"` when the capture script renders and records the state. Use an
-object with `status: "not-applicable"` and a specific `reason` only when that
-state cannot occur for the route's contract. This keeps intentional gaps
-visible and prevents a route from silently claiming coverage it does not have.
+The `route_evidence` tests in the public and marketplace hosts open each page against their
+fixtures, check it, and take the picture. A capture fails when the page does not show what
+the contract says, scrolls sideways, hides keyboard focus, covers its next step or breaks an
+accessibility rule. `deployables/corten-pilot/scripts/validate-route-evidence.mjs` then
+refuses a run that is missing any picture the contract asks for. Adding a page to the
+contract is what brings it into the run; a path on its own proves nothing.
 
 Use `packages/design-system/src/` as the canonical component inventory. Avoid maintaining hand-written component lists that can drift from exports.
 
