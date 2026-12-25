@@ -451,7 +451,8 @@ it.skipIf(!config)(
         // acc_2's order is buyer-cancelled. Readiness and a dispatch for rows
         // that do not exist update nothing. Support resolves two requests on
         // ord_1 (seller, then carrier), one on ord_2 with an unknown
-        // responsibility, and one for acc_2 with none.
+        // responsibility, and one for acc_2 with none. shp_old was dispatched
+        // before the period, so no recompute after its own counts it.
         for (const id of ["ord_1", "ord_2", "ord_3"]) await order("created", id, { sellerAccountId: "acc_1" });
         await order("created", "ord_4", { sellerAccountId: "acc_2" });
         await order("ready-for-fulfillment-recorded", "ord_1", { readyForFulfillmentAt: at(-2) });
@@ -462,6 +463,8 @@ it.skipIf(!config)(
         await appendTo("ordering.order-ord_1", "ordering.order.paid", { orderId: "ord_1" });
         await shipment("created", "shp_1", { orderId: "ord_1", sellerAccountId: "acc_1", createdAt: at(-2) });
         await shipment("created", "shp_3", { orderId: "ord_3", sellerAccountId: "acc_1", createdAt: at(-5) });
+        await shipment("created", "shp_old", { orderId: "ord_1", sellerAccountId: "acc_1", createdAt: at(-120) });
+        await shipment("dispatched", "shp_old", { dispatchedAt: at(-100) });
         await shipment("dispatched", "shp_1", { dispatchedAt: at(-2, 3) });
         await shipment("dispatched", "shp_3", { dispatchedAt: at(-1) });
         await shipment("dispatched", "shp_missing", { dispatchedAt: at(-1) });
