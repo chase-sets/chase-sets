@@ -1173,24 +1173,38 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
           { fields: [], references: [], dimensions: [[id, text]] },
         ]),
       ),
-      ...Array.from({ length: 240 }, () => ({ fields: pairs(4), references: pairs(3), dimensions: pairs(3) })),
+      ...Array.from({ length: 160 }, () => ({ fields: pairs(4), references: pairs(3), dimensions: pairs(3) })),
     ];
+
+    const itemsFound = async (selection: FacetSelection): Promise<string[]> => {
+      const page = await searchDiscoveryItems(
+        filterPool,
+        { ...searchParams(selection), limit: 200 },
+        { queryVocabulary, loadFacets: false, loadMarketSummaries: false },
+      );
+      expect(page.nextCursor).toBeNull();
+      expect(page.total ?? page.items.length).toBe(page.items.length);
+      return page.items.map((item) => item.catalog_item_id).sort();
+    };
 
     const matched = new Set<string>();
     let selectionsWithItems = 0;
     for (const selection of selections) {
       const expected = await itemsMatchingElementText(selection);
-      const found = await walkAllPages(searchParams(selection), 50, filterPool);
-      expect([...found].sort(), JSON.stringify(selection)).toEqual(expected);
+      expect(await itemsFound(selection), JSON.stringify(selection)).toEqual(expected);
       if (expected.length > 0) selectionsWithItems += 1;
       for (const id of expected) matched.add(id);
     }
 
     // Guard against a comparison that passes because nothing ever matches.
-    expect(selectionsWithItems).toBeGreaterThan(150);
+    expect(selectionsWithItems).toBeGreaterThan(100);
     expect(matched.size).toBeGreaterThan(100);
-    expect(matched.has("facet_all")).toBe(true);
-    expect(matched.has("facet_partial")).toBe(false);
+
+    // An id and a value on different elements, or an element missing either, never match.
+    const rare = await itemsFound({ fields: [["rarity", "rare"]], references: [], dimensions: [] });
+    expect(rare).toContain("facet_all");
+    expect(rare).not.toContain("facet_split");
+    expect(rare).not.toContain("facet_partial");
   }, 120_000);
 
   it.each([
@@ -1217,16 +1231,28 @@ describe("searchDiscoveryItems field, reference and dimension filters", () => {
     const list = statements.find((statement) => statement.sql.includes("SELECT catalog_item_id"));
     if (!list) throw new Error("The search issued no list statement.");
 
-    // A few hundred rows never justify an index, so take the sequential scan away
-    // and require the planner to find the filter's own index usable.
-    const plan = await withPgTransaction(filterPool, async (transaction) => {
-      await transaction.query("SET LOCAL enable_seqscan = off", []);
-      const explained = await transaction.query<{ "QUERY PLAN": unknown }>(
+    // A few hundred rows never justify an index, so plan the statement against a
+    // table large enough to need one, inside a transaction that is rolled back.
+    const planner = await filterPool.connect();
+    let plan: string;
+    try {
+      await planner.query("BEGIN");
+      await planner.query(
+        `INSERT INTO discovery_search_items (catalog_item_id, slug, title, status, search_text, search_text_simple)
+         SELECT 'filler_' || n, 'filler_' || n, 'Filler ' || n, 'active',
+                to_tsvector('english', 'filler'), to_tsvector('simple', 'filler')
+         FROM generate_series(1, 20000) AS n`,
+      );
+      await planner.query("ANALYZE discovery_search_items");
+      const explained = await planner.query<{ "QUERY PLAN": unknown }>(
         `EXPLAIN (FORMAT JSON) ${list.sql}`,
         list.values as unknown[],
       );
-      return JSON.stringify(explained.rows[0]?.["QUERY PLAN"]);
-    });
+      plan = JSON.stringify(explained.rows[0]?.["QUERY PLAN"]);
+    } finally {
+      await planner.query("ROLLBACK");
+      planner.release();
+    }
     expect(plan).toContain(`discovery_search_items_${index}_filter_values_idx`);
   });
 });

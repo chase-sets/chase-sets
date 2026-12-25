@@ -87,8 +87,7 @@ impl BaseFilter {
             let matches: Vec<String> = selections
                 .iter()
                 .map(|selection| {
-                    let selection =
-                        serde_json::to_string(selection).expect("text is serializable");
+                    let selection = serde_json::to_string(selection).expect("text is serializable");
                     let index = self.bind(Binding::Jsonb(format!(
                         r#"[{{"{name}":{id},"{value}":{selection}}}]"#
                     )));

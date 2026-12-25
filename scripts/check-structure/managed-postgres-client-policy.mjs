@@ -119,14 +119,14 @@ const nativeProof = {
         "../search-paging/src/lib.rs": "4a22971aa2f60fe18b62cbea18ff43af9cd1e7cbc6e4e095f93871f5ac803286",
         "../search-paging/src/cursor.rs": "998c3375484757d088f7ddd357f75f88f373aa7aa022e5cff4ef45b6fe0b1610",
         "../search-paging/src/bulk_cart.rs": "a077393db2e420b952fc6176f471174fae50b711ca3eb8e6006911f427d04884",
-        "../search-paging/src/lexical.rs": "ee6b687d70d0fda161a8e4286687969bee2363570bbcb7046736db813f1513ee",
+        "../search-paging/src/lexical.rs": "64afc3a09aa866e12c9020e4a5458fec073bd478da941b992742537812e3d49a",
         "../search-paging/src/lexical/correction.rs":
           "ebdd11abeb9defcea5bdb726ea7b4d5aad6d595e656c27527f45f9ccf1f0d42b",
         "../search-paging/src/lexical/execute.rs": "357ec4d76f95c064cfd4f61de867e325644e3dc931aea7803c3b56fafc1cacf4",
         "../search-paging/src/lexical/facet_groups.rs":
           "3113bb5283da5d375540837de657cd78a0f91c8f00f4c798db7475374c57a021",
         "../search-paging/src/lexical/facets.rs": "ef77b737debe15e310b35d391b66806189f38351d27b6fbede02ef56a1e19415",
-        "../search-paging/src/lexical/filters.rs": "3fa807f201e451c3c6fff031f6b55af4031587bf8f469f946d64bc12259b2a6a",
+        "../search-paging/src/lexical/filters.rs": "0d4cc6966d94b154ba6a3b67da2df21af42a2e6c12c6c249635d076301bd15ba",
         "../search-paging/src/lexical/interpretation.rs":
           "88326425481c0dceb38727e3fcba12448e584ab2a2faa3c06c74407cf7cbd8f7",
         "../search-paging/src/lexical/page.rs": "0bd294e5d9af0ae4db9454312f8101d3c85f3bddff005f577929bfa18f0c7a06",

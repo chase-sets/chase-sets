@@ -847,7 +847,7 @@ it("observes only a successful initial lexical read, never the structured result
   expect(reads[2]?.statement.bindings).toContain("en");
   expect(reads[3]?.statement.bindings).not.toContain("en");
   expect(reads[4]?.statement.bindings).not.toContain("en");
-  expect(reads[4]?.statement.bindings).toContain("dim_finish");
+  expect(reads[4]?.statement.bindings).toContain('[{"dimensionId":"dim_finish","optionId":"foil"}]');
   expect(restartedRescue.hybrid).toEqual({ retrievalMode: "rescue", lexicalCount: 0, cursorState: "restarted" });
   expect(restartedRescue.recoveryEvents).toEqual(["embedding:charzard english"]);
   expect(offsetRescue.hybrid).toMatchObject({ retrievalMode: "rescue", cursorState: "fresh" });

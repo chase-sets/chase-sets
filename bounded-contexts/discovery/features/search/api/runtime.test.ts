@@ -277,7 +277,9 @@ describe("Discovery search runtime telemetry", () => {
     const recordSearchQuery = vi.fn();
     const embed = vi.fn(async () => ({ vectors: [[1]], totalTokens: 1 }));
     const db = interpretationDb((sql, values) =>
-      sql.startsWith("SELECT * FROM") && values.includes("dim_seed_grade") ? [{ catalog_item_id: "zard-psa-10" }] : [],
+      sql.startsWith("SELECT * FROM") && values.some((value) => String(value).includes('"dim_seed_grade"'))
+        ? [{ catalog_item_id: "zard-psa-10" }]
+        : [],
     );
     const runtime = createDiscoveryItemSearchRuntime(
       { ...deps(), db },

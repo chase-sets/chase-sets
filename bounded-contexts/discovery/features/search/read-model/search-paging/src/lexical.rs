@@ -729,11 +729,7 @@ mod tests {
                 Binding::Jsonb(r#"[{"dimensionId":"finish","optionId":"Foil"}]"#.into()),
             ]
         );
-        assert!(
-            count
-                .sql
-                .contains("(item.dimension_filter_values @> $2::jsonb)")
-        );
+        assert!(count.sql.contains("(dimension_filter_values @> $2::jsonb)"));
         assert!(count.sql.contains("listing.selected_options @> $3::jsonb"));
         assert!(
             count

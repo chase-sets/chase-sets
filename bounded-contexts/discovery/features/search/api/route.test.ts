@@ -279,7 +279,7 @@ describe("discovery item search routes", () => {
             rows = [{ literal: false, prefix: false, candidates: ["charizard"] }];
           } else if (
             sql.startsWith("SELECT * FROM (") &&
-            values.includes("dim_seed_grade") &&
+            values.some((value) => String(value).includes('"dim_seed_grade"')) &&
             String(values[1]).includes("charizard")
           ) {
             rows = [{ catalog_item_id: "charizard-psa-10", slug: "charizard-psa-10", title: "Charizard" }];
