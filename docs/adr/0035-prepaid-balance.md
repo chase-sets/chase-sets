@@ -197,9 +197,10 @@ Turning the setting off after it has been on hides nothing and takes nothing bac
 - A refund `reserve` is refused as `unavailable`, and `commit` and `release` are refused. A Refund
   Reservation that was active at the switch stays set aside: still part of the balance shown, not
   spendable, until the setting is on again and its refund is finished.
-- Payments does not read this setting. A funding it captures while the setting is off has charged
-  the card and is kept, so the Wallet does not show it until the setting is on again. Stop Payments
-  from taking new fundings before leaving this setting off for longer than a deployment.
+- Payments asks Settlement for this setting (`prepaidBalanceSwitch`, bound in the API and the worker).
+  While it is off, or where nothing binds it, Payments quotes and starts no funding, and its
+  reconciliation cancels payments not yet paid. A card form open at the switch can still charge until
+  that run; the capture is kept, so the Wallet does not show it until the setting is on again.
 
 ## Compatibility
 
@@ -219,5 +220,6 @@ money moved. Existing rows default the new columns to zero.
   `POST /account/wallet-fundings/{id}/refunds` meets it: the seller's client today, the Money page
   later. They ask again with a new refund ID once the setting is on and the funding is credited.
   No operator action is needed.
-- The Money page does not offer adding funds yet; that is
+- The Money page, checkout and the label review offer adding funds only where Payments says the
+  account can. Sending added money back to the card from the Money page is still to come, in
   [#9569 Add funds and withdraw by attempted card refund on the Money page, with the fee shown and reachable from checkout](https://github.com/chase-sets/chase-sets/issues/9569).

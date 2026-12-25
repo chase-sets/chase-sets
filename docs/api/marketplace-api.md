@@ -265,6 +265,20 @@ Payment creation must submit the confirmed `marketplaceCheckoutFeeQuoteFingerpri
 
 `GET /api/marketplace/account/marketplace-checkout-fee-policy` exposes the active policy version, method adjustments, enabled jurisdictions, and quote audit fields for payment operations. The current fee policy lives in [Payments Marketplace Checkout Fee Policy](../../bounded-contexts/payments/docs/marketplace-checkout-fee-policy.md).
 
+## Adding Funds By Card
+
+A card payment into an account's Prepaid Balance is a Wallet Funding Payment, separate from order payments. It works only where Settlement's Prepaid Balance setting is on.
+
+1. `GET /api/marketplace/account/wallet-fundings/availability` answers `available: true` with `minimumAmount` and `maximumAmount` (the most one payment can add now, the account's rolling limit included), or `available: false` with a `reason` code. Offer adding funds only when it is available.
+2. `POST /api/marketplace/account/wallet-fundings` with `requestedAmount`, `currencyCode` `usd` and `paymentMethodCategory` `card` answers a `fundingId` and a `quote`: `marketplace_checkout_fee_amount` is the fee and `processor_amount` is what the card is charged. It starts nothing.
+3. The same request with that `fundingId` and the `quoteFingerprint` the person agreed to starts the payment and answers `201`. Sent again it is the same payment. A fee that changed answers `409` with the new `quote`. Starting charges nothing: the person confirms the card in the processor's own fields.
+4. `POST /api/marketplace/account/wallet-fundings/{fundingId}/check` asks the processor and answers `paymentState`: `ready` or `declined` (can still be paid, with a `confirmation` for the processor's fields), `processing`, `captured`, `closed` (never charged), `unavailable` (not paid, and the account may not add funds now) or `unknown`. Never present `unknown` as unpaid. It creates no payment, so it is safe to repeat.
+5. `GET /api/settlement/wallet/prepaid-funding-candidates/{fundingId}` answers `404` until the wallet holds the money. Say the funds were added only once it is found.
+
+Every step refuses with `funding_prepaid_balance_off` while the setting is off, before the processor is asked for anything. Reads need `orders.view`, writes and the check `orders.manage`, and Settlement's reads `payouts.view`. Never store or log the `confirmation`.
+
+`GET /api/settlement/wallet/prepaid-funding-candidates` lists every payment the balance holds, in `funding_id` order, up to 100 at a time, with what is left of each and what its card could be refunded. Follow `next_cursor` with `after` and the first page's `revision`; `409 prepaid_funding_candidates_changed` means the wallet changed and the read starts again.
+
 Payout setup:
 
 1. `GET /api/settlement/account-status`
