@@ -35,9 +35,9 @@ describe("issue-7169-c3-upload-recovery: real upload form", () => {
       const id = createInventoryMutationRecovery(authority, "import-create", sessionStorage).begin("draft");
       if (kind === "reauth-required") vi.mocked(inventoryApi.getMutationAttempt).mockRejectedValueOnce({ status: 401 });
       const rendered = view(kind === "different-user" ? { ...authority, actorUserId: "usr_c3_other" } : authority);
-      const expectedMessage = kind === "ambiguous" ? "uncertain" : "original account";
+      const expectedMessage = kind === "ambiguous" ? "couldn't confirm" : "account you used";
       await waitFor(() => expect(statusContaining(expectedMessage).textContent).toContain(expectedMessage));
-      const submit = screen.getByRole("button", { name: "Validate import" });
+      const submit = screen.getByRole("button", { name: "Check rows" });
       expect(submit.matches(":disabled")).toBe(true);
       const status = statusContaining(expectedMessage);
       expect(document.activeElement).toBe(status);
@@ -62,39 +62,37 @@ describe("issue-7169-c3-upload-recovery: real upload form", () => {
       completedAt: "2026-10-16T00:00:00.000Z",
     } as Awaited<ReturnType<typeof inventoryApi.getMutationAttempt>>);
     const rendered = view();
-    await waitFor(() => expect(statusContaining("confirmed").textContent).toContain("confirmed"));
+    await waitFor(() => expect(statusContaining("change is saved").textContent).toContain("change is saved"));
     expect(
       rendered.container.querySelector('a[href="/account/inventory/imports?jobId=job_c3_synthetic"]'),
     ).not.toBeNull();
     expect(sessionStorage.length).toBe(0);
     expect((rendered.container.querySelector('input[type="file"]') as HTMLInputElement).files).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "Validate import" }).matches(":disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Check rows" }).matches(":disabled")).toBe(false);
     expect(inventoryApi.getMutationAttempt).toHaveBeenCalledExactlyOnceWith(id);
   });
 
   it("confirms unresolved metadata again after a provider remount instead of remaining confirming", async () => {
     const id = createInventoryMutationRecovery(authority, "import-create", sessionStorage).begin("draft");
     const first = view();
-    await waitFor(() => expect(statusContaining("uncertain").textContent).toContain("uncertain"));
+    await waitFor(() => expect(statusContaining("couldn't confirm").textContent).toContain("couldn't confirm"));
     first.unmount();
     view();
-    await waitFor(() => expect(statusContaining("uncertain").textContent).toContain("uncertain"));
+    await waitFor(() => expect(statusContaining("couldn't confirm").textContent).toContain("couldn't confirm"));
     expect(inventoryApi.getMutationAttempt).toHaveBeenNthCalledWith(1, id);
     expect(inventoryApi.getMutationAttempt).toHaveBeenNthCalledWith(2, id);
-    expect(screen.getByRole("button", { name: "Validate import" }).matches(":disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Check rows" }).matches(":disabled")).toBe(true);
   });
 
   it("refuses before sending when bounded recovery metadata cannot be persisted", async () => {
     const rendered = view();
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Validate import" }).matches(":disabled")).toBe(false),
-    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Check rows" }).matches(":disabled")).toBe(false));
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("synthetic storage refusal");
     });
     const form = rendered.container.querySelector('input[name="intent"][value="create-batch"]')!.closest("form")!;
     expect(fireEvent.submit(form)).toBe(false);
-    await waitFor(() => expect(statusContaining("No change was sent").textContent).toContain("No change was sent"));
+    await waitFor(() => expect(statusContaining("nothing was sent").textContent).toContain("nothing was sent"));
     expect(inventoryApi.getMutationAttempt).not.toHaveBeenCalled();
   });
 });

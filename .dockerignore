@@ -113,6 +113,9 @@ infrastructure/**/target
 !bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/*.rs
 !bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/Cargo.toml
 !bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/Cargo.lock
+!bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner/**/*.rs
+!bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner/**/Cargo.toml
+!bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner/**/Cargo.lock
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/*.rs
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/Cargo.toml
 !bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/Cargo.lock
@@ -260,12 +263,18 @@ infrastructure/**/target
 !bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/*.rs
 !bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/Cargo.lock
+!bounded-contexts/fulfillment/features/return-shipments/api/return-label-runner/**/*.rs
+!bounded-contexts/fulfillment/features/return-shipments/api/return-label-runner/**/Cargo.toml
+!bounded-contexts/fulfillment/features/return-shipments/api/return-label-runner/**/Cargo.lock
 !bounded-contexts/fulfillment/features/return-shipments/integrations/support/support-return-source-runner/**/*.rs
 !bounded-contexts/fulfillment/features/return-shipments/integrations/support/support-return-source-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/return-shipments/integrations/support/support-return-source-runner/**/Cargo.lock
 !bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner/**/*.rs
 !bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner/**/Cargo.lock
+!bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner/**/*.rs
+!bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner/**/Cargo.toml
+!bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner/**/Cargo.lock
 !bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner/**/*.rs
 !bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner/**/Cargo.toml
 !bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner/**/Cargo.lock
@@ -389,6 +398,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/listings/integrations/supply/inventory-supply-runner/**/*.rs
 !bounded-contexts/marketplace/features/listings/integrations/supply/inventory-supply-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/listings/integrations/supply/inventory-supply-runner/**/Cargo.lock
+!bounded-contexts/marketplace/features/listings/integrations/supply/listing-stock-runner/**/*.rs
+!bounded-contexts/marketplace/features/listings/integrations/supply/listing-stock-runner/**/Cargo.toml
+!bounded-contexts/marketplace/features/listings/integrations/supply/listing-stock-runner/**/Cargo.lock
 !bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/*.rs
 !bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/Cargo.lock
@@ -437,6 +449,9 @@ infrastructure/**/target
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/*.rs
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.toml
 !bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/Cargo.lock
+!bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner/**/*.rs
+!bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner/**/Cargo.toml
+!bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner/**/Cargo.lock
 !bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/*.rs
 !bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/Cargo.toml
 !bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/Cargo.lock
@@ -610,6 +625,9 @@ infrastructure/**/target
 !bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/*.rs
 !bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/Cargo.toml
 !bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/Cargo.lock
+!bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner/**/*.rs
+!bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner/**/Cargo.toml
+!bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner/**/Cargo.lock
 !bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/*.rs
 !bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/Cargo.toml
 !bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/Cargo.lock
@@ -655,6 +673,9 @@ infrastructure/**/target
 !infrastructure/bounded-context-runtime/native-projection-runner/**/*.rs
 !infrastructure/bounded-context-runtime/native-projection-runner/**/Cargo.toml
 !infrastructure/bounded-context-runtime/native-projection-runner/**/Cargo.lock
+!infrastructure/easypost-postage/native/**/*.rs
+!infrastructure/easypost-postage/native/**/Cargo.toml
+!infrastructure/easypost-postage/native/**/Cargo.lock
 !infrastructure/event-core-postgres/native/**/*.rs
 !infrastructure/event-core-postgres/native/**/Cargo.toml
 !infrastructure/event-core-postgres/native/**/Cargo.lock
@@ -679,6 +700,12 @@ infrastructure/**/target
 !infrastructure/platform-runtime/native/**/*.rs
 !infrastructure/platform-runtime/native/**/Cargo.toml
 !infrastructure/platform-runtime/native/**/Cargo.lock
+!infrastructure/ses-email/native/**/*.rs
+!infrastructure/ses-email/native/**/Cargo.toml
+!infrastructure/ses-email/native/**/Cargo.lock
+!infrastructure/stripe-connect/native/**/*.rs
+!infrastructure/stripe-connect/native/**/Cargo.toml
+!infrastructure/stripe-connect/native/**/Cargo.lock
 bounded-contexts/auth/features/sessions/read-model/session-runner/**/target
 bounded-contexts/auth/support/auth-support/identity-account-capability-runner/**/target
 bounded-contexts/auth/support/auth-support/identity-account-runner/**/target
@@ -709,6 +736,7 @@ bounded-contexts/catalog/features/source-observations/read-model/source-observat
 bounded-contexts/channels/features/connection-health/api/connection-health-runner/**/target
 bounded-contexts/channels/features/connections/read-model/connection-runner/**/target
 bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner/**/target
+bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner/**/target
 bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner/**/target
 bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner/**/target
 bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner/**/target
@@ -758,8 +786,10 @@ bounded-contexts/discovery/support/runtime-support/slug-backend/**/target
 bounded-contexts/fulfillment/features/channel-fulfillment/integrations/order-observation-runner/**/target
 bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner/**/target
 bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner/**/target
+bounded-contexts/fulfillment/features/return-shipments/api/return-label-runner/**/target
 bounded-contexts/fulfillment/features/return-shipments/integrations/support/support-return-source-runner/**/target
 bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner/**/target
+bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/source/group-admission-runner/**/target
 bounded-contexts/fulfillment/features/shipments/integrations/source/order-source-runner/**/target
@@ -801,6 +831,7 @@ bounded-contexts/marketplace/features/listings/integrations/settlement/collectio
 bounded-contexts/marketplace/features/listings/integrations/supply/account-page-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner/**/target
 bounded-contexts/marketplace/features/listings/integrations/supply/inventory-supply-runner/**/target
+bounded-contexts/marketplace/features/listings/integrations/supply/listing-stock-runner/**/target
 bounded-contexts/marketplace/features/listings/read-model/listing-runner/**/target
 bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner/**/target
 bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner/**/target
@@ -817,6 +848,7 @@ bounded-contexts/marketplace/features/reviews/integrations/support/review-suppor
 bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner/**/target
 bounded-contexts/marketplace/features/reviews/read-model/review-runner/**/target
 bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner/**/target
+bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner/**/target
 bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner/**/target
 bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-runner/**/target
@@ -874,6 +906,7 @@ bounded-contexts/pricing/features/repricing-policies/read-model/repricing-halt-r
 bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner/**/target
 bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner/**/target
 bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner/**/target
+bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner/**/target
 bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner/**/target
 bounded-contexts/settlement/features/protection-coverage/integrations/coverage-command-runner/**/target
 bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner/**/target
@@ -889,6 +922,7 @@ bounded-contexts/settlement/features/wallets/integrations/support-source/support
 bounded-contexts/settlement/features/wallets/read-model/clearance-window-backend/**/target
 infrastructure/bounded-context-runtime/native/**/target
 infrastructure/bounded-context-runtime/native-projection-runner/**/target
+infrastructure/easypost-postage/native/**/target
 infrastructure/event-core-postgres/native/**/target
 infrastructure/event-core-postgres/native-catalog-mirror/**/target
 infrastructure/event-core-postgres/native-read-model/**/target
@@ -897,6 +931,8 @@ infrastructure/event-core-postgres/native-review-scoring/**/target
 infrastructure/platform-policy/native-fresh-window/**/target
 infrastructure/platform-policy/native-projection-runner/**/target
 infrastructure/platform-runtime/native/**/target
+infrastructure/ses-email/native/**/target
+infrastructure/stripe-connect/native/**/target
 deployables/platform-worker/native/**/target
 # The Corten pilot is built into its own images (Dockerfile.corten-*), not this one. The Privacy
 # policy compile in the build stage still reads the pilot sources its facts cite, so exactly those

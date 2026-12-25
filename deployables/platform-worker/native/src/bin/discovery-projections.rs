@@ -203,7 +203,8 @@ impl Line for JobPass {
 const FAILED_NAMED: usize = 8;
 
 /// A job's pass, then each item that failed without ending it as
-/// ` <item>=<SQLSTATE>`, or ` <item>=-` when the server gave no code.
+/// ` <item>=<SQLSTATE>`, or ` <item>=-` when the server gave no code, then each
+/// amount it measured as ` <name>:<amount>`.
 impl Line for Done {
     fn line(self) -> String {
         let mut line = self.pass.line();
@@ -211,6 +212,9 @@ impl Line for Done {
         for failed in self.failed.iter().take(FAILED_NAMED) {
             let code = failed.code.as_deref().unwrap_or("-");
             line.push_str(&format!(" {}={code}", failed.item));
+        }
+        for (name, amount) in &self.amounts {
+            line.push_str(&format!(" {name}:{amount}"));
         }
         line.push('\n');
         line
@@ -383,7 +387,8 @@ fn build_valid(build: &str) -> bool {
 /// projection, revision and lease, then each member in member order (its
 /// source, subscription, checkpoint, manifest order, events and any stream
 /// prefixes), that it is a reaction, the indexing decision of a group that reads
-/// it, then the bindings of every source, the target and the control plane.
+/// it, then the bindings of every source, the target, each further context its
+/// handlers read and the control plane.
 fn group_fingerprint(
     build: &str,
     members: &[shared::Member],
@@ -1180,7 +1185,10 @@ impl Termination {
 
 async fn host() -> Result<(), ()> {
     let mut term = Termination::new()?;
-    let config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
+    let mut config = config::Config::load(|name| std::env::var(name).ok()).ok_or(())?;
+    let stripe = config.stripe.take();
+    let easypost = config.easypost.take();
+    let ses = config.ses.take();
     let path = Path::new(&config.socket);
     private_endpoint(path)?;
     let binding = config.binding();
@@ -1309,6 +1317,15 @@ async fn host() -> Result<(), ()> {
     }
     let team = config.jobs.iter().find_map(|job| job.recipients.clone());
     if team.is_some_and(|team| !jobs::address_team(team)) {
+        return Err(());
+    }
+    if stripe.is_some_and(|stripe| !chase_sets_stripe::keep(stripe)) {
+        return Err(());
+    }
+    if easypost.is_some_and(|easypost| !chase_sets_easypost::keep(easypost)) {
+        return Err(());
+    }
+    if ses.is_some_and(|ses| !chase_sets_ses_email::keep(ses)) {
         return Err(());
     }
     let mut paths = vec![path];

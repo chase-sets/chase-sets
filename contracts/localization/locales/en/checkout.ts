@@ -1,7 +1,7 @@
 export const checkoutEnglishTranslations = {
   "checkout.support.request.checkout.closed.until.public.launch": "Checkout is closed until public launch.",
   "checkout.routes.accountSellList.managed.offer.refresh.detail":
-    "{itemTitle}: this Offer needs current pricing terms. Refresh the Match and review price, fees and evidence. Your Sell List selection was kept.",
+    "{itemTitle}: this offer's terms are out of date. Refresh the match, then check its price, fees and photos. Your Sell List choice is kept.",
   "checkout.features.cart.api.route.authentication.context.missing": "Authentication context missing.",
   "checkout.features.cart.api.route.authentication.context.missing.2": "Authentication context missing.",
   "checkout.features.cart.api.route.authentication.context.missing.3": "Authentication context missing.",
@@ -512,7 +512,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.add.inventory": "Add inventory",
   "checkout.features.sellList.ui.sellListPage.estimated.payout": "Estimated payout",
   "checkout.features.sellList.ui.sellListPage.estimated.payout.aria": "View estimated payout details",
-  "checkout.features.sellList.ui.sellListPage.estimated.payout.facts": "Payout facts",
+  "checkout.features.sellList.ui.sellListPage.estimated.payout.facts": "How it is worked out",
   "checkout.features.sellList.ui.sellListPage.estimated.payout.summary": "Estimated payout uses {source}.",
   "checkout.features.sellList.ui.sellListPage.final.registered.payout": "Final registered payout",
   "checkout.features.sellList.ui.sellListPage.final.terms.source": "Final terms source",
@@ -567,8 +567,8 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.latest.confirmation.view.seller.activity": "View seller activity",
   "checkout.features.sellList.ui.sellListPage.line.readiness": "Line readiness",
   "checkout.features.sellList.ui.sellListPage.listing.price": "Listing price",
-  "checkout.features.sellList.ui.sellListPage.listing.price.currency.code": "Listing price currency code",
-  "checkout.features.sellList.ui.sellListPage.listing.price.currency.code.placeholder": "ISO 4217",
+  "checkout.features.sellList.ui.sellListPage.listing.price.currency.code": "Currency",
+  "checkout.features.sellList.ui.sellListPage.listing.price.currency.code.placeholder": "USD",
   "checkout.features.sellList.ui.sellListPage.matching.offers": "Matching offers",
   "checkout.features.sellList.ui.sellListPage.marketplace.fee": "Sales fee, each",
   "checkout.features.sellList.ui.sellListPage.seller.terms": "Seller terms",
@@ -640,14 +640,14 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.public.standard.terms.line2":
     "After registration, Checkout refreshes seller-specific terms before any offer acceptance or sale commitment.",
   "checkout.features.sellList.ui.sellListPage.quantity": "Quantity",
-  "checkout.features.sellList.ui.sellListPage.quote.time": "Quote time",
+  "checkout.features.sellList.ui.sellListPage.quote.time": "Fee checked",
   "checkout.features.sellList.ui.sellListPage.offer": "Offer, each",
   "checkout.features.sellList.ui.sellListPage.offer.terms.need.refresh":
     "This offer's terms are out of date. Refresh the page before you continue.",
   "checkout.features.sellList.ui.sellListPage.no.change": "No change",
   "checkout.features.sellList.ui.sellListPage.payout.change": "Payout change",
   "checkout.features.sellList.ui.sellListPage.registered.terms.line1":
-    "Seller checkout revalidates the current fee quote before committing a sale.",
+    "We check the sales fee again before the sale goes through.",
   "checkout.features.sellList.ui.sellListPage.refresh.needed": "Refresh needed",
   "checkout.features.sellList.ui.sellListPage.refresh.sell.list": "Refresh Sell List",
   "checkout.features.sellList.ui.sellListPage.ready": "Ready",
@@ -693,24 +693,24 @@ export const checkoutEnglishTranslations = {
     "Checkout receives only ready Sell List lines. Item eligibility, sale action, payout, ship-from, and label readiness stay before seller checkout.",
   "checkout.features.sellList.ui.sellListPage.seller.specific.terms": "Seller-specific terms",
   "checkout.features.sellList.ui.sellListPage.selected.offer": "Selected offer",
-  "checkout.features.sellList.ui.sellListPage.evidence.needs.action": "Evidence needs action",
-  "checkout.features.sellList.ui.sellListPage.evidence.required": "Required listing evidence",
-  "checkout.features.sellList.ui.sellListPage.evidence.complete": "Required evidence is complete",
-  "checkout.features.sellList.ui.sellListPage.evidence.listing": "Listing",
-  "checkout.features.sellList.ui.sellListPage.evidence.classify": "Classify evidence",
-  "checkout.features.sellList.ui.sellListPage.evidence.classify.action": "Save classification",
-  "checkout.features.sellList.ui.sellListPage.evidence.add": "Add evidence",
-  "checkout.features.sellList.ui.sellListPage.evidence.add.action": "Add photo",
-  "checkout.features.sellList.ui.sellListPage.evidence.choose.slot": "Choose required view",
-  "checkout.features.sellList.ui.sellListPage.evidence.photo": "Evidence photo",
+  "checkout.features.sellList.ui.sellListPage.evidence.needs.action": "Photos needed",
+  "checkout.features.sellList.ui.sellListPage.evidence.required": "Photos for this listing",
+  "checkout.features.sellList.ui.sellListPage.evidence.complete": "Photos added",
+  "checkout.features.sellList.ui.sellListPage.evidence.listing": "View the listing",
+  "checkout.features.sellList.ui.sellListPage.evidence.classify": "What this photo shows",
+  "checkout.features.sellList.ui.sellListPage.evidence.classify.action": "Save",
+  "checkout.features.sellList.ui.sellListPage.evidence.add": "Add a photo",
+  "checkout.features.sellList.ui.sellListPage.evidence.add.action": "Upload photo",
+  "checkout.features.sellList.ui.sellListPage.evidence.choose.slot": "Choose what it shows",
+  "checkout.features.sellList.ui.sellListPage.evidence.photo": "Photo",
   "checkout.features.sellList.ui.sellListPage.evidence.photo.description":
-    "Use a distinct photo for each required view.",
+    "Each needed view takes its own photo. JPEG, PNG or WebP.",
   "checkout.features.sellList.ui.sellListPage.evidence.view.front": "Front",
   "checkout.features.sellList.ui.sellListPage.evidence.view.back": "Back",
   "checkout.features.sellList.ui.sellListPage.evidence.view.slab": "Slab",
   "checkout.features.sellList.ui.sellListPage.evidence.view.condition": "Condition",
   "checkout.features.sellList.ui.sellListPage.evidence.unavailable":
-    "Listing evidence could not be loaded. Refresh before accepting this offer.",
+    "We couldn't load this listing's photos. Refresh before you accept this offer.",
   "checkout.features.sellList.ui.sellListPage.selected.offer.ready.detail":
     "Offer terms are current and ready for seller checkout.",
   "checkout.features.sellList.ui.sellListPage.selected.offer.gross": "Selected offer gross",
@@ -736,7 +736,7 @@ export const checkoutEnglishTranslations = {
   "checkout.features.sellList.ui.sellListPage.standard.estimate": "Standard estimate",
   "checkout.features.sellList.ui.sellListPage.standard.estimate.comparison": "Standard estimate comparison",
   "checkout.features.sellList.ui.sellListPage.standard.terms": "Standard terms",
-  "checkout.features.sellList.ui.sellListPage.terms.source": "Terms source",
+  "checkout.features.sellList.ui.sellListPage.terms.source": "Fee rate used",
   "checkout.features.sellList.ui.sellListPage.terms.comparison.better.line":
     "Final registered payout is higher than the standard estimate. Review the difference before continuing.",
   "checkout.features.sellList.ui.sellListPage.terms.comparison.changed.inline":
@@ -1262,8 +1262,7 @@ export const checkoutEnglishTranslations = {
   "checkout.sellList.attempt.confirming": "Confirming this Sell List action. Do not submit it again.",
   "checkout.sellList.attempt.ambiguous":
     "This action could not be confirmed. Try it again to finish it. Nothing is done twice, and other changes wait until then.",
-  "checkout.sellList.attempt.partial":
-    "This action completed only partly. Check each result, then try again to finish the rest.",
+  "checkout.sellList.attempt.partial": "This action completed only partly. Check each result before you try again.",
   "checkout.sellList.attempt.failedSafe": "This action was refused. Nothing was changed.",
   "checkout.sellList.attempt.retry": "Try this action again",
 } as const;

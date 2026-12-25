@@ -512,7 +512,11 @@ describe("managed Postgres Rust client recognition", () => {
     "src/postgres/measures.rs",
     "src/postgres/job.rs",
     "src/postgres/sweeps.rs",
+    "src/postgres/drain.rs",
     "src/postgres/tasks.rs",
+    "src/postgres/handoffs.rs",
+    "src/postgres/terminal_recovery.rs",
+    "src/postgres/steps.rs",
     "src/postgres/group.rs",
     "src/postgres/group_recovery.rs",
   ];
@@ -648,7 +652,10 @@ describe("managed Postgres Rust client recognition", () => {
   const hostRetention = hostDir + "/src/projections/retention.rs";
   const hostRetentionExample = hostDir + "/examples/retention_sweeps_runner_parity.rs";
   const hostDurableJobs = hostDir + "/src/projections/durable_jobs.rs";
+  const hostDispatchers = hostDir + "/src/projections/dispatchers.rs";
   const hostDurableJobsExample = hostDir + "/examples/durable_job_retention_runner_parity.rs";
+  const hostWorkSignals = hostDir + "/src/projections/work_signals.rs";
+  const hostWorkSignalsExample = hostDir + "/examples/work_signal_cleanup_runner_parity.rs";
   // The host library that compiles the registry for both binaries.
   const hostLib = hostDir + "/src/lib.rs";
   // The census binary that includes the registry to rebuild groups into a disposable target.
@@ -667,7 +674,10 @@ describe("managed Postgres Rust client recognition", () => {
     hostRetention,
     hostRetentionExample,
     hostDurableJobs,
+    hostDispatchers,
     hostDurableJobsExample,
+    hostWorkSignals,
+    hostWorkSignalsExample,
     hostCensus,
     hostLib,
   ];

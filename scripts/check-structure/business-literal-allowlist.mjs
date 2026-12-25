@@ -81,7 +81,7 @@ export const businessLiteralAllowlist = [
     file: "bounded-contexts/channels/features/ebay-orders/read-model/schema.ts",
     pattern: "interval '180 days'",
     reason:
-      "How long Channels keeps a settled eBay order line after its sale, in one retention sweep. Inventory holds the sale itself, the line only has to outlast the 30-day cancellation re-read, and the privacy policy states this period, so an operator must not tune it apart from that text.",
+      "How long Channels keeps a settled eBay order line after its sale, in one retention sweep. Inventory holds the sale itself, the line only has to outlast the 90 days in which a changed order is still read again, and the privacy policy states this period, so an operator must not tune it apart from that text.",
     owner: "channels",
     ref: "#9324",
   },
@@ -108,5 +108,13 @@ export const businessLiteralAllowlist = [
       "How often the worker asks the carrier again about a channel label refund it has not decided. It only paces reads: carriers take days to decide, and no deadline, amount or state changes when it passes.",
     owner: "fulfillment",
     ref: "#7799",
+  },
+  {
+    file: "bounded-contexts/pricing/features/repricing-engine/api/activity.ts",
+    pattern: "interval '1 day'",
+    reason:
+      "How recent a listing's last repricing check must be for the Seller Desk to count it among those its policy could not price. It is one count's own window: it keeps sold listings from being reported for good, and no price, listing or deadline changes when it passes.",
+    owner: "pricing",
+    ref: "#13632",
   },
 ];

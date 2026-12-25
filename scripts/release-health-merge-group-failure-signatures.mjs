@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { classifyDeploymentRootCause, redactDeployDiagnosticText } from "./platform-deploy-incident.mjs";
 import { readEnv, readOption, readRepeatedOptions } from "./lib/cli-options.mjs";
@@ -17,6 +18,16 @@ export const DELIVERY_FAILURE_SIGNATURE_VERSION = "delivery-failure-signature/v1
 export const MERGE_GROUP_FAILURE_SIGNATURES_VERSION = DELIVERY_FAILURE_SIGNATURE_VERSION;
 export const DEFAULT_WINDOW_DAYS = 7;
 export const DEFAULT_MAX_RUNS = 100;
+export const DEFAULT_RECENT_DEPLOYS = 100;
+// Each pass reads the jobs of at most this many unsettled deploys and as many successful ones.
+const MAX_DEPLOY_READS = 30;
+const MAX_DEPLOY_JOBS = 300;
+// GitHub ends a job at its time limit as "cancelled". Keep these equal to platform-production.yml.
+export const DEPLOY_STAGE_LIMIT_MINUTES = Object.freeze({
+  "Deploy Staging": 180,
+  "Record Staging Release Health": 10,
+  "Deploy Production": 180,
+});
 export const DEFAULT_MAX_JOBS = 30;
 export const DEFAULT_MAX_LOG_BYTES = 128 * 1024;
 export const ACTIVE_CIRCUIT_STATES = Object.freeze(["observed", "holding", "repairing"]);
@@ -29,6 +40,12 @@ export const DELIVERY_LANES = Object.freeze([
 ]);
 
 const CIRCUIT_TITLE_PREFIX = "[Delivery circuit]";
+const READ_RETRY_DELAY_MS = 250;
+const DEPLOY_WORKFLOW_FILE = "platform-production.yml";
+const CIRCUIT_ISSUE_CREATOR = "github-actions[bot]";
+const CIRCUIT_ISSUE_PAGE_SIZE = 100;
+// Past this many pages the scan refuses instead of deciding from part of the list.
+const CIRCUIT_ISSUE_PAGE_LIMIT = 50;
 const MARKER_PATTERN = /<!--\s*delivery-failure-signature\/v1\s+([\s\S]*?)\s*-->/g;
 const SUMMARY_PATTERN = /<!-- delivery-circuit-summary:start -->[\s\S]*?<!-- delivery-circuit-summary:end -->/;
 const BROWSER_AUTHORITY_PREFIX = "provider-browser-install-authority-observation ";
@@ -59,6 +76,7 @@ export function parseMergeGroupFailureSignaturesArgs(argv, env = process.env) {
     ),
     mutate: parseBoolean(readOption(argv, "--mutate") ?? "true"),
     maxRuns: positiveInteger(readOption(argv, "--max-runs"), DEFAULT_MAX_RUNS),
+    recentDeploys: DEFAULT_RECENT_DEPLOYS,
     maxJobs: positiveInteger(readOption(argv, "--max-jobs"), DEFAULT_MAX_JOBS),
     maxLogBytes: positiveInteger(readOption(argv, "--max-log-bytes"), DEFAULT_MAX_LOG_BYTES),
     outPath: readOption(argv, "--out") ?? readEnv("MERGE_GROUP_FAILURE_SIGNATURES_OUT", env),
@@ -321,6 +339,8 @@ export function mergeCircuitRecord(existing, signature, observations, checkedAt)
     consecutiveSuccesses: addedCount > 0 ? 0 : (previous.consecutiveSuccesses ?? 0),
     successfulRunKeys: startsFreshWindow ? [] : (previous.successfulRunKeys ?? []),
     recoveredAt: state === "recovered" ? previous.recoveredAt : null,
+    // A later pass can read failures from before the last recovery again. Keep them out of this window.
+    ...(startsFreshWindow ? { lastRecoveredAt: previous.recoveredAt ?? null } : {}),
     recoveryReason: state === "recovered" ? previous.recoveryReason : null,
     observations: allObservations.slice(-100),
   };
@@ -357,13 +377,17 @@ export function advanceCircuitRecovery(record, success, checkedAt) {
   const repairRelease = mergeGroupRepairRelease || laneRepairRelease;
   const affectedLane = record.state !== "repairing" && success.lanes.includes(record.lane);
   if (!retryPass && !repairBatteryPass && !repairRelease && !affectedLane) return null;
+  // A pass can read an older success, or an older retry, after a newer failure. It says nothing about that failure.
+  if (Date.parse(success.observedAt) <= Date.parse(record.lastObservedAt)) return null;
 
+  // Use the success's own time, so a failure between it and this pass still counts as new.
+  const recoveredAt = success.observedAt ?? checkedAt;
   const next = { ...record };
   next.successfulRunKeys = [...(record.successfulRunKeys ?? []), successfulRunKey].slice(-100);
   if (retryPass) {
     next.state = "recovered";
     next.recoveryReason = "retry-pass evidence classified this occurrence as a flake";
-    next.recoveredAt = checkedAt;
+    next.recoveredAt = recoveredAt;
     return { record: next, flake: true };
   }
   if (repairBatteryPass) {
@@ -376,7 +400,7 @@ export function advanceCircuitRecovery(record, success, checkedAt) {
   if (repairRelease) {
     next.state = "recovered";
     next.recoveryReason = "repairing circuit passed the actual release and verification";
-    next.recoveredAt = checkedAt;
+    next.recoveredAt = recoveredAt;
     return { record: next, flake: false };
   }
   next.consecutiveSuccesses = (next.consecutiveSuccesses ?? 0) + 1;
@@ -384,7 +408,7 @@ export function advanceCircuitRecovery(record, success, checkedAt) {
   if (next.consecutiveSuccesses >= 3) {
     next.state = "recovered";
     next.recoveryReason = "affected lane recorded 3 consecutive successes";
-    next.recoveredAt = checkedAt;
+    next.recoveredAt = recoveredAt;
   }
   return { record: next, flake: false };
 }
@@ -486,23 +510,37 @@ export async function collectMergeGroupFailureSignatures(options) {
   if (options.command === "guard") return evaluateDeliveryCircuitGuard(options);
 
   await ensureRepairLabel(options);
-  const issues = await fetchCircuitIssues(options);
-  const runs = options.sourceRunId
+  // Read the runs first. A deploy files its incident before its attempt ends, so every finished
+  // attempt in this list already has its incident in the issues read after it.
+  const selectedRuns = options.sourceRunId
     ? [await githubJson(options, `/actions/runs/${options.sourceRunId}`)]
     : await fetchEligibleRuns(options);
+  const deploys = options.recentDeploys ? await fetchRecentDeployRuns(options) : [];
+  const issues = await fetchCircuitIssues(options);
+  const records = issues.map((issue) => parseCircuitMarker(issue.body)).filter(Boolean);
+  const recorded = new Set(records.flatMap((record) => record.observations ?? []).map(failureKey));
+  const runs = new Map(
+    [
+      ...selectedRuns.slice(0, options.maxRuns ?? DEFAULT_MAX_RUNS),
+      ...unsettledDeployRuns(deploys).slice(0, MAX_DEPLOY_READS),
+    ].map((run) => [run.id, run]),
+  );
   const analyses = [];
-  for (const run of runs.slice(0, options.maxRuns ?? DEFAULT_MAX_RUNS)) {
-    const analysis = await analyzeRun(options, run);
-    if (analysis) analyses.push(analysis);
-  }
+  for (const run of runs.values()) analyses.push(...(await analyzeRun(options, run, recorded)));
+  const successes = uncountedDeploySuccesses(deploys, records, analyses).filter((run) => !runs.has(run.id));
+  for (const run of successes.slice(0, MAX_DEPLOY_READS)) analyses.push(...(await analyzeRun(options, run, recorded)));
+  analyses.sort((left, right) => Date.parse(left.observedAt) - Date.parse(right.observedAt));
 
   const issueBySignature = new Map();
+  const latestIssues = new Map(issues.map((issue) => [issue.number, issue]));
   const claimedIssueNumbers = new Set();
   for (const issue of issues) {
-    const issueSignature = parseCircuitMarker(issue.body)?.signature;
-    if (issueSignature) {
-      claimedIssueNumbers.add(issue.number);
-      if (!issueBySignature.has(issueSignature)) issueBySignature.set(issueSignature, issue);
+    const marker = parseCircuitMarker(issue.body);
+    if (!marker?.signature) continue;
+    claimedIssueNumbers.add(issue.number);
+    const known = parseCircuitMarker(issueBySignature.get(marker.signature)?.body);
+    if (!known || Date.parse(marker.lastObservedAt) > Date.parse(known.lastObservedAt)) {
+      issueBySignature.set(marker.signature, issue);
     }
   }
   const updated = [];
@@ -518,14 +556,19 @@ export async function collectMergeGroupFailureSignatures(options) {
             String(candidate.title ?? "").includes(`[${observation.signature.signature.slice(0, 12)}]`),
         );
       }
-      if (!issue && analysis.workflow === "Platform Deploy") {
-        issue = issues.find(
-          (candidate) =>
-            !claimedIssueNumbers.has(candidate.number) &&
-            String(candidate.title).startsWith("Incident: Platform Deploy ") &&
-            String(candidate.body ?? "").includes(`/actions/runs/${observation.occurrence.runId}`),
-        );
-      }
+      // The deploy files a new incident when the last one for this failure is closed. The circuit
+      // moves to it, because an open incident without a marker leaves the P0 signal unknown.
+      const incident =
+        analysis.workflow === "Platform Deploy"
+          ? issues.find(
+              (candidate) =>
+                !claimedIssueNumbers.has(candidate.number) &&
+                String(candidate.title).startsWith("Incident: Platform Deploy ") &&
+                String(candidate.body ?? "").includes(`/actions/runs/${observation.occurrence.runId}`),
+            )
+          : undefined;
+      const replaced = incident ? issue : undefined;
+      issue = incident ?? issue;
       if (!issue && observation.signature.rootCauseSignature) {
         issue = issues.find(
           (candidate) =>
@@ -533,21 +576,29 @@ export async function collectMergeGroupFailureSignatures(options) {
             String(candidate.title).includes(`[${observation.signature.rootCauseSignature}]`),
         );
       }
-      const previous = parseCircuitMarker(issue?.body);
-      if (
-        previous?.state === "recovered" &&
-        Date.parse(observation.occurrence.observedAt) <= Date.parse(previous.recoveredAt ?? 0)
-      ) {
-        continue;
-      }
+      const previous = parseCircuitMarker((replaced ?? issue)?.body);
+      const failedAt = Date.parse(observation.occurrence.observedAt);
+      const key = observationKey(observation.occurrence);
+      if (failedAt <= Date.parse(previous?.recoveredAt ?? previous?.lastRecoveredAt)) continue;
+      if (previous?.observations?.some((entry) => observationKey(entry) === key)) continue;
       let record = mergeCircuitRecord(previous, observation.signature, [observation.occurrence], options.checkedAt);
       if (issue) record.canonicalIssueNumber = issue.number;
-      issue = await upsertCircuitIssue(options, issue, record);
+      // A successful production deploy closes its incidents. Only a later failure opens one again.
+      const reopen = record.state === "holding" || !(failedAt <= Date.parse(issue?.closed_at));
+      const creating = !issue && options.mutate !== false;
+      issue = await upsertCircuitIssue(options, issue, record, { reopen });
+      if (creating && issue.user?.login !== CIRCUIT_ISSUE_CREATOR) {
+        throw new Error(
+          `Circuit issue ${issue.number} was not created by ${CIRCUIT_ISSUE_CREATOR}, so the guard cannot see it. ` +
+            "Run the Platform Delivery Failure Signatures workflow instead.",
+        );
+      }
       record = { ...record, canonicalIssueNumber: issue.number };
       if (parseCircuitMarker(issue.body)?.canonicalIssueNumber !== issue.number && options.mutate !== false) {
         issue = await updateCircuitIssue(options, issue, record);
       }
       issueBySignature.set(record.signature, issue);
+      latestIssues.set(issue.number, issue);
       claimedIssueNumbers.add(issue.number);
       updated.push(record);
     }
@@ -573,11 +624,30 @@ export async function collectMergeGroupFailureSignatures(options) {
         if (transition.flake) {
           flakeEvidence.push({ signature: record.signature, issueNumber: issue.number, runId: success.runId });
         }
-        const updatedIssue = await updateCircuitIssue(options, issue, next, next.state === "recovered");
+        // The same deploy closed its incident. One success does not lift a hold, so the issue stays open.
+        const updatedIssue = await updateCircuitIssue(options, issue, next, {
+          close: next.state === "recovered",
+          reopen: next.state === "holding",
+        });
         issueBySignature.set(next.signature, updatedIssue);
+        latestIssues.set(updatedIssue.number, updatedIssue);
         updated.push(next);
       }
     }
+  }
+
+  // One issue holds each circuit. Left active, an older copy would count as an open hold forever.
+  for (const issue of latestIssues.values()) {
+    const copy = parseCircuitMarker(issue.body);
+    const canonical = issueBySignature.get(copy?.signature);
+    if (!canonical || canonical.number === issue.number || !ACTIVE_CIRCUIT_STATES.includes(copy.state)) continue;
+    const moved = {
+      ...copy,
+      state: "recovered",
+      recoveredAt: options.checkedAt,
+      recoveryReason: `circuit continues in #${canonical.number}`,
+    };
+    await updateCircuitIssue(options, issue, moved, { close: true });
   }
 
   for (const [signatureId, issue] of issueBySignature.entries()) {
@@ -587,7 +657,7 @@ export async function collectMergeGroupFailureSignatures(options) {
     const recoveredButOpen = current.state === "recovered" && issue.state !== "closed";
     if (!missingCanonicalLink && !recoveredButOpen) continue;
     const repaired = { ...current, canonicalIssueNumber: issue.number };
-    const repairedIssue = await updateCircuitIssue(options, issue, repaired, current.state === "recovered");
+    const repairedIssue = await updateCircuitIssue(options, issue, repaired, { close: current.state === "recovered" });
     issueBySignature.set(signatureId, repairedIssue);
   }
 
@@ -603,10 +673,39 @@ export async function collectMergeGroupFailureSignatures(options) {
   return { record, markdown: renderDeliveryFailureSignatureMarkdown(record) };
 }
 
-async function analyzeRun(options, run) {
+async function analyzeRun(options, run, recorded) {
   const workflow = run.name || options.sourceWorkflow;
-  if (!isEligibleRun(workflow, run.event)) return null;
-  const jobs = (await fetchRunJobs(options, run.id)).slice(0, options.maxJobs ?? DEFAULT_MAX_JOBS);
+  if (!isEligibleRun(workflow, run.event)) return [];
+  if (workflow !== "Platform Deploy") {
+    const jobs = (await fetchRunJobs(options, run.id)).slice(0, options.maxJobs ?? DEFAULT_MAX_JOBS);
+    return [await analyzeAttempt(options, run, jobs, jobs.filter(isFailedJob))];
+  }
+  const latest = run.run_attempt ?? 1;
+  // An attempt that is still running may not have filed its incident yet. The next pass reads it.
+  const finished = run.conclusion ? latest : latest - 1;
+  if (finished === 0) return [];
+  const jobs = (await fetchDeployJobs(options, run.id)).filter((job) => attemptOf(job) <= finished);
+  const failed = failedDeployJobs(jobs).filter(
+    (job) => !recorded.has(failureKey({ runId: run.id, runAttempt: attemptOf(job), jobId: job.id })),
+  );
+  const analyses = [];
+  for (let attempt = 1; attempt <= finished; attempt += 1) {
+    const attemptFailures = failed.filter((job) => attemptOf(job) === attempt);
+    const succeeded = attempt === latest && run.conclusion === "success";
+    if (attemptFailures.length === 0 && !succeeded) continue;
+    const attemptJobs = jobs.filter((job) => attemptOf(job) === attempt);
+    // A partial rerun deploys the release that an earlier attempt resolved.
+    if (!attemptJobs.some((job) => job.name === "Resolve Release")) {
+      attemptJobs.push(...jobs.filter((job) => job.name === "Resolve Release" && attemptOf(job) < attempt).slice(-1));
+    }
+    const analysis = await analyzeAttempt(options, { ...run, run_attempt: attempt }, attemptJobs, attemptFailures);
+    analyses.push(attempt === latest ? analysis : { ...analysis, successes: [] });
+  }
+  return analyses;
+}
+
+async function analyzeAttempt(options, run, jobs, failedJobs) {
+  const workflow = run.name || options.sourceWorkflow;
   const deployScope = workflow === "Platform Deploy" ? platformDeployRunScope(run, jobs) : "full";
   const recovery = deployScope === "staging-only" ? stagingRecoveryEvidence(run, jobs) : null;
   const scopedJobs = deployScope === "full" ? jobs : recovery ? [recovery.job] : [];
@@ -617,9 +716,13 @@ async function analyzeRun(options, run) {
   };
   const baseSha = workflow === "Platform PR" ? await mergeGroupBaseSha(options, run.head_sha) : run.head_sha;
   let candidateSha = deployScope === "staging-only" ? null : (run.head_sha ?? null);
+  let releasedNothing = false;
   if (workflow === "Platform Deploy" && scopedJobs.length > 0) {
     const resolveJob = deployScope === "full" ? jobs.find((job) => job.name === "Resolve Release") : recovery?.resolver;
-    if (resolveJob) candidateSha = releaseCommitFromLog(await readJobLog(resolveJob)) ?? candidateSha;
+    // A marker-only run skips the resolver. It succeeds without a release, so it cannot recover a circuit.
+    releasedNothing = resolveJob?.conclusion === "skipped";
+    if (resolveJob?.conclusion === "success")
+      candidateSha = releaseCommitFromLog(await readJobLog(resolveJob)) ?? candidateSha;
   } else if (workflow === "Platform Ephemeral Verification") {
     const verificationJob = jobs.find((job) => /Verify Release in Ephemeral Namespace/i.test(job.name ?? ""));
     if (verificationJob) candidateSha = releaseCommitFromLog(await readJobLog(verificationJob)) ?? candidateSha;
@@ -627,10 +730,11 @@ async function analyzeRun(options, run) {
   const observedAt = run.updated_at ?? run.run_started_at ?? run.created_at ?? options.checkedAt;
   const runUrl = run.html_url ?? `https://github.com/${options.repository}/actions/runs/${run.id}`;
   const failures = [];
-  for (const job of scopedJobs.filter((candidate) => candidate?.conclusion === "failure")) {
+  for (const job of scopedJobs.filter((candidate) => failedJobs.includes(candidate))) {
     const lane = laneForJob(workflow, job.name);
-    const failedSteps = (job.steps ?? []).filter((step) => step.conclusion === "failure");
-    const failedStep = failedSteps.length === 1 ? failedSteps[0] : null;
+    const stepEnds = job.conclusion === "failure" ? ["failure"] : ["failure", "timed_out", "cancelled"];
+    // Later failed steps are usually evidence uploads that fail because the first one did.
+    const failedStep = (job.steps ?? []).find((step) => stepEnds.includes(step.conclusion));
     const log = failedStep ? await fetchFailedStepLog(options, job.id, failedStep) : "";
     const [extracted] = extractFailureSignatures(log, {
       lane,
@@ -646,7 +750,7 @@ async function analyzeRun(options, run) {
       occurrence: {
         runId: run.id,
         runAttempt: run.run_attempt ?? 1,
-        observedAt,
+        observedAt: (workflow === "Platform Deploy" && job.completed_at) || observedAt,
         url: runUrl,
         baseSha,
         candidateSha,
@@ -669,19 +773,22 @@ async function analyzeRun(options, run) {
   return {
     runId: run.id,
     workflow,
+    observedAt: failures.at(-1)?.occurrence.observedAt ?? observedAt,
     failures,
-    successes: hasSuccess
-      ? [
-          {
-            runId: run.id,
-            runAttempt: run.run_attempt ?? 1,
-            workflow,
-            candidateSha,
-            lanes: [...successfulLanes],
-            ...(recovery ? { stagingRecoveryOnly: true } : {}),
-          },
-        ]
-      : [],
+    successes:
+      hasSuccess && !releasedNothing
+        ? [
+            {
+              runId: run.id,
+              runAttempt: run.run_attempt ?? 1,
+              workflow,
+              observedAt,
+              candidateSha,
+              lanes: [...successfulLanes],
+              ...(recovery ? { stagingRecoveryOnly: true } : {}),
+            },
+          ]
+        : [],
   };
 }
 
@@ -757,7 +864,7 @@ async function evaluateDeliveryCircuitGuard(options) {
           : {}),
         canonicalIssueNumber: selectedIssue.number,
       };
-      await updateCircuitIssue(options, selectedIssue, repairing);
+      await updateCircuitIssue(options, selectedIssue, repairing, { reopen: true });
     }
   }
   const record = {
@@ -834,13 +941,92 @@ async function fetchEligibleRuns(options) {
   const url = new URL(`${options.apiBaseUrl}/repos/${options.repository}/actions/runs`);
   url.searchParams.set("created", `${window.start}..${window.end}`);
   url.searchParams.set("per_page", "100");
-  const runs = await fetchPaginated(options, url, (body) => body?.workflow_runs ?? [], options.maxRuns);
-  return runs
-    .filter((run) => isEligibleRun(run.name, run.event))
-    .sort(
-      (left, right) =>
-        Date.parse(left.updated_at ?? left.created_at ?? 0) - Date.parse(right.updated_at ?? right.created_at ?? 0),
-    );
+  const runs = await fetchPaginated(options, url, (body) => body?.workflow_runs, options.maxRuns);
+  return runs.filter((run) => isEligibleRun(run.name, run.event));
+}
+
+/**
+ * Deploys whose failures can still matter to a circuit. Three later successful deploys would recover
+ * any circuit an older failure opened. Deploys run one at a time, so start order is their order.
+ * A cancelled, running or retried deploy can hide a failed stage, so only a first-try success is left out.
+ * A run can succeed without deploying anything; a caller that has the jobs should pass `deployed`.
+ */
+export function unsettledDeployRuns(runs, deployed = () => true) {
+  const startedAt = (run) => Date.parse(run.run_started_at ?? run.created_at);
+  const successes = runs
+    .filter((run) => run.conclusion === "success" && platformDeployRunScope(run, []) === "full" && deployed(run))
+    .map(startedAt);
+  return runs.filter(
+    (run) =>
+      (run.conclusion !== "success" || run.run_attempt > 1) &&
+      successes.filter((success) => success > startedAt(run)).length < 3,
+  );
+}
+
+function attemptOf(job) {
+  return job.run_attempt ?? 1;
+}
+
+function isFailedJob(job) {
+  if (["failure", "timed_out"].includes(job.conclusion)) return true;
+  const ranFor = Date.parse(job.completed_at) - Date.parse(job.started_at);
+  return job.conclusion === "cancelled" && ranFor >= DEPLOY_STAGE_LIMIT_MINUTES[job.name] * 60_000;
+}
+
+/**
+ * Failed jobs from every attempt of one deploy run, except those a later attempt passed. A partial
+ * rerun lists the jobs it keeps again under a new id and attempt; the unchanged start time shows it.
+ */
+export function failedDeployJobs(jobs) {
+  return jobs.filter(
+    (job) =>
+      isFailedJob(job) &&
+      !jobs.some(
+        (other) =>
+          other.name === job.name &&
+          ((attemptOf(other) > attemptOf(job) && other.conclusion === "success") ||
+            (attemptOf(other) < attemptOf(job) && job.started_at && other.started_at === job.started_at)),
+      ),
+  );
+}
+
+/**
+ * Automatic deploys are dispatched with GITHUB_TOKEN, so GitHub sends no workflow_run event for
+ * them. Every pass therefore reads the newest deploys itself.
+ */
+async function fetchRecentDeployRuns(options) {
+  const url = new URL(
+    `${options.apiBaseUrl}/repos/${options.repository}/actions/workflows/${DEPLOY_WORKFLOW_FILE}/runs`,
+  );
+  url.searchParams.set("per_page", String(options.recentDeploys));
+  return fetchPaginated(options, url, (body) => body?.workflow_runs, options.recentDeploys);
+}
+
+// Successes that a failure found in this pass, or an active circuit, has not counted yet.
+function uncountedDeploySuccesses(deploys, records, analyses) {
+  const failures = analyses.flatMap((analysis) => (analysis.workflow === "Platform Deploy" ? analysis.failures : []));
+  const waiting = records.filter(
+    (record) =>
+      ACTIVE_CIRCUIT_STATES.includes(record.state) &&
+      (["release-dispatch", "staging", "production"].includes(record.lane) || record.state === "repairing"),
+  );
+  return deploys.filter(
+    (run) =>
+      run.conclusion === "success" &&
+      (failures.some(({ occurrence }) => Date.parse(run.updated_at) > Date.parse(occurrence.observedAt)) ||
+        waiting.some(
+          (record) =>
+            !(Date.parse(run.updated_at) <= Date.parse(record.lastObservedAt)) &&
+            !(record.successfulRunKeys ?? []).includes(`${run.id}:${run.run_attempt ?? 1}`),
+        )),
+  );
+}
+
+async function fetchDeployJobs(options, runId) {
+  const url = new URL(`${options.apiBaseUrl}/repos/${options.repository}/actions/runs/${runId}/jobs`);
+  url.searchParams.set("filter", "all");
+  url.searchParams.set("per_page", "100");
+  return fetchPaginated(options, url, (body) => body?.jobs, MAX_DEPLOY_JOBS);
 }
 
 function isEligibleRun(workflow, event) {
@@ -851,7 +1037,7 @@ function isEligibleRun(workflow, event) {
   );
 }
 
-function laneForJob(workflow, jobName) {
+export function laneForJob(workflow, jobName) {
   if (workflow === "Platform PR") return "merge-group";
   if (workflow === "Platform Ephemeral Verification") return "ephemeral-verification";
   if (/^(?:Deploy Staging|Record Staging Release Health)$/i.test(jobName ?? "")) return "staging";
@@ -869,14 +1055,27 @@ async function fetchRunJobs(options, runId) {
   const url = new URL(`${options.apiBaseUrl}/repos/${options.repository}/actions/runs/${runId}/jobs`);
   url.searchParams.set("filter", "latest");
   url.searchParams.set("per_page", "100");
-  return fetchPaginated(options, url, (body) => body?.jobs ?? [], options.maxJobs);
+  return fetchPaginated(options, url, (body) => body?.jobs, options.maxJobs);
 }
 
 async function fetchJobLog(options, jobId) {
-  const response = await githubFetch(options, `/actions/jobs/${jobId}/logs`, {
-    headers: { Range: `bytes=0-${(options.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES) - 1}` },
+  const maxBytes = options.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES;
+  return requestJobLog(options, jobId, { Range: `bytes=0-${maxBytes - 1}` }, async (response) => {
+    const log = (await readBoundedResponse(response, maxBytes)).toString("utf8");
+    refuseHtmlPage(log);
+    return log;
   });
-  return (await readBoundedResponse(response, options.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES)).toString("utf8");
+}
+
+// GitHub keeps no log for a job that never ran, and deletes old ones. That is an empty log, not a failed read.
+function requestJobLog(options, jobId, headers, read) {
+  return githubFetch(options, `/actions/jobs/${jobId}/logs`, { headers, allowStatuses: [404, 410] }, (response) =>
+    [404, 410].includes(response.status) ? "" : read(response),
+  );
+}
+
+function refuseHtmlPage(text) {
+  if (/^\s*<(?:!doctype|html)\b/i.test(text)) throw new Error("GitHub returned an HTML page instead of a job log.");
 }
 
 async function fetchFailedStepLog(options, jobId, failedStep) {
@@ -885,17 +1084,42 @@ async function fetchFailedStepLog(options, jobId, failedStep) {
     failedStepCompletedAt: failedStep?.completed_at,
   });
   if (!window) return "";
-  const response = await githubFetch(options, `/actions/jobs/${jobId}/logs`);
-  return readTimestampWindow(response, window, options.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES);
+  return requestJobLog(options, jobId, {}, (response) =>
+    readTimestampWindow(response, window, options.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES),
+  );
 }
 
+// Workflows create every circuit, so a circuit is an issue by CIRCUIT_ISSUE_CREATOR and no other issue counts. Anyone
+// can remove a label from an active hold; nobody can change its creator.
 async function fetchCircuitIssues(options) {
   const url = new URL(`${options.apiBaseUrl}/repos/${options.repository}/issues`);
   url.searchParams.set("state", "all");
-  url.searchParams.set("sort", "updated");
-  url.searchParams.set("direction", "desc");
-  url.searchParams.set("per_page", "100");
-  return fetchPaginated(options, url, (body) => (body ?? []).filter(isCircuitIssue), 300);
+  // Creation order is fixed, so an issue updated during the read cannot move to a page already read.
+  url.searchParams.set("sort", "created");
+  url.searchParams.set("direction", "asc");
+  url.searchParams.set("per_page", String(CIRCUIT_ISSUE_PAGE_SIZE));
+  url.searchParams.set("creator", CIRCUIT_ISSUE_CREATOR);
+  const issues = [];
+  let page = url;
+  for (let count = 1; page; count += 1) {
+    if (count > CIRCUIT_ISSUE_PAGE_LIMIT) {
+      throw new Error(`Circuit issues exceed ${CIRCUIT_ISSUE_PAGE_LIMIT} pages, so the scan cannot be complete.`);
+    }
+    const { values, next, linked } = await fetchPage(options, page, (body) => body);
+    // Only the last page may be short, and a full page without any Link header does not say whether more follow.
+    if (next ? values.length !== CIRCUIT_ISSUE_PAGE_SIZE : values.length >= CIRCUIT_ISSUE_PAGE_SIZE && !linked) {
+      throw new Error(`Circuit issue page ${count} has ${values.length} issues, which contradicts its Link header.`);
+    }
+    issues.push(...values.filter((issue) => issue?.user?.login === CIRCUIT_ISSUE_CREATOR));
+    page = next;
+  }
+  // GitHub answers an unknown creator with an empty list, which must not read as "no holds".
+  if (issues.length === 0) {
+    throw new Error(`GitHub returned no issue created by ${CIRCUIT_ISSUE_CREATOR}, so circuit holds are unknown.`);
+  }
+  return issues
+    .filter(isCircuitIssue)
+    .sort((left, right) => Date.parse(right.updated_at ?? 0) - Date.parse(left.updated_at ?? 0));
 }
 
 async function ensureRepairLabel(options) {
@@ -912,8 +1136,8 @@ async function ensureRepairLabel(options) {
   });
 }
 
-async function upsertCircuitIssue(options, issue, record) {
-  if (issue) return updateCircuitIssue(options, issue, record);
+async function upsertCircuitIssue(options, issue, record, { reopen }) {
+  if (issue) return updateCircuitIssue(options, issue, record, { reopen });
   if (options.mutate === false) {
     return {
       number: record.canonicalIssueNumber ?? 0,
@@ -942,14 +1166,18 @@ async function upsertCircuitIssue(options, issue, record) {
   return created;
 }
 
-async function updateCircuitIssue(options, issue, record, close = false) {
+async function updateCircuitIssue(options, issue, record, { close = false, reopen = false } = {}) {
   const body = mergeCircuitSummary(issue.body, record);
-  if (options.mutate === false) return { ...issue, body, state: close ? "closed" : issue.state };
+  if (options.mutate === false) return { ...issue, body, state: close ? "closed" : reopen ? "open" : issue.state };
   return githubJson(options, `/issues/${issue.number}`, {
     method: "PATCH",
     body: {
       body,
-      ...(close ? { state: "closed", state_reason: "completed" } : issue.state === "closed" ? { state: "open" } : {}),
+      ...(close
+        ? { state: "closed", state_reason: "completed" }
+        : reopen && issue.state === "closed"
+          ? { state: "open" }
+          : {}),
     },
   });
 }
@@ -1251,21 +1479,47 @@ async function fetchPaginated(options, initialUrl, select, limit = Number.POSITI
   const values = [];
   let url = initialUrl;
   while (url && values.length < limit) {
-    const response = await githubFetch(options, url);
-    const selected = select(await response.json());
-    values.push(...(Array.isArray(selected) ? selected : []));
-    url = nextLink(response.headers?.get?.("link"));
+    const page = await fetchPage(options, url, select);
+    values.push(...page.values);
+    url = page.next;
   }
   return values.slice(0, limit);
 }
 
-async function githubJson(options, path, request = {}) {
-  const response = await githubFetch(options, path, request);
-  if (response.status === 204) return null;
-  return response.json();
+async function fetchPage(options, url, select) {
+  const { body, link } = await githubFetch(options, url, {}, async (response) => ({
+    body: await response.json(),
+    link: response.headers?.get?.("link"),
+  }));
+  const values = select(body);
+  if (!Array.isArray(values)) throw new Error(`GitHub API returned a malformed page for ${url}.`);
+  return { values, next: nextLink(link), linked: Boolean(link) };
 }
 
-async function githubFetch(options, pathOrUrl, request = {}) {
+async function githubJson(options, path, request = {}) {
+  return githubFetch(options, path, request, (response) => (response.status === 204 ? null : response.json()));
+}
+
+// A read is tried once more after a 5xx answer or a body that cannot be read, such as an HTML error page. A write
+// is never repeated, because GitHub may have applied it.
+async function githubFetch(options, pathOrUrl, request = {}, read = (response) => response) {
+  const isRead = (request.method ?? "GET") === "GET";
+  for (let attempt = 0; ; attempt += 1) {
+    const retry = isRead && attempt === 0;
+    const response = await sendGithubRequest(options, pathOrUrl, request, retry);
+    if (response) {
+      try {
+        return await read(response);
+      } catch (error) {
+        if (!retry) throw error;
+      }
+    }
+    await delay(READ_RETRY_DELAY_MS);
+  }
+}
+
+// Returns null for a 5xx answer that the caller will retry.
+async function sendGithubRequest(options, pathOrUrl, request, retry) {
   const url = String(pathOrUrl).startsWith("http")
     ? String(pathOrUrl)
     : `${options.apiBaseUrl ?? "https://api.github.com"}/repos/${options.repository}${pathOrUrl}`;
@@ -1279,6 +1533,10 @@ async function githubFetch(options, pathOrUrl, request = {}) {
     },
     ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
   });
+  if (retry && response.status >= 500) {
+    await response.body?.cancel().catch(() => {});
+    return null;
+  }
   if (!response.ok && !(request.allowStatuses ?? []).includes(response.status)) {
     throw new Error(`GitHub API request failed for ${url}: ${response.status}`);
   }
@@ -1296,7 +1554,8 @@ function nextLink(linkHeader) {
   if (!next) return null;
   const start = next.indexOf("<");
   const end = next.indexOf(">");
-  return start >= 0 && end > start ? new URL(next.slice(start + 1, end)) : null;
+  if (start < 0 || end <= start) throw new Error("GitHub API returned an unreadable next page link.");
+  return new URL(next.slice(start + 1, end));
 }
 
 function validateOptions(options) {
@@ -1306,6 +1565,10 @@ function validateOptions(options) {
 
 function observationKey(entry) {
   return [entry.runId, entry.runAttempt, entry.jobId ?? "", entry.candidateSha ?? ""].join(":");
+}
+
+export function failureKey(entry) {
+  return [entry.runId, entry.runAttempt, entry.jobId].join(":");
 }
 
 function normalizePath(value) {
@@ -1343,6 +1606,7 @@ async function readTimestampWindow(response, window, maxBytes) {
   const reader = response.body?.getReader?.();
   if (!reader) {
     const text = Buffer.from(await response.arrayBuffer()).toString("utf8");
+    refuseHtmlPage(text);
     return boundedTimestampWindow(text, window, maxBytes);
   }
 
@@ -1375,6 +1639,7 @@ async function readTimestampWindow(response, window, maxBytes) {
       const { done, value } = await reader.read();
       if (done) break;
       pending += decoder.decode(value, { stream: true });
+      if (lastTimestamp === null) refuseHtmlPage(pending);
       let newline = pending.indexOf("\n");
       while (newline >= 0 && !complete && !overflowed) {
         consumeLine(pending.slice(0, newline).replace(/\r$/, ""));

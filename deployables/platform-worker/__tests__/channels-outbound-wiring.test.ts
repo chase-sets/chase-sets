@@ -231,6 +231,7 @@ describe("Channels outbound worker wiring", () => {
       releasedListingCount: 1,
       retainedListingCount: 0,
       recoveryListingCount: 0,
+      heldListingCount: 0,
     }));
     const capability = createMarketplaceChannelInboundClampCapability(true, () => ({
       channelInboundClamp: { engage, recover },
@@ -344,6 +345,7 @@ function validChannelsCandidate(
     },
     tcgplayerCsv: {},
     tcgplayerOrders: { interpretConnection: vi.fn(), interpretDueConnections: vi.fn() },
+    saleEarnings: { read: vi.fn() },
     liveExportSnapshots: {
       consumeConnection: vi.fn<ChannelsServices["liveExportSnapshots"]["consumeConnection"]>(),
       consumeDueConnections: vi.fn<ChannelsServices["liveExportSnapshots"]["consumeDueConnections"]>(),
@@ -354,7 +356,7 @@ function validChannelsCandidate(
       interpretDueConnections: vi.fn(),
       shippingAddresses: vi.fn(),
     },
-    manualSync: {},
+    manualSync: { resumeEndedRuns: async () => 0 },
     connectorFeed: {
       readAuthority: vi.fn(),
       withAuthority: vi.fn(),

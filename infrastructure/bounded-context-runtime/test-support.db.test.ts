@@ -3,6 +3,7 @@ import { createPgPool, type PgQueryResult, type PgTransactionalPool } from "@cha
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   closeMultiContextTestPools,
+  createMultiContextTestSnapshots,
   createTestDatabaseSnapshot,
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
@@ -283,7 +284,82 @@ describeDb("test database snapshot", () => {
       await closeMultiContextTestPools({ admin });
     }
   });
+
+  it.each([{ copy: true }, { copy: false }])(
+    "restores one database per context, each from its own preparation (copy: $copy)",
+    async ({ copy }) => {
+      const snapshots = await createMultiContextTestSnapshots(
+        adminDatabaseUrl!,
+        "snapshot_contexts",
+        {
+          channels: (pool) => pool.query("CREATE TABLE channels_only (id int)"),
+          inventory: (pool) => pool.query("CREATE TABLE inventory_only (id int)"),
+          auth: async () => {},
+        },
+        { copy },
+      );
+      const read = async (pool: PgTransactionalPool) =>
+        (
+          await pool.query(`
+            SELECT current_database()::text AS database,
+              ARRAY(SELECT tablename::text FROM pg_tables WHERE schemaname = 'public' ORDER BY 1) AS tables
+          `)
+        ).rows[0];
+      const expected = {
+        channels: { database: databaseName(snapshots.databaseUrls.channels), tables: ["channels_only"] },
+        inventory: { database: databaseName(snapshots.databaseUrls.inventory), tables: ["inventory_only"] },
+        auth: { database: databaseName(snapshots.databaseUrls.auth), tables: [] },
+      };
+
+      try {
+        for (let test = 0; test < 2; test += 1) {
+          const pools = await snapshots.restore();
+          expect({
+            channels: await read(pools.channels),
+            inventory: await read(pools.inventory),
+            auth: await read(pools.auth),
+          }).toEqual(expected);
+          await pools.channels.query("DROP TABLE channels_only");
+          await pools.auth.query("CREATE TABLE left_behind (id int)");
+        }
+      } finally {
+        await snapshots.close();
+      }
+    },
+  );
+
+  it("drops the databases already prepared when a later context fails", async () => {
+    let preparedName: string | undefined;
+    await expect(
+      createMultiContextTestSnapshots(
+        adminDatabaseUrl!,
+        "snapshot_partial",
+        {
+          channels: async (pool) => {
+            preparedName = (await pool.query<{ name: string }>("SELECT current_database() AS name")).rows[0]?.name;
+          },
+          inventory: async () => {
+            throw new Error("inventory failed");
+          },
+        },
+        { copy: true },
+      ),
+    ).rejects.toThrow("inventory failed");
+    expect(preparedName).toContain("snapshot_partial_channels");
+
+    const admin = createPgPool(adminDatabaseUrl!);
+    try {
+      const { rows } = await admin.query("SELECT datname FROM pg_database WHERE datname LIKE $1", [`${preparedName}%`]);
+      expect(rows).toEqual([]);
+    } finally {
+      await closeMultiContextTestPools({ admin });
+    }
+  });
 });
+
+function databaseName(databaseUrl: string): string {
+  return new URL(databaseUrl).pathname.slice(1);
+}
 
 function observeResetQueries(
   pool: PgTransactionalPool & PoolDiagnostics & Readonly<{ end: () => Promise<void> }>,

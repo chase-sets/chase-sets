@@ -548,6 +548,14 @@ export function createSourceObservationProviderImportRuntime({
             {
               preserveTerminalProviderReplays: true,
               signal,
+              onProgress: ({ stage, completed, total }) =>
+                input.onProgress?.({
+                  currentName: `${input.target.name}: ${
+                    stage === "linking-catalog-items" ? "Catalog Items linked" : "reviewed candidates compared"
+                  } ${completed} of ${total}`,
+                  completed: observed,
+                  total: Math.max(estimatedPayloads, observed),
+                }),
               onReviewedCatalogItemReferenceRefresh: async (refresh) => {
                 const result = await linkReviewedCatalogItemReferences({
                   items,

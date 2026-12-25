@@ -2,10 +2,13 @@
 //! own. A job is off unless the worker configures its socket together with its
 //! interval, whether its appends notify the wake relay, and the binding of every
 //! context it reads and writes.
-use crate::{durable_jobs, retention};
+use crate::{dispatchers, durable_jobs, retention, work_signals};
 use chase_sets_channels_connection_health_runner::postgres as connection_health;
+use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
 use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
 use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
+use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
+use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
 use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
 use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
 use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as seller_availability;
@@ -21,6 +24,7 @@ use chase_sets_projection_runner::postgres::{
     job::{Job, Schedule},
     sweeps::Done,
 };
+use chase_sets_settlement_liability_runner::postgres as liability;
 use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
 use chase_sets_support_request_page_runner::postgres::deadlines as support;
 use std::{future::Future, pin::Pin};
@@ -85,26 +89,77 @@ jobs! {
     "settlement.spend-hold-sweep" => wallets::run_spend_holds, SpendHolds;
     "settlement.seller-funds-release" => wallets::run_seller_funds, SellerFunds;
     "settlement.account-linkage-closer" => wallets::run_account_linkage, AccountLinkage;
+    "settlement.liability-reconciliation" => liability::run_liability_reconciliation, LiabilityReconciliation;
     "pricing.market-rollups-closer" => market_rollups::run_market_rollups, MarketRollups;
     "pricing.repricing-drift-sweep" => repricing::run_drift_sweep, DriftSweep;
     "pricing.repricing-activity-digest" => evaluations::run_activity_digest, ActivityDigest;
     "pricing.forecast-grading" => forecasts::run_forecast_grading, ForecastGrading;
     "pricing.market-estimates-closer" => market_estimates::run_market_estimates, MarketEstimates;
     "pricing.demand-curve-closer" => market_estimates::run_demand_curves, DemandCurves;
+    "pricing.evaluated-decision-recovery" => evaluations::run_decision_recovery, DecisionRecovery, FURTHER;
     "customer-feedback.attention-digest" => feedback::run_digest, AttentionDigest;
     "platform-operations.support-request-deadline-sweep" => support::run_deadlines, Deadlines;
     "platform-operations.gmv-reconciliation" => gmv::run_gmv_reconciliation, GmvReconciliation, FURTHER;
     "platform-operations.seller-compliance-cohort-sweep" => cohorts::run_cohort_sweep, CohortSweep;
+    "fulfillment.return-shipment-deadline-sweep" => return_labels::run_deadline_sweep, DeadlineSweep;
+    "fulfillment.return-label-purchase-reconciliation" => return_labels::run_purchase_reconciliation, PurchaseReconciliation;
+    "fulfillment.postage-label-void-reconciliation" => postage::run_label_voids, LabelVoids, FURTHER;
     "channels.connector-liveness-sweep" => connection_health::run_connector_liveness, ConnectorLiveness;
+    "channels.ebay-account-deletion-receipt-expiry" => ebay_receipts::run_receipt_expiry, ReceiptExpiry;
     "channels-order-fulfillment-observations" => order_observations::run_order_observations, OrderObservations;
     "retention-sweeps" => retention::run_retention_sweeps, RetentionSweeps, FURTHER;
     "durable-jobs.retention" => durable_jobs::run_durable_jobs, DurableJobs, FURTHER;
+    "work-signals.cleanup" => work_signals::run_work_signals, WorkSignals;
+    "auth.notification-dispatcher" => dispatchers::run_auth, Auth, FURTHER;
+    "discovery.notification-dispatcher" => dispatchers::run_discovery, Discovery, FURTHER;
+    "fulfillment.notification-dispatcher" => dispatchers::run_fulfillment, Fulfillment, FURTHER;
+    "marketplace.notification-dispatcher" => dispatchers::run_marketplace, Marketplace, FURTHER;
+    "notifications.notification-dispatcher" => dispatchers::run_notifications, Notifications, FEEDBACK;
+    "ordering.notification-dispatcher" => dispatchers::run_ordering, Ordering, FURTHER;
+    "payments.notification-dispatcher" => dispatchers::run_payments, Payments, FURTHER;
+    "platform-operations.notification-dispatcher" => dispatchers::run_platform_operations, PlatformOperations, FURTHER;
+    "public-presence.notification-dispatcher" => dispatchers::run_public_presence, PublicPresence, FURTHER;
+    "settlement.notification-dispatcher" => dispatchers::run_settlement, Settlement, FURTHER;
 }
 
 /// The one job that addresses people also takes whom from the worker
 /// (`RECIPIENTS`), before its first pass.
 pub const ADDRESSED: &str = "customer-feedback.attention-digest";
 pub use feedback::address_team;
+
+/// The jobs that ask Stripe. The worker names its account with them (`STRIPE_KEY`
+/// and, for another address than Stripe's own, `STRIPE_BASE`), before their first pass.
+pub const PAID: &[&str] = &["settlement.liability-reconciliation"];
+pub const STRIPE_KEY: &str = "NATIVE_STRIPE_SECRET_KEY";
+pub const STRIPE_BASE: &str = "NATIVE_STRIPE_API_BASE_URL";
+
+/// The jobs that ask EasyPost. The worker names its account with them (`EASYPOST_KEY`,
+/// `EASYPOST_MODE` and, for another address than EasyPost's own, `EASYPOST_BASE`),
+/// before their first pass.
+pub const POSTAL: &[&str] = &[
+    "fulfillment.return-shipment-deadline-sweep",
+    "fulfillment.return-label-purchase-reconciliation",
+    "fulfillment.postage-label-void-reconciliation",
+];
+pub const EASYPOST_KEY: &str = "NATIVE_EASYPOST_API_KEY";
+pub const EASYPOST_MODE: &str = "NATIVE_EASYPOST_MODE";
+pub const EASYPOST_BASE: &str = "NATIVE_EASYPOST_API_BASE_URL";
+
+/// Whether a job sends notifications. The worker says with one how it sends email
+/// (`EMAIL_PROVIDER`: `noop` for not at all, or `amazon-ses` with every one of
+/// `SES`), before its first pass.
+pub fn sends(name: &str) -> bool {
+    name.ends_with(".notification-dispatcher")
+}
+pub const EMAIL_PROVIDER: &str = "NATIVE_EMAIL_PROVIDER";
+pub const SES: [&str; 6] = [
+    "NATIVE_SES_REGION",
+    "NATIVE_SES_ACCESS_KEY_ID",
+    "NATIVE_SES_SECRET_ACCESS_KEY",
+    "NATIVE_SES_FROM_EMAIL",
+    "NATIVE_SES_CONFIGURATION_SET",
+    "NATIVE_SES_SOURCE_ARN",
+];
 
 /// Recipients as the worker writes them: user ids joined by commas, or nothing
 /// for none.

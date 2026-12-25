@@ -7,8 +7,10 @@
 //! kit's Stats.
 use corten::prelude::*;
 use platform::{
+    buttons::{ghost, outline, primary},
     numeric_value::MoneyDisplay,
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         empty_state::EmptyState,
         stats::{Stat, StatTone, Stats as KitStats, StatsSurface},
         visually_hidden::VisuallyHidden,
@@ -49,13 +51,32 @@ fn action(t: RepricingMsg, row: &Recommendation) -> String {
     }
 }
 
-/// The status badge's tone (`statusTone`).
-fn tone(status: &str) -> &'static str {
+/// What the price is based on (`anchorLabel`).
+fn anchor(t: RepricingMsg, row: &Recommendation) -> &'static str {
+    match row.market_signal_type.as_str() {
+        "offer" => t.recs_offer_anchor(),
+        _ => t.recs_competition_anchor(),
+    }
+}
+
+/// A recommendation's status in words (`statusLabel`).
+fn status(t: RepricingMsg, status: &str) -> &str {
     match status {
-        "applied" => "success",
-        "failed" => "danger",
-        "dismissed" => "neutral",
-        _ => "info",
+        "proposed" => t.recs_status_proposed(),
+        "applied" => t.recs_status_applied(),
+        "dismissed" => t.recs_status_dismissed(),
+        "failed" => t.recs_status_failed(),
+        other => other,
+    }
+}
+
+/// The status badge's tone (`statusTone`).
+fn tone(status: &str) -> BadgeTone {
+    match status {
+        "applied" => BadgeTone::Success,
+        "failed" => BadgeTone::Destructive,
+        "dismissed" => BadgeTone::Neutral,
+        _ => BadgeTone::Info,
     }
 }
 
@@ -133,19 +154,25 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
                 <h1 class={Title}>{t.recs_recommendations()}</h1>
                 <p class={Muted}>{t.recs_review_market_signals_and_copy()}</p>
                 <nav class={Row} aria-label={p.recommendations_pages()}>
-                    <a class={(Button, Secondary)} href={url::Repricing::default()}>{t.list_caption()}</a>
+                    <a class={outline()} href={url::Repricing::default()}>{t.list_caption()}</a>
                     if screen.manage {
                         <form class={Inline} method="post" action={&action_url}>
-                            <button type="submit" class={Button} name={f.intent} value="refresh-recommendations" disabled={busy}>
+                            <button
+                                type="submit"
+                                class={outline()}
+                                name={f.intent}
+                                value="refresh-recommendations"
+                                disabled={busy}
+                            >
                                 {t.recs_refresh()}
                             </button>
                         </form>
                     }
-                    <a class={(Button, Secondary)} href={url::SellerListings::default()}>{t.recs_listings()}</a>
+                    <a class={outline()} href={url::SellerListings::default()}>{t.recs_listings()}</a>
                     if screen.bulk_reprice {
-                        <a class={(Button, Secondary)} href={url::BulkReprice::default()}>{t.recs_bulk_reprice()}</a>
+                        <a class={outline()} href={url::BulkReprice::default()}>{t.recs_bulk_reprice()}</a>
                     }
-                    <a class={(Button, Ghost)} href={url::Imports::default()}>{t.recs_import()}</a>
+                    <a class={outline()} href={url::Imports::default()}>{t.recs_import()}</a>
                 </nav>
             </header>
             <section class={(Card, Section)} aria-labelledby="recs-signals-title">
@@ -175,7 +202,7 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
                             <p class={Row}>
                                 <button
                                     type="submit"
-                                    class={Button}
+                                    class={primary()}
                                     name={f.intent}
                                     value="apply-recommendations"
                                     disabled={busy}
@@ -184,7 +211,7 @@ fn Part<'a>(t: RepricingMsg, p: Pilot, screen: &'a RecommendationsScreen) -> imp
                                 </button>
                                 <button
                                     type="submit"
-                                    class={(Button, Ghost)}
+                                    class={ghost()}
                                     name={f.intent}
                                     value="dismiss-recommendations"
                                     disabled={busy}
@@ -232,8 +259,7 @@ fn Row<'a>(t: RepricingMsg, row: &'a Recommendation, manage: bool, busy: bool, f
     let title = row.catalog_item_title.as_deref().unwrap_or(&row.catalog_catalog_item_id);
     let cur = row.market_currency.as_str();
     let done = matches!(row.status.as_str(), "applied" | "dismissed");
-    let anchor = if row.market_signal_type == "offer" { t.recs_offer_anchor() } else { t.recs_competition_anchor() };
-    let item_status = row.catalog_item_status.as_deref().unwrap_or(t.recs_unknown());
+    let gone = row.catalog_item_status.as_deref().is_some_and(|status| status != "active");
     html! {
         <tr data-recommendation={&row.recommendation_id}>
             if manage {
@@ -254,20 +280,21 @@ fn Row<'a>(t: RepricingMsg, row: &'a Recommendation, manage: bool, busy: bool, f
                 }
                 <span class={Badges}>
                     if let Some(code) = &row.catalog_item_language_code {
-                        <span class={Badge} data-tone="neutral">{language(t, code)}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
                     }
-                    <span
-                        class={Badge}
-                        data-tone={if row.catalog_item_status.as_deref() == Some("active") { "success" } else { "neutral" }}
-                    >
-                        {item_status}
+                    if gone {
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                            {t.recs_item_unavailable()}
+                        </span>
+                    }
+                    <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>
+                        {status(t, &row.status)}
                     </span>
-                    <span class={Badge} data-tone={tone(&row.status)}>{&row.status}</span>
                 </span>
             </th>
             <td data-label={t.recs_action()}>
                 <span>{action(t, row)}</span>
-                <span class={Hint}>{anchor}</span>
+                <span class={Hint}>{anchor(t, row)}</span>
             </td>
             <td class={Number} data-label={t.recs_market()}>
                 <span class={Strong}>{money(t, row.market_price_amount, cur)}</span>

@@ -13,6 +13,7 @@ use corten::{
     prelude::*,
 };
 use corten_ui::CopyButton;
+use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 
 use super::account_home_page::humanized;
 use crate::{
@@ -75,6 +76,39 @@ pub fn outcome(t: AgentsMsg, value: &str) -> String {
         _ => None,
     };
     machine(t, known, t.value_family_outcome(), value)
+}
+
+/// Why a call was refused, failed or not run again (`AGENT_ACTIVITY_REASONS`), else that it is not known.
+fn reason(p: Pilot, code: &str) -> &'static str {
+    match code {
+        "access-removed" => p.agents_reason_access_removed(),
+        "permission-not-granted" => p.agents_reason_permission_not_granted(),
+        "account-mismatch" => p.agents_reason_account_mismatch(),
+        "confirmation-missing" => p.agents_reason_confirmation_missing(),
+        "invalid-request" => p.agents_reason_invalid_request(),
+        "too-many-requests" => p.agents_reason_too_many_requests(),
+        "unavailable" => p.agents_reason_unavailable(),
+        "repeated-request" => p.agents_reason_repeated_request(),
+        "request-failed" => p.agents_reason_request_failed(),
+        _ => p.agents_reason_unknown(),
+    }
+}
+
+fn status_tone(status: &str) -> BadgeTone {
+    match status {
+        "active" => BadgeTone::Success,
+        "revoked" => BadgeTone::Destructive,
+        _ => BadgeTone::Neutral,
+    }
+}
+
+fn outcome_tone(outcome: &str) -> BadgeTone {
+    match outcome {
+        "allowed" => BadgeTone::Success,
+        "denied" => BadgeTone::Warning,
+        "failed" => BadgeTone::Destructive,
+        _ => BadgeTone::Neutral,
+    }
 }
 
 /// A time as the pages show it, or Date unavailable.
@@ -176,7 +210,9 @@ pub fn AgentsPage<'a>(t: AgentsMsg, screen: &'a ListScreen) -> impl Render {
                     <li>
                         <a class={Card} href={url::AgentPage { id: &grant.id, place: Place::default() }}>
                             <span class={Name}>{grant.name()}</span>
-                            <span class={Badge} data-status={&grant.status}>{status(t, &grant.status)}</span>
+                            <span class={Badge { tone: status_tone(&grant.status), emphasis: BadgeEmphasis::Soft }}>
+                                {status(t, &grant.status)}
+                            </span>
                             <dl class={Facts}>
                                 <div>
                                     <dt>{t.list_scopes()}</dt>
@@ -251,7 +287,9 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Re
         </nav>
         <header class={Header}>
             <h1 class={Title}>{name}</h1>
-            <span class={Badge} data-status={&grant.status}>{status(t, &grant.status)}</span>
+            <span class={Badge { tone: status_tone(&grant.status), emphasis: BadgeEmphasis::Soft }}>
+                {status(t, &grant.status)}
+            </span>
         </header>
         <div class={Status} role="status" aria-live="polite">
             if let Some((tone, text)) = banner {
@@ -328,13 +366,19 @@ pub fn AgentPage<'a>(t: AgentsMsg, p: Pilot, screen: &'a GrantScreen) -> impl Re
                                     <div>
                                         <dt>{t.detail_activity_outcome()}</dt>
                                         <dd>
-                                            <span class={Badge} data-outcome={&call.outcome}>{outcome(t, &call.outcome)}</span>
+                                            <span
+                                                class={Badge { tone: outcome_tone(&call.outcome), emphasis: BadgeEmphasis::Soft }}
+                                            >
+                                                {outcome(t, &call.outcome)}
+                                            </span>
                                         </dd>
                                     </div>
-                                    <div>
-                                        <dt>{t.detail_activity_reason()}</dt>
-                                        <dd>{call.reason.as_deref().unwrap_or("\u{2014}")}</dd>
-                                    </div>
+                                    if let Some(code) = &call.reason_code {
+                                        <div>
+                                            <dt>{t.detail_activity_reason()}</dt>
+                                            <dd>{reason(p, code)}</dd>
+                                        </div>
+                                    }
                                 </dl>
                             </li>
                         }

@@ -142,10 +142,6 @@
 //   (identity.features.memberships.ui.accountTeamPage.* as page.*, the membership roles as role.*, the
 //   membership and invitation statuses' words, their families and the unrecognized words as value.*,
 //   identity.accountManagement.* as manage.*, the action errors, and the route's title).
-// - marketplace/locales/sessions.en.json: the sessions pages' English catalog
-//   (auth.features.sessions.ui.sessionListPage.* as list.*, .sessionDetailPage.* as detail.*, Auth's
-//   session status family and unrecognized words as value.*, and Identity's authentication methods
-//   with their family as method.*, which `authenticationMethodLabel` reads).
 // - marketplace/locales/agents.en.json: the connected agents pages' English catalog
 //   (auth.features.agentGrants.ui.agentGrantListPage.* as list.*, .agentGrantDetailPage.* as detail.*,
 //   .agentConsentPage.* as consent.*, .agentGrantPresentation.* as presentation.*, and Auth's grant status
@@ -1768,25 +1764,6 @@ const outputs = [
     ),
   ],
   [
-    "marketplace/locales/sessions.en.json",
-    json({
-      ...(await catalog("auth.ts", "authEnglishTranslations", [
-        ["auth.features.sessions.ui.sessionListPage.", "list"],
-        ["auth.features.sessions.ui.sessionDetailPage.", "detail"],
-        ["auth.values.family.sessionStatus", "value.family_session_status"],
-        ["auth.values.unrecognized.withValue", "value.unrecognized_with_value"],
-        ["auth.values.unrecognized", "value.unrecognized"],
-        ["auth.values.date.unavailable", "value.date_unavailable"],
-      ])),
-      ...(await catalog("identity.ts", "identityEnglishTranslations", [
-        ["identity.values.authenticationMethod.", "method"],
-        ["identity.values.family.authenticationMethod", "method.family"],
-        ["identity.values.unrecognized.withValue", "method.unrecognized_with_value"],
-        ["identity.values.unrecognized", "method.unrecognized"],
-      ])),
-    }),
-  ],
-  [
     "marketplace/locales/agents.en.json",
     json(
       await catalog("auth.ts", "authEnglishTranslations", [
@@ -2003,6 +1980,7 @@ const outputs = [
         ["marketplace.features.offers.ui.offerMatchDetailPage.", "detail"],
         ["marketplace.features.offers.ui.priceGap.", "gap"],
         ["marketplace.features.offers.ui.matchSource.", "source"],
+        ["marketplace.features.offers.ui.submittedOfferLifecycle.status.", "status"],
         ["marketplace.routes.accountOfferMatch.", "route"],
         ["marketplace.routes.accountOfferMatches.", "routes"],
         ["marketplace.marketFollowing.seller.", "managed"],

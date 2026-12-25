@@ -22,6 +22,7 @@ use platform::{
     theme::gap_3,
     ui::stack::{Gap, Stack as KitStack},
     ui::{
+        badge::{Badge, BadgeEmphasis, BadgeTone},
         icon::Icon,
         motion::{Effect, Motion},
     },
@@ -118,12 +119,12 @@ fn status(p: Pilot, status: &str) -> &str {
     }
 }
 
-fn tone(status: &str) -> &'static str {
+fn tone(status: &str) -> BadgeTone {
     match status {
-        "active" => "accent",
-        "paused" => "warning",
-        "withdrawn" => "danger",
-        _ => "neutral",
+        "active" => BadgeTone::Primary,
+        "paused" => BadgeTone::Warning,
+        "withdrawn" => BadgeTone::Destructive,
+        _ => BadgeTone::Neutral,
     }
 }
 
@@ -208,10 +209,18 @@ pub fn SellerListingsPage<'a>(
         || matches!((screen.open_orders, screen.capacity.max_open_orders), (Some(open), Some(cap)) if open >= cap);
     let live = url::SellerListingsLive { place: filters.here().place };
     let (here, clear) = (screen.action.href(), filters.here().href());
+    let names: Vec<(&str, &str)> =
+        screen.page.items.iter().filter_map(|l| Some((l.listing_id.as_str(), l.item_title.as_deref()?))).collect();
     html! {
         <div class={Motion {effect: Effect::Controls}}>
             if let Some(recovery) = &screen.recovery {
-                <ListingRecoveryNotice t={r} recovery={recovery} here={&here} clear={&clear} />
+                <ListingRecoveryNotice t={r} recovery={recovery} names={&names} here={&here} clear={&clear} />
+            }
+            if screen.unsent {
+                <div class={Banner} data-tone="warning" role="status">
+                    <p class={Strong}>{p.listing_page_unsent_title()}</p>
+                    <p>{p.listing_page_unsent()}</p>
+                </div>
             }
             <header class={Header}>
                 <div class={Heading}>
@@ -239,7 +248,9 @@ pub fn SellerListingsPage<'a>(
                 <summary>
                     <Icon glyph={glyphs::SETTINGS} />
                     <span id="time-away-title">{t.list_time_away_and_order_capacity()}</span>
-                    <span class={Badge} data-tone={if available { "success" } else { "warning" }}>
+                    <span
+                        class={Badge { tone: if available { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
+                    >
                         {if available {t.list_listings_available()} else {t.list_listings_unavailable()}}
                     </span>
                     <Icon glyph={glyphs::CHEVRON_DOWN} />
@@ -312,7 +323,9 @@ fn AvailabilityPart<'a>(t: SellerListingsMsg, screen: &'a ListingsScreen) -> imp
     html! {
         <div class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
             <p class={Badges}>
-                <span class={Badge} data-tone={if available { "success" } else { "warning" }}>
+                <span
+                    class={Badge { tone: if available { BadgeTone::Success } else { BadgeTone::Warning }, emphasis: BadgeEmphasis::Soft }}
+                >
                     if available {
                         {t.list_listings_available()}
                     } else {
@@ -628,7 +641,7 @@ fn Health<'a>(t: SellerListingsMsg, counts: &'a StatusCounts, filters: &'a Filte
                                 <Icon glyph={glyphs::CHEVRON_RIGHT} />
                             </a>
                         </dt>
-                        <dd class={Big}>{count}</dd>
+                        <dd class={Big}>{t.number(count)}</dd>
                         <dd class={Hint} id={format!("listing-status-{status}")}>{hint}</dd>
                     </div>
                 }
@@ -840,12 +853,14 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
         <div class={Main}>
             <p class={Strong}>{title}</p>
             <p class={Badges}>
-                <span class={Badge} data-tone={tone(&row.status)}>{status(p, &row.status)}</span>
+                <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>{status(p, &row.status)}</span>
                 if let Some(code) = &row.item_language_code {
-                    <span class={Badge}>{language(t, code)}</span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{language(t, code)}</span>
                 }
                 if row.product_measure_snapshot.is_none() {
-                    <span class={Badge} data-tone="warning">{t.list_shipping_measure_missing()}</span>
+                    <span class={Badge { tone: BadgeTone::Warning, emphasis: BadgeEmphasis::Soft }}>
+                        {t.list_shipping_measure_missing()}
+                    </span>
                 }
             </p>
             if let Some(subtitle) = &row.item_subtitle {
@@ -854,7 +869,7 @@ fn ListingFacts<'a>(t: SellerListingsMsg, p: Pilot, row: &'a ListingRow) -> impl
             if row.product_summary.is_some() {
                 <p class={Tags}>
                     for option in options(row.product_summary.as_deref()) {
-                        <span class={Tag}>{option}</span>
+                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
                     }
                 </p>
             }
@@ -931,7 +946,9 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, fees: &'a [FeeLockRow]) -> impl
                             if row.product_summary.is_some() {
                                 <p class={Tags}>
                                     for option in options(row.product_summary.as_deref()) {
-                                        <span class={Tag}>{option}</span>
+                                        <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                            {option}
+                                        </span>
                                     }
                                 </p>
                             }
@@ -956,7 +973,11 @@ fn FeeReport<'a>(t: SellerListingsMsg, p: Pilot, fees: &'a [FeeLockRow]) -> impl
                                 </div>
                                 <div>
                                     <dt>{t.list_status()}</dt>
-                                    <dd><span class={Badge} data-tone={tone(&row.status)}>{status(p, &row.status)}</span></dd>
+                                    <dd>
+                                        <span class={Badge { tone: tone(&row.status), emphasis: BadgeEmphasis::Soft }}>
+                                            {status(p, &row.status)}
+                                        </span>
+                                    </dd>
                                 </div>
                                 <div>
                                     <dt>{t.list_cap()}</dt>

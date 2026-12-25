@@ -4,8 +4,9 @@
 //!
 //! Auth requires `security.manage` for every session call, so every handler takes a
 //! `SecurityOwner`; marketplace's routes ask only for a signed-in user and let the API refuse.
-//! The list sends its status filter and page to the API, as marketplace's loader does, and has no
-//! Search: for a user, Auth replaces it with the user's id.
+//! The list is where the user is signed in now, with a link to every sign-in (`?status=all`); the API
+//! filters and pages it. It has no Search: for a user, Auth replaces it with the user's id. Auth
+//! answers a session past its expiry as expired.
 //!
 //! Neither write is an attempt (Auth takes no `Idempotency-Key` for them). Auth names a refusal
 //! (`session_not_active`, `session_account_current`, `session_account_unavailable`) and answers a
@@ -30,7 +31,7 @@ use crate::{
     api::{ApiError, SessionCalls as _, SessionRecord, SessionWrite},
     app::{Shared, read_failed, sign_in, url},
     auth::{SecurityOwner, Viewer},
-    text::SessionsMsg,
+    text::Pilot,
     views::{self, Layout},
 };
 
@@ -38,10 +39,13 @@ use crate::{
 const DEFAULT_LIMIT: u32 = 50;
 const MAX_LIMIT: u32 = 250;
 
-/// The statuses the filter offers (`AUTH_SESSION_STATUSES`).
-pub const STATUSES: [&str; 3] = ["active", "revoked", "expired"];
+/// The statuses Auth knows (`AUTH_SESSION_STATUSES`).
+const STATUSES: [&str; 3] = ["active", "revoked", "expired"];
 
-/// What the list's address asks for: a status (`all` or none for every one), and the page.
+const ACTIVE: &str = "active";
+const ALL: &str = "all";
+
+/// What the list's address asks for: a status (`all` for every one, active with none), and the page.
 #[derive(Clone, Debug, Default, Fields, Route)]
 #[route(query)]
 pub struct Filters {
@@ -51,9 +55,13 @@ pub struct Filters {
 }
 
 impl Filters {
-    /// The status to list, when it is one Auth knows (`readSessionListFilters`).
+    /// The status to list: active unless the address names another Auth knows, and `None` for `all`.
     pub fn status(&self) -> Option<&str> {
-        self.status.as_deref().map(str::trim).filter(|s| STATUSES.contains(s))
+        match self.status.as_deref().map(str::trim) {
+            Some(ALL) => None,
+            Some(status) if STATUSES.contains(&status) => Some(status),
+            _ => Some(ACTIVE),
+        }
     }
 
     pub fn limit(&self) -> u32 {
@@ -88,6 +96,17 @@ impl ListScreen {
         (self.offset / size + 1, self.total.div_ceil(size).max(1))
     }
 
+    /// Whether it is only where the user is signed in now.
+    pub fn now(&self) -> bool {
+        self.status.as_deref() == Some(ACTIVE)
+    }
+
+    /// The other list: every sign-in from the ones now, and back.
+    pub fn other_href(&self) -> String {
+        let filters = Filters { status: self.now().then(|| ALL.to_owned()), ..Filters::default() };
+        url::Sessions { filters }.href()
+    }
+
     pub fn paged(&self) -> bool {
         self.total > self.limit || self.offset > 0
     }
@@ -96,7 +115,7 @@ impl ListScreen {
     pub fn page_href(&self, page: u64) -> String {
         let size = self.limit.max(1);
         let filters = Filters {
-            status: self.status.clone(),
+            status: if self.now() { None } else { Some(self.status.clone().unwrap_or_else(|| ALL.to_owned())) },
             limit: Some(size.to_string()),
             offset: Some((page.saturating_sub(1) * size).to_string()),
         };
@@ -154,14 +173,17 @@ pub(crate) async fn list(
     let filters = route.filters;
     let caller = config.platform.caller(&headers, config.proto, None);
     let (limit, offset, status) = (filters.limit(), filters.offset(), filters.status());
-    let (sessions, total) = match caller.sessions(status, limit, offset).await {
+    let (mut sessions, total) = match caller.sessions(status, limit, offset).await {
         Ok(found) => found,
         Err(error) => return read_failed(&req, Some(&viewer), error, None),
     };
+    // The browser being used comes first; the rest stay newest first.
+    sessions.sort_by_key(|session| session.session_id != viewer.actor.session_id);
     let screen = ListScreen { sessions, status: status.map(str::to_owned), total, limit: limit.into(), offset: offset.into() };
-    let t: SessionsMsg = req.t();
-    let view = html! { <views::SessionsPage t={t} p={req.t()} screen={&screen} /> };
-    req.screen(&screen, html! { <Layout req={&req} viewer={Some(&viewer)} title={t.list_sessions()} head={()}>{view}</Layout> })
+    let p: Pilot = req.t();
+    let view = html! { <views::SessionsPage p={p} viewer={&viewer} screen={&screen} /> };
+    let title = p.account_pages_sessions_title();
+    req.screen(&screen, html! { <Layout req={&req} viewer={Some(&viewer)} title={title} head={()}>{view}</Layout> })
 }
 
 pub(crate) async fn page(
@@ -187,14 +209,15 @@ pub(crate) async fn page(
         Err(error) => return failed_read(&req, &viewer, error),
     };
     let screen = SessionScreen { session, said: place.said, pending };
-    let t: SessionsMsg = req.t();
+    let p: Pilot = req.t();
     let head = html! {
         if pending {
             <ReadAgain after={std::time::Duration::from_secs(2)} />
         }
     };
-    let view = html! { <views::SessionPage t={t} p={req.t()} screen={&screen} /> };
-    req.screen(&screen, html! { <Layout req={&req} viewer={Some(&viewer)} title={t.list_session()} head={head}>{view}</Layout> })
+    let view = html! { <views::SessionPage p={p} viewer={&viewer} screen={&screen} /> };
+    let title = p.account_pages_sessions_detail();
+    req.screen(&screen, html! { <Layout req={&req} viewer={Some(&viewer)} title={title} head={head}>{view}</Layout> })
 }
 
 /// A session Auth does not have is not found; one that is not the user's, forbidden.
@@ -285,9 +308,10 @@ mod tests {
         assert_eq!((f.status(), f.limit(), f.offset()), (Some("active"), 10, 20));
         let f = with("all", "0", "-5");
         assert_eq!((f.status(), f.limit(), f.offset()), (None, DEFAULT_LIMIT, 0), "all, and a zero or negative page");
-        assert_eq!(with("pending", "900", "x").status(), None, "a status Auth does not know is every status");
+        assert_eq!(with("expired", "", "").status(), Some("expired"));
+        assert_eq!(with("pending", "900", "x").status(), Some("active"), "a status Auth does not know is the usual list");
         assert_eq!(with("pending", "900", "x").limit(), MAX_LIMIT);
-        assert_eq!(Filters::default().limit(), 50);
+        assert_eq!((Filters::default().status(), Filters::default().limit()), (Some("active"), 50));
     }
 
     #[test]

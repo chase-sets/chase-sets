@@ -4,6 +4,9 @@ import { createPostgresEventStore, withPgTransaction, type PgTransactionalPool }
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import { toTransportEvent } from "@chase-sets/event-core/transport";
 import { createNoopCommercialTermsResolver } from "@chase-sets/commercial-terms/server";
+import { module as marketplaceModule } from "@chase-sets/marketplace";
+import { readSellerListingNames } from "@chase-sets/marketplace/server";
+import { bootstrapContextDatabase } from "@chase-sets/bounded-context-runtime";
 import {
   closeMultiContextTestPools,
   createMultiContextTestDatabaseUrls,
@@ -47,15 +50,20 @@ const skipReasons: RepricingEvaluationSkipReason[] = [
 ];
 
 describeDb("repricing activity and attention", () => {
-  let pools: Readonly<Record<"pricing", PgTransactionalPool>>;
+  let pools: Readonly<Record<"pricing" | "marketplace", PgTransactionalPool>>;
   let db: PgTransactionalPool;
   beforeAll(async () => {
-    const urls = createMultiContextTestDatabaseUrls(databaseBaseUrl!, ["pricing"], "repricing_activity_7912");
+    const urls = createMultiContextTestDatabaseUrls(
+      databaseBaseUrl!,
+      ["pricing", "marketplace"],
+      "repricing_activity_7912",
+    );
     await ensureMultiContextTestDatabases(databaseBaseUrl!, urls);
     pools = createMultiContextTestPools(urls);
     db = pools.pricing;
     await resetMultiContextTestSchemas(pools);
     await db.query(pricingModule.schemaSql);
+    await bootstrapContextDatabase(marketplaceModule, pools.marketplace);
   });
   beforeEach(async () => {
     await db.query(`TRUNCATE pricing_repricing_listing_outcome_facts, pricing_repricing_listing_outcomes,
@@ -174,6 +182,84 @@ describeDb("repricing activity and attention", () => {
     }
   });
 
+  it("names each row's listing from Marketplace in one read, however long the page", async () => {
+    await seedPolicy("account-a", "policy-a");
+    for (const listing of ["lst_graded", "lst_gone", "lst_raw", "lst_theirs", "lst_untitled", "lst_withdrawn"]) {
+      await seed("account-a", "policy-a", listing);
+    }
+    await pools.marketplace.query(
+      `INSERT INTO marketplace_listing_pages (
+         listing_id, account_id, inventory_item_id, catalog_catalog_item_id, product_id,
+         item_title, item_subtitle, product_summary, price_amount, quantity_cap, status
+       ) VALUES
+         ('lst_graded', 'account-a', 'inv_1', 'catalog-a', 'product-a', 'Umbreon VMAX', NULL,
+          'Form: Graded | Grading Company: PSA | Grade: Gem Mint 10', 100, 1, 'active'),
+         ('lst_raw', 'account-a', 'inv_2', 'catalog-a', 'product-a', 'Air Balloon', 'Black Bolt 79',
+          'Form: Raw | Condition: Near Mint', 10, 1, 'active'),
+         ('lst_theirs', 'account-b', 'inv_3', 'catalog-a', 'product-a', 'Not yours', NULL, NULL, 10, 1, 'active'),
+         ('lst_untitled', 'account-a', 'inv_4', 'catalog-a', 'product-a', NULL, NULL, NULL, 10, 1, 'active'),
+         ('lst_withdrawn', 'account-a', 'inv_5', 'catalog-a', 'product-a', 'Old Rod', NULL, NULL, 10, 1, 'withdrawn')`,
+    );
+    const services = pricingModule.createServices(db, {
+      ...syntheticPricingHostPorts,
+      sellerListingNames: (accountId: string, listingIds: readonly string[]) =>
+        readSellerListingNames(pools.marketplace, accountId, listingIds),
+    });
+    const app = new Hono<PricingApiEnv>();
+    app.use("*", async (c, next) => {
+      c.set("actor", {
+        sessionId: "ses_synthetic",
+        tenantId: "tnt_synthetic",
+        userId: "usr_synthetic",
+        accountId: "account-a",
+        membershipId: "mbr_synthetic",
+        roleKey: "owner",
+        permissions: ["pricing.view"],
+      });
+      return next();
+    });
+    app.route("/", buildPricingApi(services));
+    const pricingQueries = vi.spyOn(db, "query");
+    const marketplaceQueries = vi.spyOn(pools.marketplace, "query");
+    const read = async (limit: number) => {
+      pricingQueries.mockClear();
+      marketplaceQueries.mockClear();
+      const response = await app.request(`/account/repricing-policies/policy-a/activity?limit=${limit}`);
+      expect(response.status).toBe(200);
+      const { rows } = (await response.json()) as { rows: { listingId: string; listing: unknown }[] };
+      expect(marketplaceQueries).toHaveBeenCalledTimes(1);
+      return { rows, pricing: pricingQueries.mock.calls.length };
+    };
+    try {
+      const one = await read(1);
+      const all = await read(50);
+      expect(one.rows).toHaveLength(1);
+      expect(all.pricing).toBe(one.pricing);
+      expect(Object.fromEntries(all.rows.map((row) => [row.listingId, row.listing]))).toEqual({
+        lst_gone: { status: "missing" },
+        lst_graded: {
+          status: "found",
+          title: "Umbreon VMAX",
+          subtitle: null,
+          productSummary: "Form: Graded | Grading Company: PSA | Grade: Gem Mint 10",
+        },
+        lst_raw: {
+          status: "found",
+          title: "Air Balloon",
+          subtitle: "Black Bolt 79",
+          productSummary: "Form: Raw | Condition: Near Mint",
+        },
+        // Another seller's listing is not named here.
+        lst_theirs: { status: "missing" },
+        lst_untitled: { status: "found", title: null, subtitle: null, productSummary: null },
+        lst_withdrawn: { status: "found", title: "Old Rod", subtitle: null, productSummary: null },
+      });
+    } finally {
+      pricingQueries.mockRestore();
+      marketplaceQueries.mockRestore();
+    }
+  });
+
   it("attention uses retained facts, UTC-day budgets, active pauses and account halt without live breaker reads", async () => {
     await seedPolicy("account-a", "policy-a");
     await seedPolicy("account-b", "foreign");
@@ -183,6 +269,12 @@ describeDb("repricing activity and attention", () => {
     await seed("account-a", "policy-a", "yesterday", { skip: "budget-exhausted", at: "2026-09-15T23:59:59.999Z" });
     await seed("account-a", "policy-a", "tomorrow", { skip: "budget-exhausted", at: "2026-09-17T00:00:00.000Z" });
     await seed("account-a", "policy-a", "expired-freeze", { frozen: now });
+    await seed("account-a", "policy-a", "asked", { skip: "terminal-notify-only", at: "2026-09-15T12:00:00.001Z" });
+    await seed("account-a", "policy-a", "asked-long-ago", {
+      skip: "terminal-notify-only",
+      at: "2026-09-15T12:00:00.000Z",
+    });
+    await seed("account-b", "foreign", "foreign-asked", { skip: "terminal-notify-only" });
     await seed("account-b", "foreign", "foreign", { floor: true, at: "2026-01-01T00:00:00.000Z", frozen: freeze });
     await pause("old-floor", "policy-a");
     await pause("new-floor", "policy-a", true);
@@ -198,11 +290,12 @@ describeDb("repricing activity and attention", () => {
     const query = vi.spyOn(db, "query");
     try {
       const result = await getRepricingAttentionSummary(db, { accountId: "account-a", now, floorBindingAlertDays: 7 });
-      expect(query).toHaveBeenCalledTimes(5);
+      expect(query).toHaveBeenCalledTimes(6);
       expect(query.mock.calls.some(([sql]) => sql.includes("product_round_cooldowns"))).toBe(false);
       expect(result).toEqual({
         floorBinding: 1,
         pausedForMissingInput: 1,
+        notifyRequested: 1,
         budgetExhaustedToday: [{ policyId: "policy-a", count: 1 }],
         haltEngaged: true,
         frozenProducts: [
@@ -228,6 +321,7 @@ describeDb("repricing activity and attention", () => {
     expect(await getRepricingAttentionSummary(db, { accountId: "absent", now, floorBindingAlertDays: 7 })).toEqual({
       floorBinding: 0,
       pausedForMissingInput: 0,
+      notifyRequested: 0,
       budgetExhaustedToday: [],
       haltEngaged: false,
       frozenProducts: [],

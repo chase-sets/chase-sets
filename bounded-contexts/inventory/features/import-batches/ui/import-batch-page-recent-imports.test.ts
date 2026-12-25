@@ -38,7 +38,7 @@ describe("InventoryImportBatchPage recent imports", () => {
     expect(html).toContain("Recent imports");
     expect(html).toMatch(/>imb_1</);
     expect(html).toContain("uploaded");
-    expect(html).toContain("Rejected");
+    expect(html).toContain("Problems");
     expect(html).toContain("/account/inventory/imports/imb_1");
   });
 });

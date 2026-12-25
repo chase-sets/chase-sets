@@ -266,9 +266,11 @@
   border: 1px solid var(--border);
   color: var(--muted-foreground);
 }
-.market-col > .intent-links > a:not([aria-current="page"]):hover {
-  background: var(--accent);
-  color: var(--foreground);
+@media (hover: hover) {
+  .market-col > .intent-links > a:not([aria-current="page"]):hover {
+    background: var(--accent);
+    color: var(--foreground);
+  }
 }
 @media (forced-colors: active) {
   .market-col > .intent-links > a[aria-current="page"] {
@@ -492,34 +494,6 @@
   margin: 0;
   padding: 0;
   list-style: none;
-}
-.chip,
-.pill {
-  display: inline-flex;
-  gap: var(--space-1);
-  padding: 0.25rem 0.625rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-2);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.chip .muted {
-  font-size: inherit;
-  font-weight: 500;
-}
-.good {
-  border-color: transparent;
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.accent {
-  border-color: transparent;
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-}
-.plain {
-  color: var(--color-text-secondary);
 }
 .price {
   margin: 0;
@@ -800,8 +774,10 @@
   background: var(--color-primary);
   color: var(--color-primary-foreground);
 }
-.primary:hover:not(:disabled) {
-  background: var(--color-primary-hover);
+@media (hover: hover) {
+  .primary:hover:not(:disabled) {
+    background: var(--color-primary-hover);
+  }
 }
 .error {
   margin: 0;

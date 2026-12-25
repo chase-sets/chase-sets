@@ -68,16 +68,16 @@ describe("review list page", () => {
       />,
     );
     expect(markup).toContain("Review withdrawn");
-    expect(markup).toContain("Withdrawn by an operator");
+    expect(markup).toContain("Removed by Chase Sets");
     for (const hidden of [
       "Packed carefully.",
       "Private response sentinel",
       "Account response",
-      "A review is pending",
-      "Pending reveal",
+      "This review isn&#x27;t public yet",
+      "Not public yet",
       "Review paused",
       "Report review",
-      "Review author:",
+      "Review by ",
       'aria-label="5 rating"',
     ])
       expect(markup).not.toContain(hidden);
@@ -139,7 +139,7 @@ describe("review list page", () => {
       expect(markup).toContain("Packed carefully.");
       expect(markup).toContain('aria-label="5 rating"');
       expect(markup).toContain("Review paused");
-      expect(markup.includes("Pending reveal")).toBe(revealed_at === null);
+      expect(markup.includes("Not public yet")).toBe(revealed_at === null);
       expect(markup).toContain("Open review");
       expect(markup).toContain('href="/account/reviews/rev_1"');
       for (const hidden of ["Private response sentinel", "Account response", "Report review", "Respond to this review"])
@@ -161,7 +161,7 @@ describe("review list page", () => {
       />,
     );
     expect(markup).toContain("Packed carefully.");
-    expect(markup).toContain("Pending reveal");
+    expect(markup).toContain("Not public yet");
     expect(markup).not.toContain("Private response sentinel");
     expect(markup).not.toContain("Report review");
   });
@@ -178,9 +178,9 @@ describe("review list page", () => {
       />,
     );
 
-    expect(markup).toContain("Review author:");
+    expect(markup).toContain("Review by ");
     expect(markup).toContain("Author Account");
-    expect(markup).toContain("Reviewed account:");
+    expect(markup).toContain("About ");
     expect(markup).toContain("Reviewed Account");
   });
 
@@ -197,8 +197,8 @@ describe("review list page", () => {
     );
 
     expect(markup).not.toContain("Packed carefully.");
-    expect(markup).not.toContain("Review author:");
-    expect(markup).toContain("A review is pending");
+    expect(markup).not.toContain("Review by ");
+    expect(markup).toContain("This review isn&#x27;t public yet");
     expect(markup).not.toContain("Report review");
     expect(markup).not.toContain("Account response");
   });
@@ -264,7 +264,7 @@ describe("review list page", () => {
     );
 
     expect(markup).toContain("Not included in rating");
-    expect(markup).toContain("does not change the aggregate rating");
+    expect(markup).toContain("t change the star rating");
     expect(markup).toContain("Carrier-related issue");
     expect(markup).toContain("Refund issued");
   });

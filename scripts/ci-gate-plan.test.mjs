@@ -439,7 +439,7 @@ describe("shared E2E setup regression and enforcement", () => {
             catalogUatSyntheticRequired: false,
             cortenMarketplaceBrowserRequired: false,
             cortenAdminBrowserRequired: false,
-            cortenPublicBrowserRequired: false,
+            cortenPublicBrowserRequired: changedFiles.includes(helperPath),
             cortenPilotCheckRequired: false,
           });
           for (const mode of ["pull-request", "merge-group"]) {
@@ -1458,7 +1458,7 @@ describe("shared CI gate plan", () => {
 
   it("runs Corten Admin Browser Tests only on its scope output, with no secret, on the pilot check's Rust cache", () => {
     const job = workflowJob(headWorkflow, "corten-admin-browser").text;
-    expect(job).toContain("    name: Corten Admin Browser Tests (${{ matrix.shard }}/3)\n");
+    expect(job).toContain("    name: Corten Admin Browser Tests\n");
     expect(workflowCondition(headWorkflow, "corten-admin-browser")).toBe(
       "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.corten_admin_browser_required == 'true'",
     );
@@ -1471,7 +1471,7 @@ describe("shared CI gate plan", () => {
     expect(job).toContain("CHASE_SETS_BROWSER_E2E_SYSTEM: corten-admin");
     expect(job).not.toContain("PLAYWRIGHT_SKIP_WEB_SERVER");
     expect(job).toContain("--project=admin-web-chromium --project=admin-web-tablet");
-    expect(job).toContain("--shard=${{ matrix.shard }}/3");
+    expect(job).not.toContain("--shard=");
     expect(requiredNeeds(headWorkflow)).toContain("corten-admin-browser");
     expect(requiredCalls(headWorkflow)).toContainEqual({
       helper: "require_job",
@@ -1496,6 +1496,7 @@ describe("shared CI gate plan", () => {
       "scripts/dev-system-config.mjs",
       "scripts/platform-compose-ingress.mjs",
       "scripts/browser-e2e-readiness.mjs",
+      "scripts/playwright-chromium-install.mjs",
     ];
     const nearMisses = [
       "README.md",
@@ -1918,15 +1919,25 @@ describe("shared CI gate plan", () => {
   it("runs the TCGplayer boundary guard in static checks before preview deployment", () => {
     const staticSource = workflowJob(headWorkflow, "static-source").text;
     const preview = workflowJob(headWorkflow, "preview-deploy-smoke").text;
-    const compose = workflowJob(headWorkflow, "compose-preview-smoke").text;
+    const required = workflowJob(headWorkflow, "pr-required").text;
     const rootPackage = JSON.parse(readFileSync("package.json", "utf8"));
     const structureEntrypoint = readFileSync("scripts/check-structure.mjs", "utf8");
     const structureRun = readFileSync("scripts/check-structure/run.mjs", "utf8");
     expect(staticSource).toContain("run: pnpm run check:static -- --checks-only\n");
     expect(staticSource).toContain("Run static checks");
-    for (const consumer of [preview, compose]) {
+    // Compose boots a disposable stack on the runner beside this guard, as the DB and
+    // browser jobs do. A preview deployment waits for it, and so does every merge.
+    for (const consumer of [preview, required]) {
       expect(consumer).toContain("      - static-source\n      - static\n");
-      expect(consumer).toContain("needs['static-source'].result == 'success' && needs.static.result == 'success'");
+    }
+    expect(preview).toContain("needs['static-source'].result == 'success' && needs.static.result == 'success'");
+    for (const [name, job] of [
+      ["Static Source Checks", "needs['static-source']"],
+      ["Static Checks", "needs.static"],
+    ]) {
+      expect(required).toContain(
+        `require_job "${name}" "\${{ ${job}.result }}" "\${{ needs['change-scope'].outputs.static_required }}"`,
+      );
     }
     expect(headWorkflow.indexOf("  static-source:")).toBeLessThan(headWorkflow.indexOf("  preview-deploy-smoke:"));
     expect(rootPackage.scripts["verify:static"]).toContain("pnpm run check:structure");

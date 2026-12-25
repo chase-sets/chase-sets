@@ -73,6 +73,20 @@ function statusTone(status: string) {
   }
 }
 
+/** What a paid order says when it cannot be cancelled here. */
+function closedWindowCopy(reason: string | null) {
+  switch (reason) {
+    case "fulfillment-pending":
+      return "ordering.features.orders.ui.orderDetailPage.cancellation.window.fulfillment.pending";
+    case "fulfillment-started":
+      return "ordering.features.orders.ui.orderDetailPage.cancellation.window.fulfillment.started";
+    case "shipment-cancelled":
+      return "ordering.features.orders.ui.orderDetailPage.cancellation.window.shipment.cancelled";
+    default:
+      return null;
+  }
+}
+
 function formatSourceType(sourceType: string) {
   switch (sourceType) {
     case "buy-now":
@@ -151,16 +165,15 @@ export function OrderingOrderDetailPage({
   const canViewFulfillment =
     Boolean(fulfillmentHref) && order.status !== "pending-payment" && order.status !== "pending-reservation";
   const paymentDeadlineAt = order.status === "pending-payment" ? order.payment_deadline_at : null;
+  const closedWindow = closedWindowCopy(order.cancellation_unavailable_reason);
   const cancellationWindowStatus =
     !fullyDelivered && order.status === "ready-for-fulfillment"
       ? order.self_service_cancellation_available
         ? t("ordering.features.orders.ui.orderDetailPage.cancellation.window.open", {
             projectionLabel: projectionLabel.toLowerCase(),
           })
-        : order.cancellation_unavailable_reason === "fulfillment-started"
-          ? t("ordering.features.orders.ui.orderDetailPage.cancellation.window.fulfillment.started", {
-              projectionLabel: projectionLabel.toLowerCase(),
-            })
+        : closedWindow
+          ? t(closedWindow, { projectionLabel: projectionLabel.toLowerCase() })
           : null
       : null;
   const moneyTimeline = order.money_timeline ?? {
@@ -174,7 +187,8 @@ export function OrderingOrderDetailPage({
     moneyTimeline.support_cases.some((supportCase) => supportCase.active_hold) ||
     (trySignedMoneyToCents(moneyTimeline.refunded_amount) ?? 0n) > 0n;
   const supportLabel =
-    order.cancellation_unavailable_reason === "fulfillment-started"
+    order.cancellation_unavailable_reason === "fulfillment-started" ||
+    order.cancellation_unavailable_reason === "shipment-cancelled"
       ? t("ordering.features.orders.ui.orderDetailPage.ask.to.cancel")
       : t("ordering.features.orders.ui.orderDetailPage.open.support");
   const statusLine = {
@@ -251,9 +265,12 @@ export function OrderingOrderDetailPage({
           projectionLabel,
           orderReference: order.display_reference,
         })}
-        description={t("ordering.features.orders.ui.orderDetailPage.counterparty.description", {
-          counterparty: counterpartLabel,
-        })}
+        description={t(
+          role === "buyer"
+            ? "ordering.features.orders.ui.orderDetailPage.counterparty.seller"
+            : "ordering.features.orders.ui.orderDetailPage.counterparty.buyer",
+          { counterparty: counterpartLabel },
+        )}
         actions={
           <LinkButton href={backHref} tone="secondary">
             {t("ordering.features.orders.ui.orderDetailPage.back")}
@@ -346,7 +363,9 @@ export function OrderingOrderDetailPage({
                 </Stack>
                 <Stack gap={1}>
                   <Text size="sm" tone="secondary">
-                    {t("ordering.features.orders.ui.orderDetailPage.counterparty")}
+                    {role === "buyer"
+                      ? t("ordering.features.orders.ui.orderDetailPage.seller")
+                      : t("ordering.features.orders.ui.orderDetailPage.buyer")}
                   </Text>
                   <Text weight="semibold">{counterpartLabel}</Text>
                 </Stack>

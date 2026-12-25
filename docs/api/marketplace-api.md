@@ -8,12 +8,14 @@ The canonical machine-readable contract is [`marketplace.openapi.json`](./market
 
 ## Authentication
 
-Clients authenticate with either the browser session cookie or a bearer API key:
+Clients authenticate with a session token, sent as the browser session cookie or as a bearer token:
 
 ```http
-Authorization: Bearer key_...
 Cookie: chase_sets_session=...
+Authorization: Bearer ...
 ```
+
+An access token that an account granted to a linked agent (`ucp_at_...`) is accepted as a bearer token too, within the scopes it was granted. No endpoint accepts an Identity API key (`key_...`) for signing in yet.
 
 Account-scoped endpoints resolve tenant, user, account, and permissions from the authenticated actor. Do not send `accountId` as an authority field in request bodies; bodies may include account IDs only when the owning business action explicitly models another participant.
 
@@ -112,6 +114,8 @@ Buy Cart to checkout:
 5. `POST /api/marketplace/account/checkout-sessions/{sessionId}/confirm`
 6. `GET /api/marketplace/account/payments/{id}`
 
+An offer's checkout session (`sourceType` `offer-intent`) always ships standard: starting it with another shipping option, or selecting one in step 3 or step 5, is refused.
+
 Cancel checkout: before step 5 creates orders, the session owner can `POST /api/marketplace/account/checkout-sessions/{sessionId}/cancel` to release every held item; a repeat answers `already-cancelled` and releases nothing. After orders exist the route answers `409 checkout_session_not_cancellable`, and the holds are released by cancelling the purchase.
 
 Offer Match to Sell List review:
@@ -140,7 +144,26 @@ For an imported graded draft, `POST /api/marketplace/account/listings/{id}/certi
 
 Advanced inventory workflows may still call `GET /api/inventory/items` and `GET /api/marketplace/account/listing-inventory` before binding a Listing to a specific existing Inventory Item.
 
+Counting stock in:
+
+1. `GET /api/inventory/stock-intake/cards?catalogItemIds={id},{id}`
+2. `POST /api/inventory/stock-intake`
+
+The read takes up to 100 Catalog Items and returns every ungraded way to count each one in, such as its conditions, with the `selectedOptions` to send back and the copies already held. `choices` is empty when a card needs more than one choice; create that item with `POST /api/inventory/items`.
+
+The write takes one `storageLocationId`, 1 to 100 `lines` of `catalogItemId`, `selectedOptions` and `quantity`, and optionally one `acquisitionCostAmount` per copy with its `acquisitionCostCurrencyCode`. It requires `inventory.manage` and an `Inventory-Mutation-Attempt` header, like other Inventory writes. Copies are added to stock already held at that location. The request succeeds or fails as a whole: a refused line returns `400 stock_intake_line_refused` with `line.index` and `line.catalogItemId`, and nothing is added. Graded cards are created one at a time so each keeps its certification number. The MCP tools are `inventory.list-intake-cards` and `inventory.add-stock`.
+
 High-dollar Listing publication can fail with `validation_failed` when Marketplace requires Listing Photo evidence or account trust before activation. Draft creation remains allowed; only buyer-visible publication is blocked until the Listing and account-risk policy clears.
+
+Putting unlisted stock on sale:
+
+1. `GET /api/marketplace/account/unlisted-stock` returns how many Inventory Items are not for sale and the account's review of them, or `review: null` before the first one.
+2. `POST /api/marketplace/account/unlisted-stock` with `{}` starts a review: a worker prices every unlisted item with the seller's own pricing rules, or the market price when they have none. Read the review until `status` is `ready`. Posting again works the prices out again, unless the review is still being priced or listed. Prices the seller set, and items they left out, stay as they are.
+3. `GET /api/marketplace/account/unlisted-stock/items?view=ready&limit=50&offset=0` pages through one group of items: `ready`, `needs-price`, `left-out`, `cannot-list`, `listed` or `not-listed`. `limit` is at most 200.
+4. `POST /api/marketplace/account/unlisted-stock/prices` sets the seller's own prices, for example `{"revision":4,"prices":[{"inventoryItemId":"inv_1","priceAmount":"4.99"}]}`. Send 1 to 100 items. All of them are saved or none. A null `priceAmount` leaves the item out.
+5. `POST /api/marketplace/account/unlisted-stock/confirm` with `{"revision":5}` puts every `ready` item on sale at the prices of that revision. A worker creates and publishes the Listings; read the review until `status` is `completed`. Repeating the confirmation makes no second Listing.
+
+The reads require `listings.view` and the commands `listings.manage`. `revision` comes from the last read. `409 review-changed` means it is out of date, `409 prices-expired` that the prices are more than a day old and need another review, and `409 nothing-ready` that no item has a price. An item that is already for sale, has a draft Listing or has no available stock is not part of a review.
 
 Listing command recovery:
 

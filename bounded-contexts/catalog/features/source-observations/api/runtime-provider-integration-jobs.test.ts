@@ -148,7 +148,9 @@ describe("applied merge-candidate reference refresh", () => {
     } as const;
     vi.spyOn(mergeCandidates, "persistCatalogMergeCandidatesFromObservations").mockImplementation(
       async (_rows, _context, options) => {
+        await options?.onProgress?.({ stage: "comparing-reviewed-candidates", completed: 1, total: 1 });
         await options?.onReviewedCatalogItemReferenceRefresh?.(refresh);
+        await options?.onProgress?.({ stage: "linking-catalog-items", completed: 1, total: 1 });
         return {
           candidates: [],
           exclusions: [],
@@ -207,6 +209,7 @@ describe("applied merge-candidate reference refresh", () => {
       getTransportDiagnostics: async () => [],
     };
 
+    const progress: Array<string | null> = [];
     const outcome = await importRuntime.importProviderAdapterIntegrationTarget({
       target: {
         targetId: "tsp",
@@ -219,10 +222,15 @@ describe("applied merge-candidate reference refresh", () => {
       providerProfileVersion,
       syncRunId: "job_refresh_counts",
       context,
+      onProgress: ({ currentName }) => void progress.push(currentName),
       adapterOverride: adapter,
       observedAtForEnvelope: () => "2026-07-14T12:00:00.000Z",
     });
 
+    expect(progress.slice(-2)).toEqual([
+      "Time Spiral: reviewed candidates compared 1 of 1",
+      "Time Spiral: Catalog Items linked 1 of 1",
+    ]);
     expect(outcome).toMatchObject({
       status: "imported",
       observed: 1,

@@ -612,8 +612,8 @@ function buildScenarioIdentityReconcilers(
         assignmentAuthority: { type: "system" },
       },
       { type: "ChangeMembershipRole", roleKey: "manager", assignmentAuthority: { type: "system" } },
-      { type: "RevokeMembership" },
-      { type: "ReinstateMembership" },
+      { type: "RevokeMembership", assignmentAuthority: { type: "system" } },
+      { type: "ReinstateMembership", assignmentAuthority: { type: "system" } },
     ]),
     membershipReconciler(suspended.membershipId, "Dormant Account owner", [
       {

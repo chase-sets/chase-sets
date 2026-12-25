@@ -7,7 +7,10 @@
 //! before the form is sent. One narrow column on every screen, every control at least
 //! --control-height (44 px) tall.
 use corten::prelude::*;
-use platform::auth::passkey;
+use platform::{
+    auth::passkey,
+    ui::badge::{Badge, BadgeEmphasis, BadgeTone},
+};
 
 corten::script::script!(pub mod analytics = "register_analytics.js");
 
@@ -497,8 +500,8 @@ fn RegisterPasskey<'a>(t: SignInMsg, action: &'a url::Register, typed: &'a Regis
             <input type="hidden" ref={challenge} name={f.challenge} value="">
             <input type="hidden" ref={credential_id} name={f.external_credential_id} value="">
             <input type="hidden" ref={response} name={f.webauthn_response} value="">
-            <div class={Row}>
-                <span class={Badge}>{t.register_recommended()}</span>
+            <div class={(Row, Recommended)}>
+                <span class={Badge { tone: BadgeTone::Primary, emphasis: BadgeEmphasis::Solid }}>{t.register_recommended()}</span>
                 <p class={Muted}>{t.register_passkey_recommended_copy()}</p>
             </div>
             <label class={Field}>

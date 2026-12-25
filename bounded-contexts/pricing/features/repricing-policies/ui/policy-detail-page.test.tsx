@@ -77,8 +77,8 @@ describe("PricingRepricingPolicyDetailPage", () => {
     const settings = screen.getByTestId("repricing-policy-settings").textContent ?? "";
     expect(settings).toContain("Selected listings (3)");
     expect(settings).toContain("Excluded listings1");
-    expect(settings).toContain("Daily change cap500");
-    expect(settings).toContain("42 of 500 account-wide changes today");
+    expect(settings).toContain("Daily change limit500");
+    expect(settings).toContain("42 of 500 changes today across your account");
 
     const rules = screen.getByTestId("repricing-policy-rules").textContent ?? "";
     expect(rules).toContain("Rule 1");
@@ -118,7 +118,7 @@ describe("PricingRepricingPolicyDetailPage", () => {
   it("shows the activity counts even when there is no activity", () => {
     renderDetail();
     expect(screen.getByTestId("repricing-activity-empty")).toBeTruthy();
-    expect(screen.getByTestId("repricing-activity-counts").textContent).toContain("Floor-binding0");
+    expect(screen.getByTestId("repricing-activity-counts").textContent).toContain("Held at your floor0");
   });
 
   it("marks the settings busy while loading", () => {

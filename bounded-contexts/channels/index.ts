@@ -302,10 +302,13 @@ import {
 import { createEbayAccountDeletionRoutes } from "./features/ebay-account-deletion/api/route";
 import { createEbayDeletionKeyAuthority } from "./features/ebay-account-deletion/api/signature";
 import type { EbayAccountDeletionConfiguration } from "./features/ebay-account-deletion/domain/configuration";
+import { createSaleEarningsMcpHandlers } from "./features/sale-earnings/api/mcp";
+import { createSaleEarnings, type SaleEarningsPorts } from "./features/sale-earnings/api/runtime";
 import type { ProviderWebhookTelemetry } from "@chase-sets/http/provider-errors";
 
 const channelsContextManifest = contextManifest as BcContextManifest;
 type ChannelsHostPorts = ChannelConnectionHostPorts &
+  SaleEarningsPorts &
   Readonly<{
     channelCredentialKeyring?: ChannelCredentialKeyring | null;
     ebayAccountDeletionConfiguration?: EbayAccountDeletionConfiguration | null;
@@ -663,6 +666,7 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
         readAdmittedConnectorInboundEvents: createConnectorInboundReader(pool),
         askShipTo: ebayOrders.shippingAddresses,
       }),
+      saleEarnings: createSaleEarnings(pool, ports),
       tcgplayerOrders: createTcgplayerOrderRuntime({
         db: pool,
         readAdmittedConnectorInboundEvents: createConnectorInboundReader(pool),
@@ -737,6 +741,10 @@ const contextModule = defineBoundedContextModule<ChannelsServices, PgTransaction
       router: createEbayAccountDeletionRoutes(services.ebayAccountDeletion),
     },
   ],
+  buildMcpHandlers: (services) => ({
+    toolHandlers: createSaleEarningsMcpHandlers(services.saleEarnings),
+    resourceHandlers: {},
+  }),
   projectionHandlerSets: (services) => services.projectors,
   buildSubscriptions: (services) => [
     ...buildEventSubscriptionsFromManifest({

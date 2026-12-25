@@ -18,7 +18,7 @@ import {
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { createChannelsWorkerExternalChannelSaleRecorder, isChannelsServices } from "@chase-sets/channels/server";
-import { createBuyerOfferPricing, createPricingHostPorts } from "@chase-sets/pricing/server";
+import { createBuyerOfferPricing, createOpeningPriceReader, createPricingHostPorts } from "@chase-sets/pricing/server";
 import {
   collectNotificationOutboxContextNames,
   createMobileMessageAdapters,
@@ -66,19 +66,25 @@ import {
 import {
   collectProjectionOperationRunners,
   collectWorkerRunners,
+  createProjectionGroupRunnerLeaseName,
   createProjectionGroupRunnerName,
+  createProjectionReceiptPublisher,
   createWorkerHost,
   createWorkerRunnerLoop,
   createNativeProjectionDispatchRecovery,
   createNativeProjectionDispatchRetry,
   startProjectionDispatchPump,
+  tryRunWithRenewedLease,
   type ProjectionDispatch,
   type WorkerHostRuntime,
   type WorkerRunner,
   type WorkerRunnerLoop,
 } from "@chase-sets/platform-runtime/worker";
 import { createWorkerObserver } from "@chase-sets/platform-runtime/worker-observer";
-import { createNativeProjectionRecoveryHealth } from "@chase-sets/platform-runtime/native-recovery-health";
+import {
+  createNativeProjectionRecoveryHealth,
+  type NativeRecoveryOutcome,
+} from "@chase-sets/platform-runtime/native-recovery-health";
 import {
   createProjectionWakeSchedulerRunners,
   startPostgresProjectionWakePushDispatcher,
@@ -169,7 +175,7 @@ import { workerContextRegistry } from "./context-registry";
 import { createGoogleShoppingMerchantClient } from "@chase-sets/google-merchant";
 import { createPlatformWorkerJobComposition } from "./worker-job-composition";
 import { collectDurableWorkflowStatuses } from "./scheduled-runners";
-import { nativeJobSchedules } from "./native-jobs";
+import { nativeEmail, nativeJobRunsApart, nativeJobSchedules, type NativeJobName } from "./native-jobs";
 
 import { runStartupRetry } from "./startup-retry";
 
@@ -179,6 +185,7 @@ const config = loadConfig();
 const workerKind = PLATFORM_WORKER_KIND;
 const platformWorkerGroupsEnabled = config.runtimeProfile !== "landing";
 const NATIVE_JOBS_RUNNER_GROUP = "native-jobs";
+const APART_NATIVE_JOBS_RUNNER_GROUP = "native-jobs-apart";
 const pools = createPlatformWorkerPools(config);
 // The only direct work-signal connection: the wake push dispatcher's LISTEN.
 const workSignalListenerPool = createWorkSignalListenerPool(config);
@@ -362,7 +369,12 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
           }
         : {}),
       ...supportEvidenceCleanupHostPort,
-      ...(pools.pricing ? { managedOfferPricing: createBuyerOfferPricing(pools.pricing) } : {}),
+      ...(pools.pricing
+        ? {
+            managedOfferPricing: createBuyerOfferPricing(pools.pricing),
+            openingPrices: createOpeningPriceReader(() => runtime?.services.pricing),
+          }
+        : {}),
       processorGateway: paymentProcessorGateway,
       moneyMovementGateway,
       operationsRecorder: settlementOperationsRecorder,
@@ -444,6 +456,7 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
 
 // The listed jobs this worker schedules at all, checked before anything waits on the host.
 const nativeJobs = nativeJobSchedules(config.nativeJobs, config);
+const nativeJobEmail = nativeEmail(config.notificationEmail, config.mobileMessaging);
 
 // This worker's direct startup sessions (its Settlement bootstrap pool, then a
 // native category host's first verification) wait for the fleet-wide host
@@ -524,6 +537,25 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   // the host of a reaction or a job appends to that context by the same rule.
   commitWakes: (sourceContextName) =>
     createEventStoreWakeNotificationConfigForSourceContext({ sourceContextName }).enabled === true,
+  // The account this worker moves money on; the host is given it only with a job
+  // that asks Stripe. Without one such a job stays here, on the stand-in gateway.
+  ...(config.moneyMovement.kind === "stripe"
+    ? { stripe: { secretKey: config.moneyMovement.secretKey, apiBaseUrl: config.moneyMovement.apiBaseUrl } }
+    : {}),
+  // The account this worker buys labels on, likewise only with a job that asks
+  // EasyPost. Without one such a job stays here, on the sandbox provider.
+  ...(config.postage.kind === "easypost"
+    ? {
+        easyPost: {
+          apiKey: config.postage.apiKey,
+          apiBaseUrl: config.postage.apiBaseUrl,
+          mode: config.postage.mode,
+        },
+      }
+    : {}),
+  // How this worker sends email; the host is told only with a job that sends
+  // notifications. Without it such a job stays here.
+  ...(nativeJobEmail ? { email: nativeJobEmail } : {}),
   // While this worker refuses the zero-tax quote, so must whoever turns accepted
   // offers into orders: a group whose runner knows only that quote stays here.
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,
@@ -602,7 +634,7 @@ const jobComposition = createPlatformWorkerJobComposition(
   {
     workSignalCleanup: () => ({
       workSignalStore,
-      intervalMs: config.projectionWakeScheduler.cleanupIntervalMs,
+      intervalMs: config.workSignalCleanupIntervalMs,
       observer: createProjectionWakeSchedulerLogObserver(),
     }),
     retentionSweep: () => ({
@@ -613,12 +645,18 @@ const jobComposition = createPlatformWorkerJobComposition(
 );
 const inventoryImportJobRunners = jobComposition["inventory-jobs"];
 const bulkJobRunners = jobComposition.jobs;
-const dispatchRunners = jobComposition.dispatch;
-// Each job the host took over leaves the scheduled lane. Its runner takes the place
+const hostedJobRunners = discoveryCategory.state === "native" ? Object.values(discoveryCategory.jobRunners) : [];
+// A notification dispatcher the host took over runs in its incumbent's place in the
+// dispatch lane: a pass can wait a minute on the mail provider, which must not hold
+// back the other native jobs.
+const dispatchRunners = jobComposition.dispatch.map(
+  (incumbent) => hostedJobRunners.find((native) => native.name === incumbent.name) ?? incumbent,
+);
+// Each other job the host took over leaves the scheduled lane. Its runner takes the place
 // of one this worker composed, never adds a job this worker would not run.
-const nativeJobRunners = (
-  discoveryCategory.state === "native" ? Object.values(discoveryCategory.jobRunners) : []
-).filter((runner) => jobComposition.scheduled.some((incumbent) => incumbent.name === runner.name));
+const nativeJobRunners = hostedJobRunners.filter((runner) =>
+  jobComposition.scheduled.some((incumbent) => incumbent.name === runner.name),
+);
 const scheduledJobRunners = jobComposition.scheduled.filter(
   (runner) => !nativeJobRunners.some((native) => native.name === runner.name),
 );
@@ -697,9 +735,34 @@ function nativeHostName(dispatch: ProjectionDispatch) {
   if (shared) return shared.host;
   return "discovery-category-host";
 }
-// The host's own recovery of its group.
+// The host's own recovery of its group. While a blocked stream holds its rebuild open no
+// pass publishes the group's status, so the recovery does, under the group's lease.
+const publishProjectionReceipt = createProjectionReceiptPublisher(pools.control);
 function nativeDispatchRecovery(dispatch: ProjectionDispatch) {
-  return createNativeProjectionDispatchRecovery(dispatch, { workSignalStore });
+  return createNativeProjectionDispatchRecovery(dispatch, {
+    workSignalStore,
+    publishBlocked: async (status, signal) => {
+      await tryRunWithRenewedLease(
+        controlPlane,
+        {
+          leaseName: createProjectionGroupRunnerLeaseName(dispatch.group),
+          ownerId: config.workerId,
+          ttlMs: config.leaseTtlMs,
+          renewIntervalMs: config.leaseRenewIntervalMs,
+          signal,
+          metadata: { origin: "native-blocked-rebuild" },
+        },
+        ({ fencingToken }) =>
+          publishProjectionReceipt({
+            runnerName: createProjectionGroupRunnerName(dispatch.group),
+            ownerId: config.workerId,
+            fencingToken: BigInt(fencingToken!),
+            processed: 0,
+            status,
+          }),
+      );
+    },
+  });
 }
 // An operator's retry of a blocked stream of a group its host recovers.
 function nativeDispatchRetry(dispatch: ProjectionDispatch) {
@@ -720,11 +783,16 @@ const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch
   const reason = recoveryFailureReason;
   return {
     recover: nativeDispatchRecovery(dispatch),
-    onRecovery: (outcome: "recovered" | "contended" | "failed", cause?: unknown) => {
+    onRecovery: (outcome: NativeRecoveryOutcome, cause?: unknown) => {
       nativeRecoveryHealth.recordRecovery(host, outcome);
       const fields = { type: `${host}.recovery_${outcome}` };
       if (outcome === "failed")
         logger.error("Native projection group recovery did not finish; it retries with backoff.", {
+          ...fields,
+          reason: reason(cause),
+        });
+      else if (outcome === "blocked")
+        logger.warn("Native projection group rebuild waits for a blocked stream; its other streams stay current.", {
           ...fields,
           reason: reason(cause),
         });
@@ -800,10 +868,19 @@ const runnerGroups = [
   createRunnerGroup("inventory-jobs", inventoryImportJobRunners, config.inventoryImportBatchJobMaxConcurrentRunners),
   createRunnerGroup("dispatch", dispatchRunners, config.dispatchMaxConcurrentRunners),
   createRunnerGroup("scheduled", scheduledJobRunners, config.scheduledMaxConcurrentRunners),
-  // Apart from the scheduled lane: a native job can wait more than a minute for the
-  // host's admission, which must not hold back the TypeScript jobs. The host admits
-  // one pass at a time, so one slot serves them all.
-  createRunnerGroup(NATIVE_JOBS_RUNNER_GROUP, nativeJobRunners, 1),
+  // Apart from the scheduled lane: a native job can wait more than a minute for one of
+  // the host's two admissions, which must not hold back the TypeScript jobs. Each
+  // admission lets one pass in at a time, so one slot serves the jobs under it.
+  createRunnerGroup(
+    NATIVE_JOBS_RUNNER_GROUP,
+    nativeJobRunners.filter((runner) => !nativeJobRunsApart(runner.name as NativeJobName)),
+    1,
+  ),
+  createRunnerGroup(
+    APART_NATIVE_JOBS_RUNNER_GROUP,
+    nativeJobRunners.filter((runner) => nativeJobRunsApart(runner.name as NativeJobName)),
+    1,
+  ),
   createRunnerGroup(
     "wakes",
     projectionWakeRunners,
@@ -1003,11 +1080,16 @@ void projectionWakeRelaySupervisor?.done.catch((error: unknown) => {
 const runnerCount = runnerGroups.reduce((total, group) => total + group.runners.length, 0);
 // Producers of event types newly added to existing subscriptions admit writes only once every live worker reads them.
 const consumedEventTypes = listConsumedEventTypes(runtime.subscriptionRunners);
-// A native job runs on the host's own sessions: its slot never holds one of this
-// worker's pooled connections beyond a single control query, so it is not counted.
+// A native job runs on the host's own sessions. Each slot holds at most one of this
+// worker's pooled connections, briefly: for a control query or, for a job that defines
+// one, its pending query on its own database. So neither is counted.
 const runnerCapacity = summarizeRunnerCapacity(
   config.pool.max,
-  runnerGroupCapacityInputs(runnerGroups.filter((group) => group.name !== NATIVE_JOBS_RUNNER_GROUP)),
+  runnerGroupCapacityInputs(
+    runnerGroups.filter(
+      (group) => group.name !== NATIVE_JOBS_RUNNER_GROUP && group.name !== APART_NATIVE_JOBS_RUNNER_GROUP,
+    ),
+  ),
 );
 const getDatabasePoolPressure = () => summarizeDatabasePoolPressure(config.pool.max, pools);
 assertRunnerCapacity(runnerCapacity, {
@@ -1124,7 +1206,7 @@ const buildWorkerStatusPayload = async (): Promise<Record<string, unknown>> => {
     nativeJobs: Object.fromEntries(
       config.nativeJobs.map((name) => [
         name,
-        nativeJobRunners.some((runner) => runner.name === name)
+        hostedJobRunners.some((runner) => runner.name === name)
           ? { mode: "native" }
           : { mode: "off", ...(nativeJobs.some((job) => job.name === name) ? { fallback: true } : {}) },
       ]),

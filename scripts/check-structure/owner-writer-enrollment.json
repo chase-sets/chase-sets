@@ -2833,6 +2833,24 @@
       "enrollment": "bounded-contexts/inventory/features/inventory-items/api/stock-reservations.ts::createInventoryStockReservations > appendInTransaction"
     },
     {
+      "file": "bounded-contexts/inventory/features/inventory-items/api/stock-intake.ts",
+      "symbol": "createStockIntakeServices > intakeStock",
+      "sink": "deps.adjustItem",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "enrolled",
+      "enrollment": "bounded-contexts/inventory/features/inventory-items/api/stock-reservations.ts::createInventoryStockReservations > appendInTransaction"
+    },
+    {
+      "file": "bounded-contexts/inventory/features/inventory-items/api/stock-intake.ts",
+      "symbol": "createStockIntakeServices > intakeStock",
+      "sink": "deps.createItem",
+      "ordinal": 1,
+      "keys": [],
+      "disposition": "enrolled",
+      "enrollment": "bounded-contexts/inventory/features/inventory-items/api/stock-reservations.ts::createInventoryStockReservations > appendInTransaction"
+    },
+    {
       "file": "bounded-contexts/inventory/features/inventory-items/api/stock-reservations.ts",
       "symbol": "createInventoryStockReservations > appendInTransaction",
       "sink": "store.appendToStreamsInTransaction",

@@ -24,8 +24,8 @@ describe("issue-9909 controller hand-off", () => {
   const target = "adr_01ARZ3NDEKTSV4RRFFQ69G5FAV";
   const otherTarget = "adr_01ARZ3NDEKTSV4RRFFQ69G5FAT";
   const marker = "SYNTHETIC-SECRET-MARKER-9909";
-  const failedSafe = "No change was recorded. Review and submit again.";
-  const ambiguous = "We could not confirm the result. Do not repeat this action yet.";
+  const failedSafe = "Nothing was changed. Check this page and try again.";
+  const ambiguous = "We could not confirm your change. Check again before you repeat it.";
   const failure = {
     kind: "validation",
     status: 400,
@@ -369,7 +369,7 @@ describe("issue-7168-ac9-transport-state", () => {
       type: "failure",
       failure: { intent: "update-profile", target: "acc_test", message: "Name is required." },
     });
-    expect(screen.queryByText("No change was recorded. Review and submit again.")).toBeNull();
+    expect(screen.queryByText("Nothing was changed. Check this page and try again.")).toBeNull();
   });
 
   it("holds only the ambiguous action/target while an unrelated team form still submits", async () => {
@@ -430,7 +430,7 @@ describe("issue-7168-ac9-transport-state", () => {
     render(<RouterProvider router={router} />);
     await waitFor(() => expect(screen.getByRole("button", { name: /^Revoke$/ }).matches(":disabled")).toBe(false));
     fireEvent.submit(screen.getByRole("button", { name: /^Revoke$/ }).closest("form")!);
-    await screen.findByText("We could not confirm the result. Do not repeat this action yet.");
+    await screen.findByText("We could not confirm your change. Check again before you repeat it.");
     const retained = observe.mock.calls.at(-1)?.[0];
     expect(retained).toMatchObject({ action: "revoke", target: "mbr_test" });
     expect(screen.getByRole("button", { name: /^Revoke$/ }).matches(":disabled")).toBe(true);
@@ -477,7 +477,7 @@ describe("issue-7168-ac9-transport-state", () => {
       fireEvent.submit(screen.getByRole("button", { name: "Save" }).closest("form")!);
       expect(fetch).toHaveBeenCalledTimes(1);
       loseResponse();
-      await screen.findByText("No change was recorded. Review and submit again.");
+      await screen.findByText("Nothing was changed. Check this page and try again.");
       expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("User work");
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(fetch.mock.calls.map((call) => call[1].method)).toEqual(["POST", "GET"]);
@@ -489,7 +489,7 @@ describe("issue-7168-ac9-transport-state", () => {
 describe("issue-7125 boundary lock", () => {
   const actor = { tenantId: "tnt_test", userId: "usr_test", accountId: "acc_test" };
   const refusal = "Another account change is in progress. Wait for it to finish before trying again.";
-  const reauth = "Sign in again to check this action's result.";
+  const reauth = "Sign in again to see whether your change was saved.";
   function Rows({ phase = "initial" }: { phase?: string }) {
     return (
       <>

@@ -1,10 +1,11 @@
 import type { HonoClientResource } from "@chase-sets/http/hono-client";
 import { parseJsonResponse } from "../../../support/request-support/transport";
 import type { RepricingPolicyListingTrace } from "../domain/fact";
-import type { RepricingActivityFilter, listRepricingActivity } from "./activity";
+import type { RepricingActivityFilter } from "./activity";
+import type { createRepricingActivityServices } from "./activity-route";
 import type { RepricingDryRun, RepricingDryRunBody } from "./dry-run";
 
-export type RepricingActivityPage = Awaited<ReturnType<typeof listRepricingActivity>>;
+export type RepricingActivityPage = Awaited<ReturnType<ReturnType<typeof createRepricingActivityServices>["activity"]>>;
 export type RepricingActivityQuery = Readonly<{ filter?: RepricingActivityFilter; after?: string; limit?: number }>;
 
 export function createRepricingEngineClient(policies: HonoClientResource, headers: HeadersInit | undefined) {

@@ -6,7 +6,7 @@ use super::{
     Endpoint, Error, Handler, Session, contexts,
     job::{JobPass, Schedule, Transactions, claim, complete},
     lease::held,
-    sweeps::{Done, Failed},
+    sweeps::{CONTROL, Done, Failed},
 };
 use chase_sets_platform_runtime::WorkerLeaseWork;
 use chrono::{DateTime, TimeDelta, Utc};
@@ -41,7 +41,7 @@ impl From<u64> for Outcome {
 
 pub type Work<'a> = Pin<Box<dyn Future<Output = Result<Outcome, Error>> + 'a>>;
 
-/// One context's part of the job.
+/// One context's part of the job, or with `CONTROL` the control plane's.
 #[derive(Clone, Copy)]
 pub struct Task {
     pub context: &'static str,
@@ -61,11 +61,29 @@ fn epoch_ms() -> i64 {
     since.map_or(0, |since| since.as_millis() as i64)
 }
 
-/// The instant `hours` ago, to the millisecond, as a JavaScript date holds it.
-pub fn hours_ago(hours: i64) -> Result<DateTime<Utc>, Error> {
+/// The instant `age` milliseconds ago, to the millisecond, as a JavaScript date
+/// holds it.
+pub fn millis_ago(age: i64) -> Result<DateTime<Utc>, Error> {
     DateTime::from_timestamp_millis(epoch_ms())
-        .map(|now| now - TimeDelta::hours(hours))
+        .map(|now| now - TimeDelta::milliseconds(age))
         .ok_or(Error::State)
+}
+
+/// `millis_ago` in hours.
+pub fn hours_ago(hours: i64) -> Result<DateTime<Utc>, Error> {
+    millis_ago(hours * 60 * 60 * 1000)
+}
+
+/// Runs a statement that changes at most `limit` rows, its second parameter,
+/// that are due by `before`, its first. How many it changed.
+pub async fn change_due(
+    handler: &Handler<'_>,
+    sql: &'static str,
+    before: &DateTime<Utc>,
+    limit: i64,
+) -> Result<u64, Error> {
+    let statement = handler.prepare(sql).await?;
+    handler.execute(&statement, &[before, &limit]).await
 }
 
 /// `pruneTerminalJobs` of platform-runtime/durable-job-store.ts over one table,
@@ -117,8 +135,9 @@ pub async fn prune_terminal_jobs(
 /// it returns, `due` counts the tasks, `ran` those that finished with nothing
 /// withheld and `acted` those of them that changed something.
 ///
-/// `target` is the context the schedule names and `control` the control plane's;
-/// the host must have named every other one.
+/// `target` is the context the schedule names and `control` the control plane's,
+/// where a task runs on a session apart from the one that holds the lease; the
+/// host must have named every other one.
 ///
 /// A failed task, or a context that cannot be opened, does not end the pass, but
 /// leaves it unrecorded as completed, as the incumbent's throw does. A lost lease
@@ -146,7 +165,7 @@ pub async fn run_tasks_fenced(
                 schedule,
                 tasks,
                 interval_ms,
-                target,
+                (target, control),
                 lease.db.client(),
                 active,
             );
@@ -175,12 +194,12 @@ async fn claimed(
     schedule: &Schedule,
     tasks: &[Task],
     interval_ms: i32,
-    target: Endpoint<'_>,
-    control: &tokio_postgres::Client,
+    (target, control): (Endpoint<'_>, Endpoint<'_>),
+    claims: &tokio_postgres::Client,
     active: &dyn Fn() -> bool,
 ) -> Result<Done, Error> {
     let started = Instant::now();
-    if !claim(control, schedule.name, interval_ms).await? {
+    if !claim(claims, schedule.name, interval_ms).await? {
         return Ok(JobPass::NotDue.into());
     }
     let (mut ran, mut acted) = (0, 0);
@@ -198,6 +217,8 @@ async fn claimed(
         {
             let session = if task.context == schedule.target {
                 Session::open(target).await
+            } else if task.context == CONTROL {
+                Session::open(control).await
             } else {
                 contexts::open(task.context).await
             };
@@ -231,7 +252,7 @@ async fn claimed(
         }
     }
     if !failed {
-        complete(control, schedule.name).await?;
+        complete(claims, schedule.name).await?;
     }
     Ok(Done {
         pass: JobPass::Ran {
@@ -243,6 +264,7 @@ async fn claimed(
             .into_iter()
             .map(|item| Failed { item, code: None })
             .collect(),
+        amounts: Vec::new(),
     })
 }
 

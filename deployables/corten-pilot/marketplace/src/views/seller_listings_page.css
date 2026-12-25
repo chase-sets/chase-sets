@@ -97,9 +97,6 @@
 .controls summary span:first-of-type {
   flex: 1 1 13rem;
 }
-.controls summary .badge {
-  margin-left: var(--space-2);
-}
 .panel:has(.status-rail) {
   gap: var(--space-2);
   margin-block-end: var(--space-4);
@@ -137,9 +134,11 @@
   flex-shrink: 0;
   color: var(--color-text-secondary);
 }
-.status-rail > div:is(:hover, :focus-within, :has([aria-current])) {
-  border-color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 9%, var(--color-surface));
+@media (hover: hover) {
+  .status-rail > div:is(:hover, :focus-within, :has([aria-current])) {
+    border-color: var(--color-primary);
+    background: color-mix(in srgb, var(--color-primary) 9%, var(--color-surface));
+  }
 }
 .status-rail .hint {
   grid-column: 1 / -1;
@@ -262,32 +261,6 @@
   gap: var(--space-1);
   align-items: center;
   margin: 0;
-}
-.badge,
-.tag {
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-full);
-  background: var(--color-surface-2);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-.tag {
-  font-weight: 400;
-}
-.badge[data-tone="accent"] {
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-.badge[data-tone="success"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.badge[data-tone="warning"] {
-  background: var(--color-warning-soft);
-}
-.badge[data-tone="danger"] {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
 }
 .form {
   display: grid;
@@ -490,9 +463,6 @@
   }
   .controls summary span:first-of-type {
     flex-basis: 7rem;
-  }
-  .controls summary .badge {
-    margin: 0;
   }
   .section {
     gap: var(--space-2);

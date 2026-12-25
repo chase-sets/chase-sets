@@ -1,43 +1,60 @@
-//! The buyer's submitted offers (marketplace's `MarketplaceSubmittedOfferListPage`): the status
-//! filter with each status's count, what the change before did to each offer, and each offer's
-//! item, price, status, options, quantity, the accepting seller's reputation and when it changed,
-//! with Open and, for a reader who may change their offers, its Pause, Resume and Withdraw and a
-//! box to check it for the bulk bar.
+//! The buyer's offers (`/account/offers/submitted`) and one offer's page.
 //!
-//! Every action is a form and works without JavaScript: Withdraw (one or the checked offers) asks
-//! first in a `<dialog>` its button opens (`command="show-modal"`). The page's script only counts
-//! the checked offers in the bar, which it shows once one is checked. One column on a phone, two
-//! from 80rem.
+//! The list: links to each status with its count, what the last change did, the offers under their
+//! status with what each needs from the buyer, and the automatic prices below them. A reader who may
+//! change their offers has Pause, Resume and Withdraw on each card and a box to choose several for the
+//! bar at the bottom. Every action is a form and works without JavaScript; Withdraw asks first in a
+//! `<dialog>` its button opens (`command="show-modal"`). The bar shows once an offer is chosen, which
+//! CSS decides; the script only counts them.
+//!
+//! An offer's page: where it stands and the next step, then what was offered.
 use corten::{
-    i18n::{Currency, DateStyle, parse_timestamp},
+    i18n::{Currency, DateStyle, Decimal, parse_timestamp},
     prelude::*,
 };
 use platform::{
-    theme::gap_3,
-    ui::stack::{Gap, Stack as KitStack},
+    buttons::{destructive, ghost, outline, primary},
+    ui::{
+        alert::{Alert, AlertEmphasis, AlertVariant},
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        card::{CardPanel, CardSize, CardSurface},
+        dialog::{Dialog, DialogFooter, DialogHeader, DialogSize},
+        empty_state::EmptyState,
+    },
 };
 
-use super::{MarketFollowing, product_options::options};
+use super::{
+    MarketFollowing,
+    account_frame::{AccountHeader, Fact, FactList, LastWrite, RecordActions},
+    market_following::{AutomaticPricesId, On},
+    product_options::options,
+    record_card::{RecordCard, RecordList},
+};
 use crate::{
     api::{LifecycleOutcome, OfferStatusCounts, SubmittedOffer},
     app::url,
     submitted_offers::{LifecycleForm, OfferPlace, OfferScreen, OffersScreen, Place, STATUSES, actions},
-    text::{Pilot, SubmittedOffersMsg},
+    text::{Pilot, SubmittedOffersMsg, pilot},
 };
 
 corten::script::script!(pub mod handlers = "submitted_offers_page.js");
 
-/// The form around the offers, for the bulk bar and every row's change.
+/// The form around the offers, for the bar and every card's change.
 #[derive(Id, Clone, Copy)]
 pub struct OffersFormId;
-/// Withdraw selected's dialog.
+/// The dialog that asks before the chosen offers are withdrawn.
 #[derive(Id, Clone, Copy)]
 pub struct BulkWithdrawId;
-/// An offer's Withdraw dialog and its title.
+/// An offer's Withdraw dialog, its title and its text.
 #[derive(Id, Clone, Copy)]
 pub struct WithdrawId<'a>(pub &'a str);
 #[derive(Id, Clone, Copy)]
-pub struct WithdrawTitleId<'a>(pub &'a str);
+struct WithdrawTitleId<'a>(&'a str);
+#[derive(Id, Clone, Copy)]
+struct WithdrawTextId<'a>(&'a str);
+/// The box that chooses an offer: named, so a list drawn again keeps each choice on its own offer.
+#[derive(Id, Clone, Copy)]
+struct PickId<'a>(&'a str);
 /// The parts a change to the account's offers draws again.
 #[derive(Id)]
 pub struct OfferFiltersId;
@@ -46,21 +63,35 @@ struct OfferFilterId<'a>(&'a str);
 #[derive(Id)]
 pub struct SubmittedRowsId;
 
-/// An offer's price in its currency (`formatMoney`), or that it is incomplete.
-fn money(t: SubmittedOffersMsg, offer: &SubmittedOffer) -> String {
-    let currency = offer.price_currency_code.as_deref().and_then(|c| Currency::parse(c.trim()));
-    match (platform::money::decimal(&offer.price_amount), currency) {
-        (Some(amount), Some(currency)) => t.money(amount, currency).to_string(),
-        (None, Some(_)) => offer.price_amount.clone(),
-        _ => t.price_incomplete().to_owned(),
+/// An amount in its currency, or as the API sent it.
+pub(super) fn money(p: Pilot, amount: &str, currency: &str) -> String {
+    match (platform::money::decimal(amount), Currency::parse(currency.trim())) {
+        (Some(value), Some(currency)) => p.money(value, currency).to_string(),
+        _ => amount.to_owned(),
     }
 }
 
-fn date(t: SubmittedOffersMsg, at: &str) -> String {
-    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| t.date(at, DateStyle::Medium).to_string())
+/// What the buyer offered for each, or that it is not known.
+fn price(p: Pilot, offer: &SubmittedOffer) -> String {
+    match offer.price_currency_code.as_deref() {
+        Some(currency) if !offer.price_amount.is_empty() => money(p, &offer.price_amount, currency),
+        _ => p.submitted_offers_price_missing().to_owned(),
+    }
 }
 
-/// A status's word (`submittedOfferStatusLabel`); an unknown one as the API sent it.
+/// The items' price together, when there is more than one.
+fn item_total(p: Pilot, offer: &SubmittedOffer) -> Option<String> {
+    let currency = Currency::parse(offer.price_currency_code.as_deref()?.trim())?;
+    let each = platform::money::cents(&offer.price_amount)?;
+    let quantity = i64::try_from(offer.quantity_requested).ok().filter(|q| *q > 1)?;
+    Some(p.money(Decimal::new(i128::from(each.checked_mul(quantity)?), 2), currency).to_string())
+}
+
+fn date(p: Pilot, at: &str) -> String {
+    parse_timestamp(at).map_or_else(|| at.to_owned(), |at| p.date(at, DateStyle::Medium).to_string())
+}
+
+/// A status's word; an unknown one as the API sent it.
 pub fn status_label(t: SubmittedOffersMsg, status: &str) -> String {
     match status {
         "submitted" => t.lifecycle_status_submitted().to_owned(),
@@ -71,88 +102,133 @@ pub fn status_label(t: SubmittedOffersMsg, status: &str) -> String {
     }
 }
 
-/// `submittedOfferStatusTone`.
-fn tone(status: &str) -> &'static str {
-    match status {
-        "submitted" => "accent",
-        "paused" => "warning",
-        _ => "neutral",
+/// Where an offer stands: its status, and for an open one what its automatic price means for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Standing {
+    Open,
+    Following,
+    /// Open, but sellers see none of the account's offers while it is away.
+    Away,
+    /// Open, but sellers cannot accept it while its automatic price is paused.
+    HeldPaused,
+    /// Open, but its automatic price was stopped, so no seller can accept it again.
+    HeldStopped,
+    Paused,
+    Accepted,
+    Withdrawn,
+    Other,
+}
+
+fn standing(status: &str, managed: Option<&str>, away: bool) -> Standing {
+    match (status, managed) {
+        ("submitted", Some("paused")) => Standing::HeldPaused,
+        ("submitted", Some("stopped")) => Standing::HeldStopped,
+        ("submitted", _) if away => Standing::Away,
+        ("submitted", Some("active")) => Standing::Following,
+        ("submitted", _) => Standing::Open,
+        ("paused", _) => Standing::Paused,
+        ("accepted", _) => Standing::Accepted,
+        ("withdrawn", _) => Standing::Withdrawn,
+        _ => Standing::Other,
     }
 }
 
-/// A filter's label with its count (`statusFilterLabel`).
-fn filter_label(t: SubmittedOffersMsg, status: Option<&str>, counts: &OfferStatusCounts) -> String {
-    match status {
-        None => t.lifecycle_filter_all(counts.submitted + counts.paused + counts.withdrawn + counts.accepted).to_string(),
-        Some("submitted") => t.lifecycle_filter_submitted(counts.submitted).to_string(),
-        Some("paused") => t.lifecycle_filter_paused(counts.paused).to_string(),
-        Some("withdrawn") => t.lifecycle_filter_withdrawn(counts.withdrawn).to_string(),
-        Some(_) => t.lifecycle_filter_accepted(counts.accepted).to_string(),
+impl Standing {
+    /// Open, but no seller can accept it.
+    fn hidden(self) -> bool {
+        matches!(self, Standing::Away | Standing::HeldPaused | Standing::HeldStopped)
     }
-}
 
-fn empty_title(t: SubmittedOffersMsg, status: &str) -> &str {
-    match status {
-        "submitted" => t.lifecycle_empty_submitted(),
-        "paused" => t.lifecycle_empty_paused(),
-        "withdrawn" => t.lifecycle_empty_withdrawn(),
-        _ => t.lifecycle_empty_accepted(),
+    /// Its automatic price is on this page.
+    fn automatic(self) -> bool {
+        matches!(self, Standing::Following | Standing::HeldPaused | Standing::HeldStopped)
     }
-}
 
-/// The list.
-#[component(css)]
-pub fn SubmittedOffersPage<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl Render {
-    html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{t.list_offers()}</p>
-                <h1 class={Title}>{t.list_submitted_offers()}</h1>
-                <p class={Muted}>{t.list_review_the_offers_your_account_has()}</p>
-            </div>
-        </header>
-        if let Some(message) = &screen.refusal {
-            <div class={Banner} data-tone="danger" role="alert">
-                <p class={Strong}>{t.list_offer_status_issue()}</p>
-                <p>{message}</p>
-            </div>
+    fn tone(self) -> BadgeTone {
+        match self {
+            Standing::Open | Standing::Following => BadgeTone::Primary,
+            Standing::Paused | Standing::Away | Standing::HeldPaused | Standing::HeldStopped => BadgeTone::Warning,
+            Standing::Accepted => BadgeTone::Success,
+            Standing::Withdrawn | Standing::Other => BadgeTone::Neutral,
         }
+    }
+
+    /// What a card's badge says; the list says once that the buyer is away.
+    fn badge(self, t: SubmittedOffersMsg, p: Pilot, status: &str) -> String {
+        match self {
+            Standing::Away => p.submitted_offers_away_badge().to_owned(),
+            Standing::HeldPaused | Standing::HeldStopped => p.submitted_offers_hold_badge().to_owned(),
+            _ => status_label(t, status),
+        }
+    }
+
+    /// What a card says beyond the status, when the buyer needs to know more.
+    fn note(self, p: Pilot) -> Option<&'static str> {
+        Some(match self {
+            Standing::Following => p.submitted_offers_follows(),
+            Standing::HeldPaused => p.submitted_offers_hold_paused(),
+            Standing::HeldStopped => p.submitted_offers_hold_stopped(),
+            Standing::Paused => p.submitted_offers_paused_about(),
+            Standing::Accepted => p.submitted_offers_accepted_about(),
+            Standing::Open | Standing::Away | Standing::Withdrawn | Standing::Other => return None,
+        })
+    }
+}
+
+/// The list. `back` is the way to the account's page, for who may open it.
+#[component(css)]
+pub fn SubmittedOffersPage<'a>(
+    t: SubmittedOffersMsg,
+    p: Pilot,
+    screen: &'a OffersScreen,
+    back: Option<(String, &'static str)>,
+) -> impl Render {
+    html! {
+        <AccountHeader p={p} title={p.submitted_offers_title()} description={p.submitted_offers_about()} back={back.clone()} />
+        <LastWrite
+            p={p}
+            outcome={screen.refusal.map(|said| (AlertVariant::Destructive, said))}
+            again={None}
+            pending={None}
+        />
         if let Some(outcomes) = &screen.outcomes {
-            <Outcomes t={t} outcomes={outcomes} offers={&screen.offers.items} />
+            <Outcomes p={p} outcomes={outcomes} title={|id: &str| title_of(screen, id)} />
+        }
+        <Filters t={t} screen={screen} />
+        if screen.change {
+            <OffersForm t={t} p={p} screen={screen} />
+        } else {
+            <Rows t={t} p={p} screen={screen} />
         }
         if let Some(following) = &screen.following {
             <MarketFollowing
-                t={t}
+                p={p}
                 following={following}
                 offers={&screen.offers.items}
                 manage={screen.manage}
-                action={url::SubmittedOffersFollowing { place: screen.place.clone() }.href()}
-                opens={opens(following, |id| url::SubmittedOffers { place: Place { policy: Some(id.to_owned()), ..screen.place.clone() } }.href())}
+                on={On::List(&screen.place)}
             />
         }
-        <section class={Section} aria-labelledby="submitted-offers-title">
-            <h2 id="submitted-offers-title" class={PartTitle}>{t.list_submitted_offers_2()}</h2>
-            <Filters t={t} screen={screen} />
-            if screen.change {
-                <OffersForm t={t} p={p} screen={screen} />
-            } else {
-                <Rows t={t} p={p} screen={screen} />
-            }
-        </section>
         // The counts and the rows again on each change to the account's offers
         // (`submitted_offers::live`).
         <corten-live src={url::SubmittedOffersLive { place: screen.place.clone() }}></corten-live>
     }
 }
 
-/// The offers in the form the bulk bar and every row's change post, and the bar: how many are
-/// checked (with the script), Pause selected, Resume selected, Withdraw selected (asked first) and
-/// Clear selection (the form's reset).
+/// The item a changed offer is for.
+fn title_of<'a>(screen: &'a OffersScreen, id: &str) -> Option<&'a str> {
+    let listed = screen.offers.items.iter().find(|o| o.offer_id == id).map(|o| o.item_title.as_str());
+    listed.or_else(|| screen.elsewhere.get(id).map(String::as_str))
+}
+
+/// The offers in the form the bar and every card's change post, and the bar: how many are chosen
+/// (with the script), Pause, Resume, Withdraw (asked first) and Clear (the form's reset).
 #[component(css = SubmittedOffersPage)]
 fn OffersForm<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl Render {
     let f = LifecycleForm::FIELDS;
     let here = url::SubmittedOffers { place: screen.place.clone() };
     let (form, count) = refs();
+    let selected = p.js().submitted_offers_selected();
     html! {
         <form
             ref={form}
@@ -160,41 +236,45 @@ fn OffersForm<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> 
             class={Bulk}
             method="post"
             action={&here}
-            on:change={handlers::picked(form, count, t.js().lifecycle_bulk_selected())}
-            on:reset={handlers::cleared(form, count, t.js().lifecycle_bulk_selected())}
-            on:connect={handlers::picked(form, count, t.js().lifecycle_bulk_selected())}
+            on:change={handlers::picked(form, count, selected)}
+            on:reset={handlers::cleared(form, count, selected)}
+            on:connect={handlers::picked(form, count, selected)}
         >
+            // Enter in a box submits a form's first button: this one, which is off, not a card's Pause.
+            <button type="submit" hidden disabled></button>
             <Rows t={t} p={p} screen={screen} />
             <div class={Bar}>
-                <output ref={count} class={Strong}></output>
-                <p class={Row}>
-                    <button class={Button} type="submit" name={f.lifecycle_action} value="pause">
-                        {t.lifecycle_bulk_pause()}
+                <output ref={count} class={Count}></output>
+                <button class={(ghost(), Clear)} type="reset">{p.submitted_offers_clear()}</button>
+                <div class={Choices}>
+                    <button class={outline()} type="submit" name={f.lifecycle_action} value="pause">
+                        {p.submitted_offers_pause()}
                     </button>
-                    <button class={Button} type="submit" name={f.lifecycle_action} value="resume">
-                        {t.lifecycle_bulk_resume()}
+                    <button class={outline()} type="submit" name={f.lifecycle_action} value="resume">
+                        {p.submitted_offers_resume()}
                     </button>
-                    <button class={(Button, Secondary)} type="button" command="show-modal" commandfor={BulkWithdrawId}>
-                        {t.lifecycle_bulk_withdraw()}
+                    <button class={outline()} type="button" command="show-modal" commandfor={BulkWithdrawId}>
+                        {p.submitted_offers_withdraw()}
                     </button>
-                    <button class={(Button, Secondary)} type="reset">{t.lifecycle_bulk_clear()}</button>
-                </p>
+                </div>
                 <dialog
                     id={BulkWithdrawId}
-                    class={Dialog}
+                    class={Dialog { size: DialogSize::Sm }}
                     aria-labelledby="bulk-withdraw-title"
-                    aria-describedby="bulk-withdraw-description"
+                    aria-describedby="bulk-withdraw-text"
                 >
-                    <h2 id="bulk-withdraw-title" class={PartTitle}>{t.lifecycle_bulk_withdraw()}</h2>
-                    <p id="bulk-withdraw-description" class={Muted}>{t.lifecycle_withdraw_confirm_description()}</p>
-                    <p class={Row}>
-                        <button class={(Button, Secondary)} type="button" command="close" commandfor={BulkWithdrawId}>
-                            {t.lifecycle_withdraw_confirm_cancel()}
+                    <div class={DialogHeader {}}>
+                        <h2 id="bulk-withdraw-title">{p.submitted_offers_withdraw_selected_title()}</h2>
+                    </div>
+                    <p id="bulk-withdraw-text">{p.submitted_offers_withdraw_selected_about()}</p>
+                    <div class={DialogFooter {}}>
+                        <button class={ghost()} type="button" command="close" commandfor={BulkWithdrawId}>
+                            {p.submitted_offers_withdraw_keep()}
                         </button>
-                        <button class={Button} type="submit" name={f.lifecycle_action} value="withdraw">
-                            {t.lifecycle_withdraw()}
+                        <button class={destructive()} type="submit" name={f.lifecycle_action} value="withdraw">
+                            {p.submitted_offers_withdraw_selected_confirm()}
                         </button>
-                    </p>
+                    </div>
                 </dialog>
             </div>
         </form>
@@ -209,14 +289,31 @@ pub fn submitted_offers_live_parts<'a>(t: SubmittedOffersMsg, p: Pilot, screen: 
     }
 }
 
-/// The status filter (`SegmentedControl`), as links, each with its count.
+/// A filter's label with its count.
+fn filter_label(t: SubmittedOffersMsg, status: Option<&str>, counts: &OfferStatusCounts) -> String {
+    match status {
+        None => t.lifecycle_filter_all(counts.submitted + counts.paused + counts.withdrawn + counts.accepted).to_string(),
+        Some("submitted") => t.lifecycle_filter_submitted(counts.submitted).to_string(),
+        Some("paused") => t.lifecycle_filter_paused(counts.paused).to_string(),
+        Some("withdrawn") => t.lifecycle_filter_withdrawn(counts.withdrawn).to_string(),
+        Some(_) => t.lifecycle_filter_accepted(counts.accepted).to_string(),
+    }
+}
+
+/// The statuses as links, each with its count; none before the first offer, when there is nothing to
+/// choose between.
 #[component(css = SubmittedOffersPage)]
 fn Filters<'a>(t: SubmittedOffersMsg, screen: &'a OffersScreen) -> impl Patch {
     let current = screen.place.status();
     let statuses = std::iter::once(None).chain(STATUSES.into_iter().map(Some));
+    let counts = screen
+        .offers
+        .status_counts
+        .as_ref()
+        .filter(|c| current.is_some() || c.submitted + c.paused + c.withdrawn + c.accepted > 0);
     html! {
         <div id={OfferFiltersId}>
-            if let Some(counts) = &screen.offers.status_counts {
+            if let Some(counts) = counts {
                 <nav class={Filter} aria-label={t.lifecycle_status_filter()} data-keep-place>
                     for status in statuses {
                         <a
@@ -234,418 +331,431 @@ fn Filters<'a>(t: SubmittedOffersMsg, screen: &'a OffersScreen) -> impl Patch {
     }
 }
 
-/// The offers, or that there are none.
+/// The offers under their status, or that there are none.
 #[component(css = SubmittedOffersPage)]
 fn Rows<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OffersScreen) -> impl Patch {
     let items = &screen.offers.items;
+    // What a buyer can still act on comes first, then what became an order, then what is over.
+    let order = ["submitted", "paused", "accepted", "withdrawn"];
+    let mut groups: Vec<(&'a str, Vec<&'a SubmittedOffer>)> = Vec::new();
+    for offer in items {
+        match groups.iter_mut().find(|(status, _)| *status == offer.status) {
+            Some((_, group)) => group.push(offer),
+            None => groups.push((offer.status.as_str(), vec![offer])),
+        }
+    }
+    groups.sort_by_key(|(status, _)| order.iter().position(|known| known == status).unwrap_or(order.len()));
+    let shown = items.len() as u64;
+    let away = items.iter().any(|o| o.status == "submitted" && o.offers_away);
     html! {
-        <div id={SubmittedRowsId} class={(KitStack { gap: Gap::App }, gap_3(), Stack)}>
-            if items.is_empty() {
-                <div class={Card}>
-                    match screen.place.status() {
-                        None => {
-                            <p class={Strong}>{t.list_no_submitted_offers_yet()}</p>
-                            <p class={Muted}>{t.list_submit_an_offer_from_any_item()}</p>
-                            <p class={Row}>
-                                <a class={(Button, Secondary)} href={url::Home::default()}>{t.list_browse_marketplace()}</a>
-                            </p>
+        <div id={SubmittedRowsId}>
+            if away {
+                <div class={Hidden}>
+                    <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                        <strong>{p.submitted_offers_away_all()}</strong>
+                        if screen.time_away {
+                            <p><a href={url::SellerListings::default()}>{p.submitted_offers_away_change()}</a></p>
                         }
-                        Some(status) => {
-                            <p class={Strong}>{empty_title(t, status)}</p>
-                            <p class={Muted}>{t.lifecycle_empty_description()}</p>
-                        }
-                    }
+                    </Alert>
                 </div>
-            } else {
-                <ul class={Offers}>
-                    for offer in items {
-                        <li class={Offer}><OfferRow t={t} p={p} offer={offer} manage={screen.change} /></li>
+            }
+            if items.is_empty() {
+                match screen.place.status() {
+                    None => {
+                        <EmptyState title={p.submitted_offers_empty_title()}>
+                            <p>{p.submitted_offers_empty_about()}</p>
+                            <p><a class={primary()} href={url::Home::default()}>{p.submitted_offers_empty_browse()}</a></p>
+                        </EmptyState>
                     }
-                </ul>
+                    Some(status) => {
+                        <EmptyState title={empty_title(p, status)}>
+                            <p>{p.submitted_offers_empty_filter_about()}</p>
+                        </EmptyState>
+                    }
+                }
+            } else {
+                for (status, group) in &groups {
+                    <RecordList id={&format!("offers-{status}")} title={&status_label(t, status)} about={None}>
+                        for offer in group {
+                            <OfferCard
+                                t={t}
+                                p={p}
+                                offer={offer}
+                                managed={screen.managed.get(&offer.offer_id).map(String::as_str)}
+                                change={screen.change}
+                            />
+                        }
+                    </RecordList>
+                }
+                if screen.offers.total > shown {
+                    <p class={Muted}>
+                        {p.submitted_offers_showing(pilot::SubmittedOffersShowing { shown, total: screen.offers.total })}
+                    </p>
+                }
             }
         </div>
     }
 }
 
-/// An offer (`OfferCard`): its item, status, options and facts, each labelled, and its actions.
+fn empty_title(p: Pilot, status: &str) -> &'static str {
+    match status {
+        "submitted" => p.submitted_offers_empty_submitted(),
+        "paused" => p.submitted_offers_empty_paused(),
+        "withdrawn" => p.submitted_offers_empty_withdrawn(),
+        _ => p.submitted_offers_empty_accepted(),
+    }
+}
+
+/// The options that name the product, as tags.
 #[component(css = SubmittedOffersPage)]
-fn OfferRow<'a>(t: SubmittedOffersMsg, p: Pilot, offer: &'a SubmittedOffer, manage: bool) -> impl Render {
-    let f = LifecycleForm::FIELDS;
-    let title = offer.item_title.as_str();
-    let id = offer.offer_id.as_str();
-    let open = url::SubmittedOffer { id, place: OfferPlace::default() };
-    let seller = offer.accepted_seller_account_id.as_deref().filter(|_| offer.status == "accepted");
+fn Tags<'a>(summary: Option<&'a str>) -> impl Render {
+    let options = options(summary);
     html! {
-        if manage {
-            <label class={Pick}>
-                <input type="checkbox" name={f.offer_ids} value={id} aria-label={t.lifecycle_select_row(title).to_string()}>
-            </label>
-        }
-        <div class={Main}>
-            <p class={Strong}>{title}</p>
-            <p class={Badges}>
-                <span class={Badge} data-tone={tone(&offer.status)}>{status_label(t, &offer.status)}</span>
+        if !options.is_empty() {
+            <p class={Tags}>
+                for option in options {
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{option}</span>
+                }
             </p>
+        }
+    }
+}
+
+/// One offer: its item, where it stands, what was offered, and what can be done with it.
+#[component(css = SubmittedOffersPage)]
+fn OfferCard<'a>(
+    t: SubmittedOffersMsg,
+    p: Pilot,
+    offer: &'a SubmittedOffer,
+    managed: Option<&'a str>,
+    change: bool,
+) -> impl Render {
+    let f = LifecycleForm::FIELDS;
+    let (title, id) = (offer.item_title.as_str(), offer.offer_id.as_str());
+    let standing = standing(&offer.status, managed, offer.offers_away);
+    let can: &[&str] = if change { actions(&offer.status) } else { &[] };
+    let label = standing.badge(t, p, &offer.status);
+    let rating = rating(p, offer);
+    html! {
+        <RecordCard
+            name={html! { <a class={ItemLink} href={url::SubmittedOffer { id, place: OfferPlace::default() }}>{title}</a> }}
+            retired={standing == Standing::Withdrawn}
+            badges={html! {
+                <span class={Badge { tone: standing.tone(), emphasis: BadgeEmphasis::Soft }}>{label}</span>
+                if !can.is_empty() {
+                    <label class={Pick}>
+                        <input
+                            id={PickId(id)}
+                            type="checkbox"
+                            name={f.offer_ids}
+                            value={id}
+                            aria-label={p.submitted_offers_select(title).to_string()}
+                        >
+                    </label>
+                }
+            }}
+        >
             if let Some(subtitle) = &offer.item_subtitle {
-                <p class={Hint}>{subtitle}</p>
+                <p class={Muted}>{subtitle}</p>
             }
-            if offer.product_summary.is_some() {
-                <p class={Tags}>
-                    for option in options(offer.product_summary.as_deref()) {
-                        <span class={Tag}>{option}</span>
+            <Tags summary={offer.product_summary.as_deref()} />
+            <FactList>
+                <Fact name={p.submitted_offers_price_each()} value={&price(p, offer)} />
+                <Fact name={p.submitted_offers_quantity()} value={&offer.quantity_requested.to_string()} />
+                if let Some(rating) = &rating {
+                    <Fact name={p.submitted_offers_seller()} value={rating} />
+                }
+                <Fact name={p.submitted_offers_updated()} value={&date(p, &offer.updated_at)} />
+            </FactList>
+            if let Some(note) = standing.note(p) {
+                <p class={Note}>
+                    {note}
+                    if standing.automatic() {
+                        " "
+                        <a href={url::SubmittedOffer { id, place: OfferPlace::default() }.at(AutomaticPricesId)}>
+                            {p.submitted_offers_see_automatic()}
+                        </a>
                     }
                 </p>
             }
-        </div>
-        <dl class={Lines}>
-            <div>
-                <dt>{t.list_offer_price()}</dt>
-                <dd class={Strong}>{money(t, offer)}</dd>
-            </div>
-            <div>
-                <dt>{t.list_quantity()}</dt>
-                <dd>{t.list_quantity_requested(offer.quantity_requested)}</dd>
-            </div>
-            if let Some(seller) = seller {
-                <div>
-                    <dt>{t.list_seller_reputation()}</dt>
-                    <dd><Seller t={t} p={p} offer={offer} seller={seller} /></dd>
-                </div>
+            if standing == Standing::Accepted {
+                <RecordActions>
+                    <a class={outline()} href={url::Purchases::default()}>{p.submitted_offers_view_purchases()}</a>
+                </RecordActions>
             }
-            <div>
-                <dt>{t.list_updated()}</dt>
-                <dd>{date(t, &offer.updated_at)}</dd>
-            </div>
-        </dl>
-        <p class={Row}>
-            <a class={(Button, Secondary)} href={&open} aria-label={p.submitted_offers_open_for(title).to_string()}>
-                {t.list_open()}
-            </a>
-            if manage {
-                for action in actions(&offer.status) {
-                    match *action {
-                        "withdraw" => {
-                            <button
-                                class={(Button, Secondary)}
-                                type="button"
-                                command="show-modal"
-                                commandfor={WithdrawId(id)}
-                                aria-label={t.lifecycle_withdraw_row(title).to_string()}
-                            >
-                                {t.lifecycle_withdraw()}
-                            </button>
-                            <dialog id={WithdrawId(id)} class={Dialog} aria-labelledby={WithdrawTitleId(id)}>
-                                <h2 id={WithdrawTitleId(id)} class={PartTitle}>{t.lifecycle_withdraw_confirm_title_one()}</h2>
-                                <p class={Muted}>{title}</p>
-                                <p class={Muted}>{t.lifecycle_withdraw_confirm_description()}</p>
-                                <p class={Row}>
-                                    <button class={(Button, Secondary)} type="button" command="close" commandfor={WithdrawId(id)}>
-                                        {t.lifecycle_withdraw_confirm_cancel()}
-                                    </button>
-                                    <button class={Button} type="submit" name={f.row} value={format!("withdraw:{id}")}>
-                                        {t.lifecycle_withdraw()}
-                                    </button>
-                                </p>
-                            </dialog>
-                        }
-                        "pause" => {
-                            <button
-                                class={(Button, Secondary)}
-                                type="submit"
-                                name={f.row}
-                                value={format!("pause:{id}")}
-                                aria-label={t.lifecycle_pause_row(title).to_string()}
-                            >
-                                {t.lifecycle_pause()}
-                            </button>
-                        }
-                        _ => {
-                            <button
-                                class={(Button, Secondary)}
-                                type="submit"
-                                name={f.row}
-                                value={format!("resume:{id}")}
-                                aria-label={t.lifecycle_resume_row(title).to_string()}
-                            >
-                                {t.lifecycle_resume()}
-                            </button>
-                        }
+            if !can.is_empty() {
+                <OfferActions p={p} id={id} title={title} can={can} first={false} />
+            }
+        </RecordCard>
+    }
+}
+
+/// An offer's Pause or Resume, and Withdraw, which asks first. They post in the form around them.
+/// `first` is the page's main step, for an offer that waits on it.
+#[component(css = SubmittedOffersPage)]
+fn OfferActions<'a>(p: Pilot, id: &'a str, title: &'a str, can: &'static [&'static str], first: bool) -> impl Render {
+    let f = LifecycleForm::FIELDS;
+    html! {
+        <RecordActions>
+            for action in can {
+                match *action {
+                    "withdraw" => {
+                        <button
+                            class={ghost()}
+                            type="button"
+                            command="show-modal"
+                            commandfor={WithdrawId(id)}
+                            aria-label={p.submitted_offers_withdraw_for(title).to_string()}
+                        >
+                            {p.submitted_offers_withdraw()}
+                        </button>
+                        <dialog
+                            id={WithdrawId(id)}
+                            class={Dialog { size: DialogSize::Sm }}
+                            aria-labelledby={WithdrawTitleId(id)}
+                            aria-describedby={WithdrawTextId(id)}
+                        >
+                            <div class={DialogHeader {}}>
+                                <h2 id={WithdrawTitleId(id)}>{p.submitted_offers_withdraw_title(title)}</h2>
+                            </div>
+                            <p id={WithdrawTextId(id)}>{p.submitted_offers_withdraw_about()}</p>
+                            <div class={DialogFooter {}}>
+                                <button class={ghost()} type="button" command="close" commandfor={WithdrawId(id)}>
+                                    {p.submitted_offers_withdraw_keep()}
+                                </button>
+                                <button class={destructive()} type="submit" name={f.row} value={format!("withdraw:{id}")}>
+                                    {p.submitted_offers_withdraw_confirm()}
+                                </button>
+                            </div>
+                        </dialog>
+                    }
+                    "pause" => {
+                        <button
+                            class={outline()}
+                            type="submit"
+                            name={f.row}
+                            value={format!("pause:{id}")}
+                            aria-label={p.submitted_offers_pause_for(title).to_string()}
+                        >
+                            {p.submitted_offers_pause()}
+                        </button>
+                    }
+                    _ => {
+                        <button
+                            class={if first { primary() } else { outline() }}
+                            type="submit"
+                            name={f.row}
+                            value={format!("resume:{id}")}
+                            aria-label={p.submitted_offers_resume_for(title).to_string()}
+                        >
+                            {p.submitted_offers_resume()}
+                        </button>
                     }
                 }
             }
-        </p>
+        </RecordActions>
     }
 }
 
-/// The accepting seller and their rating (`AccountReputationSummary`).
-#[component(css = SubmittedOffersPage)]
-fn Seller<'a>(t: SubmittedOffersMsg, p: Pilot, offer: &'a SubmittedOffer, seller: &'a str) -> impl Render {
-    let reviews = offer.accepted_seller_review_count.unwrap_or(0);
+/// How others rate the seller who accepted, for an accepted offer.
+fn rating(p: Pilot, offer: &SubmittedOffer) -> Option<String> {
+    if offer.status != "accepted" || offer.accepted_seller_account_id.is_none() {
+        return None;
+    }
+    let count = offer.accepted_seller_review_count.unwrap_or(0);
     let rating = offer.accepted_seller_average_rating.as_deref().and_then(|r| r.parse::<f64>().ok()).filter(|r| r.is_finite());
-    html! {
-        <span class={Who}>
-            <span class={Strong}>{seller}</span>
-            match rating.filter(|_| reviews > 0) {
-                Some(r) => {
-                    <span
-                        class={Hint}
-                        role="img"
-                        aria-label={p.submitted_offers_rating(crate::text::pilot::SubmittedOffersRating { rating: &format!("{r:.1}"), reviews }).to_string()}
-                    >
-                        <span aria-hidden="true">"\u{2605} " {format!("{r:.1}")} " (" {reviews} ")"</span>
-                    </span>
-                }
-                None => { <span class={Hint}>{t.list_no_seller_feedback_yet()}</span> }
-            }
-        </span>
-    }
+    Some(match rating.filter(|_| count > 0) {
+        Some(rating) => {
+            p.submitted_offers_rating(pilot::SubmittedOffersRating { count, rating: &format!("{rating:.1}") }).to_string()
+        }
+        None => p.submitted_offers_unrated().to_owned(),
+    })
 }
 
-/// What the change did to each offer (`SubmittedOfferLifecycleOutcomes`), by the offer's title.
+/// What the change did, read first when the page comes back from one: a sentence for one offer, a
+/// list for several.
 #[component(css = SubmittedOffersPage)]
-fn Outcomes<'a>(t: SubmittedOffersMsg, outcomes: &'a [LifecycleOutcome], offers: &'a [SubmittedOffer]) -> impl Render {
+fn Outcomes<'a, T: Fn(&str) -> Option<&'a str>>(p: Pilot, outcomes: &'a [LifecycleOutcome], title: T) -> impl Render {
     let count = |kind: &str| outcomes.iter().filter(|o| o.outcome == kind).count();
-    let rejected = count("rejected");
-    let title = |id: &'a str| offers.iter().find(|o| o.offer_id == id).map_or(id, |o| o.item_title.as_str());
+    let (changed, unchanged) = (count("changed"), count("unchanged"));
+    let refused = outcomes.len() - changed - unchanged;
+    let variant = match (changed, refused) {
+        (_, 0) if changed > 0 => AlertVariant::Success,
+        (_, 0) => AlertVariant::Info,
+        (0, _) if unchanged == 0 => AlertVariant::Destructive,
+        _ => AlertVariant::Warning,
+    };
+    // A closed lifecycle refuses the whole request, so it is said once.
+    let closed = !outcomes.is_empty() && outcomes.iter().all(|o| o.code.as_deref() == Some("offer_lifecycle_closed"));
+    let lines: Vec<String> = if closed {
+        vec![p.submitted_offers_refused_closed().to_owned()]
+    } else {
+        outcomes.iter().map(|o| outcome_line(p, o, title(&o.offer_id))).collect()
+    };
     html! {
-        <div class={Banner} data-tone={if rejected > 0 { "warning" } else { "success" }} role="status" tabindex="-1">
-            <p class={Strong}>{t.lifecycle_outcomes_title()}</p>
-            <p>
-                {t.lifecycle_outcomes_summary(crate::text::submitted_offers_msg::LifecycleOutcomesSummary { changed: count("changed"), unchanged: count("unchanged"), rejected })}
-            </p>
-            <ul class={Outcome}>
-                for outcome in outcomes {
-                    <li>{outcome_line(t, outcome, title(&outcome.offer_id))}</li>
+        <div class={Status} tabindex="-1" autofocus>
+            <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
+                match lines.as_slice() {
+                    [line] => { <strong>{line}</strong> }
+                    lines => {
+                        <strong>
+                            {p.submitted_offers_changed_some(pilot::SubmittedOffersChangedSome { changed, total: outcomes.len() })}
+                        </strong>
+                        <ul>
+                            for line in lines {
+                                <li>{line}</li>
+                            }
+                        </ul>
+                    }
                 }
-            </ul>
+            </Alert>
         </div>
     }
 }
 
-fn outcome_line(t: SubmittedOffersMsg, outcome: &LifecycleOutcome, offer: &str) -> String {
-    let status = status_label(t, outcome.status.as_deref().unwrap_or_default());
-    match (outcome.outcome.as_str(), outcome.code.as_deref()) {
-        ("changed", _) => t
-            .lifecycle_outcome_changed(crate::text::submitted_offers_msg::LifecycleOutcomeChanged { offer, status: &status })
-            .to_string(),
-        ("unchanged", _) => t
-            .lifecycle_outcome_unchanged(crate::text::submitted_offers_msg::LifecycleOutcomeUnchanged { offer, status: &status })
-            .to_string(),
-        (_, Some("not_found")) => t.lifecycle_outcome_not_found(offer).to_string(),
-        (_, Some("offer_transition_rejected")) => t.lifecycle_outcome_offer_transition_rejected(offer).to_string(),
-        (_, Some("offer_conflict")) => t.lifecycle_outcome_offer_conflict(offer).to_string(),
-        (_, Some("offer_lifecycle_closed")) => t.lifecycle_outcome_offer_lifecycle_closed(offer).to_string(),
-        _ => t.lifecycle_outcome_request_failed(offer).to_string(),
+fn outcome_line(p: Pilot, outcome: &LifecycleOutcome, title: Option<&str>) -> String {
+    let offer = title
+        .map_or_else(|| p.submitted_offers_subject_unnamed().to_owned(), |title| p.submitted_offers_subject(title).to_string());
+    let offer = offer.as_str();
+    let status = outcome.status.as_deref().unwrap_or_default();
+    match (outcome.outcome.as_str(), status, outcome.code.as_deref()) {
+        ("changed", "submitted", _) => p.submitted_offers_now_open(offer).to_string(),
+        ("changed", "paused", _) => p.submitted_offers_now_paused(offer).to_string(),
+        ("changed", "withdrawn", _) => p.submitted_offers_now_withdrawn(offer).to_string(),
+        ("unchanged", "submitted", _) => p.submitted_offers_already_open(offer).to_string(),
+        ("unchanged", "paused", _) => p.submitted_offers_already_paused(offer).to_string(),
+        ("unchanged", "withdrawn", _) => p.submitted_offers_already_withdrawn(offer).to_string(),
+        (_, _, Some("not_found")) => p.submitted_offers_refused_missing(offer).to_string(),
+        (_, _, Some("offer_transition_rejected")) => p.submitted_offers_refused_final(offer).to_string(),
+        (_, _, Some("offer_conflict")) => p.submitted_offers_refused_conflict(offer).to_string(),
+        (_, _, Some("offer_lifecycle_closed")) => p.submitted_offers_refused_closed().to_owned(),
+        _ => p.submitted_offers_refused_unknown(offer).to_string(),
     }
 }
 
-/// Each policy's address, in the section's order (none for a policy without an id).
-fn opens(following: &crate::market_following::Following, href: impl Fn(&str) -> String) -> Vec<Option<String>> {
-    following.policies.iter().map(|p| p.policy_id.as_deref().map(&href)).collect()
-}
-
-/// A label written as a prefix (`Offer price: `) used as a term.
-fn term(label: &str) -> &str {
-    label.trim_end_matches([':', ' '])
-}
-
-/// One offer's page (marketplace's `MarketplaceSubmittedOfferDetailPage`): the header with Back to
-/// submitted offers; Manage this Offer (the paused notice, what the change did, and Pause, Resume
-/// or Withdraw, Withdraw asking first) for a reader who may change their offers; and the overview: the
-/// offer's card (price and status, options, quantity, that it is marketplace-wide, the accepting
-/// seller), the price lines, and where it is. Marketplace's protection module repeats the
-/// overview's own sentences and is left out. One column; the card and the price lines side by side
-/// from 64rem.
+/// One offer's page: where it stands and the next step, what was offered, and its automatic price.
 #[component(css = SubmittedOffersPage)]
-pub fn SubmittedOfferPage<'a>(t: SubmittedOffersMsg, p: Pilot, screen: &'a OfferScreen) -> impl Render {
-    let f = LifecycleForm::FIELDS;
+pub fn SubmittedOfferPage<'a>(p: Pilot, screen: &'a OfferScreen) -> impl Render {
     let offer = &screen.offer;
-    let id = offer.offer_id.as_str();
-    let title = offer.item_title.as_str();
-    let status = offer.status.as_str();
-    let available: &[&str] = if screen.change { actions(status) } else { &[] };
-    let seller = offer.accepted_seller_account_id.as_deref().filter(|_| status == "accepted");
-    let price = money(t, offer);
-    let open = matches!(status, "submitted" | "paused");
-    let here = url::SubmittedOffer { id, place: OfferPlace::default() };
+    let (id, title) = (offer.offer_id.as_str(), offer.item_title.as_str());
+    let standing = standing(&offer.status, screen.managed.as_deref(), offer.offers_away);
+    let (heading, about) = match standing {
+        Standing::Open => (p.submitted_offers_open_title(), p.submitted_offers_open_about()),
+        Standing::Following => (p.submitted_offers_open_title(), p.submitted_offers_follows()),
+        Standing::Away => (p.submitted_offers_away_title(), p.submitted_offers_away_about()),
+        Standing::HeldPaused => (p.submitted_offers_hold_title(), p.submitted_offers_hold_paused()),
+        Standing::HeldStopped => (p.submitted_offers_hold_title(), p.submitted_offers_hold_stopped()),
+        Standing::Paused => (p.submitted_offers_paused_title(), p.submitted_offers_paused_about()),
+        Standing::Accepted => (p.submitted_offers_accepted_title(), p.submitted_offers_accepted_about()),
+        Standing::Withdrawn => (p.submitted_offers_withdrawn_title(), p.submitted_offers_withdrawn_about()),
+        Standing::Other => (offer.status.as_str(), ""),
+    };
+    let can: &[&str] = if screen.change { actions(&offer.status) } else { &[] };
+    let options = super::product_options::options_text(offer.product_summary.as_deref());
+    let (total, rating) = (item_total(p, offer), rating(p, offer));
+    let back = (url::SubmittedOffers::default().href(), p.submitted_offers_back());
+    let subtitle = offer.item_subtitle.as_deref().unwrap_or_default();
+    let panel = || CardPanel { size: CardSize::Md, surface: CardSurface::Outline };
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{t.detail_offers()}</p>
-                <h1 class={Title}>{title}</h1>
-                <p class={Muted}>{t.detail_review_the_details_of_your_submitted()}</p>
-            </div>
-            <a class={(Button, Secondary)} href={url::SubmittedOffers::default()}>{t.detail_back_to_submitted_offers()}</a>
-        </header>
-        if let Some(message) = &screen.refusal {
-            <div class={Banner} data-tone="danger" role="alert">
-                <p class={Strong}>{t.list_offer_status_issue()}</p>
-                <p>{message}</p>
-            </div>
+        <AccountHeader p={p} title={title} description={subtitle} back={Some(back)} />
+        <LastWrite
+            p={p}
+            outcome={screen.refusal.map(|said| (AlertVariant::Destructive, said))}
+            again={None}
+            pending={None}
+        />
+        if let Some(outcomes) = &screen.outcomes {
+            <Outcomes p={p} outcomes={outcomes} title={|of: &str| (of == id).then_some(title)} />
         }
-        if let Some(following) = &screen.following {
-            <MarketFollowing
-                t={t}
-                following={following}
-                offers={std::slice::from_ref(offer)}
-                manage={screen.manage}
-                action={url::SubmittedOfferFollowing { id }.href()}
-                opens={opens(following, |policy| url::SubmittedOffer { id, place: OfferPlace { after_write: None, policy: Some(policy.to_owned()) } }.href())}
-            />
-        }
-        if !available.is_empty() || screen.outcomes.is_some() {
-            <section class={Section} aria-labelledby="offer-manage-title">
-                <h2 id="offer-manage-title" class={PartTitle}>{t.lifecycle_manage_title()}</h2>
-                if status == "paused" {
-                    <div class={Banner} data-tone="warning">
-                        <p class={Strong}>{status_label(t, status)}</p>
-                        <p>{t.lifecycle_paused_notice()}</p>
-                    </div>
+        <div class={Overview}>
+            <section class={(panel(), Part)} aria-labelledby="offer-standing" data-standing={standing.hidden().then_some("held")}>
+                <h2 id="offer-standing" class={PartTitle}>{heading}</h2>
+                if !about.is_empty() {
+                    <p>{about}</p>
                 }
-                if let Some(outcomes) = &screen.outcomes {
-                    <Outcomes t={t} outcomes={outcomes} offers={std::slice::from_ref(offer)} />
+                if standing == Standing::Away && screen.time_away {
+                    <p><a href={url::SellerListings::default()}>{p.submitted_offers_away_change()}</a></p>
                 }
-                if !available.is_empty() {
-                    <form class={Row} method="post" action={&here}>
-                        for action in available {
-                            match *action {
-                                "withdraw" => {
-                                    <button
-                                        class={(Button, Secondary)}
-                                        type="button"
-                                        command="show-modal"
-                                        commandfor={WithdrawId(id)}
-                                    >
-                                        {t.lifecycle_withdraw_offer()}
-                                    </button>
-                                    <dialog id={WithdrawId(id)} class={Dialog} aria-labelledby={WithdrawTitleId(id)}>
-                                        <h2 id={WithdrawTitleId(id)} class={PartTitle}>
-                                            {t.lifecycle_withdraw_confirm_title_one()}
-                                        </h2>
-                                        <p class={Muted}>{title}</p>
-                                        <p class={Muted}>{t.lifecycle_withdraw_confirm_description()}</p>
-                                        <p class={Row}>
-                                            <button
-                                                class={(Button, Secondary)}
-                                                type="button"
-                                                command="close"
-                                                commandfor={WithdrawId(id)}
-                                            >
-                                                {t.lifecycle_withdraw_confirm_cancel()}
-                                            </button>
-                                            <button class={Button} type="submit" name={f.row} value={format!("withdraw:{id}")}>
-                                                {t.lifecycle_withdraw()}
-                                            </button>
-                                        </p>
-                                    </dialog>
-                                }
-                                "pause" => {
-                                    <button class={Button} type="submit" name={f.row} value={format!("pause:{id}")}>
-                                        {t.lifecycle_pause_offer()}
-                                    </button>
-                                }
-                                _ => {
-                                    <button class={Button} type="submit" name={f.row} value={format!("resume:{id}")}>
-                                        {t.lifecycle_resume_offer()}
-                                    </button>
-                                }
-                            }
-                        }
+                if standing == Standing::Accepted {
+                    <RecordActions>
+                        <a class={primary()} href={url::Purchases::default()}>{p.submitted_offers_view_purchases()}</a>
+                    </RecordActions>
+                }
+                if !can.is_empty() {
+                    <form method="post" action={url::SubmittedOffer { id, place: OfferPlace::default() }}>
+                        <OfferActions p={p} id={id} title={title} can={can} first={true} />
                     </form>
                 }
             </section>
-        }
-        <section class={Section} aria-labelledby="offer-overview-title">
-            <h2 id="offer-overview-title" class={PartTitle}>{t.detail_submitted_offer_overview()}</h2>
-            <div class={Overview}>
-                <article class={Card}>
-                    <div class={Main}>
-                        <p class={Strong}>{title}</p>
-                        <p class={Badges}>
-                            <span class={Strong}>{&price}</span>
-                            <span class={Badge} data-tone={tone(status)}>{status_label(t, status)}</span>
-                        </p>
-                        if let Some(subtitle) = &offer.item_subtitle {
-                            <p class={Hint}>{subtitle}</p>
-                        }
-                        if offer.product_summary.is_some() {
-                            <p class={Tags}>
-                                for option in options(offer.product_summary.as_deref()) {
-                                    <span class={Tag}>{option}</span>
-                                }
-                            </p>
-                        }
-                    </div>
-                    <dl class={Lines}>
-                        <div>
-                            <dt>{term(t.detail_quantity_requested())}</dt>
-                            <dd>{offer.quantity_requested}</dd>
-                        </div>
-                        if let Some(seller) = seller {
-                            <div>
-                                <dt>{t.detail_seller_reputation()}</dt>
-                                <dd><Seller t={t} p={p} offer={offer} seller={seller} /></dd>
-                            </div>
-                        }
-                    </dl>
-                    <p class={Hint}>{t.detail_this_submitted_offer_is_marketplace_wide()}</p>
-                </article>
-                <div class={Card}>
-                    <dl class={Lines}>
-                        <div>
-                            <dt>{term(t.detail_offer_price())}</dt>
-                            <dd>{&price}</dd>
-                        </div>
-                        <div>
-                            <dt>{term(t.detail_quantity_requested())}</dt>
-                            <dd>{offer.quantity_requested}</dd>
-                        </div>
-                        <div class={Total}>
-                            <dt>{term(t.detail_offer_price())}</dt>
-                            <dd class={Strong}>{&price}</dd>
-                        </div>
-                    </dl>
-                </div>
-            </div>
-            <ol class={Steps}>
-                <li class={Step} data-state={if open { "current" } else { "complete" }} aria-current={open.then_some("step")}>
-                    <p class={Strong}>{status_label(t, status)}</p>
-                    <p class={Hint}>{t.detail_this_submitted_offer_is_marketplace_wide()}</p>
-                </li>
-                <li class={Step} data-state="upcoming">
-                    <p class={Strong}>{t.detail_submitted_offer_overview()}</p>
-                    <p class={Hint}>{t.detail_review_the_details_of_your_submitted()}</p>
-                </li>
-            </ol>
-        </section>
+            <section class={(panel(), Part)} aria-labelledby="offer-facts">
+                <h2 id="offer-facts" class={PartTitle}>{p.submitted_offers_what_offered()}</h2>
+                <FactList>
+                    <Fact name={p.submitted_offers_price_each()} value={&price(p, offer)} />
+                    <Fact name={p.submitted_offers_quantity()} value={&offer.quantity_requested.to_string()} />
+                    if let Some(total) = &total {
+                        <Fact name={p.submitted_offers_item_total()} value={total} />
+                    }
+                    if let Some(options) = &options {
+                        <Fact name={p.submitted_offers_options()} value={options} />
+                    }
+                    if let Some(rating) = &rating {
+                        <Fact name={p.submitted_offers_seller()} value={rating} />
+                    }
+                    <Fact name={p.submitted_offers_updated()} value={&date(p, &offer.updated_at)} />
+                </FactList>
+                <RecordActions>
+                    <a
+                        class={outline()}
+                        href={url::Item { slug: &offer.catalog_catalog_item_id, state: Default::default(), after: Default::default() }}
+                    >
+                        {p.submitted_offers_view_item()}
+                    </a>
+                </RecordActions>
+            </section>
+        </div>
+        <MarketFollowing
+            p={p}
+            following={&screen.following}
+            offers={std::slice::from_ref(offer)}
+            manage={screen.manage}
+            on={On::Offer(id)}
+        />
     }
 }
 
-/// An offer whose read has not caught up with the write the address follows
-/// (`MarketplaceOfferDetailRecoveryPage`): Refresh offer and Back to submitted offers; the page reads
-/// itself again in 2 s.
+/// An offer whose read has not caught up with the write the address follows: that it is being saved,
+/// with the link that reads it again. The page also reads itself again in 2 s.
 #[component(css = SubmittedOffersPage)]
-pub fn SubmittedOfferPreparing(t: SubmittedOffersMsg, refresh: String) -> impl Render {
+pub fn SubmittedOfferPreparing(p: Pilot, refresh: String) -> impl Render {
+    let back = (url::SubmittedOffers::default().href(), p.submitted_offers_back());
     html! {
-        <header class={Header}>
-            <div class={Heading}>
-                <p class={Eyebrow}>{t.detail_submitted_offer_overview()}</p>
-                <h1 class={Title}>{t.detail_route_submitted_offer_preparing()}</h1>
-                <p class={Muted}>{t.detail_route_submitted_offer_preparing_description()}</p>
-            </div>
-        </header>
-        <section class={Section} aria-labelledby="offer-recover-title">
-            <h2 id="offer-recover-title" class={PartTitle}>{t.recovery_recover_offer()}</h2>
-            <div class={Card} role="status">
-                <p class={Strong}>{t.detail_route_submitted_offer_preparing()}</p>
-                <p class={Muted}>{t.recovery_no_payment_or_sale_changed()}</p>
-                <p class={Row}>
-                    <a class={Button} href={&refresh}>{t.recovery_refresh_offer()}</a>
-                    <a class={(Button, Secondary)} href={url::SubmittedOffers::default()}>
-                        {t.detail_back_to_submitted_offers()}
-                    </a>
-                </p>
-            </div>
-        </section>
+        <AccountHeader p={p} title={p.submitted_offers_preparing_title()} description="" back={Some(back)} />
+        <div class={(CardPanel { size: CardSize::Md, surface: CardSurface::Outline }, Part)} role="status">
+            <p>{p.submitted_offers_preparing_about()}</p>
+            <RecordActions><a class={primary()} href={&refresh}>{p.submitted_offers_preparing_refresh()}</a></RecordActions>
+        </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::submitted_offers::ACTIONS;
+
+    #[test]
+    fn an_open_offer_says_when_its_automatic_price_keeps_sellers_from_accepting_it() {
+        assert_eq!(standing("submitted", None, false), Standing::Open);
+        assert_eq!(standing("submitted", Some("active"), false), Standing::Following);
+        assert_eq!(standing("submitted", Some("paused"), false), Standing::HeldPaused);
+        assert_eq!(standing("submitted", Some("stopped"), false), Standing::HeldStopped);
+        // Being away hides every open offer; a stopped automatic price outlasts it, so it is said first.
+        assert_eq!(standing("submitted", None, true), Standing::Away);
+        assert_eq!(standing("submitted", Some("active"), true), Standing::Away);
+        assert_eq!(standing("submitted", Some("stopped"), true), Standing::HeldStopped);
+        assert_eq!(standing("paused", None, true), Standing::Paused);
+        // An offer that is not open is what its own status says, whatever its automatic price does.
+        assert_eq!(standing("paused", Some("active"), false), Standing::Paused);
+        assert_eq!(standing("accepted", Some("stopped"), false), Standing::Accepted);
+        assert!(ACTIONS.iter().all(|action| actions("submitted").contains(action) || actions("paused").contains(action)));
     }
 }

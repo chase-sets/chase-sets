@@ -16,7 +16,7 @@
 //! confirmation token that the form then posts, so Checkout confirms the payment as it starts it.
 //! Without the script Stripe's fields cannot load, and Pay now stays off.
 //!
-//! A purchase intent's page has no payment step, totals to refresh or notices: its summary prices
+//! A purchase intent's page has no shipping or payment step, totals to refresh or notices: its summary prices
 //! each line at the offer and says No payment today, and its one control is Submit offer.
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 
@@ -37,7 +37,8 @@ use platform::{
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
-        motion::{Effect, Motion},
+        badge::{Badge, BadgeEmphasis, BadgeTone},
+        phone_summary::PhoneSummary,
         steps::{Step, StepState, Steps as KitSteps, StepsLayout},
         visually_hidden::VisuallyHidden,
     },
@@ -138,8 +139,8 @@ fn steps(t: CheckoutMsg, screen: &Screen) -> Vec<(&'static str, &'static str, &'
     };
     let contact = status(s.contact, s.show_contact, true);
     let delivery = status(s.delivery, s.show_delivery, contact == "complete");
-    let shipping = status(s.shipping, s.show_shipping, delivery == "complete");
-    // A purchase intent has no payment step (`buildCheckoutStepperItems`).
+    // A purchase intent has no shipping step, since an accepted offer ships standard, and no payment step.
+    let shipping = if screen.offer { "complete" } else { status(s.shipping, s.show_shipping, delivery == "complete") };
     let payment = if screen.offer { "complete" } else { status(s.payment, s.show_payment, shipping == "complete") };
     let all = [contact, delivery, shipping, payment].iter().all(|s| *s == "complete");
     let review = if !screen.can_confirm {
@@ -157,7 +158,7 @@ fn steps(t: CheckoutMsg, screen: &Screen) -> Vec<(&'static str, &'static str, &'
         (t.page_step_review(), t.page_step_review_description(), review),
     ];
     if screen.offer {
-        steps.remove(3);
+        steps.drain(2..4);
     }
     steps
 }
@@ -202,6 +203,7 @@ pub fn CheckoutRecovery<'a>(t: CheckoutMsg, kind: Recovery, sign_in: &'a str) ->
 pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Screen) -> impl Render {
     let empty = screen.session.lines.is_empty();
     let copy = payment_copy(t, p, screen.recorded_payment.as_ref());
+    let items = item_count(t, screen);
     html! {
         <div class={Checkout} data-checkout>
             <header class={Header}>
@@ -229,17 +231,9 @@ pub fn CheckoutPage<'a>(t: CheckoutMsg, p: Pilot, pm: PaymentMsg, screen: &'a Sc
                     <p><a class={Button} href={url::Search::default()}>{t.page_browse_marketplace()}</a></p>
                 </section>
             } else {
-                <details class={(MobileSummary, Motion { effect: Effect::Controls })}>
-                    <summary class={MobileSummaryBar}>
-                        <span class={SummaryLabel}>
-                            <span class={Strong}>{t.page_order_summary()}</span>
-                            <span class={Muted}>{item_count(t, screen)}</span>
-                        </span>
-                        <span class={Amount}>{shown_total(t, screen)}</span>
-                        <platform::ui::icon::Icon glyph={platform::glyphs::CHEVRON_DOWN} />
-                    </summary>
+                <PhoneSummary title={t.page_order_summary()} note={Some(items.as_str())} amount={shown_total(t, screen)}>
                     <Summary t={t} screen={screen} in_disclosure={true} />
-                </details>
+                </PhoneSummary>
                 <div class={Flow}>
                     <section class={(Main, Surface { elevation: Elevation::Flush })} data-surface-role="checkout-workflow">
                         if screen.session.payment_id.is_none() {
@@ -632,7 +626,7 @@ fn CheckoutFormPart<'a>(t: CheckoutMsg, pm: PaymentMsg, screen: &'a Screen) -> i
                         >
                     }
                 </fieldset>
-            } else {
+            } else if !screen.offer {
                 <input type="hidden" name={f.shipping_option} value={option}>
                 <input type="hidden" name={f.authenticity_check_opt_in} value={if selected { "true" } else { "false" }}>
                 <input
@@ -819,7 +813,7 @@ fn SavedRows<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                         value={screen.bound_contact().map_or(a.email.as_deref().unwrap_or(""), |(_, name)| name)}
                         detail={screen.bound_contact().map_or(contact_text.as_str(), |(email, _)| email)}
                         ready={t.page_ready()}
-                        status="success"
+                        status={BadgeTone::Success}
                         edit={(!s.show_contact && !screen.guest).then(|| (edit(Edit::Contact).href(), t.page_edit_contact()))}
                     />
                 }
@@ -829,7 +823,7 @@ fn SavedRows<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                         value={&a.name}
                         detail={&place}
                         ready={t.page_ready()}
-                        status="success"
+                        status={BadgeTone::Success}
                         edit={(!s.show_delivery).then(|| (edit(Edit::Delivery).href(), t.page_edit_delivery()))}
                     />
                 }
@@ -839,7 +833,7 @@ fn SavedRows<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                         value={option}
                         detail={&summary}
                         ready={t.page_ready()}
-                        status="success"
+                        status={BadgeTone::Success}
                         edit={(!s.show_shipping).then(|| (edit(Edit::Shipping).href(), t.page_edit_shipping()))}
                     />
                 }
@@ -849,7 +843,7 @@ fn SavedRows<'a>(t: CheckoutMsg, screen: &'a Screen) -> impl Render {
                         value={&i.display_label}
                         detail={if fast { t.page_saved_payment_row_supporting_fast() } else { t.page_saved_payment_row_supporting_secure_step() }}
                         ready={if screen.payment.is_some() { t.page_ready() } else { t.page_review_required() }}
-                        status={if screen.payment.is_some() { "success" } else { "warning" }}
+                        status={if screen.payment.is_some() { BadgeTone::Success } else { BadgeTone::Warning }}
                         edit={(!s.show_payment).then(|| (edit(Edit::Payment).href(), t.page_edit_payment()))}
                     />
                 }
@@ -864,7 +858,7 @@ fn SavedRow<'a>(
     value: &'a str,
     detail: &'a str,
     ready: &'a str,
-    status: &'a str,
+    status: BadgeTone,
     edit: Option<(String, &'a str)>,
 ) -> impl Render {
     html! {
@@ -875,7 +869,7 @@ fn SavedRow<'a>(
                 <p class={Muted}>{detail}</p>
             </div>
             <div class={SavedEnd}>
-                <span class={Badge} data-tone={status}>{ready}</span>
+                <span class={Badge { tone: status, emphasis: BadgeEmphasis::Soft }}>{ready}</span>
                 if let Some((href, text)) = &edit {
                     <a class={(Button, Secondary, Small)} href={href}>{*text}</a>
                 }
@@ -1216,7 +1210,7 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
             } else {
                 <div class={SummaryHead}>
                     <h2 class={PartTitle}>{t.page_order_summary()}</h2>
-                    <span class={Badge}>{item_count(t, screen)}</span>
+                    <span class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>{item_count(t, screen)}</span>
                 </div>
             }
             <ul class={Items}>
@@ -1230,7 +1224,9 @@ fn Summary<'a>(t: CheckoutMsg, screen: &'a Screen, in_disclosure: bool) -> impl 
                             if line.product_summary.is_some() {
                                 <ul class={Chips}>
                                     for option in options(line.product_summary.as_deref()) {
-                                        <li class={Chip}>{option}</li>
+                                        <li class={Badge { tone: BadgeTone::Neutral, emphasis: BadgeEmphasis::Soft }}>
+                                            {option}
+                                        </li>
                                     }
                                 </ul>
                             }

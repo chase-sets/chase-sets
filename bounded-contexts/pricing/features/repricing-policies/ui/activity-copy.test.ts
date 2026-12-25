@@ -58,10 +58,8 @@ function trace(overrides: Partial<RepricingPolicyListingTrace>): RepricingPolicy
 
 describe("repricing activity copy", () => {
   it("maps the new guardrail outcomes and goal-solved stratum to the verbatim copy", () => {
-    expect(t(repricingSkipReasonCopyKeys["hopeless-forecast-hold"])).toBe(
-      "Kept the current price: no sale is forecast within the horizon",
-    );
-    expect(t(repricingClampCopyKeys.evidenceFloor)).toBe("Raised to the market-evidence floor");
+    expect(t(repricingSkipReasonCopyKeys["hopeless-forecast-hold"])).toBe("Price kept: a sale looks unlikely soon");
+    expect(t(repricingClampCopyKeys.evidenceFloor)).toBe("Raised to the market limit");
     const wording = resolveRepricingAnchorWording(
       trace({
         anchor: {
@@ -91,24 +89,24 @@ describe("repricing activity copy", () => {
   it("keeps the always-visible counts to the ruled filters", () => {
     expect(repricingAlwaysVisibleFilters).toEqual(["paused-for-missing-input", "floor-binding", "budget-exhausted"]);
     expect(repricingAlwaysVisibleFilters.map((filter) => t(repricingActivityFilterCopyKeys[filter]))).toEqual([
-      "Paused for missing input",
-      "Floor-binding",
-      "Budget-exhausted",
+      "Paused with no starting price",
+      "Held at your floor",
+      "Daily change limit reached",
     ]);
   });
 
   it("names each anchor stratum with the ruled wording", () => {
     const manual = { source: "lowest-competing-ask", amount: "9.00", contributingListingCount: 3 } as const;
     const cases: [RepricingPolicyListingTrace, string][] = [
-      [trace({ anchor: { ...manual, stratum: "hard-ask" } }), "Anchored to the lowest manual listing"],
+      [trace({ anchor: { ...manual, stratum: "hard-ask" } }), "Lowest listing priced by hand"],
       [
         trace({ anchor: { ...manual, source: "comp-percentile", stratum: "hard-ask" } }),
-        "Anchored to a percentile of manual listings",
+        "A percentile of listings priced by hand",
       ],
-      [trace({ anchor: { ...manual, stratum: "any-ask" } }), "Anchored to the lowest listing of any kind"],
+      [trace({ anchor: { ...manual, stratum: "any-ask" } }), "Lowest listing"],
       [
         trace({ anchor: { ...manual, stratum: "any-ask" }, flags: ["band-binding"] }),
-        "Anchored to the lowest listing of any kind, held at the band floor",
+        "Lowest listing, raised to your limit",
       ],
       [
         trace({
@@ -120,7 +118,7 @@ describe("repricing activity copy", () => {
           },
           exhaustedAnchors: [{ source: "lowest-competing-ask", state: "absent" }],
         }),
-        "No manual listings — using the market estimate",
+        "Market estimate, as no listings are priced by hand",
       ],
       [
         trace({
@@ -131,11 +129,11 @@ describe("repricing activity copy", () => {
             contributingListingCount: 0,
           },
         }),
-        "Anchored to the market estimate",
+        "Market estimate",
       ],
       [
         trace({ anchor: { source: "last-sold", amount: "9.00", stratum: "last-sold", contributingListingCount: 1 } }),
-        "Anchored to the last sold price",
+        "Last sold price",
       ],
     ];
     for (const [row, wording] of cases) {
@@ -147,7 +145,7 @@ describe("repricing activity copy", () => {
 
   it("labels a skipped row by its skip reason and any other row by its outcome", () => {
     expect(t(repricingResultCopyKey(trace({ outcome: "skipped", skipReason: "budget-exhausted" })))).toBe(
-      "Budget-exhausted",
+      "Daily change limit reached",
     );
     expect(t(repricingResultCopyKey(trace({ outcome: "changed" })))).toBe("Price changed");
     expect(t(repricingResultCopyKey(trace({ outcome: "pause-requested" })))).toBe("Pause requested");

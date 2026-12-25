@@ -93,9 +93,9 @@ port task. Where a problem goes:
 | `marketplace/` | Accept a team invitation, `/invite/{id}` (`?token=`, `?credentialMethod=`), with a passkey or a password |
 | `marketplace/` | The account's own page, `/account` |
 | `marketplace/` | The user's security page, `/account/security` |
-| `marketplace/` | The user's sessions, `/account/sessions` and `/account/sessions/{id}` |
+| `marketplace/` | Where the user is signed in, `/account/sessions` and `/account/sessions/{id}` |
 | `marketplace/` | The account's team, `/account/team` |
-| `marketplace/` | The user's consent history, `/account/consents` |
+| `marketplace/` | The policies the user agreed to, `/account/consents` |
 | `marketplace/` | The account's reviews, `/account/reviews`, `/account/reviews/received`, `/account/reviews/written`, `/account/reviews/{id}` |
 | `marketplace/` | An item's page, `/items/{slug}`. marketplace-web's JSON route `/items/{id}/market-history` is not served: its panel fetches it after load and on a range change, while the pilot keeps the range in the address (`range=`), reads the Sales tab's history with the page, and redraws it on each `item:{id}` change through the page's live parts, so nothing calls it |
 | `marketplace/` | A listing's page, `/listings/{slug}`, with its Product JSON-LD from its Google Shopping payload on the production marketplace |
@@ -125,8 +125,8 @@ port task. Where a problem goes:
 | `marketplace/` | Buy > Saved payment methods, `/account/payment-methods` |
 | `marketplace/` | Packing slips, `/account/sales/shipments/packing-slips?shipmentIds=..&format=..` |
 | `marketplace/` | Inventory import, `/account/inventory/imports`, `/account/inventory/imports/{batch}` |
-| `marketplace/` | The buyer's submitted offers, `/account/offers/submitted`, with market following: the policies naming the listed offers (`?policy={id}` opens one), and Preview, Authorize, Pause and Stop, each a form that works without JavaScript and posts to `/account/offers/submitted/following` |
-| `marketplace/` | A submitted offer's page, `/account/offers/submitted/{id}`, with market following for that offer (posting to `/account/offers/submitted/{id}/following`) |
+| `marketplace/` | The buyer's offers ("Your offers"), `/account/offers/submitted`, with their automatic prices: a card for each policy that prices a listed offer (`?policy={id}` opens one), and Review, Turn on, Pause and Stop, each a form that works without JavaScript and posts to `/account/offers/submitted/following` |
+| `marketplace/` | One of the buyer's offers, `/account/offers/submitted/{id}`, with that offer's automatic price (posting to `/account/offers/submitted/{id}/following`) |
 | `marketplace/` | Support, `/account/support` and a case's page, `/account/support/{id}` |
 | `marketplace/` | Product alerts, `/account/product-alerts` |
 | `marketplace/` | The site's own files: `/robots.txt`, the sitemap index `/sitemap.xml` and its pages `/sitemap/{kind}/{page}.xml` (the home page and search, then Discovery's public items, categories, sellers, listings and sets), `/favicon.svg`, `/favicon.ico`, `/.well-known/appspecific/com.chrome.devtools.json`, the web app manifest and service worker (Corten's PWA, leaving marketplace-web's private paths to the network) and `/offline` |

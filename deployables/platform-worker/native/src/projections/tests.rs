@@ -1,6 +1,6 @@
 use super::*;
-use chase_sets_platform_worker::{durable_jobs, retention};
-use chase_sets_projection_runner::postgres::sweeps::Failed;
+use chase_sets_platform_worker::{dispatchers, durable_jobs, retention, work_signals};
+use chase_sets_projection_runner::postgres::sweeps::{CONTROL, Failed};
 use std::cell::Cell;
 use std::path::PathBuf;
 use tokio::sync::Notify;
@@ -2081,7 +2081,8 @@ fn every_registered_group_attests_within_the_limit_with_production_names() {
     let build = "b".repeat(64);
     for group in shared::MULTI_GROUPS {
         let mut contexts: Vec<&str> = group.members.iter().map(|m| m.replay.source).collect();
-        contexts.extend([group.members[0].replay.target, "control"]);
+        contexts.push(group.members[0].replay.target);
+        contexts.extend(group.reads.iter().chain(&["control"]));
         let line = group_fingerprint(
             &build,
             group.members,
@@ -2118,7 +2119,12 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
         .collect();
     assert_eq!(
         reactions,
-        ["repricing-signal", "observe-retry", "desired-state"]
+        [
+            "repricing-signal",
+            "observe-retry",
+            "listing-stock",
+            "desired-state"
+        ]
     );
     let group = shared::MULTI_GROUPS.iter().find(|g| g.reaction).unwrap();
     assert!(<runner::postgres::CompetingAsks as Projection>::REACTION);
@@ -2253,6 +2259,66 @@ fn a_multi_source_reaction_comes_with_its_wake_decision_and_attests_that_it_is_o
                  inventory=inventory_db.inventory.inventory_role@localhost:5433 \
                  channels=channels_db.channels.channels_role@localhost:5433 "
             )
+    );
+}
+
+/// A multi-source reaction that reads a further context binds and attests it
+/// after its target, keeps its database, and is refused without it.
+#[test]
+fn a_multi_source_reaction_attests_the_context_its_handlers_read() {
+    use chase_sets_marketplace_listing_stock_runner as stock;
+    use chase_sets_projection_runner::postgres::Projection;
+    let reading: Vec<_> = shared::MULTI_GROUPS
+        .iter()
+        .filter(|g| !g.reads.is_empty())
+        .map(|g| (g.name, g.reads))
+        .collect();
+    assert_eq!(reading, [("listing-stock", &["commercial-terms"][..])]);
+    assert!(<stock::postgres::Stock as Projection>::REACTION);
+    assert!(<stock::postgres::Listings as Projection>::REACTION);
+    assert_eq!(
+        <stock::postgres::Stock as Projection>::READS,
+        <stock::postgres::Listings as Projection>::READS
+    );
+    let group = shared::MULTI_GROUPS
+        .iter()
+        .find(|g| g.name == "listing-stock")
+        .unwrap();
+    assert!(group.appends() && !group.signals && !group.indexing);
+    let contexts = &["INVENTORY", "MARKETPLACE", "COMMERCIAL_TERMS"][..];
+    let on = signalling_config(group.name, contexts, Some("on")).unwrap();
+    assert_eq!(on.commit_wakes(), ["marketplace"]);
+    assert!(signalling_config(group.name, contexts, None).is_none());
+    assert!(signalling_config(group.name, &contexts[..2], Some("on")).is_none());
+    let kept = on.further().unwrap();
+    assert_eq!(
+        kept.iter()
+            .map(|(context, bound)| (*context, bound.role, bound.database))
+            .collect::<Vec<_>>(),
+        [(
+            "commercial-terms",
+            "commercial_terms_role",
+            "commercial_terms_db"
+        )]
+    );
+    // The worker's test pins the same line.
+    let binding = on.multi_binding(group).unwrap();
+    assert_eq!(
+        group_fingerprint("build-1", group.members, group.reaction, None, &binding).unwrap(),
+        "fingerprint v1 build=build-1 target=marketplace \
+         projection=marketplace-listing-stock-reaction@1 \
+         lease=projection-group:marketplace.marketplace-listing-stock-reaction \
+         source=inventory subscription=marketplace.listing-stock-reaction@1 \
+         checkpoint=marketplace-listing-stock-reaction:inventory:v1 order=96 \
+         events=inventory.hold.expired,inventory.hold.released,inventory.item.adjusted \
+         source=marketplace subscription=marketplace.self-listing-stock-reaction@1 \
+         checkpoint=marketplace-listing-stock-reaction:marketplace:v1 order=96 \
+         events=marketplace.listing.published,marketplace.listing.quantity-cap-updated,\
+         marketplace.listing.withdrawn handler=reaction \
+         inventory=inventory_db.inventory.inventory_role@localhost:5433 \
+         marketplace=marketplace_db.marketplace.marketplace_role@localhost:5433 \
+         commercial-terms=commercial_terms_db.commercial_terms.commercial_terms_role@localhost:5433 \
+         control=control_db.control.control_role@localhost:5433\n"
     );
 }
 
@@ -2802,6 +2868,21 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
                 return Some("usr_b,usr_a".into());
             }
         }
+        if s == jobs::STRIPE_KEY {
+            return Some("fixture-key".into());
+        }
+        if s == jobs::EASYPOST_KEY {
+            return Some("fixture-key".into());
+        }
+        if s == jobs::EASYPOST_MODE {
+            return Some("test".into());
+        }
+        if s == jobs::EMAIL_PROVIDER {
+            return Some("amazon-ses".into());
+        }
+        if let Some(i) = jobs::SES.iter().position(|name| *name == s) {
+            return Some(ACCOUNT[i].into());
+        }
         let rest = s.strip_prefix("DISCOVERY_CATEGORY_")?;
         let (group, key) = rest.rsplit_once('_')?;
         let mut contexts = jobs::JOBS
@@ -2822,6 +2903,16 @@ fn job_config(edits: &[(&str, Option<&str>)]) -> Option<config::Config> {
     })
 }
 
+/// The settings `jobs::SES` names, in its order.
+const ACCOUNT: [&str; 6] = [
+    "us-east-1",
+    "AKIAFIXTURE",
+    "fixture-secret",
+    "updates@example.test",
+    "fixture-events",
+    "arn:aws:ses:us-east-1:000000000000:identity/example.test",
+];
+
 /// A private endpoint beside the category's.
 fn job_socket(index: usize) -> String {
     CATEGORY_SOCKET.replace("test", &format!("job-{index}"))
@@ -2830,8 +2921,11 @@ fn job_socket(index: usize) -> String {
 #[test]
 fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_channels_connection_health_runner::postgres as connection_health;
+    use chase_sets_channels_ebay_receipt_expiry_runner::postgres as ebay_receipts;
     use chase_sets_channels_observation_retry_runner::postgres::due as order_observations;
     use chase_sets_customer_feedback_attention_runner::postgres::digest as feedback;
+    use chase_sets_fulfillment_postage_operation_runner::postgres as postage;
+    use chase_sets_fulfillment_return_label_runner::postgres as return_labels;
     use chase_sets_marketplace_review_opportunity_publication_runner::postgres as opportunities;
     use chase_sets_marketplace_review_sweeps_runner::postgres as reviews;
     use chase_sets_marketplace_seller_availability_sweeps_runner::postgres as sweeps;
@@ -2843,6 +2937,7 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
     use chase_sets_pricing_repricing_evaluation_runner::postgres as evaluations;
     use chase_sets_pricing_repricing_signal_runner::postgres as repricing;
     use chase_sets_projection_runner::postgres::job::Job;
+    use chase_sets_settlement_liability_runner::postgres as liability;
     use chase_sets_settlement_wallet_sweeps_runner::postgres as wallets;
     use chase_sets_support_request_page_runner::postgres::deadlines as support;
     assert!(jobs::registry_valid());
@@ -2889,6 +2984,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "settlement.account-linkage-closer.run"
             ),
             (
+                <liability::LiabilityReconciliation as Job>::SCHEDULE.name,
+                "settlement.liability-reconciliation.run"
+            ),
+            (
                 <market_rollups::MarketRollups as Job>::SCHEDULE.name,
                 "pricing.market-rollups-closer.run"
             ),
@@ -2913,6 +3012,10 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "pricing.demand-curve-closer.run"
             ),
             (
+                evaluations::DecisionRecovery::SCHEDULE.name,
+                "pricing.evaluated-decision-recovery.run"
+            ),
+            (
                 <feedback::AttentionDigest as Job>::SCHEDULE.name,
                 "customer-feedback.attention-digest.run"
             ),
@@ -2929,8 +3032,24 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
                 "platform-operations.seller-compliance-cohort-sweep.run"
             ),
             (
+                return_labels::DeadlineSweep::SCHEDULE.name,
+                "fulfillment.return-shipment-deadline-sweep.run"
+            ),
+            (
+                return_labels::PurchaseReconciliation::SCHEDULE.name,
+                "fulfillment.return-label-purchase-reconciliation.run"
+            ),
+            (
+                postage::LabelVoids::SCHEDULE.name,
+                "fulfillment.postage-label-void-reconciliation.run"
+            ),
+            (
                 <connection_health::ConnectorLiveness as Job>::SCHEDULE.name,
                 "channels.connector-liveness-sweep.run"
+            ),
+            (
+                ebay_receipts::ReceiptExpiry::SCHEDULE.name,
+                "channels.ebay-account-deletion-receipt-expiry.run"
             ),
             (
                 <order_observations::OrderObservations as Job>::SCHEDULE.name,
@@ -2943,6 +3062,50 @@ fn a_job_comes_with_its_interval_its_wake_decision_and_its_context() {
             (
                 durable_jobs::DurableJobs::SCHEDULE.name,
                 "durable-jobs.retention.run"
+            ),
+            (
+                work_signals::WorkSignals::SCHEDULE.name,
+                "work-signals.cleanup.run"
+            ),
+            (
+                dispatchers::Auth::SCHEDULE.name,
+                "auth.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::Discovery::SCHEDULE.name,
+                "discovery.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::Fulfillment::SCHEDULE.name,
+                "fulfillment.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::Marketplace::SCHEDULE.name,
+                "marketplace.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::Notifications::SCHEDULE.name,
+                "notifications.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::Ordering::SCHEDULE.name,
+                "ordering.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::Payments::SCHEDULE.name,
+                "payments.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::PlatformOperations::SCHEDULE.name,
+                "platform-operations.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::PublicPresence::SCHEDULE.name,
+                "public-presence.notification-dispatcher.run"
+            ),
+            (
+                dispatchers::Settlement::SCHEDULE.name,
+                "settlement.notification-dispatcher.run"
             ),
         ]
     );
@@ -3048,6 +3211,129 @@ fn only_the_job_that_addresses_people_comes_with_whom() {
     assert_eq!(job_config(&edits).unwrap().jobs.len(), jobs::JOBS.len() - 1);
 }
 
+#[test]
+fn only_a_job_that_asks_stripe_comes_with_its_account() {
+    assert!(job_config(&[]).unwrap().stripe.is_some());
+    let [job] = jobs::PAID else {
+        panic!("one job asks Stripe");
+    };
+    assert!(jobs::JOBS.iter().any(|j| j.name() == *job));
+    let base = |text| job_config(&[(jobs::STRIPE_BASE, Some(text))]);
+    assert!(base("https://stripe.example.test").is_some());
+    for bad in ["", "http://stripe.example.test", "https://a@stripe.test"] {
+        assert!(base(bad).is_none(), "{bad}");
+    }
+    for bad in [None, Some(""), Some("sk test")] {
+        assert!(job_config(&[(jobs::STRIPE_KEY, bad)]).is_none(), "{bad:?}");
+    }
+    // It does not come without the job.
+    let off = ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s));
+    let mut edits: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    assert!(job_config(&edits).is_none());
+    edits.push((jobs::STRIPE_KEY, None));
+    assert!(job_config(&edits).unwrap().stripe.is_none());
+    edits.push((jobs::STRIPE_BASE, Some("https://stripe.example.test")));
+    assert!(job_config(&edits).is_none());
+}
+
+#[test]
+fn only_the_jobs_that_ask_easypost_come_with_its_account() {
+    assert!(job_config(&[]).unwrap().easypost.is_some());
+    assert!(
+        jobs::POSTAL
+            .iter()
+            .all(|name| jobs::JOBS.iter().any(|j| j.name() == *name))
+    );
+    let base = |text| job_config(&[(jobs::EASYPOST_BASE, Some(text))]);
+    assert!(base("https://easypost.example.test/v2").is_some());
+    for bad in [
+        "",
+        "http://easypost.example.test/v2",
+        "https://a@easypost.test",
+    ] {
+        assert!(base(bad).is_none(), "{bad}");
+    }
+    for bad in [None, Some(""), Some("a key"), Some("a:key")] {
+        assert!(
+            job_config(&[(jobs::EASYPOST_KEY, bad)]).is_none(),
+            "{bad:?}"
+        );
+    }
+    for bad in [None, Some(""), Some("live")] {
+        assert!(
+            job_config(&[(jobs::EASYPOST_MODE, bad)]).is_none(),
+            "{bad:?}"
+        );
+    }
+    let mode = |text| job_config(&[(jobs::EASYPOST_MODE, Some(text))]).unwrap();
+    let production = mode("production").easypost.unwrap();
+    assert_eq!(production.mode(), chase_sets_easypost::Mode::Production);
+    // It comes with either job, and not without both.
+    let off: Vec<Vec<String>> = jobs::POSTAL
+        .iter()
+        .map(|job| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job, s)))
+        .map(Vec::from)
+        .collect();
+    let without = |names: &[String]| -> Vec<(String, Option<&str>)> {
+        names.iter().map(|name| (name.clone(), None)).collect()
+    };
+    let config = |edits: &[(String, Option<&str>)]| {
+        let edits: Vec<_> = edits.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+        job_config(&edits)
+    };
+    for one in &off {
+        assert!(config(&without(one)).unwrap().easypost.is_some());
+    }
+    let mut edits = without(&off.concat());
+    assert!(config(&edits).is_none());
+    edits.push((jobs::EASYPOST_KEY.into(), None));
+    assert!(config(&edits).is_none());
+    edits.push((jobs::EASYPOST_MODE.into(), None));
+    assert!(config(&edits).unwrap().easypost.is_none());
+    edits.push((
+        jobs::EASYPOST_BASE.into(),
+        Some("https://easypost.example.test/v2"),
+    ));
+    assert!(config(&edits).is_none());
+}
+
+#[test]
+fn only_a_job_that_sends_notifications_comes_with_how_it_sends_email() {
+    let off: Vec<String> = jobs::JOBS
+        .iter()
+        .filter(|job| jobs::sends(job.name()))
+        .flat_map(|job| ["SOCKET", "INTERVAL_MS", "WAKES"].map(|s| jobs::variable(job.name(), s)))
+        .collect();
+    assert_eq!(off.len(), 30);
+    assert!(job_config(&[]).unwrap().ses.is_some());
+
+    // A worker without a provider sends none, and says so.
+    let without = |provider| {
+        let mut edits = jobs::SES.map(|name| (name, None)).to_vec();
+        edits.push((jobs::EMAIL_PROVIDER, provider));
+        edits
+    };
+    assert!(job_config(&without(Some("noop"))).unwrap().ses.is_none());
+    assert!(job_config(&[(jobs::EMAIL_PROVIDER, Some("noop"))]).is_none());
+    for bad in [None, Some(""), Some("local-capture"), Some("amazon-ses")] {
+        assert!(job_config(&without(bad)).is_none(), "{bad:?}");
+    }
+    assert!(job_config(&[(jobs::EMAIL_PROVIDER, None)]).is_none());
+    for name in jobs::SES {
+        for bad in [None, Some("")] {
+            assert!(job_config(&[(name, bad)]).is_none(), "{name} {bad:?}");
+        }
+    }
+
+    // None of it comes without such a job.
+    let off: Vec<_> = off.iter().map(|name| (name.as_str(), None)).collect();
+    let alone = job_config(&[off.clone(), without(None)].concat()).unwrap();
+    assert!(alone.ses.is_none());
+    assert_eq!(alone.jobs.len(), jobs::JOBS.len() - 10);
+    assert!(job_config(&[off.clone(), without(Some("noop"))].concat()).is_none());
+    assert!(job_config(&off).is_none());
+}
+
 /// The retention job binds every context it deletes from. It is refused without
 /// one of them, and the ones nothing else works on are refused without it.
 #[test]
@@ -3070,10 +3356,13 @@ fn a_job_over_several_contexts_binds_and_attests_them_all() {
         .map(|bound| bound.split_once('=').unwrap().0)
         .collect();
     assert_eq!(named, job.contexts().chain(["control"]).collect::<Vec<_>>());
-    // Every context of the host's, in the order its groups and jobs name them.
+    // Every further context of the host's jobs. Catalog, this job's target, is
+    // among them because the decision recovery works there too.
     let mut further: Vec<_> = on.further().unwrap().iter().map(|(c, _)| *c).collect();
     further.sort_unstable();
-    assert_eq!(further, retention::FURTHER);
+    let mut every: Vec<_> = job.contexts().collect();
+    every.sort_unstable();
+    assert_eq!(further, every);
 
     const AUTH: [&str; 4] = [
         "DISCOVERY_CATEGORY_AUTH_URL",
@@ -3100,6 +3389,23 @@ fn the_durable_job_retention_works_on_the_contexts_it_binds() {
     worked.sort_unstable();
     assert_eq!(worked, bound);
     let items: Vec<_> = tasks.iter().map(|task| task.item()).collect();
+    named_apart(&items);
+}
+
+/// The control plane every job has is all this one works on, so it binds no
+/// context for it beyond its schedule's.
+#[test]
+fn the_work_signal_cleanup_works_on_the_control_plane_alone() {
+    let job = jobs::JOBS
+        .iter()
+        .find(|job| job.name() == "work-signals.cleanup")
+        .unwrap();
+    assert_eq!(job.contexts().collect::<Vec<_>>(), ["catalog"]);
+    assert!(work_signals::TASKS.iter().all(|t| t.context == CONTROL));
+    named_apart(&work_signals::TASKS.map(|task| task.item()));
+}
+
+fn named_apart(items: &[String]) {
     for (i, item) in items.iter().enumerate() {
         assert!(!items[..i].contains(item), "{item}");
         let named = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-".contains(c);
@@ -3137,6 +3443,7 @@ fn job_replies_count_what_was_due_ran_and_acted() {
             failed("auth.expired-sessions", Some("57014")),
             failed("pricing.captures", None),
         ],
+        amounts: Vec::new(),
     };
     assert_eq!(
         reply(Ok(Some(done.clone()))),
@@ -3148,6 +3455,21 @@ fn job_replies_count_what_was_due_ran_and_acted() {
         format!("ran 12 2 0{}\n", " a.b=-".repeat(8))
     );
     assert_eq!(reply(Ok(Some(Done::from(JobPass::NotDue)))), "not-due\n");
+
+    // What a pass measured comes last.
+    let mut measured = Done::from(JobPass::Ran {
+        due: 1,
+        ran: 1,
+        acted: 1,
+    });
+    measured.amounts = vec![
+        ("providerAvailableAmount", "248.99".into()),
+        ("driftAmount", "-1.01".into()),
+    ];
+    assert_eq!(
+        reply(Ok(Some(measured))),
+        "ran 1 1 1 providerAvailableAmount:248.99 driftAmount:-1.01\n"
+    );
 }
 
 /// A job has no checkpoint to recover, rebuild or retry a stream from.

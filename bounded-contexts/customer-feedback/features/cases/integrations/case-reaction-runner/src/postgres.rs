@@ -1,6 +1,6 @@
 use crate::{
-    Case, DELIVERY_REPLAY, Decision, Group, OPENING_REPLAY, Report, Stop, fold, record, report,
-    response,
+    Case, DELIVERY_REPLAY, Decision, Delivery, Group, OPENING_REPLAY, Report, Stop, fold, record,
+    report, response,
 };
 pub use chase_sets_projection_runner::postgres::{
     Applied, BlockedStreamRetried, BlockedStreamRetryState, Endpoint, Endpoints, Error, Receipt,
@@ -141,6 +141,27 @@ impl Projection for DeliveryRecording {
                 append(handler, &stream, 0, occurred, vec![event]).await
             }
         }
+    }
+}
+
+/// Whether a follow-up's notification may still be sent, on a transaction of
+/// Customer Feedback's own. Not for a case its page does not have.
+/// `Error::Handler` is what the incumbent's guard throws on, which fails that
+/// delivery alone.
+pub async fn deliverable(
+    handler: &Handler<'_>,
+    case: &str,
+    delivery: Delivery<'_>,
+) -> Result<bool, Error> {
+    let lookup = handler.prepare(CASE_STREAM).await?;
+    let rows = handler.query(&lookup, &[&case]).await?;
+    let Some(row) = rows.first() else {
+        return Ok(false);
+    };
+    let stream: String = row.try_get(0).map_err(|_| Error::State)?;
+    match load(handler, &stream).await?.0 {
+        Some(case) => delivery.allowed(&case).map_err(stopped),
+        None => Ok(false),
     }
 }
 

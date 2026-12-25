@@ -18,6 +18,7 @@ import {
 } from "@chase-sets/postage-labels";
 import {
   channelLabelVoidDigest,
+  givesUpRefusedLabel,
   type ChannelLabelVoidRequest,
   type ClaimedPostageOperation,
   type PostageOperationAuthority,
@@ -1127,7 +1128,10 @@ export function createChannelPostage(deps: Deps) {
         keyDigests: [...digests.keys()],
       })) {
         const [recordId, purchase] = digests.get(operation.key_digest) ?? [];
-        if (recordId && purchase) found.set(recordId, labelVoid(purchase, operation));
+        if (!recordId || !purchase) continue;
+        const stands = labelVoid(purchase, operation);
+        // A test label's refusal says nothing: it never ships, and asking again gives it up.
+        if (stands !== "refused" || purchase.provider_mode === "production") found.set(recordId, stands);
       }
     return found;
   }
@@ -1145,8 +1149,9 @@ export function createChannelPostage(deps: Deps) {
   /**
    * Takes one void as far as the carrier's answer allows. Until the carrier has the request the label
    * is still bought. Once it does, the label is given up, and a real one's postage goes back to the
-   * wallet when the carrier has refunded it. Each step is recorded before the next, so repeating
-   * this never asks for or returns the money twice.
+   * wallet when the carrier has refunded it. A refused label is given up only if the seller agreed to
+   * lose its postage, or it was a test. Each step is recorded before the next, so repeating this never
+   * asks for or returns the money twice.
    */
   async function settleVoid(operation: PostageOperationAuthority) {
     if (!refunds(operation)) return;
@@ -1162,6 +1167,10 @@ export function createChannelPostage(deps: Deps) {
       const refund = await deps.provider!.refundUspsShipment!({ providerShipmentId: request.providerShipmentId });
       const completedAt = now().toISOString();
       if (refund.status === "rejected") {
+        if (claim.status === "reserved" && givesUpRefusedLabel(claim.provider_mode, request)) {
+          await operations.recordVoided({ claim, refused: true, providerResult: refund, now: completedAt });
+          return;
+        }
         await operations.transition({
           claim,
           from: claim.status,
@@ -1883,10 +1892,18 @@ export function createChannelPostage(deps: Deps) {
 
     /**
      * Gives a bought label back to the carrier. It is refused once the package is marked shipped, and
-     * from then on the package cannot be marked shipped unless the carrier refuses. Asking again
-     * continues the same void. The answer may take the carrier a while: `settleVoids` follows it.
+     * from then on the package cannot be marked shipped unless the carrier refuses. With
+     * `withoutRefund` the seller gives the label up even then, and its postage stays paid: it says
+     * nothing about a label the carrier does refund. Asking again continues the same void, or gives up
+     * a label already refused. The answer may take the carrier a while: `settleVoids` follows it.
      */
-    async void(access: PickAccess, context: EventStoreContext, attempt: string, recordId: string) {
+    async void(
+      access: PickAccess,
+      context: EventStoreContext,
+      attempt: string,
+      recordId: string,
+      withoutRefund = false,
+    ) {
       const frozen = await readBatch(postageBatchId(access.accountId, attempt), access, context);
       if (!frozen || frozen === "foreign") return null;
       const pkg = frozen.packages.find((candidate) => candidate.recordId === recordId);
@@ -1903,6 +1920,7 @@ export function createChannelPostage(deps: Deps) {
                   recordIds: pkg.orders.map((order) => order.recordId),
                   orderReferences: pkg.orders.map((order) => order.externalOrderReference),
                   requestedBy: { tenantId: context.tenantId, userId: context.audit.performedByUserId },
+                  ...(withoutRefund ? { withoutRefund } : {}),
                 },
                 now: now().toISOString(),
               })
@@ -1963,6 +1981,8 @@ export function createChannelPostage(deps: Deps) {
         const purchase = purchases.get(pkg.recordId);
         const usable = bought.state === "bought" && !page?.dispatchedAt && bought.void !== "asking";
         const test = bought.providerMode === "test";
+        const refused = bought.void === "refused";
+        const canVoid = usable && (!bought.void || refused) && purchase !== undefined && refunds(purchase);
         const slip: PackageSlip = {
           number: index + 1,
           shipTo: lead.shipTo && printed(lead.shipTo),
@@ -1981,7 +2001,9 @@ export function createChannelPostage(deps: Deps) {
           packingState: page?.packing ?? "awaiting-packing",
           shipped: Boolean(page?.dispatchedAt),
           ...(usable && bought.providerMode === "production" ? { canShip: true } : {}),
-          ...(usable && !bought.void && purchase && refunds(purchase) ? { canVoid: true } : {}),
+          ...(canVoid ? { canVoid } : {}),
+          // USPS refunds no First-Class letter, and a refusal is final.
+          ...(canVoid && !test && (refused || pkg.mailpiece === "letter") ? { voidWithoutRefund: true } : {}),
           ...(bought.void && !page?.dispatchedAt
             ? { void: bought.void, voidNote: [bought.message, bought.nextAction].filter(Boolean).join(" ") }
             : {}),

@@ -3,7 +3,10 @@ use crate::shared::{self, GROUPS, Group, MULTI_GROUPS, MultiGroup, Sources};
 use chase_sets_discovery_category_runner::postgres::{Endpoint, Endpoints, Error};
 use chase_sets_discovery_saved_list_picker_runner::postgres::Endpoints as PickerEndpoints;
 use chase_sets_discovery_search_runner::postgres::Endpoints as SearchEndpoints;
+use chase_sets_easypost::{EasyPost, Mode};
 use chase_sets_projection_runner::postgres::Endpoints as SharedEndpoints;
+use chase_sets_ses_email::{Ses, Settings};
+use chase_sets_stripe::Stripe;
 #[cfg(unix)]
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
@@ -88,6 +91,13 @@ pub struct Config {
     pub shared: Vec<Shared>,
     pub multi: Vec<Multi>,
     pub jobs: Vec<Scheduled>,
+    /// The account the jobs that ask Stripe use: present exactly with one of them.
+    pub stripe: Option<Stripe>,
+    /// The account the jobs that ask EasyPost use: present exactly with one of them.
+    pub easypost: Option<EasyPost>,
+    /// The account the jobs that send notifications email with. None with one of
+    /// them is a worker that sends no email.
+    pub ses: Option<Ses>,
     targets: [Target; 3],
     /// The bindings beyond Catalog, Discovery and control, by context name.
     contexts: Vec<(&'static str, Target)>,
@@ -110,6 +120,11 @@ fn optional_contexts() -> Option<Vec<&'static str>> {
         .chain(multi)
         .flat_map(|replay| [replay.source, replay.target])
         .chain(GROUPS.iter().flat_map(|group| group.further()))
+        .chain(
+            MULTI_GROUPS
+                .iter()
+                .flat_map(|group| group.reads.iter().copied()),
+        )
         .chain(JOBS.iter().flat_map(HostedJob::contexts));
     for context in named {
         if context == "control" {
@@ -139,6 +154,13 @@ fn registry_valid() -> bool {
         shared::valid_name(group.name)
             && !["category", "search", "picker"].contains(&group.name)
             && group.valid()
+            && group.reads.iter().enumerate().all(|(i, context)| {
+                *context != "discovery"
+                    && group.members.iter().all(|member| {
+                        ![member.replay.source, member.replay.target].contains(context)
+                    })
+                    && !group.reads[..i].contains(context)
+            })
             && GROUPS.iter().all(|other| other.name != group.name)
             && MULTI_GROUPS[..i]
                 .iter()
@@ -313,6 +335,48 @@ impl Config {
                 _ => return None,
             }
         }
+        let paid = jobs.iter().any(|j| jobs::PAID.contains(&j.job.name()));
+        let stripe = match (get(jobs::STRIPE_KEY), get(jobs::STRIPE_BASE)) {
+            (Some(key), base) if paid => Some(Stripe::new(&key, base.as_deref())?),
+            (None, None) if !paid => None,
+            _ => return None,
+        };
+        let postal = jobs.iter().any(|j| jobs::POSTAL.contains(&j.job.name()));
+        let easypost =
+            match [jobs::EASYPOST_KEY, jobs::EASYPOST_MODE, jobs::EASYPOST_BASE].map(&get) {
+                [Some(key), Some(mode), base] if postal => {
+                    Some(EasyPost::new(&key, base.as_deref(), Mode::named(&mode)?)?)
+                }
+                [None, None, None] if !postal => None,
+                _ => return None,
+            };
+        let sends = jobs.iter().any(|j| jobs::sends(j.job.name()));
+        let ses = match (get(jobs::EMAIL_PROVIDER).as_deref(), jobs::SES.map(&get)) {
+            (None, settings) if !sends && settings.iter().all(Option::is_none) => None,
+            (Some("noop"), settings) if sends && settings.iter().all(Option::is_none) => None,
+            (
+                Some("amazon-ses"),
+                [
+                    Some(region),
+                    Some(access_key_id),
+                    Some(secret_access_key),
+                    Some(from_email),
+                    Some(configuration_set),
+                    Some(source_arn),
+                ],
+            ) if sends => {
+                let settings = Settings {
+                    region: &region,
+                    access_key_id: &access_key_id,
+                    secret_access_key: &secret_access_key,
+                    from_email: &from_email,
+                    configuration_set: &configuration_set,
+                    source_arn: &source_arn,
+                };
+                Some(Ses::new(settings, None)?)
+            }
+            _ => return None,
+        };
         // Every further socket is a private endpoint of its own.
         let sockets: Vec<&str> = search
             .iter()
@@ -342,7 +406,8 @@ impl Config {
                 multi
                     .iter()
                     .flat_map(|m| m.group.members)
-                    .flat_map(|member| [member.replay.source, member.replay.target]),
+                    .flat_map(|member| [member.replay.source, member.replay.target])
+                    .chain(multi.iter().flat_map(|m| m.group.reads.iter().copied())),
             )
             .chain(jobs.iter().flat_map(|j| j.job.contexts()))
             .collect();
@@ -385,6 +450,9 @@ impl Config {
             shared,
             multi,
             jobs,
+            stripe,
+            easypost,
+            ses,
             targets,
             contexts,
             comment,
@@ -423,8 +491,12 @@ impl Config {
     pub fn further(&self) -> Option<Vec<(&'static str, Endpoint<'_>)>> {
         let mut further: Vec<(&str, Endpoint<'_>)> = Vec::new();
         let groups = self.shared.iter().flat_map(|s| s.group.further());
+        let multi = self
+            .multi
+            .iter()
+            .flat_map(|m| m.group.reads.iter().copied());
         let jobs = self.jobs.iter().flat_map(|j| j.job.further.iter().copied());
-        for context in groups.chain(jobs) {
+        for context in groups.chain(multi).chain(jobs) {
             if !further.iter().any(|(named, _)| *named == context) {
                 let target = self.bound(context)?;
                 further.push((context, target.endpoint(self.comment.as_deref())));
@@ -534,11 +606,13 @@ impl Config {
     }
 
     /// A selected multi-source group's attested binding: each member's source
-    /// in member order, the group's target, then the control plane, each once.
+    /// in member order, the group's target, the further contexts it reads, then
+    /// the control plane, each once.
     pub fn multi_binding(&self, group: &MultiGroup) -> Option<String> {
         self.multi_socket(group.name)?;
         let mut contexts: Vec<&str> = group.members.iter().map(|m| m.replay.source).collect();
         contexts.push(group.members.first()?.replay.target);
+        contexts.extend(group.reads);
         self.attest_all(&contexts)
     }
 

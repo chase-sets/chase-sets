@@ -4,7 +4,7 @@ import type {
   MoneyMovementWebhookEvent,
   ProviderPayoutReadiness,
 } from "@chase-sets/money-movement";
-import { STRIPE_API_VERSION } from "@chase-sets/stripe-config";
+import { STRIPE_API_VERSION, STRIPE_REQUEST_TIMEOUT_MS } from "@chase-sets/stripe-config";
 import { moneyToCents } from "@chase-sets/primitives/money";
 import {
   executeGovernedProviderWrite,
@@ -17,9 +17,9 @@ import {
 } from "@chase-sets/evidence-window-provider-write";
 import {
   ProviderAdapterError,
-  providerFailureCategoryFromHttpStatus,
-  providerFailureCategoryFromText,
+  providerFailureCategory,
   ProviderWebhookError,
+  requestProviderJson,
 } from "@chase-sets/http/provider-errors";
 
 export type StripeConnectMoneyMovementOptions = GovernedProviderWriteOptions &
@@ -173,6 +173,17 @@ type StripeBalanceResponse = Readonly<{
 type StripeTransferResponse = Readonly<{
   id?: string;
   status?: string | null;
+}>;
+
+type StripeReversibleTransferResponse = Readonly<{
+  id?: string;
+  amount?: number;
+  amount_reversed?: number;
+  reversals?: Readonly<{ data?: readonly Readonly<{ id?: string }>[] }> | null;
+}>;
+
+type StripeTransferReversalResponse = Readonly<{
+  id?: string;
 }>;
 
 type StripePayoutResponse = Readonly<{
@@ -651,7 +662,7 @@ function providerFailureCategoryFromStripeError(message: string, status: number,
     return "provider_declined";
   }
 
-  return providerFailureCategoryFromText(classifiedText, providerFailureCategoryFromHttpStatus(status));
+  return providerFailureCategory(classifiedText, status);
 }
 
 function normalizeContactEmail(value: string | null | undefined) {
@@ -707,11 +718,11 @@ export function createStripeConnectMoneyMovementGateway(
       headers.set("Stripe-Account", init.stripeAccount);
     }
 
-    const response = await fetch(`${apiBaseUrl}${path}`, {
+    // Every Stripe Connect request goes through here, so none can wait without a limit.
+    const { response, body } = await requestProviderJson(STRIPE_REQUEST_TIMEOUT_MS, `${apiBaseUrl}${path}`, {
       ...init,
       headers,
     });
-    const body = await response.json().catch(() => null);
 
     if (!response.ok) {
       const stripeError =
@@ -1142,6 +1153,39 @@ export function createStripeConnectMoneyMovementGateway(
         providerTransferReference: transfer.id,
         providerStatus: transfer.status?.trim() || "created",
       };
+    },
+    async reversePlatformTransfer(input) {
+      const amountMinorUnits = moneyToMinorUnits(input.amount);
+      const transferPath = `/v1/transfers/${encodeURIComponent(input.providerTransferReference)}`;
+      const transfer = await stripeRequest<StripeReversibleTransferResponse>(transferPath, { method: "GET" });
+      if (transfer.id?.trim() !== input.providerTransferReference) {
+        throw new Error("Stripe did not return the requested transfer.");
+      }
+      if (transfer.amount !== amountMinorUnits) {
+        throw new Error("Stripe's transfer is for a different amount than the payout.");
+      }
+      if (amountMinorUnits > 0 && (transfer.amount_reversed ?? 0) >= amountMinorUnits) {
+        return { providerReversalReference: transfer.reversals?.data?.[0]?.id?.trim() || transfer.id };
+      }
+
+      const reversal = await stripeRequest<StripeTransferReversalResponse>(`${transferPath}/reversals`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: toFormBody({
+          amount: String(amountMinorUnits),
+          "metadata[payout_id]": input.payoutId,
+          "metadata[account_id]": input.accountId,
+        }),
+        idempotencyKey: input.idempotencyKey,
+      });
+
+      if (!reversal.id?.trim()) {
+        throw new Error("Stripe did not return a transfer reversal id.");
+      }
+
+      return { providerReversalReference: reversal.id };
     },
     async createConnectedAccountPayout(input) {
       const amountMinorUnits = moneyToMinorUnits(input.amount);

@@ -14,12 +14,13 @@
 :where(.table) :where(th) { height: 2.5rem; font-weight: 500; color: var(--foreground); white-space: nowrap; overflow-wrap: normal; }
 .table tr { border-bottom: 1px solid var(--border); transition: background-color .15s; }
 .table > table > tbody > tr:last-child { border-bottom: 0; }
-.table > table > tbody > tr:hover { background: color-mix(in oklab, var(--muted) 50%, transparent); }
+/* Not in the kit: asks for (hover: hover), so a tap leaves no hover style behind, until https://github.com/corten-run/corten/issues/3670 closes. */
+@media (hover: hover) { .table > table > tbody > tr:hover { background: color-mix(in oklab, var(--muted) 50%, transparent); } }
 .table > table > tfoot { font-weight: 500; background: color-mix(in oklab, var(--muted) 50%, transparent); border-top: 1px solid var(--border); }
 .numeric { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; overflow-wrap: normal; }
 /* A sortable header: its link fills the cell; the arrow is a shape, not text. */
 .sorter { display: inline-flex; align-items: center; gap: .25rem; color: inherit; text-decoration: none; }
-.sorter:hover { text-decoration: underline; text-underline-offset: 4px; }
+@media (hover: hover) { .sorter:hover { text-decoration: underline; text-underline-offset: 4px; } }
 .sorter:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 2px; }
 .arrow { display: inline-block; width: .5rem; height: .375rem; background: currentColor; opacity: .35; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
 /* Drawn from the header's aria-sort, which the server writes and a script that sorts in place sets. */

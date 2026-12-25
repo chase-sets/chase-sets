@@ -11,6 +11,7 @@ import {
   decideBlueprint,
   evolveBlueprint,
   initialBlueprintState,
+  onlyMakesFieldsOptional,
   type BlueprintCommand,
   type BlueprintDimensionRule,
   type BlueprintEvent,
@@ -128,7 +129,7 @@ export async function seedBlueprints(
       fieldRules: [
         { fieldId: fields.expansion, required: true },
         { fieldId: fields["release-year"], required: false },
-        { fieldId: fields["pack-count"], required: true },
+        { fieldId: fields["pack-count"], required: false },
       ],
     });
 
@@ -248,7 +249,7 @@ export async function seedMagicBlueprints(
         fieldRules: [
           { fieldId: fields.set, required: true },
           { fieldId: fields["release-year"], required: false },
-          { fieldId: fields["pack-count"], required: true },
+          { fieldId: fields["pack-count"], required: false },
         ],
       });
 
@@ -353,7 +354,7 @@ export async function seedOnePieceBlueprints(
         fieldRules: [
           { fieldId: fields.set, required: true },
           { fieldId: fields["release-year"], required: false },
-          { fieldId: fields["pack-count"], required: true },
+          { fieldId: fields["pack-count"], required: false },
         ],
       });
 
@@ -637,7 +638,11 @@ async function sendSeedCommand(
   const state = runtime.states.get(streamId) ?? persisted?.state ?? initialBlueprintState;
   const kind = persisted?.kind ?? (state.id === null ? "absent" : state.status === "active" ? "active" : "draft");
 
-  if (kind === "active") {
+  // A published blueprint keeps its structure. Only a field that is no longer required reaches environments seeded before.
+  if (
+    kind === "active" &&
+    !(command.type === "SetBlueprintFields" && onlyMakesFieldsOptional(state.fieldRules, command.fieldRules))
+  ) {
     return;
   }
   if (command.type === "CreateBlueprint") {

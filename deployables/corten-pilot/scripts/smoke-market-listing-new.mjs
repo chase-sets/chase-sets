@@ -2,8 +2,8 @@
 // WRITES: each run creates draft listings from the seller's Twilight Masquerade Elite Trainer Box
 // inventory at synthetic prices (970-979 USD), then withdraws every draft it created.
 // - At 390 px nothing scrolls sideways and every control is at least 40 px tall.
-// - With JavaScript: typing in Search catalog finds the item without a page load, and Choose
-//   draws it chosen; choosing the inventory and Preview fees draws the fee preview in place; a
+// - With JavaScript: typing what you sell finds the item without a page load, and Choose
+//   draws it chosen; choosing the stock and Check what you'd get draws what it pays in place; a
 //   file that is not a picture is refused with the form kept as typed; Save as draft with a PNG
 //   goes to the pilot's listing page with `evidenceEvent=upload_completed`, and the API has
 //   the draft with one photo.
@@ -80,9 +80,7 @@ const picture = await (async () => {
 // The layout on a phone.
 {
   const { ctx, page, problems } = await context({ viewport: { width: 390, height: 844 } });
-  const res = await page.goto(
-    `${base}/account/listings/new?inventoryItemId=${ITEM}&priceAmount=${price(0)}&priceCurrencyCode=USD&preview=1`,
-  );
+  const res = await page.goto(`${base}/account/listings/new?inventoryItemId=${ITEM}&priceAmount=${price(0)}&preview=1`);
   check(res?.status() === 200, `the page answers 200 (${res?.status()})`);
   const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   check(wide <= 0, `nothing scrolls sideways at 390 px (${wide})`);
@@ -95,7 +93,7 @@ const picture = await (async () => {
       .map((e) => e.textContent?.trim() || e.getAttribute("name")),
   );
   check(short.length === 0, `every control is at least 40 px tall (${short.join(", ") || "all"})`);
-  check((await main(page)).includes("Listing fee preview"), "the fee preview is drawn on a phone");
+  check((await main(page)).includes("for each one sold, after a"), "what the price pays is drawn on a phone");
   check(problems.length === 0, `no console errors (${problems.join(" | ")})`);
   await ctx.close();
 }
@@ -106,22 +104,21 @@ const picture = await (async () => {
   await page.goto(`${base}/account/listings/new`);
   let loads = 0;
   page.on("load", () => (loads += 1));
-  await page.getByLabel("Search catalog").pressSequentially("twilight masq", { delay: 30 });
+  await page.getByLabel("What are you selling?").pressSequentially("twilight masq", { delay: 30 });
   await page.getByRole("button", { name: "Choose", exact: true }).first().waitFor();
-  check(loads === 0, "typing in Search catalog finds items without a page load");
+  check(loads === 0, "typing what you sell finds items without a page load");
   await page.getByRole("button", { name: "Choose", exact: true }).first().click();
   await page.getByRole("button", { name: "Choose another item" }).waitFor();
   check(loads === 0 && (await main(page)).includes("Twilight Masquerade"), "Choose draws the item chosen, in place");
 
   await page.getByRole("button", { name: "Choose another item" }).click();
-  await page.getByLabel("Search catalog").waitFor();
+  await page.getByLabel("What are you selling?").waitFor();
   await page.goto(`${base}/account/listings/new?inventoryItemId=${ITEM}`);
   loads = 0;
-  await page.getByLabel("Price", { exact: true }).fill(price(1));
-  await page.getByLabel("Price currency code").fill("USD");
-  await page.getByRole("button", { name: "Preview fees" }).click();
-  await page.getByText("Listing fee preview").first().waitFor();
-  check(loads === 0 && (await main(page)).includes(`$${price(1)}`), "Preview fees draws the preview in place");
+  await page.getByLabel("Price in US dollars").fill(price(1));
+  await page.getByRole("button", { name: "Check what you'd get" }).click();
+  await page.getByText("for each one sold, after a").first().waitFor();
+  check(loads === 0 && (await main(page)).includes(`$${price(1)}`), "Check what you'd get answers in place");
 
   // Not a picture: refused, and nothing created.
   await page
@@ -130,7 +127,7 @@ const picture = await (async () => {
   await page.getByRole("button", { name: "Save as draft" }).click();
   await page.getByText("Each photo must be a JPEG, PNG or WebP image.").waitFor();
   check(
-    (await page.getByLabel("Price", { exact: true }).inputValue()) === price(1),
+    (await page.getByLabel("Price in US dollars").inputValue()) === price(1),
     "a file that is not a picture is refused with the form as typed",
   );
   const input = page.locator("input[type=file]");
@@ -171,8 +168,7 @@ const picture = await (async () => {
 {
   const { ctx, page, problems } = await context({ javaScriptEnabled: false });
   await page.goto(`${base}/account/listings/new?inventoryItemId=${ITEM}`);
-  await page.getByLabel("Price", { exact: true }).fill(price(2));
-  await page.getByLabel("Price currency code").fill("USD");
+  await page.getByLabel("Price in US dollars").fill(price(2));
   await page.getByRole("button", { name: "Save as draft" }).click();
   await page.waitForURL(/\/account\/listings\/lst_/, { waitUntil: "commit" });
   created.push(idFrom(page.url()));

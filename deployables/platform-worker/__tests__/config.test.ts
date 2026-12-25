@@ -8,6 +8,7 @@ const envNames = [
   "DATABASE_URL",
   "DEPLOYMENT_ENVIRONMENT",
   "TAX_PROVIDER_BACKED_QUOTES_REQUIRED",
+  "CATALOG_DISPLAY_IDENTITY_RECOMPUTE_ENABLED",
   "PLATFORM_CONTROL_DATABASE_URL",
   "PLATFORM_WORK_SIGNAL_DATABASE_URL",
   "CHASE_SETS_RUNTIME_PROFILE",
@@ -206,6 +207,17 @@ describe("platform worker config", () => {
     expect(loadConfig().channelsConnectorLivenessSweepIntervalMs).toBe(expected);
   });
 
+  it.each([
+    [undefined, 60_000],
+    ["45000", 45_000],
+    ["250", 1_000],
+    ["0", 60_000],
+  ])("configures the work-signal cleanup interval %s as %s", (value, expected) => {
+    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
+    if (value !== undefined) process.env.WORK_SIGNAL_CLEANUP_INTERVAL_MS = value;
+    expect(loadConfig().workSignalCleanupIntervalMs).toBe(expected);
+  });
+
   it("carries the normalized deployment environment into Settlement bootstrap selection", () => {
     process.env.DATABASE_URL = "postgresql://localhost:5432/local";
     process.env.DEPLOYMENT_ENVIRONMENT = "Staging";
@@ -249,6 +261,12 @@ describe("platform worker config", () => {
     expect(loadConfig().taxProviderBackedQuotesRequired).toBe(false);
     process.env.TAX_PROVIDER_BACKED_QUOTES_REQUIRED = "true";
     expect(loadConfig().taxProviderBackedQuotesRequired).toBe(true);
+  });
+  it("keeps the Catalog display identity recompute job off unless switched on", () => {
+    process.env.DATABASE_URL = "postgresql://localhost/chase_sets";
+    expect(loadConfig().catalogDisplayIdentityRecomputeEnabled).toBe(false);
+    process.env.CATALOG_DISPLAY_IDENTITY_RECOMPUTE_ENABLED = "true";
+    expect(loadConfig().catalogDisplayIdentityRecomputeEnabled).toBe(true);
   });
   it("falls back to fake provider adapters outside production", () => {
     process.env.DATABASE_URL = "postgresql://localhost/chase_sets";

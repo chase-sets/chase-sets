@@ -200,8 +200,10 @@ const cortenAdminBrowserPatterns = [
 ];
 // The Corten public browser tests run the kept public browser specs in deployables/corten-pilot/e2e/public
 // against the Corten pilot's public app, which serves production. A change to the pilot's public or platform code, its build inputs, those
-// specs or the dev-system target that boots it can turn them red. The specs import no support modules.
+// specs or the dev-system target that boots it can turn them red. The specs import no support modules. This is
+// the shortest of the three Corten browser jobs, so it also proves a change to the Chromium installer they share.
 const cortenPublicBrowserPatterns = [
+  /^scripts\/playwright-chromium-install\.mjs$/,
   /^deployables\/corten-pilot\/(?:public|platform)\/(?!.*\.md$)/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
@@ -230,6 +232,8 @@ const cortenPilotCheckPatterns = [
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
   // The marketplace's option labels are tested against Catalog's list.
   /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
+  // Its connected agent page is tested to have a sentence for every reason in this list.
+  /^infrastructure\/platform-runtime\/mcp-activity-reasons\.ts$/,
 ];
 // The source-context wake registry is a static aggregate over per-context
 // shard modules plus a shared entry builder. Every member of that file
@@ -283,6 +287,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/channels/features/connection-health/api/connection-health-runner",
   "bounded-contexts/channels/features/connections/read-model/connection-runner",
   "bounded-contexts/channels/features/connector-feed/integrations/market-evidence-erasure-runner",
+  "bounded-contexts/channels/features/ebay-account-deletion/api/receipt-expiry-runner",
   "bounded-contexts/channels/features/ebay-connection/read-model/setup-reconciliation-runner",
   "bounded-contexts/channels/features/listing-composition/integrations/desired-state-runner",
   "bounded-contexts/channels/features/listing-composition/read-model/publication-facts-runner",
@@ -332,8 +337,10 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/fulfillment/features/channel-fulfillment/integrations/order-observation-runner",
   "bounded-contexts/fulfillment/features/channel-fulfillment/integrations/tracking-outcome-runner",
   "bounded-contexts/fulfillment/features/channel-fulfillment/read-model/channel-record-runner",
+  "bounded-contexts/fulfillment/features/return-shipments/api/return-label-runner",
   "bounded-contexts/fulfillment/features/return-shipments/integrations/support/support-return-source-runner",
   "bounded-contexts/fulfillment/features/return-shipments/read-model/return-shipment-runner",
+  "bounded-contexts/fulfillment/features/shipments/api/postage-operation-runner",
   "bounded-contexts/fulfillment/features/shipments/integrations/source/fraud-source-runner",
   "bounded-contexts/fulfillment/features/shipments/integrations/source/group-admission-runner",
   "bounded-contexts/fulfillment/features/shipments/integrations/source/order-source-runner",
@@ -375,6 +382,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/marketplace/features/listings/integrations/supply/account-page-runner",
   "bounded-contexts/marketplace/features/listings/integrations/supply/catalog-item-runner",
   "bounded-contexts/marketplace/features/listings/integrations/supply/inventory-supply-runner",
+  "bounded-contexts/marketplace/features/listings/integrations/supply/listing-stock-runner",
   "bounded-contexts/marketplace/features/listings/read-model/listing-runner",
   "bounded-contexts/marketplace/features/offer-payment-authorization/read-model/offer-payment-authorization-runner",
   "bounded-contexts/marketplace/features/offer-policy/read-model/offer-policy-runner",
@@ -391,6 +399,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/marketplace/features/reviews/read-model/review-hold-runner",
   "bounded-contexts/marketplace/features/reviews/read-model/review-runner",
   "bounded-contexts/marketplace/features/seller-metrics/integrations/source/seller-metrics-runner",
+  "bounded-contexts/notifications/features/notification-center/integrations/dispatch-runner",
   "bounded-contexts/notifications/features/notification-center/integrations/source-events/source-facts-runner",
   "bounded-contexts/ordering/features/orders/integrations/reputation/review-opportunity-runner",
   "bounded-contexts/ordering/features/orders/integrations/money-timeline/money-timeline-runner",
@@ -448,6 +457,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/pricing/features/repricing-policies/read-model/repricing-policy-runner",
   "bounded-contexts/public-presence/features/waitlist/integrations/transactional-email/waitlist-email-runner",
   "bounded-contexts/public-presence/features/waitlist/read-model/waitlist-runner",
+  "bounded-contexts/settlement/features/liability-reconciliation/api/liability-reconciliation-runner",
   "bounded-contexts/settlement/features/payout-readiness/read-model/payout-readiness-runner",
   "bounded-contexts/settlement/features/protection-coverage/integrations/coverage-command-runner",
   "bounded-contexts/settlement/features/protection-coverage/read-model/coverage-runner",
@@ -463,6 +473,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/settlement/features/wallets/read-model/clearance-window-backend",
   "infrastructure/bounded-context-runtime/native",
   "infrastructure/bounded-context-runtime/native-projection-runner",
+  "infrastructure/easypost-postage/native",
   "infrastructure/event-core-postgres/native",
   "infrastructure/event-core-postgres/native-catalog-mirror",
   "infrastructure/event-core-postgres/native-read-model",
@@ -472,6 +483,8 @@ export const categoryHostImageCrates = Object.freeze([
   "infrastructure/platform-policy/native-projection-runner",
   "infrastructure/platform-runtime/native",
   "deployables/platform-worker/native",
+  "infrastructure/ses-email/native",
+  "infrastructure/stripe-connect/native",
 ]);
 // Any file in those crates except build output under a target directory.
 const categoryHostImagePatterns = categoryHostImageCrates.map(
@@ -504,7 +517,6 @@ const schedulerOwnedArtifacts = new Set([
   "scripts/run-workspaces.mjs",
   "scripts/run-workspaces.test.mjs",
   "scripts/workspace-test-duration-hints-v1.json",
-  "scripts/fixtures/workspace-unit-duration-replay-v1.json",
 ]);
 const deploymentScriptPatterns = [
   /^Dockerfile\.corten-(?:app|admin|marketplace|public)(?:\.dockerignore)?$/,

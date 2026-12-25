@@ -269,7 +269,8 @@ const MEMBER_LIMIT = 9;
  * order (its source, subscription, checkpoint, order, events and any stream
  * prefixes), then the handler kind (only a reaction's is named), then any group
  * setting the runner's behavior depends on, then the bindings of each source and
- * the target once, in that order, and the control plane.
+ * the target once, in that order, those of the further contexts its handlers read
+ * and the control plane.
  */
 export function groupHostFingerprint(
   input: Readonly<{
@@ -308,6 +309,16 @@ export function groupHostFingerprint(
   }
   const named = (name: string) => namedDatabase(databases, name);
   const contexts = [...new Set([...members.map((member) => member.sourceContextName), target])];
+  // Each further context is a database of its own beside them, named once.
+  for (const context of binding.furtherContextNames ?? []) {
+    if (
+      !CONTEXT.test(context) ||
+      [...contexts, "discovery", "control"].includes(context) ||
+      !Object.hasOwn(databases, context)
+    )
+      throw unavailable();
+    contexts.push(context);
+  }
   const line =
     [
       "fingerprint v1",
@@ -697,10 +708,18 @@ export function createGroupProjectionSocket(
  * changed something. `not-due` means its interval has not passed since the last
  * claim, by either runtime; `contended` that another worker holds its lease.
  * `failed` names up to eight items that failed without ending the pass, each with
- * the database's SQLSTATE if it gave one.
+ * the database's SQLSTATE if it gave one. `amounts` are up to four the pass measured,
+ * each under a name that ends in `Amount`, for the worker to log.
  */
 export type JobReply =
-  | Readonly<{ kind: "ran"; due: number; ran: number; acted: number; failed?: readonly FailedJobItem[] }>
+  | Readonly<{
+      kind: "ran";
+      due: number;
+      ran: number;
+      acted: number;
+      failed?: readonly FailedJobItem[];
+      amounts?: Readonly<Record<string, string>>;
+    }>
   | Readonly<{ kind: "not-due" | "contended" | "failed" }>;
 
 export type FailedJobItem = Readonly<{ item: string; code: string | null }>;
@@ -712,10 +731,17 @@ export type JobPort = Readonly<{
   run: (fingerprint: string, signal: AbortSignal) => Promise<JobReply>;
 }>;
 
-const JOB_RAN =
-  /^ran (0|[1-9]\d{0,8}) (0|[1-9]\d{0,8}) (0|[1-9]\d{0,8})((?: [a-z][a-z0-9.-]{0,95}=(?:-|[0-9A-Z]{5})){0,8})\n$/u;
-// A pass that names eight failed items.
-const JOB_REPLY_LIMIT = 1024;
+// Why an item failed: the server's SQLSTATE, or the job's own words for it, which can
+// end in a provider's status and error type (`ses-refused-429-TooManyRequestsException`).
+const JOB_FAILURE = "[0-9A-Z]{5}|unrenderable|[a-z]{2,20}(?:-[a-z]{2,20}){1,3}(?:-\\d{3}(?:-[0-9A-Za-z]{1,64})?)?";
+const JOB_RAN = new RegExp(
+  "^ran (0|[1-9]\\d{0,8}) (0|[1-9]\\d{0,8}) (0|[1-9]\\d{0,8})" +
+    `((?: [0-9A-Za-z._-]{1,96}=(?:-|${JOB_FAILURE})){0,8})` +
+    "((?: [a-z][A-Za-z]{0,25}Amount:-?\\d{1,12}\\.\\d{2}){0,4})\n$",
+  "u",
+);
+// The longest pass the pattern admits: eight failed items and four amounts.
+const JOB_REPLY_LIMIT = 2560;
 
 function parseJobReply(frame: string): JobReply {
   if (frame === "not-due\n") return { kind: "not-due" };
@@ -731,8 +757,19 @@ function parseJobReply(frame: string): JobReply {
       const [item, code] = named.split("=") as [string, string];
       return { item, code: code === "-" ? null : code };
     });
+  const amounts = match[5]!
+    .split(" ")
+    .slice(1)
+    .map((named) => named.split(":") as [string, string]);
   if (ran + failed.length > due || acted > ran) throw unavailable();
-  return { kind: "ran", due, ran, acted, ...(failed.length > 0 ? { failed } : {}) };
+  return {
+    kind: "ran",
+    due,
+    ran,
+    acted,
+    ...(failed.length > 0 ? { failed } : {}),
+    ...(amounts.length > 0 ? { amounts: Object.fromEntries(amounts) } : {}),
+  };
 }
 
 /** A client for one scheduled job's socket on the native host; it sends only that job's run verb. */

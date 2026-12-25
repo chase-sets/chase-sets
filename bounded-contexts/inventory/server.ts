@@ -8,6 +8,7 @@ export {
   createStorageLocationAuthority,
   createStorageLocationAuthorityBinding,
 } from "./features/storage-locations/api/authority";
+export { readSoldStockCosts } from "./features/inventory-items/read-model/sold-stock-costs";
 export { createInventoryItemGradedCardAuthority } from "./features/inventory-items/api/graded-card-authority";
 export { createInventoryCurrentItemAuthority } from "./features/inventory-items/api/current-item-authority";
 export {
@@ -96,12 +97,10 @@ export { createInventoryRepresentativeSeedServices } from "./support/seed-suppor
 
 export {
   createInventoryChannelSkuRematchRunners,
-  createInventoryProductResolutionMaintenanceRunners,
   createInventoryJobRunners,
   type InventoryJobRunnerConfig,
 } from "./support/runtime-support/worker-jobs";
 
-export { createInventoryImportProductResolutionMaintenanceEnqueueRunners } from "./support/runtime-support/worker-jobs";
 export {
   createInventoryDurableJobRetentionTasks,
   readInventoryDurableWorkflowStatuses,
