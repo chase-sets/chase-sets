@@ -188,8 +188,10 @@ async function pages({ compare, at }: Bench) {
     let seen = 0;
     for (let page = 1; page <= 20; page += 1) {
       const from: Readonly<Record<Side, string | null>> | null = cursors;
-      const answers = await compare.same(`page ${page} of ${query}`, 200, (side): Ask =>
-        at(`/saved-lists?${query}${from ? `&cursor=${from[other(side)]}` : ""}`, "owner"),
+      const answers = await compare.same(
+        `page ${page} of ${query}`,
+        200,
+        (side): Ask => at(`/saved-lists?${query}${from ? `&cursor=${from[other(side)]}` : ""}`, "owner"),
       );
       if (answers.typescript.status !== 200 || answers.native.status !== 200) break;
       const found = { typescript: pageOf(answers.typescript), native: pageOf(answers.native) };

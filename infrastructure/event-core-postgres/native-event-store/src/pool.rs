@@ -35,7 +35,7 @@ pub enum DbError {
     Unavailable,
     /// The server refused the statement, with its SQLSTATE. It had no effect.
     Refused(String),
-    /// The connection failed. Whether the statement had an effect is unknown.
+    /// The connection failed or the server ended it. Whether the statement had an effect is unknown.
     Lost,
     /// A column does not hold what it is read as.
     Column,
@@ -60,24 +60,14 @@ impl From<tokio_postgres::Error> for DbError {
     }
 }
 
-/// What a failed statement means, by its SQLSTATE. Class 08 is the connection's failure, whoever
-/// reports it, so it says as little about the statement as no code at all.
+/// What a failed statement means, by its SQLSTATE. Class 08 is the connection's failure, and 57P01
+/// to 57P03 are a server ending the session, perhaps after it stored what was asked. Both say as
+/// little about the statement as no code at all.
 fn failure(code: Option<&str>) -> DbError {
     match code {
-        Some(code) if !code.starts_with("08") => DbError::Refused(code.to_owned()),
-        _ => DbError::Lost,
-    }
-}
-
-/// What the answer to a COMMIT means, and what it leaves on the connection. A server that ends the
-/// session (57P01 to 57P03) may have stored the transaction first. Any other refusal ended it.
-fn settled(answer: Result<(), DbError>) -> (Result<(), DbError>, State) {
-    match answer {
-        Err(DbError::Refused(code)) if ["57P01", "57P02", "57P03"].contains(&code.as_str()) => {
-            (Err(DbError::Lost), State::Busy)
-        }
-        Ok(()) | Err(DbError::Refused(_)) => (answer, State::Clear),
-        Err(_) => (answer, State::Busy),
+        None | Some("57P01" | "57P02" | "57P03") => DbError::Lost,
+        Some(code) if code.starts_with("08") => DbError::Lost,
+        Some(code) => DbError::Refused(code.to_owned()),
     }
 }
 
@@ -259,9 +249,11 @@ impl Session {
                 State::Clear,
             )
             .await;
-        let (committed, state) = settled(answer);
-        self.state = state;
-        committed
+        if matches!(answer, Err(DbError::Refused(_))) {
+            // A refused COMMIT ended the transaction.
+            self.state = State::Clear;
+        }
+        answer
     }
 
     pub async fn rollback(&mut self) -> Result<(), DbError> {
@@ -299,44 +291,16 @@ impl Drop for Session {
 mod tests {
     use super::*;
 
-    fn refused(code: &str) -> DbError {
-        DbError::Refused(code.into())
-    }
-
     #[test]
-    fn a_failed_connection_is_lost_whether_or_not_it_has_a_code() {
+    fn a_failed_or_ended_connection_is_lost_whether_or_not_it_has_a_code() {
         assert_eq!(failure(None), DbError::Lost);
-        for code in ["08000", "08003", "08006", "08P01"] {
+        for code in [
+            "08000", "08003", "08006", "08P01", "57P01", "57P02", "57P03",
+        ] {
             assert_eq!(failure(Some(code)), DbError::Lost, "{code}");
         }
-        for code in ["23505", "40001", "57014", "57P01"] {
-            assert_eq!(failure(Some(code)), refused(code));
-        }
-    }
-
-    #[test]
-    fn a_commit_the_server_cut_off_may_have_happened() {
-        for code in ["57P01", "57P02", "57P03"] {
-            assert_eq!(
-                settled(Err(refused(code))),
-                (Err(DbError::Lost), State::Busy),
-                "{code}"
-            );
-        }
-        assert_eq!(
-            settled(Err(DbError::Lost)),
-            (Err(DbError::Lost), State::Busy)
-        );
-    }
-
-    #[test]
-    fn a_refused_commit_did_not_happen_and_leaves_the_connection_clear() {
-        assert_eq!(settled(Ok(())), (Ok(()), State::Clear));
-        for code in ["23505", "40001"] {
-            assert_eq!(
-                settled(Err(refused(code))),
-                (Err(refused(code)), State::Clear)
-            );
+        for code in ["23505", "40001", "57014"] {
+            assert_eq!(failure(Some(code)), DbError::Refused(code.into()));
         }
     }
 }

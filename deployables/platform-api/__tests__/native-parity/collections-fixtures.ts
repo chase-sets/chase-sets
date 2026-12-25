@@ -459,15 +459,17 @@ async function seedLists(collections: PgTransactionalPool) {
     let expectedVersion = (await savedLists.createSavedList({ ...command(), title, description }, context)).savedList
       .version;
     if (contents.length > 0) {
-      const operations = contents.map(({ product, quantity = 1, notes, tags }): SavedListLineOperation => ({
-        operationId: `seed-${lines + 1}`,
-        kind: "add",
-        lineId: id("sll", ++lines),
-        product,
-        trackedQuantity: quantity,
-        ...(notes === undefined ? {} : { privateNotes: notes }),
-        ...(tags === undefined ? {} : { privateTags: tags }),
-      }));
+      const operations = contents.map(
+        ({ product, quantity = 1, notes, tags }): SavedListLineOperation => ({
+          operationId: `seed-${lines + 1}`,
+          kind: "add",
+          lineId: id("sll", ++lines),
+          product,
+          trackedQuantity: quantity,
+          ...(notes === undefined ? {} : { privateNotes: notes }),
+          ...(tags === undefined ? {} : { privateTags: tags }),
+        }),
+      );
       const added = await savedLists.applyLineChanges({ ...command(), expectedVersion, operations }, context);
       const refused = added.receipt.lineResults.filter(({ status }) => status !== "added");
       if (refused.length > 0) throw new Error(`the seed was refused: ${JSON.stringify(refused)}`);

@@ -10,13 +10,28 @@ import { publicHost } from "./hosts";
 
 const lock = [25_511, 1] as const;
 
+const intentWrites = "BEFORE UPDATE ON collections_anonymous_saved_list_intents";
 /** The write that remembers which version of the list a claim adds its line to. */
-const remembered = "NEW.claimed_expected_version IS DISTINCT FROM OLD.claimed_expected_version";
+const remembered = {
+  table: "collections_anonymous_saved_list_intents",
+  on: intentWrites,
+  when: "NEW.claimed_expected_version IS DISTINCT FROM OLD.claimed_expected_version",
+};
+/** The write that stores the line. */
+const added = {
+  table: "event_store_events",
+  on: "BEFORE INSERT ON event_store_events",
+  when: "NEW.event_type = 'collections.saved-list.line-added'",
+};
 /** The last write of a claim. */
-const claimed = "NEW.status = 'claimed'";
+const claimed = {
+  table: "collections_anonymous_saved_list_intents",
+  on: intentWrites,
+  when: "NEW.status = 'claimed'",
+};
 
 /** Lets one write of a claim wait until it is told to go on, or fail. */
-async function trap(pool: PgTransactionalPool, fails: boolean, write: string = claimed) {
+async function trap(pool: PgTransactionalPool, fails: boolean, write: typeof claimed = claimed) {
   await pool.query(`
     CREATE OR REPLACE FUNCTION parity_trap() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
     BEGIN
@@ -24,10 +39,10 @@ async function trap(pool: PgTransactionalPool, fails: boolean, write: string = c
       ${fails ? "RAISE EXCEPTION 'the parity test broke this write';" : ""}
       RETURN NEW;
     END $$;
-    DROP TRIGGER IF EXISTS parity_trap ON collections_anonymous_saved_list_intents;
-    CREATE TRIGGER parity_trap BEFORE UPDATE ON collections_anonymous_saved_list_intents
-      FOR EACH ROW WHEN (${write}) EXECUTE FUNCTION parity_trap()`);
-  return () => pool.query("DROP TRIGGER parity_trap ON collections_anonymous_saved_list_intents");
+    DROP TRIGGER IF EXISTS parity_trap ON ${write.table};
+    CREATE TRIGGER parity_trap ${write.on}
+      FOR EACH ROW WHEN (${write.when}) EXECUTE FUNCTION parity_trap()`);
+  return () => pool.query(`DROP TRIGGER parity_trap ON ${write.table}`);
 }
 
 async function until(what: string, done: () => Promise<boolean>) {
@@ -82,6 +97,7 @@ export async function failures(bench: Bench) {
     [25, "front", claimed],
     [26, "back", claimed],
     [34, "front", remembered],
+    [35, "front", added],
   ] as const) {
     const intent = intentOf(
       await compare.same(`kept before crash ${n}`, 201, keep(bench, guest, { product: plain(n) })),
