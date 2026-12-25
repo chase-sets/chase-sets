@@ -222,15 +222,23 @@ function providerInsuranceMatches(requestedAmount: string, providerAmount: unkno
 
 function validateProviderInsurance(
   requestedAmount: string | null | undefined,
-  providerAmount: unknown,
+  shipment: EasyPostShipment,
   providerMode: PostageProviderMode,
 ) {
-  if (requestedAmount && !providerInsuranceMatches(requestedAmount, providerAmount)) {
-    throw providerCapabilityError(
-      "insurance",
-      "EasyPost did not confirm the requested insurance amount.",
+  if (requestedAmount && !providerInsuranceMatches(requestedAmount, shipment.insurance)) {
+    throw new PostageLabelProviderError({
+      kind: "capability",
+      capability: "insurance",
+      message: "EasyPost did not confirm the requested insurance amount.",
+      providerName: "easypost",
       providerMode,
-    );
+      // The label is bought all the same, so the error names it for its caller to give back.
+      boughtLabel: {
+        providerShipmentId: shipment.id,
+        providerLabelId: shipment.postage_label?.id ?? shipment.id,
+        trackingIdentifier: shipment.tracking_code || null,
+      },
+    });
   }
 }
 
@@ -631,7 +639,7 @@ export function createEasyPostPostageLabelProvider(
         forReturn && !request.insuranceAmount ? refusedBuyCodes : undefined,
       );
 
-      validateProviderInsurance(request.insuranceAmount, purchased.insurance, providerMode);
+      validateProviderInsurance(request.insuranceAmount, purchased, providerMode);
       return mapPurchasedShipment(purchased, selectedRate, providerMode);
     },
     async recoverPurchasedUspsLabel(request) {
@@ -667,7 +675,7 @@ export function createEasyPostPostageLabelProvider(
       if (!shipment?.postage_label) {
         return null;
       }
-      validateProviderInsurance(request.insuranceAmount, shipment.insurance, providerMode);
+      validateProviderInsurance(request.insuranceAmount, shipment, providerMode);
       return mapPurchasedShipment(shipment, shipment.selected_rate ?? null, providerMode);
     },
     async createUspsShipment(request) {

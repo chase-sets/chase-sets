@@ -358,7 +358,16 @@ describe("EasyPost postage adapter", () => {
           ...sampleRequest,
           insuranceAmount: "600.00",
         }),
-      ).rejects.toMatchObject({ name: "postage_provider_capability_failure", capability: "insurance" });
+      ).rejects.toMatchObject({
+        name: "postage_provider_capability_failure",
+        capability: "insurance",
+        // The label it bought, so that it can be given back.
+        boughtLabel: {
+          providerShipmentId: "shp_provider_1",
+          providerLabelId: "pl_1",
+          trackingIdentifier: "940000000000000000",
+        },
+      });
     }
     const uninsuredFetch = vi.fn(async (input: RequestInfo | URL) =>
       String(input).endsWith("/shipments")
@@ -564,7 +573,16 @@ describe("EasyPost postage adapter", () => {
         idempotencyKey: "shipment:shp_1:purchase-usps-label:initial",
         insuranceAmount: "600.00",
       }),
-    ).rejects.toMatchObject({ name: "postage_provider_capability_failure", capability: "insurance" });
+    ).rejects.toMatchObject({
+      name: "postage_provider_capability_failure",
+      capability: "insurance",
+      // The label it bought, so that it can be given back.
+      boughtLabel: {
+        providerShipmentId: "shp_provider_1",
+        providerLabelId: "pl_1",
+        trackingIdentifier: "940000000000000000",
+      },
+    });
   });
 
   it("surfaces EasyPost error messages from failed provider calls", async () => {
