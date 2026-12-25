@@ -2690,6 +2690,11 @@ export const mcpToolCatalog = [
                 type: "integer",
                 description: "Copies to add, from 1 to 10,000.",
               },
+              marketUnitAmount: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description:
+                  "With cost: the market value inventory.preview-stock-cost returned, null when the card has none. A rate of market value needs it on every line; a card with null is added without a cost.",
+              },
             },
           },
         },
@@ -2700,6 +2705,37 @@ export const mcpToolCatalog = [
         acquisitionCostCurrencyCode: {
           type: "string",
           description: "Three-letter ISO-4217 currency code.",
+        },
+        cost: {
+          type: "object",
+          description: "One cost for all the cards: a total to share out, or a rate of each card's market value.",
+          additionalProperties: false,
+          required: ["kind"],
+          properties: {
+            kind: {
+              type: "string",
+              description:
+                "actual for a total that was paid, estimated for a total that is a guess, market-rate-v2 for a rate of market value.",
+              enum: ["actual", "estimated", "market-rate-v2"],
+            },
+            totalAmount: {
+              type: "string",
+              description:
+                "With actual or estimated: what all the cards cost together, in decimal currency format. It is shared by market value when every card has one, otherwise the same for every copy.",
+            },
+            currencyCode: {
+              type: "string",
+              description: "With totalAmount: three-letter ISO-4217 currency code.",
+            },
+            rateBps: {
+              type: "integer",
+              description: "With market-rate-v2: hundredths of a percent of market value, so 7000 is 70%.",
+            },
+            deductionCents: {
+              type: "integer",
+              description: "With market-rate-v2: US cents taken off each copy. Send 0 for a plain percentage.",
+            },
+          },
         },
         idempotencyKey: {
           type: "string",
@@ -3727,6 +3763,190 @@ export const mcpToolCatalog = [
       notes: ["Return only account-scoped data that the actor can already view."],
     },
     expectedUsage: ["Use before creating or updating listings, pricing recommendations, or stock holds."],
+  },
+  {
+    name: "inventory.preview-stock-cost",
+    title: "Preview Stock Cost",
+    description:
+      "Work out what each card costs from one total or a rate of market value, before adding stock. Nothing is added.",
+    availability: "available",
+    serviceId: "inventory",
+    risk: "read",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId", "lines", "cost"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+        lines: {
+          type: "array",
+          description: "1 to 100 cards, as inventory.add-stock takes them.",
+          items: {
+            type: "object",
+            description: "One card and how many copies there are.",
+            additionalProperties: false,
+            required: ["catalogItemId", "selectedOptions", "quantity"],
+            properties: {
+              catalogItemId: {
+                type: "string",
+                description: "Catalog Item identifier.",
+              },
+              selectedOptions: {
+                type: "array",
+                description: "Options from inventory.list-intake-cards.",
+                items: {
+                  type: "object",
+                  description: "One chosen option.",
+                  additionalProperties: false,
+                  required: ["dimensionId", "optionId"],
+                  properties: {
+                    dimensionId: {
+                      type: "string",
+                      description: "Catalog dimension, such as condition.",
+                    },
+                    optionId: {
+                      type: "string",
+                      description: "Chosen option of that dimension.",
+                    },
+                  },
+                },
+              },
+              quantity: {
+                type: "integer",
+                description: "Copies, from 1 to 10,000.",
+              },
+            },
+          },
+        },
+        cost: {
+          type: "object",
+          description: "One cost for all the cards: a total to share out, or a rate of each card's market value.",
+          additionalProperties: false,
+          required: ["kind"],
+          properties: {
+            kind: {
+              type: "string",
+              description:
+                "actual for a total that was paid, estimated for a total that is a guess, market-rate-v2 for a rate of market value.",
+              enum: ["actual", "estimated", "market-rate-v2"],
+            },
+            totalAmount: {
+              type: "string",
+              description:
+                "With actual or estimated: what all the cards cost together, in decimal currency format. It is shared by market value when every card has one, otherwise the same for every copy.",
+            },
+            currencyCode: {
+              type: "string",
+              description: "With totalAmount: three-letter ISO-4217 currency code.",
+            },
+            rateBps: {
+              type: "integer",
+              description: "With market-rate-v2: hundredths of a percent of market value, so 7000 is 70%.",
+            },
+            deductionCents: {
+              type: "integer",
+              description: "With market-rate-v2: US cents taken off each copy. Send 0 for a plain percentage.",
+            },
+          },
+        },
+      },
+    },
+    outputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["accountId", "splitBy", "currencyCode", "lines"],
+      properties: {
+        accountId: {
+          type: "string",
+          description: "Authenticated account scope.",
+        },
+        splitBy: {
+          type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+          description:
+            "How a total is shared out: market-value, or quantity for the same on every copy. Null for a rate of market value.",
+        },
+        currencyCode: {
+          type: "string",
+          description: "Currency of every cost.",
+        },
+        lines: {
+          type: "array",
+          description: "What each line costs, in the order sent.",
+          items: {
+            type: "object",
+            description: "One line.",
+            additionalProperties: false,
+            required: ["catalogItemId", "quantity", "marketUnitAmount", "status", "totalAmount", "units"],
+            properties: {
+              catalogItemId: {
+                type: "string",
+                description: "Catalog Item identifier.",
+              },
+              quantity: {
+                type: "integer",
+                description: "Copies.",
+              },
+              marketUnitAmount: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description:
+                  "Market value of one copy in US dollars, null when it has none. Send it back with the line when adding stock.",
+              },
+              status: {
+                type: "string",
+                description: "Whether the cost was paid, is an estimate, or is not known.",
+                enum: ["actual", "estimated", "unknown"],
+              },
+              totalAmount: {
+                type: ["string", "null"] as unknown as McpNullableJsonSchemaType,
+                description: "Cost of the whole line.",
+              },
+              units: {
+                type: "array",
+                description: "Cost of each copy. Copies differ by a cent when the total does not divide evenly.",
+                items: {
+                  type: "object",
+                  description: "Copies that cost the same.",
+                  additionalProperties: false,
+                  required: ["quantity", "amount"],
+                  properties: {
+                    quantity: {
+                      type: "integer",
+                      description: "Copies.",
+                    },
+                    amount: {
+                      type: "string",
+                      description: "Cost of each.",
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    permissionBoundary: {
+      scope: "account",
+      requiredPermissions: ["inventory.manage"],
+      requiredScopes: ["inventory:write"],
+      accountScoped: true,
+      auditPrincipal: "actor",
+    },
+    guardrails: {
+      confirmation: {
+        required: false,
+      },
+      idempotencyKey: "not-applicable",
+      idempotencyAuthority: "platform",
+      dryRunSupported: false,
+      notes: ["Return only account-scoped data that the actor can already view."],
+    },
+    expectedUsage: [
+      "Use before adding stock with a cost, so the seller can check it. Send the same lines, cost and market values on.",
+    ],
   },
   {
     name: "marketplace.accept-offer",

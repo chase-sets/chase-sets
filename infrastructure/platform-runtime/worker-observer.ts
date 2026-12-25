@@ -80,6 +80,25 @@ export function createWorkerObserver(
   };
 }
 
+/** Also tells `record` how each pass of a projection group that the loop runs starts and ends. */
+export function observeProjectionPasses(
+  observer: WorkerRuntimeObserver,
+  record: (runnerName: string, step: "started" | "completed" | "failed" | "ended") => void,
+): WorkerRuntimeObserver {
+  return {
+    ...observer,
+    holderLifecycle: (event) => {
+      if (event.phase === "run-start") record(event.runnerName, "started");
+      else if (event.phase === "run-end")
+        record(
+          event.runnerName,
+          event.outcome === "success" ? "completed" : event.outcome === "error" ? "failed" : "ended",
+        );
+      observer.holderLifecycle?.(event);
+    },
+  };
+}
+
 function isIdentity(value: unknown): value is string {
   return typeof value === "string" && /^[a-zA-Z0-9._:-]{1,200}$/.test(value);
 }
