@@ -1857,8 +1857,7 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
     });
 
     describe("a void whose answer from the carrier was lost", () => {
-      /** The seller's void the carrier was never heard to answer, minutes later, and what the seller still sees. */
-      async function lostVoid() {
+      async function labelledShipment() {
         const harness = await packedShipment();
         await harness.run(attach);
         await pool.query(
@@ -1869,6 +1868,12 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
            WHERE shipment_id = $1`,
           [shipmentId, label.trackingIdentifier, label.providerShipmentId, label.providerLabelId],
         );
+        return harness;
+      }
+
+      /** The seller's void the carrier was never heard to answer, minutes later, and what the seller still sees. */
+      async function lostVoid() {
+        const harness = await labelledShipment();
         const voidId = await reservedVoid();
         // A step that stamps the void with the database's clock leaves microseconds on it.
         await pool.query(
@@ -2088,7 +2093,7 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
             { shipmentId, sellerAccountId: "acc_seller", mutationAttemptId: "00000000-0000-4000-8000-000000000003" },
             context,
           ),
-        ).rejects.toThrow("Contact support before you use the label.");
+        ).rejects.toThrow("Contact support to void it.");
         expect(provider.refundUspsShipment).not.toHaveBeenCalled();
         expect(provider.voidLabel).not.toHaveBeenCalled();
         expect(await stale()).toEqual([]);
@@ -2099,6 +2104,28 @@ describeDb("Shipment mutation authority (issue #7171)", () => {
           shipment: ["awaiting-label", "voided", "refunded"],
           void: { status: "effect-applied", closed_reason: null, refund: "refunded" },
         });
+      });
+
+      it("gives a repeated void its first answer after the postage account changed, and starts no new one", async () => {
+        const { eventStore, provider, runtime } = await labelledShipment();
+        const request = {
+          shipmentId,
+          sellerAccountId: "acc_seller",
+          mutationAttemptId: "00000000-0000-4000-8000-000000000004",
+        };
+        const first = await runtime.voidLabel(request, context);
+        const live = createFulfillmentShipmentRuntime({
+          eventStore,
+          checkpointStore: {} as never,
+          db: pool,
+          postageLabelProvider: { ...provider, providerMode: "production" } as unknown as PostageLabelProvider,
+        });
+
+        expect(await live.voidLabel(request, context)).toEqual(first);
+        await expect(
+          live.voidLabel({ ...request, mutationAttemptId: "00000000-0000-4000-8000-000000000005" }, context),
+        ).rejects.toThrow("Contact support to void it.");
+        expect(provider.voidLabel).toHaveBeenCalledOnce();
       });
     });
 

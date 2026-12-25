@@ -517,10 +517,15 @@ fn void_unanswered(p: Pilot, s: &ShipmentDetail) -> Option<&'static str> {
     if s.status != "label-attached" || s.label_status != "purchased" {
         return None;
     }
-    let voids = || s.postage_label_operations.iter().filter(|o| o.operation_kind == "void-label");
-    if voids().any(|o| o.status == "ambiguous") {
+    // Newest first: a void from before the last purchase was of an earlier label.
+    let last = s
+        .postage_label_operations
+        .iter()
+        .find(|o| matches!(o.operation_kind.as_str(), "void-label" | "purchase-usps-label"))
+        .filter(|o| o.operation_kind == "void-label")?;
+    if last.status == "ambiguous" {
         Some(p.shipment_refund_checking())
-    } else if voids().any(|o| o.closed_reason.as_deref() == Some("postage-account-changed")) {
+    } else if last.closed_reason.as_deref() == Some("postage-account-changed") {
         Some(p.shipment_refund_account_changed())
     } else {
         None
@@ -1233,20 +1238,31 @@ mod tests {
             status: status.into(),
             ..Default::default()
         };
-        let told = |status: &str, label: &str, operation: PostageOperation| {
+        let told_of = |status: &str, label: &str, operations: Vec<PostageOperation>| {
             let shipment = ShipmentDetail {
                 status: status.into(),
                 label_status: label.into(),
-                postage_label_operations: vec![operation],
+                postage_label_operations: operations,
                 ..Default::default()
             };
             void_unanswered(p, &shipment)
         };
+        let told = |status: &str, label: &str, operation| told_of(status, label, vec![operation]);
         let lost = || operation("void-label", "ambiguous");
         assert_eq!(told("label-attached", "purchased", lost()), Some(p.shipment_refund_checking()));
-        let gone =
-            PostageOperation { closed_reason: Some("postage-account-changed".into()), ..operation("void-label", "failed-safe") };
-        assert_eq!(told("label-attached", "purchased", gone), Some(p.shipment_refund_account_changed()));
+        let gone = || PostageOperation {
+            closed_reason: Some("postage-account-changed".into()),
+            ..operation("void-label", "failed-safe")
+        };
+        assert_eq!(told("label-attached", "purchased", gone()), Some(p.shipment_refund_account_changed()));
+        // The earlier label's void says nothing about the one bought since, listed newest first.
+        let bought = || operation("purchase-usps-label", "effect-applied");
+        assert_eq!(told_of("label-attached", "purchased", vec![bought(), gone(), bought()]), None);
+        let unused = operation("orphan-label-void", "effect-applied");
+        assert_eq!(
+            told_of("label-attached", "purchased", vec![unused, gone(), bought()]),
+            Some(p.shipment_refund_account_changed())
+        );
         // Once the answer is known the shipment's own refund says it.
         assert_eq!(told("awaiting-label", "void-requested", lost()), None);
         assert_eq!(told("label-attached", "purchased", operation("void-label", "effect-applied")), None);

@@ -127,8 +127,10 @@ const refusedBeforeBuying = "refused-before-buying";
 const providerNotPurchased = "provider-not-purchased";
 const postageAccountChanged = "postage-account-changed";
 const unboughtReasons: ReadonlySet<string> = new Set([refusedBeforeBuying, providerNotPurchased]);
+const labelOfAnotherAccount =
+  "We changed postage accounts after this label was bought, so it can't be voided here. Contact support to void it.";
 const voidOfAnotherAccount =
-  "We changed postage accounts after this label was bought, so it can't be voided or its refund checked here. Contact support before you use the label.";
+  "We changed postage accounts after this label was bought, so we can't check its refund here. Contact support before you use the label.";
 const labelNotNeeded = "This shipment no longer needs the label from this purchase. You were not charged for it.";
 const labelUninsured = "label-uninsured";
 const labelUninsuredMessage =
@@ -3229,14 +3231,12 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
         voidedAt: voidRequestedAt,
       });
       // The configured account knows nothing of the label, so its answer would never settle the void.
-      if (
+      const boughtElsewhere =
         shipment.postage_provider_name &&
         shipment.postage_provider_mode &&
         (shipment.postage_provider_name !== postageLabelProvider.providerName ||
-          shipment.postage_provider_mode !== postageLabelProvider.providerMode)
-      ) {
-        throw new FulfillmentDomainError(voidOfAnotherAccount);
-      }
+          shipment.postage_provider_mode !== postageLabelProvider.providerMode);
+      if (boughtElsewhere && !params.mutationAttemptId) throw new FulfillmentDomainError(labelOfAnotherAccount);
       if (params.mutationAttemptId) {
         const tenantId = String(context.tenantId);
         assertCompleteHistoryTenant(loaded.storedEvents, tenantId);
@@ -3246,6 +3246,17 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
           subjectKind: "shipment",
           key: params.mutationAttemptId,
         });
+        // A repeat of a void made before the change still gets that void's answer.
+        const repeated =
+          boughtElsewhere &&
+          (await findPostageOperationByDigest(deps.db, {
+            tenantId,
+            sellerAccountId: params.sellerAccountId,
+            subjectKind: "shipment",
+            subjectId: params.shipmentId,
+            keyDigest,
+          }));
+        if (boughtElsewhere && !repeated) throw new FulfillmentDomainError(labelOfAnotherAccount);
         const targetKey = `void:${params.shipmentId}:${shipment.postage_provider_label_id}`;
         const request = {
           providerShipmentId: shipment.postage_provider_shipment_id,
