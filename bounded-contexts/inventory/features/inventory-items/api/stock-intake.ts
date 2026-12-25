@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import type { InventoryReceiptFact } from "@chase-sets/event-core/public-event-payloads";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
-import { centsToSignedMoneyAmount } from "@chase-sets/primitives/money";
+import { centsToMoneyAmount, MONEY_AMOUNT_MAX_CENTS } from "@chase-sets/primitives/money";
 import type { AccountId, InventoryItemId } from "@chase-sets/primitives/typed-ids";
 import { assert, InventoryDomainError } from "../../../support/runtime-support/common";
 import { getStorageLocation } from "../../storage-locations/read-model/queries";
@@ -69,7 +70,7 @@ export type StockIntakeRequest = Readonly<{
 
 /** What one cost comes to for each line, before anything is added. */
 export type StockIntakeCostPreview = Readonly<{
-  /** How a total is shared out; null for a rate of market value. */
+  /** How a total is shared out, evenly when market values cannot be read; null for a rate of market value. */
   splitBy: "market-value" | "quantity" | null;
   currencyCode: string;
   lines: readonly Readonly<{
@@ -248,25 +249,30 @@ export function createStockIntakeServices(
     previewIntakeCost: async (params) => {
       const cost = parseStockIntakeCost(params.cost);
       const checked = await checkLines(params.lines);
-      const prices = await deps.readStockMarketPrices?.(
-        checked.map(({ catalogItemId, productId }) => ({ catalogItemId, productId })),
-      );
+      const prices = await deps
+        .readStockMarketPrices?.(checked.map(({ catalogItemId, productId }) => ({ catalogItemId, productId })))
+        .catch((error: unknown) => {
+          // A total can be shared evenly without them. A rate has nothing else to go by.
+          if (cost.kind === "market-rate-v2") throw error;
+          console.warn("inventory.stock-intake.market-values-read-failed");
+          return null;
+        });
       const lines = checked.map((line, index) => ({ ...line, marketUnitAmount: prices?.[index] ?? null }));
-      const receiptCosts = stockIntakeReceiptCosts(lines, cost);
+      const receipts = receiptFacts(lines, stockIntakeReceiptCosts(lines, cost));
       return {
         splitBy: cost.kind === "market-rate-v2" ? null : stockIntakeCostBasis(lines),
         currencyCode: cost.kind === "market-rate-v2" ? "USD" : cost.currencyCode,
         lines: lines.map(({ catalogItemId, quantity, marketUnitAmount }, index) => {
-          const { status, totalCents, allocation } = receiptFact(quantity, receiptCosts[index]);
+          const { status, totalCents, allocation } = receipts[index]!;
           return {
             catalogItemId,
             quantity,
             marketUnitAmount,
             status,
-            totalAmount: totalCents === null ? null : centsToSignedMoneyAmount(BigInt(totalCents)),
+            totalAmount: totalCents === null ? null : centsToMoneyAmount(BigInt(totalCents)),
             units: allocation.map((run) => ({
               quantity: run.quantity,
-              amount: centsToSignedMoneyAmount(BigInt(run.unitCents)),
+              amount: centsToMoneyAmount(BigInt(run.unitCents)),
             })),
           };
         }),
@@ -305,7 +311,8 @@ export function createStockIntakeServices(
           throw lineError(error, index, catalogItemId);
         }
       }
-      const receiptCosts = cost && stockIntakeReceiptCosts(checked, cost);
+      const receiptCosts = cost ? stockIntakeReceiptCosts(checked, cost) : unitCost && checked.map(() => unitCost);
+      const receipts = receiptCosts && receiptFacts(checked, receiptCosts);
 
       const existing = await findStockItemsByProduct(
         deps.db,
@@ -327,11 +334,13 @@ export function createStockIntakeServices(
                 quantityDelta: line.quantity,
                 reason: "Counted in",
                 reasonCode: "intake",
-                ...((receiptCost ?? unitCost) ? { receiptCost: receiptCost ?? unitCost } : {}),
+                ...(receiptCost ? { receiptCost } : {}),
               },
               context,
             );
           } else {
+            // Repricing and the inventory list go by the item's own cost: what its dearest copy cost.
+            const dearest = receipts?.[index]?.allocation[0];
             await deps.createItem(
               {
                 accountId,
@@ -340,8 +349,8 @@ export function createStockIntakeServices(
                 selectedOptions: line.selection,
                 storageLocationId,
                 totalQuantity: line.quantity,
-                acquisitionCostAmount: costAmount,
-                acquisitionCostCurrencyCode: costCurrencyCode,
+                acquisitionCostAmount: dearest ? centsToMoneyAmount(BigInt(dearest.unitCents)) : null,
+                acquisitionCostCurrencyCode: dearest ? receipts![index]!.currencyCode : null,
                 ...(receiptCost ? { receiptCost } : {}),
               },
               context,
@@ -361,6 +370,19 @@ export function createStockIntakeServices(
       };
     },
   };
+}
+
+/** What each line's receipt records. The first line whose copies cost more than an amount can hold is named. */
+function receiptFacts(
+  lines: readonly StockIntakeLine[],
+  costs: readonly ReceiptCost[],
+): readonly InventoryReceiptFact[] {
+  return lines.map(({ catalogItemId, quantity }, index) => {
+    const receipt = receiptFact(quantity, costs[index]);
+    if (BigInt(receipt.totalCents ?? 0) <= MONEY_AMOUNT_MAX_CENTS) return receipt;
+    const message = "These copies cost more in total than we can record. Check the cost and the number of copies.";
+    throw new StockIntakeLineError(index, catalogItemId, message);
+  });
 }
 
 /** A refusal names its line; anything else (a lost connection, a concurrent change) stays what it is. */

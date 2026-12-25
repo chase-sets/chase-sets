@@ -30,7 +30,9 @@ fn said(p: Pilot, notice: Option<&Notice>, unsure: &str) -> Option<String> {
     Some(match notice {
         Some(Notice::Count) => p.stock_intake_wrong_count().to_owned(),
         Some(Notice::Nothing) => p.stock_intake_nothing().to_owned(),
-        Some(Notice::TooMany) => p.stock_intake_over_limit().to_owned(),
+        // The same total typed for each part would be recorded for each part.
+        Some(Notice::TooMany(CostBy::Total)) => p.stock_intake_over_limit_total().to_owned(),
+        Some(Notice::TooMany(_)) => p.stock_intake_over_limit().to_owned(),
         Some(Notice::Cost(CostBy::Each)) => p.stock_intake_wrong_cost().to_owned(),
         Some(Notice::Cost(CostBy::Total)) => p.stock_intake_wrong_total().to_owned(),
         Some(Notice::Cost(CostBy::Market)) => p.stock_intake_wrong_percent().to_owned(),

@@ -1,6 +1,6 @@
 import { allocateMoneyByLargestRemainder, moneyToCents, tryMoneyToCents } from "@chase-sets/primitives/money";
 import { assert, closedRequest } from "../../../support/runtime-support/common";
-import { parseReceiptCost, type ReceiptCost } from "./receipt-cost";
+import { marketRateCents, parseReceiptCost, type ReceiptCost } from "./receipt-cost";
 
 /**
  * One cost for all the cards counted in together, in a receipt cost's own terms: a purchase total to share
@@ -46,16 +46,19 @@ export function stockIntakeCostBasis(lines: readonly StockIntakeCostLine[]): "ma
 
 /**
  * What each line's receipt records, in line order. The shares of a total add up to it to the cent. A rate says
- * nothing about a card without a market value, so that card's cost stays unknown.
+ * nothing about a card without a market value, so that card's cost stays unknown. Its deduction takes no more
+ * than the card's share, so no copy costs less than nothing.
  */
 export function stockIntakeReceiptCosts(
   lines: readonly StockIntakeCostLine[],
   cost: StockIntakeCost,
 ): readonly ReceiptCost[] {
   if (cost.kind === "market-rate-v2") {
-    return lines.map(({ marketUnitAmount }) =>
-      marketUnitAmount == null ? { kind: "unknown" } : { ...cost, marketUnitAmount },
-    );
+    return lines.map(({ marketUnitAmount }) => {
+      if (marketUnitAmount == null) return { kind: "unknown" };
+      const share = Number(marketRateCents(marketUnitAmount, cost.rateBps));
+      return { ...cost, marketUnitAmount, deductionCents: Math.min(cost.deductionCents, share) };
+    });
   }
   const byValue = stockIntakeCostBasis(lines) === "market-value";
   const shares = allocateMoneyByLargestRemainder(

@@ -95,6 +95,17 @@ describe("a rate of market value", () => {
     ]);
   });
 
+  it("costs a copy nothing, not less, when the deduction is more than its share", () => {
+    const lines = [
+      { quantity: 3, marketUnitAmount: "1.00" },
+      { quantity: 1, marketUnitAmount: "10.00" },
+    ];
+    expect(facts(lines, { kind: "market-rate-v2", rateBps: 7000, deductionCents: 100 })).toMatchObject([
+      { status: "estimated", totalCents: "0", allocation: [{ quantity: 3, unitCents: "0" }] },
+      { status: "estimated", totalCents: "600", estimate: { rateBps: 7000, deductionCents: 100 } },
+    ]);
+  });
+
   it("leaves the cost of a card without a market value unknown, never zero", () => {
     expect(facts([{ quantity: 2, marketUnitAmount: null }], rate(7000))).toMatchObject([
       { status: "unknown", totalCents: null, allocation: [] },

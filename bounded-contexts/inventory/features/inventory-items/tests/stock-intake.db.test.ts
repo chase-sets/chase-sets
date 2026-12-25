@@ -84,6 +84,14 @@ describeDb("counting many cards in at once", () => {
         )
       ).rows.map((row) => row.receipt);
 
+    const itemCosts = async () =>
+      (
+        await pools.inventory.query<{ amount: string | null; currency: string | null }>(
+          `SELECT payload ->> 'acquisitionCostAmount' AS amount, payload ->> 'acquisitionCostCurrencyCode' AS currency
+           FROM event_store_events WHERE event_type = 'inventory.item.created' ORDER BY global_position`,
+        )
+      ).rows;
+
     it("records every cent of a total once, however often it is sent", async () => {
       const attempt = randomUUID();
       const total = { kind: "actual", currencyCode: "USD", totalAmount: "10.00" } as const;
@@ -101,6 +109,10 @@ describeDb("counting many cards in at once", () => {
           .flatMap((receipt) => receipt.allocation)
           .reduce((cents, run) => cents + run.quantity * Number(run.unitCents), 0),
       ).toBe(1000);
+      expect(await itemCosts()).toEqual([
+        { amount: "1.43", currency: "USD" },
+        { amount: "1.43", currency: "USD" },
+      ]);
     });
 
     it("records a rate of the market value sent as an estimate, and nothing for a card without one", async () => {
@@ -124,6 +136,10 @@ describeDb("counting many cards in at once", () => {
       expect(await receipts()).toMatchObject([
         { status: "estimated", totalCents: "280", estimate: { marketUnitAmount: "2.00", rateBps: 7000 } },
         { status: "unknown", totalCents: null },
+      ]);
+      expect(await itemCosts()).toEqual([
+        { amount: "1.40", currency: "USD" },
+        { amount: null, currency: null },
       ]);
     });
 

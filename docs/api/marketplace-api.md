@@ -156,8 +156,10 @@ The write takes one `storageLocationId`, 1 to 100 `lines` of `catalogItemId`, `s
 
 Instead of a cost per copy, the write takes one `cost` for all the lines:
 
-- `{"kind":"actual","totalAmount":"25.00","currencyCode":"USD"}` shares a total between the lines, and the shares add up to it to the cent. It is shared by market value when every line has one, and otherwise evenly between all copies. `estimated` also takes a total.
-- `{"kind":"market-rate-v2","rateBps":7000,"deductionCents":0}` records 70% of each card's market value as an estimate. Send both numbers. The cost of a card without a market value stays unknown.
+- `{"kind":"actual","totalAmount":"25.00","currencyCode":"USD"}` shares a total between the lines, and the shares add up to it to the cent. It is shared by market value when every line has one, and otherwise, or when market values cannot be read, evenly between all copies. `estimated` also takes a total.
+- `{"kind":"market-rate-v2","rateBps":7000,"deductionCents":0}` records 70% of each card's market value as an estimate. Send both numbers. A deduction larger than a card's share makes its estimate zero. The cost of a card without a market value stays unknown.
+
+A new item keeps what its dearest copy cost as its `acquisitionCostAmount`, which repricing floors use. Adding copies to an existing item records their cost on the receipt and leaves the item's own cost as it was, as with a cost per copy. A line whose copies cost more than 9999999999.99 in total is refused.
 
 Send the same `lines` and `cost` to the cost preview first. It adds nothing, needs `inventory.manage`, and returns each line's `marketUnitAmount`, its total and what each copy costs. A `marketUnitAmount` is the current Market Price in US dollars, or `null` when the card has none that is up to date. Send each one back with its line in the write. The write never looks prices up, so the cost recorded is the one that was shown, even when prices have moved since. A rate needs a `marketUnitAmount` on every line, `null` included.
 

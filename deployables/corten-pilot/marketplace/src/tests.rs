@@ -4097,6 +4097,14 @@ fn stock_intake_api(
         return Some(Json(json!({ "items": items, "total": total, "count": items.len(), "facets": facets })).into_response());
     }
     let path = uri.path().strip_prefix(INTAKE_API)?;
+    let unlucky = |lines: &[Value]| {
+        let index = lines.iter().position(|line| line["quantity"] == 13)?;
+        let error = json!({
+            "code": "stock_intake_line_refused", "message": "Thirteen is unlucky.",
+            "line": { "index": index, "catalogItemId": lines[index]["catalogItemId"] },
+        });
+        Some((StatusCode::BAD_REQUEST, Json(json!({ "error": error }))).into_response())
+    };
     if path == "/cards" {
         let choice = |code: &str, label: &str, on_hand: u64| {
             json!({
@@ -4126,6 +4134,9 @@ fn stock_intake_api(
         }
         let sent: Value = serde_json::from_str(body).unwrap();
         let lines = sent["lines"].as_array().unwrap();
+        if let Some(refused) = unlucky(lines) {
+            return Some(refused);
+        }
         // The share of a total is Inventory's to work out; this one gives its first copy the odd cent.
         let costs: Vec<Value> = lines
             .iter()
@@ -4153,12 +4164,8 @@ fn stock_intake_api(
             "This change was already submitted with other values.",
         ));
     }
-    if let Some(index) = lines.iter().position(|line| line["quantity"] == 13) {
-        let error = json!({
-            "code": "stock_intake_line_refused", "message": "Thirteen is unlucky.",
-            "line": { "index": index, "catalogItemId": lines[index]["catalogItemId"] },
-        });
-        return Some((StatusCode::BAD_REQUEST, Json(json!({ "error": error }))).into_response());
+    if let Some(refused) = unlucky(lines) {
+        return Some(refused);
     }
     stand.applied.lock().unwrap().insert(attempt, ("stock-intake".into(), "draft".into()));
     if session == "intake_lost" {
@@ -33448,7 +33455,8 @@ async fn an_intake_that_cannot_be_sent_adds_nothing_and_keeps_what_was_typed() {
             (&[("1", "10001")], "", "Some counts need fixing."),
             (&[("1", "-1")], "", "Some counts need fixing."),
             (&[("1", "")], "", "Type how many copies you have"),
-            (&many, "", "You can add up to 100 different cards at a time."),
+            (&many, "", "You can add up to 100 different cards at a time. Clear some counts, add these, then do the rest."),
+            (&many, "&cost_by=total&cost=200", "Clear some counts and change the total to what these cards cost."),
             (&[("1", "4")], "&cost=cheap", "Type the cost as a dollar amount"),
             (&[("1", "4")], "&cost_by=total&cost=70%25", "Type the total as a dollar amount"),
             (&[("1", "4")], "&cost_by=total&cost=", "Type the total as a dollar amount"),
@@ -33542,7 +33550,10 @@ async fn one_cost_for_many_cards_is_shown_before_it_is_added() {
 
         // One total, evenly because of the card without a market value, and by value without that card.
         for (rows, how) in [
-            (&[("1", "3"), ("4", "2")][..], "$10.00 shared evenly between all copies, because we don’t have a market value"),
+            (
+                &[("1", "3"), ("4", "2")][..],
+                "$10.00 shared evenly between all copies, because we couldn’t get a market value for every card.",
+            ),
             (&[("1", "3"), ("2", "2")], "$10.00 shared between your cards by market value."),
         ] {
             let form = intake_form(0, rows, "intent=add&cost_by=total&cost=10");
@@ -33556,6 +33567,12 @@ async fn one_cost_for_many_cards_is_shown_before_it_is_added() {
             assert_eq!(sent["cost"], json!({ "kind": "actual", "totalAmount": "10.00", "currencyCode": "USD" }));
             assert_eq!(sent["lines"][0], line("cat_1", 3, json!("1.00")));
         }
+
+        // A cost Inventory refuses names its card.
+        let form = intake_form(0, &[("1", "4"), ("2", "13")], "intent=add&cost_by=market&cost=70");
+        let (status, _, html) = pilot.send(post(ADD, "intake_all", &form, script)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{html}");
+        assert!(text(&html).contains("Nothing was added. Card 2: Thirteen is unlucky."), "{}", text(&html));
 
         // One that cannot be worked out adds nothing and keeps what was typed.
         let form = intake_form(0, &[("1", "4")], "intent=add&cost_by=total&cost=10");

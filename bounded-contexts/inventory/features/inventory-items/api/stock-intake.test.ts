@@ -334,7 +334,30 @@ describe("one cost for all the cards", () => {
       context,
     );
     expect(createItem).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ acquisitionCostAmount: null, receiptCost: { kind: "unknown" } }),
+      expect.objectContaining({
+        acquisitionCostAmount: null,
+        acquisitionCostCurrencyCode: null,
+        receiptCost: { kind: "unknown" },
+      }),
+      context,
+    );
+  });
+
+  it("records what the dearest copy of new stock cost as the item's own cost", async () => {
+    const ofTotal = setup();
+    await ofTotal.services.intakeStock(request([singles], { cost: total }), context);
+    expect(ofTotal.createItem).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        acquisitionCostAmount: "3.34",
+        acquisitionCostCurrencyCode: "USD",
+        receiptCost: total,
+      }),
+      context,
+    );
+    const ofMarket = setup();
+    await ofMarket.services.intakeStock(request([{ ...singles, marketUnitAmount: "2.00" }], { cost: rate }), context);
+    expect(ofMarket.createItem).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ acquisitionCostAmount: "1.40", acquisitionCostCurrencyCode: "USD" }),
       context,
     );
   });
@@ -347,7 +370,7 @@ describe("one cost for all the cards", () => {
       context,
     );
     expect(createItem).toHaveBeenCalledWith(
-      expect.objectContaining({ acquisitionCostAmount: null, receiptCost: { ...total, totalAmount: "6.00" } }),
+      expect.objectContaining({ acquisitionCostAmount: "2.00", receiptCost: { ...total, totalAmount: "6.00" } }),
       context,
     );
   });
@@ -363,6 +386,48 @@ describe("one cost for all the cards", () => {
       message: expect.stringContaining(message),
     });
     expect(createItem).not.toHaveBeenCalled();
+  });
+
+  it("names the card whose copies cost more than can be recorded, before anything is added", async () => {
+    const most = "9999999999.99";
+    const lines = [{ ...box, quantity: 1 }, singles];
+    const refusal = {
+      lineIndex: 1,
+      catalogItemId: "cat_single",
+      message: expect.stringContaining("more in total than we can record"),
+    };
+    const { services, createItem, adjustItem } = setup([], [], { cat_box: "1.00", cat_single: most });
+    await expect(services.previewIntakeCost({ lines, cost: { ...rate, rateBps: 10_000 } })).rejects.toMatchObject(
+      refusal,
+    );
+    for (const params of [
+      request(
+        lines.map((line) => ({ ...line, marketUnitAmount: most })),
+        { cost: { ...rate, rateBps: 10_000 } },
+      ),
+      request(lines, { acquisitionCostAmount: most, acquisitionCostCurrencyCode: "USD" }),
+    ]) {
+      await expect(services.intakeStock(params, context)).rejects.toMatchObject(refusal);
+    }
+    expect(createItem).not.toHaveBeenCalled();
+    expect(adjustItem).not.toHaveBeenCalled();
+  });
+
+  it("still shares a total, evenly, when market values cannot be read, but guesses no rate of them", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { services, readStockMarketPrices } = setup([], [], { cat_box: "20.00", cat_single: "3.00" });
+    const down = new Error("market values are down");
+    readStockMarketPrices.mockRejectedValue(down);
+    expect(await services.previewIntakeCost({ lines: [box, singles], cost: total })).toMatchObject({
+      splitBy: "quantity",
+      lines: [
+        { marketUnitAmount: null, totalAmount: "4.00" },
+        { marketUnitAmount: null, totalAmount: "6.00" },
+      ],
+    });
+    expect(warn).toHaveBeenCalledExactlyOnceWith("inventory.stock-intake.market-values-read-failed");
+    await expect(services.previewIntakeCost({ lines: [box, singles], cost: rate })).rejects.toBe(down);
+    warn.mockRestore();
   });
 
   it("refuses two costs at once", async () => {

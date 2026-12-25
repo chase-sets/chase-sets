@@ -221,8 +221,8 @@ pub enum Notice {
     Count,
     /// No count was typed.
     Nothing,
-    /// More different cards than one form adds.
-    TooMany,
+    /// More different cards than one form adds, and what their cost was typed as.
+    TooMany(CostBy),
     /// The cost typed is not one of its kind.
     Cost(CostBy),
     /// What each card costs could not be worked out.
@@ -649,7 +649,7 @@ async fn command(
     }
     match counted.len() {
         0 => return refused(Notice::Nothing),
-        cards if cards > LINES => return refused(Notice::TooMany),
+        cards if cards > LINES => return refused(Notice::TooMany(CostBy::read(&form.cost_by))),
         _ => {}
     }
     if form.location.is_empty() {
