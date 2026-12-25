@@ -3325,6 +3325,7 @@ describe("delivery-health/v1", () => {
       openMutationCircuitCount: 1,
       rootCauseDistribution: { "staging-dns": 1, unknown: 1 },
       meanTimeToRecoverySeconds: 600,
+      detectionSeconds: { sampleCount: 1, p90: 120 },
     });
     expect(result.record.slis).toContainEqual(
       expect.objectContaining({ id: "open-mutation-circuit", status: "breaching", severity: "p0" }),
@@ -3858,6 +3859,7 @@ describe("ephemeral verification release assurance", () => {
         lane: "production",
         state: scenario === "unknown" ? "unrecognized" : "holding",
         firstObservedAt: "2026-07-16T09:00:00.000Z",
+        thresholdCrossing: { observedAt: "2026-07-16T09:00:00.000Z", detectedAt: "2026-07-16T09:10:00.000Z" },
       }),
     };
     if (scenario === "duplicate-marker") valid.body += valid.body;
@@ -3903,6 +3905,10 @@ describe("ephemeral verification release assurance", () => {
       status: expected,
       value: expected === "insufficient-data" ? null : scenario === "valid" ? 1 : 0,
     });
+    // The same evidence decides whether the time to notice a repeat is known. Without a repeat there is none.
+    const detection = record.slis.find(({ id }) => id === "repeated-failure-detection");
+    expect(detection.status).toBe(scenario === "valid" ? "breaching" : "insufficient-data");
+    if (scenario === "valid") expect(detection).toMatchObject({ value: 600, sample: 1 });
     expect(record.windows.rolling24h.failureSignatures.sourceCount).toBe(0);
     expect(record.completeness.mutationCircuits.status).toBe(expected === "insufficient-data" ? "partial" : "complete");
     expect(markdown.includes("Incomplete mutation-circuit evidence")).toBe(expected === "insufficient-data");
@@ -4241,9 +4247,7 @@ describe("canonical SLI issues", () => {
 // Advisory qualification evidence feeds no target, so only the targets that need the whole report hold.
 function withWholeReportTargetsSuppressed(slis) {
   return slis.map((target) =>
-    ["ephemeral-verification-success", "repeated-failure-detection"].includes(target.id)
-      ? { ...target, status: "insufficient-data" }
-      : target,
+    target.id === "ephemeral-verification-success" ? { ...target, status: "insufficient-data" } : target,
   );
 }
 
@@ -4380,7 +4384,7 @@ function representativeSource() {
         firstObservedAt: iso(180),
         lastObservedAt: iso(120),
         canonicalIssueNumber: 5500,
-        canonicalIssueCreatedAt: iso(118),
+        thresholdCrossing: { observedAt: iso(120), detectedAt: iso(118) },
         observations: [
           { observedAt: iso(180), candidateSha: "a".repeat(40) },
           { observedAt: iso(120), candidateSha: "b".repeat(40) },
