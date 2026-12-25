@@ -647,9 +647,9 @@ describeDb("ordering purchase limits db", () => {
   it.each(["source", "admission", "first append"])("checkout-no-order-failure-releases-limit: %s", async (failure) => {
     await supply("lst_a");
     const store = createPostgresEventStore({ pool: pools.ordering });
-    const failingStore: EventStore = {
+    const failingStore = {
       ...store,
-      appendToStream: async () => {
+      appendToStreamInTransaction: async () => {
         throw new Error("first append failed");
       },
     };
@@ -674,16 +674,16 @@ describeDb("ordering purchase limits db", () => {
     ]);
   });
 
-  it("checkout-partial-order-failure-preserves-source-limit", async () => {
+  it("a later order failure keeps no order and releases every limit", async () => {
     await supply("lst_a");
     await supply("lst_b");
     const store = createPostgresEventStore({ pool: pools.ordering });
     let appends = 0;
-    const failingStore: EventStore = {
+    const failingStore = {
       ...store,
-      appendToStream: async (input) => {
+      appendToStreamInTransaction: async (client: PgQueryable, input: Parameters<EventStore["appendToStream"]>[0]) => {
         if (++appends === 2) throw new Error("later append failed");
-        return store.appendToStream(input);
+        return store.appendToStreamInTransaction(client, input);
       },
     };
     const params = checkout(["lst_a", "lst_b"]);
@@ -691,18 +691,16 @@ describeDb("ordering purchase limits db", () => {
       "later append failed",
     );
     const beforeRetry = await snapshot();
-    expect(beforeRetry.sources).toEqual([expect.objectContaining({ status: "pending", order_ids: expect.any(Array) })]);
-    const claim = await getOrderSourceClaim(pools.ordering, params.sourceType, params.checkoutSessionId);
-    expect(claim?.orderIds).toHaveLength(2);
-    expect(beforeRetry.streams).toEqual([{ stream_id: `ordering.order-${claim!.orderIds[0]}` }]);
-    expect(beforeRetry.claims).toHaveLength(2);
-    expect(beforeRetry.claims.every((row) => row.status === "claimed")).toBe(true);
-    expect(beforeRetry.usage.every((row) => row.day_quantity === 1 && row.customer_account_quantity === 1)).toBe(true);
-    await expect(runtime().createOrdersFromCheckout(params, context)).rejects.toThrow("already in progress");
-    expect(await snapshot()).toEqual(beforeRetry);
+    expect(beforeRetry).toMatchObject({ sources: [], streams: [], claims: [] });
+    expect(beforeRetry.usage.every((row) => row.day_quantity === 0 && row.customer_account_quantity === 0)).toBe(true);
+    const result = await runtime().createOrdersFromCheckout(params, context);
+    expect(result.orderIds).toHaveLength(2);
+    const after = await snapshot();
+    expect(after.streams).toHaveLength(2);
+    expect(after.usage.every((row) => row.day_quantity === 1 && row.customer_account_quantity === 1)).toBe(true);
   });
 
-  it("preserves limits when source completion fails after durable append", async () => {
+  it("recovers when completing the source and compensating it both fail", async () => {
     await supply("lst_a");
     await expect(
       runtime(undefined, failQuery("UPDATE ordering_order_source_claims")).createOrdersFromCheckout(
@@ -710,12 +708,14 @@ describeDb("ordering purchase limits db", () => {
         context,
       ),
     ).rejects.toThrow("injected database failure");
+    // The compensation fails too, so the limit stays claimed until a retry finds the claim old enough.
     const before = await snapshot();
-    expect(before.streams).toHaveLength(1);
+    expect(before.streams).toEqual([]);
     expect(before.claims).toEqual([expect.objectContaining({ status: "claimed" })]);
+    await pools.ordering.query("UPDATE ordering_order_source_claims SET updated_at = now() - interval '1 hour'");
     const result = await runtime().createOrdersFromCheckout(checkout(), context);
     const after = await snapshot();
-    expect(after.streams).toEqual(before.streams);
+    expect(after.streams).toEqual([{ stream_id: `ordering.order-${result.orderIds[0]}` }]);
     expect(after.claims).toEqual(before.claims);
     expect(after.usage).toEqual(before.usage);
     expect(after.sources).toEqual([expect.objectContaining({ status: "created", order_ids: result.orderIds })]);
@@ -739,18 +739,9 @@ describeDb("ordering purchase limits db", () => {
     const resume = new Promise<void>((resolve) => {
       signalResume = resolve;
     });
-    const failingStore: EventStore = {
+    const failingStore = {
       ...store,
-      appendToStream: async () => {
-        if (daysUntilRetry > 0) {
-          // Model the historical attempt in PostgreSQL too: its now() does not follow Vitest's clock.
-          await pools.ordering.query(
-            `UPDATE ordering_listing_purchase_limit_claims SET claimed_at = $1::timestamptz
-             WHERE source_type = 'cart-checkout' AND source_reference_id = 'chk_limit'
-               AND buyer_account_id = $2`,
-            [claimedAt.toISOString(), context.audit.forAccountId],
-          );
-        }
+      appendToStreamInTransaction: async () => {
         signalEntered();
         await resume;
         throw new Error("owned attempt failed");
@@ -759,6 +750,15 @@ describeDb("ordering purchase limits db", () => {
     const pending = runtime(failingStore).createOrdersFromCheckout(checkout(), context);
     const failed = expect(pending).rejects.toThrow("owned attempt failed");
     await entered;
+    if (daysUntilRetry > 0) {
+      // Model the historical attempt in PostgreSQL too: its now() does not follow Vitest's clock.
+      await pools.ordering.query(
+        `UPDATE ordering_listing_purchase_limit_claims SET claimed_at = $1::timestamptz
+         WHERE source_type = 'cart-checkout' AND source_reference_id = 'chk_limit'
+           AND buyer_account_id = $2`,
+        [claimedAt.toISOString(), context.audit.forAccountId],
+      );
+    }
     const owned = (await getOrderSourceClaim(pools.ordering, "cart-checkout", "chk_limit"))!;
     const before = await snapshot();
     expect(before.claims).toEqual([expect.objectContaining({ claimed_day: claimedDay, status: "claimed" })]);

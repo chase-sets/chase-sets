@@ -429,6 +429,7 @@ export function createConnectorFeedRuntime(
     transaction?: PgQueryable,
     remoteRevocation?: "unconfirmed",
   ) {
+    let revokeAfterCommit: Awaited<ReturnType<EbayConnectionServices["disconnectEffect"]>>;
     try {
       const checked = query(input);
       await loadOwned(
@@ -438,13 +439,14 @@ export function createConnectorFeedRuntime(
         checked.accountId,
         checked.connectionId,
       );
-      return await transact(
+      const disconnected = await transact(
         input,
         async (db, state, version) => {
+          revokeAfterCommit = undefined;
           const pairing = await latest(db, input.connectionId);
           if (pairing) await close(db, pairing);
           if (state.status !== "disconnected") {
-            await deps.disconnectEffect?.(db, state, remoteRevocation);
+            revokeAfterCommit = await deps.disconnectEffect?.(db, state, remoteRevocation);
             await withdrawEvidence(db, checked);
           }
           const newEvents = decideChannelConnection(state, { type: "DisconnectChannelConnection" });
@@ -467,6 +469,10 @@ export function createConnectorFeedRuntime(
         true,
         transaction,
       );
+      // Only the caller whose own transaction recorded the disconnect calls the provider, with no
+      // transaction open. A caller's transaction has not committed yet, so nothing is sent for it.
+      if (!transaction) await revokeAfterCommit?.();
+      return disconnected;
     } catch (error) {
       if (error instanceof ConnectorPairingError && error.code === "connection-not-found")
         throw new ChannelConnectionError("connection-not-found");
