@@ -25,7 +25,7 @@ use crate::{
     support::requests::{
         ActionForm, ActionOffer, Activity, ActivityKind, CaseAction, Detail, EffectOffer, Offer, PRIORITIES, QueueScreen,
         REMEDY_KINDS, RESPONSE_TYPES, RETURN_DIRECTIVES, Remedy, RemedyDraft, RemedyEffect, RemedyOffer, RemedyPreview,
-        RemedyWorkflow, Row, STATUSES, attachment_id, countdown, url,
+        RemedyWorkflow, ReturnEnding, Row, STATUSES, attachment_id, countdown, url,
     },
     text::{Pilot, Sup},
     views::toned_by_name,
@@ -111,6 +111,33 @@ fn done(t: Sup, action: &str) -> Option<&'static str> {
 fn when(t: Sup, at: Option<&str>) -> String {
     at.and_then(parse_timestamp)
         .map_or_else(|| t.ops_not_applicable().to_owned(), |at| t.date_time(at, DateStyle::Short, TimeStyle::Short).to_string())
+}
+
+/// Why a return ended, what support can do about it, and what the buyer is told.
+fn return_ending(t: Sup, ending: &ReturnEnding) -> [String; 3] {
+    let by = |at: &str| when(t, Some(at));
+    let reason = match ending.reason.as_str() {
+        "label-failed" => t.ops_return_ended_label_failed().to_owned(),
+        "no-label" => t.ops_return_ended_no_label().to_owned(),
+        "not-shipped" => t.ops_return_ended_not_shipped(&by(&ending.ship_by_deadline_at)).to_string(),
+        _ => t.ops_return_ended_cancelled().to_owned(),
+    };
+    let action = match ending.support_action.as_str() {
+        "propose-refund" => t.ops_return_ended_action_propose_refund(),
+        "finish-proposal" => t.ops_return_ended_action_finish_proposal(),
+        "check-remedy" => t.ops_return_ended_action_check_remedy(),
+        "see-newer-request" => t.ops_return_ended_action_newer_request(),
+        _ => t.ops_return_ended_action_none(),
+    };
+    let next = &ending.next_step;
+    let buyer = match (next.kind.as_str(), &next.report_by) {
+        ("report-again", Some(at)) => t.ops_return_ended_buyer_report_until(&by(at)).to_string(),
+        ("report-again", None) => t.ops_return_ended_buyer_report().to_owned(),
+        ("wait-for-support", _) => t.ops_return_ended_buyer_wait().to_owned(),
+        ("newer-request", _) => t.ops_return_ended_buyer_newer_request().to_owned(),
+        _ => t.ops_return_ended_buyer_ask_support().to_owned(),
+    };
+    [reason, action.to_owned(), buyer]
 }
 
 /// A pill (`Badge`): its words and its tone.
@@ -474,6 +501,26 @@ fn RequestSheet<'a>(
                     <dt>{t.ops_accounts()}</dt>
                     <dd class={Words}>{format!("{} / {}", detail.buyer_account_id, detail.seller_account_id)}</dd>
                 </div>
+                if let Some(ending) = &detail.return_ending {
+                    <div>
+                        <dt>{t.ops_return_ended()}</dt>
+                        <dd>
+                            for words in return_ending(t, ending) {
+                                <p>{words}</p>
+                            }
+                            if let Some(id) = &ending.next_step.support_request_id {
+                                <a
+                                    href={url::Requests {
+                                        queue: screen.filters.at(None, None),
+                                        notice: url::Notice { request_id: Some(id.clone()), ..url::Notice::default() },
+                                    }}
+                                >
+                                    {ending.next_step.display_reference.as_deref().filter(|r| !r.is_empty()).unwrap_or(id)}
+                                </a>
+                            }
+                        </dd>
+                    </div>
+                }
                 if let Some(words) = detail.return_shipping.as_ref().and_then(|r| r.unsettled_label(t)) {
                     <div>
                         <dt>{t.ops_return_label()}</dt>

@@ -33,6 +33,7 @@ import type {
   SupportParticipantPolicy,
 } from "../api/support-flow-projection";
 import type { SupportRequestDetail } from "./contracts";
+import { ReturnEndingStatus, returnEndingTitle } from "./return-ending-status";
 import { formatSupportDateTime, SupportDeadlineCountdown } from "./support-request-presentation";
 
 export type SupportParticipantRole = Exclude<SupportRequesterRole, "support">;
@@ -377,11 +378,15 @@ function timelineItems(request: SupportRequestDetail): TimelineItem[] {
 function ResolutionSummary({ request }: Readonly<{ request: SupportRequestDetail }>) {
   if (!request.resolution) return null;
   const hasRefund = request.resolution.refundAmount !== null;
-  const progress = request.remedy
-    ? t(`support.features.supportRequests.ui.supportRequestDetailPage.resolution.progress.${request.case_presentation}`)
-    : hasRefund
-      ? t("support.features.supportRequests.ui.supportRequestDetailPage.resolution.refundPending")
-      : t("support.features.supportRequests.ui.supportRequestDetailPage.resolution.complete");
+  const progress = request.returnEnding
+    ? t("support.features.supportRequests.ui.returnEnding.refundProgress")
+    : request.remedy
+      ? t(
+          `support.features.supportRequests.ui.supportRequestDetailPage.resolution.progress.${request.case_presentation}`,
+        )
+      : hasRefund
+        ? t("support.features.supportRequests.ui.supportRequestDetailPage.resolution.refundPending")
+        : t("support.features.supportRequests.ui.supportRequestDetailPage.resolution.complete");
 
   return (
     <PageSection title={t("support.features.supportRequests.ui.supportRequestDetailPage.resolution.title")}>
@@ -537,6 +542,12 @@ export function SupportRequestDetailPage({
       {allows("cancel") ? (
         <PageSection title={t("support.features.supportRequests.ui.supportRequestDetailPage.cancel.sectionTitle")}>
           <CancelCaseForm />
+        </PageSection>
+      ) : null}
+
+      {request.returnEnding ? (
+        <PageSection title={returnEndingTitle(request.returnEnding)}>
+          <ReturnEndingStatus request={request} role={viewerRole} />
         </PageSection>
       ) : null}
 

@@ -1077,6 +1077,32 @@ fn support_requests(method: &Method, rest: &str, body: &str, remedies: bool) -> 
                 remedy_offer(offered("req_done:platform-remedy-proposal"), Value::Null, Value::Null, json!([]));
             Json(detail).into_response()
         }
+        // A return that ended without the item: support's own next step, and what the buyer is told.
+        (Method::GET, "/ops/req_ended_propose" | "/ops/req_ended_newer" | "/ops/req_ended_closed") => {
+            let mut detail = row("req_ended", "SUP-1090", "resolved", "normal", None);
+            let (reason, action, next) = match rest {
+                "/ops/req_ended_propose" => ("label-failed", "propose-refund", json!({ "kind": "ask-support", "flowType": "refund-status" })),
+                "/ops/req_ended_newer" => (
+                    "no-label",
+                    "see-newer-request",
+                    json!({ "kind": "newer-request", "supportRequestId": "req_1", "displayReference": "SUP-1042" }),
+                ),
+                _ => (
+                    "not-shipped",
+                    "none",
+                    json!({ "kind": "report-again", "flowType": "product-damaged", "reportBy": "2026-06-05T00:00:00.000Z" }),
+                ),
+            };
+            let more = json!({
+                "buyer_account_id": "acc_buyer", "seller_account_id": "acc_seller",
+                "resolution": { "summary": "Return it.", "refundAmount": "5.00", "resolvedAt": "2026-05-08T09:00:00.000Z" },
+                "return_shipping": { "return_shipment_id": "rsh_9", "status": "expired", "label_status": "failed" },
+                "returnEnding": { "reason": reason, "shipByDeadlineAt": "2026-05-22 00:00:00+00", "nextStep": next, "supportAction": action },
+                "flow": { "allowedResolutions": ["full-refund"] },
+            });
+            detail.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            Json(detail).into_response()
+        }
         (Method::GET, "/ops/req_remedy") => {
             let mut detail = row("req_remedy", "SUP-1077", "resolved", "normal", None);
             let more = json!({
@@ -7652,6 +7678,47 @@ async fn a_requests_sheet_shows_the_case_and_recommends_what_admin_web_would() {
     let (status, _, html) = pilot.send(get("/support/requests?requestId=req_none", Some("support-agent"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(!page_body(&html).contains("<dialog") && html.contains(r#"role="alert""#), "{html}");
+}
+
+#[tokio::test]
+async fn an_ended_return_tells_support_why_what_to_do_and_what_the_buyer_reads() {
+    let pilot = Pilot::new().await;
+    let cases: [(&str, [&str; 3]); 3] = [
+        (
+            "req_ended_propose",
+            [
+                "The return label couldn&#39;t be created, and this return can&#39;t get another one.",
+                "To refund the buyer without a return, propose one under Remedy lifecycle before this case closes.",
+                "The buyer is told to ask support about the refund.",
+            ],
+        ),
+        (
+            "req_ended_newer",
+            [
+                "The return ended before it had a label.",
+                r#"href="/support/requests?requestId=req_1""#,
+                "The buyer is told to follow the newer request.",
+            ],
+        ),
+        (
+            "req_ended_closed",
+            [
+                "The carrier didn&#39;t scan the package by 5/22/2026",
+                "No refund has been sent, and one can&#39;t be started from this case.",
+                "The buyer is told they can report the problem again until 6/5/2026",
+            ],
+        ),
+    ];
+    for (id, words) in cases {
+        let (status, _, html) = pilot.send(get(&format!("/support/requests?requestId={id}"), Some("support-agent"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert!(html.contains("<dt>Return ended</dt>"), "{id}: {html}");
+        for text in words {
+            assert!(html.contains(text), "{id}: {text}: {html}");
+        }
+    }
+    let (_, _, html) = pilot.send(get("/support/requests?requestId=req_done", Some("support-agent"))).await;
+    assert!(!html.contains("Return ended"), "only a return the refund waited for: {html}");
 }
 
 #[tokio::test]
