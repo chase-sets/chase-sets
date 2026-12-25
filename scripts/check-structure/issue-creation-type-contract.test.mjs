@@ -140,7 +140,7 @@ const reviewedSiteContexts = {
   "scripts/release-health-delivery-health.mjs": "eb804a3b550056ac2ddcb4dc981b4e49bfe02679488c697606964c2051b1f6a8",
   "scripts/release-health-flake-digest.mjs": "6186f4bb6c01332fb62dce076a3dcb25e1fd51f341a83dbf49d67bf3401b4629",
   "scripts/release-health-merge-group-failure-signatures.mjs":
-    "94d8aa0fd5530bd5205ba41b1b19db809f3af95113ac2f57e4fb713cc2cb86d1",
+    "f5399b259bd88e76bd482c9b9263289ed5b99b1a4ac5555cec51e2c48e023465",
   "scripts/release-lock-monitor.mjs": "2b383c4870bdeba629901c995aa95cb7aabac8c3ff3b3a097a9157ae3b88a384",
   "scripts/review-cadence-digest.mjs": "078900adf917f1134e1145d7c7a1be86c96733de48db09e2942a6df362ad345d",
   "scripts/roadmap-authority-probe.mjs": "0788fe241a83e2fde60540d0d6727d95d3fcf9cf72cb125aba7083182844412c",
