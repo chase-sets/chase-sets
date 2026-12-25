@@ -13,9 +13,15 @@ pub fn RecordList<'a, C: Render>(id: &'a str, title: &'a str, about: Option<&'a 
             if let Some(about) = about {
                 <p class={About}>{about}</p>
             }
-            <ul class={List}>{children}</ul>
+            <RecordCards>{children}</RecordCards>
         </section>
     }
+}
+
+/// The cards alone, for a part of a page that has a title and more than its cards.
+#[component(css = RecordCard)]
+pub fn RecordCards<C: Render>(children: C) -> impl Render {
+    html! { <ul class={List}>{children}</ul> }
 }
 
 /// One record: its name, its badges beside it, then what the page says and offers about it. One that

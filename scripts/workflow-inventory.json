@@ -4693,6 +4693,15 @@
               "if": null,
               "outputReferences": ["steps.artifact.outputs.artifact-digest", "steps.artifact.outputs.artifact-id"],
               "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event_name == 'schedule' && github.run_attempt == 1 }}",
+              "outputReferences": [],
+              "artifact": null
             }
           ],
           "secretReferences": []
@@ -5684,6 +5693,15 @@
                 "ifNoFilesFound": "error",
                 "runId": null
               }
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event_name == 'schedule' && github.run_attempt == 1 }}",
+              "outputReferences": [],
+              "artifact": null
             }
           ],
           "secretReferences": []
@@ -7827,6 +7845,15 @@
                 "ifNoFilesFound": "error",
                 "runId": null
               }
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event_name == 'schedule' && github.run_attempt == 1 }}",
+              "outputReferences": [],
+              "artifact": null
             }
           ],
           "secretReferences": []
@@ -13448,6 +13475,15 @@
               "if": "${{ contains(needs.*.result, 'failure') }}",
               "outputReferences": [],
               "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Close the recovered alert",
+              "uses": "./.github/actions/report-scheduled-workflow-alert",
+              "run": false,
+              "if": "${{ github.event.schedule == '17 10 * * *' && github.run_attempt == 1 && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.discover-preview-cleanup.outputs.result != 'warning' }}",
+              "outputReferences": ["needs.discover-preview-cleanup.outputs.result"],
+              "artifact": null
             }
           ],
           "secretReferences": []
@@ -14738,7 +14774,7 @@
         {
           "id": "build-corten-pilot-images",
           "name": "Build Corten pilot image (${{ matrix.pilot }})",
-          "needs": ["deployment-contract-preflight", "resolve-release"],
+          "needs": ["resolve-release"],
           "if": "needs.resolve-release.outputs.deployment_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -14836,7 +14872,7 @@
         {
           "id": "build-image",
           "name": "Build Release Image",
-          "needs": ["deployment-contract-preflight", "resolve-release"],
+          "needs": ["resolve-release"],
           "if": "needs.resolve-release.outputs.deployment_required == 'true'",
           "uses": null,
           "runsOn": "ubuntu-latest",
@@ -15950,8 +15986,8 @@
         {
           "id": "deploy-staging",
           "name": "Deploy Staging",
-          "needs": ["build-corten-pilot-images", "build-image", "resolve-release"],
-          "if": "!cancelled() && needs.resolve-release.result == 'success' && needs.build-image.result == 'success' && needs.build-corten-pilot-images.result == 'success' && needs.resolve-release.outputs.deployment_required == 'true' && needs.build-corten-pilot-images.outputs.corten_admin_image != '' && needs.build-corten-pilot-images.outputs.corten_marketplace_image != '' && needs.build-corten-pilot-images.outputs.corten_public_image != ''",
+          "needs": ["build-corten-pilot-images", "build-image", "deployment-contract-preflight", "resolve-release"],
+          "if": "!cancelled() && needs.resolve-release.result == 'success' && needs.deployment-contract-preflight.result == 'success' && needs.build-image.result == 'success' && needs.build-corten-pilot-images.result == 'success' && needs.resolve-release.outputs.deployment_required == 'true' && needs.build-corten-pilot-images.outputs.corten_admin_image != '' && needs.build-corten-pilot-images.outputs.corten_marketplace_image != '' && needs.build-corten-pilot-images.outputs.corten_public_image != ''",
           "uses": null,
           "runsOn": "ubuntu-24.04",
           "timeoutMinutes": 180,
@@ -17866,7 +17902,7 @@
           "if": null,
           "uses": null,
           "runsOn": "ubuntu-latest",
-          "timeoutMinutes": 5,
+          "timeoutMinutes": 130,
           "environment": null,
           "permissions": {
             "actions": "write",
@@ -17902,6 +17938,15 @@
               "run": true,
               "if": "steps.candidate.outputs.admitted == 'true'",
               "outputReferences": ["steps.candidate.outputs.admitted"],
+              "artifact": null
+            },
+            {
+              "id": null,
+              "name": "Let a waiting operator run start first",
+              "uses": null,
+              "run": true,
+              "if": "steps.guard.outcome == 'success'",
+              "outputReferences": [],
               "artifact": null
             },
             {

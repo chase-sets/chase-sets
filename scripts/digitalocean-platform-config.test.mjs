@@ -555,6 +555,8 @@ async function executeAdvisoryPostWindow({
   overlap = false,
   superseded = false,
   capped = false,
+  deployRuns = 0,
+  wholeWindowTotal,
   cancelled = false,
   preempted = false,
   seedFailure = false,
@@ -610,6 +612,24 @@ async function executeAdvisoryPostWindow({
     "platform-staging-reset.yml",
     "platform-staging-rollback-drill.yml",
   ];
+  // Deploy runs spread evenly over the census window, created on whole seconds as GitHub records them. Only the
+  // oldest one touches the evidence window, so a census that stops early cannot find it.
+  const newestDeployRun = Math.floor(Date.now() / 1000) - 3 * 60 * 60;
+  const deployRunSpacing = Math.floor((29 * 24 * 60 * 60) / Math.max(deployRuns, 1));
+  const listedDeployRuns = Array.from({ length: deployRuns }, (_, index) => {
+    const oldest = index === deployRuns - 1;
+    const createdAt = new Date((newestDeployRun - index * deployRunSpacing) * 1000).toISOString();
+    return {
+      id: oldest ? 5200 : 10_000 + index,
+      path: ".github/workflows/platform-production.yml",
+      run_attempt: 1,
+      status: "completed",
+      created_at: createdAt,
+      updated_at: oldest ? new Date().toISOString() : createdAt,
+      run_started_at: oldest ? new Date(Date.now() - 60_000).toISOString() : createdAt,
+    };
+  });
+  let deployCensusRequests = 0;
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const route = `${url.pathname}${url.search}`.replace("/repos/synthetic/chase-sets/", "");
@@ -644,11 +664,29 @@ async function executeAdvisoryPostWindow({
       });
     }
     if (workflow) {
-      const requestedAt = Date.parse(
-        (new URL(request.url ?? "/", "http://127.0.0.1").searchParams.get("created") ?? "").replace(/^>=/u, ""),
-      );
+      const [requestedAt, requestedTo = Number.POSITIVE_INFINITY] = (url.searchParams.get("created") ?? "")
+        .replace(/^>=/u, "")
+        .split("..")
+        .map((instant) => Date.parse(instant));
       if (rerun && Number.isFinite(requestedAt) && requestedAt > Date.now() - 3 * 24 * 60 * 60 * 1000) {
         return send({ total_count: 0, workflow_runs: [] });
+      }
+      if (deployRuns > 0) {
+        if (workflow[1] !== "platform-production.yml") return send({ total_count: 0, workflow_runs: [] });
+        deployCensusRequests += 1;
+        const matching = listedDeployRuns.filter(({ created_at: createdAt }) => {
+          const created = Date.parse(createdAt);
+          return created >= requestedAt && created <= requestedTo;
+        });
+        // GitHub serves 1,000 results of a filtered run listing, then an empty page that reports a total of 0. Its
+        // totals stop at 2,500.
+        const offset = (Number(url.searchParams.get("page") ?? "1") - 1) * 100;
+        if (offset >= 1_000) return send({ total_count: 0, workflow_runs: [] });
+        const total =
+          matching.length === deployRuns && wholeWindowTotal !== undefined
+            ? wholeWindowTotal
+            : Math.min(matching.length, 2_500);
+        return send({ total_count: total, workflow_runs: matching.slice(offset, offset + 100) });
       }
       if (paginated || duplicateIds || shortNonfinalPage) {
         if (workflow[1] !== "platform-production.yml") return send({ total_count: 0, workflow_runs: [] });
@@ -879,7 +917,7 @@ async function executeAdvisoryPostWindow({
           return [line.slice(0, separator), line.slice(separator + 1)];
         }),
     );
-    return { ...result, evidence, outputs };
+    return { ...result, evidence, outputs, deployCensusRequests };
   } finally {
     server.close();
     rmSync(root, { recursive: true, force: true });
@@ -2070,6 +2108,33 @@ describe("Platform Deploy staging recovery", () => {
           evalExpression(expression, selected, needs, { staging_applied: { outputs: rawOutputs } }),
         ]),
     );
+  // Plays a whole run and lists the jobs GitHub starts. Without a status function in its condition, a job
+  // also needs every job before it in the chain to have succeeded, not only the ones it names.
+  const startedJobs = (selected, { deploymentRequired = "true", forced = {} } = {}) => {
+    const outputs = {
+      "resolve-release": { deployment_required: deploymentRequired },
+      "build-corten-pilot-images": cortenReceipts,
+      "deploy-staging": { ...cortenReceipts, ...stagingOutputs(selected, { deployed: "true", applied: "true" }) },
+    };
+    const results = {};
+    const started = [];
+    const direct = (name) => [jobs[name].needs ?? []].flat();
+    const chain = (name) => direct(name).flatMap((id) => [id, ...chain(id)]);
+    const settle = (name) => {
+      if (results[name]) return;
+      direct(name).forEach(settle);
+      const starts =
+        forced[name] !== "skipped" &&
+        admitted(name, selected, results) &&
+        (/\b(?:always|cancelled)\(\)/.test(jobs[name].if) ||
+          chain(name).every((id) => results[id].result === "success"));
+      if (starts) started.push(name);
+      const result = starts ? (forced[name] ?? "success") : "skipped";
+      results[name] = jobResult(result, result === "success" ? outputs[name] : {});
+    };
+    Object.keys(jobs).forEach(settle);
+    return started;
+  };
   const resolve = jobs["resolve-release"];
   const validation = resolve.steps.find((step) => step.name === "Validate staging-only recovery request");
 
@@ -2734,6 +2799,65 @@ describe("Platform Deploy staging recovery", () => {
     const promoted = { ...needs, "deploy-production": jobResult("success") };
     expect(admitted("dispatch-ephemeral-verification", inputs, promoted)).toBe(true);
     expect(admitted("close-resolved-deploy-incidents", inputs, promoted)).toBe(true);
+  });
+
+  const buildJobs = ["build-image", "build-corten-pilot-images"];
+  it.each([
+    {
+      label: "a normal release",
+      jobs: [
+        "resolve-release",
+        "deployment-contract-preflight",
+        ...buildJobs,
+        "deploy-staging",
+        "deploy-production",
+        "dispatch-ephemeral-verification",
+        "close-resolved-deploy-incidents",
+      ],
+    },
+    {
+      label: "a staging recovery",
+      selected: recovery,
+      jobs: ["resolve-release", "deployment-contract-preflight", ...buildJobs, "deploy-staging"],
+    },
+    {
+      label: "a release with nothing to deploy",
+      deploymentRequired: "false",
+      jobs: ["resolve-release", "reconcile-managed-postgres-ca-staging", "reconcile-managed-postgres-ca-production"],
+    },
+    {
+      label: "a marker-only recovery",
+      selected: { ...inputs, reconcile_marker_only: true },
+      jobs: ["reconcile-production-marker"],
+    },
+    // From here on the preflight has not passed: images may build, but nothing may reach an environment.
+    ...["failure", "cancelled"].flatMap((preflight) => [
+      {
+        label: `release, preflight ${preflight}`,
+        preflight,
+        jobs: [
+          "resolve-release",
+          "deployment-contract-preflight",
+          ...buildJobs,
+          "record-staging-release-health",
+          "notify-production-deploy-incident",
+        ],
+      },
+      {
+        label: `recovery, preflight ${preflight}`,
+        selected: recovery,
+        preflight,
+        jobs: ["resolve-release", "deployment-contract-preflight", ...buildJobs, "record-staging-release-health"],
+      },
+    ]),
+    {
+      label: "release, preflight skipped",
+      preflight: "skipped",
+      jobs: ["resolve-release", ...buildJobs, "record-staging-release-health"],
+    },
+  ])("starts exactly the expected jobs: $label", ({ selected = inputs, preflight, deploymentRequired, jobs }) => {
+    const forced = preflight ? { "deployment-contract-preflight": preflight } : {};
+    expect(startedJobs(selected, { deploymentRequired, forced }).sort()).toEqual([...jobs].sort());
   });
 });
 
@@ -7743,6 +7867,9 @@ cat "$GITHUB_OUTPUT"`,
     const capped = await executeAdvisoryPostWindow({ capped: true });
     expect(capped.status).not.toBe(0);
     expect(capped.outputs.freshness_status).toBe("unknown");
+    expect(capped.outputs.freshness_reason).toBe(
+      "advisory post-window authority unknown: GitHub authority census is incomplete for platform-preview-wildcard-tls.yml",
+    );
 
     const paginated = await executeAdvisoryPostWindow({ paginated: true });
     expect(paginated.status).not.toBe(0);
@@ -7756,6 +7883,39 @@ cat "$GITHUB_OUTPUT"`,
     const shortNonfinalPage = await executeAdvisoryPostWindow({ shortNonfinalPage: true });
     expect(shortNonfinalPage.status).not.toBe(0);
     expect(shortNonfinalPage.outputs.freshness_status).toBe("unknown");
+  });
+
+  it.each([
+    ["past GitHub's 1,000 served results", { deployRuns: 1_053 }],
+    ["past GitHub's 2,500 total, which is only a lower bound", { deployRuns: 5_000 }],
+  ])("reads every deploy run in the post-window census %s", async (_, options) => {
+    const census = await executeAdvisoryPostWindow(options);
+    expect(census.status).not.toBe(0);
+    expect(census.outputs.freshness_status, census.stderr).toBe("stale");
+    expect(census.outputs.freshness_reason).toContain("run 5200");
+  });
+
+  it.each([
+    ["fewer runs than the whole window", { deployRuns: 1_053, wholeWindowTotal: 1_054 }],
+    ["more runs than the whole window", { deployRuns: 1_053, wholeWindowTotal: 1_052 }],
+    ["fewer runs than a total at GitHub's limit", { deployRuns: 1_053, wholeWindowTotal: 2_500 }],
+  ])("refuses a post-window census whose halves hold %s", async (_, options) => {
+    const census = await executeAdvisoryPostWindow(options);
+    expect(census.status).not.toBe(0);
+    expect(census.outputs.freshness_status).toBe("unknown");
+    expect(census.outputs.freshness_reason).toBe(
+      "advisory post-window authority unknown: GitHub authority census is incomplete for platform-production.yml",
+    );
+  });
+
+  it("stops a consistent post-window census at its request budget", async () => {
+    const census = await executeAdvisoryPostWindow({ deployRuns: 9_000 });
+    expect(census.status).not.toBe(0);
+    expect(census.outputs.freshness_status).toBe("unknown");
+    expect(census.outputs.freshness_reason).toBe(
+      "advisory post-window authority unknown: GitHub authority census is incomplete for platform-production.yml",
+    );
+    expect(census.deployCensusRequests).toBe(80);
   });
 
   it("executes each post-window guard against the declared YAML environment", async () => {
