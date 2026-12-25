@@ -50,13 +50,13 @@ export function selectBlockedPayoutAttentionRows(
 }
 
 // The shared block_reason is the machine code the API, dashboard and MCP publish.
-// Sellers instead see the labelled failure_reason, else the provider's message as
-// written, else a generic fallback; reconciliation kinds read as their label.
+// Sellers instead see the labelled failure_reason, else a generic fallback, never
+// the provider's own message; reconciliation kinds read as their label.
 function sellerBlockReason(row: PayoutSummaryBlockedPayout, payout: SettlementPayoutRow | undefined) {
   if (row.kind !== "failed") return payoutUnavailableReasonLabel(row.block_reason);
   const failureReason = payout?.failure_reason ?? null;
   if (failureReason !== null) return codedReasonLabel(failureReason);
-  return payout?.provider_failure_message ?? "Payout failed";
+  return "Payout failed";
 }
 
 // Coded reasons read as their Settlement label; human failure text passes through.

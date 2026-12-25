@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveAgentOAuthScopedPermissions, resolveRolePermissions } from "@chase-sets/auth-context";
 import {
   aggregateSellerAttentionQueue,
@@ -96,7 +96,12 @@ const listingItem = (entityId: string) =>
   });
 
 describe("Seller Desk MCP handlers", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("answers a connected agent and leaves out the channel and repricing work it may not read", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const loadChannels = vi.fn(async () => []);
     const loadRepricing = vi.fn(async () => []);
     const { agent, queue } = await callAsAgent([
@@ -116,11 +121,24 @@ describe("Seller Desk MCP handlers", () => {
     expect(loadRepricing).not.toHaveBeenCalled();
     expect(queue.items).toEqual([listingItem("lst_1")]);
     expect(queue.sources).toEqual([
-      { id: "channel-action", status: "unavailable", itemCount: 0, reason: "No permission to view sales channels." },
-      { id: "pricing-repricing", status: "unavailable", itemCount: 0, reason: "No permission to view repricing." },
+      {
+        id: "channel-action",
+        status: "unavailable",
+        itemCount: 0,
+        reason: "No permission to view sales channels.",
+        reasonCode: "permission-required",
+      },
+      {
+        id: "pricing-repricing",
+        status: "unavailable",
+        itemCount: 0,
+        reason: "No permission to view repricing.",
+        reasonCode: "permission-required",
+      },
       { id: "listing-action", status: "available", itemCount: 1 },
     ]);
     expect(queue.degraded).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("returns the 100 most urgent items and counts them all", async () => {
@@ -143,8 +161,10 @@ describe("Seller Desk MCP handlers", () => {
     expect(queue.rollup.bySource["listing-action"]).toBe(150);
   });
 
-  it("does not pass on the error text of a source that failed", async () => {
-    const { queue } = await callAsAgent([
+  it("logs why a source failed and gives the agent only a plain sentence", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { agent, queue } = await callAsAgent([
+      { id: "channel-action", load: async () => [] },
       {
         id: "listing-action",
         load: async () => {
@@ -153,13 +173,23 @@ describe("Seller Desk MCP handlers", () => {
       },
     ]);
 
-    expect(queue.sources).toEqual([
-      {
-        id: "listing-action",
-        status: "unavailable",
-        itemCount: 0,
-        reason: "This could not be read right now. Try again later.",
-      },
+    expect(queue.sources[1]).toEqual({
+      id: "listing-action",
+      status: "unavailable",
+      itemCount: 0,
+      reason: "This could not be read right now. Try again later.",
+      reasonCode: "read-failed",
+    });
+    expect(JSON.stringify(queue)).not.toContain("marketplace_listing_pages");
+    expect(warn.mock.calls).toEqual([
+      [
+        "[marketplace] a seller attention source could not be read for an agent",
+        {
+          sourceId: "listing-action",
+          accountId: agent.accountId,
+          error: 'relation "marketplace_listing_pages" does not exist',
+        },
+      ],
     ]);
   });
 

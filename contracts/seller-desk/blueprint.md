@@ -130,7 +130,7 @@ responses. Each source is independently testable and independently degradable: o
 source degrades with a visible marker rather than blanking the queue (the aggregation slice
 owns that behavior). The MCP tool never loads channel actions without
 `channels.view` or repricing work without `pricing.view`; it reports them as unavailable. It returns
-the first 100 items, and its counts cover all of them.
+the first 100 items; its counts include the rest, but an unavailable source counts as 0.
 
 ## Sequencing
 

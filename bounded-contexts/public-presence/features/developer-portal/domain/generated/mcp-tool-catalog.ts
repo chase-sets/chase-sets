@@ -4600,7 +4600,8 @@ export const mcpToolCatalog = [
   {
     name: "marketplace.get-seller-attention-queue",
     title: "Get Seller Attention Queue",
-    description: "Read the same aggregated, work-ordered attention queue used by the Seller Desk home.",
+    description:
+      "Read the seller's attention queue in the Seller Desk's order. Work the caller has no permission to view is left out, and its source is reported as unavailable.",
     availability: "available",
     serviceId: "marketplace",
     risk: "read",
@@ -4688,7 +4689,8 @@ export const mcpToolCatalog = [
         },
         rollup: {
           type: "object",
-          description: "Counts of all the work, including items past the first 100.",
+          description:
+            "Counts of the work that could be read, including items past the first 100. An unavailable source counts as 0.",
           additionalProperties: true,
           required: ["total", "bySeverity", "bySource"],
           properties: {
@@ -4733,6 +4735,12 @@ export const mcpToolCatalog = [
               reason: {
                 type: "string",
                 description: "Why the source is unavailable.",
+              },
+              reasonCode: {
+                type: "string",
+                description:
+                  "Present when the source is unavailable: the caller has no permission to view it, or reading it failed and can be tried again.",
+                enum: ["permission-required", "read-failed"],
               },
             },
           },
