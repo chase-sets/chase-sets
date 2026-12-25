@@ -805,7 +805,7 @@ const registrationCitationAuthorityRows: readonly RegistrationCitationAuthorityR
     occurrence: {
       policyKey: "privacy-policy",
       sectionId: "data-categories-and-sources",
-      fieldPath: "reviewManifest.productTruthRefs[30]",
+      fieldPath: "reviewManifest.productTruthRefs[31]",
       ref: registrationFieldsRef,
     },
     union: "fields",
@@ -1150,7 +1150,10 @@ const reviewedCitationFenceDigests: Readonly<Record<string, string>> = {
   // and that a waiting order's buyer name and address is kept for up to 90 days. It names TCGplayer as a source and
   // extends the counsel question. Its eight new pilot-evidenced refs move the registration ref from
   // productTruthRefs[22] to [30] with its citation unchanged. C1-C7 normalization is unchanged.
-  [citationFencePaths.privacyPolicy]: "4efa7d733d20aa04025f848400a69f453d70a44a22801513f3c6b645330249e5",
+  // Repinned for #13645: the categories section says what is kept about an eBay order's total, fees and refunds. Its
+  // new pilot-evidenced ref moves the registration ref from productTruthRefs[30] to [31] with its citation
+  // unchanged. C1-C7 normalization is unchanged.
+  [citationFencePaths.privacyPolicy]: "4dfb061bc02d21d70409cf7ebade1281049947035de3a520c5988e7585d77134",
   // Repinned for #11849: the quote function ref follows the same move to 79-105.
   // Repinned after the fee band category lists were deleted: the policy definition ref moved to 138-145 and
   // the quote function ref to 70-94.

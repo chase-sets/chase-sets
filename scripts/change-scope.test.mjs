@@ -221,6 +221,7 @@ function expectedCortenAdminBrowser(changedFiles) {
 
 // Nor the Corten public browser flag.
 const cortenPublicBrowserPaths = [
+  /^scripts\/playwright-chromium-install\.mjs$/,
   /^deployables\/corten-pilot\/(?:public|platform)\/(?!.*\.md$)/,
   /^deployables\/corten-pilot\/Cargo\.(?:toml|lock)$/,
   /^deployables\/corten-pilot\/scripts\/export\.mjs$/,
@@ -244,6 +245,7 @@ const cortenPilotCheckPaths = [
   /^bounded-contexts\/[^/]+\/context\.json$/,
   /^bounded-contexts\/discovery\/features\/item-detail\/domain\/rail-analytics-vocabulary\.json$/,
   /^bounded-contexts\/catalog\/features\/dimensions\/api\/seed\.ts$/,
+  /^infrastructure\/platform-runtime\/mcp-activity-reasons\.ts$/,
 ];
 
 function expectedCortenPilotCheck(changedFiles) {
@@ -1903,7 +1905,6 @@ const schedulerOwnedArtifacts = [
   "scripts/run-workspaces.mjs",
   "scripts/run-workspaces.test.mjs",
   "scripts/workspace-test-duration-hints-v1.json",
-  "scripts/fixtures/workspace-unit-duration-replay-v1.json",
 ];
 
 // Paths that carry the scheduler's filename vocabulary without being members of
@@ -1915,7 +1916,6 @@ const schedulerVocabularyLookalikePaths = [
   "scripts/lib/run-workspaces-support.mjs",
   "scripts/fixtures/run-workspaces-legacy-v1.json",
   "scripts/workspace-test-duration-hints-v2.json",
-  "scripts/fixtures/workspace-unit-duration-replay-v2.json",
 ];
 
 // Captured offline at the base commit refs/remotes/origin/main
@@ -2132,14 +2132,6 @@ const dbTestsOldVersusNewCorpus = [
     baseOutputMap: baseCapturedSchedulerFanoutOutputMap(["scripts/workspace-test-duration-hints-v1.json"]),
   },
   {
-    name: "scheduler-owned artifact scripts/fixtures/workspace-unit-duration-replay-v1.json",
-    changedFiles: ["scripts/fixtures/workspace-unit-duration-replay-v1.json"],
-    baseDbTests: "false",
-    expectedDbTests: "true",
-    changesDbTests: true,
-    baseOutputMap: baseCapturedSchedulerFanoutOutputMap(["scripts/fixtures/workspace-unit-duration-replay-v1.json"]),
-  },
-  {
     name: "documentation-only change",
     changedFiles: ["docs/runbooks/release-process-evolution.md"],
     baseDbTests: "false",
@@ -2269,7 +2261,6 @@ const dbTestsOldVersusNewCorpusCaseNames = [
   "scheduler-owned artifact scripts/run-workspaces.mjs",
   "scheduler-owned artifact scripts/run-workspaces.test.mjs",
   "scheduler-owned artifact scripts/workspace-test-duration-hints-v1.json",
-  "scheduler-owned artifact scripts/fixtures/workspace-unit-duration-replay-v1.json",
   "documentation-only change",
   "workflow-only change",
   "change-scope classifier-only change",
@@ -3798,12 +3789,11 @@ describe("change-scope", () => {
     },
   );
 
-  it("keeps the scheduler-owned artifact set at exactly its four frozen members", () => {
+  it("keeps the scheduler-owned artifact set at exactly its three frozen members", () => {
     expect(schedulerOwnedArtifacts).toEqual([
       "scripts/run-workspaces.mjs",
       "scripts/run-workspaces.test.mjs",
       "scripts/workspace-test-duration-hints-v1.json",
-      "scripts/fixtures/workspace-unit-duration-replay-v1.json",
     ]);
 
     // Membership is proven behaviourally in both directions: every member fans
@@ -5201,6 +5191,14 @@ describe("change-scope", () => {
 
     expect(select(dimensions + "seed.ts")).toBe(true);
     expect(select(dimensions + "route.ts")).toBe(false);
+  });
+
+  it("requires the Corten pilot check when the agent activity reasons change, whose sentences it tests", () => {
+    const runtime = "infrastructure/platform-runtime/";
+    const select = (file) => classifyChanges({ changedFiles: [file], workspaces: [] }).cortenPilotCheckRequired;
+
+    expect(select(runtime + "mcp-activity-reasons.ts")).toBe(true);
+    expect(select(runtime + "mcp-activity-reasons.test.ts")).toBe(false);
   });
 
   it("routes Helm chart changes through ordinary staged deployment without a docker image", () => {

@@ -58,6 +58,7 @@ export function censusInput(profile: "landing" | "proof" | "public", enabled = t
     if (key.endsWith("LaneCount")) Reflect.set(config, key, 2);
   }
   Reflect.set(config, "googleMerchant", { ...config.googleMerchant, syncEnabled: enabled, dryRun: true });
+  Reflect.set(config, "catalogDisplayIdentityRecomputeEnabled", enabled);
   const claims: Array<{ runnerName: string; intervalMs: number }> = [];
   const controlPlane = {
     claimScheduledRunner: vi.fn(async (claim: { runnerName: string; intervalMs: number }) => {
