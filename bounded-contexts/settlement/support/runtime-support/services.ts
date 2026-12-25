@@ -91,8 +91,10 @@ function createMissingMoneyMovementGateway(): MoneyMovementGateway {
     refreshPayoutReadiness: async () => fail(),
     retrievePlatformBalance: async () => fail(),
     transferPlatformBalanceToConnectedAccount: async () => fail(),
+    findPlatformTransferForPayout: async () => fail(),
     reversePlatformTransfer: async () => fail(),
     createConnectedAccountPayout: async () => fail(),
+    findConnectedAccountPayoutForPayout: async () => fail(),
     retrieveConnectedAccountPayout: async () => fail(),
     parseMoneyMovementWebhook: async () => fail(),
   };

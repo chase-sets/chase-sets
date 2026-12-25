@@ -1,14 +1,17 @@
 name: Platform Production Stale Helm Recovery
 
+# The incident itself (issue, Helm revisions, marker, tag and digests) comes from
+# .github/deployment/production-stale-helm-recovery.json, which only a reviewed
+# pull request can open. docs/runbooks/doks-platform-operations.md has the steps.
 on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: Type "recover issue 7504 stale pending upgrade" to confirm the exact bounded recovery.
+        description: Type "recover issue <number> stale <pending status>" for the reviewed incident.
         required: true
         type: string
       incident_reference:
-        description: Must be the canonical issue #7504 URL.
+        description: Must be the URL of the reviewed incident issue.
         required: true
         type: string
 
@@ -27,15 +30,27 @@ jobs:
   refuse-unconfirmed:
     name: Refuse Unconfirmed Production Stale Helm Recovery
     runs-on: ubuntu-latest
-    if: >-
-      inputs.confirm != 'recover issue 7504 stale pending upgrade' ||
-      inputs.incident_reference != 'https://github.com/chase-sets/chase-sets/issues/7504' ||
-      github.ref != 'refs/heads/main'
+    timeout-minutes: 5
+    outputs:
+      issue_number: ${{ steps.incident.outputs.issue_number }}
+      source_revision: ${{ steps.incident.outputs.source_revision }}
+      source_description: ${{ steps.incident.outputs.source_description }}
+      pending_revision: ${{ steps.incident.outputs.pending_revision }}
+      pending_status: ${{ steps.incident.outputs.pending_status }}
+      pending_description: ${{ steps.incident.outputs.pending_description }}
+      marker_commit: ${{ steps.incident.outputs.marker_commit }}
+      release_tag: ${{ steps.incident.outputs.release_tag }}
+      oci_index_digest: ${{ steps.incident.outputs.oci_index_digest }}
+      platform_digest: ${{ steps.incident.outputs.platform_digest }}
     steps:
-      - name: Refuse unconfirmed or non-main recovery
-        run: |
-          echo 'Recovery requires the exact #7504 confirmation, canonical incident URL, and main ref.' >&2
-          exit 1
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Admit only the reviewed and confirmed incident
+        id: incident
+        env:
+          RECOVERY_CONFIRM: ${{ inputs.confirm }}
+          RECOVERY_INCIDENT_REFERENCE: ${{ inputs.incident_reference }}
+        run: node ./scripts/production-stale-helm-recovery-incident.mjs
 
   recover-production-stale-helm-upgrade:
     name: Recover Production Stale Helm Upgrade
@@ -43,21 +58,21 @@ jobs:
     timeout-minutes: 45
     environment: production
     needs: refuse-unconfirmed
-    if: always() && needs.refuse-unconfirmed.result == 'skipped'
     env:
       CHASE_SETS_HELM_RELEASE: chase-sets-platform
       CHASE_SETS_KUBERNETES_NAMESPACE: chase-sets-platform
       CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT: 15m
       PLATFORM_IMAGE_REPOSITORY: chase-sets-platform
-      RECOVERY_ISSUE_NUMBER: "7504"
-      RECOVERY_SOURCE_REVISION: "308"
-      RECOVERY_PENDING_REVISION: "309"
-      RECOVERY_SOURCE_DESCRIPTION: Upgrade complete
-      RECOVERY_PENDING_DESCRIPTION: Preparing upgrade
-      RECOVERY_MARKER_COMMIT: bf75277ae1f199ae8e99c41c672502471ea896a4
-      RECOVERY_RELEASE_TAG: release-20260824153550-bf75277a
-      RECOVERY_OCI_INDEX_DIGEST: sha256:075e96444a9b9bea19a8fdc5bdf99acc26dbbd5c11c99928df9ffa2b25ad949d
-      RECOVERY_PLATFORM_DIGEST: sha256:f6f36cc6313c7a2cacf990fe240d489b331937b7e774e25028320481e3f8e13a
+      RECOVERY_ISSUE_NUMBER: ${{ needs.refuse-unconfirmed.outputs.issue_number }}
+      RECOVERY_SOURCE_REVISION: ${{ needs.refuse-unconfirmed.outputs.source_revision }}
+      RECOVERY_PENDING_REVISION: ${{ needs.refuse-unconfirmed.outputs.pending_revision }}
+      RECOVERY_PENDING_STATUS: ${{ needs.refuse-unconfirmed.outputs.pending_status }}
+      RECOVERY_SOURCE_DESCRIPTION: ${{ needs.refuse-unconfirmed.outputs.source_description }}
+      RECOVERY_PENDING_DESCRIPTION: ${{ needs.refuse-unconfirmed.outputs.pending_description }}
+      RECOVERY_MARKER_COMMIT: ${{ needs.refuse-unconfirmed.outputs.marker_commit }}
+      RECOVERY_RELEASE_TAG: ${{ needs.refuse-unconfirmed.outputs.release_tag }}
+      RECOVERY_OCI_INDEX_DIGEST: ${{ needs.refuse-unconfirmed.outputs.oci_index_digest }}
+      RECOVERY_PLATFORM_DIGEST: ${{ needs.refuse-unconfirmed.outputs.platform_digest }}
       GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -97,7 +112,7 @@ jobs:
           git fetch origin production --tags
           marker_commit="$(git rev-parse origin/production)"
           if [ "$marker_commit" != "$RECOVERY_MARKER_COMMIT" ]; then
-            echo "Production marker moved from the exact #7504 baseline." >&2
+            echo "Production marker moved from the reviewed incident." >&2
             exit 1
           fi
           tag_commit="$(git rev-list -n 1 "$RECOVERY_RELEASE_TAG")"
@@ -160,14 +175,14 @@ jobs:
           set -euo pipefail
           registry_name="$(doctl registry get --format Name --no-header 2>/dev/null | tr -d '[:space:]')"
           if [ "$registry_name" != "chase-sets" ]; then
-            echo "Production registry moved from the exact #7504 baseline." >&2
+            echo "Production registry is not the reviewed chase-sets registry." >&2
             exit 1
           fi
           doctl registry login --expiry-seconds 3600
           image_ref="registry.digitalocean.com/${registry_name}/${PLATFORM_IMAGE_REPOSITORY}:${RECOVERY_RELEASE_TAG}"
           index_digest="$(docker buildx imagetools inspect "$image_ref" --format '{{.Manifest.Digest}}')"
           if [ "$index_digest" != "$RECOVERY_OCI_INDEX_DIGEST" ]; then
-            echo "Production release tag OCI index moved from the exact #7504 baseline." >&2
+            echo "Production release tag OCI index moved from the reviewed incident." >&2
             exit 1
           fi
           index_path="${RUNNER_TEMP}/production-stale-recovery-index.json"
@@ -189,6 +204,7 @@ jobs:
             --timeout "$CHASE_SETS_KUBERNETES_ROLLOUT_TIMEOUT" \
             --revision "$RECOVERY_SOURCE_REVISION" \
             --pending-revision "$RECOVERY_PENDING_REVISION" \
+            --pending-status "$RECOVERY_PENDING_STATUS" \
             --source-description "$RECOVERY_SOURCE_DESCRIPTION" \
             --pending-description "$RECOVERY_PENDING_DESCRIPTION" \
             --issue-number "$RECOVERY_ISSUE_NUMBER" \
@@ -196,6 +212,7 @@ jobs:
             --repository "$PLATFORM_IMAGE_REPOSITORY" \
             --tag "$RECOVERY_MARKER_COMMIT" \
             --digest "$RECOVERY_OCI_INDEX_DIGEST" \
+            --platform-digest "$RECOVERY_PLATFORM_DIGEST" \
             --index-manifest "$RECOVERY_INDEX_PATH" \
             --platform linux/amd64 \
             --last-known-good-commit "$RECOVERY_MARKER_COMMIT" \

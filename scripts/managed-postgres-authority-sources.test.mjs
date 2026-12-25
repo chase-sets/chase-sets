@@ -1252,7 +1252,7 @@ const productionMarkerRecoveryDelta = [
 const registryGarbageCollectionGateCredentialDelta = [
   [".github/workflows/platform-pr.yml", "preview-deploy-smoke", "name:Build and push platform image#9"],
   [".github/workflows/platform-production.yml", "build-image", "name:Build release image#5"],
-  [".github/workflows/platform-production.yml", "build-image", "name:Push release image#8"],
+  [".github/workflows/platform-production.yml", "build-image", "name:Push release image#7"],
   [".github/workflows/platform-production.yml", "deploy-production", "name:Mark production release#53"],
   [
     ".github/workflows/platform-production.yml",
