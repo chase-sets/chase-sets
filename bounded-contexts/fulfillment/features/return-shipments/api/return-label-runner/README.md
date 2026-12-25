@@ -35,6 +35,9 @@ account with `chase_sets_easypost::keep` before the first pass.
   in custody by then. The incumbent refuses any, and settles on its next pass. If the
   parcel is in custody, neither records the void: the operation stays pending although
   the refund was asked for, and the return is no longer one to expire.
+- A shipment that EasyPost lists under the purchase's key but without an id is
+  `carrier-unreadable` and looked for again. The incumbent takes one that shows no label
+  as not bought.
 - An answer that cannot be read asks for no refund. The incumbent goes on to ask.
 - A refund that failed is stored with one general sentence. The incumbent stores what
   the carrier said, which can repeat an address.
