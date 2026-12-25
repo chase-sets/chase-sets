@@ -189,7 +189,7 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "function attemptFor(",
             "function assertExpectedListingVersion(",
-            0xf28b_adb2_a38b_19cb,
+            0xf4e5_4e63_0a87_adf1,
         ),
         (
             runtime,

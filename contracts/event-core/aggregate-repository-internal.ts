@@ -91,7 +91,7 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
             input: Parameters<NonNullable<AggregateRepository<State, Event>["scheduleSnapshot"]>>[0],
           ) => {
             if (
-              input.version - (input.snapshotVersion ?? 0) < snapshots.everyNEvents ||
+              input.version - (input.loaded.snapshotVersion ?? 0) < snapshots.everyNEvents ||
               savingStreamIds.has(input.streamId)
             ) {
               return;

@@ -54,8 +54,8 @@ export type AggregateRepositorySnapshotConfig<State> = Readonly<{
 
 export type ScheduleAggregateSnapshotInput<State> = Readonly<{
   streamId: string;
-  /** `LoadedAggregate.snapshotVersion` of the load the command decided from. */
-  snapshotVersion: number | undefined;
+  /** The load the command decided from. */
+  loaded: Readonly<{ snapshotVersion?: number }>;
   version: number;
   state: State;
 }>;
