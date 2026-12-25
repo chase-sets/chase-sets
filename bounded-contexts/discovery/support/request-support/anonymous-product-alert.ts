@@ -1,29 +1,9 @@
+import { parseCookieHeader } from "@chase-sets/auth-context";
 import { serializeCookie } from "@chase-sets/http/cookies";
 import { createId } from "@chase-sets/primitives/typed-ids";
 
 export const DISCOVERY_ANONYMOUS_PRODUCT_ALERT_COOKIE_NAME = "chase_sets_anonymous_product_alerts";
 const THIRTY_DAYS_SECONDS = 60 * 60 * 24 * 30;
-
-function parseCookieHeader(cookieHeader: string | null) {
-  if (!cookieHeader) {
-    return new Map<string, string>();
-  }
-
-  return new Map(
-    cookieHeader
-      .split(";")
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .map((part) => {
-        const separatorIndex = part.indexOf("=");
-        if (separatorIndex < 0) {
-          return [part, ""];
-        }
-
-        return [part.slice(0, separatorIndex), decodeURIComponent(part.slice(separatorIndex + 1))];
-      }),
-  );
-}
 
 export function readAnonymousProductAlertOwnerId(request: Request) {
   const value =
