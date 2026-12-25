@@ -17,10 +17,11 @@ import type { PayoutReadinessServices } from "../../payout-readiness/api/runtime
 import type { MoneyMovementGateway } from "@chase-sets/money-movement";
 import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { moneyStatusDetails } from "@chase-sets/http/money-status";
-import { ProviderAdapterError } from "@chase-sets/http/provider-errors";
+import { ProviderAdapterError, ProviderTimeoutError } from "@chase-sets/http/provider-errors";
 import { SettlementDomainError } from "../../../support/runtime-support/common";
 import type { SettlementPayoutBoundsPolicyValue, SettlementPayoutFeePolicyValue } from "../domain/payout-policy";
 import type { SettlementOperationsRecorder } from "./operations";
+import { payoutReconciliationErrorCode } from "./payout-primitives";
 
 function createCheckpointStore(): ProjectionCheckpointStore {
   const checkpoints = new Map<string, GlobalPosition>();
@@ -5906,7 +5907,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
 
       await expect(reconcile(harness)).resolves.toMatchObject({
         reconciled: 0,
-        errors: [{ payoutId, message: "No such payout." }],
+        errors: [{ payoutId, message: "No such payout.", code: "provider:unknown:404" }],
       });
 
       expect(reviews(harness.takeEffects(payoutId))).toEqual([]);
@@ -5986,10 +5987,22 @@ describe("payout relocation preserves ordered effects and transaction rollback",
     );
 
     it.each([
-      ["is down", () => new ProviderAdapterError("provider_unavailable", "The provider is down.", 503)],
-      ["is busy", () => new ProviderAdapterError("provider_unavailable", "The provider is down.", 429)],
-      ["does not answer", () => new ProviderAdapterError("provider_unavailable", "The provider is down.")],
-    ])("keeps a payout in transit out of review while the provider %s", async (_, failure) => {
+      [
+        "is down",
+        () => new ProviderAdapterError("provider_unavailable", "The provider is down.", 503),
+        "provider:provider_unavailable:503",
+      ],
+      [
+        "is busy",
+        () => new ProviderAdapterError("provider_unavailable", "The provider is down.", 429),
+        "provider:provider_unavailable:429",
+      ],
+      [
+        "does not answer",
+        () => new ProviderAdapterError("provider_unavailable", "The provider is down."),
+        "provider:provider_unavailable",
+      ],
+    ])("keeps a payout in transit out of review while the provider %s", async (_, failure, code) => {
       const { harness, payoutId } = await requested("in transit", {
         retrieveConnectedAccountPayout: async () => {
           throw failure();
@@ -5998,7 +6011,7 @@ describe("payout relocation preserves ordered effects and transaction rollback",
 
       await expect(reconcile(harness)).resolves.toMatchObject({
         reconciled: 0,
-        errors: [{ payoutId, message: "The provider is down." }],
+        errors: [{ payoutId, message: "The provider is down.", code }],
       });
 
       expect(reviews(harness.takeEffects(payoutId))).toEqual([]);
@@ -6044,12 +6057,21 @@ describe("payout relocation preserves ordered effects and transaction rollback",
 
       await expect(reconcile(harness)).resolves.toMatchObject({
         reconciled: 0,
-        errors: [{ payoutId, message: "The provider cannot be asked." }],
+        errors: [{ payoutId, message: "The provider cannot be asked.", code: "provider:authentication:403" }],
       });
 
       expect(reviews(harness.takeEffects(payoutId))).toEqual([]);
       expect(walletEntries(harness, payoutId)).toEqual(debited);
     });
+  });
+
+  it.each([
+    ["a provider that did not answer in time", new ProviderTimeoutError(30_000), "provider:timeout"],
+    ["a broken rule of our own", new SettlementDomainError("Payout acc_seller cannot be sent."), "settlement-rule"],
+    ["anything else", new TypeError("Cannot read properties of undefined (reading 'id')"), "internal"],
+    ["something that is not an error", "acct_test refused", "internal"],
+  ])("names %s by a fixed code that carries none of its words", (_, error, code) => {
+    expect(payoutReconciliationErrorCode(error)).toBe(code);
   });
 
   it("keeps the completed-run write inside the work-unit transaction that rolls back", async () => {

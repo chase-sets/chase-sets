@@ -37,6 +37,7 @@ import {
   isTerminalProviderFailure,
   PAYOUT_NOT_SENT_AFTER_REPEATED_ATTEMPTS,
   payoutAmounts,
+  payoutReconciliationErrorCode,
   payoutReconciliationJobProgress,
   providerErrorMessage,
   providerOperationByKind,
@@ -848,7 +849,7 @@ export function createPayoutReconciliation(
     let reconciled = 0;
     let ignored = 0;
     let skipped = 0;
-    const errors: Array<Readonly<{ payoutId: string; message: string }>> = [];
+    const errors: Array<PayoutReconciliationJobResult["errors"][number]> = [];
     let completed = 0;
 
     for (const payout of payouts) {
@@ -898,6 +899,7 @@ export function createPayoutReconciliation(
         errors.push({
           payoutId: payout.payout_id,
           message: error instanceof Error ? error.message : "Reconciliation failed.",
+          code: payoutReconciliationErrorCode(error),
         });
       }
       completed += 1;

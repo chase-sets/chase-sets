@@ -16,7 +16,11 @@ import {
   normalizeMoneyAmount,
   SettlementDomainError,
 } from "../../../support/runtime-support/common";
-import { isDefiniteProviderRefusal } from "@chase-sets/http/provider-errors";
+import {
+  isDefiniteProviderRefusal,
+  ProviderAdapterError,
+  ProviderTimeoutError,
+} from "@chase-sets/http/provider-errors";
 import type { SettlementOperationsRecorder } from "./operations";
 import {
   claimPayoutProviderAttempt,
@@ -166,6 +170,22 @@ export function isConcurrencyConflict(error: unknown): error is EventStoreError 
 
 export function providerErrorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback;
+}
+
+/**
+ * A fixed name for why a payout could not be reconciled, for logs and counts. A failure's own message can carry the
+ * provider's words about a seller or a bank account; this carries only the kind of failure and the provider's status.
+ */
+export function payoutReconciliationErrorCode(error: unknown): string {
+  if (error instanceof ProviderTimeoutError) {
+    return "provider:timeout";
+  }
+  if (error instanceof ProviderAdapterError) {
+    return error.providerStatus === undefined
+      ? `provider:${error.category}`
+      : `provider:${error.category}:${error.providerStatus}`;
+  }
+  return error instanceof SettlementDomainError ? "settlement-rule" : "internal";
 }
 
 /** The provider answered that it will not make this transfer or payout, so nothing was created by the attempt. */
