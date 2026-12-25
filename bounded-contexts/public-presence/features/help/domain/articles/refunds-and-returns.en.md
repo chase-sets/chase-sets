@@ -4,7 +4,7 @@ title: Refunds and returns
 description: How cancellations, order problems, returns, and refunds work — what each side provides and what happens on the deadlines.
 audience: buyer
 category: buying
-reviewedAt: "2026-07-14"
+reviewedAt: "2026-12-25"
 citedPolicies: ["platform-operations.support-deadlines", "platform-operations.platform-remedies"]
 relatedFlows: ["return-request", "buyer-cancel-request", "product-not-received", "product-damaged", "wrong-product-received", "missing-products", "refund-status"]
 claimCategories: ["protection", "shipping"]
@@ -44,7 +44,7 @@ A seller who cannot fulfill an order after packing starts raises it as an urgent
 
 ## Reporting a problem with an order
 
-Order problems are structured flows opened from the order: product not received, product not as described, product arrived damaged, wrong product received, missing products, and authenticity concern. Each flow captures specific evidence up front — photos and condition notes for condition issues, package photos for damage, the missing quantity for shortages — and gives the seller a set of structured responses such as accepting a return, offering a partial refund or replacement, or challenging with evidence.
+Order problems are structured flows opened from the order: product not received, product not as described, product arrived damaged, wrong product received, missing products, and authenticity concern. Each flow captures specific evidence up front — photos and condition notes for condition issues, item and package photos for damage, the missing quantity or a photo for shortages — and gives the seller a set of structured responses such as accepting a return, offering a partial refund or replacement, or challenging with evidence.
 
 The seller's response deadline is stamped when the case opens; for most flows it is {{policy:support-deadlines.product-not-received.seller-response.hours}}. If the seller does not respond in time, the flow's default remedy applies automatically: a full refund when delivery cannot be proven, a return for refund for condition issues, a replacement for a wrong product. Contested cases and cases needing a calculated amount go to support review instead, with its own stamped deadline of {{policy:support-deadlines.product-not-received.support-review.hours}} for most flows. Authenticity concerns go straight to support review as urgent cases.
 

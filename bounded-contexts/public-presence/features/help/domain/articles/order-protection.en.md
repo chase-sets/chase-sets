@@ -4,7 +4,7 @@ title: Order protection
 description: How Chase Sets applies buyer and seller safeguards around payment, fulfillment, disputes, returns, payout release, and negative balances.
 audience: buyer
 category: buying
-reviewedAt: "2026-07-15"
+reviewedAt: "2026-12-25"
 citedPolicies: ["platform-operations.support-deadlines", "platform-operations.platform-remedies"]
 relatedFlows: ["product-not-received", "product-not-as-described", "product-damaged", "wrong-product-received", "missing-products", "return-request", "authenticity-concern"]
 claimCategories: ["protection", "payouts", "shipping"]
@@ -98,4 +98,4 @@ Fulfillment records delivery, return-to-sender, carrier exceptions, and return o
 
 ## Negative balances
 
-If chargebacks, refunds, or payout recovery obligations exceed an account's available wallet balance, Settlement records a negative balance. New sale proceeds and shipping allowances offset that balance before any remaining funds enter normal payout release. Accounts at or beyond the configured collections threshold for the configured grace period move to collections, which pauses new listing availability and payout requests until the wallet returns to good standing.
+If chargebacks, refunds, or payout recovery obligations exceed an account's available wallet balance, Settlement records a negative balance. New sale proceeds and shipping allowances offset that balance before any remaining funds enter normal payout release. Accounts at or beyond the configured collections threshold for the configured grace period move to collections, which makes the account's listings unavailable and pauses payout requests until the wallet returns to good standing.

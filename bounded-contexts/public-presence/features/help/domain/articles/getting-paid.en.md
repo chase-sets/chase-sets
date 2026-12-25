@@ -4,7 +4,7 @@ title: Getting paid
 description: When sale proceeds become available, what the clearance window depends on, what pauses funds, and how payouts work.
 audience: seller
 category: selling
-reviewedAt: "2026-07-14"
+reviewedAt: "2026-12-25"
 citedPolicies: ["settlement.clearance-window", "settlement.payout-bounds", "platform-operations.platform-remedies"]
 relatedFlows: ["refund-status"]
 claimCategories: ["payouts", "protection"]
@@ -29,13 +29,13 @@ promiseTable:
 
 When a buyer's payment is captured, your money posts to your Chase Sets wallet as pending: one entry for the item proceeds and, when the order carries one, a separate entry for your shipping payout. Pending funds become available automatically once the order is delivered and the clearance window has passed. Both entries release on the same schedule.
 
-Delivery is the gate. Release requires a recorded carrier delivery for the order, so shipping with tracking through the platform is what starts the clock — see [Shipping requirements](/help/selling/shipping-requirements). An order with no recorded delivery does not release, no matter how much time passes.
+Delivery is the gate. Release requires a recorded delivery for the order, and that is what starts the clock. For a tracked parcel, carrier tracking records the delivery — see [Shipping requirements](/help/selling/shipping-requirements). An order with no recorded delivery does not release, no matter how much time passes.
 
 ## The clearance window
 
 Two windows exist today: a standard window of {{policy:settlement.clearance.base.days}} after delivery and an extended window of {{policy:settlement.clearance.extended.days}} after delivery.
 
-The standard window applies when everything about the sale checks out: the platform has marked your account a trusted seller, your account has at least one eligible review, no risk signals are linked to your account, the order qualifies for trust signals, and the sale is under {{policy:settlement.clearance.high-value-threshold}}. If any of those conditions is not met — including every sale at or above {{policy:settlement.clearance.high-value-threshold}}, and all sales while your account is new — the extended window applies instead.
+The standard window applies when everything about the sale checks out: the platform has marked your account a trusted seller, your payouts are not under manual review, your account has at least one eligible review, no risk signals are linked to your account, the buyer paid at least part of the order through the payment processor and a sales fee applied, and the sale is under {{policy:settlement.clearance.high-value-threshold}}. If any of those conditions is not met — including every sale at or above {{policy:settlement.clearance.high-value-threshold}}, and all sales while your account is new — the extended window applies instead.
 
 These are the current published values; this page reads them live from the platform policy.
 
@@ -44,7 +44,7 @@ These are the current published values; this page reads them live from the platf
 Some events hold your funds beyond the normal schedule:
 
 - An open support request on an order holds that order's funds until the request is resolved, and refund-shaped resolutions keep the hold for the refund.
-- Payment fraud reviews and early fraud warnings hold funds while they are reviewed.
+- A payment fraud review holds funds until the payment is approved. An early fraud warning also holds funds, and Chase Sets normally tries to refund the payment.
 - A chargeback holds the disputed order's funds and releases them only if the dispute is won. When a chargeback arrives after funds were released, the disputed amount is recovered from your balance.
 
 Held amounts are excluded from what you can pay out, and orders under an active hold do not mature.
@@ -57,9 +57,19 @@ An approved remedy alone is not a hold-release confirmation. If the displayed al
 
 ## Requesting a payout
 
-Payouts are seller-initiated. You request a payout of your available balance to the bank account connected during payout setup; the current bounds are {{policy:settlement.payout.minimum}} minimum and {{policy:settlement.payout.maximum}} maximum per request. A payout moves through requested, in transit, and completed; if the provider fails the payout, the amount returns to your wallet.
+Payouts are seller-initiated. You request a payout of your available balance to the bank account connected during payout setup; the current bounds are {{policy:settlement.payout.minimum}} minimum and {{policy:settlement.payout.maximum}} maximum per request. A payout moves through requested, on the way, and paid; if the provider fails the payout, the amount returns to your wallet.
 
-A payout request is refused while payout setup is incomplete, while support holds cover the requested funds, while your balance is negative, or when the amount exceeds what is available. For 24 hours after you change your payout destination, requesting a payout requires additional identity verification.
+A payout request is refused when:
+
+- payout setup is incomplete, or the payment provider still needs something from you
+- any of your available funds come from an order that is under a hold
+- your balance is negative
+- the amount is more than you have available, or part of your balance is set aside for a checkout in progress
+- the amount is not more than the payout fee
+- one of your payouts failed in the last seven days, or an earlier request has waited more than 15 minutes for confirmation
+- the Chase Sets balance with the payment provider is too low to cover it
+
+For 24 hours after you change your payout destination, requesting a payout requires additional identity verification.
 
 ## Shipping allowance and Order Protection
 
@@ -67,4 +77,4 @@ Every sale carries a seller-funded fulfillment allowance. The allowance funds th
 
 ## If your balance goes negative
 
-Refunds, chargebacks, and payout recoveries can push a wallet below zero. New sale proceeds then offset the negative balance first, before any remainder enters the normal clearance pipeline. Payout requests stay paused until the balance recovers, and prolonged negative balances move the account to collections, which also pauses new listings.
+Refunds, chargebacks, and payout recoveries can push a wallet below zero. New sale proceeds then offset the negative balance first, before any remainder enters the normal clearance pipeline. Payout requests stay paused until the balance recovers, and a large negative balance that lasts moves the account to collections, which also makes your listings unavailable to buyers.

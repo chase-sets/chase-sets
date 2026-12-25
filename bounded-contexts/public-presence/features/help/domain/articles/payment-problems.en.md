@@ -4,7 +4,7 @@ title: Payment problems
 description: What to do about a declined payment, a charge you do not recognize, a wrong or duplicate charge, and how payment issues are handled.
 audience: buyer
 category: buying
-reviewedAt: "2026-07-13"
+reviewedAt: "2026-12-25"
 citedPolicies: []
 relatedFlows: ["payment-problem"]
 claimCategories: ["protection"]
@@ -35,7 +35,7 @@ If your issue is instead about the item — it never arrived, arrived damaged, o
 
 ## What to include
 
-A payment problem asks you to attach the charge reference or the payment error you saw, plus a refund reference if your question is about a refund. Those details let support and the payment team trace the exact charge without a back-and-forth.
+A payment problem asks you for the charge reference or the payment error you saw, or a refund reference if your question is about a refund. One of these is enough to open the request, and it lets support and the payment team trace the exact charge without a back-and-forth.
 
 ## How it is handled
 

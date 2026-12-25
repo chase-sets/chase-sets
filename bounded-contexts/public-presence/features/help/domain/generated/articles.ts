@@ -361,7 +361,7 @@ export const helpArticles = [
       "How Chase Sets applies buyer and seller safeguards around payment, fulfillment, disputes, returns, payout release, and negative balances.",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-07-15",
+    reviewedAt: "2026-12-25",
     citedPolicies: ["platform-operations.support-deadlines", "platform-operations.platform-remedies"],
     relatedFlows: [
       "product-not-received",
@@ -995,7 +995,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "If chargebacks, refunds, or payout recovery obligations exceed an account's available wallet balance, Settlement records a negative balance. New sale proceeds and shipping allowances offset that balance before any remaining funds enter normal payout release. Accounts at or beyond the configured collections threshold for the configured grace period move to collections, which pauses new listing availability and payout requests until the wallet returns to good standing.",
+              "If chargebacks, refunds, or payout recovery obligations exceed an account's available wallet balance, Settlement records a negative balance. New sale proceeds and shipping allowances offset that balance before any remaining funds enter normal payout release. Accounts at or beyond the configured collections threshold for the configured grace period move to collections, which makes the account's listings unavailable and pauses payout requests until the wallet returns to good standing.",
           },
         ],
       },
@@ -1018,7 +1018,7 @@ export const helpArticles = [
       "What to do about a declined payment, a charge you do not recognize, a wrong or duplicate charge, and how payment issues are handled.",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-07-13",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: ["payment-problem"],
     claimCategories: ["protection"],
@@ -1196,7 +1196,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "A payment problem asks you to attach the charge reference or the payment error you saw, plus a refund reference if your question is about a refund. Those details let support and the payment team trace the exact charge without a back-and-forth.",
+              "A payment problem asks you for the charge reference or the payment error you saw, or a refund reference if your question is about a refund. One of these is enough to open the request, and it lets support and the payment team trace the exact charge without a back-and-forth.",
           },
         ],
       },
@@ -1305,7 +1305,7 @@ export const helpArticles = [
       "How cancellations, order problems, returns, and refunds work — what each side provides and what happens on the deadlines.",
     audience: "buyer",
     category: "buying",
-    reviewedAt: "2026-07-14",
+    reviewedAt: "2026-12-25",
     citedPolicies: ["platform-operations.support-deadlines", "platform-operations.platform-remedies"],
     relatedFlows: [
       "return-request",
@@ -1512,7 +1512,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Order problems are structured flows opened from the order: product not received, product not as described, product arrived damaged, wrong product received, missing products, and authenticity concern. Each flow captures specific evidence up front — photos and condition notes for condition issues, package photos for damage, the missing quantity for shortages — and gives the seller a set of structured responses such as accepting a return, offering a partial refund or replacement, or challenging with evidence.",
+              "Order problems are structured flows opened from the order: product not received, product not as described, product arrived damaged, wrong product received, missing products, and authenticity concern. Each flow captures specific evidence up front — photos and condition notes for condition issues, item and package photos for damage, the missing quantity or a photo for shortages — and gives the seller a set of structured responses such as accepting a return, offering a partial refund or replacement, or challenging with evidence.",
           },
         ],
       },
@@ -1659,7 +1659,7 @@ export const helpArticles = [
     description: "Short answers about marketplace availability, seller fees, shipping, payouts, and order protection.",
     audience: "buyer",
     category: "getting-started",
-    reviewedAt: "2026-07-12",
+    reviewedAt: "2026-12-25",
     citedPolicies: ["commercial-terms.checkout-processing-fee", "settlement.clearance-window"],
     relatedFlows: [],
     claimCategories: ["protection", "fees", "payouts", "shipping"],
@@ -1783,7 +1783,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " describe what is proposed. Buyers pay only payment processing at cost, shown before payment: ",
+            value: " describe what is proposed. Buyers pay a checkout processing fee, shown before payment: ",
           },
           {
             type: "policy-value",
@@ -1831,7 +1831,8 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " with Chase Sets credit.",
+            value:
+              " with Chase Sets credit. The total can also include shipping, sales tax, and any optional authenticity check the buyer adds.",
           },
         ],
       },
@@ -1853,7 +1854,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Checkout shows the shipping method, estimate, items from the same seller, and any earned shipping allowance before payment. Sellers buy USPS labels in-product with tracking attached automatically; ",
+              "Checkout shows the shipping method, estimate, items from the same seller, and any earned shipping allowance before payment. Sellers buy USPS labels in-product. Parcels get tracking automatically; low-value cards sent as letter mail have no tracking. ",
           },
           {
             type: "link",
@@ -1972,7 +1973,7 @@ export const helpArticles = [
       "How to release an order you cannot ship, what the buyer gets, and what it costs your wallet and standing.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-07-13",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: ["seller-cannot-fulfill"],
     claimCategories: ["protection", "payouts"],
@@ -2179,7 +2180,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Cannot-fulfill cases are the cleanest way out of an order you cannot ship, but they are a fulfillment failure, and repeated failures weigh on your seller standing and the trust signals that shorten your clearance window. The durable fix is keeping listed quantities in step with what you actually hold. See ",
+              "Cannot-fulfill cases are the cleanest way out of an order you cannot ship, but they are a fulfillment failure. A sale you cancel yourself counts in your seller cancellation rate, and a case that support decides was your responsibility counts in your order-issue rate. The durable fix is keeping listed quantities in step with what you actually hold. See ",
           },
           {
             type: "link",
@@ -2188,7 +2189,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: " for how committing to ship starts the clock the platform measures you against.",
+            value: " for what each order needs when you ship it.",
           },
         ],
       },
@@ -2203,7 +2204,7 @@ export const helpArticles = [
       "Choose the right condition, meet the photo-evidence requirement for top grades and graded cards, enter graded-card certification details, and understand the added trust requirement for high-value listings.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-07-13",
+    reviewedAt: "2026-12-25",
     citedPolicies: ["marketplace.listing-evidence"],
     relatedFlows: ["listing-confirmation"],
     claimCategories: [],
@@ -2502,7 +2503,17 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Conditions below Mint do not carry a mandatory photo, but adding one still helps a buyer commit and reduces the chance of a not-as-described dispute later. An accurate condition and a clear photo are your best defense if a buyer questions the item.",
+              "A condition below Mint does not by itself require a photo, but a higher-value listing needs at least one photo at any condition. See ",
+          },
+          {
+            type: "link",
+            label: "Higher-value listings",
+            href: "#higher-value-listings",
+          },
+          {
+            type: "text",
+            value:
+              ". When a photo is optional, adding one still helps a buyer commit and reduces the chance of a not-as-described dispute later. An accurate condition and a clear photo are your best defense if a buyer questions the item.",
           },
         ],
       },
@@ -2578,7 +2589,7 @@ export const helpArticles = [
             {
               type: "text",
               value:
-                " — the number printed on the slab label. It is required for every graded listing. Enter the exact digits from the label: under the active listing-evidence policy, Chase Sets may check the number against that company's format.",
+                " — the number printed on the slab label. It is required for every graded listing. Enter it exactly as the label shows it, including any letters: under the active listing-evidence policy, Chase Sets may check the number against that company's format.",
             },
           ],
         ],
@@ -2635,7 +2646,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Listings above a price threshold carry an added seller-trust requirement: your account needs enough completed-sale reviews, or a qualifying seller badge, before the listing can go live. This keeps the highest-value listings anchored to a track record and is separate from the photo requirement — a high-value listing must meet both.",
+              "Listings at or above a price threshold need at least one photo, whatever their condition, and carry an added seller-trust requirement: your account needs enough completed-sale reviews, or a qualifying seller badge, before the listing can go live. This keeps the highest-value listings anchored to a track record. Meeting the seller requirement does not replace the photo — a high-value listing must meet both.",
           },
         ],
       },
@@ -2701,7 +2712,7 @@ export const helpArticles = [
       "When sale proceeds become available, what the clearance window depends on, what pauses funds, and how payouts work.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-07-14",
+    reviewedAt: "2026-12-25",
     citedPolicies: ["settlement.clearance-window", "settlement.payout-bounds", "platform-operations.platform-remedies"],
     relatedFlows: ["refund-status"],
     claimCategories: ["payouts", "protection"],
@@ -2815,7 +2826,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Delivery is the gate. Release requires a recorded carrier delivery for the order, so shipping with tracking through the platform is what starts the clock — see ",
+              "Delivery is the gate. Release requires a recorded delivery for the order, and that is what starts the clock. For a tracked parcel, carrier tracking records the delivery — see ",
           },
           {
             type: "link",
@@ -2871,7 +2882,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "The standard window applies when everything about the sale checks out: the platform has marked your account a trusted seller, your account has at least one eligible review, no risk signals are linked to your account, the order qualifies for trust signals, and the sale is under ",
+              "The standard window applies when everything about the sale checks out: the platform has marked your account a trusted seller, your payouts are not under manual review, your account has at least one eligible review, no risk signals are linked to your account, the buyer paid at least part of the order through the payment processor and a sales fee applied, and the sale is under ",
           },
           {
             type: "policy-value",
@@ -2935,7 +2946,8 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "Payment fraud reviews and early fraud warnings hold funds while they are reviewed.",
+              value:
+                "A payment fraud review holds funds until the payment is approved. An early fraud warning also holds funds, and Chase Sets normally tries to refund the payment.",
             },
           ],
           [
@@ -3024,7 +3036,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              " maximum per request. A payout moves through requested, in transit, and completed; if the provider fails the payout, the amount returns to your wallet.",
+              " maximum per request. A payout moves through requested, on the way, and paid; if the provider fails the payout, the amount returns to your wallet.",
           },
         ],
       },
@@ -3033,8 +3045,67 @@ export const helpArticles = [
         content: [
           {
             type: "text",
+            value: "A payout request is refused when:",
+          },
+        ],
+      },
+      {
+        type: "list",
+        ordered: false,
+        items: [
+          [
+            {
+              type: "text",
+              value: "payout setup is incomplete, or the payment provider still needs something from you",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "any of your available funds come from an order that is under a hold",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "your balance is negative",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value:
+                "the amount is more than you have available, or part of your balance is set aside for a checkout in progress",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "the amount is not more than the payout fee",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value:
+                "one of your payouts failed in the last seven days, or an earlier request has waited more than 15 minutes for confirmation",
+            },
+          ],
+          [
+            {
+              type: "text",
+              value: "the Chase Sets balance with the payment provider is too low to cover it",
+            },
+          ],
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
             value:
-              "A payout request is refused while payout setup is incomplete, while support holds cover the requested funds, while your balance is negative, or when the amount exceeds what is available. For 24 hours after you change your payout destination, requesting a payout requires additional identity verification.",
+              "For 24 hours after you change your payout destination, requesting a payout requires additional identity verification.",
           },
         ],
       },
@@ -3087,7 +3158,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Refunds, chargebacks, and payout recoveries can push a wallet below zero. New sale proceeds then offset the negative balance first, before any remainder enters the normal clearance pipeline. Payout requests stay paused until the balance recovers, and prolonged negative balances move the account to collections, which also pauses new listings.",
+              "Refunds, chargebacks, and payout recoveries can push a wallet below zero. New sale proceeds then offset the negative balance first, before any remainder enters the normal clearance pipeline. Payout requests stay paused until the balance recovers, and a large negative balance that lasts moves the account to collections, which also makes your listings unavailable to buyers.",
           },
         ],
       },
@@ -3567,7 +3638,7 @@ export const helpArticles = [
       "Use the review-first inventory import to bring stock into Chase Sets from a native CSV, understand seller-SKU resolution and quantity modes, and turn accepted rows into draft listings.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-07-13",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: ["listing-confirmation"],
     claimCategories: [],
@@ -3677,7 +3748,8 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: ". To move a TCGplayer or eBay export instead, use the provider profiles described in the ",
+            value:
+              ". You can also upload a TCGplayer, eBay, Shopify, Whatnot, or CardTrader CSV by choosing that source on the same page. The ",
           },
           {
             type: "link",
@@ -3686,7 +3758,7 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: "; the review, SKU, and import behavior below is the same.",
+            value: " covers TCGplayer and eBay files; the review and import steps below are the same.",
           },
         ],
       },
@@ -3755,19 +3827,19 @@ export const helpArticles = [
           [
             {
               type: "code",
-              value: "storageLocation",
-            },
-            {
-              type: "text",
-              value: " — the visible name of an active storage location. ",
-            },
-            {
-              type: "code",
               value: "storageLocationId",
             },
             {
               type: "text",
-              value: " is also accepted.",
+              value: " — the location's id, which the template and the inventory export fill in for you. You can use ",
+            },
+            {
+              type: "code",
+              value: "storageLocation",
+            },
+            {
+              type: "text",
+              value: " with the visible name of an active storage location instead.",
             },
           ],
           [
@@ -3818,7 +3890,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " (such as ",
+              value: " (three capital letters, such as ",
             },
             {
               type: "code",
@@ -3827,6 +3899,25 @@ export const helpArticles = [
             {
               type: "text",
               value: ") — what you paid, when you want to track cost. Include both or neither.",
+            },
+          ],
+          [
+            {
+              type: "code",
+              value: "acquisitionOccurredAt",
+            },
+            {
+              type: "text",
+              value:
+                " — when you got the stock, if you want to record it. Use a date and time with a timezone, such as ",
+            },
+            {
+              type: "code",
+              value: "2026-12-01T15:00:00Z",
+            },
+            {
+              type: "text",
+              value: ".",
             },
           ],
           [
@@ -3870,7 +3961,16 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " — include all three when you want the import to create a draft listing.",
+              value:
+                " — include all three when you want the import to create a draft listing. The cap cannot be more than ",
+            },
+            {
+              type: "code",
+              value: "totalQuantity",
+            },
+            {
+              type: "text",
+              value: ".",
             },
           ],
           [
@@ -3964,7 +4064,31 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ". Seller SKUs are owned by Inventory and scoped to your account, so the same SKU text can safely map to different products for different sellers. Unknown or duplicate SKU mappings stay in import review rather than resolving to the wrong product.",
+              ". Seller SKUs are owned by Inventory and scoped to your account, so the same SKU text can safely map to different products for different sellers. Unknown or duplicate SKU mappings stay in import review rather than resolving to the wrong product. If a row also has a barcode in a ",
+          },
+          {
+            type: "code",
+            value: "GTIN",
+          },
+          {
+            type: "text",
+            value: ", ",
+          },
+          {
+            type: "code",
+            value: "UPC",
+          },
+          {
+            type: "text",
+            value: ", or ",
+          },
+          {
+            type: "code",
+            value: "EAN",
+          },
+          {
+            type: "text",
+            value: " column, Chase Sets tries the barcode before the SKU.",
           },
         ],
       },
@@ -4053,7 +4177,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " treats the number as a signed adjustment to existing stock.",
+              value: " treats the number as a signed adjustment to existing stock. It cannot be zero.",
             },
           ],
           [
@@ -4063,7 +4187,7 @@ export const helpArticles = [
             },
             {
               type: "text",
-              value: " treats the number as the exact count to sync to.",
+              value: " treats the number as the exact count to sync to. Zero is allowed.",
             },
           ],
         ],
@@ -4144,6 +4268,16 @@ export const helpArticles = [
             type: "text",
             value:
               " listing next to the inventory item. Rows with problems stay on the review page so you can fix a catalog or option choice and import them after that; they are never imported silently.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "Finish an import within 24 hours of uploading the file. After that it expires, and you upload the file again.",
           },
         ],
       },
@@ -4841,7 +4975,7 @@ export const helpArticles = [
       "Move an existing TCGplayer or eBay CSV into Chase Sets, review the result, create draft listings, and reprice them in bulk without overstating what beta supports.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-07-12",
+    reviewedAt: "2026-12-25",
     citedPolicies: [
       "commercial-terms.marketplace-sales-fee-schedule",
       "settlement.clearance-window",
@@ -4978,7 +5112,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "This is a beta on-ramp, not a promise of a one-click marketplace migration or a provider sync. The current importer accepts CSV files; it does not store your TCGplayer or eBay credentials or schedule later provider syncs.",
+              "This is a beta on-ramp, not a promise of a one-click marketplace migration or a provider sync. The CSV importer reads the file you upload; it does not store your TCGplayer or eBay credentials or schedule later provider syncs. Bulk reprice may not be available for your account yet.",
           },
         ],
       },
@@ -5215,6 +5349,73 @@ export const helpArticles = [
         ],
       },
       {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "A row with a price also needs a currency. If your file has a price column but no ",
+          },
+          {
+            type: "code",
+            value: "Currency",
+          },
+          {
+            type: "text",
+            value: " column, add one with a code such as ",
+          },
+          {
+            type: "code",
+            value: "USD",
+          },
+          {
+            type: "text",
+            value: ", or clear the prices. Otherwise those rows stay in review.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value: "An unedited TCGplayer inventory and pricing export, with columns such as ",
+          },
+          {
+            type: "code",
+            value: "TCGplayer Id",
+          },
+          {
+            type: "text",
+            value: ", ",
+          },
+          {
+            type: "code",
+            value: "Total Quantity",
+          },
+          {
+            type: "text",
+            value: ", and ",
+          },
+          {
+            type: "code",
+            value: "Add to Quantity",
+          },
+          {
+            type: "text",
+            value: ", is read for stock only. Upload it with ",
+          },
+          {
+            type: "strong",
+            value: "Replace stock",
+          },
+          {
+            type: "text",
+            value:
+              ". Its prices are not carried into draft listings, and custom listings that have no TCGplayer SKU are skipped.",
+          },
+        ],
+      },
+      {
         type: "heading",
         level: 2,
         id: "move-ebay-inventory",
@@ -5365,6 +5566,25 @@ export const helpArticles = [
         ],
       },
       {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like ",
+          },
+          {
+            type: "code",
+            value: "1.23E+11",
+          },
+          {
+            type: "text",
+            value:
+              ". Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The currency rule for prices is the same as for TCGplayer files.",
+          },
+        ],
+      },
+      {
         type: "heading",
         level: 2,
         id: "reprice-listings-in-bulk",
@@ -5390,7 +5610,8 @@ export const helpArticles = [
           },
           {
             type: "text",
-            value: ". Download its template or use a CSV with these headers: ",
+            value:
+              ". If the page says bulk reprice is not available for your account yet, change prices on your listings instead. Otherwise, download its template or use a CSV with these headers: ",
           },
           {
             type: "code",
@@ -5728,7 +5949,7 @@ export const helpArticles = [
       "What sellers must know about labels, tracking, evidence tiers, signature and insurance thresholds, and address handling.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-07-12",
+    reviewedAt: "2026-12-25",
     citedPolicies: [],
     relatedFlows: ["shipping-label-or-tracking"],
     claimCategories: ["shipping", "protection"],
@@ -5744,7 +5965,7 @@ export const helpArticles = [
       },
       {
         claim:
-          "Postage is purchased in-product with tracking attached before dispatch, and delivery is recorded from carrier tracking events.",
+          "Postage is purchased in-product before dispatch, and a tracked parcel's delivery is recorded from carrier tracking events.",
         issues: ["#3558"],
         tests: [
           "bounded-contexts/fulfillment/features/shipments/domain/domain.test.ts",
@@ -5811,7 +6032,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "All postage is purchased on Chase Sets. When an order is ready to ship, you buy the USPS label in-product; the tracking number attaches to the shipment automatically and delivery is recorded from carrier tracking events. There is no separate step to paste in a tracking number, and shipments cannot be dispatched without a purchased label.",
+              "All postage is purchased on Chase Sets. When an order is ready to ship, you buy the USPS label in-product. For a parcel, the tracking number attaches to the shipment automatically and delivery is recorded from carrier tracking events. There is no separate step to paste in a tracking number, and shipments cannot be dispatched without a purchased label.",
           },
         ],
       },
@@ -5821,7 +6042,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Tracking is what protects you. Delivery confirmation from the carrier is what releases your sale proceeds, and tracking proof is the evidence the platform submits if a payment dispute arises. Without it, the platform records that delivery evidence was unavailable rather than inventing proof.",
+              "Tracking is what protects you. A recorded delivery is what starts the release of your sale proceeds, and tracking proof is the evidence the platform submits if a payment dispute arises. Without it, the platform records that delivery evidence was unavailable rather than inventing proof. Letter mail has no tracking, so an order sent as a letter does not have that proof.",
           },
         ],
       },
@@ -5854,7 +6075,8 @@ export const helpArticles = [
           [
             {
               type: "text",
-              value: "Untracked letter mail: raw cards only, order item value up to $50, small and light mailpieces.",
+              value:
+                "Untracked letter mail: raw cards only, standard shipping, order item value up to $50, and a small mailpiece of at most eight cards, 3.5 oz, and 0.25 in thick.",
             },
           ],
           [
@@ -5884,7 +6106,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Slabs, sealed products, and other rigid or oversized items always ship as parcels regardless of value. The committed tier is enforced at label purchase: a shipment that requires a parcel cannot buy a letter-mail label, and required signature or insurance options are added to the label automatically.",
+              "Slabs, sealed products, and other rigid or oversized items always ship as parcels regardless of value, and so do orders with expedited or priority shipping. The committed tier is enforced at label purchase: a shipment that requires a parcel cannot buy a letter-mail label, and required signature or insurance options are added to the label automatically.",
           },
         ],
       },
@@ -5894,7 +6116,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "These dollar thresholds are the current launch policy values. Orders keep the requirements committed at order time even if the policy is revised later.",
+              "These limits are the current launch policy values. Orders keep the requirements committed at order time even if the policy is revised later.",
           },
         ],
       },
@@ -5947,7 +6169,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Carrier tracking events move the shipment through dispatched and delivered states, and delivery is what starts your payout clearance window — see ",
+              "For parcels, carrier tracking events move the shipment through dispatched and delivered states. A recorded delivery is what starts your payout clearance window — see ",
           },
           {
             type: "link",
@@ -6216,7 +6438,7 @@ export const helpArticles = [
       "One page for creators and press: what Chase Sets is, how access works, the draft Founders offer, live marketplace fees, and Order Protection.",
     audience: "buyer",
     category: "getting-started",
-    reviewedAt: "2026-07-12",
+    reviewedAt: "2026-12-25",
     citedPolicies: ["commercial-terms.marketplace-sales-fee-schedule", "commercial-terms.checkout-processing-fee"],
     relatedFlows: [],
     claimCategories: ["fees", "protection"],
@@ -6675,7 +6897,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ". Chase Sets does not publish user or sales counts during prelaunch, so please do not cite traction numbers from third parties.",
+              ". Apart from a rounded waitlist count on the home page, Chase Sets does not publish user or sales counts during prelaunch, so please do not cite traction numbers from third parties.",
           },
         ],
       },
@@ -6700,7 +6922,7 @@ export const helpArticles = [
       "See the live standard sales-fee, payout-fee, and checkout-fee schedules, listing-time fee locks, and the draft Founders offer.",
     audience: "seller",
     category: "selling",
-    reviewedAt: "2026-07-14",
+    reviewedAt: "2026-12-25",
     citedPolicies: [
       "commercial-terms.marketplace-sales-fee-schedule",
       "commercial-terms.checkout-processing-fee",
@@ -6982,7 +7204,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "A qualified seller signup chooses Sell or Buy and sell, names at least one supported game, and selects an inventory-size range. Wave 1 requires at least 500 total signups, 50 qualified sellers, and at least five qualified sellers for each of the five supported games. It prioritizes those qualified sellers and then the highest-intent buyers.",
+              "A qualified seller signup says the person plans to sell, names at least one supported game, and selects an inventory-size range. Wave 1 requires at least 500 total signups, 50 qualified sellers, and at least five qualified sellers for each of the five supported games. It takes those qualified sellers first, then other signups who plan to both buy and sell, and then the rest of the referral queue.",
           },
         ],
       },
@@ -6992,7 +7214,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "Wave 2 prioritizes qualified sellers with a live TCGplayer or eBay store link and referral-queue leaders. Wave 3 continues from the referral queue. Later waves open only while checkout failures stay below 2%, projections remain near real time, and support load stays within a solo operator's capacity.",
+              "Wave 2 takes qualified sellers who gave a store link first, then other qualified sellers, and then the referral queue. Wave 3 continues from the referral queue. Later waves open only while checkout failures stay below 2%, projections remain near real time, and support load stays within a solo operator's capacity.",
           },
         ],
       },
@@ -7199,7 +7421,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              "This page reads the effective policy values when it renders and refreshes within six minutes. If a scheduled revision is within 30 days, the page shows its effective date before the change takes effect.",
+              "This page reads the effective policy values when it loads. If a scheduled revision is within 30 days, the page shows its effective date before the change takes effect.",
           },
         ],
       },

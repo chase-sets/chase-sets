@@ -4,7 +4,7 @@ title: "Seller migration from TCGplayer or eBay: a bulk-listing on-ramp"
 description: Move an existing TCGplayer or eBay CSV into Chase Sets, review the result, create draft listings, and reprice them in bulk without overstating what beta supports.
 audience: seller
 category: selling
-reviewedAt: "2026-07-12"
+reviewedAt: "2026-12-25"
 citedPolicies:
   ["commercial-terms.marketplace-sales-fee-schedule", "settlement.clearance-window", "settlement.payout-bounds"]
 relatedFlows: ["listing-confirmation", "payout-setup"]
@@ -59,7 +59,7 @@ promiseTable:
 
 Chase Sets has two separate bulk tools for a seller moving an existing catalog. Use the review-first inventory import to bring over stock and create draft listings. Use the bulk reprice on-ramp afterward when you want to change prices on listings that already exist. The reprice tool does not create listings.
 
-This is a beta on-ramp, not a promise of a one-click marketplace migration or a provider sync. The current importer accepts CSV files; it does not store your TCGplayer or eBay credentials or schedule later provider syncs.
+This is a beta on-ramp, not a promise of a one-click marketplace migration or a provider sync. The CSV importer reads the file you upload; it does not store your TCGplayer or eBay credentials or schedule later provider syncs. Bulk reprice may not be available for your account yet.
 
 ## Before you upload
 
@@ -76,6 +76,10 @@ The seller-facing flow is [Inventory imports](/account/inventory/imports). You c
 
 The importer also carries a `Seller SKU` when present. When it is absent in a TCGplayer row, the source SKU is used as the account SKU candidate; keep your own SKU scheme stable if you plan to reprice by SKU later.
 
+A row with a price also needs a currency. If your file has a price column but no `Currency` column, add one with a code such as `USD`, or clear the prices. Otherwise those rows stay in review.
+
+An unedited TCGplayer inventory and pricing export, with columns such as `TCGplayer Id`, `Total Quantity`, and `Add to Quantity`, is read for stock only. Upload it with **Replace stock**. Its prices are not carried into draft listings, and custom listings that have no TCGplayer SKU are skipped.
+
 ## Move eBay inventory
 
 1. Export the eBay inventory or active-listing rows you want to migrate as CSV. Keep any identifiers your export provides: `Item ID`, `Variation ID`, `Custom label`, `ePID`, `GTIN`, `Quantity`, `Current price`, and `Condition`.
@@ -83,9 +87,11 @@ The importer also carries a `Seller SKU` when present. When it is absent in a TC
 3. Review the rows. The eBay profile tries listing and variation references, then seller SKU, catalog identifiers, and GTIN candidates. Condition is used for selected-option inference when available. Rows that do not match stay in review for correction.
 4. Choose **Import ready rows**, then review any resulting drafts in [your listings](/account/listings). The import does not silently publish an eBay row as a Chase Sets listing.
 
+Give each graded card its own row with a quantity of 1, because one certificate cannot cover two copies. Import the report without opening it in a spreadsheet first: some spreadsheets change long item or certificate numbers to a form like `1.23E+11`. Chase Sets refuses the whole file if it finds either problem and tells you which rows to fix. The currency rule for prices is the same as for TCGplayer files.
+
 ## Reprice listings in bulk
 
-Once listings exist, open [Bulk reprice](/account/bulk-reprice). Download its template or use a CSV with these headers: `sellerSku`, `listingId`, and `newPrice`. Each row needs either `sellerSku` or `listingId`, plus a positive price.
+Once listings exist, open [Bulk reprice](/account/bulk-reprice). If the page says bulk reprice is not available for your account yet, change prices on your listings instead. Otherwise, download its template or use a CSV with these headers: `sellerSku`, `listingId`, and `newPrice`. Each row needs either `sellerSku` or `listingId`, plus a positive price.
 
 The job resolves rows against your current listings first. A price that is already current becomes `unchanged` and is not sent to Marketplace. Other rows are applied in the durable job, with `applied`, `unchanged`, or `failed` outcomes and a downloadable results CSV. Only one active bulk-reprice job is allowed for an account, and you can cancel a queued or running job from the status page.
 

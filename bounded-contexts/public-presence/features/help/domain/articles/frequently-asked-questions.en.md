@@ -4,7 +4,7 @@ title: Frequently asked questions
 description: Short answers about marketplace availability, seller fees, shipping, payouts, and order protection.
 audience: buyer
 category: getting-started
-reviewedAt: "2026-07-12"
+reviewedAt: "2026-12-25"
 citedPolicies: ["commercial-terms.checkout-processing-fee", "settlement.clearance-window"]
 relatedFlows: []
 claimCategories: ["protection", "fees", "payouts", "shipping"]
@@ -28,11 +28,11 @@ Not yet. Trading is by invitation. You can join the waitlist to request early ac
 
 ## Where can sellers review fees?
 
-The current [marketplace sales fee schedule](/sales-fees) explains the standard seller fee, per-item cap, and listing-time fee locks. The Founders offer is a draft under review and is not a current discount; the [draft terms](/founders) describe what is proposed. Buyers pay only payment processing at cost, shown before payment: {{policy:checkout-processing-fee.card.bps}} plus {{policy:checkout-processing-fee.card.fixed}} by card, {{policy:checkout-processing-fee.bank-account.bps}} plus {{policy:checkout-processing-fee.bank-account.fixed}} by bank account, and {{policy:checkout-processing-fee.platform-credit.bps}} plus {{policy:checkout-processing-fee.platform-credit.fixed}} with Chase Sets credit.
+The current [marketplace sales fee schedule](/sales-fees) explains the standard seller fee, per-item cap, and listing-time fee locks. The Founders offer is a draft under review and is not a current discount; the [draft terms](/founders) describe what is proposed. Buyers pay a checkout processing fee, shown before payment: {{policy:checkout-processing-fee.card.bps}} plus {{policy:checkout-processing-fee.card.fixed}} by card, {{policy:checkout-processing-fee.bank-account.bps}} plus {{policy:checkout-processing-fee.bank-account.fixed}} by bank account, and {{policy:checkout-processing-fee.platform-credit.bps}} plus {{policy:checkout-processing-fee.platform-credit.fixed}} with Chase Sets credit. The total can also include shipping, sales tax, and any optional authenticity check the buyer adds.
 
 ## How does shipping work?
 
-Checkout shows the shipping method, estimate, items from the same seller, and any earned shipping allowance before payment. Sellers buy USPS labels in-product with tracking attached automatically; [Shipping requirements](/help/selling/shipping-requirements) covers evidence tiers, signature and insurance thresholds, and address handling.
+Checkout shows the shipping method, estimate, items from the same seller, and any earned shipping allowance before payment. Sellers buy USPS labels in-product. Parcels get tracking automatically; low-value cards sent as letter mail have no tracking. [Shipping requirements](/help/selling/shipping-requirements) covers evidence tiers, signature and insurance thresholds, and address handling.
 
 ## When do sellers get paid?
 
