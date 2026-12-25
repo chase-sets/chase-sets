@@ -120,7 +120,14 @@ export type PaymentRefundedPayload = Readonly<{
   refundId: TypedUlid<"rfd"> | null;
   orderIds: readonly OrderId[];
   buyerAccountId: AccountId;
+  /** The whole refund: what the processor returned plus any wallet balance returned. */
   amount: string;
+  /**
+   * The part of `amount` that goes back to the buyer's wallet balance because the payment applied
+   * wallet balance and the processor had nothing more to return. Present only when it is more than
+   * zero; a fact without it was returned wholly by the processor.
+   */
+  balanceCreditRefundAmount?: string;
   refundedAmount: string;
   orderRefundAmounts: readonly PaymentRefundOrderAmountPayload[];
   refundedOrderAmounts: readonly PaymentRefundOrderAmountPayload[];
@@ -156,6 +163,11 @@ export type PaymentRefundIssuedPayload = Readonly<{
   processorName: "stripe";
   processorRefundReference: string;
   processorStatus: string;
+  /**
+   * The part of `amount` that went back to the buyer's wallet balance; the processor returned the
+   * rest. Present only when it is more than zero.
+   */
+  balanceCreditRefundAmount?: string;
   causation?: PaymentRefundCausationPayload;
   issuedAt: string;
 }>;

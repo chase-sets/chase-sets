@@ -35,6 +35,7 @@ import {
   type CreditSellerCaptureCommand,
   type WalletLedgerEntryPostedEvent,
   type PlaceSpendHoldCommand,
+  type RefundBalanceCreditCommand,
   type WalletCommand,
   type WalletEvent,
   type RetireSpendHoldCommand,
@@ -178,6 +179,11 @@ export type WalletServices = Readonly<{
   /** Turns a hold into the debit for what it paid for, in one commit. Posts at most once per ledger entry. */
   chargeSpendHold: (
     params: Omit<ChargeSpendHoldCommand, "type"> & Readonly<{ accountId: AccountId }>,
+    context: EventStoreContext,
+  ) => Promise<void>;
+  /** Returns wallet balance a payment applied, once per refund and never more than its capture debited. */
+  refundBalanceCredit: (
+    params: Omit<RefundBalanceCreditCommand, "type"> & Readonly<{ accountId: AccountId }>,
     context: EventStoreContext,
   ) => Promise<void>;
   /** Releases a buyer-spend hold, returning the reserved amount to spendable availability. Idempotent; no-op for an unknown or already-released hold. */
@@ -333,7 +339,12 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
 
   async function commitSpendHoldChange(
     accountId: AccountId,
-    command: PlaceSpendHoldCommand | ChargeSpendHoldCommand | RetireSpendHoldCommand | SetSpendHoldExpiryCommand,
+    command:
+      | PlaceSpendHoldCommand
+      | ChargeSpendHoldCommand
+      | RefundBalanceCreditCommand
+      | RetireSpendHoldCommand
+      | SetSpendHoldExpiryCommand,
     context: EventStoreContext,
   ) {
     for (let attempt = 0; attempt < WALLET_MAX_COMMIT_ATTEMPTS; attempt += 1) {
@@ -515,6 +526,9 @@ export function createWalletRuntime(deps: WalletRuntimeDeps): WalletServices {
     async chargeSpendHold({ accountId, ...charge }, context) {
       await ensureWallet({ accountId, currencyCode: charge.currencyCode, openedAt: charge.chargedAt }, context);
       await commitSpendHoldChange(accountId, { ...charge, type: "ChargeSpendHold" }, context);
+    },
+    async refundBalanceCredit({ accountId, ...refund }, context) {
+      await commitSpendHoldChange(accountId, { ...refund, type: "RefundBalanceCredit" }, context);
     },
     releaseSpendHold: (params, context) => releaseSpendHoldImpl(params, context),
     async retireSpendHold(params, context) {

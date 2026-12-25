@@ -233,3 +233,14 @@ A **Seller Checkout Risk Read** is Settlement's internal, versioned answer about
 ## Seller Checkout Risk Source Revision
 
 A **Seller Checkout Risk Source Revision** is the publication counter within one extant account-risk source row. Existing rows begin at revision 0 on upgrade; new rows publish 1 and subsequent actual row writes increment atomically. Projection loss and ordered UNLOGGED replay can reset the counter, so it is neither globally unique nor monotonic across reconstruction. An authoritative absent row carries revision 0 and a null timestamp; unavailable authority carries null source stamps.
+
+## Applied Wallet Balance
+
+**Applied Wallet Balance** is the Wallet balance a buyer put toward a Payment. A Spend Hold reserves it until the Payment is captured, and the capture posts one `platform-purchase` debit for it.
+
+Notes:
+
+- The Spend Hold of a Payment that is still waiting for confirmation stays in place past the hold's time limit, so the balance is there when a slow payment method confirms. The time limit applies to a hold with no Payment on record and to one whose Payment has ended.
+- A captured Payment always posts its debit. If the balance was no longer all there, the debit creates a Negative Balance instead of stopping the Payment's seller credits, and Money Health lists the Payment under `balance_credit_shortfalls` until the Wallet is back at zero.
+- When the Payment is refunded, the part of the refund that Payments names in `balanceCreditRefundAmount` returns to the buyer's Wallet as one `platform-purchase` credit per refund.
+- The credits for one Payment never add up to more than its debit. A refund fact that would exceed it, or that names no refund, stops for operator review.

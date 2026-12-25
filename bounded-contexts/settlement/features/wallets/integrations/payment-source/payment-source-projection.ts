@@ -64,6 +64,9 @@ async function debitAppliedBalanceCredit(
         paymentId: data.paymentId as PaymentId,
         description: `Applied wallet balance to payment ${data.paymentId}`,
         postedAt: data.capturedAt,
+        // The payment is already captured, so its debit is always recorded. If the hold lapsed and
+        // the balance went elsewhere first, the shortfall is the buyer's negative balance.
+        allowNegativeBalance: true,
       },
       {
         tenantId: event.tenantId,
@@ -108,6 +111,50 @@ async function releaseBalanceCreditHold(
       holdId: balanceCreditHoldId(data.paymentId),
       reason: data.reason,
       releasedAt: data.releasedAt,
+    },
+    {
+      tenantId: event.tenantId,
+      audit: event.audit,
+      trace: event.trace,
+    },
+  );
+}
+
+/**
+ * Returns the part of a refund that goes back to the buyer's wallet balance. Payments decides that
+ * part; the wallet posts it once per refund and never returns more than the capture debited.
+ */
+async function returnRefundedBalanceCredit(
+  wallets: WalletServices | undefined,
+  data: Readonly<{
+    paymentId: string;
+    refundId: string | null;
+    buyerAccountId: string;
+    amount: string | undefined;
+    currencyCode: string;
+    refundedAt: string;
+  }>,
+  event: TransportEvent,
+) {
+  if (!data.amount || compareMoney(data.amount, "0.00") <= 0) {
+    return;
+  }
+  if (!wallets) {
+    // Returning money is never skipped: without the wallet the fact stays unapplied and is retried.
+    throw new SettlementDomainError("A refund to wallet balance needs the wallet; operator review required.");
+  }
+  if (!data.refundId) {
+    throw new SettlementDomainError("A refund to wallet balance must name its refund; operator review required.");
+  }
+
+  await wallets.refundBalanceCredit(
+    {
+      accountId: data.buyerAccountId as AccountId,
+      paymentId: data.paymentId as PaymentId,
+      refundId: data.refundId,
+      amount: data.amount,
+      currencyCode: normalizeCurrencyCode(data.currencyCode),
+      refundedAt: data.refundedAt,
     },
     {
       tenantId: event.tenantId,
@@ -1233,6 +1280,18 @@ export function buildSettlementPaymentInputProjectionHandlers(
           [data.paymentId, data.processorStatus, data.refundedAt, event.streamVersion, paymentStatus],
         );
 
+        await returnRefundedBalanceCredit(
+          wallets,
+          {
+            paymentId: data.paymentId,
+            refundId: data.refundId ?? null,
+            buyerAccountId: data.buyerAccountId,
+            amount: data.balanceCreditRefundAmount,
+            currencyCode: data.currencyCode,
+            refundedAt: data.refundedAt,
+          },
+          event,
+        );
         await reconcileRefundLiability(
           db,
           wallets,

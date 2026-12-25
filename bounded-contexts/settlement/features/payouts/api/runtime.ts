@@ -33,7 +33,7 @@ import type {
 } from "../read-model/queries";
 import type { SettlementPayoutSummary } from "../read-model/payout-summary";
 import type { WalletServices } from "../../wallets/api/runtime";
-import type { SettlementWalletRow } from "../../wallets/read-model/queries";
+import type { SettlementBalanceCreditShortfallRow, SettlementWalletRow } from "../../wallets/read-model/queries";
 import type { PayoutReadinessServices } from "../../payout-readiness/api/runtime";
 import {
   decidePayout,
@@ -214,6 +214,9 @@ export type PayoutServices = Readonly<{
   listNegativeBalanceAccounts: (
     params?: Readonly<{ limit?: number; offset?: number }>,
   ) => Promise<{ items: SettlementWalletRow[]; total: number }>;
+  listBalanceCreditShortfalls: (
+    params?: Readonly<{ limit?: number }>,
+  ) => Promise<SettlementBalanceCreditShortfallRow[]>;
   getPlatformBalanceForecast: (params?: Readonly<{ currencyCode?: "usd" }>) => Promise<
     Readonly<{
       currency_code: string;

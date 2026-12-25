@@ -546,12 +546,15 @@ describe("platform payout read authority", () => {
     const forecast = { currency_code: "usd", available_amount: "200.00" };
     const provider = { provider_name: "fake", adapter_mode: "fake" };
     const balances = [{ account_id: "acc_seller" }, { account_id: "acc_other" }];
+    const shortfalls = [{ payment_id: "pay_late", account_id: "acc_other", applied_amount: "20.00" }];
     return {
       payouts,
       runs,
       forecast,
       provider,
       balances,
+      shortfalls,
+      listBalanceCreditShortfalls: vi.fn(async () => shortfalls),
       listPayoutsNeedingReconciliation: vi.fn(async ({ accountId }: { accountId: string | null }) =>
         payouts.filter((payout) => accountId === null || payout.account_id === accountId),
       ),
@@ -586,12 +589,14 @@ describe("platform payout read authority", () => {
         provider_health: s.provider,
         negative_balance_accounts: s.balances,
         negative_balance_total: 2,
+        balance_credit_shortfalls: s.shortfalls,
       });
       expect(s.listPayoutsNeedingReconciliation).toHaveBeenCalledExactlyOnceWith({ accountId, limit: 25 });
       expect(s.listReconciliationRuns).toHaveBeenCalledExactlyOnceWith({ limit: 10 });
       expect(s.getPlatformBalanceForecast).toHaveBeenCalledExactlyOnceWith({ currencyCode: "usd" });
       expect(s.getProviderHealth).toHaveBeenCalledExactlyOnceWith();
       expect(s.listNegativeBalanceAccounts).toHaveBeenCalledExactlyOnceWith({ limit: 25 });
+      expect(s.listBalanceCreditShortfalls).toHaveBeenCalledExactlyOnceWith({ limit: 25 });
       s.listPayoutsNeedingReconciliation.mockClear();
       const list = await app.request(`/payouts/reconciliation${query}&limit=7&filter=failed`);
       await expect(list.json()).resolves.toMatchObject({

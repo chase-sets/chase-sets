@@ -67,6 +67,18 @@ export function balanceCreditHoldId(paymentId: string): string {
   return `hold_balance_credit_${paymentId}`;
 }
 
+/** The capture debit of the wallet balance a payment applied. */
+export function balanceCreditLedgerEntryId(paymentId: string): LedgerEntryId {
+  return `led_balance_credit_${paymentId}` as LedgerEntryId;
+}
+
+const BALANCE_CREDIT_REFUND_ENTRY_PREFIX = "led_balance_credit_refund_";
+
+/** The credit that returns applied wallet balance for one refund of a payment. */
+export function balanceCreditRefundLedgerEntryId(paymentId: string, refundId: string): LedgerEntryId {
+  return `${BALANCE_CREDIT_REFUND_ENTRY_PREFIX}${paymentId}_${refundId}` as LedgerEntryId;
+}
+
 /** The only computation of when a spend hold placed at `placedAt` expires, for placement and for restored expiry. */
 export function spendHoldExpiresAt(placedAt: string): string {
   return new Date(Date.parse(placedAt) + DEFAULT_SPEND_HOLD_TTL_MS).toISOString();
@@ -218,6 +230,19 @@ export type ChargeSpendHoldCommand = Readonly<{
   chargedAt: string;
 }>;
 
+/**
+ * Returns wallet balance a payment applied, for one refund of that payment. It posts at most once
+ * per refund, and a payment's refunds together never return more than its capture debited.
+ */
+export type RefundBalanceCreditCommand = Readonly<{
+  type: "RefundBalanceCredit";
+  paymentId: PaymentId;
+  refundId: string;
+  amount: string;
+  currencyCode: CurrencyCode;
+  refundedAt: string;
+}>;
+
 export type ReleaseSpendHoldCommand = Readonly<{
   type: "ReleaseSpendHold";
   holdId: string;
@@ -249,6 +274,7 @@ export type WalletCommand =
   | EvaluateNegativeBalanceCollectionsCommand
   | PlaceSpendHoldCommand
   | ChargeSpendHoldCommand
+  | RefundBalanceCreditCommand
   | ReleaseSpendHoldCommand
   | RetireSpendHoldCommand
   | SetSpendHoldExpiryCommand;
@@ -720,6 +746,52 @@ export const decideWallet: AggregateDecider<WalletState, WalletCommand, WalletEv
           allowNegativeBalance: true,
         }),
       ];
+    }
+    case "RefundBalanceCredit": {
+      assert(state.accountId !== null, "Wallet must be opened first.");
+      const currencyCode = normalizeCurrencyCode(command.currencyCode);
+      const amount = normalizeMoneyAmount(command.amount, { fieldName: "Wallet balance refund amount" });
+      const ledgerEntryId = balanceCreditRefundLedgerEntryId(command.paymentId, command.refundId);
+      const returned = state.entries.filter(
+        (entry) =>
+          entry.paymentId === command.paymentId &&
+          entry.direction === "credit" &&
+          entry.ledgerEntryId.startsWith(BALANCE_CREDIT_REFUND_ENTRY_PREFIX),
+      );
+      const posted = returned.find((entry) => entry.ledgerEntryId === ledgerEntryId);
+      if (posted) {
+        assert(
+          posted.kind === "platform-purchase" &&
+            posted.currencyCode === currencyCode &&
+            compareMoney(posted.amount, amount) === 0,
+          "Ledger entry has already been posted for a different refund.",
+        );
+        return [];
+      }
+      const applied = state.entries.find(
+        (entry) =>
+          entry.ledgerEntryId === balanceCreditLedgerEntryId(command.paymentId) &&
+          entry.paymentId === command.paymentId &&
+          entry.direction === "debit",
+      );
+      assert(applied, "Refund returns wallet balance the payment never applied; operator review required.");
+      const returnedAmount = returned.reduce((sum, entry) => addMoney(sum, entry.amount), "0.00");
+      assert(
+        compareMoney(addMoney(returnedAmount, amount), applied.amount) <= 0,
+        "Refunds return more wallet balance than the payment applied; operator review required.",
+      );
+      return decideWallet(state, {
+        type: "PostLedgerEntry",
+        ledgerEntryId,
+        kind: "platform-purchase",
+        direction: "credit",
+        amount,
+        currencyCode,
+        fundsStatus: "available",
+        paymentId: command.paymentId,
+        description: `Refund of wallet balance applied to payment ${command.paymentId}`,
+        postedAt: command.refundedAt,
+      });
     }
     case "ReleaseSpendHold": {
       assert(state.accountId !== null, "Wallet must be opened first.");
