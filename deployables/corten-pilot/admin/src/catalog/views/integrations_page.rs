@@ -679,12 +679,15 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
                     </table>
                 </Table>
             }
+            // Without the controls' read there is nothing to call open; the notice above says so.
             if active.is_empty() {
-                <Banner
-                    tone="success"
-                    title={t.wb_health_rollout_clear_title()}
-                    description={t.wb_health_rollout_clear_description()}
-                />
+                if health.status != "unavailable" {
+                    <Banner
+                        tone="success"
+                        title={t.wb_health_rollout_clear_title()}
+                        description={t.wb_health_rollout_clear_description()}
+                    />
+                }
             } else {
                 // What the control says, what that means and what to do, then its id, small: someone
                 // may need it to find the control. Only a blocked one stops work.

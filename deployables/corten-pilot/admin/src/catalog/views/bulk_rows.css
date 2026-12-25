@@ -41,3 +41,22 @@
   height: 1rem;
   accent-color: var(--color-primary);
 }
+.every-words {
+  display: none;
+}
+/* Stacked on a phone, the boxes are tapped, and the select-all box says what it does. */
+@media not (--wide) {
+  .box {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+  .every {
+    display: flex;
+    gap: var(--space-2);
+    align-items: center;
+    min-height: var(--control-height);
+  }
+  .every-words {
+    display: inline;
+  }
+}

@@ -81,6 +81,26 @@
     border-bottom: 1px solid var(--color-border);
   }
 }
+/* The kit clips a stacked table's head unless it holds a link or a button, which would leave the
+   select-all box in the tab order but out of sight. With the box, the head is a line above the
+   rows and only its names stay clipped. */
+@media not (--wide) {
+  .table > thead:has(input:not([hidden])) {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+  .table > thead:has(input:not([hidden])) th:not(:has(input)) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
 /* A number column (`align: "right"`): the category list's display order. Stacked, it starts
    where the other values do. */
 .table .number {
