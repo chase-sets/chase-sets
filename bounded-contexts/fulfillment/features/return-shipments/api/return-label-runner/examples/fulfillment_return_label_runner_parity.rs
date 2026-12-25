@@ -68,6 +68,7 @@ async fn probe(data: Value) -> Option<String> {
     let pass = match data.get("job")?.as_str()? {
         "sweep" => run_deadline_sweep(interval, target, control, OWNER).await,
         "reconciliation" => run_purchase_reconciliation(interval, target, control, OWNER).await,
+        "support" => run_support_labels(interval, target, control, OWNER).await,
         _ => return None,
     };
     Some(match pass {

@@ -298,6 +298,7 @@ export const categoryHostImageCrates = Object.freeze([
   "bounded-contexts/channels/features/outbound-sync/read-model/tracking-writeback-runner",
   "bounded-contexts/channels/features/tcgplayer-csv/read-model/sync-run-runner",
   "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-item-runner",
+  "bounded-contexts/checkout/features/cart/integrations/catalog/catalog-picture-runner",
   "bounded-contexts/checkout/features/cart/integrations/identity/seller-accounts-runner",
   "bounded-contexts/checkout/features/cart/integrations/inventory/inventory-supply-runner",
   "bounded-contexts/checkout/features/cart/integrations/marketplace/listing-options-runner",
