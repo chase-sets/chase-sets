@@ -11,7 +11,7 @@ import type { TypedTransportEvent } from "@chase-sets/event-core/transport";
 const partType = "channels.order-fulfillment-observation.accepted-part";
 type Acceptance = ChannelsEventPayloads["channels.order-fulfillment-observation.accepted"];
 
-function identity(data: Readonly<Record<keyof ChannelOrderFulfillmentIdentity, unknown>>) {
+function identity(data: Readonly<Partial<Record<keyof ChannelOrderFulfillmentIdentity, unknown>>>) {
   const { accountId, connectionId, providerKey, externalOrderReference } = data;
   return { accountId, connectionId, providerKey, externalOrderReference };
 }
@@ -43,7 +43,7 @@ export async function readAcceptedOrder(
         part.audit.forAccountId === event.audit.forAccountId &&
         part.data.partIndex === index &&
         typeof part.data.bytes === "string" &&
-        isDeepStrictEqual(identity(part.data as ChannelOrderFulfillmentIdentity), identity(data)),
+        isDeepStrictEqual(identity(part.data), identity(data)),
     );
   const bytes = Buffer.concat(complete ? parts.map((part) => Buffer.from(part.data.bytes as string, "base64")) : []);
   if (!complete || createHash("sha256").update(bytes).digest("hex") !== orderSha256)

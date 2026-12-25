@@ -174,7 +174,7 @@ fn the_rules_are_the_incumbent_text() {
             include_str!("../../accepted-order.ts"),
             "",
             "",
-            0x355b_b136_25d2_0eff,
+            0x5e4f_7524_45f4_536d,
         ),
         (
             include_str!("../../snapshot.ts"),
