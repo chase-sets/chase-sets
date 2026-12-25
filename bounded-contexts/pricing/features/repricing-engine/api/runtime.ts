@@ -753,10 +753,9 @@ async function executeAdmittedProductRound(
     }
     await input.confirmLease?.();
     input.markEffectPossible?.();
-    const gateway = input.marketplaceGatewayForAccount(accountId);
     let priced: readonly CommandOutcome[];
     try {
-      priced = (await gateway.applyBulkListingPriceUpdates({ updates })).items;
+      priced = (await input.marketplaceGatewayForAccount(accountId).applyBulkListingPriceUpdates({ updates })).items;
     } catch (error) {
       // A lost product lease ends the round; it is not a Marketplace command error.
       if (error instanceof RowLeaseLostError) throw error;
@@ -774,7 +773,7 @@ async function executeAdmittedProductRound(
       // Outside the handling below: a failed confirmation ends the round and leaves the outcomes so far as they are.
       await input.confirmLease?.();
       try {
-        await gateway.publishListing(listingId, {
+        await input.marketplaceGatewayForAccount(accountId).publishListing(listingId, {
           idempotencyKey: buildMarketplaceMutationIdempotencyKey(
             job.payload.trigger.eventId,
             job.payload.productId,

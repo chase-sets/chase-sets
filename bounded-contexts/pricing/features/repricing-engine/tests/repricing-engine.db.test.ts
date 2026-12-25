@@ -2512,13 +2512,15 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
           },
         },
       });
-      const marketplace = gateway(outcomeForListing);
       const attempted: string[] = [];
-      const publishListing = marketplace.publishListing;
-      marketplace.publishListing = async (listingId, options) => {
-        attempted.push(listingId);
-        change.publishListing?.(listingId);
-        return publishListing(listingId, options);
+      const answering = gateway(outcomeForListing);
+      const marketplace: typeof answering = {
+        ...answering,
+        publishListing: async (listingId, body) => {
+          attempted.push(listingId);
+          change.publishListing?.(listingId);
+          return answering.publishListing(listingId, body);
+        },
       };
       const runtime = createRepricingEngineRuntime({
         economics: economicsNeverResolved,
