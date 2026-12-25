@@ -586,6 +586,9 @@ fn BatchPart<'a>(t: Cat, batch: &'a Batch, manage: bool) -> impl Render {
                         <button type="submit" class={primary()}>{label}</button>
                     }
                 </form>
+                if danger {
+                    <p class={Muted}>{t.ssb_ui_page_cancel_batch_note()}</p>
+                }
             }
             if !batch.circuit_open_providers.is_empty() {
                 <Notice tone={Tone::Warning} title={t.ssb_ui_page_provider_circuit_open()} text={&circuit} />

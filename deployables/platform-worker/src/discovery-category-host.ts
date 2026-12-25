@@ -16,7 +16,7 @@ import {
   nativeJobFurtherContexts,
   nativeJobSends,
   nativeJobVariable,
-  nativeJobWaits,
+  nativeJobRunsApart,
   validNativeEasyPostAccount,
   validNativeEmail,
   validNativeJobInterval,
@@ -1388,10 +1388,11 @@ export type DiscoveryCategoryNative =
 export const DISCOVERY_CATEGORY_HOST_ADMISSION_LEASE =
   "projection-host-admission:" + createProjectionGroupRunnerName(DISCOVERY_CATEGORY_PROJECTION_BINDING);
 /**
- * Admits one pass at a time across the fleet of the jobs that can wait a minute on
- * another company's service (the notification dispatchers on a mail provider, the return
- * label jobs on EasyPost), beside the host's other passes, so that they hold back no
- * projection. The connection budget counts it as a second holder.
+ * Admits one pass at a time across the fleet of the jobs that can take a minute: those
+ * that wait on another company's service (the notification dispatchers on a mail
+ * provider, the return label jobs on EasyPost) and the long ones. They run beside the
+ * host's other passes, so that they hold back no projection. The connection budget
+ * counts it as a second holder.
  */
 export const NOTIFICATION_DISPATCH_ADMISSION_LEASE = "projection-host-admission:notification-dispatch";
 /**
@@ -1808,7 +1809,7 @@ export type DiscoveryCategoryStartup =
   | Readonly<{
       mode: "native";
       admission: HostAdmission;
-      /** The admission of the jobs that wait on another service, which no start waits for or holds. */
+      /** The admission of the jobs that run apart, which no start waits for or holds. */
       dispatchAdmission: Pick<HostAdmission, "pass" | "exited">;
       /** Ends the startup hold; later holds (passes, restarts) are untouched. */
       end: () => Promise<void>;
@@ -2199,7 +2200,7 @@ export async function startDiscoveryCategoryNative(
         host,
         ...(target ? { target } : {}),
         control: input.control,
-        admission: nativeJobWaits(name) ? dispatchAdmission : admission,
+        admission: nativeJobRunsApart(name) ? dispatchAdmission : admission,
         logger: input.logger,
       });
       const attested = await attestSharedGroup(

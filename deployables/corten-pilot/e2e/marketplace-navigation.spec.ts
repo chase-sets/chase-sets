@@ -92,10 +92,7 @@ async function expectPopulatedBottomNav(page: Page, testInfo: TestInfo, viewport
     await expect(bottom.getByRole("link", { name: label, exact: true }), label).toBeVisible();
   }
   await expect(bottom.getByRole("link", { name: /^Buy Cart/ })).toBeVisible();
-  await expect(bottom.getByRole("link", { name: "Money", exact: true })).toHaveAttribute(
-    "href",
-    "/account/desk/money",
-  );
+  await expect(bottom.getByRole("link", { name: "Money", exact: true })).toHaveAttribute("href", "/account/desk/money");
   const topLevel = await bottom.evaluate(
     (root) =>
       [...root.querySelectorAll("a, details")].filter((element) => !element.parentElement?.closest("details")).length,
@@ -200,10 +197,7 @@ test.describe("marketplace owner navigation", () => {
     ]) {
       await expect(top.getByRole("link", { name: label, exact: true }), label).toBeVisible();
     }
-    await expect(top.getByRole("link", { name: "Money", exact: true })).toHaveAttribute(
-      "href",
-      "/account/desk/money",
-    );
+    await expect(top.getByRole("link", { name: "Money", exact: true })).toHaveAttribute("href", "/account/desk/money");
     await expect(top.getByRole("link", { name: /^Buy Cart/ })).toBeVisible();
     await expectUnclipped(top, testInfo, "top-nav-1280");
     await captureResponsiveEvidence({ page, testInfo, claimId: "marketplace-navigation-desktop-1280" });
