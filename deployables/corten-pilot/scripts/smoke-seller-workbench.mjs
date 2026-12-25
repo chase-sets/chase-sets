@@ -791,6 +791,7 @@ async function panels(width, theme) {
     ["inventory", "seller", "/account/inventory"],
     ["inventory-item", "seller", item],
     ["sell-list", "trader", "/account/sell-list"],
+    ["shipping-queue", "shipper", sales, "Needs a label (2)"],
     ["shipments", "shipper", "/account/shipments"],
     ["shipment-bought", "shipper", "/account/shipments/shp_done"],
     ["shipment-pack", "shipper", sales + "/shp_wait"],
@@ -849,6 +850,7 @@ async function panels(width, theme) {
       await weights.click();
       await expect(page.getByRole("button", { name: "Update total", exact: true })).toBeVisible();
     }
+    if (name === "shipping-queue") await namedShipments(page);
     if (name === "shipment-ready") await foldedAction(page);
     if (name === "shipment-label") await foldedAddress(page);
     if (name === "listing") await foldedChange(page);
@@ -1107,6 +1109,26 @@ async function cancelOrder(width, theme, forcedColors) {
   }
   assert.deepEqual(writes, [], "asking to cancel sends nothing");
   await context.close();
+}
+
+// Each shipment is named by what is in it, all of a long name shows inside its card, and a group of
+// two or more starts with the one paid first.
+async function namedShipments(page) {
+  const group = page.getByRole("region", { name: "Needs a label (2)" });
+  await expect(group.getByText("Oldest first", { exact: true })).toBeVisible();
+  const names = group.getByRole("heading", { level: 3 });
+  await expect(names).toHaveText([/Promotional Card \+2 more$/, "Romance Dawn Booster Box"]);
+  await expect(group.getByText(/^Paid .+ · Shipment SHP-/)).toHaveCount(2);
+  const cut = await page.locator("main li h3").evaluateAll((all) =>
+    all
+      .filter((node) => {
+        const card = node.closest("li").getBoundingClientRect();
+        const box = node.getBoundingClientRect();
+        return node.scrollWidth > node.clientWidth + 1 || box.left < card.left || box.right > card.right;
+      })
+      .map((node) => node.textContent),
+  );
+  assert.deepEqual(cut, [], "a shipment's name fits its card");
 }
 
 // An action besides the next one is folded until it is wanted, and opening one folds the other.

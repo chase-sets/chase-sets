@@ -127,6 +127,8 @@ describe("fulfillment shipment read model queries", () => {
     expect(sql).toContain("page.status <> 'cancelled'");
     expect(sql).toContain("OR conflict_stats.shipment_id IS NOT NULL");
     expect(sql).not.toContain("LIMIT");
+    expect(sql).toContain("AS first_item_title");
+    expect(db.query).toHaveBeenCalledTimes(1);
   });
 
   it("loads bounded postage diagnostics without exposing raw provider payloads", async () => {
