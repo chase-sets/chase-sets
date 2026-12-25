@@ -734,8 +734,8 @@ describe("native scheduled jobs", () => {
       ["no key", serviceAccount({ private_key: "" })],
       ["half a key", serviceAccount({ private_key: pem(SIGNING).slice(0, 400) })],
       [
-        "a short key",
-        serviceAccount({ private_key: pem(generateKeyPairSync("rsa", { modulusLength: 1_024 }).privateKey) }),
+        "a key of a size the host does not read",
+        serviceAccount({ private_key: pem(generateKeyPairSync("rsa", { modulusLength: 2_560 }).privateKey) }),
       ],
       [
         "another kind of key",
