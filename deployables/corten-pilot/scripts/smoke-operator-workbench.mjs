@@ -76,6 +76,10 @@ async function operator(width, theme, js) {
     const faint = await unreadableWhenHovered(page, page.locator(selector));
     assert.deepEqual(faint, [], `${surface} buttons read while a pointer is over them`);
   }
+  async function center(target) {
+    await expect(target).toBeVisible();
+    await target.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  }
   // The records an operator opens from a list: every tab in view, times to the minute, no empty
   // column, and one heading font.
   async function records() {
@@ -93,7 +97,7 @@ async function operator(width, theme, js) {
     }
     await inspect("account", "main");
     await visit("/commerce/terms", "terms-viewer");
-    await expect(page.getByRole("main")).toContainText("Effective Jan 1, 2099, 12:00 AM UTC");
+    await center(page.getByText("Effective Jan 1, 2099, 12:00 AM UTC", { exact: true }));
     await inspect("terms", "main");
     await visit("/commerce/wallet-workbench/acc_1?accountName=Card%20Vault", "wallet-admin");
     const main = await page.getByRole("main").boundingBox();
@@ -111,7 +115,7 @@ async function operator(width, theme, js) {
       return headings.filter((h) => getComputedStyle(h).fontFamily !== display).map((h) => h.textContent.trim());
     });
     assert.deepEqual(fonts, [], "headings outside the display font");
-    await stop.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await center(stop);
     await inspect("health", "main");
   }
   // A page that could not be shown keeps the navigation, and offers another try only when one could help.
@@ -158,7 +162,7 @@ async function operator(width, theme, js) {
   // A reason the page has no words for stays readable, under words that say so.
   await visit(operations, "ops-reasons");
   await expect(queue).toContainText("Reload to try again");
-  await expect(queue.getByText("Reason from the API: relation reported_content does not exist")).toBeVisible();
+  await center(queue.getByText("Reason from the API: relation reported_content does not exist"));
   await inspect("reasons", "main");
   await records();
 

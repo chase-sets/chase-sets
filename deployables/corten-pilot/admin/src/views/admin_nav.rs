@@ -77,15 +77,18 @@ pub fn AdminNav<'a>(p: Pilot, req: &'a Req, viewer: &'a Viewer) -> impl Render {
             <a class={NavBrand {}} href={link_to(req, "/").unwrap_or_default()}>
                 {p.shell_admin()}
             </a>
-            <nav class={NavSections {}} aria-label={p.shell_navigation()}>
-                for section in &sections {
-                    if let Some(marked) = top.get(section) {
-                        <a {..marked}>{section_label(p, section)}</a>
-                    } else if let Some(href) = admin_web(&format!("/{section}")) {
-                        <a href={href.to_string()}>{section_label(p, section)}</a>
+            // On a phone the sections are a row of their own, so without any there is no row.
+            if !sections.is_empty() {
+                <nav class={NavSections {}} aria-label={p.shell_navigation()}>
+                    for section in &sections {
+                        if let Some(marked) = top.get(section) {
+                            <a {..marked}>{section_label(p, section)}</a>
+                        } else if let Some(href) = admin_web(&format!("/{section}")) {
+                            <a href={href.to_string()}>{section_label(p, section)}</a>
+                        }
                     }
-                }
-            </nav>
+                </nav>
+            }
             // admin-web's account menu (`AdminAccountMenu`): switch account, sessions and sign out.
             <div class={NavActions {}}>
                 <div class={Account}>

@@ -13267,8 +13267,8 @@ async fn the_wallet_workbench_shows_the_balance_the_history_with_its_commands_an
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get(&format!("{WALLET_PAGE}?accountName=Card%20Vault"), Some("wallet-admin"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
-    // Nobody who only adjusts wallets has another Commerce page to open, so no empty rail.
-    assert!(!html.contains(r#"aria-label="Commerce pages""#), "{html}");
+    // Someone who only adjusts wallets has no section or other Commerce page to open: no empty rail or row.
+    assert!(!html.contains(r#"aria-label="Commerce pages""#) && !html.contains(r#"aria-label="Admin sections""#), "{html}");
     for text in [
         "<title>Wallet Workbench | Settlement Admin</title>",
         "Wallet for Card Vault",
