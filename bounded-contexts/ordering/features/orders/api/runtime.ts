@@ -467,7 +467,7 @@ export type OrderingOrderCreationResult = Readonly<{
 export type ReconcileOrderPaymentBeforeDeadline = (
   order: Readonly<{ orderId: string; buyerAccountId: string; paymentId?: string }>,
   context: EventStoreContext,
-) => Promise<"captured" | "not-captured" | "capture-not-recorded">;
+) => Promise<"captured" | "not-captured" | "capture-not-recorded" | "payment-open">;
 
 export type OrderingOrderServices = Readonly<{
   commandHandler: CommandHandler<OrderingOrderCommand, OrderingOrderState, OrderingOrderEvent>;
@@ -1526,7 +1526,7 @@ async function getPurchaseWithDeliverySummary(
   return { ...purchase, delivery_summary: await getOrderingOrderDeliverySummary(db, orderId) };
 }
 
-type PaymentDeadlineDeferralReason = "payment-unverified" | "capture-not-recorded";
+type PaymentDeadlineDeferralReason = "payment-unverified" | "capture-not-recorded" | "payment-open";
 
 type PaymentDeadlineSweepResult = Readonly<{
   checked: number;
@@ -2880,7 +2880,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
       let cancelled = 0;
       let progressed = 0;
       let failed = 0;
-      const deferredByReason = { "payment-unverified": 0, "capture-not-recorded": 0 };
+      const deferredByReason = { "payment-unverified": 0, "capture-not-recorded": 0, "payment-open": 0 };
       const deferredOrders: { orderId: string; reason: PaymentDeadlineDeferralReason }[] = [];
       const defer = (orderId: string, reason: PaymentDeadlineDeferralReason) => {
         deferredByReason[reason] += 1;
@@ -2901,15 +2901,15 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
             progressed += 1;
             continue;
           }
-          if (payment === "capture-not-recorded") {
-            defer(candidate.order_id, "capture-not-recorded");
+          if (payment === "capture-not-recorded" || payment === "payment-open") {
+            defer(candidate.order_id, payment);
             continue;
           }
           if (payment !== "not-captured") {
             throw new Error("Payment reconciliation did not return a deadline decision.");
           }
         } catch {
-          // Only an answer that nothing was captured cancels an order, however long that answer takes.
+          // Only an answer that nothing was or can still be captured cancels an order, however long it takes.
           defer(candidate.order_id, "payment-unverified");
           continue;
         }

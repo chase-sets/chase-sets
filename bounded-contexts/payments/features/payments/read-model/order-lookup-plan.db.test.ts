@@ -9,7 +9,7 @@ import {
 } from "@chase-sets/bounded-context-runtime/test-support";
 import type { PgTransactionalPool } from "@chase-sets/event-core-postgres";
 import { module as paymentsModule } from "../../../index";
-import { getCapturedPaymentByOrderId, listActivePaymentIdsForOrder } from "./queries";
+import { getCapturedPaymentByOrderId, listPaymentIdsForOrderDeadline } from "./queries";
 
 const adminDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!adminDatabaseUrl && process.env.CI) {
@@ -64,7 +64,7 @@ describeDb("payment order lookup plan", () => {
     expect(JSON.stringify(plans)).toContain("payments_payment_orders_order_idx");
   });
 
-  it("finds the buyer's linked Payment and active creation reservation for a deadline", async () => {
+  it("finds the buyer's linked Payments and active creation reservation for a deadline", async () => {
     await pools.payments.query(`
       INSERT INTO payments_payment_creation_reservations (
         payment_id, buyer_account_id, order_set_key, order_ids, status, created_at, updated_at
@@ -74,12 +74,24 @@ describeDb("payment order lookup plan", () => {
         ('pay_other_order', 'acc_2', 'ord_other', '["ord_other"]', 'active', now(), now()),
         ('pay_failed', 'acc_2', 'ord_4242', '["ord_4242"]', 'failed', now(), now())
     `);
+    // A declined payment can still be paid at the processor. One whose creation was rejected cannot.
+    await pools.payments.query(`
+      UPDATE payments_payment_pages
+      SET buyer_account_id = 'acc_2', status = CASE payment_id WHEN 'pay_4245' THEN 'cancelled' ELSE 'failed' END,
+          failure_code = CASE payment_id
+            WHEN 'pay_4243' THEN 'card_declined' WHEN 'pay_4244' THEN 'payment_creation_rejected' END
+      WHERE payment_id IN ('pay_4243', 'pay_4244', 'pay_4245', 'pay_4246');
+      INSERT INTO payments_payment_orders (payment_id, order_id)
+      VALUES ('pay_4243', 'ord_4242'), ('pay_4244', 'ord_4242'), ('pay_4245', 'ord_4242'), ('pay_4246', 'ord_4242')
+    `);
 
-    expect((await listActivePaymentIdsForOrder(pools.payments, "ord_4242", "acc_2")).sort()).toEqual([
+    expect((await listPaymentIdsForOrderDeadline(pools.payments, "ord_4242", "acc_2")).sort()).toEqual([
       "pay_4242",
+      "pay_4243",
+      "pay_4246",
       "pay_unprojected",
     ]);
-    await expect(listActivePaymentIdsForOrder(pools.payments, "ord_4242", "acc_other")).resolves.toEqual([]);
+    await expect(listPaymentIdsForOrderDeadline(pools.payments, "ord_4242", "acc_other")).resolves.toEqual([]);
   });
 });
 

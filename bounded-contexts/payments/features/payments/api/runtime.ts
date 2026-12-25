@@ -89,7 +89,7 @@ import {
   getSavedCheckoutSetupSessionByProcessorReference,
   getSavedCheckoutSetupSessionBySetupReference,
   listSavedCheckoutInstrumentsForAgentGrant,
-  listActivePaymentIdsForOrder,
+  listPaymentIdsForOrderDeadline,
   listPaymentProviderEvents,
   listPaymentProviderIdempotencyKeys,
   listPaymentProviderOperationsNeedingReconciliation,
@@ -3630,7 +3630,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       let paymentIds: Set<string>;
       let unverified = false;
       try {
-        paymentIds = new Set(await listActivePaymentIdsForOrder(deps.db, orderId, buyerAccountId));
+        paymentIds = new Set(await listPaymentIdsForOrderDeadline(deps.db, orderId, buyerAccountId));
       } catch {
         paymentIds = new Set();
         unverified = true;
@@ -3651,14 +3651,19 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
             continue;
           }
           if (state.capturedAt) return "captured";
+          // The processor holds nothing to collect for a cancelled payment or one it never accepted.
+          if (state.status === "cancelled") continue;
+          if (state.failureCode === "payment_creation_rejected" && !state.providerAttachedAt) continue;
           payments.push(paymentStateToDetailRow(state));
         } catch {
           unverified = true;
         }
       }
 
+      let open = false;
       for (const payment of payments) {
-        if (payment.processor_payment_reference === null) {
+        const reference = payment.processor_payment_reference;
+        if (reference === null) {
           unverified = true;
           continue;
         }
@@ -3669,18 +3674,26 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
 
         let confirmedCapture = false;
         try {
-          const current = await deps.processorGateway.retrievePaymentResult(payment.processor_payment_reference);
-          if (
-            !current ||
-            current.outcome === "unknown" ||
-            providerResultMismatch(payment, current) ||
-            current.processorPaymentKind !== payment.processor_payment_kind
-          ) {
-            unverified = true;
-          } else if (current.outcome === "captured") {
+          const found = verifiedProviderResult(payment, await deps.processorGateway.retrievePaymentResult(reference));
+          // A payment Ordering has not seen yet can still move the order's deadline, so it is not ended here.
+          const unseen =
+            payment.payment_id !== paymentId &&
+            Date.now() - Date.parse(payment.created_at) < PAYMENT_UNSEEN_BY_ORDERING_MS;
+          const closure =
+            found && found.outcome !== "captured" && !unseen
+              ? await deps.processorGateway.closePayment(reference)
+              : null;
+          const current = closure ? verifiedProviderResult(payment, closure.result) : found;
+          if (current?.outcome === "captured") {
             confirmedCapture = true;
             const outcome = await applyProviderPaymentResult(payment, current, context);
             if (!outcome.attention) return "captured";
+          } else if (!current || !closure) {
+            unverified = true;
+          } else if (!closure.closed) {
+            open = true;
+          } else if ((await applyProviderPaymentResult(payment, current, context)).attention) {
+            unverified = true;
           }
         } catch {
           unverified = true;
@@ -3697,7 +3710,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
 
       // A payment can start, or an earlier one capture, while the others were being checked.
       try {
-        for (const id of await listActivePaymentIdsForOrder(deps.db, orderId, buyerAccountId)) {
+        for (const id of await listPaymentIdsForOrderDeadline(deps.db, orderId, buyerAccountId)) {
           if (!paymentIds.has(id)) unverified = true;
         }
         for (const payment of payments) {
@@ -3708,7 +3721,7 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
       }
 
       if (unverified) throw new Error("Payment for the order deadline is not yet verifiable.");
-      return "not-captured";
+      return open ? "payment-open" : "not-captured";
     },
     submitDisputeEvidence: (dispute, context) =>
       submitPaymentDisputeEvidence(
@@ -3745,7 +3758,19 @@ export function createPaymentRuntime(deps: PaymentRuntimeDeps): PaymentServices 
 type ReconcileOrderPaymentBeforeDeadline = (
   order: Readonly<{ orderId: string; buyerAccountId: string; paymentId?: string }>,
   context: EventStoreContext,
-) => Promise<"captured" | "not-captured" | "capture-not-recorded">;
+) => Promise<"captured" | "not-captured" | "capture-not-recorded" | "payment-open">;
+
+/** How long a new payment may take to reach Ordering before the deadline decides without it. */
+const PAYMENT_UNSEEN_BY_ORDERING_MS = 15 * 60 * 1000;
+
+function verifiedProviderResult(payment: PaymentDetailRow, result: ProcessorPaymentReconciliationResult | null) {
+  return result &&
+    result.outcome !== "unknown" &&
+    result.processorPaymentKind === payment.processor_payment_kind &&
+    !providerResultMismatch(payment, result)
+    ? result
+    : null;
+}
 
 /** Asks for all of an account's saved methods at once, so one without an answer does not hold up the rest. */
 async function lookUpSavedPaymentMethods(

@@ -340,7 +340,8 @@ export async function getPaymentById(db: PgQueryable, paymentId: string): Promis
   return row ? mapPaymentRow(row) : null;
 }
 
-export async function listActivePaymentIdsForOrder(
+/** Payments of the order that were captured or that the processor could still capture, a declined one included. */
+export async function listPaymentIdsForOrderDeadline(
   db: PgQueryable,
   orderId: string,
   buyerAccountId: string,
@@ -354,7 +355,10 @@ export async function listActivePaymentIdsForOrder(
      FROM payments_payment_orders AS link
      JOIN payments_payment_pages AS payment ON payment.payment_id = link.payment_id
      WHERE link.order_id = $1 AND payment.buyer_account_id = $2
-       AND payment.status = ANY($3::text[])`,
+       AND (
+         payment.status = ANY($3::text[])
+         OR (payment.status = 'failed' AND payment.failure_code IS DISTINCT FROM 'payment_creation_rejected')
+       )`,
     [orderId, buyerAccountId, activePaymentStatuses],
   );
   return result.rows.map((row) => row.payment_id);

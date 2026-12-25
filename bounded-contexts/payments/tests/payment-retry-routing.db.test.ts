@@ -80,6 +80,7 @@ describe("Payment retry routing over Postgres", () => {
       createPaymentSession: noSend,
       cancelPayment: noSend,
       retrievePaymentResult: noSend,
+      closePayment: noSend,
       createRefund: noSend,
       parseWebhook: noSend,
     };

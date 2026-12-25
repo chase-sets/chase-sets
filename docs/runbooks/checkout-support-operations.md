@@ -107,6 +107,25 @@ recovery or checkout incident triage using the support-safe checkout reference.
    support-refund effect row and Settlement hold/hold-release evidence before
    closing the request.
 
+## Unpaid Order Past Its Payment Deadline
+
+Operations Attention lists an order as `Unpaid order` 15 minutes after its
+payment deadline, and as critical after a day. The order keeps its stock until
+Payments answers that nothing was captured and nothing can be. Ordering asks
+again every minute, so there is nothing to retry by hand.
+
+1. Find the order id in `deferredOrders` of the latest
+   `ordering.payment-deadline-sweep` worker result, which gives the reason:
+   - `payment-open`: the processor is still handling the payment. A bank debit
+     can take days. Leave the order alone.
+   - `payment-unverified`: Payments could not reach the processor, or cannot
+     say yet whether a payment was started. Check the processor's status and
+     unresolved payment creations first.
+   - `capture-not-recorded`: the buyer paid and Payments could not record it.
+     Treat the order as paid and escalate to Payments.
+2. Cancel the order through support only when Payments confirms that the
+   processor holds no payment that can still be captured.
+
 ## Missing Or Failed Downstream Handoff Procedure
 
 1. Start from Checkout confirmation/handoff evidence:

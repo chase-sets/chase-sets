@@ -354,7 +354,7 @@ describe("ordering order runtime: payment deadlines", () => {
       cancelled: 1,
       progressed: 0,
       deferred: 1,
-      deferredByReason: { "payment-unverified": 1, "capture-not-recorded": 0 },
+      deferredByReason: { "payment-unverified": 1, "capture-not-recorded": 0, "payment-open": 0 },
       deferredOrders: [{ orderId: "ord_deadline", reason: "payment-unverified" }],
       failed: 0,
     });
@@ -408,6 +408,34 @@ describe("ordering order runtime: payment deadlines", () => {
     expect(readAllEvents().filter((event) => event.eventType === "ordering.order.cancelled")).toHaveLength(1);
   });
 
+  it("keeps an order while the processor is still handling its payment", async () => {
+    const { eventStore, readAllEvents } = createInMemoryEventStore();
+    const services = createOrderingOrderRuntimeForTest({
+      eventStore,
+      checkpointStore: createCheckpointStore(),
+      db: createDeadlineDb(["ord_deadline"], []) as never,
+      shippingQuotePolicy,
+    });
+    await createPendingPaymentOrder(services);
+    const reconcilePayment = vi.fn(async () => "payment-open" as const);
+
+    await expect(
+      services.sweepBreachedPaymentDeadlines(
+        { ...deadline, now: "2026-04-07T01:00:00.000Z", reconcilePayment },
+        context,
+      ),
+    ).resolves.toEqual({
+      checked: 1,
+      cancelled: 0,
+      progressed: 0,
+      deferred: 1,
+      deferredByReason: { "payment-unverified": 0, "capture-not-recorded": 0, "payment-open": 1 },
+      deferredOrders: [{ orderId: "ord_deadline", reason: "payment-open" }],
+      failed: 0,
+    });
+    expect(readAllEvents().some((event) => event.eventType === "ordering.order.cancelled")).toBe(false);
+  });
+
   it("reaches a newer overdue order past a full page of confirmed captures that cannot be recorded", async () => {
     const { eventStore, readAllEvents } = createInMemoryEventStore();
     const stuckOrderIds = Array.from({ length: 105 }, (_, index) => `ord_stuck_${String(index).padStart(3, "0")}`);
@@ -428,7 +456,7 @@ describe("ordering order runtime: payment deadlines", () => {
       cancelled: 0,
       progressed: 0,
       deferred: 100,
-      deferredByReason: { "payment-unverified": 0, "capture-not-recorded": 100 },
+      deferredByReason: { "payment-unverified": 0, "capture-not-recorded": 100, "payment-open": 0 },
       deferredOrders: stuckOrderIds.slice(0, 100).map((orderId) => ({ orderId, reason: "capture-not-recorded" })),
       failed: 0,
     });
