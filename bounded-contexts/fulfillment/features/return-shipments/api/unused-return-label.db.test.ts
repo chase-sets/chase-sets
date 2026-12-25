@@ -424,7 +424,7 @@ describeDb("a return label found after its return moved on", () => {
       problems: [
         {
           returnShipmentId: "rsh_1",
-          detail: "The refund of an unused label has to be checked in the carrier test account.",
+          detail: "unused-label-account-changed carrier test",
         },
       ],
     });

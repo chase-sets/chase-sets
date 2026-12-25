@@ -967,7 +967,7 @@ export function createReturnShipmentLabelPurchaseService(
           counts.refused += 1;
           problems.push({
             returnShipmentId: operation.return_shipment_id,
-            detail: `The refund of an unused label has to be checked in the ${operation.provider_name} ${operation.provider_mode} account.`,
+            detail: ["unused-label-account-changed", operation.provider_name, operation.provider_mode].join(" "),
           });
         } else if (outcome) {
           counts[outcome] += 1;
