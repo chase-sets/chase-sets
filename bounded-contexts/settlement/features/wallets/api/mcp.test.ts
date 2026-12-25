@@ -98,4 +98,39 @@ describe("settlement wallet MCP handlers", () => {
 
     expect(result).toMatchObject({ account_id: "acc_1", available_balance_amount: "25.00" });
   });
+
+  it("returns added funds beside the available balance, in the tool and the resource", async () => {
+    const fakeServices = {
+      getWallet: vi.fn(async (accountId) => walletRow({ account_id: accountId, prepaid_balance_amount: "12.50" })),
+      listWalletEntries: vi.fn(async () => ({
+        items: [
+          ledgerEntry({
+            ledger_entry_id: "led_wallet_funding_wfp_1",
+            kind: "wallet-funding",
+            amount: "12.50",
+            funds_status: "prepaid",
+            prepaid_amount: "12.50",
+          }),
+        ],
+        total: 1,
+      })),
+    } as unknown as WalletServices;
+    const handlers = createSettlementWalletMcpHandlers(fakeServices);
+
+    expect(await handlers.toolHandlers["settlement.get-wallet"]?.(mcpRequest({ accountId: "acc_1" }))).toMatchObject({
+      wallet: { available_balance_amount: "25.00", prepaid_balance_amount: "12.50" },
+    });
+    expect(
+      await handlers.toolHandlers["settlement.list-ledger-entries"]?.(mcpRequest({ accountId: "acc_1" })),
+    ).toMatchObject({ items: [{ kind: "wallet-funding", funds_status: "prepaid", prepaid_amount: "12.50" }] });
+    expect(
+      await handlers.resourceHandlers["chase-sets://settlement/{accountId}/wallet"]?.({
+        actor,
+        resource: null as never,
+        uri: "chase-sets://settlement/acc_1/wallet",
+        request: new Request("https://api.test/mcp"),
+        protocol,
+      }),
+    ).toMatchObject({ available_balance_amount: "25.00", prepaid_balance_amount: "12.50" });
+  });
 });

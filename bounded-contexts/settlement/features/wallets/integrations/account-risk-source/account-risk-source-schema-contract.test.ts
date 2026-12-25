@@ -61,10 +61,11 @@ const migrationIds = [
 
 // Fixed Settlement lifecycle evidence at abb4857e, plus the Settlement hold projection wiring in index.ts and the
 // unlogged projection migration without the dropped velocity source table, and the policy document stream version
-// column with its ledger, which index.ts spreads last.
+// column with its ledger, which index.ts spreads last. Prepaid Balance adds the wallet funding source handlers to
+// index.ts, three additive wallet read-model columns with their migration, and Prepaid Balance in the liability sum.
 // Full source pins include imports, exports, every executable member and opaque expressions.
 const composedSources = {
-  "bounded-contexts/settlement/index.ts": "c5c8f0fec3c66f4c69372e88b89eb49af2f1eef54e6a046c63d07bd54b41fcf1",
+  "bounded-contexts/settlement/index.ts": "0af76957ab485b6da221903d41649033b7ceab8e8e74315b7edd8adcd54b0157",
   "bounded-contexts/settlement/support/runtime-support/schema.ts":
     "2274e4327827a68c647aa383821fe93b6157dadfceba961918ebbe3fe88ca7be",
   "bounded-contexts/settlement/support/runtime-support/unlogged-projection-migrations.ts":
@@ -72,7 +73,7 @@ const composedSources = {
   "bounded-contexts/settlement/support/runtime-support/retention-policy.ts":
     "26eeeb90a1a35cc56857dc8f2ab5bcc7cfdf9fd5a080b3e27ed9a861023e9380",
   "bounded-contexts/settlement/features/wallets/read-model/schema.ts":
-    "92ebd2e79e8db4eab53b591782abbd6b53ce1648fffda74b4e8b781650e01ef6",
+    "4c6f3d68b49d61f0326d00f3d1a8a50a5855a9fbc9e4d30cb2784f7217d6a96f",
   "bounded-contexts/settlement/features/wallets/read-model/wallet-adjustment-schema.ts":
     "824578ded8157062918cab45d3d456f61f819ec6337df52979ce647f6311eb7d",
   "bounded-contexts/settlement/features/wallets/integrations/payment-source/payment-source-schema.ts":
@@ -88,7 +89,7 @@ const composedSources = {
   "bounded-contexts/settlement/features/liability-allocation/read-model/liability-allocation-schema.ts":
     "cefa38d290c93a4f58fe0f998eb0a07b0010d1d80623ee7b69283836923150d2",
   "bounded-contexts/settlement/features/liability-reconciliation/read-model/liability-reconciliation.ts":
-    "a26c692a86936b80f95347e6039a7ca7ebece7433ba3fe10a54bdb35a2946658",
+    "d0c343e60f54121d430df50768199f30d6d26848595b24e4b7671e77cfd34489",
   "bounded-contexts/settlement/features/payout-readiness/read-model/schema.ts":
     "18c137e6be5fcd9492b53deb24631ad64542e1126e96acbc1e7a928ff8b2ddc2",
   "infrastructure/event-core-postgres/index.ts": "f573ef2f50ac4717ea37bf8098b92a3e4ece6c8405a4c794af0592a2c9111924",

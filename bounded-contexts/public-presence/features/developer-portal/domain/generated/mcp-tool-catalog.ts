@@ -7579,6 +7579,10 @@ export const mcpToolCatalog = [
               type: "string",
               description: "Available balance amount.",
             },
+            prepaid_balance_amount: {
+              type: "string",
+              description: "Money added by card. It can be spent on the platform but is never paid out to a bank.",
+            },
           },
         },
       },
@@ -7672,6 +7676,10 @@ export const mcpToolCatalog = [
               funds_status: {
                 type: "string",
                 description: "Funds status.",
+              },
+              prepaid_amount: {
+                type: "string",
+                description: "The part of the amount that moved money added by card.",
               },
             },
           },

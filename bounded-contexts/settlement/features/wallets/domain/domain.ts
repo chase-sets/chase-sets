@@ -8,6 +8,26 @@ import {
 } from "./staging-proof-credit";
 import type { AccountId, LedgerEntryId, OrderId, PaymentId, PayoutId } from "@chase-sets/primitives/typed-ids";
 import {
+  drawPrepaidPortions,
+  evaluatePrepaidRefundCommit,
+  evaluatePrepaidRefundReservation,
+  hasPendingPrepaidDispute,
+  prepaidLotHeldAmount,
+  prepaidLotRemainingAmount,
+  prepaidLotReservedAmount,
+  prepaidLotUnreservedAmount,
+  prepaidSpendableAmount,
+  subtractPrepaidPortions,
+  sumPrepaidPortions,
+  takePrepaidPortions,
+  type WalletPrepaidDispute,
+  type WalletPrepaidLot,
+  type WalletPrepaidPortion,
+  type WalletPrepaidRefundException,
+  type WalletPrepaidRefundExceptionReason,
+  type WalletPrepaidRefundReservation,
+} from "./prepaid";
+import {
   addMoney,
   assert,
   assertNever,
@@ -19,6 +39,7 @@ import {
   normalizeLedgerEntryKind,
   normalizeMoneyAmount,
   normalizeOptionalText,
+  normalizeRequiredText,
   subtractMoney,
   type CurrencyCode,
   type LedgerEntryDirection,
@@ -39,6 +60,10 @@ export type WalletLedgerEntry = Readonly<{
   description: string | null;
   postedAt: string;
   availableAt: string | null;
+  /** The part of `amount` that moved Prepaid Balance instead of available balance. Absent when none did. */
+  prepaidPortions?: readonly WalletPrepaidPortion[];
+  /** The earlier spend whose prepaid money this credit gave back. Absent when it gave none back. */
+  refundOfLedgerEntryId?: LedgerEntryId;
 }>;
 
 export type WalletNegativeBalanceStatus = "in-good-standing" | "negative" | "collections";
@@ -92,6 +117,13 @@ export type WalletSpendHold = Readonly<{
   expiresAt: string | null;
   releasedAt: string | null;
   releaseReason: WalletSpendHoldReleaseReason | null;
+  /**
+   * Prepaid money this hold still sets aside, by lot. Absent on a hold that reserves available
+   * balance only, which is every hold placed before Prepaid Balance existed.
+   */
+  prepaidPortions?: readonly WalletPrepaidPortion[];
+  /** The part of `amount` reserved from available balance. Absent means all of it. */
+  availableAmount?: string;
 }>;
 
 export type WalletState = Readonly<{
@@ -109,6 +141,15 @@ export type WalletState = Readonly<{
   collectionsEscalatedAt: string | null;
   entries: readonly WalletLedgerEntry[];
   spendHolds: readonly WalletSpendHold[];
+  /**
+   * Money added by card that has not been spent, refunded or clawed back: the sum of what is left in
+   * `prepaidLots`. It is never part of `availableBalanceAmount`, never pending and never paid out.
+   */
+  prepaidBalanceAmount: string;
+  prepaidLots: readonly WalletPrepaidLot[];
+  prepaidRefundReservations: readonly WalletPrepaidRefundReservation[];
+  prepaidDisputes: readonly WalletPrepaidDispute[];
+  prepaidRefundExceptions: readonly WalletPrepaidRefundException[];
   openedAt: string | null;
   updatedAt: string | null;
 }>;
@@ -127,13 +168,25 @@ export const initialWalletState: WalletState = {
   collectionsEscalatedAt: null,
   entries: [],
   spendHolds: [],
+  prepaidBalanceAmount: "0.00",
+  prepaidLots: [],
+  prepaidRefundReservations: [],
+  prepaidDisputes: [],
+  prepaidRefundExceptions: [],
   openedAt: null,
   updatedAt: null,
 };
 
-/** Spendable balance for new buyer-spend holds: available less everything already held, floored at zero. */
+/**
+ * Spendable balance for new spend holds: unreserved Prepaid Balance plus available balance, less
+ * what holds already reserve from available, floored at zero. Money owed (a negative available
+ * balance) comes off what prepaid money can buy.
+ */
 export function walletSpendableBalanceAmount(state: WalletState): string {
-  const spendable = subtractMoney(state.availableBalanceAmount, state.heldBalanceAmount);
+  const spendable = subtractMoney(
+    addMoney(prepaidSpendableAmount(state), state.availableBalanceAmount),
+    state.heldBalanceAmount,
+  );
   return compareMoney(spendable, "0.00") > 0 ? spendable : "0.00";
 }
 
@@ -162,6 +215,17 @@ export type PostLedgerEntryCommand = Readonly<{
   description?: string | null;
   postedAt: string;
   allowNegativeBalance?: boolean;
+  /**
+   * Marks an available debit as a wallet spend, which uses Prepaid Balance before available balance.
+   * While the named hold is active the debit uses exactly what that hold reserved. Otherwise it uses
+   * unreserved prepaid money, oldest lot first, and then available balance.
+   */
+  spendHoldId?: string;
+  /**
+   * Marks an available credit as the return of an earlier spend. What that spend took from Prepaid
+   * Balance goes back to the same lots first, so returned prepaid money never becomes payable.
+   */
+  refundOfLedgerEntryId?: LedgerEntryId;
 }>;
 
 export type MarkLedgerEntryAvailableCommand = Readonly<{
@@ -240,6 +304,62 @@ export type SetSpendHoldExpiryCommand = Readonly<{
   setAt: string;
 }>;
 
+/** Credits one captured Wallet Funding Payment to Prepaid Balance as its own lot, once per funding. */
+export type CreditPrepaidFundingCommand = Readonly<{
+  type: "CreditPrepaidFunding";
+  fundingId: string;
+  requestedAmount: string;
+  feeAmount: string;
+  grossAmount: string;
+  currencyCode: CurrencyCode;
+  capturedAt: string;
+}>;
+
+/** Sets aside part of one lot for one refund to the card, or changes nothing when it cannot. */
+export type ReservePrepaidRefundCommand = Readonly<{
+  type: "ReservePrepaidRefund";
+  fundingId: string;
+  refundId: string;
+  amount: string;
+  currencyCode: CurrencyCode;
+  reservedAt: string;
+}>;
+
+/** Turns a refund the processor paid into the one debit of its reservation, or records why it cannot. */
+export type CommitPrepaidRefundCommand = Readonly<{
+  type: "CommitPrepaidRefund";
+  reservationId: string;
+  fundingId: string;
+  refundId: string;
+  amount: string;
+  currencyCode: CurrencyCode;
+  factId: string;
+  committedAt: string;
+}>;
+
+/** Ends a reservation whose refund is known not to have happened. Never undoes a committed refund. */
+export type ReleasePrepaidRefundCommand = Readonly<{
+  type: "ReleasePrepaidRefund";
+  reservationId: string;
+  fundingId: string;
+  refundId: string;
+  amount: string;
+  processorStatus: "failed" | "cancelled";
+  evidenceId: string;
+  releasedAt: string;
+}>;
+
+/** Records a card dispute the account lost, with the amounts the processor took back. */
+export type RecordPrepaidDisputeLostCommand = Readonly<{
+  type: "RecordPrepaidDisputeLost";
+  disputeId: string;
+  fundingId: string;
+  disputeAmount: string;
+  disputeFeeAmount: string;
+  currencyCode: CurrencyCode;
+  recordedAt: string;
+}>;
+
 export type WalletCommand =
   | PostStagingProofCreditCommand
   | OpenWalletCommand
@@ -251,7 +371,12 @@ export type WalletCommand =
   | ChargeSpendHoldCommand
   | ReleaseSpendHoldCommand
   | RetireSpendHoldCommand
-  | SetSpendHoldExpiryCommand;
+  | SetSpendHoldExpiryCommand
+  | CreditPrepaidFundingCommand
+  | ReservePrepaidRefundCommand
+  | CommitPrepaidRefundCommand
+  | ReleasePrepaidRefundCommand
+  | RecordPrepaidDisputeLostCommand;
 
 export type WalletOpenedEvent = DomainEvent<
   "settlement.wallet.opened",
@@ -277,6 +402,15 @@ export type WalletLedgerEntryPostedEvent = DomainEvent<
     payoutId: PayoutId | null;
     description: string | null;
     postedAt: string;
+    /**
+     * The part of `amount` that moved Prepaid Balance, by lot: spent by a debit, returned by a
+     * credit. Only the rest moved available balance. Absent when all of it did.
+     */
+    prepaidPortions?: readonly WalletPrepaidPortion[];
+    /** The active hold whose reserved prepaid money `prepaidPortions` used up. */
+    spendHoldId?: string;
+    /** The earlier spend whose prepaid money `prepaidPortions` gave back. */
+    refundOfLedgerEntryId?: LedgerEntryId;
   }>
 >;
 
@@ -330,6 +464,8 @@ export type WalletSpendHoldPlacedEvent = DomainEvent<
     currencyCode: CurrencyCode;
     placedAt: string;
     expiresAt: string | null;
+    /** The part of `amount` reserved from Prepaid Balance, by lot. Absent when all of it is available balance. */
+    prepaidPortions?: readonly WalletPrepaidPortion[];
   }>
 >;
 
@@ -362,6 +498,110 @@ export type WalletSpendHoldExpirySetEvent = DomainEvent<
   Readonly<{ accountId: AccountId; holdId: string; expiresAt: string; setAt: string }>
 >;
 
+export type WalletPrepaidFundedEvent = DomainEvent<
+  "settlement.wallet.prepaid-funded.v1",
+  Readonly<{
+    accountId: AccountId;
+    fundingId: string;
+    ledgerEntryId: LedgerEntryId;
+    requestedAmount: string;
+    feeAmount: string;
+    grossAmount: string;
+    currencyCode: CurrencyCode;
+    capturedAt: string;
+  }>
+>;
+
+export type WalletPrepaidRefundReservedEvent = DomainEvent<
+  "settlement.wallet.prepaid-refund-reserved.v1",
+  Readonly<{
+    accountId: AccountId;
+    reservationId: string;
+    fundingId: string;
+    refundId: string;
+    amount: string;
+    currencyCode: CurrencyCode;
+    reservedAt: string;
+  }>
+>;
+
+export type WalletPrepaidRefundCommittedEvent = DomainEvent<
+  "settlement.wallet.prepaid-refund-committed.v1",
+  Readonly<{
+    accountId: AccountId;
+    reservationId: string;
+    fundingId: string;
+    refundId: string;
+    ledgerEntryId: LedgerEntryId;
+    amount: string;
+    currencyCode: CurrencyCode;
+    factId: string;
+    committedAt: string;
+  }>
+>;
+
+export type WalletPrepaidRefundReleasedEvent = DomainEvent<
+  "settlement.wallet.prepaid-refund-released.v1",
+  Readonly<{
+    accountId: AccountId;
+    reservationId: string;
+    fundingId: string;
+    refundId: string;
+    amount: string;
+    processorStatus: "failed" | "cancelled";
+    evidenceId: string;
+    releasedAt: string;
+  }>
+>;
+
+export type WalletPrepaidRefundExceptionRecordedEvent = DomainEvent<
+  "settlement.wallet.prepaid-refund-exception-recorded.v1",
+  Readonly<{
+    accountId: AccountId;
+    reservationId: string;
+    fundingId: string;
+    refundId: string;
+    amount: string;
+    factId: string;
+    reason: WalletPrepaidRefundExceptionReason;
+    recordedAt: string;
+  }>
+>;
+
+export type WalletPrepaidDisputeLostRecordedEvent = DomainEvent<
+  "settlement.wallet.prepaid-dispute-lost-recorded.v1",
+  Readonly<{
+    accountId: AccountId;
+    disputeId: string;
+    fundingId: string;
+    disputeAmount: string;
+    disputeFeeAmount: string;
+    currencyCode: CurrencyCode;
+    recordedAt: string;
+  }>
+>;
+
+/**
+ * A lost dispute taken back. `prepaidPortions` is what came out of Prepaid Balance; the rest of the
+ * disputed amount and the dispute fee are ordinary ledger entries against available balance, posted
+ * in the same decision.
+ */
+export type WalletPrepaidClawedBackEvent = DomainEvent<
+  "settlement.wallet.prepaid-clawed-back.v1",
+  Readonly<{
+    accountId: AccountId;
+    disputeId: string;
+    fundingId: string;
+    ledgerEntryId: LedgerEntryId;
+    disputeAmount: string;
+    disputeFeeAmount: string;
+    prepaidPortions: readonly WalletPrepaidPortion[];
+    availableAmount: string;
+    currencyCode: CurrencyCode;
+    appliedAt: string;
+  }>
+>;
+
 export type WalletEvent =
   | StagingProofCreditPostedEvent
   | WalletOpenedEvent
@@ -373,7 +613,242 @@ export type WalletEvent =
   | WalletSpendHoldPlacedEvent
   | WalletSpendHoldReleasedEvent
   | WalletSpendHoldRetiredEvent
-  | WalletSpendHoldExpirySetEvent;
+  | WalletSpendHoldExpirySetEvent
+  | WalletPrepaidFundedEvent
+  | WalletPrepaidRefundReservedEvent
+  | WalletPrepaidRefundCommittedEvent
+  | WalletPrepaidRefundReleasedEvent
+  | WalletPrepaidRefundExceptionRecordedEvent
+  | WalletPrepaidDisputeLostRecordedEvent
+  | WalletPrepaidClawedBackEvent;
+
+/** The ledger rows that stand for prepaid money moving, one per funding, refund and lost dispute. */
+export function prepaidFundingLedgerEntryId(fundingId: string): LedgerEntryId {
+  return `led_wallet_funding_${fundingId}` as LedgerEntryId;
+}
+
+export function prepaidRefundLedgerEntryId(fundingId: string, refundId: string): LedgerEntryId {
+  return `led_wallet_funding_refund_${fundingId}_${refundId}` as LedgerEntryId;
+}
+
+export function prepaidClawbackLedgerEntryId(disputeId: string): LedgerEntryId {
+  return `led_wallet_funding_clawback_${disputeId}` as LedgerEntryId;
+}
+
+/** Where a wallet spend's prepaid money comes from. See `drawPrepaidPortions`. */
+type PrepaidSpendSource = Readonly<{
+  reserved: readonly WalletPrepaidPortion[];
+  /** The hold that still reserves `reserved`, or null once it has been released. */
+  holdId: string | null;
+  fresh: boolean;
+}>;
+
+/** What a credit that returns an earlier spend gives back to the lots that spend used, prepaid first. */
+function returnedPrepaidPortions(
+  state: WalletState,
+  refundOfLedgerEntryId: LedgerEntryId,
+  amount: string,
+): WalletPrepaidPortion[] {
+  const spend = state.entries.find((entry) => entry.ledgerEntryId === refundOfLedgerEntryId);
+  if (!spend?.prepaidPortions || spend.direction !== "debit") return [];
+  // A spend gives back no more prepaid money than it took, however many credits return it.
+  const alreadyReturned = state.entries.flatMap((entry) =>
+    entry.refundOfLedgerEntryId === refundOfLedgerEntryId ? (entry.prepaidPortions ?? []) : [],
+  );
+  const stillSpent = subtractPrepaidPortions(spend.prepaidPortions, alreadyReturned);
+  return takePrepaidPortions(stillSpent, amount).flatMap((portion) => {
+    const lot = state.prepaidLots.find((candidate) => candidate.fundingId === portion.fundingId);
+    if (!lot) return [];
+    const part = minMoney(portion.amount, lot.spentAmount);
+    return compareMoney(part, "0.00") > 0 ? [{ fundingId: portion.fundingId, amount: part }] : [];
+  });
+}
+
+/**
+ * Posts one ledger entry. A wallet spend (`spendSource`) and the return of one use Prepaid Balance
+ * for part of the amount; only the rest moves available balance, and only that rest is held to the
+ * rule that available balance does not go below zero without an explicit allowance.
+ */
+function decideLedgerEntryPosting(
+  state: WalletState,
+  command: PostLedgerEntryCommand,
+  spendSource: PrepaidSpendSource | null,
+): WalletEvent[] {
+  assert(state.accountId !== null, "Wallet must be opened first.");
+  assert(!hasLedgerEntry(state.entries, command.ledgerEntryId), "Ledger entry has already been posted.");
+  assert(
+    state.currencyCode === normalizeCurrencyCode(command.currencyCode),
+    "Ledger entries must use the wallet currency.",
+  );
+  const ledgerAmount = normalizeMoneyAmount(command.amount, {
+    fieldName: "Ledger entry amount",
+  });
+  const movesAvailable = command.fundsStatus === "available";
+  let prepaidPortions: WalletPrepaidPortion[] = [];
+  if (movesAvailable && command.direction === "debit" && spendSource) {
+    prepaidPortions = drawPrepaidPortions(state, ledgerAmount, {
+      reserved: spendSource.reserved,
+      reservedStillHeld: spendSource.holdId !== null,
+      fresh: spendSource.fresh,
+    });
+  } else if (movesAvailable && command.direction === "credit" && command.refundOfLedgerEntryId) {
+    prepaidPortions = returnedPrepaidPortions(state, command.refundOfLedgerEntryId, ledgerAmount);
+  }
+  const availableAmount = subtractMoney(ledgerAmount, sumPrepaidPortions(prepaidPortions));
+  assert(
+    command.direction !== "debit" ||
+      command.fundsStatus !== "available" ||
+      command.allowNegativeBalance === true ||
+      compareMoney(state.availableBalanceAmount, availableAmount) >= 0,
+    "Available balance is too low for this ledger entry.",
+  );
+  const nextAvailableBalanceAmount = !movesAvailable
+    ? state.availableBalanceAmount
+    : command.direction === "credit"
+      ? addMoney(state.availableBalanceAmount, availableAmount)
+      : subtractMoney(state.availableBalanceAmount, availableAmount);
+  const consumedHoldId = command.direction === "debit" ? (spendSource?.holdId ?? null) : null;
+  const refundOfLedgerEntryId = command.direction === "credit" ? command.refundOfLedgerEntryId : undefined;
+
+  return [
+    {
+      type: "settlement.wallet.ledger-entry-posted",
+      data: {
+        accountId: state.accountId,
+        ledgerEntryId: command.ledgerEntryId,
+        kind: normalizeLedgerEntryKind(command.kind),
+        direction: normalizeLedgerEntryDirection(command.direction),
+        amount: ledgerAmount,
+        currencyCode: normalizeCurrencyCode(command.currencyCode),
+        fundsStatus: normalizeLedgerEntryFundsStatus(command.fundsStatus),
+        orderId: command.orderId ?? null,
+        paymentId: command.paymentId ?? null,
+        payoutId: command.payoutId ?? null,
+        description: normalizeOptionalText(command.description),
+        postedAt: ensureIsoTimestamp(command.postedAt, "Ledger entry posting must record a timestamp."),
+        ...(prepaidPortions.length > 0
+          ? {
+              prepaidPortions,
+              ...(consumedHoldId === null ? {} : { spendHoldId: consumedHoldId }),
+              ...(refundOfLedgerEntryId === undefined ? {} : { refundOfLedgerEntryId }),
+            }
+          : {}),
+      },
+    },
+    ...negativeBalanceTransitionEvents(
+      state,
+      nextAvailableBalanceAmount,
+      ensureIsoTimestamp(command.postedAt, "Ledger entry posting must record a timestamp."),
+    ),
+  ];
+}
+
+/**
+ * Takes back every lost dispute that nothing reserved before it still depends on, in the decision
+ * that removed the last such dependency. A dispute waits while a spend hold or a refund reservation
+ * still sets money aside in its lot, and while its funding has not been credited yet. The disputed
+ * amount comes out of that lot first, then other open lots' unreserved money, then available
+ * balance, which may go below zero. The processor's dispute fee is a separate debit of available
+ * balance. Each dispute is applied once.
+ */
+function settlePrepaidDisputes(state: WalletState, events: readonly WalletEvent[]): WalletEvent[] {
+  if (
+    state.prepaidDisputes.length === 0 &&
+    !events.some((event) => event.type === "settlement.wallet.prepaid-dispute-lost-recorded.v1")
+  ) {
+    return [...events];
+  }
+  let next = events.reduce(evolveWallet, state);
+  const settled = [...events];
+  const apply = (decided: readonly WalletEvent[]) => {
+    settled.push(...decided);
+    next = decided.reduce(evolveWallet, next);
+  };
+  for (const dispute of next.prepaidDisputes) {
+    if (dispute.status !== "pending") continue;
+    const lot = next.prepaidLots.find((candidate) => candidate.fundingId === dispute.fundingId);
+    if (!lot || next.accountId === null || next.currencyCode === null || next.updatedAt === null) continue;
+    if (
+      compareMoney(prepaidLotHeldAmount(next, lot.fundingId), "0.00") > 0 ||
+      compareMoney(prepaidLotReservedAmount(next, lot.fundingId), "0.00") > 0
+    ) {
+      continue;
+    }
+    const appliedAt = next.updatedAt;
+    const currencyCode = next.currencyCode;
+    const prepaidPortions: WalletPrepaidPortion[] = [];
+    let uncovered = dispute.disputeAmount;
+    const take = (fundingId: string, limit: string) => {
+      const part = minMoney(uncovered, limit);
+      if (compareMoney(part, "0.00") <= 0) return;
+      prepaidPortions.push({ fundingId, amount: part });
+      uncovered = subtractMoney(uncovered, part);
+    };
+    take(lot.fundingId, prepaidLotRemainingAmount(lot));
+    for (const other of next.prepaidLots) {
+      if (other.fundingId === lot.fundingId || hasPendingPrepaidDispute(next, other.fundingId)) continue;
+      take(other.fundingId, prepaidLotUnreservedAmount(next, other));
+    }
+    apply([
+      {
+        type: "settlement.wallet.prepaid-clawed-back.v1",
+        data: {
+          accountId: next.accountId,
+          disputeId: dispute.disputeId,
+          fundingId: dispute.fundingId,
+          ledgerEntryId: prepaidClawbackLedgerEntryId(dispute.disputeId),
+          disputeAmount: dispute.disputeAmount,
+          disputeFeeAmount: dispute.disputeFeeAmount,
+          prepaidPortions,
+          availableAmount: uncovered,
+          currencyCode,
+          appliedAt,
+        },
+      },
+    ]);
+    if (compareMoney(uncovered, "0.00") > 0) {
+      apply(
+        decideLedgerEntryPosting(
+          next,
+          {
+            type: "PostLedgerEntry",
+            ledgerEntryId: `${prepaidClawbackLedgerEntryId(dispute.disputeId)}_available` as LedgerEntryId,
+            kind: "wallet-funding-clawback",
+            direction: "debit",
+            amount: uncovered,
+            currencyCode,
+            fundsStatus: "available",
+            description: `Lost card dispute on added funds ${dispute.fundingId}`,
+            postedAt: appliedAt,
+            allowNegativeBalance: true,
+          },
+          null,
+        ),
+      );
+    }
+    if (compareMoney(dispute.disputeFeeAmount, "0.00") > 0) {
+      apply(
+        decideLedgerEntryPosting(
+          next,
+          {
+            type: "PostLedgerEntry",
+            ledgerEntryId: `led_wallet_funding_dispute_fee_${dispute.disputeId}` as LedgerEntryId,
+            kind: "fee",
+            direction: "debit",
+            amount: dispute.disputeFeeAmount,
+            currencyCode,
+            fundsStatus: "available",
+            description: `Card dispute fee for added funds ${dispute.fundingId}`,
+            postedAt: appliedAt,
+            allowNegativeBalance: true,
+          },
+          null,
+        ),
+      );
+    }
+  }
+  return settled;
+}
 
 function hasLedgerEntry(entries: readonly WalletLedgerEntry[], ledgerEntryId: LedgerEntryId) {
   return entries.some((entry) => entry.ledgerEntryId === ledgerEntryId);
@@ -420,7 +895,15 @@ function negativeBalanceTransitionEvents(
   return [];
 }
 
-export const decideWallet: AggregateDecider<WalletState, WalletCommand, WalletEvent> = (state, command) => {
+/**
+ * Decides every wallet command. The wallet stream is the only authority for money: spendable
+ * balance, holds, refund reservations and lost disputes are all decided here against the same
+ * state, so two of them can never be granted the same cent.
+ */
+export const decideWallet: AggregateDecider<WalletState, WalletCommand, WalletEvent> = (state, command) =>
+  settlePrepaidDisputes(state, decideWalletCommand(state, command));
+
+const decideWalletCommand: AggregateDecider<WalletState, WalletCommand, WalletEvent> = (state, command) => {
   switch (command.type) {
     case "PostStagingProofCredit":
       return decideStagingProofCredit(state, command, decideWallet, evolveWallet);
@@ -509,7 +992,7 @@ export const decideWallet: AggregateDecider<WalletState, WalletCommand, WalletEv
         },
       ]) {
         if (compareMoney(leg.amount, "0.00") === 0) continue;
-        const posting = decideWallet(nextState, {
+        const posting = decideWalletCommand(nextState, {
           type: "PostLedgerEntry",
           ...leg,
           kind: command.kind,
@@ -524,54 +1007,19 @@ export const decideWallet: AggregateDecider<WalletState, WalletCommand, WalletEv
       }
       return events;
     }
-    case "PostLedgerEntry":
-      assert(state.accountId !== null, "Wallet must be opened first.");
-      assert(!hasLedgerEntry(state.entries, command.ledgerEntryId), "Ledger entry has already been posted.");
-      assert(
-        state.currencyCode === normalizeCurrencyCode(command.currencyCode),
-        "Ledger entries must use the wallet currency.",
+    case "PostLedgerEntry": {
+      if (command.spendHoldId === undefined) return decideLedgerEntryPosting(state, command, null);
+      const hold = state.spendHolds.find(
+        (candidate) => candidate.holdId === command.spendHoldId && candidate.status === "active",
       );
-      assert(
-        command.direction !== "debit" ||
-          command.fundsStatus !== "available" ||
-          command.allowNegativeBalance === true ||
-          compareMoney(state.availableBalanceAmount, command.amount) >= 0,
-        "Available balance is too low for this ledger entry.",
+      return decideLedgerEntryPosting(
+        state,
+        command,
+        hold
+          ? { reserved: hold.prepaidPortions ?? [], holdId: hold.holdId, fresh: false }
+          : { reserved: [], holdId: null, fresh: true },
       );
-
-      const ledgerAmount = normalizeMoneyAmount(command.amount, {
-        fieldName: "Ledger entry amount",
-      });
-      const signedAmount = command.direction === "credit" ? ledgerAmount : `-${ledgerAmount}`;
-      const nextAvailableBalanceAmount =
-        command.fundsStatus === "available"
-          ? addMoney(state.availableBalanceAmount, signedAmount)
-          : state.availableBalanceAmount;
-
-      return [
-        {
-          type: "settlement.wallet.ledger-entry-posted",
-          data: {
-            accountId: state.accountId,
-            ledgerEntryId: command.ledgerEntryId,
-            kind: normalizeLedgerEntryKind(command.kind),
-            direction: normalizeLedgerEntryDirection(command.direction),
-            amount: ledgerAmount,
-            currencyCode: normalizeCurrencyCode(command.currencyCode),
-            fundsStatus: normalizeLedgerEntryFundsStatus(command.fundsStatus),
-            orderId: command.orderId ?? null,
-            paymentId: command.paymentId ?? null,
-            payoutId: command.payoutId ?? null,
-            description: normalizeOptionalText(command.description),
-            postedAt: ensureIsoTimestamp(command.postedAt, "Ledger entry posting must record a timestamp."),
-          },
-        },
-        ...negativeBalanceTransitionEvents(
-          state,
-          nextAvailableBalanceAmount,
-          ensureIsoTimestamp(command.postedAt, "Ledger entry posting must record a timestamp."),
-        ),
-      ];
+    }
     case "MarkLedgerEntryAvailable": {
       assert(state.accountId !== null, "Wallet must be opened first.");
       const entry = state.entries.find((candidate) => candidate.ledgerEntryId === command.ledgerEntryId);
@@ -666,6 +1114,12 @@ export const decideWallet: AggregateDecider<WalletState, WalletCommand, WalletEv
       if (command.fullAmountOnly && compareMoney(heldAmount, requestedAmount) < 0) {
         return [];
       }
+      // Prepaid money is reserved first, oldest lot first; only the rest is held from available balance.
+      const prepaidPortions = drawPrepaidPortions(state, heldAmount, {
+        reserved: [],
+        reservedStillHeld: false,
+        fresh: true,
+      });
       return [
         {
           type: "settlement.wallet.spend-hold-placed",
@@ -680,6 +1134,7 @@ export const decideWallet: AggregateDecider<WalletState, WalletCommand, WalletEv
               command.expiresAt == null
                 ? null
                 : ensureIsoTimestamp(command.expiresAt, "Spend hold expiry must be a timestamp."),
+            ...(prepaidPortions.length > 0 ? { prepaidPortions } : {}),
           },
         },
       ];
@@ -699,7 +1154,10 @@ export const decideWallet: AggregateDecider<WalletState, WalletCommand, WalletEv
         );
         return [];
       }
-      const release = decideWallet(state, {
+      const reserved =
+        state.spendHolds.find((candidate) => candidate.holdId === command.holdId && candidate.status === "active")
+          ?.prepaidPortions ?? [];
+      const release = decideWalletCommand(state, {
         type: "ReleaseSpendHold",
         holdId: command.holdId,
         reason: command.reason,
@@ -707,18 +1165,24 @@ export const decideWallet: AggregateDecider<WalletState, WalletCommand, WalletEv
       });
       return [
         ...release,
-        ...decideWallet(release.reduce(evolveWallet, state), {
-          type: "PostLedgerEntry",
-          ledgerEntryId: command.ledgerEntryId,
-          kind: "platform-purchase",
-          direction: "debit",
-          amount,
-          currencyCode,
-          fundsStatus: "available",
-          description: command.description,
-          postedAt: command.chargedAt,
-          allowNegativeBalance: true,
-        }),
+        // The charge uses the prepaid money its hold reserved, then any other unreserved prepaid
+        // money, and only then available balance.
+        ...decideLedgerEntryPosting(
+          release.reduce(evolveWallet, state),
+          {
+            type: "PostLedgerEntry",
+            ledgerEntryId: command.ledgerEntryId,
+            kind: "platform-purchase",
+            direction: "debit",
+            amount,
+            currencyCode,
+            fundsStatus: "available",
+            description: command.description,
+            postedAt: command.chargedAt,
+            allowNegativeBalance: true,
+          },
+          { reserved, holdId: null, fresh: true },
+        ),
       ];
     }
     case "ReleaseSpendHold": {
@@ -753,7 +1217,7 @@ export const decideWallet: AggregateDecider<WalletState, WalletCommand, WalletEv
           hold.paymentId === null || hold.paymentId === command.paymentId,
           "Spend hold must belong to the Payment.",
         );
-        return decideWallet(state, {
+        return decideWalletCommand(state, {
           type: "ReleaseSpendHold",
           holdId: command.holdId,
           reason: command.reason,
@@ -790,6 +1254,205 @@ export const decideWallet: AggregateDecider<WalletState, WalletCommand, WalletEv
         },
       ];
     }
+    case "CreditPrepaidFunding": {
+      assert(state.accountId !== null, "Wallet must be opened first.");
+      const currencyCode = normalizeCurrencyCode(command.currencyCode);
+      assert(state.currencyCode === currencyCode, "Added funds must use the wallet currency.");
+      const requestedAmount = normalizeMoneyAmount(command.requestedAmount, { fieldName: "Added funds amount" });
+      const lot = state.prepaidLots.find((candidate) => candidate.fundingId === command.fundingId);
+      // One credit per funding: a redelivered or replayed capture changes nothing.
+      if (lot) {
+        assert(
+          compareMoney(lot.requestedAmount, requestedAmount) === 0,
+          "Added funds have already been credited for a different amount; operator review required.",
+        );
+        return [];
+      }
+      return [
+        {
+          type: "settlement.wallet.prepaid-funded.v1",
+          data: {
+            accountId: state.accountId,
+            fundingId: normalizeRequiredText(command.fundingId, "Added funds must name their funding."),
+            ledgerEntryId: prepaidFundingLedgerEntryId(command.fundingId),
+            requestedAmount,
+            feeAmount: normalizeMoneyAmount(command.feeAmount, { fieldName: "Added funds fee", allowZero: true }),
+            grossAmount: normalizeMoneyAmount(command.grossAmount, { fieldName: "Added funds charge" }),
+            currencyCode,
+            capturedAt: ensureIsoTimestamp(command.capturedAt, "Added funds must record when they were captured."),
+          },
+        },
+      ];
+    }
+    case "ReservePrepaidRefund": {
+      const amount = normalizeMoneyAmount(command.amount, { fieldName: "Refund amount" });
+      // The same decision that grants spend holds grants refunds, against the same state, so a hold
+      // and a refund can never both be given the same money. A refusal changes nothing, and a
+      // refund in a currency the wallet does not hold is a refusal, not an error.
+      const decision = evaluatePrepaidRefundReservation(state, {
+        fundingId: command.fundingId,
+        refundId: command.refundId,
+        amount,
+        currencyCode: command.currencyCode,
+      });
+      if (decision.outcome !== "grant" || state.accountId === null || state.currencyCode === null) return [];
+      const currencyCode = state.currencyCode;
+      return [
+        {
+          type: "settlement.wallet.prepaid-refund-reserved.v1",
+          data: {
+            accountId: state.accountId,
+            reservationId: decision.reservationId,
+            fundingId: command.fundingId,
+            refundId: command.refundId,
+            amount,
+            currencyCode,
+            reservedAt: ensureIsoTimestamp(command.reservedAt, "A refund reservation must record a timestamp."),
+          },
+        },
+      ];
+    }
+    case "CommitPrepaidRefund": {
+      assert(state.accountId !== null, "Wallet must be opened first.");
+      assert(state.currencyCode !== null, "Wallet must be opened first.");
+      const amount = normalizeMoneyAmount(command.amount, { fieldName: "Refund amount" });
+      const factId = normalizeRequiredText(command.factId, "A paid refund must name the fact that reports it.");
+      const committedAt = ensureIsoTimestamp(command.committedAt, "A paid refund must record a timestamp.");
+      // A paid refund in another currency is a mismatch to record, never an error that drops the fact.
+      const decision = evaluatePrepaidRefundCommit(state, {
+        reservationId: command.reservationId,
+        fundingId: command.fundingId,
+        refundId: command.refundId,
+        amount,
+        currencyCode: command.currencyCode,
+      });
+      const currencyCode = state.currencyCode;
+      if (decision.outcome === "committed") return [];
+      if (decision.outcome === "exception") {
+        // The processor did pay this refund, so the fact is kept and shown, but nothing is debited
+        // for it: only an exact, still-open reservation may become a debit.
+        const recorded = state.prepaidRefundExceptions.some(
+          (exception) =>
+            exception.reservationId === command.reservationId &&
+            exception.factId === factId &&
+            exception.reason === decision.reason,
+        );
+        if (recorded) return [];
+        return [
+          {
+            type: "settlement.wallet.prepaid-refund-exception-recorded.v1",
+            data: {
+              accountId: state.accountId,
+              reservationId: command.reservationId,
+              fundingId: command.fundingId,
+              refundId: command.refundId,
+              amount,
+              factId,
+              reason: decision.reason,
+              recordedAt: committedAt,
+            },
+          },
+        ];
+      }
+      const lot = state.prepaidLots.find((candidate) => candidate.fundingId === command.fundingId);
+      assert(
+        lot && compareMoney(prepaidLotRemainingAmount(lot), amount) >= 0,
+        "Added funds cannot cover their reserved refund; operator review required.",
+      );
+      return [
+        {
+          type: "settlement.wallet.prepaid-refund-committed.v1",
+          data: {
+            accountId: state.accountId,
+            reservationId: decision.reservation.reservationId,
+            fundingId: command.fundingId,
+            refundId: command.refundId,
+            ledgerEntryId: prepaidRefundLedgerEntryId(command.fundingId, command.refundId),
+            amount,
+            currencyCode,
+            factId,
+            committedAt,
+          },
+        },
+      ];
+    }
+    case "ReleasePrepaidRefund": {
+      assert(state.accountId !== null, "Wallet must be opened first.");
+      assert(
+        command.processorStatus === "failed" || command.processorStatus === "cancelled",
+        "A refund reservation ends only when the processor reports the refund failed or was cancelled.",
+      );
+      const evidenceId = normalizeRequiredText(
+        command.evidenceId,
+        "Ending a refund reservation needs the processor's evidence.",
+      );
+      const amount = normalizeMoneyAmount(command.amount, { fieldName: "Refund amount" });
+      const reservation = state.prepaidRefundReservations.find(
+        (candidate) => candidate.reservationId === command.reservationId,
+      );
+      assert(
+        reservation &&
+          reservation.fundingId === command.fundingId &&
+          reservation.refundId === command.refundId &&
+          compareMoney(reservation.amount, amount) === 0,
+        "Refund reservation does not match this release.",
+      );
+      assert(reservation.status !== "committed", "A paid refund cannot be released.");
+      if (reservation.status === "released") return [];
+      return [
+        {
+          type: "settlement.wallet.prepaid-refund-released.v1",
+          data: {
+            accountId: state.accountId,
+            reservationId: reservation.reservationId,
+            fundingId: reservation.fundingId,
+            refundId: reservation.refundId,
+            amount: reservation.amount,
+            processorStatus: command.processorStatus,
+            evidenceId,
+            releasedAt: ensureIsoTimestamp(command.releasedAt, "Ending a refund reservation must record a timestamp."),
+          },
+        },
+      ];
+    }
+    case "RecordPrepaidDisputeLost": {
+      assert(state.accountId !== null, "Wallet must be opened first.");
+      const currencyCode = normalizeCurrencyCode(command.currencyCode);
+      assert(state.currencyCode === currencyCode, "A card dispute must use the wallet currency.");
+      const disputeAmount = normalizeMoneyAmount(command.disputeAmount, {
+        fieldName: "Disputed amount",
+        allowZero: true,
+      });
+      const disputeFeeAmount = normalizeMoneyAmount(command.disputeFeeAmount, {
+        fieldName: "Dispute fee",
+        allowZero: true,
+      });
+      const recorded = state.prepaidDisputes.find((candidate) => candidate.disputeId === command.disputeId);
+      // One record per dispute, so its amount and its fee are each taken back once.
+      if (recorded) {
+        assert(
+          recorded.fundingId === command.fundingId &&
+            compareMoney(recorded.disputeAmount, disputeAmount) === 0 &&
+            compareMoney(recorded.disputeFeeAmount, disputeFeeAmount) === 0,
+          "This card dispute has already been recorded with different amounts; operator review required.",
+        );
+        return [];
+      }
+      return [
+        {
+          type: "settlement.wallet.prepaid-dispute-lost-recorded.v1",
+          data: {
+            accountId: state.accountId,
+            disputeId: normalizeRequiredText(command.disputeId, "A card dispute must name itself."),
+            fundingId: normalizeRequiredText(command.fundingId, "A card dispute must name its funding."),
+            disputeAmount,
+            disputeFeeAmount,
+            currencyCode,
+            recordedAt: ensureIsoTimestamp(command.recordedAt, "A card dispute must record a timestamp."),
+          },
+        },
+      ];
+    }
     default:
       return assertNever(command);
   }
@@ -816,32 +1479,61 @@ export const evolveWallet: AggregateEvolver<WalletState, WalletEvent> = (state, 
         collectionsEscalatedAt: null,
         entries: [],
         spendHolds: [],
+        prepaidBalanceAmount: "0.00",
+        prepaidLots: [],
+        prepaidRefundReservations: [],
+        prepaidDisputes: [],
+        prepaidRefundExceptions: [],
         openedAt: event.data.openedAt,
         updatedAt: event.data.openedAt,
       };
     case "settlement.wallet.ledger-entry-posted": {
-      const signedAmount = event.data.direction === "credit" ? event.data.amount : `-${event.data.amount}`;
+      // Only the part that did not come from, or go back to, Prepaid Balance moves the other balances.
+      const prepaidPortions = event.data.prepaidPortions ?? [];
+      const prepaidAmount = sumPrepaidPortions(prepaidPortions);
+      const movedAmount =
+        prepaidPortions.length > 0 ? subtractMoney(event.data.amount, prepaidAmount) : event.data.amount;
+      const isCredit = event.data.direction === "credit";
+      const move = (balance: string) =>
+        isCredit ? addMoney(balance, movedAmount) : subtractMoney(balance, movedAmount);
       const pendingBalanceAmount =
-        event.data.fundsStatus === "pending"
-          ? addMoney(state.pendingBalanceAmount, signedAmount)
-          : state.pendingBalanceAmount;
+        event.data.fundsStatus === "pending" ? move(state.pendingBalanceAmount) : state.pendingBalanceAmount;
       const availableBalanceAmount =
-        event.data.fundsStatus === "available"
-          ? addMoney(state.availableBalanceAmount, signedAmount)
-          : state.availableBalanceAmount;
+        event.data.fundsStatus === "available" ? move(state.availableBalanceAmount) : state.availableBalanceAmount;
+      const consumedHoldId = event.data.spendHoldId;
 
       return {
         ...state,
         pendingBalanceAmount,
         availableBalanceAmount,
-        totalCreditedAmount:
-          event.data.direction === "credit"
-            ? addMoney(state.totalCreditedAmount, event.data.amount)
-            : state.totalCreditedAmount,
-        totalDebitedAmount:
-          event.data.direction === "debit"
-            ? addMoney(state.totalDebitedAmount, event.data.amount)
-            : state.totalDebitedAmount,
+        totalCreditedAmount: isCredit ? addMoney(state.totalCreditedAmount, movedAmount) : state.totalCreditedAmount,
+        totalDebitedAmount: isCredit ? state.totalDebitedAmount : addMoney(state.totalDebitedAmount, movedAmount),
+        ...(prepaidPortions.length > 0
+          ? {
+              prepaidBalanceAmount: isCredit
+                ? addMoney(state.prepaidBalanceAmount, prepaidAmount)
+                : subtractMoney(state.prepaidBalanceAmount, prepaidAmount),
+              prepaidLots: state.prepaidLots.map((lot) => {
+                const part = sumPrepaidPortions(
+                  prepaidPortions.filter((portion) => portion.fundingId === lot.fundingId),
+                );
+                return {
+                  ...lot,
+                  spentAmount: isCredit ? subtractMoney(lot.spentAmount, part) : addMoney(lot.spentAmount, part),
+                };
+              }),
+            }
+          : {}),
+        ...(consumedHoldId === undefined
+          ? {}
+          : {
+              // The debit used up what this hold reserved from Prepaid Balance.
+              spendHolds: state.spendHolds.map((hold) =>
+                hold.holdId === consumedHoldId
+                  ? { ...hold, prepaidPortions: subtractPrepaidPortions(hold.prepaidPortions ?? [], prepaidPortions) }
+                  : hold,
+              ),
+            }),
         entries: [
           ...state.entries,
           {
@@ -857,6 +1549,10 @@ export const evolveWallet: AggregateEvolver<WalletState, WalletEvent> = (state, 
             description: event.data.description,
             postedAt: event.data.postedAt,
             availableAt: null,
+            ...(prepaidPortions.length > 0 ? { prepaidPortions } : {}),
+            ...(event.data.refundOfLedgerEntryId === undefined
+              ? {}
+              : { refundOfLedgerEntryId: event.data.refundOfLedgerEntryId }),
           },
         ],
         updatedAt: event.data.postedAt,
@@ -902,10 +1598,16 @@ export const evolveWallet: AggregateEvolver<WalletState, WalletEvent> = (state, 
         collectionsEscalatedAt: null,
         updatedAt: event.data.recoveredAt,
       };
-    case "settlement.wallet.spend-hold-placed":
+    case "settlement.wallet.spend-hold-placed": {
+      // `heldBalanceAmount` counts only what a hold reserves from available balance.
+      const prepaidPortions = event.data.prepaidPortions ?? [];
+      const availableAmount =
+        prepaidPortions.length > 0
+          ? subtractMoney(event.data.amount, sumPrepaidPortions(prepaidPortions))
+          : event.data.amount;
       return {
         ...state,
-        heldBalanceAmount: addMoney(state.heldBalanceAmount, event.data.amount),
+        heldBalanceAmount: addMoney(state.heldBalanceAmount, availableAmount),
         spendHolds: [
           ...state.spendHolds,
           {
@@ -918,14 +1620,21 @@ export const evolveWallet: AggregateEvolver<WalletState, WalletEvent> = (state, 
             expiresAt: event.data.expiresAt,
             releasedAt: null,
             releaseReason: null,
+            ...(prepaidPortions.length > 0 ? { prepaidPortions, availableAmount } : {}),
           },
         ],
         updatedAt: event.data.placedAt,
       };
+    }
     case "settlement.wallet.spend-hold-released":
       return {
         ...state,
-        heldBalanceAmount: subtractMoney(state.heldBalanceAmount, event.data.amount),
+        // A released hold gives back what it reserved from available balance. Its prepaid portions
+        // stop counting as reserved because only active holds reserve lot money.
+        heldBalanceAmount: subtractMoney(
+          state.heldBalanceAmount,
+          state.spendHolds.find((hold) => hold.holdId === event.data.holdId)?.availableAmount ?? event.data.amount,
+        ),
         spendHolds: state.spendHolds.map((hold) =>
           hold.holdId === event.data.holdId
             ? {
@@ -965,6 +1674,119 @@ export const evolveWallet: AggregateEvolver<WalletState, WalletEvent> = (state, 
         ),
         updatedAt: event.data.setAt,
       };
+    case "settlement.wallet.prepaid-funded.v1":
+      return {
+        ...state,
+        prepaidBalanceAmount: addMoney(state.prepaidBalanceAmount, event.data.requestedAmount),
+        prepaidLots: [
+          ...state.prepaidLots,
+          {
+            fundingId: event.data.fundingId,
+            requestedAmount: event.data.requestedAmount,
+            feeAmount: event.data.feeAmount,
+            grossAmount: event.data.grossAmount,
+            spentAmount: "0.00",
+            refundedAmount: "0.00",
+            clawedBackAmount: "0.00",
+            capturedAt: event.data.capturedAt,
+          },
+        ],
+        updatedAt: event.data.capturedAt,
+      };
+    case "settlement.wallet.prepaid-refund-reserved.v1":
+      return {
+        ...state,
+        prepaidRefundReservations: [
+          ...state.prepaidRefundReservations,
+          {
+            reservationId: event.data.reservationId,
+            fundingId: event.data.fundingId,
+            refundId: event.data.refundId,
+            amount: event.data.amount,
+            status: "active",
+            reservedAt: event.data.reservedAt,
+            settledAt: null,
+          },
+        ],
+        updatedAt: event.data.reservedAt,
+      };
+    case "settlement.wallet.prepaid-refund-committed.v1":
+      return {
+        ...state,
+        prepaidBalanceAmount: subtractMoney(state.prepaidBalanceAmount, event.data.amount),
+        prepaidLots: state.prepaidLots.map((lot) =>
+          lot.fundingId === event.data.fundingId
+            ? { ...lot, refundedAmount: addMoney(lot.refundedAmount, event.data.amount) }
+            : lot,
+        ),
+        prepaidRefundReservations: state.prepaidRefundReservations.map((reservation) =>
+          reservation.reservationId === event.data.reservationId
+            ? { ...reservation, status: "committed", settledAt: event.data.committedAt }
+            : reservation,
+        ),
+        updatedAt: event.data.committedAt,
+      };
+    case "settlement.wallet.prepaid-refund-released.v1":
+      return {
+        ...state,
+        prepaidRefundReservations: state.prepaidRefundReservations.map((reservation) =>
+          reservation.reservationId === event.data.reservationId
+            ? { ...reservation, status: "released", settledAt: event.data.releasedAt }
+            : reservation,
+        ),
+        updatedAt: event.data.releasedAt,
+      };
+    case "settlement.wallet.prepaid-refund-exception-recorded.v1":
+      return {
+        ...state,
+        prepaidRefundExceptions: [
+          ...state.prepaidRefundExceptions,
+          {
+            reservationId: event.data.reservationId,
+            fundingId: event.data.fundingId,
+            refundId: event.data.refundId,
+            amount: event.data.amount,
+            factId: event.data.factId,
+            reason: event.data.reason,
+            recordedAt: event.data.recordedAt,
+          },
+        ],
+        updatedAt: event.data.recordedAt,
+      };
+    case "settlement.wallet.prepaid-dispute-lost-recorded.v1":
+      return {
+        ...state,
+        prepaidDisputes: [
+          ...state.prepaidDisputes,
+          {
+            disputeId: event.data.disputeId,
+            fundingId: event.data.fundingId,
+            disputeAmount: event.data.disputeAmount,
+            disputeFeeAmount: event.data.disputeFeeAmount,
+            status: "pending",
+            recordedAt: event.data.recordedAt,
+            appliedAt: null,
+          },
+        ],
+        updatedAt: event.data.recordedAt,
+      };
+    case "settlement.wallet.prepaid-clawed-back.v1": {
+      const taken = event.data.prepaidPortions;
+      return {
+        ...state,
+        prepaidBalanceAmount: subtractMoney(state.prepaidBalanceAmount, sumPrepaidPortions(taken)),
+        prepaidLots: state.prepaidLots.map((lot) => {
+          const part = sumPrepaidPortions(taken.filter((portion) => portion.fundingId === lot.fundingId));
+          return { ...lot, clawedBackAmount: addMoney(lot.clawedBackAmount, part) };
+        }),
+        prepaidDisputes: state.prepaidDisputes.map((dispute) =>
+          dispute.disputeId === event.data.disputeId
+            ? { ...dispute, status: "applied", appliedAt: event.data.appliedAt }
+            : dispute,
+        ),
+        updatedAt: event.data.appliedAt,
+      };
+    }
     default:
       return assertNever(event);
   }

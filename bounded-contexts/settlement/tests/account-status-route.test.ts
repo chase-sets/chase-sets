@@ -59,6 +59,62 @@ describe("account status route", () => {
     expect(getPayoutReadiness).toHaveBeenCalledWith("acct-1");
   });
 
+  it.each([
+    { name: "added funds only", prepaid: "25.00", available: "0.00", credit: true, payable: false },
+    { name: "added funds and money owed", prepaid: "5.00", available: "-5.00", credit: false, payable: false },
+    { name: "added funds above money owed", prepaid: "5.01", available: "-5.00", credit: true, payable: false },
+    { name: "added funds and earnings", prepaid: "25.00", available: "0.01", credit: true, payable: true },
+    { name: "no prepaid column yet", prepaid: undefined, available: "0.01", credit: true, payable: true },
+  ])(
+    "shows added funds beside available balance and never as payable: $name",
+    async ({ prepaid, available, credit, payable }) => {
+      const services = {
+        wallets: {
+          getWallet: vi.fn(async () => ({
+            currency_code: "usd",
+            pending_balance_amount: "0.00",
+            available_balance_amount: available,
+            ...(prepaid === undefined ? {} : { prepaid_balance_amount: prepaid }),
+          })),
+        },
+        payoutReadiness: {
+          getPayoutReadiness: vi.fn(async () => ({
+            status: "ready",
+            missing_requirements: [],
+            advisory_requirements: [],
+            onboarding_status: "complete",
+            transfer_capability_status: "active",
+            payout_capability_status: "active",
+            payout_destination_status: "ready",
+            updated_at: new Date().toISOString(),
+          })),
+        },
+      } as unknown as SettlementServices;
+      const app = new Hono<SettlementApiEnv>();
+      app.use("*", async (c, next) => {
+        c.set("actor", {
+          sessionId: "session-1",
+          tenantId: "tenant-1",
+          userId: "user-1",
+          accountId: "acct-1",
+          membershipId: "membership-1",
+          roleKey: "account-owner",
+          permissions: ["payouts.view", "payouts.request"],
+        });
+        await next();
+      });
+      app.route("/", buildSettlementApi(services));
+
+      const result = await (await app.request("/account-status")).json();
+      expect(result.wallet.prepaid_balance_amount).toBe(prepaid ?? "0.00");
+      expect(result.wallet.available_balance_amount).toBe(available);
+      expect(result.wallet.can_use_balance_credit).toBe(credit);
+      // Added funds never make a payout requestable.
+      expect(result.payouts.can_request).toBe(payable);
+      expect(result.payouts.unavailable_reasons).toEqual(payable ? [] : ["no-available-wallet-balance"]);
+    },
+  );
+
   it("uses the account-status 24-hour freshness rule without changing page predicates", async () => {
     const app = new Hono<SettlementApiEnv>();
     app.use("*", async (c, next) => {

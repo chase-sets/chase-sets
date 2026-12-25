@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { AuthenticatedApiEnv } from "@chase-sets/auth-context";
-import { compareMoneyAmounts } from "@chase-sets/primitives/money";
+import { addSignedMoneyAmounts, compareMoneyAmounts } from "@chase-sets/primitives/money";
 import type { SettlementServices } from "./support/runtime-support/services";
 import { createWalletRoutes } from "./features/wallets/api/route";
 import { createWalletAdjustmentRoutes } from "./features/wallets/api/wallet-adjustment-route";
@@ -47,7 +47,10 @@ export function buildSettlementApi(services: SettlementServices) {
       services.wallets.getWallet(actor.accountId),
       services.payoutReadiness.getPayoutReadiness(actor.accountId),
     ]);
-    const hasAvailableBalance = compareMoneyAmounts(wallet.available_balance_amount, "0.00") > 0;
+    // Balance credit spends Prepaid Balance before available balance, so either one makes it usable.
+    const prepaidBalanceAmount = wallet.prepaid_balance_amount ?? "0.00";
+    const canUseBalanceCredit =
+      compareMoneyAmounts(addSignedMoneyAmounts(wallet.available_balance_amount, prepaidBalanceAmount), "0.00") > 0;
     const setupReady = payoutReadiness.status === "ready";
     const availability = buildPayoutAvailability({
       wallet,
@@ -66,7 +69,8 @@ export function buildSettlementApi(services: SettlementServices) {
         currency_code: wallet.currency_code,
         pending_balance_amount: wallet.pending_balance_amount,
         available_balance_amount: wallet.available_balance_amount,
-        can_use_balance_credit: hasAvailableBalance,
+        prepaid_balance_amount: prepaidBalanceAmount,
+        can_use_balance_credit: canUseBalanceCredit,
       },
       payout_setup: {
         status: payoutReadiness.status,

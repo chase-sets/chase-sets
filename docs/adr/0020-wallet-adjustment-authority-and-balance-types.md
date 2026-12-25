@@ -34,6 +34,8 @@ A Wallet Adjustment is always cash-equivalent: spendable, payoutable, and part o
 
 This ADR does not design Marketplace Credit. It records the boundary so #4891 does not collapse the two concepts, and so #5004's counsel review has a settled distinction to describe.
 
+**Prepaid Balance** ([ADR 0035](./0035-prepaid-balance.md)) is the built form of the prepaid half of that boundary: money an account added by card, held in its own lots on the Wallet stream, never summed into `availableBalanceAmount`, never payable out, and moved by its own commands and ledger kinds rather than by a Wallet Adjustment. Promotional credit remains unbuilt.
+
 ### Immutability and reversal
 
 Posted Wallet Adjustments, like all Settlement ledger entries, are never edited or deleted. A correction to a posted Wallet Adjustment is a new, linked, opposite-direction Wallet Adjustment referencing the original — the same pattern the existing `payout-reversal` ledger kind and chargeback-clawback release already use. The reversal preserves both entries and restores the balance the original entry would have left had it never posted.

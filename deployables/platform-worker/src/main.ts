@@ -24,7 +24,7 @@ import {
   createMobileMessageAdapters,
   createPlatformEmailNotificationAdapter,
 } from "@chase-sets/notifications/server";
-import { createPaymentProcessorGateway } from "@chase-sets/payments/server";
+import { createPaymentProcessorGateway, type PrepaidRefundAuthority } from "@chase-sets/payments/server";
 import { createPostageLabelProvider } from "./postage-provider-binding";
 import {
   aliasSearchContributionEnabled,
@@ -57,6 +57,7 @@ import {
   createSettlementOperationsRecorder,
   createSettlementChannelLabelFunding,
   createSettlementCheckoutBalanceCreditResolver,
+  createSettlementPrepaidRefundAuthority,
   type MarketplaceLabelPostageActivation,
 } from "@chase-sets/settlement/server";
 import {
@@ -382,6 +383,13 @@ const constructWorkerRuntime = (marketplaceLabelPostageActivation?: MarketplaceL
         ? ({
             channelLabelFunding: createSettlementChannelLabelFunding(pools.settlement),
           } satisfies Readonly<{ channelLabelFunding: ChannelLabelFunding }>)
+        : {}),
+      // The worker settles refunds of added funds that an API request left unfinished, so it needs
+      // the same Settlement authority the API binds.
+      ...(pools.settlement
+        ? ({
+            prepaidRefundAuthority: createSettlementPrepaidRefundAuthority(pools.settlement),
+          } satisfies Readonly<{ prepaidRefundAuthority: PrepaidRefundAuthority }>)
         : {}),
       ...({
         postagePolicyResolver: () => getActivePolicy(pools.ordering),

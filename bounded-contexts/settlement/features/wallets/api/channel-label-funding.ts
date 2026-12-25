@@ -45,9 +45,9 @@ const activeHoldOf = (state: WalletState, purchase: LabelPurchase) =>
   holdsOf(state, purchase).find((hold) => hold.status === "active");
 
 /**
- * Pays for a seller's channel labels from their wallet's available balance. The full price is held
- * before a label is bought, never part of it, and becomes the charge in the same commit that ends
- * the hold.
+ * Pays for a seller's channel labels from their wallet: money they added by card first, then their
+ * available balance. The full price is held before a label is bought, never part of it, and becomes
+ * the charge in the same commit that ends the hold.
  */
 export function createChannelLabelFunding(
   wallets: Pick<
@@ -162,6 +162,8 @@ export function createChannelLabelFunding(
             fundsStatus: "available",
             description: ledgerDescription("Refunded shipping label", purchase.orderReferences),
             postedAt: now().toISOString(),
+            // What the label took from added funds goes back to added funds, not to earnings.
+            refundOfLedgerEntryId: charge.ledgerEntryId,
           },
           purchase.context,
         );

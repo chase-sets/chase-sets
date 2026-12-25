@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS settlement_wallet_pages (
   negative_balance_started_at timestamptz NULL,
   collections_escalated_at timestamptz NULL,
   opened_at timestamptz NULL,
-  updated_at timestamptz NULL
+  updated_at timestamptz NULL,
+  prepaid_balance_amount numeric(12, 2) NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS settlement_ledger_entry_pages (
@@ -30,7 +31,8 @@ CREATE TABLE IF NOT EXISTS settlement_ledger_entry_pages (
   description text NULL,
   posted_at timestamptz NOT NULL,
   available_at timestamptz NULL,
-  updated_at timestamptz NOT NULL
+  updated_at timestamptz NOT NULL,
+  prepaid_amount numeric(12, 2) NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS settlement_ledger_entry_pages_account_idx
@@ -52,7 +54,8 @@ CREATE TABLE IF NOT EXISTS settlement_wallet_spend_holds (
   expires_at timestamptz NULL,
   released_at timestamptz NULL,
   release_reason text NULL,
-  updated_at timestamptz NOT NULL
+  updated_at timestamptz NOT NULL,
+  prepaid_amount numeric(12, 2) NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS settlement_wallet_spend_holds_active_account_idx
@@ -115,6 +118,24 @@ const settlementWalletNegativeBalanceIndexSql = `CREATE INDEX CONCURRENTLY IF NO
   ON settlement_wallet_pages (negative_balance_status, negative_balance_started_at)
   WHERE negative_balance_status <> 'in-good-standing';`;
 
+// Prepaid Balance in the wallet read model. Each column is added with a constant NOT NULL default,
+// which is a metadata-only change on a populated table, so every existing wallet, ledger entry and
+// spend hold reads as holding no prepaid money without a rewrite.
+//   settlement_wallet_pages.prepaid_balance_amount: money added by card and not yet spent,
+//     refunded or clawed back. Never part of available_balance_amount.
+//   settlement_ledger_entry_pages.prepaid_amount: the part of an entry's amount that moved Prepaid
+//     Balance. An entry that moved nothing else has funds_status 'prepaid'.
+//   settlement_wallet_spend_holds.prepaid_amount: the part of a hold reserved from Prepaid Balance;
+//     the rest is reserved from available balance.
+const settlementWalletPrepaidBalanceColumnSql = `ALTER TABLE settlement_wallet_pages
+  ADD COLUMN IF NOT EXISTS prepaid_balance_amount numeric(12, 2) NOT NULL DEFAULT 0;`;
+
+const settlementLedgerEntryPrepaidAmountColumnSql = `ALTER TABLE settlement_ledger_entry_pages
+  ADD COLUMN IF NOT EXISTS prepaid_amount numeric(12, 2) NOT NULL DEFAULT 0;`;
+
+const settlementWalletSpendHoldPrepaidAmountColumnSql = `ALTER TABLE settlement_wallet_spend_holds
+  ADD COLUMN IF NOT EXISTS prepaid_amount numeric(12, 2) NOT NULL DEFAULT 0;`;
+
 export const settlementWalletSchemaMigrations: readonly BcSchemaMigration[] = [
   {
     migrationId: "20260707_settlement_wallet_negative_balance_columns",
@@ -135,6 +156,16 @@ export const settlementWalletSchemaMigrations: readonly BcSchemaMigration[] = [
       settlementWalletSpendHoldsTableSql,
       settlementWalletSpendHoldsActiveAccountIndexSql,
       settlementWalletSpendHoldsActiveExpiryIndexSql,
+    ],
+  },
+  {
+    migrationId: "20261224_settlement_wallet_prepaid_balance",
+    description: "Add Prepaid Balance to the wallet, ledger entry and spend hold read models.",
+    statements: [
+      "SET lock_timeout = '5s';",
+      settlementWalletPrepaidBalanceColumnSql,
+      settlementLedgerEntryPrepaidAmountColumnSql,
+      settlementWalletSpendHoldPrepaidAmountColumnSql,
     ],
   },
 ];

@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { AccountId, PaymentId } from "@chase-sets/primitives/typed-ids";
 import { createSettlementCheckoutBalanceCreditResolver } from "./balance-credit-hold-port";
 import { balanceCreditHoldId, createSettlementBalanceCreditResolver } from "./balance-credit-resolver";
+import { createWalletRuntime } from "./runtime";
 
 function fakeDb(availableBalanceAmount: string, activeHoldAmount = "0.00") {
   return {
@@ -205,5 +207,112 @@ describe("createSettlementBalanceCreditResolver", () => {
 
       expect(result.heldAmount).toBe("20.00");
     });
+  });
+});
+
+describe("createSettlementBalanceCreditResolver with Prepaid Balance", () => {
+  const input = {
+    buyerAccountId: "acc_1" as AccountId,
+    currencyCode: "usd",
+    requestedAmount: "20.00",
+    orderTotalAmount: "50.00",
+  };
+
+  /** The wallet read model: balances as projected, and what active holds reserve in all and from available. */
+  function prepaidDb(row: { prepaid: string; available: string; heldTotal?: string; heldAvailable?: string }) {
+    return {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("FROM settlement_wallet_spend_holds")) {
+          const amount = sql.includes("prepaid_amount") ? (row.heldAvailable ?? "0.00") : (row.heldTotal ?? "0.00");
+          return { rows: [{ amount }] };
+        }
+        return {
+          rows: [
+            {
+              account_id: "acc_1",
+              currency_code: "usd",
+              pending_balance_amount: "0.00",
+              available_balance_amount: row.available,
+              prepaid_balance_amount: row.prepaid,
+              total_credited_amount: row.available,
+              total_debited_amount: "0.00",
+              negative_balance_status: "in-good-standing",
+              negative_balance_started_at: null,
+              collections_escalated_at: null,
+              opened_at: "2026-01-01T00:00:00.000Z",
+              updated_at: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+        };
+      }),
+    } as unknown as PgQueryable;
+  }
+
+  it("quotes added funds together with available balance", async () => {
+    const resolver = createSettlementBalanceCreditResolver(prepaidDb({ prepaid: "15.00", available: "2.00" }), {
+      termsAcceptanceResolver: acceptedTerms,
+    });
+
+    const result = await resolver.resolveBalanceCredit(input);
+
+    expect(result.appliedAmount).toBe("17.00");
+    expect(result.remainingExternalAmount).toBe("33.00");
+    expect(result.blockedReason).toBeNull();
+  });
+
+  it("subtracts everything active holds reserve, from added funds and available balance alike", async () => {
+    const resolver = createSettlementBalanceCreditResolver(
+      prepaidDb({ prepaid: "15.00", available: "2.00", heldTotal: "16.00", heldAvailable: "1.00" }),
+      { termsAcceptanceResolver: acceptedTerms },
+    );
+
+    expect((await resolver.resolveBalanceCredit(input)).appliedAmount).toBe("1.00");
+  });
+
+  it("quotes a wallet that holds added funds from the wallet's own state when it is wired", async () => {
+    const { eventStore } = createInMemoryEventStore();
+    const wallets = createWalletRuntime({
+      eventStore,
+      checkpointStore: {} as never,
+      db: { query: async () => ({ rows: [] }) } as never,
+    });
+    const context = { tenantId: "tnt_test", audit: { performedByUserId: "usr_test", forAccountId: "acc_1" } } as never;
+    await wallets.creditPrepaidFunding(
+      {
+        accountId: input.buyerAccountId,
+        fundingId: "wfp_1",
+        requestedAmount: "15.00",
+        feeAmount: "0.74",
+        grossAmount: "15.74",
+        currencyCode: "usd",
+        capturedAt: "2026-12-01T00:00:00.000Z",
+      },
+      context,
+    );
+    // $10 of the $15 is set aside for a refund to the card. The read model's balance still says $15.
+    await wallets.reservePrepaidRefund(
+      { accountId: input.buyerAccountId, fundingId: "wfp_1", refundId: "wfr_1", amount: "10.00", currencyCode: "usd" },
+      context,
+    );
+    const resolver = createSettlementBalanceCreditResolver(prepaidDb({ prepaid: "15.00", available: "0.00" }), {
+      termsAcceptanceResolver: acceptedTerms,
+      loadWalletState: wallets.loadWalletState,
+    });
+
+    const result = await resolver.resolveBalanceCredit(input);
+
+    expect(result.appliedAmount).toBe("5.00");
+    expect(result.remainingExternalAmount).toBe("45.00");
+  });
+
+  it("keeps quoting a wallet without added funds from the read model", async () => {
+    const loadWalletState = vi.fn();
+    const resolver = createSettlementBalanceCreditResolver(prepaidDb({ prepaid: "0.00", available: "30.00" }), {
+      termsAcceptanceResolver: acceptedTerms,
+      loadWalletState,
+    });
+
+    expect((await resolver.resolveBalanceCredit(input)).appliedAmount).toBe("20.00");
+    expect(loadWalletState).not.toHaveBeenCalled();
   });
 });

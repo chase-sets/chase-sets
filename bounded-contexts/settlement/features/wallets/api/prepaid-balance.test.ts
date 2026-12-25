@@ -1,0 +1,456 @@
+import { describe, expect, it } from "vitest";
+import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import type { ProjectionCheckpointStore } from "@chase-sets/event-core/projector";
+import { ZERO_GLOBAL_POSITION } from "@chase-sets/event-core/storage";
+import type { AccountId, PaymentId } from "@chase-sets/primitives/typed-ids";
+import { addMoney } from "../../../support/runtime-support/common";
+import { walletSpendableBalanceAmount } from "../domain/domain";
+import { createWalletRuntime, type WalletServices } from "./runtime";
+
+function createCheckpointStore(): ProjectionCheckpointStore {
+  const checkpoints = new Map<string, ReturnType<typeof String>>();
+  return {
+    loadCheckpoint: async (name) => (checkpoints.get(name) as never) ?? ZERO_GLOBAL_POSITION,
+    saveCheckpoint: async (name, checkpoint) => {
+      checkpoints.set(name, checkpoint as never);
+    },
+  };
+}
+
+const SELLER = "acc_seller" as AccountId;
+const AT = "2026-12-01T00:00:00.000Z";
+const context = {
+  tenantId: "tnt_test" as never,
+  audit: { performedByUserId: "usr_test" as never, forAccountId: SELLER as never },
+};
+
+/** A wallet runtime over the in-memory event store, whose append is the same compare-and-set gate. */
+function createWallets() {
+  const { eventStore } = createInMemoryEventStore();
+  return createWalletRuntime({
+    eventStore,
+    checkpointStore: createCheckpointStore(),
+    db: { query: async () => ({ rows: [] }) } as never,
+  });
+}
+
+const fund = (wallets: WalletServices, fundingId: string, requestedAmount: string, capturedAt = AT) =>
+  wallets.creditPrepaidFunding(
+    {
+      accountId: SELLER,
+      fundingId,
+      requestedAmount,
+      feeAmount: "0.89",
+      grossAmount: addMoney(requestedAmount, "0.89"),
+      currencyCode: "usd",
+      capturedAt,
+    },
+    context,
+  );
+
+const earn = (wallets: WalletServices, amount: string) =>
+  wallets.postEntry(
+    {
+      accountId: SELLER,
+      ledgerEntryId: `led_earned_${amount}` as never,
+      kind: "sale",
+      direction: "credit",
+      amount,
+      currencyCode: "usd",
+      fundsStatus: "available",
+      postedAt: AT,
+    },
+    context,
+  );
+
+const refundOf = (fundingId: string, refundId: string, amount: string) => ({
+  accountId: SELLER,
+  fundingId,
+  refundId,
+  amount,
+  currencyCode: "usd" as const,
+});
+
+const hold = (wallets: WalletServices, holdId: string, amount: string) =>
+  wallets.placeSpendHold({ accountId: SELLER, holdId, paymentId: `pay_${holdId}` as PaymentId, amount }, context);
+
+describe("Prepaid Balance in the wallet runtime", () => {
+  it("credits a captured funding once, however often it is delivered", async () => {
+    const wallets = createWallets();
+    await fund(wallets, "wfp_1", "25.00");
+    await fund(wallets, "wfp_1", "25.00");
+    await Promise.allSettled([fund(wallets, "wfp_1", "25.00"), fund(wallets, "wfp_1", "25.00")]);
+
+    const state = await wallets.loadWalletState(SELLER);
+    expect(state.prepaidBalanceAmount).toBe("25.00");
+    expect(state.availableBalanceAmount).toBe("0.00");
+    expect(state.pendingBalanceAmount).toBe("0.00");
+    expect(state.prepaidLots).toHaveLength(1);
+
+    const detail = await wallets.getPrepaidBalance(SELLER);
+    expect(detail).toMatchObject({
+      accountId: SELLER,
+      currencyCode: "usd",
+      prepaidBalanceAmount: "25.00",
+      refundReservations: [],
+      disputes: [],
+      refundExceptions: [],
+    });
+    expect(detail.lots).toEqual([
+      {
+        fundingId: "wfp_1",
+        capturedAt: AT,
+        requestedAmount: "25.00",
+        feeAmount: "0.89",
+        grossAmount: "25.89",
+        spentAmount: "0.00",
+        refundedAmount: "0.00",
+        clawedBackAmount: "0.00",
+        remainingAmount: "25.00",
+        heldAmount: "0.00",
+        reservedForRefundAmount: "0.00",
+        spendableAmount: "25.00",
+        refundableAmount: "25.00",
+      },
+    ]);
+  });
+
+  it("reads an account that never added funds as an empty Prepaid Balance", async () => {
+    const wallets = createWallets();
+    expect(await wallets.getPrepaidBalance(SELLER)).toEqual({
+      accountId: SELLER,
+      currencyCode: null,
+      prepaidBalanceAmount: "0.00",
+      lots: [],
+      refundReservations: [],
+      disputes: [],
+      refundExceptions: [],
+    });
+  });
+
+  it("spends added funds before available balance and never pays them out", async () => {
+    const wallets = createWallets();
+    await fund(wallets, "wfp_1", "10.00");
+    await earn(wallets, "5.00");
+
+    expect((await hold(wallets, "hold_1", "12.00")).heldAmount).toBe("12.00");
+    const held = await wallets.loadWalletState(SELLER);
+    expect(held.spendHolds[0]).toMatchObject({ prepaidPortions: [{ fundingId: "wfp_1", amount: "10.00" }] });
+    // Only the available part of the hold lowers what can be paid out.
+    expect(held.heldBalanceAmount).toBe("2.00");
+
+    await wallets.postEntry(
+      {
+        accountId: SELLER,
+        ledgerEntryId: "led_spend" as never,
+        kind: "platform-purchase",
+        direction: "debit",
+        amount: "12.00",
+        currencyCode: "usd",
+        fundsStatus: "available",
+        postedAt: AT,
+        spendHoldId: "hold_1",
+      },
+      context,
+    );
+    await wallets.releaseSpendHold({ accountId: SELLER, holdId: "hold_1", reason: "payment-captured" }, context);
+
+    const spent = await wallets.loadWalletState(SELLER);
+    expect(spent.prepaidBalanceAmount).toBe("0.00");
+    expect(spent.availableBalanceAmount).toBe("3.00");
+    expect(spent.heldBalanceAmount).toBe("0.00");
+
+    // A payout debit is not a wallet spend: with $20 of added funds it can still take only the $3 earned.
+    await fund(wallets, "wfp_2", "20.00");
+    const payout = (ledgerEntryId: string, amount: string) =>
+      wallets.postEntry(
+        {
+          accountId: SELLER,
+          ledgerEntryId: ledgerEntryId as never,
+          kind: "payout",
+          direction: "debit",
+          amount,
+          currencyCode: "usd",
+          fundsStatus: "available",
+          postedAt: AT,
+        },
+        context,
+      );
+    await expect(payout("led_payout_over", "3.01")).rejects.toThrow("Available balance is too low");
+    await payout("led_payout", "3.00");
+    const paid = await wallets.loadWalletState(SELLER);
+    expect(paid.availableBalanceAmount).toBe("0.00");
+    expect(paid.prepaidBalanceAmount).toBe("20.00");
+  });
+
+  it.each([
+    ["the hold is asked for first", true],
+    ["the refund is asked for first", false],
+  ])("never gives a spend hold and a refund the same money when they race (%s)", async (_name, holdFirst) => {
+    const wallets = createWallets();
+    await fund(wallets, "wfp_1", "20.00");
+
+    const placeHold = () => hold(wallets, "hold_1", "20.00");
+    const reserve = () => wallets.reservePrepaidRefund(refundOf("wfp_1", "wfr_1", "20.00"), context);
+    const [first, second] = await Promise.all(holdFirst ? [placeHold(), reserve()] : [reserve(), placeHold()]);
+    const placed = (holdFirst ? first : second) as Awaited<ReturnType<typeof placeHold>>;
+    const reserved = (holdFirst ? second : first) as Awaited<ReturnType<typeof reserve>>;
+
+    // Exactly one of them got the $20. The other was capped to nothing or refused.
+    if (reserved.outcome === "reserved") {
+      expect(placed.heldAmount).toBe("0.00");
+    } else {
+      expect(reserved).toEqual({ outcome: "refused", reason: "insufficient-unspent" });
+      expect(placed.heldAmount).toBe("20.00");
+    }
+    const detail = await wallets.getPrepaidBalance(SELLER);
+    expect(addMoney(detail.lots[0]!.heldAmount, detail.lots[0]!.reservedForRefundAmount)).toBe("20.00");
+    expect(detail.lots[0]!.spendableAmount).toBe("0.00");
+    expect(walletSpendableBalanceAmount(await wallets.loadWalletState(SELLER))).toBe("0.00");
+  });
+
+  it("never gives two racing refunds the same money", async () => {
+    const wallets = createWallets();
+    await fund(wallets, "wfp_1", "20.00");
+
+    const results = await Promise.all([
+      wallets.reservePrepaidRefund(refundOf("wfp_1", "wfr_1", "15.00"), context),
+      wallets.reservePrepaidRefund(refundOf("wfp_1", "wfr_2", "15.00"), context),
+    ]);
+    expect(results.filter((result) => result.outcome === "reserved")).toHaveLength(1);
+    expect(results.filter((result) => result.outcome === "refused")).toEqual([
+      { outcome: "refused", reason: "insufficient-unspent" },
+    ]);
+    const detail = await wallets.getPrepaidBalance(SELLER);
+    expect(detail.lots[0]).toMatchObject({ reservedForRefundAmount: "15.00", refundableAmount: "5.00" });
+  });
+
+  it("answers a repeated reservation with the first one and refuses a changed one", async () => {
+    const wallets = createWallets();
+    await fund(wallets, "wfp_1", "20.00");
+
+    const first = await wallets.reservePrepaidRefund(refundOf("wfp_1", "wfr_1", "6.00"), context);
+    const again = await wallets.reservePrepaidRefund(refundOf("wfp_1", "wfr_1", "6.00"), context);
+    const raced = await Promise.all([
+      wallets.reservePrepaidRefund(refundOf("wfp_1", "wfr_1", "6.00"), context),
+      wallets.reservePrepaidRefund(refundOf("wfp_1", "wfr_1", "6.00"), context),
+    ]);
+    expect(first).toEqual({ outcome: "reserved", reservationId: "prr_wfp_1_wfr_1" });
+    expect([again, ...raced]).toEqual([first, first, first]);
+    expect(await wallets.reservePrepaidRefund(refundOf("wfp_1", "wfr_1", "7.00"), context)).toEqual({
+      outcome: "refused",
+      reason: "identity-conflict",
+    });
+    expect((await wallets.getPrepaidBalance(SELLER)).refundReservations).toHaveLength(1);
+    // Reserving moves no money.
+    expect((await wallets.loadWalletState(SELLER)).prepaidBalanceAmount).toBe("20.00");
+  });
+
+  it("refuses a refund for an account with no wallet, and does not open one", async () => {
+    const wallets = createWallets();
+    expect(await wallets.reservePrepaidRefund(refundOf("wfp_1", "wfr_1", "6.00"), context)).toEqual({
+      outcome: "refused",
+      reason: "unavailable",
+    });
+    expect((await wallets.loadWalletState(SELLER)).accountId).toBeNull();
+  });
+
+  it("refuses a refund from another lot, from available balance or in another currency", async () => {
+    const wallets = createWallets();
+    await fund(wallets, "wfp_1", "5.00");
+    await fund(wallets, "wfp_2", "20.00");
+    await earn(wallets, "50.00");
+
+    expect(await wallets.reservePrepaidRefund(refundOf("wfp_1", "wfr_1", "5.01"), context)).toEqual({
+      outcome: "refused",
+      reason: "insufficient-unspent",
+    });
+    expect(await wallets.reservePrepaidRefund(refundOf("wfp_unknown", "wfr_2", "1.00"), context)).toMatchObject({
+      outcome: "refused",
+    });
+    expect(
+      await wallets.reservePrepaidRefund(
+        { ...refundOf("wfp_1", "wfr_3", "1.00"), currencyCode: "eur" as never },
+        context,
+      ),
+    ).toEqual({ outcome: "refused", reason: "unavailable" });
+    expect((await wallets.getPrepaidBalance(SELLER)).refundReservations).toEqual([]);
+  });
+
+  it("debits a paid refund once, whoever reports it and however often", async () => {
+    const wallets = createWallets();
+    await fund(wallets, "wfp_1", "25.00");
+    const reserved = await wallets.reservePrepaidRefund(refundOf("wfp_1", "wfr_1", "10.00"), context);
+    if (reserved.outcome !== "reserved") throw new Error("expected a reservation");
+    const paid = (factId: string) =>
+      wallets.commitPrepaidRefund(
+        { ...refundOf("wfp_1", "wfr_1", "10.00"), reservationId: reserved.reservationId, factId },
+        context,
+      );
+
+    expect(await paid("fact_authority")).toEqual({ outcome: "committed" });
+    expect(await paid("fact_authority")).toEqual({ outcome: "committed" });
+    expect(await Promise.all([paid("fact_integration"), paid("fact_integration")])).toEqual([
+      { outcome: "committed" },
+      { outcome: "committed" },
+    ]);
+
+    const state = await wallets.loadWalletState(SELLER);
+    expect(state.prepaidBalanceAmount).toBe("15.00");
+    expect(state.availableBalanceAmount).toBe("0.00");
+    const detail = await wallets.getPrepaidBalance(SELLER);
+    expect(detail.lots[0]).toMatchObject({ refundedAmount: "10.00", remainingAmount: "15.00" });
+    expect(detail.refundReservations).toEqual([expect.objectContaining({ status: "committed", amount: "10.00" })]);
+    expect(detail.refundExceptions).toEqual([]);
+
+    // A paid refund is never undone by a later "it failed".
+    await expect(
+      wallets.releasePrepaidRefund(
+        {
+          ...refundOf("wfp_1", "wfr_1", "10.00"),
+          reservationId: reserved.reservationId,
+          processorStatus: "failed",
+          evidenceId: "evt_late",
+        },
+        context,
+      ),
+    ).rejects.toThrow();
+    expect((await wallets.loadWalletState(SELLER)).prepaidBalanceAmount).toBe("15.00");
+  });
+
+  it("records a paid refund that matches no reservation and debits nothing for it", async () => {
+    const wallets = createWallets();
+    await fund(wallets, "wfp_1", "25.00");
+    const stray = { ...refundOf("wfp_1", "wfr_9", "10.00"), reservationId: "prr_wfp_1_wfr_9", factId: "fact_9" };
+
+    expect(await wallets.commitPrepaidRefund(stray, context)).toEqual({
+      outcome: "exception",
+      reason: "reservation-missing",
+    });
+    expect(await wallets.commitPrepaidRefund(stray, context)).toEqual({
+      outcome: "exception",
+      reason: "reservation-missing",
+    });
+    const detail = await wallets.getPrepaidBalance(SELLER);
+    expect(detail.prepaidBalanceAmount).toBe("25.00");
+    expect(detail.refundExceptions).toEqual([
+      expect.objectContaining({ refundId: "wfr_9", factId: "fact_9", reason: "reservation-missing", amount: "10.00" }),
+    ]);
+  });
+
+  it("keeps a paid refund for an account with no wallet as an exception instead of dropping it", async () => {
+    const wallets = createWallets();
+    expect(
+      await wallets.commitPrepaidRefund(
+        { ...refundOf("wfp_1", "wfr_1", "10.00"), reservationId: "prr_wfp_1_wfr_1", factId: "fact_1" },
+        context,
+      ),
+    ).toEqual({ outcome: "exception", reason: "reservation-missing" });
+    const detail = await wallets.getPrepaidBalance(SELLER);
+    expect(detail.prepaidBalanceAmount).toBe("0.00");
+    expect(detail.refundExceptions).toHaveLength(1);
+  });
+
+  it("frees a refund that did not happen, and then treats a late payment of it as an exception", async () => {
+    const wallets = createWallets();
+    await fund(wallets, "wfp_1", "25.00");
+    const reserved = await wallets.reservePrepaidRefund(refundOf("wfp_1", "wfr_1", "10.00"), context);
+    if (reserved.outcome !== "reserved") throw new Error("expected a reservation");
+    const failed = () =>
+      wallets.releasePrepaidRefund(
+        {
+          ...refundOf("wfp_1", "wfr_1", "10.00"),
+          reservationId: reserved.reservationId,
+          processorStatus: "failed",
+          evidenceId: "evt_failed",
+        },
+        context,
+      );
+
+    expect((await wallets.getPrepaidBalance(SELLER)).lots[0]).toMatchObject({ spendableAmount: "15.00" });
+    await failed();
+    await failed();
+    expect((await wallets.getPrepaidBalance(SELLER)).lots[0]).toMatchObject({
+      spendableAmount: "25.00",
+      reservedForRefundAmount: "0.00",
+    });
+
+    expect(
+      await wallets.commitPrepaidRefund(
+        { ...refundOf("wfp_1", "wfr_1", "10.00"), reservationId: reserved.reservationId, factId: "fact_late" },
+        context,
+      ),
+    ).toEqual({ outcome: "exception", reason: "reservation-released" });
+    expect((await wallets.loadWalletState(SELLER)).prepaidBalanceAmount).toBe("25.00");
+    // The same refund can never be reserved again.
+    expect(await wallets.reservePrepaidRefund(refundOf("wfp_1", "wfr_1", "10.00"), context)).toEqual({
+      outcome: "refused",
+      reason: "identity-conflict",
+    });
+  });
+
+  it("takes a lost dispute and its fee back once", async () => {
+    const wallets = createWallets();
+    await fund(wallets, "wfp_1", "25.00");
+    await earn(wallets, "4.00");
+    const lost = () =>
+      wallets.recordPrepaidDisputeLost(
+        {
+          accountId: SELLER,
+          disputeId: "dp_1",
+          fundingId: "wfp_1",
+          disputeAmount: "25.89",
+          disputeFeeAmount: "15.00",
+          currencyCode: "usd",
+          recordedAt: AT,
+        },
+        context,
+      );
+
+    await lost();
+    await lost();
+    await Promise.allSettled([lost(), lost()]);
+
+    const state = await wallets.loadWalletState(SELLER);
+    expect(state.prepaidBalanceAmount).toBe("0.00");
+    // $4.00 earned, less the $0.89 the lot could not cover, less the $15.00 dispute fee.
+    expect(state.availableBalanceAmount).toBe("-11.89");
+    expect(state.negativeBalanceStatus).toBe("negative");
+    const detail = await wallets.getPrepaidBalance(SELLER);
+    expect(detail.disputes).toEqual([expect.objectContaining({ disputeId: "dp_1", status: "applied" })]);
+    expect(detail.lots[0]).toMatchObject({ clawedBackAmount: "25.00", refundableAmount: "0.00" });
+    expect(await wallets.reservePrepaidRefund(refundOf("wfp_1", "wfr_1", "1.00"), context)).toMatchObject({
+      outcome: "refused",
+    });
+  });
+
+  it("keeps the money of a purchase held before a lost dispute, then takes the rest", async () => {
+    const wallets = createWallets();
+    await fund(wallets, "wfp_1", "25.00");
+    await hold(wallets, "hold_1", "10.00");
+    await wallets.recordPrepaidDisputeLost(
+      {
+        accountId: SELLER,
+        disputeId: "dp_1",
+        fundingId: "wfp_1",
+        disputeAmount: "25.00",
+        disputeFeeAmount: "0.00",
+        currencyCode: "usd",
+        recordedAt: AT,
+      },
+      context,
+    );
+
+    // Nothing new can use the lot while the dispute waits on the earlier hold.
+    const waiting = await wallets.getPrepaidBalance(SELLER);
+    expect(waiting.disputes[0]).toMatchObject({ status: "pending" });
+    expect(waiting.lots[0]).toMatchObject({ heldAmount: "10.00", spendableAmount: "0.00", refundableAmount: "0.00" });
+    expect((await hold(wallets, "hold_2", "5.00")).heldAmount).toBe("0.00");
+
+    await wallets.releaseSpendHold({ accountId: SELLER, holdId: "hold_1", reason: "payment-cancelled" }, context);
+    const settled = await wallets.getPrepaidBalance(SELLER);
+    expect(settled.disputes[0]).toMatchObject({ status: "applied" });
+    expect(settled.prepaidBalanceAmount).toBe("0.00");
+    expect((await wallets.loadWalletState(SELLER)).availableBalanceAmount).toBe("0.00");
+  });
+});

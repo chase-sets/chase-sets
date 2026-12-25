@@ -27,6 +27,9 @@ const settlementWalletOutputSchema = objectSchema(
         currency_code: stringProperty("Wallet currency code."),
         pending_balance_amount: stringProperty("Pending balance amount."),
         available_balance_amount: stringProperty("Available balance amount."),
+        prepaid_balance_amount: stringProperty(
+          "Money added by card. It can be spent on the platform but is never paid out to a bank.",
+        ),
       },
     },
   },
@@ -46,6 +49,7 @@ const settlementLedgerEntryOutputProperty: McpJsonSchemaProperty = {
     amount: stringProperty("Ledger entry amount."),
     currency_code: stringProperty("Ledger entry currency code."),
     funds_status: stringProperty("Funds status."),
+    prepaid_amount: stringProperty("The part of the amount that moved money added by card."),
   },
 };
 

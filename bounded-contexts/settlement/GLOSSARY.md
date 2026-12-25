@@ -66,6 +66,19 @@ A **Protection Recovery** is Settlement's immutable attribution of Inventory-rep
 
 A **Balance** is the current computed financial position of an account derived from ledger entries.
 
+## Prepaid Balance
+
+**Prepaid Balance** is money an account added to its Wallet by card. It can be spent on the platform and refunded to the card it came from. It is never paid out to a bank and is never part of available balance. The Wallet stream is its only authority; see [ADR 0035](../../docs/adr/0035-prepaid-balance.md).
+
+Notes:
+
+- A **Prepaid Lot** is the money of one captured Wallet Funding Payment. It is credited with the requested amount, not the card fee, exactly once.
+- A wallet spend (a Spend Hold, applied balance credit, a channel label charge) uses Prepaid Balance first, oldest lot first, then available balance. No other debit uses it.
+- A **Wallet Funding Ledger Entry** is a read-model row for a movement of Prepaid Balance alone: kind `wallet-funding`, `wallet-funding-refund` or `wallet-funding-clawback`, with funds status `prepaid`.
+- A **Refund Reservation** sets an exact amount of one lot aside for one Wallet Funding Refund. It ends when the refund is known to be paid (one debit of that lot) or known not to have happened (released), never on a timer.
+- A **Refund Exception** records a paid refund that matches no exact open Refund Reservation. Nothing is debited for it.
+- A **Prepaid Clawback** takes a lost card dispute's amount back from its lot, then other lots' unreserved money, then available balance. The processor's dispute fee is a separate `fee` debit. Money held or reserved before the dispute was recorded is not taken from under that hold or reservation.
+
 ## Account Linkage
 
 An **Account Linkage** is Settlement's event-sourced lifecycle for one opaque risk-cluster reference. Its `flagged` fact publishes the current linked account set and signal kind for downstream pair-scoped integrity decisions; its `cleared` fact reverses that state while retaining the last set so consumers can converge by replay. Raw address and payment-instrument source material remains private to Settlement.

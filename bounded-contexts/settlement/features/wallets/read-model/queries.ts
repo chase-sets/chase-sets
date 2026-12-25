@@ -9,6 +9,13 @@ export type SettlementWalletRow = Readonly<{
   currency_code: string;
   pending_balance_amount: string;
   available_balance_amount: string;
+  /**
+   * Money the account added by card and has not spent, had refunded or lost to a dispute. It can pay
+   * for purchases and labels. It is never earnings: it is not in `available_balance_amount`, is
+   * never pending and is never paid out to a bank. Every wallet read returns it; it is optional
+   * here only so rows built before it existed still type-check, and absent means "0.00".
+   */
+  prepaid_balance_amount?: string;
   total_credited_amount: string;
   total_debited_amount: string;
   negative_balance_status: "in-good-standing" | "negative" | "collections";
@@ -25,6 +32,7 @@ export type SettlementLedgerEntryRow = Readonly<{
   direction: LedgerEntryDirection;
   amount: string;
   currency_code: string;
+  /** `pending`, `available`, or `prepaid` for an entry that moved only Prepaid Balance. */
   funds_status: string;
   order_id: string | null;
   payment_id: string | null;
@@ -33,6 +41,8 @@ export type SettlementLedgerEntryRow = Readonly<{
   posted_at: string;
   available_at: string | null;
   updated_at: string;
+  /** The part of `amount` that moved Prepaid Balance. The rest moved the balance `funds_status` names. Only `listWalletEntries` reads it. */
+  prepaid_amount?: string;
   /**
    * Wallet Adjustment linkage (ADR 0020), present only when `kind` is
    * `"adjustment"` -- `null` for every other ledger entry kind. Joined in
@@ -57,6 +67,7 @@ const walletSelect = `
     currency_code,
     pending_balance_amount::text AS pending_balance_amount,
     available_balance_amount::text AS available_balance_amount,
+    prepaid_balance_amount::text AS prepaid_balance_amount,
     total_credited_amount::text AS total_credited_amount,
     total_debited_amount::text AS total_debited_amount,
     negative_balance_status,
@@ -70,6 +81,7 @@ const walletSelect = `
 function normalizeWalletRow(row: SettlementWalletRow): SettlementWalletRow {
   return {
     ...row,
+    prepaid_balance_amount: row.prepaid_balance_amount ?? "0.00",
     negative_balance_status: row.negative_balance_status ?? "in-good-standing",
     negative_balance_started_at: row.negative_balance_started_at ?? null,
     collections_escalated_at: row.collections_escalated_at ?? null,
@@ -94,6 +106,7 @@ export async function getWallet(db: PgQueryable, accountId: string): Promise<Set
     currency_code: empty.currencyCode,
     pending_balance_amount: empty.pendingBalanceAmount,
     available_balance_amount: empty.availableBalanceAmount,
+    prepaid_balance_amount: "0.00",
     total_credited_amount: empty.totalCreditedAmount,
     total_debited_amount: empty.totalDebitedAmount,
     negative_balance_status: "in-good-standing",
@@ -185,6 +198,7 @@ export async function listWalletEntries(
          entry.posted_at,
          entry.available_at,
          entry.updated_at,
+         entry.prepaid_amount::text AS prepaid_amount,
          adjustment.adjustment_id AS adjustment_id,
          adjustment.display_reference AS adjustment_display_reference,
          adjustment.status AS adjustment_status,
@@ -454,12 +468,26 @@ export async function listPendingCreditEntriesMaturedBy(
 }
 
 /**
- * Sum of the account's active buyer-spend holds (balance-credit reservations
- * placed at checkout, not yet captured/released). Subtracted from available
- * balance wherever spendable/payable funds are computed, so a hold cannot be
- * spent or paid out twice.
+ * What the account's active spend holds (reservations placed at checkout or for a label, not yet
+ * captured or released) reserve from available balance. Subtracted from available balance wherever
+ * spendable or payable funds are computed, so a hold cannot be spent or paid out twice. The part of
+ * a hold reserved from Prepaid Balance is left out: it was never in available balance, so it must
+ * not lower what can be paid out.
  */
 export async function getAccountActiveSpendHoldAmount(db: PgQueryable, accountId: string): Promise<string> {
+  const result = await db.query<{ amount: string }>(
+    `SELECT COALESCE(SUM(amount - prepaid_amount), 0)::text AS amount
+     FROM settlement_wallet_spend_holds
+     WHERE account_id = $1
+       AND status = 'active'`,
+    [accountId],
+  );
+
+  return normalizeSignedMoneyAmount(result.rows[0]?.amount ?? "0");
+}
+
+/** Everything the account's active spend holds reserve, from Prepaid Balance and available balance together. */
+export async function getAccountActiveSpendHoldTotalAmount(db: PgQueryable, accountId: string): Promise<string> {
   const result = await db.query<{ amount: string }>(
     `SELECT COALESCE(SUM(amount), 0)::text AS amount
      FROM settlement_wallet_spend_holds

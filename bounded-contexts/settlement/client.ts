@@ -45,6 +45,8 @@ export type SettlementAccountStatus = Readonly<{
     currency_code: string;
     pending_balance_amount: string;
     available_balance_amount: string;
+    /** Money added by card and not yet spent. It can pay for purchases and labels but is never paid out. */
+    prepaid_balance_amount: string;
     can_use_balance_credit: boolean;
   }>;
   payout_setup: Readonly<{

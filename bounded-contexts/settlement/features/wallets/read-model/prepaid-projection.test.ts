@@ -1,0 +1,223 @@
+import { describe, expect, it, vi } from "vitest";
+import type { PgQueryable } from "@chase-sets/event-core-postgres";
+import { buildWalletProjectionHandlers } from "./projection";
+
+/** A projection database that records every statement. `known` ledger entries answer as already inserted. */
+function createDb(known: readonly string[] = []) {
+  const calls: { sql: string; values: readonly unknown[] }[] = [];
+  const query = vi.fn(async (sql: string, values: readonly unknown[] = []) => {
+    calls.push({ sql: sql.replace(/\s+/g, " ").trim(), values });
+    const inserts = sql.includes("INSERT INTO settlement_ledger_entry_pages");
+    const rowCount = inserts && known.includes(String(values[0])) ? 0 : 1;
+    return { rows: rowCount ? [{ ledger_entry_id: values[0] }] : [], rowCount };
+  });
+  return { db: { query } as unknown as PgQueryable, calls };
+}
+
+const event = (type: string, data: Record<string, unknown>) => ({ id: "evt_1", type, data }) as never;
+const apply = (db: PgQueryable, type: string, data: Record<string, unknown>) =>
+  buildWalletProjectionHandlers(db)[type]!(event(type, data), {} as never);
+
+const walletUpdate = (calls: ReturnType<typeof createDb>["calls"]) =>
+  calls.find((call) => call.sql.startsWith("UPDATE settlement_wallet_pages"));
+const entryInsert = (calls: ReturnType<typeof createDb>["calls"]) =>
+  calls.find((call) => call.sql.startsWith("INSERT INTO settlement_ledger_entry_pages"));
+
+const posted = {
+  accountId: "acc_seller",
+  ledgerEntryId: "led_spend",
+  kind: "platform-purchase",
+  direction: "debit",
+  amount: "12.00",
+  currencyCode: "usd",
+  fundsStatus: "available",
+  orderId: null,
+  paymentId: null,
+  payoutId: null,
+  description: "Shipping label for order A-1",
+  postedAt: "2026-12-01T00:00:00.000Z",
+};
+
+describe("wallet read model: Prepaid Balance", () => {
+  it("projects a funding as its own row and raises only the prepaid balance", async () => {
+    const { db, calls } = createDb();
+    await apply(db, "settlement.wallet.prepaid-funded.v1", {
+      accountId: "acc_seller",
+      fundingId: "wfp_1",
+      ledgerEntryId: "led_wallet_funding_wfp_1",
+      requestedAmount: "25.00",
+      feeAmount: "0.89",
+      grossAmount: "25.89",
+      currencyCode: "usd",
+      capturedAt: "2026-12-01T00:00:00.000Z",
+    });
+
+    expect(calls).toHaveLength(2);
+    expect(entryInsert(calls)!.sql).toContain("'prepaid'");
+    expect(entryInsert(calls)!.values).toEqual([
+      "led_wallet_funding_wfp_1",
+      "acc_seller",
+      "wallet-funding",
+      "credit",
+      "25.00",
+      "usd",
+      "Funds added by card",
+      "2026-12-01T00:00:00.000Z",
+    ]);
+    const update = walletUpdate(calls)!;
+    expect(update.sql).toContain("prepaid_balance_amount = prepaid_balance_amount + $2::numeric");
+    expect(update.sql).not.toMatch(/available_balance_amount|pending_balance_amount|total_credited_amount/);
+    expect(update.values).toEqual(["acc_seller", "25.00", "2026-12-01T00:00:00.000Z"]);
+  });
+
+  it("changes the balance once when a funding is projected again", async () => {
+    const { db, calls } = createDb(["led_wallet_funding_wfp_1"]);
+    await apply(db, "settlement.wallet.prepaid-funded.v1", {
+      accountId: "acc_seller",
+      fundingId: "wfp_1",
+      ledgerEntryId: "led_wallet_funding_wfp_1",
+      requestedAmount: "25.00",
+      feeAmount: "0.89",
+      grossAmount: "25.89",
+      currencyCode: "usd",
+      capturedAt: "2026-12-01T00:00:00.000Z",
+    });
+    expect(walletUpdate(calls)).toBeUndefined();
+  });
+
+  it("projects a refund to the card as a prepaid debit", async () => {
+    const { db, calls } = createDb();
+    await apply(db, "settlement.wallet.prepaid-refund-committed.v1", {
+      accountId: "acc_seller",
+      reservationId: "prr_wfp_1_wfr_1",
+      fundingId: "wfp_1",
+      refundId: "wfr_1",
+      ledgerEntryId: "led_wallet_funding_refund_wfp_1_wfr_1",
+      amount: "10.00",
+      currencyCode: "usd",
+      factId: "fact_1",
+      committedAt: "2026-12-02T00:00:00.000Z",
+    });
+    expect(entryInsert(calls)!.values.slice(2, 5)).toEqual(["wallet-funding-refund", "debit", "10.00"]);
+    expect(walletUpdate(calls)!.values).toEqual(["acc_seller", "-10.00", "2026-12-02T00:00:00.000Z"]);
+  });
+
+  it("projects only the prepaid part of a lost dispute here, and nothing when it took none", async () => {
+    const clawedBack = {
+      accountId: "acc_seller",
+      disputeId: "dp_1",
+      fundingId: "wfp_1",
+      ledgerEntryId: "led_wallet_funding_clawback_dp_1",
+      disputeAmount: "25.89",
+      disputeFeeAmount: "15.00",
+      prepaidPortions: [
+        { fundingId: "wfp_1", amount: "20.00" },
+        { fundingId: "wfp_2", amount: "5.00" },
+      ],
+      availableAmount: "0.89",
+      currencyCode: "usd",
+      appliedAt: "2026-12-03T00:00:00.000Z",
+    };
+    const { db, calls } = createDb();
+    await apply(db, "settlement.wallet.prepaid-clawed-back.v1", clawedBack);
+    expect(entryInsert(calls)!.values.slice(2, 5)).toEqual(["wallet-funding-clawback", "debit", "25.00"]);
+    expect(walletUpdate(calls)!.values).toEqual(["acc_seller", "-25.00", "2026-12-03T00:00:00.000Z"]);
+
+    const none = createDb();
+    await apply(none.db, "settlement.wallet.prepaid-clawed-back.v1", {
+      ...clawedBack,
+      prepaidPortions: [],
+      availableAmount: "25.89",
+    });
+    expect(none.calls).toEqual([]);
+  });
+
+  it("splits a spend between the prepaid balance and available balance", async () => {
+    const { db, calls } = createDb();
+    await apply(db, "settlement.wallet.ledger-entry-posted", {
+      ...posted,
+      prepaidPortions: [{ fundingId: "wfp_1", amount: "10.00" }],
+    });
+
+    // The row keeps the whole amount and says how much of it was prepaid.
+    expect(entryInsert(calls)!.values[4]).toBe("12.00");
+    expect(entryInsert(calls)!.values[12]).toBe("10.00");
+    // pending, available, credited, debited, time, prepaid
+    expect(walletUpdate(calls)!.values).toEqual([
+      "acc_seller",
+      "0.00",
+      "-2.00",
+      "0.00",
+      "2.00",
+      "2026-12-01T00:00:00.000Z",
+      "-10.00",
+    ]);
+  });
+
+  it("returns a refunded spend's prepaid part to the prepaid balance, not to earnings", async () => {
+    const { db, calls } = createDb();
+    await apply(db, "settlement.wallet.ledger-entry-posted", {
+      ...posted,
+      ledgerEntryId: "led_spend_refund",
+      direction: "credit",
+      prepaidPortions: [{ fundingId: "wfp_1", amount: "10.00" }],
+    });
+    expect(walletUpdate(calls)!.values).toEqual([
+      "acc_seller",
+      "0.00",
+      "2.00",
+      "2.00",
+      "0.00",
+      "2026-12-01T00:00:00.000Z",
+      "10.00",
+    ]);
+  });
+
+  it("projects an entry without prepaid money exactly as before", async () => {
+    const { db, calls } = createDb();
+    await apply(db, "settlement.wallet.ledger-entry-posted", posted);
+    expect(entryInsert(calls)!.values[12]).toBe("0.00");
+    expect(walletUpdate(calls)!.values).toEqual([
+      "acc_seller",
+      "0.00",
+      "-12.00",
+      "0.00",
+      "12.00",
+      "2026-12-01T00:00:00.000Z",
+      "0.00",
+    ]);
+  });
+
+  it("records how much of a spend hold is reserved from the prepaid balance", async () => {
+    const hold = {
+      holdId: "hold_1",
+      accountId: "acc_seller",
+      paymentId: null,
+      amount: "12.00",
+      currencyCode: "usd",
+      placedAt: "2026-12-01T00:00:00.000Z",
+      expiresAt: null,
+    };
+    const withPrepaid = createDb();
+    await apply(withPrepaid.db, "settlement.wallet.spend-hold-placed", {
+      ...hold,
+      prepaidPortions: [{ fundingId: "wfp_1", amount: "10.00" }],
+    });
+    expect(withPrepaid.calls[0]!.values[7]).toBe("10.00");
+
+    const without = createDb();
+    await apply(without.db, "settlement.wallet.spend-hold-placed", hold);
+    expect(without.calls[0]!.values[7]).toBe("0.00");
+  });
+
+  it.each([
+    "settlement.wallet.prepaid-refund-reserved.v1",
+    "settlement.wallet.prepaid-refund-released.v1",
+    "settlement.wallet.prepaid-refund-exception-recorded.v1",
+    "settlement.wallet.prepaid-dispute-lost-recorded.v1",
+  ])("writes nothing for %s, which moves no money", async (type) => {
+    const { db, calls } = createDb();
+    await apply(db, type, { accountId: "acc_seller" });
+    expect(calls).toEqual([]);
+  });
+});
