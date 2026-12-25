@@ -6665,7 +6665,10 @@ async fn an_accounts_workspace_draws_each_tab_from_one_read() {
     assert!(html.contains("Inventory sync") && html.contains(r#"value="rotate-api-key""#), "{html}");
     let (_, _, html) = pilot.send(get("/access/accounts/acc_1?tab=audit", Some("access-admin"))).await;
     assert!(html.contains("acc_1 · usr_1"), "{html}");
-    assert!(html.contains(r#"<div class="tab-strip">"#), "the shared strip keeps every tab in view on a phone: {html}");
+    assert!(
+        html.contains(r#"<div class="tab-strip__tab-strip">"#),
+        "the shared strip keeps every tab in view on a phone: {html}"
+    );
 
     let (status, _, html) = pilot.send(get("/access/accounts/acc_1?tab=team", Some("accounts-only"))).await;
     assert_eq!(status, StatusCode::OK, "accounts.view reads the workspace: {html}");
