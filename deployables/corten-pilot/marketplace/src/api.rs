@@ -4277,6 +4277,22 @@ pub trait Orders {
     async fn order(&self, side: Side, id: &str) -> Result<OrderDetail, ApiError>;
     /// Cancels the order; the answer's receipt is the cancellation's.
     async fn cancel_order(&self, side: Side, id: &str) -> Result<Option<Receipt>, ApiError>;
+    /// The purchase each of the buyer's accepted offers became, by offer; the API takes 1 to 100. An
+    /// offer whose order is not there yet is left out.
+    async fn accepted_offer_orders(&self, offers: &[&str]) -> Result<BTreeMap<String, String>, ApiError>;
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AcceptedOfferOrders {
+    items: Vec<AcceptedOfferOrder>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AcceptedOfferOrder {
+    offer_id: String,
+    order_id: String,
 }
 
 /// A page of orders (`ListResponse<PurchaseListItem>` with its `limit`, `offset` and `summary`).
@@ -4310,6 +4326,8 @@ pub struct OrderCard {
     pub total_amount: String,
     pub seller_payout_amount: String,
     pub item_titles: Vec<String>,
+    /// When an unpaid order is cancelled.
+    pub payment_deadline_at: Option<String>,
     /// As [`OrderDetail::cancellation_unavailable_reason`].
     pub cancellation_unavailable_reason: Option<String>,
 }
@@ -4344,6 +4362,8 @@ pub struct OrderDetail {
     pub status: String,
     pub created_at: String,
     pub payment_deadline_at: Option<String>,
+    /// The buyer's: the payment last started for the order, which Payments reads.
+    pub payment_id: Option<String>,
     pub ready_for_fulfillment_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub self_service_cancellation_available: bool,
@@ -4494,6 +4514,13 @@ impl Orders for Caller<'_> {
         let path = format!("{}/{}/cancel", side.path(), segment(id));
         let req = self.request(Method::POST, &path, ORDERING).json(&serde_json::json!({}));
         Ok(self.write::<serde::de::IgnoredAny>(req).await?.1)
+    }
+
+    async fn accepted_offer_orders(&self, offers: &[&str]) -> Result<BTreeMap<String, String>, ApiError> {
+        let ids = segment(&offers.join(","));
+        let answer: AcceptedOfferOrders =
+            self.read(&format!("{}/accepted-offers?offerIds={ids}", Side::Buyer.path()), ORDERING).await?;
+        Ok(answer.items.into_iter().map(|item| (item.offer_id, item.order_id)).collect())
     }
 }
 

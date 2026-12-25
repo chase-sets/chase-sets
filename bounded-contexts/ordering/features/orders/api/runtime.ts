@@ -81,6 +81,7 @@ import {
   getPurchaseListSummary,
   getSale,
   getSaleListSummary,
+  listAcceptedOfferOrders,
   listPendingPaymentOrdersPastDeadline,
   listPurchases,
   listSales,
@@ -652,6 +653,9 @@ export type OrderingOrderServices = Readonly<{
   listPurchases: (params: Parameters<typeof listPurchases>[1]) => ReturnType<typeof listPurchases>;
   getPurchase: (orderId: string, buyerAccountId: string) => ReturnType<typeof getPurchaseWithDeliverySummary>;
   getPurchaseListSummary: (buyerAccountId: string) => ReturnType<typeof getPurchaseListSummary>;
+  listAcceptedOfferOrders: (
+    params: Parameters<typeof listAcceptedOfferOrders>[1],
+  ) => ReturnType<typeof listAcceptedOfferOrders>;
   listSales: (params: Parameters<typeof listSales>[1]) => ReturnType<typeof listSales>;
   getSale: (orderId: string, sellerAccountId: string) => ReturnType<typeof getSale>;
   getSaleListSummary: (sellerAccountId: string) => ReturnType<typeof getSaleListSummary>;
@@ -3172,6 +3176,7 @@ export function createOrderingOrderRuntime(deps: OrderRuntimeDeps): OrderingOrde
     getPurchase: (orderId, buyerAccountId) =>
       getPurchaseWithDeliverySummary(deps.db, orderId, buyerAccountId, deps.listingPhotoDelivery),
     getPurchaseListSummary: (buyerAccountId) => getPurchaseListSummary(deps.db, buyerAccountId),
+    listAcceptedOfferOrders: (params) => listAcceptedOfferOrders(deps.db, params),
     listSales: (params) => listSales(deps.db, params),
     getSale: (orderId, sellerAccountId) => getSale(deps.db, orderId, sellerAccountId, deps.listingPhotoDelivery),
     getSaleListSummary: (sellerAccountId) => getSaleListSummary(deps.db, sellerAccountId),
