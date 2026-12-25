@@ -88,9 +88,10 @@ Before cutover:
   on any listing that stock would raise at that moment.
 
 An item with no registry makes the group search `event_store_events` for the
-listings created for it, by type and payload and without an index on the payload,
-as the incumbent does. Time that search against the group's 5 second statement
-limit.
+listings created for it, by type and payload, as the incumbent does.
+`marketplace_listing_created_item_idx` serves both. Before cutover, confirm that
+the index is there and valid: without it the search reads every
+`marketplace.listing.created` event inside the group's 5 second statement limit.
 
 The Marketplace target role needs SELECT on `marketplace_supply_items`,
 `marketplace_supply_holds` and `marketplace_supply_locations`; SELECT and INSERT
