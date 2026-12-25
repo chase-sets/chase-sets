@@ -1,6 +1,5 @@
 /* Money Health and Payout Operations, around the UI kit's cards, tables, badges and buttons
-   (platform::ui): the header's actions and the filters wrap, and each table scrolls on its own
-   on a phone. */
+   (platform::ui): the header's actions and the filters wrap, and each table stacks on a phone. */
 .page {
   display: grid;
   gap: var(--space-4);
@@ -63,9 +62,19 @@
   gap: var(--space-2);
   justify-items: start;
 }
-/* A sentence's cell is wide enough to read on a phone, where the table scrolls. */
+/* A sentence's cell is wide enough to read. */
 .prose {
   min-inline-size: 16rem;
+}
+/* Stacked on a phone, a cell is as wide as the card: its words wrap in it. */
+@media not (--md) {
+  .prose {
+    min-inline-size: 0;
+  }
+  .whole {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
 }
 .nothing {
   display: grid;

@@ -41,6 +41,25 @@ export async function listHeldChannelPickOrders(db: PgQueryable, seller: string)
   return result.rows;
 }
 
+/**
+ * Every order its channel still shows as not shipped: ready TCGplayer orders, and eBay orders that
+ * are not finished, whatever they wait for.
+ */
+export async function listUnshippedChannelOrders(db: PgQueryable, seller: string) {
+  const result = await db.query<{ connectionId: string; externalOrderReference: string; providerKey: string }>(
+    `SELECT orders.connection_id AS "connectionId", orders.order_reference AS "externalOrderReference",
+       connection.provider_key AS "providerKey"
+     FROM channel_fulfillment_orders orders
+     JOIN channels_connection_facts connection ON connection.connection_id=orders.connection_id
+       AND connection.account_id=orders.account_id
+     WHERE orders.account_id=$1 AND orders.status='active'
+       AND ((${acceptedReadyToShipSql}) OR (${openEbayOrderSql}))
+     ORDER BY orders.order_reference,orders.connection_id`,
+    [seller],
+  );
+  return result.rows;
+}
+
 // The provider's SKU belongs to the versioned sale key, not the listing's current mapping.
 function acceptedSku(seller: string, line: PickSale) {
   // eBay sells the listing's exact Product and has no SKU of its own for it.

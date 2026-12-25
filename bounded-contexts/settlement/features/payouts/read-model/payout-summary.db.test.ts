@@ -6,8 +6,12 @@ import {
   ensureMultiContextTestDatabases,
   resetMultiContextTestSchemas,
 } from "@chase-sets/bounded-context-runtime/test-support";
-import { type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createPostgresEventStore, type PgTransactionalPool } from "@chase-sets/event-core-postgres";
+import { createFakeMoneyMovementGateway } from "@chase-sets/money-movement/test-support";
 import { module as settlementModule } from "../../../index";
+import type { PayoutReadinessServices } from "../../payout-readiness/api/runtime";
+import { createWalletRuntime } from "../../wallets/api/runtime";
+import { createPayoutRuntime } from "../api/runtime";
 import { buildPayoutSummary } from "./payout-summary";
 import {
   CLOSED_PAYOUT_TRANSFER_NOT_RETURNED,
@@ -388,6 +392,41 @@ describeDb("settlement payout summary SQL", () => {
     });
     // Only the one whose money is back and whose pause is over has left.
     expect(summary.blocked_payouts.map((row) => row.payout_id)).toEqual(["moving", "never-debited", "held"]);
+  });
+
+  it("puts a failed payout's steps in the order they happened", async () => {
+    await insertPayout("failed", "acct-1", "failed", "2026-10-05T02:00:00.000Z");
+    await pool.query(`UPDATE settlement_payout_pages SET sent_at = $1, failed_at = $2 WHERE payout_id = 'failed'`, [
+      "2026-10-05T02:03:00.000Z",
+      "2026-10-06T09:00:00.000Z",
+    ]);
+    await insertWalletEntry("failed", "debit");
+    await insertWalletEntry("failed", "credit");
+    await pool.query(
+      `UPDATE settlement_ledger_entry_pages
+       SET posted_at = CASE direction WHEN 'debit' THEN $1::timestamptz ELSE $2::timestamptz END`,
+      ["2026-10-05T02:01:00.000Z", "2026-10-06T09:01:00.000Z"],
+    );
+    const eventStore = createPostgresEventStore({ pool });
+    const checkpointStore = { loadCheckpoint: async () => "0" as never, saveCheckpoint: async () => undefined };
+    const payouts = createPayoutRuntime({
+      eventStore,
+      checkpointStore,
+      db: pool,
+      wallets: createWalletRuntime({ eventStore, checkpointStore, db: pool }),
+      payoutReadiness: {} as PayoutReadinessServices,
+      moneyMovementGateway: createFakeMoneyMovementGateway(),
+    });
+
+    const timeline = await payouts.getPayoutMoneyTimeline({ payoutId: "failed", accountId: "acct-1" });
+
+    expect(timeline.items.map((item) => [item.kind, item.occurred_at])).toEqual([
+      ["payout-requested", "2026-10-05T02:00:00.000Z"],
+      ["wallet-payout", "2026-10-05T02:01:00.000Z"],
+      ["provider-payout-submitted", "2026-10-05T02:03:00.000Z"],
+      ["payout-failed", "2026-10-06T09:00:00.000Z"],
+      ["wallet-payout-reversal", "2026-10-06T09:01:00.000Z"],
+    ]);
   });
 
   it("keeps the summary account-scoped", async () => {

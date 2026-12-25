@@ -3,14 +3,11 @@
 use crate::{
     app::{Shared, read_failed, url},
     auth::OrderSeller,
+    clock::Clock,
     text::{Pilot, pilot},
     views::Layout,
 };
-use corten::{
-    http::HeaderMap,
-    i18n::{Currency, DateStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::{http::HeaderMap, i18n::Currency, prelude::*};
 use platform::ui::badge::{Badge, BadgeEmphasis, BadgeTone};
 use serde::Deserialize;
 
@@ -89,6 +86,7 @@ pub(crate) async fn page(
     headers: HeaderMap,
     Params(route): Params<url::SaleEarnings>,
 ) -> HtmlResult {
+    let clock = Clock::of(&req);
     let days = route.place.days.filter(|days| PERIODS.contains(days)).unwrap_or(PERIOD);
     let caller = config.platform.caller(&headers, config.proto, None);
     let read = format!("{EARNINGS}?days={days}&offset={}", route.place.offset.unwrap_or(0));
@@ -99,7 +97,7 @@ pub(crate) async fn page(
     let t: Pilot = req.t();
     req.page(html! {
         <Layout req={&req} viewer={Some(&viewer)} title={t.earnings_title()} head="">
-            <EarningsPage t={t} earnings={&earnings} />
+            <EarningsPage t={t} clock={clock} earnings={&earnings} />
         </Layout>
     })
 }
@@ -144,17 +142,13 @@ fn missing_parts(t: Pilot, sale: &Sale) -> String {
     parts.join(", ")
 }
 
-fn sold(t: Pilot, sale: &Sale) -> String {
+fn sold(clock: Clock, t: Pilot, sale: &Sale) -> String {
     let channel = match sale.channel {
         Channel::Tcgplayer => t.earnings_tcgplayer(),
         Channel::Ebay => t.earnings_ebay(),
         Channel::Other => t.earnings_other_channel(),
     };
-    t.earnings_sold(pilot::EarningsSold { channel, date: &date(t, &sale.sold_at), quantity: sale.quantity }).to_string()
-}
-
-fn date(t: Pilot, value: &str) -> String {
-    parse_timestamp(value).map_or_else(|| value.to_owned(), |date| t.date(date, DateStyle::Medium).to_string())
+    t.earnings_sold(pilot::EarningsSold { channel, date: &clock.day(&sale.sold_at), quantity: sale.quantity }).to_string()
 }
 
 fn at(days: u32, offset: Option<u32>) -> url::SaleEarnings {
@@ -162,7 +156,7 @@ fn at(days: u32, offset: Option<u32>) -> url::SaleEarnings {
 }
 
 #[component(css)]
-pub fn EarningsPage<'a>(t: Pilot, earnings: &'a Earnings) -> impl Render {
+pub fn EarningsPage<'a>(t: Pilot, clock: Clock, earnings: &'a Earnings) -> impl Render {
     let days = earnings.days;
     let left_out = earnings.order_count.saturating_sub(earnings.complete_count);
     let missing = &earnings.missing;
@@ -244,7 +238,7 @@ pub fn EarningsPage<'a>(t: Pilot, earnings: &'a Earnings) -> impl Render {
                         <li class={Row}>
                             <div class={About}>
                                 <strong>{t.earnings_order(&sale.order_number)}</strong>
-                                <span class={Muted}>{sold(t, sale)}</span>
+                                <span class={Muted}>{sold(clock, t, sale)}</span>
                             </div>
                             <div class={Amount}>
                                 <strong>{sale_result(t, sale)}</strong>

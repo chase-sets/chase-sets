@@ -16,7 +16,7 @@ use platform::{
 };
 
 use super::{
-    account_frame::{AccountHeader, day, to_account},
+    account_frame::{AccountHeader, to_account},
     review_card::{
         Guidance, NotPosted, RatingPanels, ReportReview, ReviewActions, ReviewBadge, ReviewCard, ReviewHead, ReviewList,
         ReviewWords, Scored, someone, someone_in, unsettled,
@@ -27,6 +27,7 @@ use crate::{
     api::ReviewItem,
     app::url,
     auth::Viewer,
+    clock::Clock,
     review::{MOST_REPLY, ReplyRefused, ReviewPlace, ReviewScreen, opens_order, order_href, other_name, owns, role_in},
     reviews::{ReportInput, ReviewsScreen, Which},
     text::{Pilot, ReviewsMsg},
@@ -48,7 +49,7 @@ struct ReviewRoleId<'a>(&'a str);
 
 /// The page.
 #[component(css)]
-pub fn ReviewsPage<'a>(t: ReviewsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a ReviewsScreen) -> impl Render {
+pub fn ReviewsPage<'a>(t: ReviewsMsg, p: Pilot, clock: Clock, viewer: &'a Viewer, screen: &'a ReviewsScreen) -> impl Render {
     let tabs = [
         ("overview", Which::Summary, p.reviews_overview()),
         ("received", Which::Received, p.reviews_received()),
@@ -79,7 +80,7 @@ pub fn ReviewsPage<'a>(t: ReviewsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a 
                     if screen.reviews.iter().any(|r| r.rating.is_some()) {
                         <ReviewList>
                             for review in screen.reviews.iter().filter(|r| r.rating.is_some()) {
-                                <Listed t={t} p={p} viewer={viewer} screen={screen} review={review} />
+                                <Listed t={t} p={p} clock={clock} viewer={viewer} screen={screen} review={review} />
                             }
                         </ReviewList>
                     } else {
@@ -97,7 +98,7 @@ pub fn ReviewsPage<'a>(t: ReviewsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a 
                     } else {
                         <ReviewList>
                             for review in &screen.reviews {
-                                <Listed t={t} p={p} viewer={viewer} screen={screen} review={review} />
+                                <Listed t={t} p={p} clock={clock} viewer={viewer} screen={screen} review={review} />
                             }
                         </ReviewList>
                     }
@@ -149,7 +150,7 @@ fn NoReviews<'a>(p: Pilot, screen: &'a ReviewsScreen) -> impl Render {
 
 /// What the two were to each other in the order, said to the account, and the day the review was
 /// written, when the API says it.
-fn relation(p: Pilot, review: &ReviewItem, account: &str) -> String {
+fn relation(clock: Clock, p: Pilot, review: &ReviewItem, account: &str) -> String {
     let relation = match (owns(review, account), role_in(review, account)) {
         (false, Role::Seller) => p.reviews_bought_from_you(),
         (false, Role::Buyer) => p.reviews_sold_to_you(),
@@ -157,7 +158,9 @@ fn relation(p: Pilot, review: &ReviewItem, account: &str) -> String {
         (true, Role::Seller) => p.reviews_you_sold(),
     };
     match &review.submitted_at {
-        Some(at) => p.reviews_relation_on(crate::text::pilot::ReviewsRelationOn { relation, date: &day(p, at) }).to_string(),
+        Some(at) => {
+            p.reviews_relation_on(crate::text::pilot::ReviewsRelationOn { relation, date: &clock.recorded_day(at) }).to_string()
+        }
         None => relation.to_owned(),
     }
 }
@@ -223,7 +226,14 @@ fn Said<'a>(t: ReviewsMsg, p: Pilot, account: &'a str, review: &'a ReviewItem) -
 /// A review in a list: whom it is with, what it says, Open review, and Report review on one that
 /// someone else wrote while it may be reported.
 #[component(css = ReviewsPage)]
-fn Listed<'a>(t: ReviewsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a ReviewsScreen, review: &'a ReviewItem) -> impl Render {
+fn Listed<'a>(
+    t: ReviewsMsg,
+    p: Pilot,
+    clock: Clock,
+    viewer: &'a Viewer,
+    screen: &'a ReviewsScreen,
+    review: &'a ReviewItem,
+) -> impl Render {
     let account = viewer.actor.account_id.as_str();
     let id = review.review_id.as_str();
     let mine = owns(review, account);
@@ -237,7 +247,7 @@ fn Listed<'a>(t: ReviewsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a ReviewsSc
             <ReviewCard id={ReviewAnchorId(id)}>
                 <ReviewHead
                     name={someone(p, name, other)}
-                    about={&relation(p, review, account)}
+                    about={&relation(clock, p, review, account)}
                     badges={html! { <Standing p={p} review={review} /> }}
                 />
                 <Said t={t} p={p} account={account} review={review} />
@@ -267,7 +277,7 @@ fn Listed<'a>(t: ReviewsMsg, p: Pilot, viewer: &'a Viewer, screen: &'a ReviewsSc
 /// A review's own page: what it says, its order, Report review, and Respond to this review for the
 /// account it is about.
 #[component(css = ReviewsPage)]
-pub fn ReviewPage<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewScreen) -> impl Render {
+pub fn ReviewPage<'a>(t: ReviewsMsg, p: Pilot, clock: Clock, screen: &'a ReviewScreen) -> impl Render {
     let review = &screen.review;
     let account = screen.viewer_account.as_str();
     let id = review.review_id.as_str();
@@ -285,7 +295,7 @@ pub fn ReviewPage<'a>(t: ReviewsMsg, p: Pilot, screen: &'a ReviewScreen) -> impl
             <div class={Reading}>
                 <ReviewCard id={ReviewAnchorId(id)}>
                     <div class={PartHead}>
-                        <p class={Hidden}>{&relation(p, review, account)}</p>
+                        <p class={Hidden}>{&relation(clock, p, review, account)}</p>
                         <Standing p={p} review={review} />
                     </div>
                     <Said t={t} p={p} account={account} review={review} />

@@ -2,10 +2,7 @@
 //! priced and what they ask for, one button that puts them all on sale, and the items by list, with
 //! a price to change on each. Everything is one form that posts to the page, so it works without
 //! JavaScript; its list and page buttons keep the prices typed.
-use corten::{
-    i18n::{Currency, DateStyle, TimeStyle, parse_timestamp},
-    prelude::*,
-};
+use corten::{i18n::Currency, prelude::*};
 use platform::{
     glyphs,
     ui::{
@@ -18,6 +15,7 @@ use super::product_options::options;
 use crate::{
     api::{StockReview, StockReviewStatus, StockView, UnlistedItem},
     app::url,
+    clock::Clock,
     text::{Pilot, pilot},
     unlisted_stock::{Notice, PAGE, Place, StockForm, StockScreen, TypedPrice},
 };
@@ -60,7 +58,7 @@ fn money(p: Pilot, amount: &str, currency: Option<&str>) -> String {
 }
 
 #[component(css)]
-pub fn UnlistedStockPage<'a>(p: Pilot, screen: &'a StockScreen) -> impl Patch {
+pub fn UnlistedStockPage<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen) -> impl Patch {
     let unlisted = screen.stock.unlisted.items;
     let review = screen.stock.review.as_ref();
     let status = review.map(|review| review.status);
@@ -108,7 +106,7 @@ pub fn UnlistedStockPage<'a>(p: Pilot, screen: &'a StockScreen) -> impl Patch {
                     <NotKept p={p} screen={screen} />
                 }
                 (Some(StockReviewStatus::Ready), Some(review)) => {
-                    <Ready p={p} screen={screen} review={review} />
+                    <Ready p={p} clock={clock} screen={screen} review={review} />
                 }
                 (Some(StockReviewStatus::Completed), Some(review)) => {
                     <div class={Summary}>
@@ -170,12 +168,12 @@ fn Start<'a>(hint: &'a str, label: &'a str, quiet: bool) -> impl Render {
 
 /// The priced review: the totals and the one button, then the items by list.
 #[component(css = UnlistedStockPage)]
-fn Ready<'a>(p: Pilot, screen: &'a StockScreen, review: &'a StockReview) -> impl Render {
+fn Ready<'a>(p: Pilot, clock: Clock, screen: &'a StockScreen, review: &'a StockReview) -> impl Render {
     let f = StockForm::FIELDS;
     let ready = review.views.ready.items;
     let asking: Vec<String> =
         review.asking_totals.iter().map(|total| money(p, &total.amount, Some(&total.currency_code))).collect();
-    let priced = review.priced_at.as_deref().and_then(parse_timestamp);
+    let priced = review.priced_at.as_deref().and_then(|at| clock.known_moment(at));
     html! {
         <div class={Summary}>
             <h2 class={PartTitle}>
@@ -190,8 +188,8 @@ fn Ready<'a>(p: Pilot, screen: &'a StockScreen, review: &'a StockReview) -> impl
             }
             if review.prices_expired {
                 <p>{p.unlisted_stock_expired()}</p>
-            } else if let Some(at) = priced {
-                <p class={Muted}>{p.unlisted_stock_priced(&p.date_time(at, DateStyle::Medium, TimeStyle::Short).to_string())}</p>
+            } else if let Some(at) = &priced {
+                <p class={Muted}>{p.unlisted_stock_priced(at)}</p>
             }
             if !screen.manage { <p class={Muted}>{p.unlisted_stock_read_only()}</p> }
             if screen.manage && review.prices_expired {
