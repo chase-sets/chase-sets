@@ -6,6 +6,7 @@ import {
   checkSemanticPaintFiles,
   checkSharedHoverFill,
   checkSpotlightTheme,
+  checkSurfaceRoles,
   checkTouchHover,
   collectLocalButtonCounts,
   collectLocalNoticeCounts,
@@ -18,6 +19,17 @@ import {
 describe("Corten paint drift guard", () => {
   it("counts hex and functional color literals without counting ordinary numbers", () => {
     expect(countPaintLiterals("color: #fff; background: rgb(0 0 0 / .4); gap: 1rem;")).toBe(2);
+    expect(countPaintLiterals("outline: 3px solid white; color: oklch(0.5 0.1 20); fill: color(srgb 1 0 0);")).toBe(3);
+    expect(countPaintLiterals("color: RGB(0 0 0); background: White; fill: #FFF;")).toBe(3);
+  });
+
+  it("counts neither comments nor names that only look like colors", () => {
+    expect(
+      countPaintLiterals(
+        "/* corten-run/corten#3670: a white sheet */ .a { white-space: nowrap; background: color-mix(in srgb, var(--color-text), transparent); }",
+      ),
+    ).toBe(0);
+    expect(countPaintLiterals("#add-stock, #fee-calculator { gap: 1rem; }")).toBe(0);
   });
 
   it("fails closed for a new governed file", () => {
@@ -46,15 +58,40 @@ describe("Corten paint drift guard", () => {
     ]);
   });
 
-  it("keeps migrated marketplace views on semantic paint tokens", () => {
+  it("keeps every app page on semantic paint tokens, whatever the budget says", () => {
     expect(
       checkSemanticPaintFiles({
         "deployables/corten-pilot/marketplace/src/views/search_page.css": 1,
+        "deployables/corten-pilot/admin/src/views/new_page.css": 2,
+        "deployables/corten-pilot/platform/src/ui/card.css": 1,
       }),
     ).toEqual([
       "deployables/corten-pilot/marketplace/src/views/search_page.css: must use semantic design tokens; raw paint literals are not allowed.",
+      "deployables/corten-pilot/admin/src/views/new_page.css: must use semantic design tokens; raw paint literals are not allowed.",
     ]);
     expect(checkSemanticPaintFiles({})).toEqual([]);
+  });
+
+  it("holds React, Corten and the language document to the same surface roles", () => {
+    const react =
+      'export interface SurfaceOwnProps extends SystemProps {\n  tone?: "accent";\n  elevation?: "flush" | "spotlight";\n}';
+    const corten = "pub enum Elevation {\n    Flush,\n    /// Dark, in both modes.\n    Spotlight,\n}\n";
+    const language =
+      "## Semantic Roles\n\n| Role |\n| --- |\n| `flush` | a |\n| `spotlight` | b |\n\n## Next\n\n| `other` | c |\n";
+    expect(checkSurfaceRoles({ react, corten, language })).toEqual([]);
+    expect(
+      checkSurfaceRoles({ react, corten: corten.replace("    Flush,\n", "    Flush,\n    Raised,\n"), language }),
+    ).toEqual([
+      'packages/design-system/src/primitives/layout.tsx: surface role "raised" is missing; the three lists of roles must match.',
+      'packages/design-system/INK_FOIL_LANGUAGE.md: surface role "raised" is missing; the three lists of roles must match.',
+    ]);
+    expect(checkSurfaceRoles({ react: "", corten, language })).toEqual([
+      "packages/design-system/src/primitives/layout.tsx: no surface roles found; keep the shape this guard reads, or teach it the new one.",
+    ]);
+    // A variant that carries a value is a role too.
+    expect(
+      checkSurfaceRoles({ react, corten: corten.replace("    Flush,\n", "    Flush,\n    Glass(u8),\n"), language }),
+    ).toHaveLength(2);
   });
 
   it("holds a spotlight surface to the dark theme on the same element", () => {
