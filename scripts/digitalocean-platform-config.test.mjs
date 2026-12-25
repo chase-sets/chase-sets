@@ -7808,14 +7808,18 @@ cat "$GITHUB_OUTPUT"`,
     expect(stagingBuyNowProbesStep).toContain("vars.STAGING_GUEST_BUY_NOW_CANARY_SEARCH_QUERY");
     expect(stagingBuyNowProbesStep).toContain("'air balloon'");
     expect(stagingBuyNowProbesStep).not.toContain("vars.MARKETPLACE_E2E_SEARCH_QUERY");
-    expect(stagingBuyNowProbesStep).toContain("--search-query");
     expect(stagingBuyNowProbesStep).toContain("GUEST_BUY_NOW_PROBE_ITEM_PATH");
-    expect(stagingBuyNowProbesStep).toContain('common_args+=(--item-path "${GUEST_BUY_NOW_PROBE_ITEM_PATH}")');
-    expect(stagingBuyNowProbesStep).toContain('admin_domain="$(terraform output -raw admin_domain)"');
-    expect(stagingBuyNowProbesStep).toContain("--admin-base-url");
+    expect(stagingBuyNowProbesStep).toContain('ADMIN_DOMAIN="$(terraform output -raw admin_domain)"');
     expect(stagingBuyNowProbesStep).toContain("PLATFORM_ADMIN_EMAIL: ${{ secrets.PLATFORM_ADMIN_EMAIL }}");
     expect(stagingBuyNowProbesStep).toContain("PLATFORM_ADMIN_PASSWORD: ${{ secrets.PLATFORM_ADMIN_PASSWORD }}");
-    expect(stagingBuyNowProbesStep).toContain("pnpm run guest-buy-now:freshness-probe");
+    // staging-buy-now-probes.test.mjs covers what the script does with these values.
+    expect(stagingBuyNowProbesStep).toContain(
+      [
+        'git archive "$GITHUB_SHA" scripts/staging-buy-now-probes.mjs | tar -x -C "$prober"',
+        'cd "$prober"',
+        'node scripts/staging-buy-now-probes.mjs "$GITHUB_WORKSPACE"',
+      ].join("\n          "),
+    );
     expect(stagingBuyNowProbesStep).toContain(
       "GUEST_BUY_NOW_PROBE_READY_SLO_MS: ${{ vars.STAGING_GUEST_BUY_NOW_CANARY_READY_SLO_MS || '10000' }}",
     );
@@ -7828,27 +7832,13 @@ cat "$GITHUB_OUTPUT"`,
     expect(stagingBuyNowProbesStep).toContain(
       "GUEST_BUY_NOW_PROBE_WAKE_RUNTIME_READY_POLL_INTERVAL_MS: ${{ vars.STAGING_GUEST_BUY_NOW_WAKE_RUNTIME_READY_POLL_INTERVAL_MS || '5000' }}",
     );
-    expect(stagingBuyNowProbesStep).toContain("--ready-slo-ms");
-    expect(stagingBuyNowProbesStep).toContain("--attempts");
-    expect(stagingBuyNowProbesStep).toContain("--wake-runtime-ready-budget-ms");
-    expect(stagingBuyNowProbesStep).toContain("--wake-runtime-ready-poll-interval-ms");
-    expect(stagingBuyNowProbesStep).toContain("--flow guest");
-    expect(stagingBuyNowProbesStep).toContain("--flow account");
-    expect(stagingBuyNowProbesStep).toContain("artifacts/release-health/guest-buy-now-freshness-probe.json");
-    expect(stagingBuyNowProbesStep).toContain("artifacts/release-health/account-buy-now-freshness-probe.json");
     expect(stagingBlockingProbeEvidenceStep).toContain("if: failure()");
     expect(stagingBlockingProbeEvidenceStep).toContain("name: staging-blocking-probe-playwright-artifacts");
     expect(stagingBlockingProbeEvidenceStep).toContain("artifacts/release-health/guest-buy-now-freshness-probe.json");
     expect(stagingBlockingProbeEvidenceStep).toContain("artifacts/release-health/account-buy-now-freshness-probe.json");
     expect(stagingBlockingProbeEvidenceStep).not.toContain("artifacts/playwright");
-    expect(stagingBuyNowProbesStep).toContain("guest_failure_reason=");
-    expect(stagingBuyNowProbesStep).toContain("account_failure_reason=");
-    expect(stagingBuyNowProbesStep).toContain(
-      'echo "| Flow | Final state | Promotion decision | Failure reason | Ready latency (ms) | Correlation id |"',
-    );
     expect(stagingBuyNowProbesStep).not.toContain("MARKETPLACE_E2E_EMAIL");
     expect(stagingBuyNowProbesStep).not.toContain("MARKETPLACE_E2E_PASSWORD");
-    expect(stagingBuyNowProbesStep).toContain("--flow account");
     expect(stagingBuyNowProbesStep).toContain("PLATFORM_ADMIN_EMAIL");
     expect(stagingBuyNowEvidenceStep).toContain(
       "if: always() && env.SHOULD_DEPLOY != 'false' && (steps.projection_convergence_gate.conclusion != 'skipped' || steps.buy_now_probes.conclusion != 'skipped')",
