@@ -8,6 +8,7 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::callout::Callout;
 use platform::{
     buttons::{outline, primary},
     surface::{Elevation, Surface},
@@ -212,7 +213,7 @@ fn JobPart<'a>(t: Gro, id: &'a str, job: Option<&'a Job>) -> impl Render {
                 <Figure label={t.gs_job_excluded()} value={n(progress.excluded)} />
             </dl>
             if let Some(message) = job.and_then(|j| j.error_message.as_deref()) {
-                <p class={(Alert, Words)} role="alert">{message}</p>
+                <p class={Callout::DANGER} role="alert">{message}</p>
             }
         </section>
     }
@@ -495,9 +496,9 @@ pub fn GoogleShoppingPage<'a>(t: Gro, o: Ops, screen: &'a ShoppingScreen) -> imp
                 <a class={outline()} href={RUNBOOK} target="_blank" rel="noreferrer">{t.gs_runbook()}</a>
             </div>
             if let Some(error) = &screen.error {
-                <p class={(Alert, Words)} role="alert">{error}</p>
+                <p class={Callout::DANGER} role="alert">{error}</p>
             } else if let Some(said) = notice(t, &screen.queued) {
-                <p class={(Done, Words)} role="status">{said}</p>
+                <p class={Callout::SUCCESS} role="status">{said}</p>
             }
             if let Some(id) = job {
                 if following {

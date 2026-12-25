@@ -74,9 +74,6 @@
   align-items: center;
   margin: 0;
 }
-.apart {
-  margin-block-end: var(--space-4);
-}
 .create,
 .column,
 .chosen,

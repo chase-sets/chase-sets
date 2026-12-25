@@ -6,8 +6,8 @@
 use corten::{prelude::*, view::AttrValue};
 use platform::{
     buttons::{outline, primary},
+    callout::Callout,
     ui::{
-        alert::{Alert, AlertEmphasis, AlertVariant},
         badge::{Badge, BadgeEmphasis, BadgeTone},
         checkbox::Checkbox,
     },
@@ -208,7 +208,7 @@ fn AddressForm<'a, I: Id + Copy + AttrValue, A: AttrValue>(
                 }
                 if let Some(suggested) = &draft.suggested {
                     <div tabindex="-1" autofocus>
-                        <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
+                        <div class={Callout::WARNING} role="alert">
                             <strong>{t.manage_address_choice()}</strong>
                             <dl class={Choice}>
                                 <dt>{p.addresses_suggested()}</dt>
@@ -224,7 +224,7 @@ fn AddressForm<'a, I: Id + Copy + AttrValue, A: AttrValue>(
                                     {t.manage_keep_original()}
                                 </button>
                             </RecordActions>
-                        </Alert>
+                        </div>
                     </div>
                 } else {
                     <RecordActions>

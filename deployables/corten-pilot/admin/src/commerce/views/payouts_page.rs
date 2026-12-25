@@ -490,7 +490,7 @@ pub fn PayoutOperationsPage<'a>(
                     <header class={CardHeader {}}><h2 id="po-run">{t.po_reconciliation()}</h2></header>
                     <div class={CardContent {}}>
                         if let Some(error) = &screen.error {
-                            <KitAlert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Outline}>
+                            <KitAlert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
                                 <p>{error}</p>
                             </KitAlert>
                         }

@@ -14,6 +14,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    callout::Callout,
     surface::{Elevation, Surface},
     ui::{
         accordion::Accordion,
@@ -261,7 +262,7 @@ pub fn PricingHealthPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'
                 Some(data) => <Body w={w} data={data} />,
                 None => {
                     <div data-pricing-health-failed>
-                        <Alert variant={AlertVariant::Destructive} emphasis={AlertEmphasis::Soft}>
+                        <div class={Callout::DANGER} role="alert">
                             <strong>{p.health_failed()}</strong>
                             <p>{p.health_failed_text()}</p>
                             <p class={Row}>
@@ -269,7 +270,7 @@ pub fn PricingHealthPage<'a>(t: RepricingMsg, p: Pilot, clock: Clock, screen: &'
                                     {p.health_reload()}
                                 </a>
                             </p>
-                        </Alert>
+                        </div>
                     </div>
                 }
             }
@@ -333,7 +334,7 @@ fn Body<'a>(w: Words, data: &'a PricingHealth) -> impl Render {
     let p = w.p;
     html! {
         if data.policies.is_empty() {
-            <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
+            <div class={Callout::INFO}>
                 <strong>{p.health_no_policy()}</strong>
                 <p>{p.health_no_policy_text()}</p>
                 <p class={Row}>
@@ -344,7 +345,7 @@ fn Body<'a>(w: Words, data: &'a PricingHealth) -> impl Render {
                         {w.t.health_create()}
                     </a>
                 </p>
-            </Alert>
+            </div>
         } else {
             if data.policies.len() > 1 {
                 <form class={Picker} method="get" action={url::PricingHealth::default()}>

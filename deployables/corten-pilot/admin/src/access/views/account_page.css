@@ -28,30 +28,12 @@
   gap: var(--space-2);
   margin: 0 0 var(--space-4);
 }
-.alert {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-danger);
-  border-radius: var(--radius-lg);
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-  font-weight: 600;
-}
-.note {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-info);
-  border-radius: var(--radius-lg);
-  background: var(--color-info-soft);
-  color: var(--color-text);
-}
 .panels [role="tabpanel"] {
   display: grid;
   gap: var(--space-4);
   font-size: 1rem;
 }
-.card,
-.secret {
+.card {
   display: grid;
   gap: var(--space-3);
   min-width: 0;
@@ -60,13 +42,12 @@
   border-radius: var(--radius-lg);
   background: var(--color-surface-2);
 }
+.secret {
+  gap: var(--space-3);
+}
 /* A tab's panel spaces its cards; a session's stand in the page. */
 :not([role="tabpanel"]) > .card + .card {
   margin-block-start: var(--space-4);
-}
-.secret {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
 }
 .card-title {
   margin: 0;
@@ -235,23 +216,6 @@
 .confirm p {
   margin: 0 0 var(--space-4);
   color: var(--color-text-secondary);
-}
-.caution {
-  display: grid;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-warning);
-  border-radius: var(--radius-lg);
-  background: var(--color-warning-soft);
-}
-.caution p,
-.caution ul {
-  margin: 0;
-  color: var(--color-text);
-}
-.caution ul {
-  padding-inline-start: var(--space-5);
 }
 .buttons {
   display: flex;

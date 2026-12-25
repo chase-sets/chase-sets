@@ -62,25 +62,6 @@
   font-weight: 600;
   color: var(--color-primary);
 }
-.alert,
-.note {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-lg);
-}
-.note p {
-  margin: var(--space-1) 0 0;
-}
-.alert {
-  border: 1px solid var(--color-danger);
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-  font-weight: 600;
-}
-.note {
-  border: 1px solid var(--color-info);
-  background: var(--color-info-soft);
-}
 /* A tag keeps its words on one line; its column widens instead. */
 .whole {
   white-space: nowrap;

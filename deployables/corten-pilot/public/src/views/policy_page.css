@@ -66,19 +66,6 @@
 .print[hidden] {
   display: none;
 }
-.pending {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-4);
-  border: 1px solid var(--color-warning);
-  border-radius: var(--radius-lg);
-  background: var(--color-warning-soft);
-}
-.pending p {
-  margin: 0;
-  font-size: 0.875rem;
-  overflow-wrap: anywhere;
-}
 .pending-title {
   font-weight: 600;
 }

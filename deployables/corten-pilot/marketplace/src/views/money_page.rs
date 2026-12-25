@@ -9,6 +9,7 @@
 use corten::{form::Within, i18n::Currency, prelude::*};
 
 use platform::{
+    callout::Callout,
     numeric_value::MoneyDisplay,
     surface::{Elevation, Surface},
     ui::{
@@ -177,7 +178,7 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a PayoutScr
             </a>
         </header>
         <div class={Narrow}>
-            <Alert variant={variant} emphasis={AlertEmphasis::Soft}>
+            <div class={Callout { variant }} role={Callout::role(variant)}>
                 <strong>{title}</strong>
                 <p>{said}</p>
                 if let Some(why) = &why {
@@ -199,7 +200,7 @@ pub fn PayoutPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a PayoutScr
                         </a>
                     </p>
                 }
-            </Alert>
+            </div>
             <section class={Part} aria-labelledby="payout-amounts-title">
                 <h2 id="payout-amounts-title" class={PartTitle}>{p.money_payout_amounts()}</h2>
                 <dl class={(Panel, Breakdown, Surface { elevation: Elevation::Outlined })}>
@@ -466,7 +467,7 @@ fn Request<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScreen) -> 
                     </div>
                 </form>
             } else {
-                <Alert variant={AlertVariant::Info} emphasis={AlertEmphasis::Soft}>
+                <div class={Callout::INFO}>
                     <strong>{p.money_request_unavailable()}</strong>
                     for reason in reasons.iter() {
                         <p>{reason}</p>
@@ -489,7 +490,7 @@ fn Request<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a MoneyScreen) -> 
                             </a>
                         </p>
                     }
-                </Alert>
+                </div>
             }
             <FeeTerms p={p} />
         </section>

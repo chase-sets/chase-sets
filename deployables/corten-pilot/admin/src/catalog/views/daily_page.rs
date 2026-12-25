@@ -7,6 +7,7 @@
 //! without JavaScript. Each table stacks on a phone, a row a block of labelled lines.
 use corten::prelude::*;
 use corten::{Href, Local};
+use platform::callout::Callout;
 use platform::{
     glyphs,
     ink_foil::{Density, FoilPanel},
@@ -66,7 +67,7 @@ struct WorkflowId;
 pub fn DailyRefusal<'a>(errors: &'a Errors) -> impl Patch {
     html! {
         <div class={Notice} id={DailyRefusalId}>
-            <FormAlert errors={errors} emphasis={AlertEmphasis::Outline} />
+            <FormAlert errors={errors} emphasis={AlertEmphasis::Soft} />
         </div>
     }
 }
@@ -312,7 +313,7 @@ pub fn Stages<'a>(t: Cat, p: Pilot, req: &'a Req, screen: &'a DailyScreen, conte
             <Steps label={t.wb_stage_flow_title()} layout={StepsLayout::Row} steps={&steps} />
         </div>
         if !blocker_names.is_empty() {
-            <section class={Blocked} aria-labelledby="wb-blockers">
+            <section class={Callout::WARNING} aria-labelledby="wb-blockers">
                 <h2 id="wb-blockers">{t.wb_stage_blockers_title()}</h2>
                 <p>{t.wb_stage_blockers_summary(blocker_names.len()).to_string()}</p>
                 <Blockers t={t} blockers={&blocker_names} />

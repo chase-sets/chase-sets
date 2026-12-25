@@ -21,6 +21,10 @@
 .callout > * + :has(> :is(a, button):where([class])) {
   margin-block-start: 0.5rem;
 }
+/* On a page whose parts have no gap of their own. */
+.callout.apart {
+  margin-block-end: var(--space-4);
+}
 .callout.beside {
   display: flex;
   flex-wrap: wrap;

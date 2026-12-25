@@ -13,6 +13,7 @@
 //! stack on a phone, a row a block of labelled lines.
 use corten::prelude::*;
 use corten_ui::{CopyButton, Tab as UiTab, TabGroup};
+use platform::callout::{Callout, CalloutApart};
 use platform::{
     buttons::{self, destructive, outline, primary},
     theme::gap_3,
@@ -139,10 +140,10 @@ pub fn AccountPage<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, screen: &'a HubScre
             <span class={toned(BadgeTone::Neutral)}>{access::account_status(t, &account.status)}</span>
         </p>
         if let Some(refusal) = &screen.refusal {
-            <p class={Alert} role="alert">{refusal}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={Note} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
         }
         <div class={Panels}>
             <TabStrip>
@@ -234,7 +235,7 @@ fn ToShip<'a>(p: Pilot, orders: Option<&'a Unshipped>) -> impl Render {
             if orders.channels.is_empty() && orders.shipments == 0 {
                 <p>{p.access_to_ship_none()}</p>
             } else {
-                <div class={Caution}>
+                <div class={(Callout::WARNING, CalloutApart {})}>
                     <p>{p.access_to_ship()}</p>
                     <ul>
                         for channel in &orders.channels {
@@ -255,7 +256,7 @@ fn ToShip<'a>(p: Pilot, orders: Option<&'a Unshipped>) -> impl Render {
                 </div>
             }
         } else {
-            <div class={Caution}>
+            <div class={(Callout::WARNING, CalloutApart {})}>
                 <p>{p.access_to_ship_unknown()}</p>
             </div>
         }
@@ -814,7 +815,7 @@ fn ApiAccess<'a>(t: Acc, p: Pilot, viewer: &'a Viewer, hub: &'a Hub, secret: Opt
     let all_keys = viewer.can("security.manage").then(|| access::people::ApiKeys { query: of_account(id) }.href());
     html! {
         if let Some(secret) = secret {
-            <section class={Secret} aria-labelledby="account-hub-secret">
+            <section class={(Callout::WARNING, Secret)} aria-labelledby="account-hub-secret">
                 <h2 class={CardTitle} id="account-hub-secret">
                     {if secret.created { t.secret_created_title() } else { t.secret_rotated_title() }}
                 </h2>
@@ -1010,10 +1011,10 @@ pub fn SessionPage<'a>(t: Acc, p: Pilot, screen: &'a SessionScreen) -> impl Rend
             }
         </p>
         if let Some(refusal) = &screen.refusal {
-            <p class={Alert} role="alert">{refusal}</p>
+            <p class={(Callout::DANGER, CalloutApart {})} role="alert">{refusal}</p>
         }
         if screen.catching_up {
-            <p class={Note} role="status">{p.error_pending()}</p>
+            <p class={(Callout::INFO, CalloutApart {})} role="status">{p.error_pending()}</p>
         }
         if active {
             <section class={Card}>

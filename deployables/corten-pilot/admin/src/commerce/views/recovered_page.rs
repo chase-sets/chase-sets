@@ -6,6 +6,7 @@ use corten::{
     i18n::{DateStyle, TimeStyle, parse_timestamp},
     prelude::*,
 };
+use platform::callout::Callout;
 use platform::{
     buttons::primary,
     ui::{
@@ -98,7 +99,7 @@ pub fn RecoveredPage<'a>(t: Com, p: Pilot, screen: &'a RecoveredScreen) -> impl 
                 <p class={Muted}>{t.rr_description()}</p>
             </header>
             if screen.catching_up {
-                <p class={Note} role="status">{p.error_pending()}</p>
+                <p class={Callout::INFO} role="status">{p.error_pending()}</p>
             }
             <section class={Card} aria-labelledby="rr-metrics">
                 <h2 class={Heading} id="rr-metrics">{t.rr_metrics()}</h2>
@@ -188,10 +189,10 @@ pub fn RecoveredPage<'a>(t: Com, p: Pilot, screen: &'a RecoveredScreen) -> impl 
                 <h2 class={Heading} id="rr-action">{t.rr_action_title()}</h2>
                 <p class={Muted}>{t.rr_action_description()}</p>
                 if let Some(error) = &screen.error {
-                    <p class={Alert} role="alert">{error}</p>
+                    <p class={Callout::DANGER} role="alert">{error}</p>
                 }
                 if let Some((item, status)) = &screen.done {
-                    <p class={Success} role="status">
+                    <p class={Callout::SUCCESS} role="status">
                         {t.rr_action_completed(crate::text::com::RrActionCompleted { id: item, status: status.as_deref().unwrap_or(t.rr_action_updated()) })}
                     </p>
                 }

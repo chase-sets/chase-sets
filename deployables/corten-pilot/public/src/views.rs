@@ -48,6 +48,8 @@ pub const COMPONENTS: &[Component] = &[
     platform::brand_mark::BrandMark,
     platform::ui::icon::Icon,
     platform::ui::button::Button,
+    platform::ui::alert::Alert,
+    platform::callout::Callout,
     platform::ui::orientation::OrientationRail,
     platform::ui::motion::Motion,
     platform::ui::motion::page::COMPONENT,

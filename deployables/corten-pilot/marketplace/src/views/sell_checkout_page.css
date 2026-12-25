@@ -326,6 +326,3 @@
     display: flex;
   }
 }
-.apart {
-  margin-block-end: var(--space-4);
-}

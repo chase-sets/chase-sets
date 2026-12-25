@@ -222,9 +222,7 @@ pub fn blueprint_page<'a>(
     let order = blueprint.canonical_dimension_order.iter().map(|d| d.dimension_name.as_str()).collect::<Vec<_>>().join(", ");
     let order = if order.is_empty() { not_set() } else { order };
     let order_items = [(t.blueprint_canonical_dimension_order(), order.clone())];
-    let field_tone = if blueprint.field_rules.iter().any(|r| r.required) { "warning" } else { "info" };
-    let dimension_tone = if blueprint.dimension_rules.iter().any(|r| r.required) { "warning" } else { "info" };
-    let order_tone = if blueprint.canonical_dimension_order.is_empty() { "warning" } else { "info" };
+    let no_order = blueprint.canonical_dimension_order.is_empty();
     let field_summary = t.blueprint_field_rules_summary(blueprint.field_rules.len()).to_string();
     let dimension_summary = t.blueprint_dimension_rules_summary(blueprint.dimension_rules.len()).to_string();
     let list = url::Blueprints::default().href();
@@ -257,7 +255,7 @@ pub fn blueprint_page<'a>(
                 {components(t, blueprint, draft, removal)}
             </Part>
             <Part title={t.blueprint_field_rules()} description="">
-                <Disclosure title={t.blueprint_field_rules()} summary={&field_summary} tone={field_tone} open={false}>
+                <Disclosure title={t.blueprint_field_rules()} summary={&field_summary} attention={false} open={false}>
                     if draft {
                         <Opener action={&fields_at} after_write={after_write} label={t.blueprint_set_field_rules()} />
                     }
@@ -265,7 +263,7 @@ pub fn blueprint_page<'a>(
                 </Disclosure>
             </Part>
             <Part title={t.blueprint_dimension_rules()} description="">
-                <Disclosure title={t.blueprint_dimension_rules()} summary={&dimension_summary} tone={dimension_tone} open={false}>
+                <Disclosure title={t.blueprint_dimension_rules()} summary={&dimension_summary} attention={false} open={false}>
                     if draft {
                         <Opener action={&dimensions_at} after_write={after_write} label={t.blueprint_set_dimension_rules()} />
                     }
@@ -273,7 +271,7 @@ pub fn blueprint_page<'a>(
                 </Disclosure>
             </Part>
             <Part title={t.blueprint_product_resolution_rules()} description="">
-                <Disclosure title={t.blueprint_product_resolution_rules()} summary={&order} tone={order_tone} open={false}>
+                <Disclosure title={t.blueprint_product_resolution_rules()} summary={&order} attention={no_order} open={false}>
                     <KeyValues items={&order_items} />
                     if draft {
                         <Opener
