@@ -127,11 +127,16 @@ as its own line, only for an account that has some.
 An operator with `payouts.reconcile` reads two things. `GET /wallet/prepaid/attention` lists,
 across accounts, Refund Reservations that have not ended, Refund Exceptions and lost disputes not
 yet taken back, from the `settlement_wallet_prepaid_items` read model, with the number of kept
-Wallet Funding facts, the ones held for an operator and the ones that keep failing (below). Each
-list is read a page at a time: `limit` sizes all three, and `offset`, `held_offset` and
-`failing_offset` page them. `GET /wallet/prepaid/accounts/{accountId}` reads one account's lots,
-reservations, disputes and exceptions from its Wallet stream. The read model is rebuilt from the
-stream and decides nothing.
+Wallet Funding facts, the ones held for an operator, the ones that keep failing, and every operator
+action on a kept fact (below). Each list is read a page at a time: `limit` sizes all four, and
+`offset`, `held_offset`, `failing_offset` and `actions_offset` page them.
+`GET /wallet/prepaid/accounts/{accountId}` reads one account's lots, reservations, disputes and
+exceptions from its Wallet stream. The read model is rebuilt from the stream and decides nothing.
+
+The attention read and the two operator actions on kept facts (below) are also MCP tools, for an
+agent operator: `settlement.list-prepaid-attention`, `settlement.set-aside-kept-funding-fact` and
+`settlement.return-kept-funding-facts`. Each needs `payouts.reconcile`, calls the same service as
+its route and answers with the same body. There is no admin page for them.
 
 ## Turning it on
 
@@ -189,15 +194,61 @@ again. A fact that fails with nothing kept before it fails in the projection as 
 Facts are ordered per account, not per funding, so a fact that cannot be applied also delays the
 account's other fundings: they are charged to the card and not yet shown. When such a fact can
 never be applied, an operator with `payouts.reconcile` sets it aside with
-`POST /wallet/prepaid/kept-facts/{eventId}/set-aside`. Only a waiting fact that has failed can be
-set aside, which is always its account's oldest. It is then held with the reason
-`set-aside-by-operator`, the operator and the time are recorded on it, later facts of the same
-funding are held with it, and the account's other fundings apply on the next pass. Setting aside
-moves no money. The operator either settles what the account is owed for that funding by hand, as
-for any held fact, or, once the cause is gone, puts the funding's facts back with
-`POST /wallet/prepaid/kept-facts/{eventId}/return`: they wait again in the order they arrived,
-with no wait left from earlier failures. A fact held for `refund-without-reservation` (below)
-cannot be returned.
+`POST /wallet/prepaid/kept-facts/{eventId}/set-aside`. Only a waiting fact that has failed three
+times in a row can be set aside, so one that failed once and would have applied on the next try
+cannot. With the waits above the third failure is at least three minutes after the first, and
+about ten when only the five-minute job tries the account. It is its account's oldest
+waiting fact, unless another funding's facts were returned in front of it. It is then held with
+the reason `set-aside-by-operator`, later facts of the same funding are held with it, and the
+account's other fundings apply on the next pass. Setting aside moves no money. The operator either
+settles that funding by hand, as for any held fact, or, once the cause is gone, puts the funding's
+facts back with `POST /wallet/prepaid/kept-facts/{eventId}/return`: they wait again in the order
+they arrived, with no wait left from earlier failures. A fact held for `refund-without-reservation`
+(below) cannot be returned.
+
+Both actions need a reason, of at most 500 characters. Who acted, when and why is written to
+`settlement_wallet_funding_kept_fact_actions` in the statement that changes the kept fact, so
+neither exists without the other. That table is never changed or deleted from: the record stays
+after the facts have been returned, and after they have been applied and their kept rows deleted.
+The attention read lists it newest first, and shows on every fact held this way who set its funding
+aside and why.
+
+A fact is never answered as set aside when it was applied. A pass marks a kept fact as being
+applied before it sends the wallet command, for two minutes, and the statement that sets a fact
+aside changes nothing inside that time (`being-applied`, with the time to ask again). The service
+also reads the Wallet first and refuses when it already shows the fact (`already-applied`), which
+covers a pass that stopped between the wallet command and removing the row. A pass that begins
+after the set-aside finds the fact held and does not apply it. What is left is a pass that takes
+longer than two minutes over one fact: if it then applies a fact that was set aside meanwhile, it
+records `applied` beside the operator's action when it removes the row. The operator therefore
+reads the attention list again after setting a fact aside and settles by hand only a fact still
+listed as held.
+
+Setting a fact aside is a choice about who carries the money in the meantime. It depends on the
+fact:
+
+- A captured funding: the card was charged and the Wallet shows nothing. The account is owed the
+  requested amount until the funding is returned and credited, or settled by hand.
+- A lost dispute: the processor has already taken the disputed amount and its fee from the
+  platform, and the Wallet does not know. The funding's lot stays in the Wallet and can be spent,
+  and a refund of it to the card can still be reserved, and the dispute fee is not charged. The
+  platform is exposed for the disputed amount plus the dispute fee for as long as the fact is set
+  aside. Returning it takes the whole amount back as any lost dispute does, from that lot, then
+  other lots, then available balance, which may go below zero and is then recovered as any Negative
+  Balance is.
+- A paid refund: the money has gone back to the card. Its Refund Reservation stays active, so that
+  part of the lot cannot be spent or refunded a second time, but the Wallet's Prepaid Balance and
+  the liability total still include it until the refund is committed. Nothing more can leave, and
+  both figures are too high by the refund amount.
+
+The same was true while the fact kept failing, so setting it aside does not create the exposure. It
+makes it the operator's to end: return the fact as soon as the cause is gone, or settle it by hand
+without delay with a debit Wallet Adjustment for what the fact would have taken, and then never
+return that funding's facts, because returning them would take the money a second time.
+
+A returned funding keeps its place among the account's kept facts, but fundings applied in the
+meantime already have their lots, so its lot is added after theirs and is spent later than its
+capture time suggests. Totals are not affected.
 
 One case cannot be made exact by order and is refused instead. Payments reports a paid refund only
 for a reservation Settlement granted, and Settlement grants one only against a credited lot. A paid
@@ -209,11 +260,13 @@ fundings still apply. The operator read lists held facts; an operator works out 
 owed from Payments' record of the funding and settles it with a balance correction.
 
 The operator read shows how many facts are still kept, how many of those are held, and which keep
-failing, with how often each has failed and when it is tried next. The catch-up is done when the
-kept and held numbers are equal. Why an account failed is in the worker's
-`settlement.prepaid_balance.kept_facts_account_failed` log, written by the scheduled pass and by a
-worker's start each time they try the account. A failure first met by an arriving fact is logged
-when the scheduled pass next tries that account, at the end of its wait.
+failing, with how often each has failed, why it failed when it was last tried, and when it is tried
+next. The catch-up is done when the kept and held numbers are equal. The reason is recorded on the
+failing fact by the scheduled pass, by a worker's start and by an arriving fact that meets the
+failure. The scheduled pass and a worker's start also write it to the worker's
+`settlement.prepaid_balance.kept_facts_account_failed` log each time they try the account. If the
+failure itself cannot be recorded, that is logged too, the account is tried again on the next pass
+without a wait, and the pass goes on to other accounts.
 
 A refund made at the card processor outside Payments produces no refunded fact, whether the setting
 is on or off. Payments records it for its own operators and the lot is corrected by hand.
