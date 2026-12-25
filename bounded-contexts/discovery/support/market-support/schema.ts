@@ -337,6 +337,7 @@ export const discoveryMarketSchemaMigrations: readonly BcSchemaMigration[] = [
     statements: [
       `SET lock_timeout = '5s'`,
       // A concurrent build may leave an invalid index without a ledger receipt.
+      // Earlier code ignores the index, so rolling back can leave it in place.
       `DROP INDEX CONCURRENTLY IF EXISTS discovery_market_listings_inventory_item_idx`,
       `CREATE INDEX CONCURRENTLY discovery_market_listings_inventory_item_idx
   ON discovery_market_listings (inventory_item_id, updated_at DESC)`,
