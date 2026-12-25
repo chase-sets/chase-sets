@@ -73,6 +73,7 @@ import {
   getCheckoutSellOfferMatch,
   listSellListLines,
   listSellListReadinessLines,
+  listStoredSelectedOfferQuantities,
   loadCheckoutGuestSellListOfferReviews,
   loadCheckoutGuestSellListCompositeReview,
   loadCheckoutSellListCompositeReview,
@@ -222,7 +223,8 @@ export type AddCheckoutSellListLineInput = Readonly<{
   itemSubtitle: string | null;
   selectedOptions: readonly { dimensionId: string; optionId: string }[];
   productSummary: string | null;
-  quantity: number;
+  /** Required for a product line. A selected-offer line takes its Offer's quantity. */
+  quantity?: number | null;
   fallbackMode?: "none" | "create-listing";
   minimumListingPriceAmount?: string | null;
 }>;
@@ -418,10 +420,11 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
   }
 
   /**
-   * A selected-offer line's buyer, prices and versions come from Checkout's own
-   * read of the Offer match, not from the caller. A caller that names a Listing,
-   * price or version must name the ones that read returns, so a stale page is
-   * refused rather than silently committed to newer terms.
+   * A selected-offer line's buyer, quantity, prices and versions come from
+   * Checkout's own read of the Offer match, not from the caller. A caller that
+   * names a Listing, quantity, price or version must name the ones that read
+   * returns, so a stale page is refused rather than silently committed to newer
+   * terms.
    */
   async function selectedOfferTerms(
     params: Omit<AddCheckoutSellListLineInput, "attemptId" | "requestHash">,
@@ -434,6 +437,7 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
       listingId,
       buyerAccountId: null,
       buyerDisplayName: null,
+      quantity: params.quantity ?? 0,
       offerPriceAmount: null,
       offerPriceCurrencyCode: null,
       offerStreamVersion: null,
@@ -452,6 +456,7 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
 
     const supplied: readonly [unknown, unknown][] = [
       [listingId, match.listing_id],
+      [params.quantity, match.quantity_requested],
       [params.offerPriceAmount, match.price_amount],
       [params.offerPriceCurrencyCode?.toUpperCase(), match.price_currency_code.toUpperCase()],
       [params.offerStreamVersion, match.offer_stream_version],
@@ -468,6 +473,7 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
       listingId: match.listing_id,
       buyerAccountId: match.buyer_account_id,
       buyerDisplayName: match.buyer_display_name,
+      quantity: match.quantity_requested,
       offerPriceAmount: match.price_amount,
       offerPriceCurrencyCode: match.price_currency_code,
       offerStreamVersion: match.offer_stream_version,
@@ -851,6 +857,11 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
         throw new CheckoutDomainError("Anonymous seller checkout authority cannot be invalidated.");
       }
       const sourceLines = await listAggregateSellListLines(params.sourceOwnerId);
+      const offerQuantities = new Map(
+        (await listSellListLines(deps.db, params.sourceOwnerId))
+          .filter((line) => line.line_type === "selected-offer")
+          .map((line) => [line.line_id, line.quantity]),
+      );
       let targetAggregate = await repository.load(sellListStreamId(params.targetAccountId));
       const existingTargetLineIds = new Set(targetAggregate.state.lines.map((line) => line.lineId));
       for (const line of sourceLines) {
@@ -882,7 +893,7 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
               itemSubtitle: line.itemSubtitle,
               selectedOptions: line.selectedOptions,
               productSummary: line.productSummary,
-              quantity: line.quantity,
+              quantity: offerQuantities.get(line.lineId) ?? line.quantity,
               fallbackMode: line.fallbackMode,
               minimumListingPriceAmount: line.minimumListingPriceAmount,
             },
@@ -1044,9 +1055,18 @@ export function createCheckoutSellListRuntime(deps: CheckoutSellListRuntimeDeps)
       if (params.confirmationId && params.entryReadinessSnapshotId) {
         const byId = (left: CheckoutSellListLine, right: CheckoutSellListLine) =>
           left.lineId.localeCompare(right.lineId);
+        // Lines are read at their Offer's quantity, which an older line may not have been stored with.
+        const storedQuantities = await listStoredSelectedOfferQuantities(deps.db, params.sellerAccountId);
+        const projectedLines = assessed.lines
+          .map(ownedLineFromProjection)
+          .map((line) =>
+            line.lineType === "selected-offer"
+              ? { ...line, quantity: storedQuantities.get(line.lineId) ?? line.quantity }
+              : line,
+          );
         if (
           (await computeCheckoutCommandAttemptRequestHash([...aggregate!.state.lines].sort(byId))) !==
-          (await computeCheckoutCommandAttemptRequestHash(assessed.lines.map(ownedLineFromProjection).sort(byId)))
+          (await computeCheckoutCommandAttemptRequestHash(projectedLines.sort(byId)))
         )
           throw new CheckoutDomainError("Sell List confirmation changed.", "checkout_confirmation_changed");
         const currentEntry = (

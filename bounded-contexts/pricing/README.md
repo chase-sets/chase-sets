@@ -212,6 +212,9 @@ Compaction takes listing row locks first and recomputes in a second statement of
 
 `GET /account/repricing-policies/:policyId/activity` uses account-owned policy resolution, listing-ID
 keyset paging (at most 50 rows), and returns `rows`, `next` and `filterCounts`.
+Each row's `listing` is `found` with the item's title, subtitle and option summary, `missing` when Marketplace has no
+such listing of the seller's, or `unavailable` when it could not be asked. Marketplace names a whole page in one read
+through the `sellerListingNames` host port; Pricing stores no listing names.
 `GET /account/repricing-policies/attention-summary` is self-scoped to the authenticated account.
 Foreign and absent activity policies return the same 404. Freeze counts never read the live breaker.
 
