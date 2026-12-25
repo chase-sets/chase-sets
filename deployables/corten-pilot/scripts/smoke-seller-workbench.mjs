@@ -884,7 +884,20 @@ async function panels(width, theme) {
       await page.locator("summary").filter({ hasText: "Show each package" }).scrollIntoViewIfNeeded();
       await capture(page, "labels-packages", theme);
     }
-    if (name === "labels-settings") assert.ok((await unitBoxes(page).count()) > 0, "the settings' weights");
+    if (name === "labels-settings") {
+      assert.ok((await unitBoxes(page).count()) > 0, "the settings' weights");
+      const fills = await page.locator("main form").evaluate((form) => {
+        const fill = (node) => getComputedStyle(node).backgroundColor;
+        return {
+          plain: fill(form.querySelector("select")),
+          boxes: Array.from(form.querySelectorAll('[class*="unit-box"]'), fill),
+        };
+      });
+      assert.ok(
+        fills.boxes.every((box) => box === fills.plain),
+        `a field with a unit is filled like the fields beside it: ${JSON.stringify(fills)}`,
+      );
+    }
     const spill = await unitBoxes(page).evaluateAll(
       (fields) =>
         fields.filter((field) => {
