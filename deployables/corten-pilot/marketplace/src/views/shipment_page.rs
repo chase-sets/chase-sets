@@ -21,6 +21,7 @@ use corten::{
     prelude::*,
 };
 use platform::{
+    callout::Callout,
     surface::{Elevation, Surface},
     ui::{
         accordion::Accordion,
@@ -478,27 +479,56 @@ fn LabelNews<'a>(p: Pilot, s: &'a ShipmentDetail) -> impl Render {
     });
     html! {
         if let Some(error) = &s.label_error_message {
-            <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Outline}>
+            <Alert variant={AlertVariant::Warning} emphasis={AlertEmphasis::Soft}>
                 <strong>{p.shipment_label_failed()}</strong>
                 <p>{error}</p>
             </Alert>
         }
         if let Some(refund) = refund {
-            <Alert variant={AlertVariant::Neutral} emphasis={AlertEmphasis::Outline}>
+            <Alert variant={AlertVariant::Neutral} emphasis={AlertEmphasis::Soft}>
                 <strong>{p.shipment_refund_title()}</strong>
                 <p>{refund}</p>
                 if let Some(reference) = &s.label_refund_reference {
                     <p>{p.shipment_reference(reference)}</p>
                 }
             </Alert>
+        } else if let Some(unanswered) = void_unanswered(p, s) {
+            <Alert variant={AlertVariant::Neutral} emphasis={AlertEmphasis::Outline}>
+                <strong>{p.shipment_refund_title()}</strong>
+                <p>{unanswered}</p>
+            </Alert>
         }
         for status in s.postage_label_operations.iter().filter_map(|o| unused_label(p, o)) {
-            <Alert variant={AlertVariant::Neutral} emphasis={AlertEmphasis::Outline}>
+            <Alert variant={AlertVariant::Neutral} emphasis={AlertEmphasis::Soft}>
                 <strong>{p.shipment_unused_label_title()}</strong>
                 <p>{status}</p>
                 <p>{p.shipment_unused_label_cost()}</p>
             </Alert>
         }
+    }
+}
+
+/// What became of a void whose answer the carrier was not heard to give. The label still reads as
+/// bought until the refund is looked up, which then shows as any other refund, or until nobody here
+/// can look it up any more. None once the package left with the label.
+fn void_unanswered(p: Pilot, s: &ShipmentDetail) -> Option<&'static str> {
+    if s.status != "label-attached" || s.label_status != "purchased" {
+        return None;
+    }
+    // Newest first: a void from before the last purchase was of an earlier label. One refused because
+    // another was under way did nothing, so it hides neither.
+    let last = s
+        .postage_label_operations
+        .iter()
+        .filter(|o| o.closed_reason.as_deref() != Some("active-target-conflict"))
+        .find(|o| matches!(o.operation_kind.as_str(), "void-label" | "purchase-usps-label"))
+        .filter(|o| o.operation_kind == "void-label")?;
+    if last.status == "ambiguous" {
+        Some(p.shipment_refund_checking())
+    } else if last.closed_reason.as_deref() == Some("postage-account-changed") {
+        Some(p.shipment_refund_account_changed())
+    } else {
+        None
     }
 }
 
@@ -794,13 +824,13 @@ fn ShipmentStatus<'a>(t: ShipmentsMsg, p: Pilot, viewer: &'a Viewer, id: &'a str
         <div class={Status} on:connect={handlers::restore(check, account, id, outcome.settles(), outcome.unsettled())}>
             match outcome {
                 Outcome::Refused { message, .. } => {
-                    <div class={Notice} data-tone="danger" role="alert" tabindex="-1" autofocus>
+                    <div class={Callout::DANGER} role="alert" tabindex="-1" autofocus>
                         <p class={Strong}>{t.sales_route_action_failed()}</p>
                         <p>{if message.is_empty() { p.packing_not_applied() } else { message.as_str() }}</p>
                     </div>
                 }
                 Outcome::Uncertain(attempt) => {
-                    <div class={Notice} data-tone="warning" role="alert" tabindex="-1" autofocus>
+                    <div class={Callout::WARNING} role="alert" tabindex="-1" autofocus>
                         <p class={Strong}>{p.packing_center_unconfirmed_title()}</p>
                         <p>{p.packing_center_unconfirmed()}</p>
                         <p class={Row}>
@@ -1198,5 +1228,50 @@ mod tests {
         assert_eq!(tracking_page(&sent(Some("UPS"), Some("1Z"))), None);
         assert_eq!(tracking_page(&sent(None, Some("1Z"))), None);
         assert_eq!(tracking_page(&sent(Some("USPS"), None)), None);
+    }
+
+    #[test]
+    fn a_void_the_carrier_has_not_answered_is_told_until_the_refund_shows() {
+        let p = Pilot::for_locale("en");
+        let operation = |kind: &str, status: &str| PostageOperation {
+            operation_kind: kind.into(),
+            status: status.into(),
+            ..Default::default()
+        };
+        let told_of = |status: &str, label: &str, operations: Vec<PostageOperation>| {
+            let shipment = ShipmentDetail {
+                status: status.into(),
+                label_status: label.into(),
+                postage_label_operations: operations,
+                ..Default::default()
+            };
+            void_unanswered(p, &shipment)
+        };
+        let told = |status: &str, label: &str, operation| told_of(status, label, vec![operation]);
+        let lost = || operation("void-label", "ambiguous");
+        assert_eq!(told("label-attached", "purchased", lost()), Some(p.shipment_refund_checking()));
+        let gone = || PostageOperation {
+            closed_reason: Some("postage-account-changed".into()),
+            ..operation("void-label", "failed-safe")
+        };
+        assert_eq!(told("label-attached", "purchased", gone()), Some(p.shipment_refund_account_changed()));
+        // The earlier label's void says nothing about the one bought since, listed newest first.
+        let bought = || operation("purchase-usps-label", "effect-applied");
+        assert_eq!(told_of("label-attached", "purchased", vec![bought(), gone(), bought()]), None);
+        let unused = operation("orphan-label-void", "effect-applied");
+        assert_eq!(
+            told_of("label-attached", "purchased", vec![unused, gone(), bought()]),
+            Some(p.shipment_refund_account_changed())
+        );
+        // Another press of Void while the first is unanswered is refused, and leaves the notice.
+        let refused =
+            PostageOperation { closed_reason: Some("active-target-conflict".into()), ..operation("void-label", "failed-safe") };
+        assert_eq!(told_of("label-attached", "purchased", vec![refused, lost(), bought()]), Some(p.shipment_refund_checking()));
+        // Once the answer is known the shipment's own refund says it.
+        assert_eq!(told("awaiting-label", "void-requested", lost()), None);
+        assert_eq!(told("label-attached", "purchased", operation("void-label", "effect-applied")), None);
+        assert_eq!(told("label-attached", "purchased", operation("purchase-usps-label", "ambiguous")), None);
+        // The package is on its way with the label.
+        assert_eq!(told("dispatched", "purchased", lost()), None);
     }
 }

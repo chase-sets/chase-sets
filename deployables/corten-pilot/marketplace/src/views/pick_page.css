@@ -19,8 +19,7 @@
   background: var(--color-surface);
 }
 .panel h2,
-.panel p,
-.warning p {
+.panel p {
   margin: 0;
 }
 .panel h2 {
@@ -69,12 +68,6 @@
 .help {
   color: var(--color-text-secondary);
   margin: 0;
-}
-.warning {
-  border-radius: var(--radius-md);
-  background: var(--color-warning-soft);
-  padding: var(--space-3);
-  max-width: 28rem;
 }
 .pictures {
   display: grid;

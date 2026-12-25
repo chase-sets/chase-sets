@@ -10,6 +10,7 @@ use corten::script::ElementId;
 use platform::ui::motion::{Effect, Motion, SheetGrip};
 use platform::{
     buttons::{ghost, outline, primary},
+    callout::Callout,
     numeric_value::MoneyDisplay,
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
@@ -396,14 +397,14 @@ pub fn SearchPage<'a>(req: &'a Req, t: SearchMsg, i: ItemMsg, p: Pilot, screen: 
                         <DiscoveryOrientation t={t} />
                     }
                     if failed {
-                        <div class={Banner} data-tone="danger" role="alert">
+                        <div class={Callout::DANGER} role="alert">
                             <h2 id="search-results-heading" class={BannerTitle}>{t.page_results_error_title()}</h2>
                             <p>{t.page_results_error_description()}</p>
                             <a class={outline()} href={&screen.place().href(terms)}>{t.page_results_error_retry()}</a>
                         </div>
                     }
                     if !marked.is_empty() {
-                        <div class={Banner} data-tone="info">
+                        <div class={Callout::INFO}>
                             <p class={BannerTitle}>{t.page_interpretation_applied(&marked.join(", "))}</p>
                             <button type="button" class={outline()} on:click={handlers::dismiss(target)}>
                                 {t.page_interpretation_dismiss()}
@@ -1257,7 +1258,7 @@ fn Found<'a>(t: SearchMsg, i: ItemMsg, screen: &'a SearchScreen, results: &'a Se
     let cursor = results.next_cursor.as_deref().filter(|_| shown >= PAGE_SIZE + terms.more && shown < MOST_SHOWN);
     html! {
         if results.retrieval_mode.as_deref() == Some("corrected") {
-            <div class={Banner} data-tone="info"><p class={BannerTitle}>{t.page_close_spellings(&terms.q)}</p></div>
+            <div class={Callout::INFO}><p class={BannerTitle}>{t.page_close_spellings(&terms.q)}</p></div>
         }
         if results.retrieval_mode.as_deref() == Some("rescue") {
             <h2 id="search-results-heading" class={ResultsTitle}>{t.page_closest_matches()}</h2>
@@ -1344,7 +1345,7 @@ pub fn LoadMore<'a>(
                 <input type="hidden" name={CURSOR} value={cursor}>
             }
             if failed {
-                <div class={Banner} data-tone="danger" role="alert">
+                <div class={Callout::DANGER} role="alert">
                     <p class={BannerTitle}>{t.page_load_more_error_title()}</p>
                     <p>{t.page_load_more_error_description()}</p>
                 </div>

@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime};
 
 use corten::{i18n::parse_timestamp, prelude::*, view::Id};
 use platform::{
+    callout::Callout,
     glyphs,
     surface::{Elevation, Surface},
     ui::{
@@ -238,7 +239,7 @@ pub fn InventoryItemPage<'a>(
         </header>
         <super::Recovery t={m} viewer={viewer} status={&screen.status} check={&again.check} again={&again.href()} list={&here} />
         if let Some(notice) = &screen.notice {
-            <p class={Notice} role="alert" tabindex="-1" autofocus>{notice}</p>
+            <p class={(Callout::WARNING, Apart)} role="alert" tabindex="-1" autofocus>{notice}</p>
         }
         if let Some(outcome) = &screen.outcome {
             <SaleOutcome t={t} outcome={outcome} verified={screen.verified} />

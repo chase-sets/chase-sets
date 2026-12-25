@@ -13,6 +13,7 @@
 use corten::{i18n::Currency, prelude::*, view::AttrValue};
 use platform::{
     buttons::{ghost, outline, primary},
+    callout::{Callout, CalloutBeside},
     search::{SearchBox, SearchGlyph},
     surface::{Elevation, Surface},
     ui::{
@@ -117,7 +118,7 @@ pub fn InventoryPage<'a>(
         </header>
         <super::Recovery t={m} viewer={viewer} status={&screen.status} check={&again.check} again={&again.href()} list={&list} />
         if let Some(message) = &screen.load_error {
-            <p class={Notice} role="status">{message}</p>
+            <p class={(Callout::WARNING, Apart)} role="status">{message}</p>
         }
         if let Some(outcome) = &screen.outcome {
             <SaleOutcome t={t} outcome={outcome} verified={screen.verified} />
@@ -155,7 +156,7 @@ fn UnlistedBanner<'a>(p: Pilot, stock: &'a UnlistedStock, can_list: bool) -> imp
     let working = stock.review.as_ref().map(|review| review.status).filter(|status| *status != StockReviewStatus::Completed);
     html! {
         if stock.unlisted.items > 0 {
-            <div class={(Notice, Unlisted)}>
+            <div class={(Callout::INFO, Apart, CalloutBeside {})}>
                 <p class={Strong}>{p.unlisted_stock_banner(stock.unlisted.items)}</p>
                 if let Some(status) = working {
                     <a class={outline()} href={url::UnlistedStock::default()}>
@@ -617,8 +618,7 @@ pub fn SaleOutcome<'a>(t: InventoryMsg, outcome: &'a Outcome, verified: Option<V
     html! {
         <div
             id={SaleOutcomeId}
-            class={Outcome}
-            data-tone={if verified_complete { "success" } else { "warning" }}
+            class={(if verified_complete { Callout::SUCCESS } else { Callout::WARNING }, Apart)}
             role={if verified_complete { "status" } else { "alert" }}
             tabindex="-1"
             autofocus

@@ -18,6 +18,7 @@ use corten::{
 use corten_ui::CheckboxGroup;
 use platform::{
     buttons::{outline, primary},
+    callout::Callout,
     theme::gap_2,
     ui::{
         accordion::Accordion,
@@ -123,23 +124,23 @@ pub fn SupportListPage<'a>(t: SupportMsg, clock: Clock, screen: &'a SupportListS
         </header>
         <div class={Notices} role="status" aria-live="polite">
             if let Some(opened) = opened {
-                <div class={Banner} data-tone="success">
+                <div class={Callout::SUCCESS}>
                     <p class={Strong}>{t.list_open_success(&display_reference(opened))}</p>
                 </div>
             }
             if let Some(error) = &said.error {
-                <div class={Banner} data-tone="danger" tabindex="-1" autofocus>
+                <div class={Callout::DANGER} tabindex="-1" autofocus>
                     <p class={Strong}>{error}</p>
                     <p>{t.list_photos_retry()}</p>
                 </div>
             }
             if let Some(error) = &screen.lookup_error {
-                <div class={Banner} data-tone="danger">
+                <div class={Callout::DANGER}>
                     <p class={Strong}>{error}</p>
                 </div>
             }
             if let Some(recovery) = &said.open {
-                <div class={Banner} data-tone="warning">
+                <div class={Callout::WARNING}>
                     <h2 class={PartTitle} tabindex="-1" autofocus={said.error.is_none()}>{t.attempt_check_before_retry()}</h2>
                     <p>{t.attempt_ambiguous()}</p>
                     <form
@@ -598,7 +599,7 @@ fn IntakePanel<'a>(t: SupportMsg, screen: &'a SupportListScreen, intake: &'a Int
     let role = if order.opened_by_role == "seller" { Role::Seller } else { Role::Buyer };
     html! {
         if let Some(existing) = order.existing_open_request.as_ref().filter(|_| intake.duplicate) {
-            <div class={Banner} data-tone="warning">
+            <div class={Callout::WARNING}>
                 <p class={Strong}>{t.list_duplicate_title()}</p>
                 <p>{t.list_duplicate_description()}</p>
                 <p><a class={outline()} href={ExistingCaseId.fragment()}>{t.list_duplicate_view()}</a></p>
@@ -682,7 +683,7 @@ fn ItemsStep<'a>(t: SupportMsg, intake: &'a Intake) -> impl Render {
             <Kept intake={intake} flow={true} lines={false} />
             <h3 class={PartTitle}>{t.list_intake_items()}</h3>
             if lines.is_empty() {
-                <div class={Banner} data-tone="info"><p>{t.list_intake_whole_order()}</p></div>
+                <div class={Callout::INFO}><p>{t.list_intake_whole_order()}</p></div>
             } else {
                 <Checkboxes>
                     <CheckboxGroup legend={t.list_intake_items_label()} missing={t.list_intake_items_description()}>

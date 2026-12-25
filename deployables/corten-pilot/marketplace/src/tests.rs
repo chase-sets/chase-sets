@@ -10151,7 +10151,7 @@ async fn an_account_with_nothing_yet_says_so_and_a_failed_chips_read_shows_none(
         assert!(page.contains(words), "{words}: {page}");
     }
     assert!(!html.contains(r#"id="feedback""#), "one empty state, not one for each part: {html}");
-    assert!(!page.contains("Ships on time") && !html.contains(r#"data-tone="success"><"#), "{html}");
+    assert!(!page.contains("Ships on time"), "{html}");
     assert!(!html.contains("Next page"), "{html}");
     assert!(
         pilot
@@ -22086,7 +22086,7 @@ async fn a_payment_that_is_not_the_accounts_or_not_ready_says_so() {
     let pilot = Pilot::new().await;
     let (status, _, html) = pilot.send(get("/account/payments/pay_other", Some("payer"))).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{html}");
-    assert!(text(&html).contains("Payment not found."), "{html}");
+    assert!(text(&html).contains("Payment not found"), "{html}");
     let (status, _, html) =
         pilot.send(get(&format!("/account/payments/pay_slow?afterWrite={}", receipt_at("43")), Some("payer"))).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{html}");

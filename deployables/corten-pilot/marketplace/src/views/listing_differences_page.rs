@@ -3,6 +3,7 @@
 //! own. Every choice is a form that posts to the page, so it works without JavaScript.
 use corten::{i18n::Currency, prelude::*};
 use platform::{
+    callout::Callout,
     glyphs,
     ui::{
         button::{Button, ButtonSize, ButtonVariant},
@@ -49,7 +50,7 @@ pub fn ListingDifferencesPage<'a>(t: ChannelsMsg, p: Pilot, clock: Clock, screen
             </header>
             <div role="status">
                 if let Some((saved, words)) = &screen.said {
-                    <p class={if *saved { Saved } else { Warning }}>{words}</p>
+                    <p class={if *saved { Callout::SUCCESS } else { Callout::WARNING }}>{words}</p>
                 }
             </div>
             if compared.is_none() {
