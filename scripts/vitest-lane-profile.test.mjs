@@ -79,13 +79,14 @@ function scriptsCommandPartition(phases = scriptTestPhases([])) {
 }
 
 // Runs the real launcher with a stand-in for pnpm that names each phase it is asked for and runs no test.
+// The stand-in is an argument, not an environment variable, so the launcher cannot fall back to the real one.
 // The heavy slot is a stand-in too: another checkout may hold the real one while this file runs.
 function runInertScriptsPhases(canonicalExit, remainderExit, args = []) {
   const directory = mkdtempSync(path.join(tmpdir(), "inert-script-phases-"));
   try {
-    const pnpm = path.join(directory, "pnpm.mjs");
+    const phaseRecorder = path.join(directory, "phase-recorder.mjs");
     writeFileSync(
-      pnpm,
+      phaseRecorder,
       [
         "const args = process.argv.slice(2);",
         'const canonical = args.join(" ") === "run test:canonical-record";',
@@ -99,12 +100,12 @@ function runInertScriptsPhases(canonicalExit, remainderExit, args = []) {
     const program = [
       `import { runScriptTests } from ${JSON.stringify(launcher)};`,
       "const acquire = (slot) => console.log(`slot ${slot}`);",
-      "process.exitCode = runScriptTests(process.argv.slice(1), { acquire });",
+      `const buildInvocation = (phase) => ({ command: process.execPath, args: [${JSON.stringify(phaseRecorder)}, ...phase] });`,
+      "process.exitCode = runScriptTests(process.argv.slice(1), { acquire, buildInvocation });",
     ].join("\n");
     const result = spawnSync(process.execPath, ["--input-type=module", "-e", program, "--", ...args], {
       cwd: repoRoot,
       encoding: "utf8",
-      env: { ...process.env, npm_execpath: pnpm },
       windowsHide: true,
     });
     assert.ifError(result.error);

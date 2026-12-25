@@ -34,10 +34,13 @@ export function scriptTestPhases(args) {
 }
 
 // Both phases run under one slot, which their Vitest processes inherit.
-export function runScriptTests(args, { acquire = acquireHeavySlot } = {}) {
+export function runScriptTests(
+  args,
+  { acquire = acquireHeavySlot, buildInvocation = buildPackageManagerInvocation } = {},
+) {
   acquire("script-battery");
   for (const phase of scriptTestPhases(args)) {
-    const invocation = buildPackageManagerInvocation(phase);
+    const invocation = buildInvocation(phase);
     const result = spawnSync(invocation.command, invocation.args, {
       cwd: repoRoot,
       stdio: "inherit",
