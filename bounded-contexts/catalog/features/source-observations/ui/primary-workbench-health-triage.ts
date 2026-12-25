@@ -68,7 +68,9 @@ export function healthTriageFor(input: {
     nextAction:
       control.status === "open"
         ? t("catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.next.open")
-        : t("catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.next.owner"),
+        : control.status === "blocked"
+          ? t("catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.next.owner")
+          : t("catalog.features.sourceObservations.ui.primaryWorkbench.health.rollout.next.limited"),
   }));
   const unitRows = units.map((unit) => {
     const status = unitStatus(unit);

@@ -23,9 +23,12 @@
 //! | `GET /account/desk/settings?mode=manage&setup=updated&returnTo=&afterWrite=` | the page, read after the refresh whose receipt it carries; an account without `payouts.setup` gets "Account access required" (`403`) |
 //! | `POST /account/desk/settings` | `intent=refresh-payout-setup`: `303` to the page saying it was refreshed, or to `returnTo` once setup is ready; any other intent goes back to the page |
 //! | `POST /account/desk/settings/session?which=` | JSON `{"secret"}` for `onboarding`, `management` or `notifications`, or `{"code","message"}` when Settlement refuses (`step_up_required` asks the seller to sign in again) |
+use std::time::SystemTime;
+
 use corten::{
     Local,
     http::{HeaderMap, StatusCode},
+    i18n::parse_timestamp,
     prelude::*,
 };
 use platform::{api::segment, post_write::Surface, receipt::Receipt};
@@ -133,6 +136,14 @@ pub fn offers_provider(mode: Mode, readiness: &PayoutReadiness) -> bool {
 /// last refresh failed.
 pub fn offers_support(readiness: &PayoutReadiness, failed: bool) -> bool {
     readiness.support_recommended || failed
+}
+
+/// When the first of what is still needed is due, and whether that has passed. None without a date,
+/// and for details already overdue with a later one: "finish by" would say there is still time.
+pub fn deadline(readiness: &PayoutReadiness, now: SystemTime) -> Option<(&str, bool)> {
+    let at = readiness.requirements_deadline.as_deref()?;
+    let passed = parse_timestamp(at).is_some_and(|at| at <= now);
+    (passed || readiness.next_step != "restricted_past_due").then_some((at, passed))
 }
 
 /// The page: what the API read and what the page works out from it.
@@ -369,6 +380,22 @@ mod tests {
         for step in ["complete_requirements", "add_destination", "restricted_past_due", "restricted", "none"] {
             assert!(!waiting(&at(step, true), &[]), "{step}");
         }
+    }
+
+    #[test]
+    fn a_deadline_that_has_passed_is_not_one_to_finish_by() {
+        let now = parse_timestamp("2026-11-01T00:00:00.000Z").unwrap();
+        let at = |next_step: &str, deadline: Option<&str>| PayoutReadiness {
+            next_step: next_step.into(),
+            requirements_deadline: deadline.map(str::to_owned),
+            ..PayoutReadiness::default()
+        };
+        let (before, after) = ("2026-10-20T12:00:00.000Z", "2026-11-05T00:00:00.000Z");
+        assert_eq!(deadline(&at("complete_requirements", Some(after)), now), Some((after, false)));
+        assert_eq!(deadline(&at("complete_requirements", Some(before)), now), Some((before, true)));
+        assert_eq!(deadline(&at("restricted_past_due", Some(before)), now), Some((before, true)));
+        assert_eq!(deadline(&at("restricted_past_due", Some(after)), now), None, "overdue, and a later date");
+        assert_eq!(deadline(&at("complete_requirements", None), now), None);
     }
 
     #[test]

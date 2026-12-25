@@ -5,6 +5,8 @@
 //! Stripe's components (`ConnectSurface`, `connect_surface.js`) say they are loading, then show
 //! Stripe's form, or why it could not load; its messages load without a word and say only when they
 //! could not. One column at every width, as wide as Stripe's form reads well.
+use std::time::SystemTime;
+
 use corten::prelude::*;
 use platform::ui::{
     alert::{Alert, AlertEmphasis, AlertVariant},
@@ -16,7 +18,7 @@ use crate::{
     api::{ConnectSession, RequirementGroup, SetupStep},
     app::url,
     clock::Clock,
-    payout_setup::{Mode, Place, REFRESH, SetupForm, SetupScreen, Which},
+    payout_setup::{Mode, Place, REFRESH, SetupForm, SetupScreen, Which, deadline},
     text::{MoneyMsg, Pilot},
 };
 
@@ -222,8 +224,15 @@ pub fn PayoutSetupPage<'a>(t: MoneyMsg, p: Pilot, clock: Clock, screen: &'a Setu
             if !needed.is_empty() {
                 <section class={Part} aria-labelledby="payout-needed-title">
                     <h2 id="payout-needed-title" class={PartTitle}>{p.payout_account_needed_title()}</h2>
-                    if let Some(deadline) = &readiness.requirements_deadline {
-                        <p class={Strong}>{p.payout_account_needed_deadline(&clock.moment(deadline))}</p>
+                    if let Some((at, passed)) = deadline(readiness, SystemTime::now()) {
+                        let at = clock.moment(at);
+                        <p class={Strong}>
+                            if passed {
+                                {p.payout_account_needed_deadline_passed(&at)}
+                            } else {
+                                {p.payout_account_needed_deadline(&at)}
+                            }
+                        </p>
                     }
                     <Groups p={p} groups={needed} />
                 </section>

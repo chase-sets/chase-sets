@@ -123,6 +123,17 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+/* The kit's row of steps wraps by each name's length, so on a phone two could share a line and the
+   others not. Four names don't fit one there: a step a line, with no line left leading nowhere,
+   until the pinned Corten fixes https://github.com/corten-run/corten/issues/3696. */
+@media not (--md) {
+  .sync-steps nav > ol {
+    flex-direction: column;
+  }
+  .sync-steps nav li:not(:last-child)::after {
+    content: none;
+  }
+}
 /* The eBay consent's scopes are long URLs: they wrap on a phone, not past its edge. */
 .scopes {
   min-width: 0;
