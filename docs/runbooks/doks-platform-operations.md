@@ -772,4 +772,4 @@ Argo exposure is environment-gated. Before enabling it, verify ingress, Analysis
 - Record exact resource addresses for every destructive plan.
 - Do not apply a production destructive plan without a matching checked-in owner approval.
 
-See [DigitalOcean Platform Deployment](./digitalocean-platform-deployment.md) for Terraform ownership, state recovery, decommission approval, and CI gates.
+See [DigitalOcean Platform Deployment](./digitalocean-platform-deployment.md) for Terraform ownership, state recovery, destructive change approval, and CI gates.

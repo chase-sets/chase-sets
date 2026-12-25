@@ -93,11 +93,6 @@ on:
         required: false
         default: ""
         type: string
-      decommission_plan_only:
-        description: Run exact live read-only staging and production App Platform decommission plans. Never applies.
-        required: false
-        default: false
-        type: boolean
       reconcile_marker_only:
         description: Repair only the retained production marker from exact source authority. Never deploys.
         required: false
@@ -120,194 +115,15 @@ permissions:
   checks: read
   pull-requests: read
 
+# Every dispatched release and recovery shares the registry-mutation lane: GitHub keeps
+# one running and one latest pending member, and never cancels the immutable active
+# release. Keep the group a plain constant. "Mark production release" accepts a waiting
+# run only when its definition names this group literally.
 concurrency:
-  # Dispatched automatic, manual, recovery, and emergency releases share the
-  # registry-mutation lane: GitHub keeps one running and one
-  # latest pending member, and never cancels the immutable active release. The
-  # read-only decommission plan has its own ref-scoped lane and cannot delay or join
-  # a registry/deployment mutation.
-  group: ${{ inputs.decommission_plan_only && format('platform-production-decommission-plan-{0}', github.ref) || 'platform-registry-mutation' }}
+  group: platform-registry-mutation
   cancel-in-progress: false
 
 jobs:
-  decommission-live-plan:
-    name: App Platform Decommission Live Plans
-    if: github.event_name == 'workflow_dispatch' && inputs.decommission_plan_only == true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment: ${{ github.ref_name == 'main' && 'production' || 'preview' }}
-    permissions:
-      contents: read
-    env:
-      TF_IN_AUTOMATION: "true"
-      TF_INPUT: "false"
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        with:
-          ref: ${{ inputs.release_ref || github.sha }}
-
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        with:
-          terraform_wrapper: false
-
-      - name: Prepare Terraform provider cache
-        run: |
-          mkdir -p "$RUNNER_TEMP/terraform-providers"
-          echo "TF_PLUGIN_CACHE_DIR=$RUNNER_TEMP/terraform-providers" >> "$GITHUB_ENV"
-
-      - name: Restore locked Terraform providers
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ${{ runner.temp }}/terraform-providers
-          key: terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('infrastructure/digitalocean/*/.terraform.lock.hcl') }}
-          restore-keys: |
-            terraform-providers-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
-
-      - name: Plan retained diagnostic DNS state
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        run: |
-          set -euo pipefail
-          artifact_root="${GITHUB_WORKSPACE}/artifacts/decommission-live-plans"
-          mkdir -p "$artifact_root"
-
-          for environment in staging production; do
-            root="infrastructure/digitalocean/environment-dns"
-            state_key="environment-dns/${environment}.tfstate"
-            (
-              cd "$root"
-              ../../../scripts/terraform-init-with-retry.sh                 -reconfigure                 -backend-config=bucket=chase-sets-terraform-state                 -backend-config=key="$state_key"                 -backend-config=region=us-east-1                 -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}'                 -backend-config=skip_credentials_validation=true                 -backend-config=skip_metadata_api_check=true                 -backend-config=skip_region_validation=true                 -backend-config=skip_requesting_account_id=true                 -backend-config=use_path_style=true                 -backend-config=use_lockfile=true
-            )
-
-            state_file="${RUNNER_TEMP}/environment-dns-${environment}.tfstate"
-            plan_json="${RUNNER_TEMP}/${environment}-environment-dns-plan.json"
-            terraform -chdir="$root" state pull > "$state_file"
-            target="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_record" and .name == "doks_ingress_shadow") | .instances[]?.attributes.value) // empty' "$state_file")"
-            project_id="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_project_resources") | .instances[]?.attributes.project) // empty' "$state_file")"
-            google_dkim="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_record" and .name == "google_workspace_dkim") | .instances[]?.attributes.value) // empty' "$state_file")"
-            marketplace_enabled=false
-            if [ "$environment" = production ]; then
-              marketplace_enabled="$(jq -r 'any(.resources[]? | select(.type == "digitalocean_record" and .name == "doks_ingress_shadow") | .instances[]?; .index_key == "marketplace")' "$state_file")"
-            fi
-
-            TF_VAR_environment="$environment"             TF_VAR_environment_project_id="$project_id"             TF_VAR_doks_ingress_target="$target"             TF_VAR_google_workspace_dkim_txt_value="$google_dkim"             TF_VAR_production_marketplace_public_enabled="$marketplace_enabled"               terraform -chdir="$root" plan -lock=false -out="${environment}-environment-dns.tfplan"
-            terraform -chdir="$root" show -no-color "${environment}-environment-dns.tfplan"               > "$artifact_root/${environment}-environment-dns-plan.txt"
-            terraform -chdir="$root" show -json "${environment}-environment-dns.tfplan"               > "$plan_json"
-            node scripts/terraform-plan-inspection.mjs list-destructive-changes               "$plan_json"               > "$artifact_root/${environment}-environment-dns-delete-set.txt"
-            test ! -s "$artifact_root/${environment}-environment-dns-delete-set.txt"
-            rm -f "$state_file" "$plan_json" "$root/${environment}-environment-dns.tfplan"
-          done
-
-      - name: Plan retired staging and production applications
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-          PRODUCTION_MARKETPLACE_PUBLIC_ENABLED: ${{ vars.PRODUCTION_MARKETPLACE_PUBLIC_ENABLED || 'false' }}
-        run: |
-          set -euo pipefail
-          artifact_root="${GITHUB_WORKSPACE}/artifacts/decommission-live-plans"
-          expected_delete='digitalocean_app.platform'
-          expected_fingerprint='sha256:6eefaf301867bc08a35bbca0e5b9a68874eaabd2c0970239f2b30e15212cdf29'
-
-          for environment in staging production; do
-            root="infrastructure/digitalocean/platform"
-            state_key="landing/${environment}.tfstate"
-            (
-              cd "$root"
-              ../../../scripts/terraform-init-with-retry.sh                 -reconfigure                 -backend-config=bucket=chase-sets-terraform-state                 -backend-config=key="$state_key"                 -backend-config=region=us-east-1                 -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}'                 -backend-config=skip_credentials_validation=true                 -backend-config=skip_metadata_api_check=true                 -backend-config=skip_region_validation=true                 -backend-config=skip_requesting_account_id=true                 -backend-config=use_path_style=true                 -backend-config=use_lockfile=true
-            )
-
-            state_file="${RUNNER_TEMP}/platform-${environment}.tfstate"
-            plan_json="${RUNNER_TEMP}/${environment}-platform-plan.json"
-            terraform -chdir="$root" state pull > "$state_file"
-            target="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_record" and (.name == "app_serving" or .name == "doks_apex")) | .instances[]?.attributes.value) // empty' "$state_file")"
-            project_id="$(jq -r 'first(.resources[]? | select(.type == "digitalocean_project_resources") | .instances[]?.attributes.project) // empty' "$state_file")"
-            alert_emails="$(jq -c '[.resources[]?.instances[]?.attributes | ((.alerts? // []) + (.notifications? // []))[]?.email[]?] | unique' "$state_file")"
-            marketplace_record_present=false
-            marketplace_served=false
-            marketplace_public=false
-            has_checkout_pool=false
-            runtime_profile=landing
-            if [ "$environment" = "production" ]; then
-              marketplace_record_present="$(jq -r 'any(.resources[]? | select(.type == "digitalocean_record" and .name == "app_serving") | .instances[]?; .index_key == "marketplace")' "$state_file")"
-              marketplace_public="${PRODUCTION_MARKETPLACE_PUBLIC_ENABLED:-false}"
-              has_checkout_pool="$(jq -r 'any(.resources[]? | select(.type == "digitalocean_database_connection_pool" and .name == "contexts") | .instances[]?; .index_key == "checkout")' "$state_file")"
-              if [ "$marketplace_public" = "true" ]; then
-                runtime_profile=public
-              elif [ "$has_checkout_pool" = "true" ]; then
-                runtime_profile=proof
-              fi
-              if [ "$marketplace_record_present" = "true" ] && [ "$marketplace_public" = "false" ]; then
-                marketplace_served=true
-              fi
-            fi
-            if [ -z "$target" ]; then
-              echo "${environment} platform state did not expose its live DOKS target." >&2
-              exit 1
-            fi
-
-            TF_VAR_environment="$environment"             TF_VAR_environment_project_id="$project_id"             TF_VAR_doks_ingress_target="$target"             TF_VAR_alert_emails="$alert_emails"             TF_VAR_production_runtime_profile="$runtime_profile"             TF_VAR_production_marketplace_served="$marketplace_served"             TF_VAR_production_marketplace_public_enabled="$marketplace_public"             TF_VAR_observability_otlp_headers=plan-only-placeholder               terraform -chdir="$root" plan -lock=false -out="${environment}-platform.tfplan"
-            terraform -chdir="$root" show -no-color "${environment}-platform.tfplan"               > "$artifact_root/${environment}-platform-plan.txt"
-            terraform -chdir="$root" show -json "${environment}-platform.tfplan"               > "$plan_json"
-            node scripts/terraform-plan-inspection.mjs list-destructive-changes               "$plan_json"               > "$artifact_root/${environment}-platform-delete-set.txt"
-            test "$(cat "$artifact_root/${environment}-platform-delete-set.txt")" = "$expected_delete"
-            node scripts/terraform-plan-inspection.mjs fingerprint-destructive-changes               "$plan_json"               > "$artifact_root/${environment}-platform-fingerprint.txt"
-            test "$(cat "$artifact_root/${environment}-platform-fingerprint.txt")" = "$expected_fingerprint"
-            rm -f "$state_file" "$plan_json" "$root/${environment}-platform.tfplan"
-          done
-
-      - name: Summarize and upload decommission plans
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        run: |
-          {
-            echo '## App Platform decommission live plans'
-            echo
-            echo "- Production approval delete-set: \`digitalocean_app.platform\` (\`landing/production.tfstate\`)"
-            echo "- Production fingerprint: \`sha256:6eefaf301867bc08a35bbca0e5b9a68874eaabd2c0970239f2b30e15212cdf29\`"
-            echo "- Production plan also removes two inert \`terraform_data\` cutover markers, which the approval contract intentionally excludes:"
-            echo "  - \`terraform_data.production_app_platform_parking_preparation[0]\`"
-            echo "  - \`terraform_data.production_serving_dns_ttl_preparation[0]\`"
-            echo "- Staging delete-set: \`digitalocean_app.platform\` (\`landing/staging.tfstate\`)"
-            echo '- Retained diagnostic DNS delete-set: empty'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        env:
-          TF_VAR_digitalocean_token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          TF_VAR_spaces_access_id: ${{ secrets.SPACES_ACCESS_ID }}
-          TF_VAR_spaces_secret_key: ${{ secrets.SPACES_SECRET_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-        with:
-          name: app-platform-decommission-live-plans
-          path: artifacts/decommission-live-plans/*.txt
-          if-no-files-found: error
-          retention-days: 30
-
   resolve-release:
     name: Resolve Release
     runs-on: ubuntu-latest
@@ -316,7 +132,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       (inputs.staging_recovery_only == true ||
        inputs.staging_recovery_image_digests != '' ||
-       (inputs.decommission_plan_only != true && inputs.reconcile_marker_only != true))
+       inputs.reconcile_marker_only != true)
     permissions:
       actions: read
       checks: read
@@ -346,7 +162,7 @@ jobs:
           DISPATCH_SOURCE: ${{ inputs.dispatch_source }}
           RELEASE_REF: ${{ inputs.release_ref }}
           FORCE_DEPLOY: ${{ inputs.force_deploy == true && 'true' || 'false' }}
-          CONFLICTING_MODE: ${{ (inputs.force_restore_point == true || inputs.recovery_reason != '' || inputs.emergency_release == true || inputs.emergency_reference != '' || inputs.reconcile_marker_only == true || inputs.marker_source_run_id != '' || inputs.marker_source_attempt != '' || inputs.decommission_plan_only == true || inputs.catalog_provider_send_window_enabled == true || inputs.agent_grant_revocation_activation != 'none') && 'true' || 'false' }}
+          CONFLICTING_MODE: ${{ (inputs.force_restore_point == true || inputs.recovery_reason != '' || inputs.emergency_release == true || inputs.emergency_reference != '' || inputs.reconcile_marker_only == true || inputs.marker_source_run_id != '' || inputs.marker_source_attempt != '' || inputs.catalog_provider_send_window_enabled == true || inputs.agent_grant_revocation_activation != 'none') && 'true' || 'false' }}
         run: |
           set -euo pipefail
           if [[ "$STAGING_RECOVERY_ONLY" != true ||
@@ -528,7 +344,7 @@ jobs:
     name: Reconcile Production Marker Only
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.event_name == 'workflow_dispatch' && inputs.reconcile_marker_only == true && inputs.decommission_plan_only != true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''
+    if: github.event_name == 'workflow_dispatch' && inputs.reconcile_marker_only == true && inputs.staging_recovery_only != true && inputs.staging_recovery_image_digests == ''
     environment: production
     concurrency:
       group: platform-deploy-production
@@ -569,7 +385,6 @@ jobs:
           RECOVERY_REASON: ${{ inputs.recovery_reason }}
           EMERGENCY_RELEASE: ${{ inputs.emergency_release == true && 'true' || 'false' }}
           EMERGENCY_REFERENCE: ${{ inputs.emergency_reference }}
-          DECOMMISSION_PLAN_ONLY: ${{ inputs.decommission_plan_only == true && 'true' || 'false' }}
           MARKER_RECOVERY_REASON: ${{ inputs.reason }}
           CIRCUIT_ISSUE_NUMBER: ${{ inputs.circuit_issue_number }}
           CIRCUIT_REASON: ${{ inputs.circuit_reason }}
@@ -580,7 +395,7 @@ jobs:
           [ "$RELEASE_REF" = main ] || { echo "marker-only recovery requires release_ref=main" >&2; exit 1; }
           [ -z "$DISPATCH_RUN_ID" ] && [ -z "$DISPATCH_ATTEMPT" ] || { echo "marker-only recovery rejects ordinary dispatch provenance" >&2; exit 1; }
           [ "$FORCE_DEPLOY" = false ] && [ "$AGENT_GRANT_REVOCATION_ACTIVATION" = none ] && [ "$CATALOG_PROVIDER_SEND_WINDOW_ENABLED" = false ] || { echo "marker-only recovery rejects deploy activation inputs" >&2; exit 1; }
-          [ "$FORCE_RESTORE_POINT" = false ] && [ -z "$RECOVERY_REASON" ] && [ "$EMERGENCY_RELEASE" = false ] && [ -z "$EMERGENCY_REFERENCE" ] && [ "$DECOMMISSION_PLAN_ONLY" = false ] || { echo "marker-only recovery rejects rollout and emergency inputs" >&2; exit 1; }
+          [ "$FORCE_RESTORE_POINT" = false ] && [ -z "$RECOVERY_REASON" ] && [ "$EMERGENCY_RELEASE" = false ] && [ -z "$EMERGENCY_REFERENCE" ] || { echo "marker-only recovery rejects rollout and emergency inputs" >&2; exit 1; }
           [ -z "$CIRCUIT_ISSUE_NUMBER" ] && [ -z "$CIRCUIT_REASON" ] || { echo "marker-only recovery rejects circuit inputs" >&2; exit 1; }
           [ -n "$MARKER_RECOVERY_REASON" ] || { echo "marker-only recovery requires an audited reason" >&2; exit 1; }
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3

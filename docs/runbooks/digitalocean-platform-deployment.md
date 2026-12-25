@@ -102,13 +102,11 @@ When a platform apply fails or is cancelled and Terraform leaves an `errored.tfs
 
 Durable resources use `prevent_destroy`. A deliberate rebuild requires owner confirmation and a temporary source edit locally; never commit a disabled guard. Production replacement requires its own incident or migration plan.
 
-## Retired Compute Decommission (#4055)
+## Destructive Change Approval
 
-The removed DigitalOcean App Platform resources remain in remote state until an approved Terraform apply destroys them. The workflow-dispatch `decommission_plan_only` path performs exact live read-only plans for both `landing/staging.tfstate` and `landing/production.tfstate`; it contains no apply step.
+The App Platform applications were destroyed in staging and production on 2026-07-19 under [#4055 App Platform decommission + Terraform/module cleanup](https://github.com/chase-sets/chase-sets/issues/4055). No removal is pending, and **Platform Deploy** no longer has a plan-only mode for one.
 
-Production deletion is allowed only when `.github/deployment/production-destructive-change-approved.md` contains the exact current plan fingerprint and address list. The format has no pending state, so the file must remain absent until the owner posts the matching approval. Never reuse the #4053 DNS-detachment fingerprint, never use `terraform state rm`, and never enqueue the decommission PR before approval.
-
-The parked hostname is retired with the production application by the provider. Live DOKS A records retain their existing Terraform resource addresses, so the expected plan has no DNS delete/recreate transition.
+The staging, production and pull request plans refuse a destructive change unless `.github/deployment/production-destructive-change-approved.md` contains the exact current plan fingerprint and address list. While that file exists, a mismatch prints the expected fingerprint. The format has no pending state, so write a new approval only after the owner has posted it. Never reuse an earlier fingerprint, never use `terraform state rm`, and never enqueue the pull request that removes a resource before approval.
 
 ## Terraform Errored State Recovery
 

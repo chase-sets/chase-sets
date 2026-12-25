@@ -1054,6 +1054,32 @@ function applyErroredStateStorage(grants) {
   return current;
 }
 
+// The retired App Platform was destroyed under #4055, so its plan-only job leaves with all of its grants. Each step
+// carried the Spaces credentials twice, once for Terraform variables and once for the state backend.
+function removeRetiredAppPlatformPlan(grants) {
+  const retired = (record) => record.file === workflowPath && record.jobId === "decommission-live-plan";
+  const removals = [
+    "name:Plan retained diagnostic DNS state#5",
+    "name:Plan retired staging and production applications#6",
+    "name:Summarize and upload decommission plans#7",
+    "uses:actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10",
+    `uses:${uploadArtifact}`,
+    "uses:hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e",
+  ].flatMap((stepAnchor) =>
+    ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY", "SPACES_SECRET_KEY"].map(
+      (secretName) => ({
+        file: workflowPath,
+        jobId: "decommission-live-plan",
+        stepAnchor,
+        secretName,
+        purpose: "terraform-infra",
+      }),
+    ),
+  );
+  expect(multiset(grants.filter(retired))).toEqual(multiset(removals));
+  return grants.filter((record) => !retired(record));
+}
+
 function movePreviewCleanupWorker(record) {
   if (record.file !== ".github/workflows/platform-preview-cleanup.yml" || record.jobId !== "destroy-preview") {
     return record;
@@ -1629,7 +1655,7 @@ describe("managed Postgres authority source generator", () => {
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
     );
-    expected.grants = applyErroredStateStorage(removeDeploymentBuilders(expected.grants))
+    expected.grants = removeRetiredAppPlatformPlan(applyErroredStateStorage(removeDeploymentBuilders(expected.grants)))
       .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
       .map(moveReviewedPreviewCleanupAnchors);
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.

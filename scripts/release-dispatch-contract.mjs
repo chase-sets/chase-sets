@@ -11,7 +11,6 @@ const FULL_RELEASE_JOBS = new Set([
   "Preflight Deployment Contract (production)",
   "Reconcile Managed Postgres CA (production)",
   "Reconcile Production Marker Only",
-  "App Platform Decommission Live Plans",
   "Deploy Production",
   "Dispatch Ephemeral Verification",
   "Notify Production Deploy Incident",
