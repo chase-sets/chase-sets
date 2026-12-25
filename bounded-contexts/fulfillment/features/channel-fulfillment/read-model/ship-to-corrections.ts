@@ -253,7 +253,7 @@ export async function changeShipToCorrection(
     const held = await db.query(
       `SELECT 1 FROM fulfillment_postage_label_operations
        WHERE subject_kind = 'channel-fulfillment-record' AND subject_id = $1
-         AND operation_kind = 'purchase-usps-label' AND target_key = $2
+         AND operation_kind = 'purchase-usps-label' AND (target_key = $2 OR starts_with(target_key, $2 || ':another:'))
          AND status IN ('reserved', 'invoking', 'ambiguous', 'provider-succeeded', 'effect-applied')
        LIMIT 1`,
       [input.recordId, input.targetKey],

@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import type { FulfillmentApiEnv } from "../../../api";
-import { weighedOunces } from "../domain/postage";
+import { anotherLabelReasons, weighedOunces, type AnotherLabelReason } from "../domain/postage";
 import { correctedShipTo } from "../domain/ship-to";
 import { t } from "../ui/localization/translator";
 import { labelSheetPartPackages, labelSheetSizes, type LabelSheetSize } from "./label-sheets";
@@ -58,6 +58,21 @@ function weightsOf(value: unknown): value is Record<string, number> | undefined 
     entries.length <= maxPostageOrders &&
     entries.every(([id, ounces]) => recordId.test(id) && typeof ounces === "number" && weighedOunces(ounces) === ounces)
   );
+}
+
+/**
+ * Another label for an order that has one: absent, or exactly why it is bought. It is for the one
+ * order selected, on its own, so it takes no orders to ship apart.
+ */
+function anotherOf(input: Record<string, unknown>): Readonly<{ reason: AnotherLabelReason }> | null | undefined {
+  const value = input.another;
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { reason, ...rest } = value as Record<string, unknown>;
+  if (Object.keys(rest).length || !anotherLabelReasons.includes(reason as AnotherLabelReason)) return null;
+  const { recordIds: ids, separate } = input as { recordIds?: unknown[]; separate?: unknown[] };
+  if (ids?.length !== 1 || separate?.length) return null;
+  return { reason: reason as AnotherLabelReason };
 }
 
 /** A body with exactly `keys`, plus any of `optional` when sent: `separate` and `weights` by default. */
@@ -235,9 +250,15 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
     // A review keeps the rates it gets, as the seller who asked, so it runs in their own context.
     const scope = writer(c);
     if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
-    const input = selection(await c.req.json().catch(() => null), ["recordIds"], ["separate", "weights", "attempt"]);
+    const input = selection(
+      await c.req.json().catch(() => null),
+      ["recordIds"],
+      ["separate", "weights", "attempt", "another"],
+    );
+    const another = input && anotherOf(input);
     if (
       !input ||
+      another === null ||
       !recordIds(input.recordIds) ||
       !separateIds(input.separate) ||
       !weightsOf(input.weights) ||
@@ -251,6 +272,7 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       input.separate ?? [],
       input.weights ?? {},
       input.attempt as string | undefined,
+      another ?? undefined,
     );
     if ("error" in result) return failure(c, result.error);
     return c.json(result);
@@ -260,9 +282,15 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       return c.json({ error: { code: "authorization_forbidden" } }, 403);
     const scope = writer(c);
     if (!scope) return c.json({ error: { code: "authorization_forbidden" } }, 403);
-    const input = selection(await c.req.json().catch(() => null), ["recordIds", "attempt", "digest"]);
+    const input = selection(
+      await c.req.json().catch(() => null),
+      ["recordIds", "attempt", "digest"],
+      ["separate", "weights", "another"],
+    );
+    const another = input && anotherOf(input);
     if (
       !input ||
+      another === null ||
       !recordIds(input.recordIds) ||
       !separateIds(input.separate) ||
       !weightsOf(input.weights) ||
@@ -278,6 +306,7 @@ export function createChannelPostageRoutes(postage: Postage | undefined) {
       digest: input.digest,
       separate: input.separate ?? [],
       weights: input.weights ?? {},
+      ...(another ? { another } : {}),
     });
     if ("error" in result) return failure(c, result.error, "preview" in result ? { preview: result.preview } : {});
     return c.json(result);

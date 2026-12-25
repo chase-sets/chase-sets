@@ -30,9 +30,12 @@ import {
 } from "../../shipments/read-model/postage-operation-authority";
 import {
   addressKey,
+  anotherPackageId,
+  anotherPurchaseTarget,
   channelLabelPlan,
   combineKey,
   combinedOrder,
+  holdsLabelTarget,
   labelVoid,
   packageKeyDigest,
   packageState,
@@ -40,8 +43,11 @@ import {
   postageDigest,
   purchaseTarget,
   shipmentInputs,
+  standingLabelsBasis,
   verifiedUsdCents,
   weighedPlan,
+  type AnotherLabelIntent,
+  type AnotherLabelReason,
   type ChannelLabelPlan,
   type ChannelPostageService,
   type LabelVoid,
@@ -68,6 +74,7 @@ import {
   type LabelSheetSize,
 } from "./label-sheets";
 import type {
+  AnotherLabelBlock,
   ChannelAddressPort,
   ChannelLabelFunding,
   ChannelShipToView,
@@ -208,6 +215,11 @@ type FrozenBatchPackage = Readonly<{
   weightOunces?: number;
   /** The weight is what the seller's scale read, so the label is bought at it rather than the plan's. */
   weighed?: true;
+  /**
+   * The package another label ships as. Absent for an order's first label, whose package is named
+   * by the order: each further label is a package of its own.
+   */
+  packageId?: string;
 }>;
 type FrozenBatch = Readonly<{
   batch: string;
@@ -224,6 +236,11 @@ type FrozenBatch = Readonly<{
    * for other funding, where every package is covered.
    */
   covered?: number;
+  /**
+   * The seller confirmed this batch as another label for an order that had one: why, and which
+   * labels the order had then. Its one package is that label.
+   */
+  another?: AnotherLabelIntent;
 }>;
 type StoredRequest = ReturnType<typeof storedRequest>;
 /**
@@ -270,6 +287,15 @@ const confirmedType = "fulfillment.channel-postage-batch.confirmed";
 const confirmedInPartsType = "fulfillment.channel-postage-batch.confirmed-in-parts";
 /** The rest of a confirmation too large for one event, recorded with its first in the same append. */
 const confirmedPartType = "fulfillment.channel-postage-batch.confirmed-part";
+/**
+ * The confirmation of another label for an order that has one. It is deliberately not `confirmed`:
+ * an API from before another labels finds no confirmation in the stream, so it neither shows nor
+ * buys it, and it cannot confirm the batch again because the stream already exists. That API would
+ * otherwise buy it as the order's first label.
+ */
+const confirmedAnotherType = "fulfillment.channel-postage-batch.confirmed-another";
+/** The first event of any confirmation. */
+const confirmationTypes: readonly string[] = [confirmedType, confirmedInPartsType, confirmedAnotherType];
 const maxPayloadBytes = 60 * 1024;
 /**
  * The most orders a single-event confirmation records: what an API before confirmations in parts
@@ -312,6 +338,8 @@ type ConfirmationPart = Readonly<{
  */
 function confirmationEvents(batch: FrozenBatch) {
   const legacy = { ...batch, packages: batch.packages.map(storedPackage) };
+  // Another label is one package, so its confirmation is always one event.
+  if (batch.another) return [{ eventType: confirmedAnotherType, payload: legacy }];
   if (
     batch.recordIds.length <= legacyConfirmationOrders &&
     Buffer.byteLength(JSON.stringify(legacy)) <= maxPayloadBytes
@@ -528,6 +556,33 @@ const shipToBlockText: Record<ShipToBlock, readonly [string, string]> = {
   ],
 };
 
+const anotherBlockText: Record<AnotherLabelBlock, readonly [string, string]> = {
+  none: [
+    "fulfillment.features.channelFulfillment.postage.anotherNone",
+    "fulfillment.features.channelFulfillment.postage.anotherNoneAction",
+  ],
+  busy: [
+    "fulfillment.features.channelFulfillment.postage.anotherBusy",
+    "fulfillment.features.channelFulfillment.postage.anotherBusyAction",
+  ],
+  voiding: [
+    "fulfillment.features.channelFulfillment.postage.anotherVoiding",
+    "fulfillment.features.channelFulfillment.postage.anotherVoidingAction",
+  ],
+  shared: [
+    "fulfillment.features.channelFulfillment.postage.anotherShared",
+    "fulfillment.features.channelFulfillment.postage.anotherSharedAction",
+  ],
+  several: [
+    "fulfillment.features.channelFulfillment.postage.anotherSeveral",
+    "fulfillment.features.channelFulfillment.postage.anotherSeveralAction",
+  ],
+  shipped: [
+    "fulfillment.features.channelFulfillment.postage.anotherShipped",
+    "fulfillment.features.channelFulfillment.postage.anotherShippedAction",
+  ],
+};
+
 const voidText: Record<LabelVoid, string> = {
   asking: "fulfillment.features.channelFulfillment.postage.voidAsking",
   refused: "fulfillment.features.channelFulfillment.postage.voidRefused",
@@ -589,7 +644,30 @@ function view(pkg: FrozenBatchPackage): PostagePackageView {
     labelSize: labelSheetSize(pkg.mailpiece),
     ...(pkg.weightOunces !== undefined ? { weightOunces: pkg.weightOunces } : {}),
     weighed: pkg.weighed === true,
+    ...(pkg.packageId ? { packageId: pkg.packageId } : {}),
   };
+}
+
+/**
+ * What the seller is told before they confirm another label: that it is a new purchase, what the
+ * marketplace is sent for it, and how often the buyer hears. The channel contracts add a tracking
+ * number to an order and never take one back: TCGplayer keeps every number sent, eBay takes one
+ * shipment per number, and only a TCGplayer order gets a shipping message from here, once.
+ */
+function anotherNotes(record: ChannelFulfillmentRecordSnapshot, reason: AnotherLabelReason, mailpiece: string) {
+  const said = words(record);
+  const key = (name: string) => `fulfillment.features.channelFulfillment.postage.${name}`;
+  const replacement = reason === "replacement";
+  const ebay = record.providerKey === "ebay";
+  return [
+    t(key(replacement ? "anotherNewReplacement" : "anotherNewBox"), said),
+    t(
+      key(mailpiece === "letter" ? "anotherLetter" : replacement ? "anotherTrackingReplacement" : "anotherTrackingBox"),
+      said,
+    ),
+    ...(mailpiece !== "letter" && !replacement && ebay ? [t(key("anotherTrackingEbay"), said)] : []),
+    ...(ebay ? [] : [t(key(replacement ? "anotherMessageReplacement" : "anotherMessageBox"), said)]),
+  ];
 }
 
 /** The order and its channel, as the seller reads them in a sentence. */
@@ -625,9 +703,12 @@ function blocked(entry: ChannelRecordEntry, code: ShipToBlock) {
   return { code, reason: t(reason, words(entry.record)), nextAction: t(nextAction, words(entry.record)) };
 }
 
-function storedRequest(batch: string, pkg: FrozenBatchPackage, plan: ChannelLabelPlan) {
+function storedRequest(batch: string, pkg: FrozenBatchPackage, plan: ChannelLabelPlan, another?: AnotherLabelIntent) {
   // Everything that decides the price, without the addresses: those stay on the private record.
   return {
+    // Another label says why it was bought, the label it replaces and the package it ships as.
+    ...(another ? { another: another.reason, ...(another.replaces ? { replaces: another.replaces } : {}) } : {}),
+    ...(pkg.packageId ? { packageId: pkg.packageId } : {}),
     batch,
     subjectKind: "channel-fulfillment-record",
     subjectId: pkg.recordId,
@@ -753,13 +834,50 @@ export function createChannelPostage(deps: Deps) {
     const found = new Map<string, PostageOperationAuthority>();
     if (!recordIds.length) return found;
     for (let operation of await operations.active({ sellerAccountId, subjectIds: recordIds })) {
-      if (operation.target_key !== purchaseTarget(operation.subject_id, mode())) continue;
+      // Another label holds its order as its first label does.
+      if (!holdsLabelTarget(operation.target_key, operation.subject_id, mode())) continue;
       // A combined order's fence holds its label only while its package's purchase does.
       if (operation.status === "reserved" && (operation.request_json as Partial<MemberRequest> | null)?.combinedInto)
         operation = await follow(operation, await leadOf(operation));
-      if (operation.status !== "failed-safe") found.set(operation.subject_id, operation);
+      if (operation.status === "failed-safe") continue;
+      // An order with more than one purchase is told by the one that is not settled yet.
+      const known = found.get(operation.subject_id);
+      if (!known || known.status === "effect-applied") found.set(operation.subject_id, operation);
     }
     return found;
+  }
+
+  /**
+   * The labels an order has in this mode, named as one value (`basis`), and why another cannot be
+   * bought beside them now: it has none, a purchase for it is not settled, one of its labels is
+   * shared with other orders, or the carrier has not answered a void. `except` leaves out the
+   * purchase that asks.
+   */
+  async function labelsOf(sellerAccountId: string, recordId: string, except?: string) {
+    const held: PostageOperationAuthority[] = [];
+    for (let operation of await operations.active({ sellerAccountId, subjectIds: [recordId] })) {
+      if (operation.operation_id === except || !holdsLabelTarget(operation.target_key, recordId, mode())) continue;
+      if (operation.status === "reserved" && (operation.request_json as Partial<MemberRequest> | null)?.combinedInto)
+        operation = await follow(operation, await leadOf(operation));
+      if (operation.status !== "failed-safe") held.push(operation);
+    }
+    const bought = held.filter((operation) => operation.status === "effect-applied");
+    const shared = bought.some((operation) => {
+      const request = operation.request_json as Partial<MemberRequest & StoredRequest> | null;
+      return Boolean(request?.combinedInto) || (request?.orders?.length ?? 1) > 1;
+    });
+    let block: AnotherLabelBlock | null = null;
+    if (!held.length) block = "none";
+    else if (held.length > bought.length) block = "busy";
+    else if (shared) block = "shared";
+    else {
+      const asked = await voids(
+        sellerAccountId,
+        new Map(bought.map((operation) => [operation.operation_id, operation])),
+      );
+      if ([...asked.values()].includes("asking")) block = "voiding";
+    }
+    return { bought, basis: standingLabelsBasis(bought.map((operation) => operation.operation_id)), block };
   }
 
   /**
@@ -1105,6 +1223,13 @@ export function createChannelPostage(deps: Deps) {
   /**
    * Reviews the selected orders as one batch under `attempt`. Rates come from `rates`; until every
    * package has one, the review says how many do and offers nothing to buy.
+   *
+   * With `another` it reviews one more label for the one order selected, which must have a label
+   * already: that label is what the usual review refuses the order for. It is offered only while
+   * every purchase for the order is settled, none of its labels is shared with other orders and
+   * the carrier is not being asked to take one back. The review names the labels the order has
+   * (`basis`), and a replacement names the one label it replaces, so it is offered only when the
+   * order has exactly one.
    */
   async function review(
     access: PickAccess,
@@ -1113,6 +1238,7 @@ export function createChannelPostage(deps: Deps) {
     separate: readonly string[],
     weights: Readonly<Record<string, number>>,
     attempt: string,
+    another?: Readonly<{ reason: AnotherLabelReason }>,
   ) {
     const recorded = await deps.records(access, recordIds);
     if (!recorded) return { error: "sources_unavailable" } as const;
@@ -1131,7 +1257,50 @@ export function createChannelPostage(deps: Deps) {
     if (!sendersRead || !correctionsRead) return { error: "sources_unavailable" } as const;
     const byId = new Map(entries.map((entry) => [entry.record.channelFulfillmentRecordId, entry]));
     const ordered = recordIds.map((id) => byId.get(id)!);
-    const held = await holding(access.accountId, recordIds);
+    let intent: AnotherLabelIntent | undefined;
+    let labelCount = 0;
+    if (another) {
+      const entry = ordered[0]!;
+      const labels = await labelsOf(access.accountId, entry.record.channelFulfillmentRecordId);
+      labelCount = labels.bought.length;
+      const block: AnotherLabelBlock | null =
+        entry.labeled || entry.dispatched
+          ? "shipped"
+          : (labels.block ?? (another.reason === "replacement" && labelCount > 1 ? "several" : null));
+      if (block) {
+        const [reason, nextAction] = anotherBlockText[block];
+        const unavailable: PostagePreview = {
+          attempt,
+          digest: postageDigest([], `another-${block}`),
+          recordIds: [...recordIds],
+          packages: [],
+          excluded: [],
+          packageCount: 0,
+          totalCents: 0,
+          currency: "USD",
+          byService: [],
+          funding: { kind: (await funding.source(access.accountId)).kind },
+          canBuy: false,
+          blocker: {
+            code: "another-unavailable",
+            reason: t(reason, words(entry.record)),
+            nextAction: t(nextAction, words(entry.record)),
+          },
+          combinedPackageCount: 0,
+          combinedOrderCount: 0,
+          separate: [],
+          another: { reason: another.reason, labelCount, notes: [] },
+        };
+        return { preview: unavailable, frozen: [], covered: 0, another: undefined };
+      }
+      intent = {
+        reason: another.reason,
+        basis: labels.basis,
+        ...(another.reason === "replacement" ? { replaces: labels.bought[0]!.operation_id } : {}),
+      };
+    }
+    // Another label is bought beside the label the usual review refuses the order for.
+    const held = intent ? new Map<string, PostageOperationAuthority>() : await holding(access.accountId, recordIds);
     const excluded: PostageExclusion[] = [];
     const candidates: { entry: ChannelRecordEntry; plan: ChannelLabelPlan }[] = [];
     for (const entry of ordered) {
@@ -1144,10 +1313,11 @@ export function createChannelPostage(deps: Deps) {
         if (onHold.has(id)) excluded.push(exclusion(entry, "on-hold"));
         // The seller corrected this address and the marketplace has since given another: no label
         // is offered to either until they choose.
-        else if (marketChanged.has(id)) excluded.push(exclusion(entry, "address-changed", true));
+        // An address cannot be corrected once the order has a label, so another label says no more.
+        else if (marketChanged.has(id)) excluded.push(exclusion(entry, "address-changed", !intent));
         // The seller's correction was deleted when its time ran out. The marketplace's address is
         // not used in its place: no label is offered until they choose again.
-        else if (lapsed.has(id)) excluded.push(exclusion(entry, "address-expired", true));
+        else if (lapsed.has(id)) excluded.push(exclusion(entry, "address-expired", !intent));
         else if ("excluded" in plan) excluded.push(exclusion(entry, plan.excluded));
         else candidates.push({ entry, plan });
       }
@@ -1220,8 +1390,9 @@ export function createChannelPostage(deps: Deps) {
         combinedOrderCount: 0,
         separate: recordIds.filter((id) => apart.has(id)),
         quoting: { quotedCount, packageCount: units.length },
+        ...(intent ? { another: { reason: intent.reason, labelCount, notes: [] } } : {}),
       };
-      return { preview: quoting, frozen: [], covered: 0 };
+      return { preview: quoting, frozen: [], covered: 0, another: intent };
     }
     const frozen: FrozenBatchPackage[] = [];
     if (!live)
@@ -1231,7 +1402,7 @@ export function createChannelPostage(deps: Deps) {
         if (amountCents === null || amountCents === undefined)
           return void excluded.push(
             ...members.map((entry) =>
-              exclusion(entry, "rate", correctable.has(entry.record.channelFulfillmentRecordId)),
+              exclusion(entry, "rate", !intent && correctable.has(entry.record.channelFulfillmentRecordId)),
             ),
           );
         frozen.push({
@@ -1253,6 +1424,14 @@ export function createChannelPostage(deps: Deps) {
           inputs: keys[index]!,
           weightOunces: plan.request.package.weightOunces,
           ...(weighed ? { weighed } : {}),
+          ...(intent
+            ? {
+                packageId: anotherPackageId(
+                  postageBatchId(access.accountId, attempt),
+                  lead.record.channelFulfillmentRecordId,
+                ),
+              }
+            : {}),
         });
       });
     const combined = frozen.filter((pkg) => pkg.orders.length > 1);
@@ -1306,6 +1485,7 @@ export function createChannelPostage(deps: Deps) {
         frozen,
         source.kind,
         frozen.slice(0, coveredCount).map((pkg) => pkg.recordId),
+        intent,
       ),
       recordIds: [...recordIds],
       // Which orders ship to a corrected address, and which can be corrected, is told with the
@@ -1317,7 +1497,7 @@ export function createChannelPostage(deps: Deps) {
           orders: shown.orders.map((order) => ({
             ...order,
             ...(corrected.has(order.recordId) ? { addressCorrected: true as const } : {}),
-            ...(correctable.has(order.recordId) ? { canCorrectAddress: true as const } : {}),
+            ...(!intent && correctable.has(order.recordId) ? { canCorrectAddress: true as const } : {}),
           })),
         };
       }),
@@ -1346,15 +1526,22 @@ export function createChannelPostage(deps: Deps) {
       combinedPackageCount: combined.length,
       combinedOrderCount: combined.reduce((sum, pkg) => sum + pkg.orders.length, 0),
       separate: recordIds.filter((id) => apart.has(id)),
+      ...(intent
+        ? {
+            another: {
+              reason: intent.reason,
+              labelCount,
+              notes: frozen[0] ? anotherNotes(ordered[0]!.record, intent.reason, frozen[0].mailpiece) : [],
+            },
+          }
+        : {}),
     };
-    return { preview, frozen, covered: coveredCount };
+    return { preview, frozen, covered: coveredCount, another: intent };
   }
 
   async function readBatch(batch: string, access: PickAccess, context: EventStoreContext) {
     const history = await readCompleteStream(store, { streamId: batchPrefix + batch });
-    const confirmed = history.find(
-      (event) => event.eventType === confirmedType || event.eventType === confirmedInPartsType,
-    );
+    const confirmed = history.find((event) => confirmationTypes.includes(event.eventType));
     if (!confirmed) return null;
     // Only the seller who confirmed a batch, in the tenant they confirmed it in, can read or continue it.
     if (confirmed.forAccountId !== access.accountId || confirmed.tenantId !== context.tenantId)
@@ -1632,6 +1819,7 @@ export function createChannelPostage(deps: Deps) {
   ) {
     if (existing?.status === "provider-succeeded") return finishBought(existing, pkg, access);
     if (existing && existing.status !== "reserved") return;
+    const another = batch.another;
     // Once the batch halts, nothing new starts: no reservation, no shipment and no buy. The halt is
     // checked again after every wait below, because another worker may have halted it meanwhile.
     if (halted()) return;
@@ -1642,7 +1830,9 @@ export function createChannelPostage(deps: Deps) {
     const usable = typeof found === "object" ? found.plan : null;
     let operation = existing;
     if (!operation) {
-      const stored = usable ? storedRequest(batch.batch, pkg, usable) : { batch: batch.batch, subjectId: pkg.recordId };
+      const stored = usable
+        ? storedRequest(batch.batch, pkg, usable, another)
+        : { batch: batch.batch, subjectId: pkg.recordId };
       // Any failure to record the reservation throws and stops the whole batch: see work().
       const reservation = await operations.reserve({
         tenantId: pkg.tenantId,
@@ -1651,7 +1841,11 @@ export function createChannelPostage(deps: Deps) {
         subjectId: pkg.recordId,
         keyDigest: packageKeyDigest(batch.batch, pkg.recordId),
         requestHash: createHash("sha256").update(JSON.stringify(stored)).digest("hex"),
-        targetKey: purchaseTarget(pkg.recordId, provider.providerMode),
+        // Another label holds the target of the labels its review showed: of every intent made
+        // while the order has those same labels, one buys and the rest are refused.
+        targetKey: another
+          ? anotherPurchaseTarget(pkg.recordId, provider.providerMode, another.basis)
+          : purchaseTarget(pkg.recordId, provider.providerMode),
         operationKind: "purchase-usps-label",
         providerName: provider.providerName,
         providerMode: provider.providerMode,
@@ -1674,6 +1868,20 @@ export function createChannelPostage(deps: Deps) {
     const close = (closedReason: string) => closeUnbought(claim, pkg, access, closedReason);
     if (claim.closed_reason) return close(claim.closed_reason);
     if (typeof found !== "object" || !usable) return close(found as "order-unavailable" | "order-changed");
+    // Another label is bought only beside the labels its review showed. One given up or bought
+    // since, by anyone, or one the carrier is now asked to take back, is not what the seller
+    // confirmed: nothing is bought and they review again.
+    if (another) {
+      let labels: Awaited<ReturnType<typeof labelsOf>>;
+      try {
+        labels = await labelsOf(access.accountId, pkg.recordId, claim.operation_id);
+      } catch (error) {
+        await yieldClaim();
+        throw error;
+      }
+      if (labels.basis !== another.basis || labels.block) return close("order-changed");
+      if (halted()) return yieldClaim();
+    }
     // Every other order in the package is fenced before anything is bought: while the package's
     // purchase holds, no other label can be bought for any of its orders, here or in another batch.
     for (const order of pkg.orders.slice(1)) {
@@ -1900,6 +2108,16 @@ export function createChannelPostage(deps: Deps) {
       (ready ?? []).filter((entry) => !entry.labeled).map((entry) => entry.record.channelFulfillmentRecordId),
     );
     const voided = await voids(access.accountId, found);
+    // A label a later one replaced: that purchase names it, for as long as the later label stands.
+    const replaced = new Set<string>();
+    const labeled = batch.packages
+      .filter((pkg) => found.get(pkg.recordId)?.status === "effect-applied")
+      .map((pkg) => pkg.recordId);
+    if (labeled.length)
+      for (const other of await operations.active({ sellerAccountId: access.accountId, subjectIds: labeled })) {
+        const replaces = (other.request_json as { replaces?: unknown } | null)?.replaces;
+        if (other.status === "effect-applied" && typeof replaces === "string") replaced.add(replaces);
+      }
     const at = now();
     const paid = paidFor(batch).length;
     const packages: PostageBatchPackage[] = batch.packages.map((pkg, index) => {
@@ -1935,6 +2153,7 @@ export function createChannelPostage(deps: Deps) {
         state,
         ...(reason ? { reason } : {}),
         ...(asked ? { void: asked } : {}),
+        ...(state === "bought" && operation && replaced.has(operation.operation_id) ? { replaced: true as const } : {}),
         ...words,
         ...(label
           ? {
@@ -2007,6 +2226,7 @@ export function createChannelPostage(deps: Deps) {
       done: !count("waiting") && !count("buying"),
       packages,
       notices,
+      ...(batch.another ? { another: { reason: batch.another.reason } } : {}),
     };
   }
 
@@ -2046,7 +2266,8 @@ export function createChannelPostage(deps: Deps) {
     /**
      * Reviews the selected orders. Sending the same review again with its `attempt` continues one
      * still getting rates, and reuses the rates it already has for packages that did not change. An
-     * attempt already confirmed is never reused: the review starts a new one.
+     * attempt already confirmed is never reused: the review starts a new one. With `another` it
+     * reviews one more label for the one order selected, which already has one.
      */
     async preview(
       access: PickAccess,
@@ -2055,11 +2276,13 @@ export function createChannelPostage(deps: Deps) {
       separate: readonly string[] = [],
       weights: Readonly<Record<string, number>> = {},
       attempt?: string,
+      another?: Readonly<{ reason: AnotherLabelReason }>,
     ) {
+      if (another && recordIds.length !== 1) return { error: "selection_unavailable" } as const;
       const confirmed =
         attempt !== undefined &&
         (await readCompleteStream(store, { streamId: batchPrefix + postageBatchId(access.accountId, attempt) })).some(
-          (event) => event.eventType === confirmedType || event.eventType === confirmedInPartsType,
+          (event) => confirmationTypes.includes(event.eventType),
         );
       const result = await review(
         access,
@@ -2068,6 +2291,7 @@ export function createChannelPostage(deps: Deps) {
         separate,
         weights,
         attempt && !confirmed ? attempt : randomUUID(),
+        another,
       );
       return "error" in result ? result : result.preview;
     },
@@ -2109,10 +2333,16 @@ export function createChannelPostage(deps: Deps) {
      * Confirms a reviewed batch once and buys what it can within one request. Sending the same
      * confirmation again continues the same batch: a package already bought, being bought, or
      * whose outcome is unknown is never bought again.
+     *
+     * Another label for an order that has one (`another`) is confirmed the same way and is its own
+     * purchase: its attempt names it, so sending it again returns the same label and never buys
+     * one more. It buys only while the order has the labels its review showed; of every intent
+     * made from that same state, by anyone, one buys.
      */
     async buy(access: PickAccess, context: EventStoreContext, input: PostageConfirmation) {
       if (context.audit.forAccountId !== access.accountId || !deps.provider)
         return { error: "selection_unavailable" } as const;
+      if (input.another && input.recordIds.length !== 1) return { error: "selection_unavailable" } as const;
       const batch = postageBatchId(access.accountId, input.attempt);
       let frozen = await readBatch(batch, access, context);
       if (frozen === "foreign") return { error: "selection_unavailable" } as const;
@@ -2126,6 +2356,7 @@ export function createChannelPostage(deps: Deps) {
           input.separate ?? [],
           input.weights ?? {},
           input.attempt,
+          input.another,
         );
         if ("error" in fresh) return fresh;
         if (fresh.preview.quoting || fresh.preview.digest !== input.digest)
@@ -2141,6 +2372,7 @@ export function createChannelPostage(deps: Deps) {
           currency: fresh.preview.currency,
           packages: fresh.frozen,
           covered: fresh.covered,
+          ...(fresh.another ? { another: fresh.another } : {}),
         };
         // One append records every part, so a confirmation is either whole or not there.
         const events = confirmationEvents(payload);
@@ -2162,7 +2394,9 @@ export function createChannelPostage(deps: Deps) {
       if (
         frozen.digest !== input.digest ||
         frozen.recordIds.length !== input.recordIds.length ||
-        frozen.recordIds.some((id, index) => id !== input.recordIds[index])
+        frozen.recordIds.some((id, index) => id !== input.recordIds[index]) ||
+        // A confirmation sent again may leave the reason out, but never names another.
+        (input.another !== undefined && input.another.reason !== frozen.another?.reason)
       )
         return { error: "selection_unavailable" } as const;
       await work(frozen, { ...access, context });
@@ -2342,7 +2576,7 @@ export function createChannelPostage(deps: Deps) {
       const ordered = recorded.map((entry) => entry.record);
       const cards = await (deps.slipLines?.(access.accountId, ordered) ?? readSlipLines(ordered, access.accountId, {}));
       const packageStates = deps.packageState
-        ? await deps.packageState(frozen.packages.map((pkg) => pkg.recordId))
+        ? await deps.packageState(frozen.packages.map((pkg) => pkg.packageId ?? pkg.recordId))
         : new Map<string, ChannelPackagePage>();
       const slips = await mapLimit([...frozen.packages.entries()], concurrency * 2, async ([index, pkg]) => {
         const bought = state.packages[index]!;
@@ -2380,7 +2614,7 @@ export function createChannelPostage(deps: Deps) {
             : null);
         const records = members.map((member) => member!.record);
         const lead = records[0]!;
-        const stored = packageStates.get(pkg.recordId);
+        const stored = packageStates.get(pkg.packageId ?? pkg.recordId);
         // Packing done under another label of this order says nothing about this package.
         const page = stored && (stored.batchId === frozen.batch || stored.dispatchedAt) ? stored : undefined;
         const purchase = purchases.get(pkg.recordId);
@@ -2388,6 +2622,13 @@ export function createChannelPostage(deps: Deps) {
         const test = bought.providerMode === "test";
         const refused = bought.void === "refused";
         const canVoid = usable && (!bought.void || refused) && purchase !== undefined && refunds(purchase);
+        // Another label is offered from a label that stands alone for one order not yet marked
+        // shipped. The review decides whether it can be bought.
+        const canBuyAnother =
+          usable &&
+          !bought.replaced &&
+          pkg.orders.length === 1 &&
+          !members.some((member) => member!.labeled || member!.dispatched);
         const slip: PackageSlip = {
           number: index + 1,
           shipTo: lead.shipTo && printed(lead.shipTo),
@@ -2401,11 +2642,16 @@ export function createChannelPostage(deps: Deps) {
           ...(bought.labelUrl ? { labelUrl: bought.labelUrl } : {}),
           ...(test ? { testLabel: true } : {}),
           labelSize: labelSheetSize(pkg.mailpiece),
-          packageId: pkg.recordId,
+          recordId: pkg.recordId,
+          packageId: pkg.packageId ?? pkg.recordId,
           packageVersion: stored?.version ?? 0,
           packingState: page?.packing ?? "awaiting-packing",
           shipped: Boolean(page?.dispatchedAt),
-          ...(usable && bought.providerMode === "production" ? { canShip: true } : {}),
+          ...(frozen.another ? { another: frozen.another.reason } : {}),
+          // A label that was replaced does not ship while its replacement stands.
+          ...(bought.replaced && !page?.dispatchedAt ? { replaced: true as const } : {}),
+          ...(canBuyAnother ? { canBuyAnother: true as const } : {}),
+          ...(usable && bought.providerMode === "production" && !bought.replaced ? { canShip: true } : {}),
           ...(canVoid ? { canVoid } : {}),
           // USPS refunds no First-Class letter, and a refusal is final.
           ...(canVoid && !test && (refused || pkg.mailpiece === "letter") ? { voidWithoutRefund: true } : {}),

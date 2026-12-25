@@ -142,6 +142,42 @@ export const channelFulfillmentEnglishTranslations = {
     "Order {order} changed after you reviewed it, so its label was not bought.",
   "fulfillment.features.channelFulfillment.postage.changedAction": "Review again to buy it.",
   "fulfillment.features.channelFulfillment.postage.withOrders": "{order} (with {others})",
+  "fulfillment.features.channelFulfillment.postage.anotherNone": "Order {order} has no label yet.",
+  "fulfillment.features.channelFulfillment.postage.anotherNoneAction":
+    "Buy its first label from your orders ready to ship.",
+  "fulfillment.features.channelFulfillment.postage.anotherBusy":
+    "A label for order {order} is still being bought or checked.",
+  "fulfillment.features.channelFulfillment.postage.anotherBusyAction": "Open that purchase and finish it first.",
+  "fulfillment.features.channelFulfillment.postage.anotherVoiding":
+    "We have not heard back about voiding a label for order {order}.",
+  "fulfillment.features.channelFulfillment.postage.anotherVoidingAction":
+    "Wait for the carrier's answer, then try again.",
+  "fulfillment.features.channelFulfillment.postage.anotherShared":
+    "Order {order} shares its package and label with other orders.",
+  "fulfillment.features.channelFulfillment.postage.anotherSharedAction":
+    "To change its label, void the label and buy a new one for its orders.",
+  "fulfillment.features.channelFulfillment.postage.anotherSeveral":
+    "Order {order} has more than one label, so a new one can't replace just one of them.",
+  "fulfillment.features.channelFulfillment.postage.anotherSeveralAction":
+    "Void the label you don't need, or buy this one as a label for another box.",
+  "fulfillment.features.channelFulfillment.postage.anotherShipped": "Order {order} is already marked shipped.",
+  "fulfillment.features.channelFulfillment.postage.anotherShippedAction":
+    "Another label can only be bought before the order is marked shipped.",
+  "fulfillment.features.channelFulfillment.postage.anotherNewReplacement":
+    "This is a new purchase. The label order {order} already has stays bought until you void it.",
+  "fulfillment.features.channelFulfillment.postage.anotherNewBox":
+    "This is a new purchase. The label order {order} already has stays bought.",
+  "fulfillment.features.channelFulfillment.postage.anotherTrackingReplacement":
+    "{channel} gets only the new label's tracking number, when you mark it shipped.",
+  "fulfillment.features.channelFulfillment.postage.anotherTrackingBox":
+    "{channel} gets the tracking number of each box when you mark that box shipped, and keeps both.",
+  "fulfillment.features.channelFulfillment.postage.anotherTrackingEbay":
+    "If eBay doesn't take the second number, the box's label says so and you can add it on eBay.",
+  "fulfillment.features.channelFulfillment.postage.anotherLetter":
+    "This label is for a letter, which has no tracking number. {channel} is told the order shipped when you mark it shipped.",
+  "fulfillment.features.channelFulfillment.postage.anotherMessageReplacement": "The buyer gets one shipping message.",
+  "fulfillment.features.channelFulfillment.postage.anotherMessageBox":
+    "The buyer gets one shipping message, for the first box you mark shipped.",
   "fulfillment.features.channelFulfillment.postage.covers": "Your wallet covered {bought} of {total} labels.",
   "fulfillment.features.channelFulfillment.postage.coversAction": "Review the rest when your wallet covers them.",
   "fulfillment.features.channelFulfillment.postage.sheetUnavailable":

@@ -600,11 +600,13 @@ export async function startChannelLabelVoid(
   );
   const purchase = rows[0];
   if (!purchase) return null;
-  // Read only after the lock is held, so a shipment that committed first is seen.
+  // Read only after the lock is held, so a shipment that committed first is seen. An order's first
+  // label ships as the package the order names; another label for it names its own package.
+  const packageId = (purchase.request_json as { packageId?: unknown } | null)?.packageId;
   const shipped = await db.query(
     `SELECT 1 FROM event_store_events
       WHERE stream_id = $1 AND event_type = 'fulfillment.channel-package.dispatched' LIMIT 1`,
-    [`fulfillment.channel-package-${purchase.subject_id}`],
+    [`fulfillment.channel-package-${typeof packageId === "string" ? packageId : purchase.subject_id}`],
   );
   if (shipped.rows.length) return null;
   const keyDigest = channelLabelVoidDigest(purchase.operation_id);

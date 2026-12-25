@@ -1,7 +1,13 @@
 import type { ChannelFulfillmentRecordSnapshot } from "@chase-sets/event-core/public-event-payloads";
 import type { EventStoreContext } from "@chase-sets/event-core/storage";
 import type { BoughtPostageLabel, PostageLabelProvider, PostageProviderMode } from "@chase-sets/postage-labels";
-import type { ChannelPostageService, LabelVoid, NotBoughtReason, PackageState } from "../domain/postage";
+import type {
+  AnotherLabelReason,
+  ChannelPostageService,
+  LabelVoid,
+  NotBoughtReason,
+  PackageState,
+} from "../domain/postage";
 import type { LabelSheetSize } from "./label-sheets";
 import type { CardDetails } from "./pick-contract";
 
@@ -74,7 +80,21 @@ export type PostageSelection = Readonly<{
   separate?: readonly string[];
   /** What the seller's scale read for a package, in ounces, by the package's first order. */
   weights?: Readonly<Record<string, number>>;
+  /**
+   * One more label for the one order selected, which already has a label: in place of it
+   * (`replacement`) or for a box more (`second-box`). It is a new purchase the seller confirms on
+   * its own, never a retry of the first.
+   */
+  another?: Readonly<{ reason: AnotherLabelReason }>;
 }>;
+
+/**
+ * Why another label cannot be bought for an order now: it has no label (`none`), a purchase for it
+ * is not settled (`busy`), the carrier has not answered a void (`voiding`), its label is shared
+ * with other orders (`shared`), it has several labels so a replacement would not say which one it
+ * replaces (`several`), or it is already marked shipped (`shipped`).
+ */
+export type AnotherLabelBlock = "none" | "busy" | "voiding" | "shared" | "several" | "shipped";
 export type PostageConfirmation = PostageSelection & Readonly<{ attempt: string; digest: string }>;
 
 export type PostageOrderRef = Readonly<{
@@ -129,6 +149,11 @@ export type PostagePackageView = Readonly<{
    */
   weightOunces?: number;
   weighed: boolean;
+  /**
+   * The package it ships as, when that is not the package its first order names: another label
+   * for an order is a package of its own.
+   */
+  packageId?: string;
 }>;
 
 export type PostageExclusion = Readonly<{
@@ -178,7 +203,17 @@ export type PostagePreview = Readonly<{
   byService: readonly Readonly<{ service: ChannelPostageService; count: number; totalCents: number }>[];
   funding: PostageFunding;
   canBuy: boolean;
-  blocker?: Readonly<{ code: "test-only" | "funding-unavailable" | "nothing"; reason: string; nextAction: string }>;
+  blocker?: Readonly<{
+    code: "test-only" | "funding-unavailable" | "nothing" | "another-unavailable";
+    reason: string;
+    nextAction: string;
+  }>;
+  /**
+   * Present when this reviews another label for an order that has one: why, how many labels the
+   * order has now, and what the seller should know before they confirm, in their words: that it is
+   * a new purchase, what the marketplace is sent for it and how often the buyer hears.
+   */
+  another?: Readonly<{ reason: AnotherLabelReason; labelCount: number; notes: readonly string[] }>;
   /** How many packages hold more than one order, and how many orders they hold together. */
   combinedPackageCount: number;
   combinedOrderCount: number;
@@ -202,6 +237,8 @@ export type PostageBatchPackage = PostagePackageView &
     reason?: NotBoughtReason;
     /** Only once the seller asked for its label to be voided. */
     void?: LabelVoid;
+    /** A later label was bought in its place and still stands: this one does not ship. */
+    replaced?: true;
     message?: string;
     nextAction?: string;
     trackingIdentifier?: string;
@@ -233,6 +270,8 @@ export type PostageBatch = Readonly<{
   packages: readonly PostageBatchPackage[];
   /** One line per kind of problem, in the seller's words. */
   notices: readonly PostageNotice[];
+  /** The batch is another label for an order that had one, and why it was bought. */
+  another?: Readonly<{ reason: AnotherLabelReason }>;
 }>;
 
 /** A recent batch the seller has not finished: labels still to buy, or purchases being checked. */
@@ -343,6 +382,8 @@ export type PackageSlip = Readonly<{
   /** The label was bought in test mode: it is not valid for shipping. */
   testLabel?: true;
   labelSize: LabelSheetSize;
+  /** The package's first order, which names its purchase: what a void or a check of it names. */
+  recordId: string;
   /** The durable package identity and lifecycle version for seller packing actions. */
   packageId?: string;
   packageVersion?: number;
@@ -350,6 +391,15 @@ export type PackageSlip = Readonly<{
   shipped?: boolean;
   /** It has a real label and is not marked shipped yet. */
   canShip?: true;
+  /** It is another label for its order, and why it was bought. */
+  another?: AnotherLabelReason;
+  /** A later label was bought in its place and still stands, so this one cannot be marked shipped. */
+  replaced?: true;
+  /**
+   * Another label can be asked for from here: its label stands, for one order not marked shipped.
+   * The review of that label says whether it can be bought.
+   */
+  canBuyAnother?: true;
   /** Its label can be given up: it is not marked shipped, and no void of it is under way. */
   canVoid?: true;
   /** Giving it up does not return its postage, so the void has to say `withoutRefund`. */
