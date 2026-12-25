@@ -14428,7 +14428,8 @@ const SELLER_LISTINGS: &str = "/api/marketplace/account/listings/";
 /// view missing, `lst_active` is active and ready. `lst_graded` is a draft graded PSA 10, ready
 /// but without its certification number; `lst_graded_saved` is a graded draft with its number
 /// saved; `lst_graded_active` is published with its number. `lst_all` offers everything in stock.
-/// `lst_bare` is a draft with no photos, only the catalog's picture; `lst_bare_active` is on sale so.
+/// `lst_bare` is a draft that needs no photos and has none, only the catalog's picture;
+/// `lst_bare_active` is on sale so.
 fn seller_listing(id: &str) -> Value {
     let draft = id == "lst_draft";
     let photo = |id: &str, order: i64, slot: Value| json!({ "photoId": id, "altText": null, "slotId": slot, "viewKind": slot, "status": "active", "sortOrder": order });
@@ -14503,7 +14504,10 @@ fn seller_listing(id: &str) -> Value {
     if id.starts_with("lst_bare") {
         listing["status"] = json!(if id == "lst_bare" { "draft" } else { "active" });
         listing["evidence"] = json!([]);
-        listing["evidence_readiness"]["publicGallery"] = json!([]);
+        listing["evidence_readiness"] = json!({
+            "ready": true, "requirements": { "requiredSlots": [] }, "nextActions": [], "publicGallery": [],
+            "coverage": { "complete": true, "slots": [], "activePhotoCount": 0, "minimumPhotoCount": 0 },
+        });
     }
     listing["catalog_picture"] = catalog_picture();
     listing
