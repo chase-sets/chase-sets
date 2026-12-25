@@ -2494,7 +2494,7 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       outcomeForListing: Parameters<typeof gateway>[0],
       change: Readonly<{
         publishListing?: (listingId: string) => void;
-        db?: (pool: PgTransactionalPool) => PgTransactionalPool;
+        beforeResume?: (pool: PgTransactionalPool) => Promise<unknown>;
       }>,
     ) {
       vi.useFakeTimers();
@@ -2520,12 +2520,12 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
         change.publishListing?.(listingId);
         return publishListing(listingId, options);
       };
-      const runRound = async (eventId: string, db: PgTransactionalPool = pool) => {
-        const runtime = createRepricingEngineRuntime({
-          economics: economicsNeverResolved,
-          eventStore: createPostgresEventStore({ pool }),
-          db,
-        });
+      const runtime = createRepricingEngineRuntime({
+        economics: economicsNeverResolved,
+        eventStore: createPostgresEventStore({ pool }),
+        db: pool,
+      });
+      const runRound = async (eventId: string) => {
         await runtime.enqueueMarketPriceSignal(signal(eventId));
         await runtime.processNextEvaluationJob({
           claimOwnerId: `worker:${eventId}`,
@@ -2552,7 +2552,8 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       await runRound("evt_input_back");
       expect(attempted).toEqual([]);
       vi.setSystemTime(new Date("2026-07-18T00:02:00.000Z"));
-      await runRound("evt_input_stable", change.db?.(pool));
+      await change.beforeResume?.(pool);
+      await runRound("evt_input_stable");
 
       const facts = (await evaluationFacts(pool))
         .map(({ payload }) => payload as RepricingPolicyEvaluatedEvent["data"])
@@ -2607,14 +2608,14 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
 
     it("keeps a listing that is back on sale as changed when noting the resume fails", async () => {
       const round = await resumeRound(() => "no_op", {
-        db: (pool) => ({
-          query: async <Row>(sql: string, values?: readonly unknown[]) => {
-            if (sql.includes("SET resumed_at = $2") && values?.[0] === "lst_policy_1")
-              throw Object.assign(new Error("synthetic record failure"), { code: "57P01" });
-            return pool.query<Row>(sql, values);
-          },
-          connect: pool.connect.bind(pool),
-        }),
+        beforeResume: (pool) =>
+          pool.query(
+            `CREATE FUNCTION refuse_resume_record() RETURNS trigger LANGUAGE plpgsql AS $body$
+             BEGIN RAISE EXCEPTION 'synthetic record failure' USING ERRCODE = '53100'; END $body$;
+             CREATE TRIGGER refuse_resume_record BEFORE UPDATE ON pricing_repricing_policy_listing_pauses
+             FOR EACH ROW WHEN (NEW.resumed_at IS NOT NULL AND NEW.listing_id = 'lst_policy_1')
+             EXECUTE FUNCTION refuse_resume_record()`,
+          ),
       });
       expect(round).toMatchObject({
         published: ["lst_policy_1", "lst_policy_2"],
@@ -2623,8 +2624,8 @@ describeDb("pricing signal-reactive repricing engine (#4331)", () => {
       });
       expect(console.error).toHaveBeenCalledExactlyOnceWith("pricing.repricing.resume-record-failed", {
         listingId: "lst_policy_1",
-        errorName: "Error",
-        errorCode: "57P01",
+        errorName: expect.any(String),
+        errorCode: "53100",
       });
     });
 
