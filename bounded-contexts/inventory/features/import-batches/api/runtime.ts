@@ -848,11 +848,20 @@ function importRowCreateItemParams(
     totalQuantity: target.totalQuantity,
     acquisitionCostAmount: row.acquisition_cost_amount,
     acquisitionCostCurrencyCode: row.acquisition_cost_currency_code,
-    acquisitionOccurrence: row.acquisition_occurred_at
-      ? { kind: "occurred", occurredAt: row.acquisition_occurred_at, source: "import-supplied" }
-      : { kind: "unknown" },
+    acquisitionOccurrence: importRowAcquisition(row),
     itemIdOverride: itemIdForRow(row.row_id),
   };
+}
+
+/**
+ * When a row's stock was bought. A row that was checked before a date like its own was refused still imports its
+ * stock, without the date: refusing it here would fail every other row of the import too.
+ */
+function importRowAcquisition(row: Pick<InventoryImportCommitInputRow, "acquisition_occurred_at">) {
+  const occurredAt = row.acquisition_occurred_at;
+  return occurredAt && acquisitionDateRefusal(occurredAt, new Date().toISOString()) === null
+    ? ({ kind: "occurred", occurredAt, source: "import-supplied" } as const)
+    : ({ kind: "unknown" } as const);
 }
 
 /** Names the item only when one row adjusts several, each of which needs a key of its own. */
@@ -1269,7 +1278,11 @@ export function createInventoryImportRowValidator(deps: Pick<InventoryImportBatc
     if (acquisitionCostCurrencyValue && !acquisitionCostCurrencyCode) {
       errors.push("acquisitionCostCurrencyCode must be an uppercase three-letter ISO-4217 code.");
     }
-    const acquisitionOccurredAt = optionalAcquisitionOccurredAt(clean(values.acquisitionOccurredAt), errors);
+    // A row that adds no stock never uses its purchase date, so the date can't be a reason to refuse it.
+    const acquisitionOccurredAt =
+      (imported.displayQuantity ?? 1) <= 0
+        ? null
+        : optionalAcquisitionOccurredAt(clean(values.acquisitionOccurredAt), errors);
     // Only a Chase Sets file asks for a draft with the listing fields themselves. A marketplace file always
     // carries a currency column and gets its cap from the quantity, so there a draft needs a price and stock
     // to sell; any other row changes stock only and keeps its price as source evidence.
@@ -1880,13 +1893,7 @@ export function createInventoryImportBatchRuntime(deps: InventoryImportBatchRunt
             ...(quantityDelta > 0
               ? {
                   ...importReceiptCost(row),
-                  acquisitionOccurrence: row.acquisition_occurred_at
-                    ? {
-                        kind: "occurred" as const,
-                        occurredAt: row.acquisition_occurred_at,
-                        source: "import-supplied" as const,
-                      }
-                    : { kind: "unknown" as const },
+                  acquisitionOccurrence: importRowAcquisition(row),
                 }
               : {}),
           },

@@ -391,6 +391,29 @@ describeDb("Import Product review and commit in real storage", () => {
     ]);
   });
 
+  async function acquisitionOccurrences() {
+    const occurrences = await pools.inventory.query<{ occurrence: unknown }>(
+      `SELECT payload->'acquisitionOccurrence' AS occurrence FROM event_store_events
+       WHERE event_type = 'inventory.item.created'`,
+    );
+    return occurrences.rows.map((row) => row.occurrence);
+  }
+
+  it("commits a row stored with a future purchase date without the date", async () => {
+    await seedRows(1, "native-csv");
+    await pools.inventory.query(
+      `UPDATE inventory_import_batch_rows SET status = 'accepted', resolution_status = 'resolved',
+         catalog_item_id = 'cat_active', product_id = 'cat_active::', validation_errors = '[]'::jsonb,
+         acquisition_occurred_at = '9999-01-01T00:00:00Z'`,
+    );
+    const committed = await runtime().commitBatch(
+      { batchId: "batch_legacy", accountId },
+      withInventoryMutationAttempt(context, randomUUID()),
+    );
+    expect(committed.rows[0]).toMatchObject({ status: "committed" });
+    expect(await acquisitionOccurrences()).toEqual([{ kind: "unknown" }]);
+  });
+
   it("reads rows stored with an impossible purchase date and commits their stock without it", async () => {
     await seedRows(3, "native-csv");
     await pools.inventory.query(
@@ -409,11 +432,7 @@ describeDb("Import Product review and commit in real storage", () => {
       withInventoryMutationAttempt(context, randomUUID()),
     );
     expect(committed.rows[0]).toMatchObject({ status: "committed" });
-    const occurrences = await pools.inventory.query<{ occurrence: unknown }>(
-      `SELECT payload->'acquisitionOccurrence' AS occurrence FROM event_store_events
-       WHERE event_type = 'inventory.item.created'`,
-    );
-    expect(occurrences.rows).toEqual([{ occurrence: { kind: "unknown" } }]);
+    expect(await acquisitionOccurrences()).toEqual([{ kind: "unknown" }]);
   });
 
   it("AC-04 bootstraps a valid keyset scan index through an idempotent migration", async () => {

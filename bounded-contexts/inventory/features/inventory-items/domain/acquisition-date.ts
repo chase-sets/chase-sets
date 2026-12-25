@@ -10,6 +10,10 @@ export function acquisitionDateRefusal(occurredAt: string, now: string): string 
   if (new Date(Date.UTC(year!, month! - 1, day)).toISOString().slice(0, 10) !== occurredAt.slice(0, 10)) {
     return "Purchase date isn't a real date. Check the day and month.";
   }
+  // PostgreSQL has no offset of 16 hours or more; JavaScript reads them up to 23:59.
+  if (Number(/[+-](\d{2}):\d{2}$/.exec(occurredAt)?.[1] ?? 0) > 15) {
+    return "Purchase date has a time zone that doesn't exist. Check the end of the date.";
+  }
   if (instant > Date.parse(now)) return "Purchase date is in the future. Check the date.";
   return null;
 }
