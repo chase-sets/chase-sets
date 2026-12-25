@@ -238,6 +238,13 @@ export function createPricingJobRunners({
                   type: "pricing.recommendation-jobs",
                   error,
                 }),
+              onJobFailed: (error, { jobId, action }) =>
+                logger.error("A Pricing recommendation job failed.", {
+                  type: "pricing.recommendation-jobs",
+                  jobId,
+                  action,
+                  error,
+                }),
               signal: lane.runnerContext?.signal,
               throwIfLeaseLost: lane.runnerContext?.throwIfLeaseLost,
             }),
