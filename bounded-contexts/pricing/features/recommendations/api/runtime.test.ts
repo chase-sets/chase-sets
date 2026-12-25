@@ -55,6 +55,18 @@ function createMemoryEventStore() {
   return { store, allEvents };
 }
 
+function readListingAt(
+  prices: Record<string, string>,
+  quantityCap = 1,
+): PricingMarketplaceListingGateway["readListing"] {
+  return async (listingId) => ({
+    priceAmount: prices[listingId] ?? null,
+    priceCurrencyCode: "USD",
+    quantityCap,
+    status: "active",
+  });
+}
+
 function createRuntime(db: PgQueryable) {
   const eventStore = createMemoryEventStore();
   return {
@@ -511,6 +523,7 @@ describe("pricing recommendation runtime", () => {
         items: [{ listingId: "lst_1", outcome: "applied" as const, version: 2 }],
       })),
       createListing: vi.fn(async () => ({ id: "lst_created" })),
+      readListing: readListingAt({ lst_1: "17.99" }),
     };
     const { services, events } = createRuntime(
       queryStub({
@@ -541,7 +554,7 @@ describe("pricing recommendation runtime", () => {
             listingId: "lst_1",
             priceAmount: "17.99",
             priceCurrencyCode: "USD",
-            idempotencyKey: pricingRecommendationAttemptKey("acc_1", "rec_active"),
+            idempotencyKey: pricingRecommendationAttemptKey("acc_1", "job_1", "rec_active"),
           },
         ],
       },
@@ -565,6 +578,7 @@ describe("pricing recommendation runtime", () => {
         ],
       })),
       createListing: vi.fn(async () => ({ id: "lst_created" })),
+      readListing: readListingAt({ lst_1: "17.99", lst_2: "24.99" }),
     };
     const { services, events } = createRuntime(
       queryStub({
@@ -594,13 +608,13 @@ describe("pricing recommendation runtime", () => {
             listingId: "lst_1",
             priceAmount: "17.99",
             priceCurrencyCode: "USD",
-            idempotencyKey: pricingRecommendationAttemptKey("acc_1", "rec_active"),
+            idempotencyKey: pricingRecommendationAttemptKey("acc_1", "job_1", "rec_active"),
           },
           {
             listingId: "lst_2",
             priceAmount: "24.99",
             priceCurrencyCode: "USD",
-            idempotencyKey: pricingRecommendationAttemptKey("acc_1", "rec_active_2"),
+            idempotencyKey: pricingRecommendationAttemptKey("acc_1", "job_1", "rec_active_2"),
           },
         ],
       },
@@ -613,6 +627,7 @@ describe("pricing recommendation runtime", () => {
     const gateway: PricingMarketplaceListingGateway = {
       applyBulkListingPriceUpdates: vi.fn(async () => ({ items: [] })),
       createListing: vi.fn(async () => ({ id: "lst_created" })),
+      readListing: readListingAt({ lst_created: "5.00" }, 3),
     };
     const { services, events } = createRuntime(
       queryStub({
@@ -656,7 +671,7 @@ describe("pricing recommendation runtime", () => {
     expect(gateway.createListing).toHaveBeenCalledWith(
       {
         inventoryItemId: "inv_2",
-        idempotencyKey: pricingRecommendationAttemptKey("acc_1", "rec_create"),
+        idempotencyKey: pricingRecommendationAttemptKey("acc_1", "job_1", "rec_create"),
         priceAmount: "5.00",
         priceCurrencyCode: "USD",
         quantityCap: 3,
@@ -675,6 +690,7 @@ describe("pricing recommendation runtime", () => {
         items: [{ listingId: "lst_1", outcome: "error" as const, version: 0, message: "Fee quote changed." }],
       })),
       createListing: vi.fn(async () => ({ id: "lst_created" })),
+      readListing: readListingAt({ lst_1: "17.99" }),
     };
     const { services, events } = createRuntime(
       queryStub({
@@ -745,6 +761,7 @@ describe("pricing recommendation runtime", () => {
         },
       ),
       createListing: vi.fn(async () => ({ id: "lst_created" })),
+      readListing: readListingAt({ lst_1: "17.99", lst_2: "24.99" }),
     };
     const { services, events } = createRuntime(queryStub(rows));
     for (const recommendation of recommendations) await seedRecommendation(services, recommendation);
@@ -770,7 +787,7 @@ describe("pricing recommendation runtime", () => {
       lst_3: 1,
     });
     expect(new Set(sentKeysByListing.get("lst_2"))).toEqual(
-      new Set([pricingRecommendationAttemptKey("acc_1", "rec_unknown")]),
+      new Set([pricingRecommendationAttemptKey("acc_1", "job_1", "rec_unknown")]),
     );
     expect(batchIds).toEqual([
       pricingRecommendationBatchId("acc_1", "job_1"),
@@ -789,6 +806,7 @@ describe("pricing recommendation runtime", () => {
     const gateway: PricingMarketplaceListingGateway = {
       applyBulkListingPriceUpdates: vi.fn(async () => ({ items: [] })),
       createListing: vi.fn(async () => ({ id: "lst_created" })),
+      readListing: readListingAt({ lst_1: "17.99" }),
     };
     const { services, events } = createRuntime(queryStub({ recommendations: [incompleteRecommendation] }));
     await seedRecommendation(services, incompleteRecommendation);
@@ -816,6 +834,7 @@ describe("pricing recommendation runtime", () => {
         items: [{ listingId: "lst_1", outcome: "applied" as const, version: 2 }],
       })),
       createListing: vi.fn(async () => ({ id: "lst_created" })),
+      readListing: readListingAt({ lst_1: "17.99" }),
     };
     const { services, events } = createRuntime(
       queryStub({

@@ -224,6 +224,10 @@ export function createPricingJobRunners({
                     listing_id: result.listingId,
                   };
                 },
+                readListing: async (listingId) => {
+                  const listing = await marketplace.listings!.loadListingState!(listingId);
+                  return listing.listingId !== null && listing.accountId === accountId ? listing : null;
+                },
               }),
               signal: lane.runnerContext?.signal,
               throwIfLeaseLost: lane.runnerContext?.throwIfLeaseLost,

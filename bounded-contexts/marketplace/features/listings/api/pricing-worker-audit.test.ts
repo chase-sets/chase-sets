@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createInMemoryEventStore } from "@chase-sets/event-core/test-support";
+import { initialMarketplaceListingState } from "../domain/domain";
 import type { MarketplaceListingServices } from "./runtime";
 import {
   createPricingJobRunners,
@@ -12,6 +13,48 @@ import { listingCommandInput } from "../../../support/request-support/listing-at
 import { listingBatchStreamId, lookupListingBatch, runListingBatch } from "./listing-batch";
 
 describe("Pricing worker seller audit composition", () => {
+  it("reads a seller's own listing as Marketplace holds it, and no other", async () => {
+    const owners: Record<string, string | null> = { lst_own: "acc_seller", lst_other: "acc_other", lst_absent: null };
+    const listings: Pick<MarketplaceListingServices, "loadListingState"> = {
+      loadListingState: async (listingId) => ({
+        ...initialMarketplaceListingState,
+        listingId: (owners[listingId] ? listingId : null) as never,
+        accountId: owners[listingId] as never,
+        priceAmount: "9.99",
+        priceCurrencyCode: "USD",
+        quantityCap: 3,
+      }),
+    };
+    const seen: unknown[] = [];
+    const processNext: PricingRecommendationServices["processNextRecommendationJob"] = async (input) => {
+      const gateway = input.marketplaceListingGatewayForAccount("acc_seller");
+      for (const listingId of Object.keys(owners)) seen.push(await gateway.readListing(listingId));
+      return 1;
+    };
+    const runners = createPricingJobRunners({
+      services: {
+        marketplace: { listings },
+        pricing: { recommendations: { processNextRecommendationJob: processNext } },
+      },
+      config: {
+        workerId: "synthetic-worker",
+        leaseTtlMs: 1000,
+        pricingRecommendationJobLaneCount: 1,
+        pricingRecommendationJobWorkflowMaxActiveClaims: 1,
+        pricingRecommendationJobMaxActiveClaimsPerJob: 1,
+        pricingRepricingEvaluationJobLaneCount: 1,
+        pricingRepricingDryRunJobLaneCount: 1,
+      },
+      logger: { info() {}, warn() {}, error() {} },
+    });
+    await runners[0]!.runOnce();
+    expect(seen).toEqual([
+      expect.objectContaining({ priceAmount: "9.99", priceCurrencyCode: "USD", quantityCap: 3 }),
+      null,
+      null,
+    ]);
+  });
+
   it.each(["recommendation", "bulk-reprice", "evaluation"] as const)(
     "replays a seller batch through the real %s gateway",
     async (kind) => {

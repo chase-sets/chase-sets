@@ -2,9 +2,11 @@ import { createHash } from "node:crypto";
 import type {
   MarketplaceApiClient,
   MarketplaceCreateListingInput,
+  MarketplaceListingServices,
 } from "../../../support/request-support/marketplace-listings";
 import { createAggregateCommandHandler } from "@chase-sets/event-core/aggregate-command-handler";
 import { createPassthroughDomainEventCodec } from "@chase-sets/event-core/codec";
+import { readCompleteStream } from "@chase-sets/event-core/complete-stream";
 import type { CommandHandler } from "@chase-sets/event-core/command-handler";
 import type { EventStore } from "@chase-sets/event-core/event-store";
 import { createProjectionHandlerSet, type ProjectionHandlerSet } from "@chase-sets/event-core/projector";
@@ -65,6 +67,11 @@ export type PricingMarketplaceListingOutcome = Readonly<{
   message?: string;
 }>;
 
+export type PricingMarketplaceListing = Pick<
+  Awaited<ReturnType<MarketplaceListingServices["loadListingState"]>>,
+  "priceAmount" | "priceCurrencyCode" | "quantityCap" | "status"
+>;
+
 /**
  * The Marketplace ports `applyRecommendations` drives. Price updates for an
  * account's selected recommendations go through ONE bulk call, part of the
@@ -82,6 +89,8 @@ export type PricingMarketplaceListingGateway = Readonly<{
     body: MarketplaceCreateListingInput,
     options?: Readonly<{ signal?: AbortSignal }>,
   ) => Promise<{ id?: string; listing_id?: string }>;
+  /** The listing as Marketplace holds it now, or null when this seller has no such listing. */
+  readListing: (listingId: string) => Promise<PricingMarketplaceListing | null>;
 }>;
 
 export type RefreshCandidate = Readonly<{
@@ -605,6 +614,28 @@ export function createPricingRecommendationRuntime(
     decide: decidePricingRecommendation,
   });
 
+  /**
+   * The drafts this recommendation has led to, from its own stream because the feed can be behind: how many of its
+   * suggestions were applied, and the listing of the current one if that is applied already.
+   */
+  const readRecommendationDrafts = async (recommendationId: string) => {
+    const history = await readCompleteStream(deps.eventStore, {
+      streamId: `pricing.recommendation-${recommendationId}`,
+      omitPayloadOf: ["pricing.recommendation.proposed", "pricing.recommendation.failed"],
+    });
+    let appliedCount = 0;
+    let currentListingId: string | null = null;
+    for (const event of history) {
+      if (event.eventType === "pricing.recommendation.applied") {
+        appliedCount += 1;
+        currentListingId = String(event.payload.appliedListingId);
+      } else if (event.eventType === "pricing.recommendation.proposed") {
+        currentListingId = null;
+      }
+    }
+    return { appliedCount, currentListingId };
+  };
+
   const refreshRecommendations: PricingRecommendationServices["refreshRecommendations"] = async (
     params,
     context,
@@ -744,8 +775,8 @@ export function createPricingRecommendationRuntime(
 
     if (bulkUpdates.length > 0) {
       jobContext?.throwIfCancelled();
-      // One batch per request plus one target attempt per recommendation: a target whose commit cannot be
-      // established stays proposed, so a retry re-sends only it and its attempt replays any first receipt.
+      // One batch per request, and one target attempt per recommendation in it: a target whose commit cannot be
+      // established stays proposed, so a rerun re-sends only it and its attempt replays any first receipt.
       const bulkResult = await runPricingJobSideEffect(jobContext, (signal) =>
         params.marketplaceListings.applyBulkListingPriceUpdates(
           {
@@ -754,7 +785,7 @@ export function createPricingRecommendationRuntime(
               listingId,
               priceAmount,
               priceCurrencyCode,
-              idempotencyKey: pricingRecommendationAttemptKey(params.accountId, recommendationId),
+              idempotencyKey: pricingRecommendationAttemptKey(params.accountId, params.requestId, recommendationId),
             })),
           },
           { signal },
@@ -804,6 +835,11 @@ export function createPricingRecommendationRuntime(
             throw new Error(outcome?.status === "failed" ? outcome.errorMessage : "Recommendation apply failed.");
           }
           appliedListingId = outcome.appliedListingId;
+          // An attempt that ran before answers from its receipt, whatever the seller did to the listing since.
+          const listing = await params.marketplaceListings.readListing(appliedListingId);
+          if (!listingHasPrice(listing, price, row.current_price_currency_code)) {
+            throw new Error("This price was applied, but the listing's price has changed since.");
+          }
         } else {
           if (!row.inventory_item_id) {
             throw new Error("Recommendation is missing an inventory target.");
@@ -813,20 +849,41 @@ export function createPricingRecommendationRuntime(
           }
           const inventoryItemId = row.inventory_item_id;
           const quantityCap = row.quantity_cap;
-          const created = await runPricingJobSideEffect(jobContext, (signal) =>
-            params.marketplaceListings.createListing(
-              {
-                inventoryItemId,
-                idempotencyKey: pricingRecommendationAttemptKey(params.accountId, row.recommendation_id),
-                priceAmount: price,
-                priceCurrencyCode: row.market_currency,
-                quantityCap,
-                listingIdOverride: listingIdForPricingRecommendation(row.recommendation_id),
-              },
-              { signal },
-            ),
-          );
-          appliedListingId = created.id ?? created.listing_id ?? row.inventory_item_id;
+          const drafts = await readRecommendationDrafts(row.recommendation_id);
+          if (drafts.currentListingId) {
+            appliedListingId = drafts.currentListingId;
+          } else {
+            const created = await runPricingJobSideEffect(jobContext, (signal) =>
+              params.marketplaceListings.createListing(
+                {
+                  inventoryItemId,
+                  idempotencyKey: pricingRecommendationAttemptKey(
+                    params.accountId,
+                    params.requestId,
+                    row.recommendation_id,
+                  ),
+                  priceAmount: price,
+                  priceCurrencyCode: row.market_currency,
+                  quantityCap,
+                  listingIdOverride: listingIdForPricingRecommendation(row.recommendation_id, drafts.appliedCount),
+                },
+                { signal },
+              ),
+            );
+            appliedListingId = created.id ?? created.listing_id ?? row.inventory_item_id;
+          }
+          // Creating under an id that already has a listing answers that listing as it is.
+          const listing = await params.marketplaceListings.readListing(appliedListingId);
+          if (!listing || listing.status === "withdrawn") {
+            throw new Error(
+              "The listing made from this suggestion was withdrawn. To sell this item, create a new listing.",
+            );
+          }
+          if (!listingHasPrice(listing, price, row.market_currency) || listing.quantityCap !== quantityCap) {
+            throw new Error(
+              "This item already has a listing with a different price or quantity. Change that listing instead.",
+            );
+          }
         }
 
         await runPricingJobSideEffect(jobContext, () =>
@@ -1279,17 +1336,35 @@ function pricingRecommendationCommandSnapshot(
   };
 }
 
-function listingIdForPricingRecommendation(recommendationId: string): string {
-  return `lst_pricing_${recommendationId.replace(/[^A-Za-z0-9_]+/g, "_")}`;
+function listingHasPrice(
+  listing: PricingMarketplaceListing | null,
+  priceAmount: string,
+  priceCurrencyCode: string | null,
+): boolean {
+  return (
+    listing !== null &&
+    moneyNumber(listing.priceAmount) === moneyNumber(priceAmount) &&
+    listing.priceCurrencyCode === priceCurrencyCode
+  );
+}
+
+/** One draft per applied suggestion: until one is recorded as applied, every request for it resumes the same draft. */
+function listingIdForPricingRecommendation(recommendationId: string, earlierAppliedCount: number): string {
+  const id = `lst_pricing_${recommendationId.replace(/[^A-Za-z0-9_]+/g, "_")}`;
+  return earlierAppliedCount === 0 ? id : `${id}_${earlierAppliedCount + 1}`;
 }
 
 function pricingAttemptDigest(parts: readonly string[]): string {
   return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 48);
 }
 
-/** One target attempt per recommendation: a resend of the same recommendation replays its first Listing receipt. */
-export function pricingRecommendationAttemptKey(accountId: string, recommendationId: string): string {
-  return `pricing_rec_${pricingAttemptDigest(["pricing-recommendation", accountId, recommendationId])}`;
+/** One target attempt per seller request: a rerun of the request replays its first receipt, a new request is new. */
+export function pricingRecommendationAttemptKey(
+  accountId: string,
+  requestId: string,
+  recommendationId: string,
+): string {
+  return `pricing_rec_${pricingAttemptDigest(["pricing-recommendation-request", accountId, requestId, recommendationId])}`;
 }
 
 /** One batch per seller request: every run of its job returns the targets already settled, and a new request starts over. */

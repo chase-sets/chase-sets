@@ -19,7 +19,9 @@ function createdListingResponse(value: unknown) {
   };
 }
 
-export function createPricingMarketplaceListingGateway(request: Request): PricingMarketplaceListingGateway {
+export function createPricingMarketplaceListingGateway(
+  request: Request,
+): Omit<PricingMarketplaceListingGateway, "readListing"> {
   const marketplaceApi = createMarketplaceRequestApiClient(request);
 
   return {
