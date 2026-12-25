@@ -193,7 +193,7 @@ async fn claim(handler: &mut Handler<'_>) -> Result<Option<Page>, Error> {
     let Some((version, work)) = latest(handler, &stream, seen).await? else {
         return Ok(None);
     };
-    let work = Work::read(work)?;
+    let work = Work::read(work);
     if !work.due(ms) {
         return Ok(None);
     }
@@ -294,8 +294,8 @@ async fn apply(handler: &mut Handler<'_>, page: &Page, id: &str) -> Result<bool,
     };
     // The page was read by Product, and an offer never changes its own.
     if offer.id != id
-        || offer.catalog_item != page.work.catalog_item
-        || offer.product != page.work.product
+        || Some(&offer.catalog_item) != page.work.catalog_item.as_ref()
+        || Some(&offer.product) != page.work.product.as_ref()
     {
         return Err(Error::State);
     }

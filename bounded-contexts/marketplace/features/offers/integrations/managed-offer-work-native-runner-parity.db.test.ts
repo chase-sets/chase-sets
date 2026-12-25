@@ -689,6 +689,12 @@ it.skipIf(!config)(
         await work("wrk_b5", "cat_none");
         await both("b-reaction-first", "work");
         await both("b-recovery-next", "work");
+        // Work that lacks its place takes no offer and is closed, so what waits behind it still runs. A time
+        // that only the database reads is due.
+        await work("wrk_b6", "cat_b", "requested", { afterOfferId: undefined } as never);
+        await both("b-no-place", "work");
+        await work("wrk_b7", "cat_b", "requested", { availableAt: "yesterday" });
+        await both("b-worded-time", "work");
         console.info("b: offers at their price");
 
         // Without a price it can use, an offer is held and says why, once for each
@@ -968,6 +974,8 @@ const RECEIPTS: string[] = [
   "b-projection-behind=ran 0 0 0 | processed 0 | ",
   "b-reaction-first=ran 1 1 1 | processed 0 | claimed; took 0 to none, completed",
   "b-recovery-next=ran 3 3 2 | processed 1 | claimed; off_x 14.00; took 1 to off_x, completed",
+  "b-no-place=ran 1 1 1 | processed 0 | claimed; took 0 to undefined, completed",
+  "b-worded-time=ran 19 19 1 | processed 17 | claimed; took 17 to off_b20, completed",
   "c-unavailable=ran 4 4 3 | processed 2 | claimed; off_c market-price-unavailable; off_c_low market-price-unavailable; took 2 to off_c_low, completed",
   "c-still-unavailable=ran 4 4 1 | processed 2 | claimed; took 2 to off_c_low, completed",
   "c-other-currency=ran 4 4 3 | processed 2 | claimed; off_c market-price-currency-mismatch; off_c_low market-price-currency-mismatch; took 2 to off_c_low, completed",

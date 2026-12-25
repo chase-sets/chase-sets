@@ -33,36 +33,36 @@ pub struct Refused;
 pub struct Work {
     /// That fact's payload, which every later one repeats and changes.
     state: Map<String, Value>,
-    pub catalog_item: String,
-    pub product: String,
-    /// The last offer already taken, or nothing.
-    pub after: String,
+    /// The Product whose offers it takes and the last one already taken, or
+    /// nothing yet. Work that lacks one of the three finds no offer.
+    pub catalog_item: Option<String>,
+    pub product: Option<String>,
+    pub after: Option<String>,
     pub completed: bool,
     available: Option<i64>,
 }
 
 impl Work {
-    pub fn read(payload: Value) -> Result<Self, Refused> {
-        let Value::Object(state) = payload else {
-            return Err(Refused);
+    /// Never refuses a fact: work that could not be claimed would stay first in
+    /// line and keep every other from running.
+    pub fn read(payload: Value) -> Self {
+        let state = match payload {
+            Value::Object(state) => state,
+            _ => Map::new(),
         };
-        let text = |key: &str| {
-            let text = state.get(key).and_then(Value::as_str);
-            text.map(str::to_owned).ok_or(Refused)
+        let text = |key: &str| state.get(key).and_then(Value::as_str).map(str::to_owned);
+        let available = match text("availableAt").map(|at| time::parse(&at)) {
+            Some(Parsed::Ms(ms)) => Some(ms),
+            Some(Parsed::NaN | Parsed::Unknown) | None => None,
         };
-        let available = match time::parse(&text("availableAt")?) {
-            Parsed::Ms(ms) => Some(ms),
-            Parsed::NaN => None,
-            Parsed::Unknown => return Err(Refused),
-        };
-        Ok(Self {
-            catalog_item: text("catalogItemId")?,
-            product: text("productId")?,
-            after: text("afterOfferId")?,
-            completed: text("status")? == "completed",
+        Self {
+            catalog_item: text("catalogItemId"),
+            product: text("productId"),
+            after: text("afterOfferId"),
+            completed: text("status").as_deref() == Some("completed"),
             available,
             state,
-        })
+        }
     }
 
     pub fn due(&self, now: i64) -> bool {
@@ -77,12 +77,19 @@ impl Work {
     /// `marketplace.offer.work-progressed`: the claim took these offers, and the
     /// work goes on after the last of them unless it is complete.
     pub fn progressed(&self, claim: i64, offers: &[String], complete: bool, now: &str) -> Value {
-        self.with(json!({
-            "page": { "claimVersion": claim, "afterOfferId": self.after, "offerIds": offers },
-            "afterOfferId": offers.last().unwrap_or(&self.after),
+        let mut page = json!({ "claimVersion": claim, "offerIds": offers });
+        let mut changes = json!({
             "status": if complete { "completed" } else { "pending" },
             "availableAt": now,
-        }))
+        });
+        if let Some(after) = &self.after {
+            page["afterOfferId"] = json!(after);
+        }
+        if let Some(last) = offers.last() {
+            changes["afterOfferId"] = json!(last);
+        }
+        changes["page"] = page;
+        self.with(changes)
     }
 
     fn with(&self, changes: Value) -> Value {

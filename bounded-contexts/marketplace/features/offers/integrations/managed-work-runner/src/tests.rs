@@ -177,7 +177,7 @@ fn work_is_claimed_for_a_minute_and_goes_on_after_the_last_offer_taken() {
         "catalogItemId": "cat_1", "productId": "cat_1::", "kind": "recovery", "workId": "w",
         "afterOfferId": "", "status": "pending", "availableAt": NOW,
     });
-    let work = Work::read(requested.clone()).unwrap();
+    let work = Work::read(requested.clone());
     assert!(work.due(ms(NOW)));
     assert!(!work.due(ms(NOW) - 1));
     let until = "2026-12-02T10:01:00.000Z";
@@ -201,8 +201,8 @@ fn work_is_claimed_for_a_minute_and_goes_on_after_the_last_offer_taken() {
     assert_eq!(progressed, expected);
 
     // A page with no offer left keeps its place.
-    let next = Work::read(progressed).unwrap();
-    assert_eq!(next.after, "off_2");
+    let next = Work::read(progressed);
+    assert_eq!(next.after.as_deref(), Some("off_2"));
     let done = next.progressed(4, &[], true, later);
     assert_eq!(done["afterOfferId"], "off_2");
     assert_eq!(
@@ -210,33 +210,38 @@ fn work_is_claimed_for_a_minute_and_goes_on_after_the_last_offer_taken() {
         json!({ "claimVersion": 4, "afterOfferId": "off_2", "offerIds": [] })
     );
     assert_eq!(done["status"], "completed");
-    assert!(!Work::read(done).unwrap().due(i64::MAX));
+    assert!(!Work::read(done).due(i64::MAX));
 }
 
 #[test]
-fn work_that_does_not_read_ends_the_pass_and_a_blank_time_is_due() {
+fn work_that_lacks_what_it_needs_is_due_and_closes_without_an_offer() {
     let requested = json!({
-        "catalogItemId": "cat_1", "productId": "p", "afterOfferId": "", "status": "pending",
-        "availableAt": "",
+        "catalogItemId": "cat_1", "productId": "p", "workId": "w", "afterOfferId": "",
+        "status": "pending", "availableAt": NOW,
     });
-    // `Date.parse` of it is NaN, which no comparison finds later than now.
-    assert!(Work::read(requested.clone()).unwrap().due(0));
-    for key in [
-        "catalogItemId",
-        "productId",
-        "afterOfferId",
-        "status",
-        "availableAt",
-    ] {
-        assert!(
-            Work::read(without(requested.clone(), key)).is_err(),
-            "{key}"
+    let later = "2026-12-02T10:00:02.000Z";
+    for key in ["catalogItemId", "productId", "afterOfferId", "status"] {
+        let lacking = without(requested.clone(), key);
+        let work = Work::read(lacking.clone());
+        assert!(work.due(ms(NOW)), "{key}");
+        assert!(!work.due(ms(NOW) - 1), "{key}");
+        let page = json!({ "claimVersion": 2, "afterOfferId": "", "offerIds": [] });
+        let mut expected = with(
+            lacking,
+            json!({ "page": page, "status": "completed", "availableAt": later }),
         );
+        // What the work lacks stays absent, as `undefined` does in JSON.
+        if key == "afterOfferId" {
+            expected["page"] = without(expected["page"].clone(), key);
+        }
+        assert_eq!(work.progressed(2, &[], true, later), expected, "{key}");
     }
-    // One only V8 could tell is refused rather than guessed.
-    let odd = with(requested, json!({ "availableAt": "not a time" }));
-    assert!(Work::read(odd).is_err());
-    assert!(Work::read(json!([])).is_err());
+    // The projection already found it due, so a time that does not read is one.
+    assert!(Work::read(without(requested.clone(), "availableAt")).due(0));
+    for at in ["", "yesterday", "not a time"] {
+        let work = Work::read(with(requested.clone(), json!({ "availableAt": at })));
+        assert!(work.due(0), "{at}");
+    }
 }
 
 #[test]
