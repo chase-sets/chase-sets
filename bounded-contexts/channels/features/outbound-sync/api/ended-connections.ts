@@ -1,4 +1,4 @@
-import { withPgTransaction } from "@chase-sets/event-core-postgres";
+import { withPgTransaction, type PgQueryable } from "@chase-sets/event-core-postgres";
 import type { OutboundSyncRuntimeDependencies } from "../domain/contracts";
 import { endPendingTrackingWriteBacks } from "./tracking-writeback";
 
@@ -10,7 +10,7 @@ export async function endWorkOfDisconnectedConnections(
   deps: Pick<OutboundSyncRuntimeDependencies, "db" | "recordTrackingWriteBackOutcome">,
   at: string,
 ): Promise<number> {
-  return withPgTransaction(deps.db, async (db) => {
+  return withPgTransaction(deps.db, async (db: PgQueryable) => {
     const listings = await db.query(
       `UPDATE channel_outbound_operations AS operation
          SET status='failed',revision=operation.revision+1,terminal_reason='connection-disconnected',terminal_at=$1
