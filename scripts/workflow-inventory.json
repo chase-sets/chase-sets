@@ -10061,8 +10061,8 @@
         {
           "id": "compose-preview-smoke",
           "name": "Compose Boot Smoke",
-          "needs": ["change-scope", "static", "static-source", "typecheck"],
-          "if": "!cancelled() && needs['change-scope'].result == 'success' && needs['change-scope'].outputs.compose_preview_smoke_required == 'true' && (needs['change-scope'].outputs.static_required != 'true' ||\n (needs['static-source'].result == 'success' && needs.static.result == 'success')) &&\n(needs['change-scope'].outputs.typecheck_required != 'true' || needs.typecheck.result == 'success')\n",
+          "needs": ["change-scope"],
+          "if": "needs['change-scope'].result == 'success' && !cancelled() && needs['change-scope'].outputs.compose_preview_smoke_required == 'true'",
           "uses": "./.github/workflows/platform-compose-boot-smoke.yml",
           "runsOn": null,
           "timeoutMinutes": null,
