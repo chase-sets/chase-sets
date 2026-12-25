@@ -18721,7 +18721,9 @@ fn recommendations(stand: &Stand, session: &str, method: &Method, path: &str, bo
     };
     let job = |status: &str| {
         let message = if status == "completed" { "Applied 1 recommendation." } else { "Applying recommendations." };
-        json!({ "jobId": "rjob_1", "status": status, "progress": { "phase": "processing", "completed": 0, "total": 1, "message": message }, "result": null, "errorMessage": null })
+        // Sent with each checkpoint too, before the job is done with the recommendation.
+        let result = json!({ "appliedCount": 1, "failedCount": 0, "unconfirmedRecommendationIds": ["rec_1", "rec_2"] });
+        json!({ "jobId": "rjob_1", "status": status, "progress": { "phase": "processing", "completed": 0, "total": 1, "message": message }, "result": result, "errorMessage": null })
     };
     Some(match (method.as_str(), path) {
         ("GET", "/api/marketplace/account/recommendations") if session == "pricer_empty" => {
@@ -18812,7 +18814,8 @@ async fn recommendations_are_for_a_seller_with_pricing_view_and_their_actions_ne
     assert!(html.contains(r#"value="refresh-recommendations""#) && html.contains(r#"value="apply-recommendations""#));
     assert!(html.contains(r#"name="recommendationId" value="rec_1""#), "a proposed one can be picked");
     assert_eq!(html.matches(r#"name="approvedPrice""#).count(), 1, "{html}");
-    assert!(html.contains(r#"name="approvedPrice" value="rec_1|12.25|USD""#), "with the price it shows: {html}");
+    assert!(html.contains(r#"name="approvedPrice" value="rec_1|12.25|USD|14.00""#), "with the prices it shows: {html}");
+    assert!(!words.contains("couldn't confirm") && !words.contains("couldn&#39;t confirm"), "no job is followed: {words}");
     assert!(
         html.contains(r#"value="rec_2" aria-label="Select recommendation for Pikachu" disabled"#),
         "an applied one cannot: {html}"
@@ -18844,9 +18847,10 @@ async fn an_empty_recommendations_list_uses_the_shared_empty_state_surface() {
 #[tokio::test]
 async fn a_recommendation_job_is_followed_live_and_the_list_is_read_again_once_it_finished() {
     let pilot = Pilot::new().await;
-    // The form carries the price of every row it shows; only a picked one's goes to Pricing.
-    let form = "intent=apply-recommendations&recommendationId=rec_1&approvedPrice=rec_1%7C12.25%7CUSD\
-        &approvedPrice=rec_4%7C3.00%7CUSD&approvedPrice=rec_1";
+    // The form carries the prices of every row it shows; only a picked one's go to Pricing.
+    let form = "intent=apply-recommendations&recommendationId=rec_1&recommendationId=rec_5\
+        &approvedPrice=rec_1%7C12.25%7CUSD%7C14.00&approvedPrice=rec_4%7C3.00%7CUSD%7C2.00\
+        &approvedPrice=rec_5%7C3.00%7CUSD%7C&approvedPrice=rec_1";
     let (status, headers, _) = pilot.send(post(RECS_SCREEN, "pricer", form, false)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
     assert_eq!(headers[header::LOCATION].to_str().unwrap(), "/account/repricing?jobId=rjob_1");
@@ -18862,8 +18866,12 @@ async fn a_recommendation_job_is_followed_live_and_the_list_is_read_again_once_i
     assert_eq!(
         serde_json::from_str::<Value>(&sent.unwrap()).unwrap(),
         json!({
-            "recommendationIds": ["rec_1"],
-            "approvedPrices": [{ "recommendationId": "rec_1", "priceAmount": "12.25", "priceCurrencyCode": "USD" }],
+            "recommendationIds": ["rec_1", "rec_5"],
+            "approvedPrices": [
+                { "recommendationId": "rec_1", "priceAmount": "12.25", "priceCurrencyCode": "USD", "currentPriceAmount": "14.00" },
+                // One whose listing is still to be created.
+                { "recommendationId": "rec_5", "priceAmount": "3.00", "priceCurrencyCode": "USD", "currentPriceAmount": null },
+            ],
         })
     );
 
@@ -18874,6 +18882,7 @@ async fn a_recommendation_job_is_followed_live_and_the_list_is_read_again_once_i
     );
     assert!(html.contains(r#"<noscript data-corten-head><meta http-equiv="refresh" content="2"></noscript>"#));
     assert!(html.contains(r#"value="refresh-recommendations" disabled"#), "the actions are off while it runs");
+    assert!(!html.contains("data-recommendation-unconfirmed"), "it may still be confirmed while the job runs");
 
     // The first event: the notice only; the next (the job finished): the part, read again.
     let events = pilot.events(get("/account/repricing/jobs/rjob_1/live", Some("pricer")), 3).await;
@@ -18895,6 +18904,31 @@ async fn a_recommendation_job_is_followed_live_and_the_list_is_read_again_once_i
         "{part}"
     );
     assert!(!part.contains(r#"value="refresh-recommendations" disabled"#), "the actions are on again");
+    // The one Pricing could not confirm says so in its row. An applied one needs no word.
+    let row = |id: &str| {
+        let at = part.find(&format!(r#"<tr data-recommendation="{id}""#)).unwrap();
+        text(&part[at..at + part[at..].find("</tr>").unwrap()])
+    };
+    let unconfirmed = "We couldn&#39;t confirm this one. Check your listing, then try again.";
+    assert!(row("rec_1").contains(unconfirmed), "{}", row("rec_1"));
+    assert!(!row("rec_2").contains(unconfirmed) && !row("rec_3").contains(unconfirmed), "{part}");
+
+    // Without the prices the page showed, nothing is sent.
+    let applies = || pilot.stand.calls.lock().unwrap().iter().filter(|c| c.path.ends_with("/recommendations/apply")).count();
+    let before = applies();
+    for form in [
+        "intent=apply-recommendations&recommendationId=rec_1",
+        "intent=apply-recommendations&recommendationId=rec_1&approvedPrice=rec_1%7C12.25%7CUSD",
+        "intent=apply-recommendations&recommendationId=rec_1&recommendationId=rec_4&approvedPrice=rec_1%7C12.25%7CUSD%7C14.00",
+    ] {
+        let (status, _, html) = pilot.send(post(RECS_SCREEN, "pricer", form, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{form}");
+        assert!(
+            text(&html).contains("Items without a suggested price can&#39;t be applied. Check the prices, then choose again."),
+            "{form}: {html}"
+        );
+    }
+    assert_eq!(applies(), before);
 
     // Pricing's refusal is drawn with its words; an unknown intent says so; a job not there is none.
     let (status, _, html) = pilot.send(post(RECS_SCREEN, "pricer", "intent=apply-recommendations", false)).await;

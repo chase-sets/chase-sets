@@ -8688,6 +8688,13 @@ pub struct Recommendation {
     pub returned_quantity: u64,
 }
 
+impl Recommendation {
+    /// Applied or dismissed, so there is nothing left to decide.
+    pub fn settled(&self) -> bool {
+        matches!(self.status.as_str(), "applied" | "dismissed")
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Recommendations {
@@ -8704,21 +8711,40 @@ pub struct RecommendationJob {
     #[serde(default)]
     pub progress: BulkRepriceProgress,
     pub error_message: Option<String>,
+    pub result: Option<RecommendationJobResult>,
 }
 
 impl RecommendationJob {
     pub fn finished(&self) -> bool {
         matches!(self.status.as_str(), "completed" | "failed")
     }
+
+    /// Whether the job ended without knowing if it applied this recommendation.
+    pub fn left_unconfirmed(&self, recommendation_id: &str) -> bool {
+        self.finished()
+            && self
+                .result
+                .as_ref()
+                .is_some_and(|result| result.unconfirmed_recommendation_ids.iter().any(|id| id == recommendation_id))
+    }
 }
 
-/// The suggested price the page showed for a recommendation the seller applies.
+/// What a recommendation job has come to so far.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RecommendationJobResult {
+    pub unconfirmed_recommendation_ids: Vec<String>,
+}
+
+/// The prices the page showed for a recommendation the seller applies.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovedPrice {
     pub recommendation_id: String,
     pub price_amount: String,
     pub price_currency_code: String,
+    /// The listing's price; none for a listing still to be created.
+    pub current_price_amount: Option<String>,
 }
 
 /// The recommendations' calls (Pricing's `recommendations` and `recommendation-jobs` routes).

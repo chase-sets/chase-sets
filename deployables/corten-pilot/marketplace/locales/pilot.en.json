@@ -1328,7 +1328,9 @@
     "unknown_setting": "A setting this page can't show yet"
   },
   "recommendations": {
-    "pages": "Recommendation pages"
+    "pages": "Recommendation pages",
+    "prices_needed": "Items without a suggested price can't be applied. Check the prices, then choose again.",
+    "unconfirmed": "We couldn't confirm this one. Check your listing, then try again."
   },
   "health": {
     "intro": "See what a repricing policy does for your listings, then compare it with other pricing goals.",
