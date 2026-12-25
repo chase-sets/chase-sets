@@ -11585,7 +11585,11 @@ fn packing(method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Opti
     }
 }
 
-/// The stand-in command center (`getSellerCommandCenter`): for `shipper`, an exception with its
+/// A title as long as a promotional card's, to wrap on the narrowest phone.
+const LONG_ITEM: &str = "Monkey D. Luffy (Alternate Art) (Manga) - Awakening of the New Era Booster Pack Promotional Card";
+
+/// The stand-in command center (`getSellerCommandCenter`), each shipment named by its first line and
+/// the older of the two in a bucket first: for `shipper`, an exception with its
 /// notes, a shipment ready to dispatch with its tracking, one awaiting its label (`shp_lbl`, a
 /// letter, and `shp_parcel`, a parcel) and one awaiting its package, in the API's bucket order; for `tracker`, nothing needs
 /// them. A read that waits for position 44 is still catching up. Its actions: `shp_rtd`
@@ -11596,11 +11600,19 @@ fn packing(method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Opti
 fn command_center(session: &str, method: &Method, path: &str, headers: &HeaderMap, body: &str) -> Option<Response> {
     let rest = path.strip_prefix(SELLER_SHIPMENTS)?;
     let item = |id: &str, status: &str| {
+        let (title, lines, created) = match id {
+            "shp_ex" => ("Charizard ex", 2, "2026-11-02"),
+            "shp_rtd" => ("Monkey D. Luffy (Alternate Art)", 1, "2026-11-01"),
+            "shp_lbl" => (LONG_ITEM, 3, "2026-10-28"),
+            "shp_parcel" => ("Romance Dawn Booster Box", 1, "2026-10-31"),
+            _ => ("Pikachu", 2, "2026-11-03"),
+        };
         json!({
             "shipmentId": id, "orderId": "ord_1", "displayReference": format!("SHP-{}", id.to_uppercase()),
             "status": status, "labelStatus": "none", "trackingIdentifier": null, "carrierName": null,
             "buyerDisplayName": "Collector Zero", "currentExceptionType": null, "currentExceptionNotes": null,
-            "lineCount": 2, "totalQuantity": 3, "bucket": "", "severity": "normal", "observedAt": "2026-11-02T10:00:00.000Z",
+            "firstItemTitle": title, "lineCount": lines, "totalQuantity": 3, "bucket": "", "severity": "normal",
+            "observedAt": format!("{created}T10:00:00.000Z"),
             "conflicts": [], "plan": sale_plan(id), "attention": {},
         })
     };
@@ -12111,9 +12123,24 @@ async fn the_command_center_draws_the_apis_buckets_in_order_each_shipments_next_
     );
     assert!(ex < rtd && rtd < label && label < pack, "the API's order: {shown}");
     assert!(!shown.contains("awaiting-carrier"), "an empty bucket is not drawn: {shown}");
-    assert!(shown.contains("Shipment SHP-SHP_EX Problem Collector Zero · 3 items"), "{shown}");
+    // Each is named by what is in it; the day it was paid and its reference are under that.
+    assert!(
+        shown.contains(
+            "Charizard ex +1 more Problem Collector Zero · 3 items Paid Nov 2, 2026 · Shipment SHP-SHP_EX Carrier delay"
+        ),
+        "{shown}"
+    );
+    assert!(shown.contains("Monkey D. Luffy (Alternate Art) Ready to send"), "one line has no more: {shown}");
+    assert!(shown.contains(&format!("{LONG_ITEM} +2 more")), "{shown}");
+    // Two or more in a bucket say their order, which is the API's; one alone, or problems, do not.
+    assert!(shown.contains("Needs a label (2) Oldest first"), "{shown}");
+    assert_eq!(shown.matches("Oldest first").count(), 1, "{shown}");
+    assert!(shown.find("Paid Oct 28, 2026").unwrap() < shown.find("Paid Oct 31, 2026").unwrap(), "{shown}");
     assert!(shown.contains("Carrier delay Stuck at the hub."), "the exception and its notes: {shown}");
-    assert!(shown.contains("Tracking 9400TRACK"), "a title is its tracking once it has one: {shown}");
+    assert!(
+        shown.contains("Paid Nov 1, 2026 · Shipment SHP-SHP_RTD Tracking 9400TRACK"),
+        "its tracking once it has one, beside its reference: {shown}"
+    );
     // The next action: dispatch is a form, packing opens the packing page.
     assert!(html.contains(r#"name="intent" value="dispatch">Mark shipped</button>"#), "{html}");
     assert!(html.contains(r#"href="/account/sales/shipments/shp_new/packing">Pack shipment</a>"#), "{html}");
@@ -25506,7 +25533,13 @@ fn support_list_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
         .into_response(),
         ("GET", "purchases" | "sales") if session == "case_unread" => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         ("GET", "purchases") if session == "case_buyer" => Json(json!({ "items": [support_row("buyer")], "total": 1, "count": 1 })).into_response(),
-        ("GET", "sales") if session == "case_seller" => Json(json!({ "items": [support_row("seller")], "total": 1, "count": 1 })).into_response(),
+        ("GET", "sales") if session == "case_seller" => {
+            // Its return ended before it had a label.
+            let mut closed = support_row("seller");
+            closed["support_request_id"] = json!("sup_3");
+            closed["return_shipping"] = json!({ "status": "cancelled", "label_status": "pending", "cost_payer": "seller" });
+            Json(json!({ "items": [support_row("seller"), closed], "total": 2, "count": 2 })).into_response()
+        }
         ("GET", "purchases" | "sales") => Json(json!({ "items": [], "total": 0, "count": 0 })).into_response(),
         ("GET", "orders/ord_two") => order("ord_two", json!([line("ln_1", "Charizard", "25.00"), line("ln_2", "Pikachu", "15.00")]), Value::Null),
         ("GET", "orders/ord_one") => order("ord_one", json!([line("ln_1", "Charizard", "25.00")]), Value::Null),
@@ -25651,6 +25684,8 @@ async fn the_support_page_lists_each_sides_cases_with_their_remedy_and_the_flows
         html.contains("No action is needed right now.") && !html.contains("Open return label"),
         "the label is the buyer's: {html}"
     );
+    assert!(html.contains("No return label") && !html.contains("Creating label"), "none is on its way: {html}");
+    assert_eq!(html.matches("Return postage will be deducted").count(), 1, "nobody pays for a label never made: {html}");
     let (status, _, html) = pilot.send(get(SUPPORT_LIST, Some("case_stranger"))).await;
     assert_eq!(status, StatusCode::OK, "anyone with support.view has a page, if no cases");
     assert_eq!(html.matches(">No support cases<").count(), 1, "said once, not for each side: {html}");
