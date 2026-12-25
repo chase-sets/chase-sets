@@ -119,6 +119,8 @@ import {
 
 /** How long a purchase the carrier shows no label for stays open: well past any request still on its way. */
 const unknownPurchaseWaitMs = 30 * 60 * 1000;
+/** Its own account asks at every pass. A deploy, a rollback or a wrong setting is over sooner than this. */
+const replacedAccountWaitMs = 48 * 60 * 60 * 1000;
 
 const refusedBeforeBuying = "refused-before-buying";
 const providerNotPurchased = "provider-not-purchased";
@@ -1634,9 +1636,13 @@ export function createFulfillmentShipmentRuntime(deps: ShipmentRuntimeDeps): Ful
    * Asks the carrier to take back a label its shipment never used, and records the answer. The
    * provider reads how the refund stands before it asks, so a repeat after a crash asks nothing twice.
    * That settles an `ambiguous` one too, which a worker from before these voids can leave behind.
+   * Another account can do neither, so it leaves the void alone until its own is clearly gone.
    */
   async function settleUnusedLabelVoid(operation: PostageOperationAuthority) {
     const accountChanged = fromAnotherPostageAccount(operation);
+    if (accountChanged && Date.now() - new Date(operation.updated_at).getTime() < replacedAccountWaitMs) {
+      return "pending";
+    }
     if (!accountChanged && !postageLabelProvider.refundUspsShipment) return "pending";
     const from = operation.status === "ambiguous" ? "ambiguous" : "reserved";
     const claimOperation = from === "ambiguous" ? claimAmbiguousPostageOperation : claimReservedPostageOperation;
