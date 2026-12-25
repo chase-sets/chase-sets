@@ -575,7 +575,7 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
         committed_at: null,
         committed_inventory_item_id: null,
         validation_errors: [
-          "2 of this item are held, for example for an order, so stock can't go below 2. Nothing was changed. Use a higher quantity, or upload this row again when the hold ends.",
+          "2 of this item are held, for example for an order, so stock can't go below 2. This row was not imported. Use a higher quantity, or upload this row again when the hold ends.",
         ],
       },
       { status: "committed", validation_errors: [] },
@@ -605,7 +605,7 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
     expect((await inventory.importBatches.getImportBatchJob(commitJob.jobId))?.status).toBe("completed");
     expect(await stockByCard()).toEqual({ cat_short: 2, cat_after: 4 });
     const reason =
-      "This row takes away more than you have at this location. Nothing was changed. Check the quantity, then upload this row again.";
+      "This row takes away more than you have at this location. It was not imported. Check the quantity, then upload this row again.";
     expect((await inventory.importBatches.getBatch(batchId, accountId))!.rows).toMatchObject([
       { status: "rejected", validation_errors: [reason] },
       { status: "rejected", validation_errors: [reason] },
@@ -633,7 +633,7 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
     { rowNumber: 10, catalogItemId: "cat_twice", quantity: 0 },
   ] as const;
   const sameStockReason =
-    "Rows 2 and 10 set the stock of the same item at the same location. Nothing was changed. Put the total in one row, then upload that row again.";
+    "Rows 2 and 10 set the stock of the same item at the same location, so they can't be imported as they are. Put the total in one row, then upload that row again.";
 
   it("holds Replace rows that set the same stock as soon as the file is checked", async () => {
     const { inventory, createJob, batchId } = await checkRows("replace", sameStock);
@@ -675,15 +675,342 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
     ]);
   });
 
+  it("refuses a repeated row whose twin is already imported, and says which row set the stock", async () => {
+    const { inventory, batchId } = await checkRows("replace", sameStock);
+    await stockItem(inventory, "inv_c51b_twice", "cat_twice", 7);
+    await pools.inventory.query(
+      `UPDATE inventory_import_batch_rows
+       SET status = CASE row_number WHEN 10 THEN 'accepted' ELSE 'committed' END,
+           committed_at = CASE row_number WHEN 10 THEN NULL ELSE now() END, validation_errors = '[]'::jsonb
+       WHERE batch_id = $1`,
+      [batchId],
+    );
+    await pools.inventory.query(
+      "UPDATE inventory_import_batches SET accepted_count = 3, rejected_count = 0, committed_count = 2 WHERE batch_id = $1",
+      [batchId],
+    );
+
+    const reason =
+      "Row 2 already set the stock of this item at this location, so this row was not imported. If the stock is wrong, upload one row with the total.";
+    await expect(commitRows(inventory, batchId)).rejects.toThrow(reason);
+    expect((await inventory.importBatches.getBatch(batchId, accountId))!.rows).toMatchObject([
+      { status: "committed" },
+      { status: "committed" },
+      { status: "accepted", committed_at: null },
+    ]);
+    expect(await stockByCard()).toEqual({ cat_twice: 7 });
+  });
+
+  describe("an item with several stock entries at one location", () => {
+    type Inventory = ReturnType<typeof createInventoryServices>;
+    const card = "cat_slab";
+    const severalReason =
+      "You have more than one stock entry for this item at this location, and they don't add up to what this file says. This row was not imported. Change each entry from its stock page.";
+
+    beforeEach(async () => {
+      await pools.inventory.query(
+        "INSERT INTO inventory_catalog_items (catalog_item_id, status) VALUES ($1, 'active')",
+        [card],
+      );
+      await pools.inventory.query(
+        `INSERT INTO inventory_catalog_external_product_references (provider_key, external_key, catalog_item_id)
+         SELECT 'ebay', 'listing:' || number, $1 FROM generate_series(1, 4) AS number`,
+        [card],
+      );
+    });
+
+    async function checkFile(inventory: Inventory, sourceKey: "ebay-csv" | "native-csv", csvText: string) {
+      const job = await inventory.importBatches.enqueueCreateBatchJob(
+        { accountId, sourceKey, quantityMode: "replace", defaultStorageLocationId: "loc_c51b_synthetic", csvText },
+        withInventoryMutationAttempt(context, randomUUID()),
+      );
+      for (const _row of csvText.split("\n").slice(1))
+        expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(1);
+      return (await inventory.importBatches.getBatch(job.payload.batchId!, accountId))!;
+    }
+
+    /** One graded card a row: its eBay item, quantity, certificate and price. */
+    const slabs = (rows: readonly (readonly [number, number, string, string?])[]) =>
+      [
+        "Item number,Available quantity,Professional Grader,Certification Number,Current price,Currency",
+        ...rows.map(([item, quantity, certificate, price]) =>
+          [item, quantity, certificate && "PSA", certificate, price ?? "", price ? "USD" : ""].join(","),
+        ),
+      ].join("\n");
+
+    async function stockCopies(inventory: Inventory, totals: readonly number[]) {
+      for (const [index, total] of totals.entries()) await stockItem(inventory, `inv_c51b_copy_${index}`, card, total);
+    }
+
+    const totals = async () =>
+      (
+        await pools.inventory.query<{ total_quantity: number }>(
+          "SELECT total_quantity FROM inventory_items WHERE catalog_catalog_item_id = $1 ORDER BY created_at, item_id",
+          [card],
+        )
+      ).rows.map((row) => row.total_quantity);
+
+    async function importChecked(inventory: Inventory, batchId: string) {
+      const job = await commitRows(inventory, batchId);
+      await inventory.importBatches.processNextImportBatchJob(claim);
+      await drainInventory(inventory);
+      expect((await inventory.importBatches.getImportBatchJob(job.jobId))?.status).toBe("completed");
+      return (await inventory.importBatches.getBatch(batchId, accountId))!;
+    }
+
+    const cases: readonly Readonly<{
+      name: string;
+      before: readonly number[];
+      file: (inventory: Inventory) => Promise<readonly ["ebay-csv" | "native-csv", string]>;
+      after: readonly number[];
+    }>[] = [
+      {
+        name: "an unedited export",
+        before: [1, 1],
+        file: async (inventory) => ["native-csv", await inventory.importBatches.getNativeCsvExport({ accountId })],
+        after: [1, 1],
+      },
+      {
+        name: "one sold-out row",
+        before: [2, 1],
+        file: async () => ["native-csv", `catalogItemId,totalQuantity\n${card},0`],
+        after: [0, 0],
+      },
+      {
+        name: "an export with every quantity set to 0",
+        before: [2, 1],
+        file: async () => ["native-csv", `catalogItemId,totalQuantity\n${card},0\n${card},0`],
+        after: [0, 0],
+      },
+      {
+        name: "two certificates",
+        before: [],
+        file: async () => [
+          "ebay-csv",
+          slabs([
+            [1, 1, "11111111", "90.00"],
+            [2, 1, "22222222", "95.00"],
+          ]),
+        ],
+        after: [1, 1],
+      },
+    ];
+
+    it.each(cases)("imports $name, and the same file again", async ({ before, file, after }) => {
+      const inventory = createInventoryServices(pools.inventory);
+      await stockCopies(inventory, before);
+      const [sourceKey, csvText] = await file(inventory);
+      for (const upload of ["first", "second"]) {
+        const checked = await checkFile(inventory, sourceKey, csvText);
+        expect(
+          checked.rows.map((row) => [row.status, row.validation_errors]),
+          upload,
+        ).toEqual(checked.rows.map(() => ["accepted", []]));
+        const imported = await importChecked(inventory, checked.batch_id);
+        expect(
+          imported.rows.map((row) => row.status),
+          upload,
+        ).toEqual(checked.rows.map(() => "committed"));
+        expect(await totals(), upload).toEqual(after);
+      }
+    });
+
+    it.each(
+      cases.flatMap((entry) => [
+        { ...entry, how: "resumed", projected: true },
+        { ...entry, how: "resumed before the stock list caught up", projected: false },
+      ]),
+    )("imports $name once when it is stopped after one row and $how", async ({ before, file, after, projected }) => {
+      const inventory = createInventoryServices(pools.inventory);
+      await stockCopies(inventory, before);
+      const checked = await checkFile(inventory, ...(await file(inventory)));
+      const job = await commitRows(inventory, checked.batch_id);
+      const stop = new AbortController();
+      expect(
+        await inventory.importBatches.processNextImportBatchJob({
+          ...claim,
+          signal: stop.signal,
+          throwIfLeaseLost: () => stop.abort(),
+        }),
+      ).toBe(1);
+      expect(await unitStates(job.jobId)).toHaveLength(checked.rows.length);
+      if (projected) await drainInventory(inventory);
+
+      const restarted = createInventoryServices(pools.inventory);
+      expect(await restarted.importBatches.processNextImportBatchJob(claim)).toBe(checked.rows.length - 1);
+      await drainInventory(restarted);
+      expect((await restarted.importBatches.getImportBatchJob(job.jobId))?.status).toBe("completed");
+      expect((await restarted.importBatches.getBatch(checked.batch_id, accountId))!.rows).toMatchObject(
+        checked.rows.map(() => ({ status: "committed", validation_errors: [] })),
+      );
+      expect(await totals()).toEqual(after);
+    });
+
+    it.each(cases)("changes nothing when the finished import of $name runs again", async ({ before, file, after }) => {
+      const inventory = createInventoryServices(pools.inventory);
+      await stockCopies(inventory, before);
+      const checked = await checkFile(inventory, ...(await file(inventory)));
+      const job = await commitRows(inventory, checked.batch_id);
+      await inventory.importBatches.processNextImportBatchJob(claim);
+      const events = async () =>
+        (await pools.inventory.query<{ count: string }>("SELECT count(*) FROM event_store_events")).rows[0]!.count;
+      const written = await events();
+      await pools.inventory.query("UPDATE inventory_import_batch_jobs SET status = 'queued' WHERE job_id = $1", [
+        job.jobId,
+      ]);
+      await pools.inventory.query(
+        "UPDATE inventory_import_batch_work_units SET state = 'queued', result = NULL WHERE job_id = $1",
+        [job.jobId],
+      );
+      expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(checked.rows.length);
+      await drainInventory(inventory);
+      expect(await events()).toBe(written);
+      expect(await totals()).toEqual(after);
+    });
+
+    it.each([
+      { name: "already in the read model", projected: true },
+      { name: "only in its stream", projected: false },
+    ])("keeps every entry's stock when a sold-out row finds one of them held, $name", async ({ projected }) => {
+      const inventory = createInventoryServices(pools.inventory);
+      await stockCopies(inventory, [2, 1]);
+      const checked = await checkFile(
+        inventory,
+        "native-csv",
+        `catalogItemId,totalQuantity\n${card},0\ncat_c51b_synthetic,4`,
+      );
+      const job = await commitRows(inventory, checked.batch_id);
+      await inventory.holds.createHold(
+        { accountId, itemId: "inv_c51b_copy_1", quantity: 1, reason: "Order", purpose: "manual", sourceRef: null },
+        withInventoryMutationAttempt(context, randomUUID()),
+      );
+      if (projected) await drainInventory(inventory);
+      expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(2);
+      await drainInventory(inventory);
+
+      expect((await inventory.importBatches.getImportBatchJob(job.jobId))?.status).toBe("completed");
+      expect(await totals()).toEqual([2, 1]);
+      expect((await inventory.importBatches.getBatch(checked.batch_id, accountId))!.rows).toMatchObject([
+        {
+          status: "rejected",
+          validation_errors: [
+            "1 of this item is held, for example for an order, so stock can't go below 1. This row was not imported. Use a higher quantity, or upload this row again when the hold ends.",
+          ],
+        },
+        { status: "committed" },
+      ]);
+    });
+
+    it.each([
+      { name: "one row", rows: [2] },
+      { name: "two rows", rows: [2, 3] },
+    ])("refuses $name whose total differs from all the entries together", async ({ rows }) => {
+      const inventory = createInventoryServices(pools.inventory);
+      await stockCopies(inventory, [2, 1]);
+      const checked = await checkFile(
+        inventory,
+        "native-csv",
+        ["catalogItemId,totalQuantity", ...rows.map((quantity) => `${card},${quantity}`)].join("\n"),
+      );
+      expect(checked).toMatchObject({ accepted_count: 0, rejected_count: rows.length });
+      expect(checked.rows.map((row) => row.validation_errors)).toEqual(rows.map(() => [severalReason]));
+      expect(await totals()).toEqual([2, 1]);
+    });
+
+    it("refuses a graded file that sold one of two cards, as nothing kept from it says which entry that was", async () => {
+      const inventory = createInventoryServices(pools.inventory);
+      await stockCopies(inventory, [1, 1]);
+      for (const rows of [
+        [[1, 0, "11111111"]],
+        [
+          [1, 0, "11111111"],
+          [2, 1, "22222222"],
+        ],
+      ] as const) {
+        const checked = await checkFile(inventory, "ebay-csv", slabs(rows));
+        expect(checked.rows.map((row) => [row.status, row.validation_errors])).toEqual(
+          rows.map(() => ["rejected", [severalReason]]),
+        );
+      }
+      expect(await totals()).toEqual([1, 1]);
+    });
+
+    it("starts each draft on an entry that holds its quantity", async () => {
+      const inventory = createInventoryServices(pools.inventory);
+      await stockCopies(inventory, [2, 1]);
+      const priced = (quantity: number) => `${card},${quantity},9.00,USD,${quantity}`;
+      const checked = await checkFile(
+        inventory,
+        "native-csv",
+        [
+          "catalogItemId,totalQuantity,listingPriceAmount,listingPriceCurrencyCode,listingQuantityCap",
+          priced(1),
+          priced(2),
+        ].join("\n"),
+      );
+      const imported = await importChecked(inventory, checked.batch_id);
+      expect(imported.rows.map((row) => row.committed_inventory_item_id)).toEqual([
+        "inv_c51b_copy_1",
+        "inv_c51b_copy_0",
+      ]);
+      expect(await totals()).toEqual([2, 1]);
+    });
+  });
+
+  it("imports the rest of a file when one price or quantity is too large to store", async () => {
+    const inventory = createInventoryServices(pools.inventory);
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_external_product_references (provider_key, external_key, catalog_item_id)
+       SELECT 'ebay', 'listing:' || number, 'cat_c51b_synthetic' FROM generate_series(1, 4) AS number`,
+    );
+    const job = await inventory.importBatches.enqueueCreateBatchJob(
+      {
+        accountId,
+        sourceKey: "ebay-csv",
+        quantityMode: "add",
+        defaultStorageLocationId: "loc_c51b_synthetic",
+        csvText: [
+          "Item number,Available quantity,Current price,Currency",
+          "1,1,99999999999999999999.00,USD",
+          "2,-1,99999999999999999999.00,USD",
+          "3,99999999999,9.00,USD",
+          "4,1,9999999999.99,USD",
+        ].join("\n"),
+      },
+      withInventoryMutationAttempt(context, randomUUID()),
+    );
+    for (let index = 0; index < 4; index += 1)
+      expect(await inventory.importBatches.processNextImportBatchJob(claim)).toBe(1);
+    expect((await inventory.importBatches.getBatch(job.payload.batchId!, accountId))!.rows).toMatchObject([
+      {
+        status: "rejected",
+        validation_errors: ["We can't use this price. Write it as a number above 0, such as 10.50 or 1,050.00."],
+      },
+      { status: "accepted", quantity_delta: -1, source_price_amount: null },
+      { status: "rejected", validation_errors: ["totalQuantity is too large."] },
+      { status: "accepted", listing_price_amount: "9999999999.99" },
+    ]);
+  });
+
   it("counts the stocked rows of a marketplace file that have no price, until they are imported", async () => {
     const inventory = createInventoryServices(pools.inventory);
     await pools.inventory.query(
       `INSERT INTO inventory_catalog_external_product_references (provider_key, external_key, catalog_item_id)
        SELECT 'ebay', 'listing:' || number, 'cat_c51b_synthetic' FROM generate_series(1, 4) AS number`,
     );
-    const unpriced = async (sourceKey: "ebay-csv" | "native-csv", csvText: string, rowCount: number) => {
+    const unpriced = async (
+      sourceKey: "ebay-csv" | "native-csv" | "tcgplayer-csv",
+      csvText: string,
+      rowCount: number,
+    ) => {
       const job = await inventory.importBatches.enqueueCreateBatchJob(
-        { accountId, sourceKey, quantityMode: "add", defaultStorageLocationId: "loc_c51b_synthetic", csvText },
+        {
+          accountId,
+          sourceKey,
+          quantityMode: sourceKey === "tcgplayer-csv" ? "replace" : "add",
+          defaultStorageLocationId: "loc_c51b_synthetic",
+          csvText,
+        },
         withInventoryMutationAttempt(context, randomUUID()),
       );
       for (let index = 0; index < rowCount; index += 1) {
@@ -698,6 +1025,21 @@ describeDb("issue-9503-c51b atomic frozen import row", () => {
     );
     const read = async (id: string) => (await inventory.importBatches.getBatch(id, accountId, { limit: 1 }))!;
     expect(await read(batchId)).toMatchObject({ accepted_count: 4, unpriced_count: 2 });
+    // An unedited TCGplayer export brings in stock only, so its rows are not missing a price.
+    await pools.inventory.query(
+      `INSERT INTO inventory_catalog_external_product_references (provider_key, external_key, catalog_item_id)
+       VALUES ('tcgplayer', 'sku:99999', 'cat_c51b_synthetic')`,
+    );
+    const exportId = await unpriced(
+      "tcgplayer-csv",
+      "TCGplayer Id,Condition,Total Quantity,Add to Quantity,TCG Marketplace Price\n99999,Near Mint,3,0,",
+      1,
+    );
+    expect(await read(exportId)).toMatchObject({ accepted_count: 1, unpriced_count: 0 });
+    // A read that asks for no rows is the check's own progress, once a row: it doesn't count, and doesn't say 0.
+    expect(await inventory.importBatches.getBatch(batchId, accountId, { limit: 0 })).not.toHaveProperty(
+      "unpriced_count",
+    );
     const nativeId = await unpriced("native-csv", "catalogItemId,totalQuantity\ncat_c51b_synthetic,2", 1);
     expect(await read(nativeId)).toMatchObject({ accepted_count: 1, unpriced_count: 0 });
     await pools.inventory.query("UPDATE inventory_import_batch_rows SET status = 'committed' WHERE batch_id = $1", [

@@ -730,6 +730,23 @@ describe("inventory import batch read model queries", () => {
     expect((await getImportBatch(new ImportBatchReadModelDb(), "imb_rejected", "acc_1"))?.unpriced_count).toBe(0);
   });
 
+  it("doesn't count rows without a price for a read that asks for no rows", async () => {
+    const stored = new ImportBatchReadModelDb();
+    const statements: string[] = [];
+    const db = {
+      query: <Row>(sql: string, values?: readonly unknown[]) => {
+        statements.push(sql);
+        return stored.query<Row>(sql, values);
+      },
+    };
+    const progress = await getImportBatch(db, "imb_rejected", "acc_1", { limit: 0 });
+    expect(progress).not.toBeNull();
+    expect(progress).not.toHaveProperty("unpriced_count");
+    expect(statements.some((sql) => sql.includes("unpriced_row"))).toBe(false);
+    await getImportBatch(db, "imb_rejected", "acc_1", { limit: 1 });
+    expect(statements.some((sql) => sql.includes("unpriced_row"))).toBe(true);
+  });
+
   it("keeps production census on validated rows and gates it after pending units", () => {
     const queries = readFileSync(new URL("./queries.ts", import.meta.url), "utf8");
     const runtime = readFileSync(new URL("../api/runtime.ts", import.meta.url), "utf8");

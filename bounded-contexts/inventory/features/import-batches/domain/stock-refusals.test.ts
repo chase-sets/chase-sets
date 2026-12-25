@@ -1,55 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { insufficientStockMessage, repeatedStockTargetRefusals } from "./stock-refusals";
+import { insufficientStockMessage, repeatedStockMessage } from "./stock-refusals";
 
-const row = (
-  rowNumber: number,
-  overrides: Partial<Parameters<typeof repeatedStockTargetRefusals>[0][number]> = {},
-) => ({
-  row_id: `imr_${rowNumber}`,
-  row_number: rowNumber,
-  status: "accepted",
-  quantity_mode: "replace" as const,
-  catalog_item_id: "cat_1",
-  product_id: "cat_1::condition:near_mint",
-  storage_location_id: "loc_1",
-  ...overrides,
-});
+describe("what a row that cannot change stock says", () => {
+  it("names the first rows of a long list and counts the rest", () => {
+    expect(repeatedStockMessage([2, 3, 4, 5, 7, 10, 12])).toMatch(/^Rows 2, 3, 4, 5, 7 and 2 more set the stock/);
+    expect(repeatedStockMessage([2, 10])).toMatch(/^Rows 2 and 10 set the stock/);
+  });
 
-describe("rows that cannot change stock", () => {
-  it("names the first rows of a long list in file order and counts the rest", () => {
-    const refusals = repeatedStockTargetRefusals([10, 2, 7, 3, 12, 5, 4].map((rowNumber) => row(rowNumber)));
-    expect(refusals).toHaveLength(7);
-    expect(new Set(refusals.map(({ message }) => message.split(" set ")[0]))).toEqual(
-      new Set(["Rows 2, 3, 4, 5, 7 and 2 more"]),
+  it("says one held copy in the singular, and what to change for each kind of row", () => {
+    expect(insufficientStockMessage("replace", { reason: "held", heldQuantity: 1 })).toBe(
+      "1 of this item is held, for example for an order, so stock can't go below 1. This row was not imported. Use a higher quantity, or upload this row again when the hold ends.",
+    );
+    expect(insufficientStockMessage("add", { reason: "held", heldQuantity: 2 })).toBe(
+      "2 of this item are held, for example for an order, so stock can't go below 2. This row was not imported. Take away fewer, or upload this row again when the hold ends.",
     );
   });
 
-  it("keeps rows apart by item, printing and location, and leaves Add and refused rows alone", () => {
-    expect(
-      repeatedStockTargetRefusals([
-        row(2),
-        row(3, { catalog_item_id: "cat_2" }),
-        row(4, { product_id: "cat_1::condition:played" }),
-        row(5, { storage_location_id: "loc_2" }),
-        row(6, { status: "rejected" }),
-        row(7, { quantity_mode: "add" }),
-        row(8, { quantity_mode: "add" }),
-      ]),
-    ).toEqual([]);
-  });
-
-  it("counts a row already imported against the rows that are not", () => {
-    expect(repeatedStockTargetRefusals([row(2, { status: "committed" }), row(3)])).toMatchObject([
-      { row_id: "imr_3", message: expect.stringMatching(/^Rows 2 and 3 set the stock/) },
-    ]);
-  });
-
-  it("says one held copy in the singular and blames changed stock, not the seller's file, for a Replace row", () => {
-    expect(insufficientStockMessage("replace", { reason: "held", heldQuantity: 1 })).toMatch(
-      /^1 of this item is held, for example for an order, so stock can't go below 1\./,
-    );
+  it("blames changed stock, not the seller's file, when a Replace row finds less than it compared with", () => {
     expect(insufficientStockMessage("replace", { reason: "below-zero", heldQuantity: 0 })).toBe(
-      "Stock changed while this row was importing. Nothing was changed. Upload this row again.",
+      "Stock changed while this row was importing. It was not imported. Upload this row again.",
     );
   });
 });

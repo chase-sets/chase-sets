@@ -4189,7 +4189,7 @@ export const helpArticles = [
           {
             type: "text",
             value:
-              ", give each item only one row per storage location. If two rows set the same stock, neither is imported, and the review names both rows.",
+              ", the file is compared with all the stock you have of an item at that storage location. If you add a row yourself, give each item only one row per location: rows that set the same stock to a different total are not imported, and the review names them. If you have several stock entries for the same item at one location, such as two graded cards, an unedited export leaves them as they are, and a file that says 0 sets them all to 0. For any other change, open each entry's stock page.",
           },
         ],
       },
@@ -5658,6 +5658,16 @@ export const helpArticles = [
             type: "text",
             value:
               " compares the file with all of them together. If the totals match, the stock stays as it is. If the file says 0, every entry is set to 0. If the totals differ, those rows are not imported, and you change each entry from its stock page.",
+          },
+        ],
+      },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            value:
+              "If only one of several graded cards of the same item sold, the file can't tell us which entry that was. Change that card from its stock page.",
           },
         ],
       },

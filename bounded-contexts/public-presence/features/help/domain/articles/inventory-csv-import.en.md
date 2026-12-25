@@ -72,7 +72,7 @@ At upload you choose how `totalQuantity` is read:
 
 Choose **Replace stock** when the file represents your exact current stock — for example when you re-upload an edited current-inventory export. Choose **Add stock** only when the rows are deliberate stock adjustments. You can export your current inventory from the same [Inventory imports](/account/inventory/imports) page; that export already uses native headers and exact counts, so it round-trips cleanly with **Replace stock**.
 
-With **Replace stock**, give each item only one row per storage location. If two rows set the same stock, neither is imported, and the review names both rows.
+With **Replace stock**, the file is compared with all the stock you have of an item at that storage location. If you add a row yourself, give each item only one row per location: rows that set the same stock to a different total are not imported, and the review names them. If you have several stock entries for the same item at one location, such as two graded cards, an unedited export leaves them as they are, and a file that says 0 sets them all to 0. For any other change, open each entry's stock page.
 
 ## Import and review the result
 

@@ -289,7 +289,7 @@ class ImportBatchDb implements PgQueryable {
       return this.result(rows as Row[]);
     }
 
-    if (sql.includes("item.catalog_catalog_item_id AS catalog_item_id")) {
+    if (sql.includes("FROM inventory_items AS item") && sql.includes("AS catalog_item_id")) {
       const accountId = String(values[0]);
       const rows = [...this.items.values()]
         .filter((item) => item.account_id === accountId)
@@ -307,20 +307,46 @@ class ImportBatchDb implements PgQueryable {
       return this.result(rows as Row[]);
     }
 
-    if (sql.includes("FROM inventory_items AS item")) {
-      const selectedOptions = String(values[3] ?? "[]");
-      const rows = [...this.items.values()]
-        .filter((item) => item.account_id === values[0])
-        .filter((item) => item.catalog_catalog_item_id === values[1])
-        .filter((item) => item.product_id === undefined || item.product_id === values[2])
-        .filter((item) => JSON.stringify(item.selected_options) === selectedOptions)
-        .filter((item) => item.storage_location_id === values[4])
-        .map((item) => ({
+    if (sql.includes("JOIN inventory_items AS item")) {
+      const targets = JSON.parse(String(values[1])) as readonly {
+        catalog_item_id: string;
+        product_id: string;
+        storage_location_id: string;
+      }[];
+      const rows = targets.flatMap((target) =>
+        this.itemsFor(String(values[0]), target).map((item) => ({
+          ...target,
           item_id: item.item_id,
           total_quantity: item.total_quantity,
           held_quantity: item.held_quantity ?? 0,
-        }));
+        })),
+      );
       return this.result(rows as Row[]);
+    }
+
+    if (sql.includes("WITH replacing AS")) {
+      const replacing = this.rows.filter(
+        (row) => row.batch_id === values[0] && row.quantity_mode === "replace" && row.status !== "rejected",
+      );
+      const sameStock = (left: StoredRow, right: StoredRow) =>
+        left.catalog_item_id === right.catalog_item_id &&
+        left.product_id === right.product_id &&
+        left.storage_location_id === right.storage_location_id;
+      const rows = replacing
+        .filter(
+          (row) =>
+            replacing.filter((other) => sameStock(row, other)).length > 1 ||
+            this.itemsFor(String(values[1]), row).length > 1,
+        )
+        .map((row) => ({ ...row }));
+      return this.result(rows as unknown as Row[]);
+    }
+
+    if (sql.includes("SELECT 1 FROM inventory_import_batch_rows")) {
+      const rowIds = values[1] as readonly string[];
+      return this.result(
+        this.rows.filter((row) => rowIds.includes(row.row_id) && row.status === "committed") as unknown as Row[],
+      );
     }
 
     if (sql.includes("INSERT INTO inventory_import_batches")) {
@@ -517,6 +543,19 @@ class ImportBatchDb implements PgQueryable {
     }
 
     throw new Error(`Unexpected import batch query: ${sql}`);
+  }
+
+  private itemsFor(
+    accountId: string,
+    target: Readonly<{ catalog_item_id: string | null; product_id: string | null; storage_location_id: string | null }>,
+  ) {
+    return [...this.items.values()].filter(
+      (item) =>
+        item.account_id === accountId &&
+        item.catalog_catalog_item_id === target.catalog_item_id &&
+        (item.product_id === undefined || item.product_id === target.product_id) &&
+        item.storage_location_id === target.storage_location_id,
+    );
   }
 
   private refreshBatch(batchId: string) {
@@ -2169,7 +2208,7 @@ describe("inventory import batch runtime", () => {
     );
     expect(secondCommit.rows[0]).toMatchObject(firstCommit.rows[0] ?? {});
     const existingTargetQuery = db.queries.find(
-      (query) => query.sql.includes("FROM inventory_items AS item") && query.sql.includes("inventory_holds"),
+      (query) => query.sql.includes("JOIN inventory_items AS item") && query.sql.includes("inventory_holds"),
     );
     expect(existingTargetQuery?.sql).toContain("LEFT JOIN LATERAL");
     expect(existingTargetQuery?.sql).toContain("WHERE inventory_holds.item_id = item.item_id");
@@ -3199,7 +3238,7 @@ describe("inventory import batch runtime", () => {
         mode: "replace",
         quantity: 0,
         reason:
-          "2 of this item are held, for example for an order, so stock can't go below 2. Nothing was changed. Use a higher quantity, or upload this row again when the hold ends.",
+          "2 of this item are held, for example for an order, so stock can't go below 2. This row was not imported. Use a higher quantity, or upload this row again when the hold ends.",
       },
       {
         name: "an Add row that takes away more than there is",
@@ -3207,7 +3246,15 @@ describe("inventory import batch runtime", () => {
         mode: "add",
         quantity: -6,
         reason:
-          "This row takes away more than you have at this location. Nothing was changed. Check the quantity, then upload this row again.",
+          "This row takes away more than you have at this location. It was not imported. Check the quantity, then upload this row again.",
+      },
+      {
+        name: "an Add row that takes away held stock",
+        existing: { total: 5, held: 4 },
+        mode: "add",
+        quantity: -3,
+        reason:
+          "4 of this item are held, for example for an order, so stock can't go below 4. This row was not imported. Take away fewer, or upload this row again when the hold ends.",
       },
       {
         name: "an Add row that takes away stock that isn't there",
@@ -3215,7 +3262,7 @@ describe("inventory import batch runtime", () => {
         mode: "add",
         quantity: -1,
         reason:
-          "This row takes away more than you have at this location. Nothing was changed. Check the quantity, then upload this row again.",
+          "This row takes away more than you have at this location. It was not imported. Check the quantity, then upload this row again.",
       },
     ] as const)("refuses $name and imports the rest", async ({ existing, mode, quantity, reason }) => {
       const { services, adjustments, creations, importRows } = workspace(existing);
@@ -3246,7 +3293,7 @@ describe("inventory import batch runtime", () => {
         ["cat_active", 0],
       ]);
       const [first, , last] = batch.rows;
-      const message = `Rows ${first!.row_number} and ${last!.row_number} set the stock of the same item at the same location. Nothing was changed. Put the total in one row, then upload that row again.`;
+      const message = `Rows ${first!.row_number} and ${last!.row_number} set the stock of the same item at the same location, so they can't be imported as they are. Put the total in one row, then upload that row again.`;
       const committed = await services.commitBatch({ accountId, batchId: batch.batch_id }, context);
       expect(committed.rows).toMatchObject([
         { status: "rejected", validation_errors: [message] },
@@ -3290,7 +3337,7 @@ describe("inventory import batch runtime", () => {
           context,
         ),
       ).rejects.toThrow(
-        `Rows ${ready!.row_number} and ${unmatched!.row_number} set the stock of the same item at the same location.`,
+        `Rows ${ready!.row_number} and ${unmatched!.row_number} set the stock of the same item at the same location, so they can't be imported as they are.`,
       );
       expect((await services.getBatch(batch.batch_id, accountId))?.rows).toMatchObject([
         { status: "accepted" },

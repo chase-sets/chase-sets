@@ -99,6 +99,8 @@ If an order or hold is using some of the stock, that row is not imported and the
 
 You can have several stock entries for the same item at one location, such as two graded cards. **Replace stock** compares the file with all of them together. If the totals match, the stock stays as it is. If the file says 0, every entry is set to 0. If the totals differ, those rows are not imported, and you change each entry from its stock page.
 
+If only one of several graded cards of the same item sold, the file can't tell us which entry that was. Change that card from its stock page.
+
 ## If some rows are not imported
 
 Fix those rows, then upload a file with only those rows. If you upload the whole file again with **Add stock**, the rows that were already imported are counted twice. With either choice, rows with a price can start a second draft listing.
