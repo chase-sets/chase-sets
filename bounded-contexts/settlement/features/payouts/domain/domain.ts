@@ -14,6 +14,13 @@ import {
   type PayoutStatus,
 } from "../../../support/runtime-support/common";
 
+/**
+ * What the provider said, when that is why a payout failed: it refused to make the transfer, so no money left; it
+ * refused to create the connected account's payout, so the transfer is still in that account; or it reported that
+ * payout failed, so the money is back in that account.
+ */
+export type PayoutFailureCause = "transfer-refused" | "payout-refused" | "payout-failed";
+
 export type PayoutState = Readonly<{
   payoutId: PayoutId | null;
   accountId: AccountId | null;
@@ -35,6 +42,7 @@ export type PayoutState = Readonly<{
   completedAt: string | null;
   failedAt: string | null;
   failureReason: string | null;
+  failureCause: PayoutFailureCause | null;
 }>;
 
 export const initialPayoutState: PayoutState = {
@@ -58,6 +66,7 @@ export const initialPayoutState: PayoutState = {
   completedAt: null,
   failedAt: null,
   failureReason: null,
+  failureCause: null,
 };
 
 export type RequestPayoutCommand = Readonly<{
@@ -92,6 +101,8 @@ export type RecordPayoutProviderReferencesCommand = Readonly<{
 
 export type CompletePayoutCommand = Readonly<{
   type: "CompletePayout";
+  /** The provider payout reported as paid. Recorded when none is on record; another one than on record is refused. */
+  providerPayoutReference?: string | null;
   providerStatus?: string | null;
   completedAt: string;
 }>;
@@ -104,6 +115,7 @@ export type FailPayoutCommand = Readonly<{
   providerStatus?: string | null;
   providerFailureCode?: string | null;
   providerFailureMessage?: string | null;
+  cause?: PayoutFailureCause | null;
   failedAt: string;
 }>;
 
@@ -182,6 +194,8 @@ export type PayoutFailedEvent = DomainEvent<
     providerStatus: string | null;
     providerFailureCode: string | null;
     providerFailureMessage: string | null;
+    /** Absent on failures recorded before causes were kept, and when the provider gave none. */
+    cause?: PayoutFailureCause;
     requestedAmount: string;
     feeAmount: string;
     netAmount: string;
@@ -195,6 +209,11 @@ export type PayoutEvent =
   | PayoutInTransitEvent
   | PayoutCompletedEvent
   | PayoutFailedEvent;
+
+export const PAYOUT_COMPLETION_NAMES_ANOTHER_PROVIDER_PAYOUT = "This completion names another provider payout.";
+
+export const PAYOUT_REFUSAL_CONTRADICTS_WHAT_WAS_SENT =
+  "A provider refusal cannot close a payout that was sent or has a provider payout on record.";
 
 export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEvent> = (state, command) => {
   switch (command.type) {
@@ -295,14 +314,37 @@ export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEv
       assert(state.requestedAmount !== null, "Payout must include a requested amount before completion.");
       assert(state.feeAmount !== null, "Payout must include a fee amount before completion.");
       assert(state.netAmount !== null, "Payout must include a net amount before completion.");
+      const completedAt = ensureIsoTimestamp(command.completedAt, "Payout completion must record a timestamp.");
+      const reported = normalizeOptionalText(command.providerPayoutReference);
+      assert(
+        reported === null || state.providerPayoutReference === null || reported === state.providerPayoutReference,
+        PAYOUT_COMPLETION_NAMES_ANOTHER_PROVIDER_PAYOUT,
+      );
+      // A bank return names the provider payout, so a paid payout keeps the one it was paid with.
+      const reference: PayoutEvent[] =
+        reported !== null && state.providerPayoutReference === null
+          ? [
+              {
+                type: "settlement.payout.provider-references-recorded",
+                data: {
+                  payoutId: state.payoutId,
+                  providerTransferReference: null,
+                  providerPayoutReference: reported,
+                  providerStatus: null,
+                  recordedAt: completedAt,
+                },
+              },
+            ]
+          : [];
       if (state.status === "completed") {
-        return [];
+        return reference;
       }
       assert(
         state.status === "requested" || state.status === "in-transit",
         "Only requested or in-transit payouts can complete.",
       );
       return [
+        ...reference,
         {
           type: "settlement.payout.completed",
           data: {
@@ -314,7 +356,7 @@ export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEv
             feeAmount: state.feeAmount,
             netAmount: state.netAmount,
             notificationEmail: state.notificationEmail,
-            completedAt: ensureIsoTimestamp(command.completedAt, "Payout completion must record a timestamp."),
+            completedAt,
           },
         },
       ];
@@ -331,6 +373,13 @@ export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEv
         reported === null || state.providerPayoutReference === null || reported === state.providerPayoutReference,
         "This failure names another provider payout.",
       );
+      // A refusal means the provider created nothing. A payout already sent, or with a provider payout on record,
+      // says otherwise, so only what the provider reports for that payout may close it.
+      assert(
+        (command.cause !== "transfer-refused" && command.cause !== "payout-refused") ||
+          (state.status === "requested" && state.providerPayoutReference === null),
+        PAYOUT_REFUSAL_CONTRADICTS_WHAT_WAS_SENT,
+      );
       // A bank can return a payout days after the provider reported it paid.
       assert(
         state.status !== "completed" || (reported !== null && state.providerPayoutReference !== null),
@@ -345,6 +394,7 @@ export const decidePayout: AggregateDecider<PayoutState, PayoutCommand, PayoutEv
             providerStatus: normalizeOptionalText(command.providerStatus),
             providerFailureCode: normalizeOptionalText(command.providerFailureCode),
             providerFailureMessage: normalizeOptionalText(command.providerFailureMessage),
+            ...(command.cause ? { cause: command.cause } : {}),
             requestedAmount: state.requestedAmount,
             feeAmount: state.feeAmount,
             netAmount: state.netAmount,
@@ -382,6 +432,7 @@ export const evolvePayout: AggregateEvolver<PayoutState, PayoutEvent> = (state, 
         completedAt: null,
         failedAt: null,
         failureReason: null,
+        failureCause: null,
       };
     case "settlement.payout.provider-references-recorded":
       return {
@@ -411,6 +462,7 @@ export const evolvePayout: AggregateEvolver<PayoutState, PayoutEvent> = (state, 
         completedAt: event.data.completedAt,
         failedAt: null,
         failureReason: null,
+        failureCause: null,
       };
     case "settlement.payout.failed":
       return {
@@ -421,6 +473,7 @@ export const evolvePayout: AggregateEvolver<PayoutState, PayoutEvent> = (state, 
         providerFailureMessage: event.data.providerFailureMessage,
         failedAt: event.data.failedAt,
         failureReason: event.data.failureReason,
+        failureCause: event.data.cause ?? null,
       };
     default:
       return assertNever(event);

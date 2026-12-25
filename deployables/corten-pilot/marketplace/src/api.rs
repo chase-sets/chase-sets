@@ -8823,6 +8823,9 @@ pub struct BlockedPayout {
 pub struct PayoutAvailability {
     pub can_request: bool,
     pub unavailable_reasons: Vec<String>,
+    /// When the pause after a failed payout ends (ISO 8601, UTC), while `recent-payout-failure` is
+    /// among the reasons.
+    pub paused_until: Option<String>,
 }
 
 /// Whether the account can be paid out (`SettlementPayoutReadinessRow`), the fields the money and
