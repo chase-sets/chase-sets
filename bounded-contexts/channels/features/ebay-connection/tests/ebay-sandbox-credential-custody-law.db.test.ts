@@ -145,10 +145,10 @@ describe("ebay-sandbox-credential-custody-law", () => {
     expect((await disconnect).state.status).toBe("disconnected");
     expect(await r.service.detail(target)).toEqual(disconnected);
   });
-  it.each([
-    ["eBay cannot be reached", async () => Promise.reject(new Error("synthetic-refresh in a message")), null],
-    ["eBay refuses", async () => 400, 400],
-  ] as const)("keeps the same record and logs no credential when %s", async (_case, answer, status) => {
+  it.each<[string, () => Promise<number>, number | null]>([
+    ["eBay cannot be reached", () => Promise.reject(new Error("synthetic-refresh in a message")), null],
+    ["eBay refuses", () => Promise.resolve(400), 400],
+  ])("keeps the same record and logs no credential when %s", async (_case, answer, status) => {
     const r = f.runtime(),
       target = { accountId: owner, ...(await f.connect(r)) };
     vi.mocked(r.provider.revoke).mockImplementation(answer);
