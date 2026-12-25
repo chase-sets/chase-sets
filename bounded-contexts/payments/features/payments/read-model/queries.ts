@@ -1001,6 +1001,44 @@ export async function recordRevokedAgentGrant(
   );
 }
 
+/**
+ * Names the grant on the account's methods that its setups saved, when the row names none. A method
+ * belongs to the agent of its latest setup that had one, found by the consent the row or its audit
+ * keeps. Run it with the account's lock, before listing the grant's methods.
+ */
+export async function assignSavedCheckoutInstrumentsToSetupGrant(
+  db: PgQueryable,
+  params: Readonly<{ accountId: string; agentGrantId: string }>,
+) {
+  await db.query(
+    `UPDATE payments_saved_checkout_instruments AS instrument
+     SET agent_grant_id = $2
+     WHERE instrument.account_id = $1
+       AND instrument.agent_grant_id IS NULL
+       AND instrument.readiness <> 'removed'
+       AND $2 = (
+         SELECT setup.agent_grant_id
+         FROM payments_saved_checkout_setup_sessions AS setup
+         WHERE setup.account_id = $1
+           AND setup.agent_grant_id IS NOT NULL
+           AND (
+             setup.consent_id = instrument.consent_id
+             OR EXISTS (
+               SELECT 1
+               FROM payments_saved_checkout_instrument_audit AS audit
+               WHERE audit.account_id = $1
+                 AND audit.instrument_id = instrument.instrument_id
+                 AND audit.action IN ('setup-completed', 'setup-webhook-saved')
+                 AND audit.reason = setup.consent_id
+             )
+           )
+         ORDER BY setup.completed_at DESC NULLS LAST, setup.created_at DESC, setup.setup_reference_id DESC
+         LIMIT 1
+       )`,
+    [params.accountId, params.agentGrantId],
+  );
+}
+
 export async function getRevokedAgentGrant(
   db: PgQueryable,
   params: Readonly<{ accountId: string; agentGrantId: string }>,

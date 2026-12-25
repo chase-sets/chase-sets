@@ -20,7 +20,12 @@ import { createFakePaymentProcessorGateway } from "@chase-sets/payment-processin
 import type { AccountId } from "@chase-sets/primitives/typed-ids";
 import { module as paymentsModule } from "../../../index";
 import { createPaymentsServices } from "../../../support/runtime-support/services";
-import { recordSavedCheckoutSetupSession, upsertSavedCheckoutInstrument } from "../read-model/queries";
+import {
+  completeSavedCheckoutSetupSession,
+  recordSavedCheckoutInstrumentAudit,
+  recordSavedCheckoutSetupSession,
+  upsertSavedCheckoutInstrument,
+} from "../read-model/queries";
 import {
   SAVED_CHECKOUT_INSTRUMENT_ATTEMPT_COMPLETED,
   SAVED_CHECKOUT_INSTRUMENT_ATTEMPT_STARTED,
@@ -1430,6 +1435,129 @@ describe("saved-instrument-attempt (synthetic DB proof)", () => {
         expect(await saved(A)).toMatchObject({ readiness: "ready" });
       },
     );
+
+    /** Fails the first publication of the account's methods, after the change it publishes has committed. */
+    function failFirstPublication() {
+      let failed = false;
+      intercept = async (statement, run) => {
+        if (failed || !streamUpsert(statement, `payments.checkout-affordances-${accountId}`)) return run();
+        failed = true;
+        throw new Error("SYNTHETIC_INTERRUPTION");
+      };
+    }
+
+    it.each(["the same attempt", "a new attempt"])(
+      "publishes a person's removal when its publication failed and %s repeats it",
+      async (repeat) => {
+        const { calls, services } = harness();
+        const command = { accountId, instrumentId: B, attemptId: freshAttemptId() };
+        failFirstPublication();
+        await expect(services.removeSavedCheckoutInstrument(command, context)).rejects.toMatchObject({
+          code: "attempt_unconfirmed",
+        });
+        expect(await saved(B)).toEqual({ readiness: "removed", removed: true });
+        expect(await publications()).toBe(0);
+
+        const retry = repeat === "the same attempt" ? command : { ...command, attemptId: freshAttemptId() };
+        await expect(services.removeSavedCheckoutInstrument(retry, context)).resolves.toMatchObject({
+          readiness: "removed",
+        });
+        expect(await publishedB()).toMatchObject({ readiness: "removed" });
+        expect(calls.detach).toBe(1);
+        expect(await auditRows(B)).toEqual([{ action: "removed" }]);
+
+        // A finished attempt repeats nothing.
+        await services.removeSavedCheckoutInstrument(retry, context);
+        expect(await publications()).toBe(1);
+      },
+    );
+
+    it("publishes an earlier release's grant revocation when its publication failed and it runs again", async () => {
+      const { calls, services } = harness();
+      const revoke = () => changes["an earlier release's grant revocation"].run(services);
+      failFirstPublication();
+      await expect(revoke()).rejects.toThrow();
+      expect(await saved(B)).toEqual({ readiness: "removed", removed: true });
+      expect(await publications()).toBe(0);
+
+      await revoke();
+      expect(await publishedB()).toMatchObject({ readiness: "removed" });
+      expect(calls.detach).toBe(1);
+    });
+
+    describe("a method whose row no longer names the agent that saved it", () => {
+      const otherGrant = "grant_SYNTHETIC_OTHER";
+      const revocations = ["a grant revocation", "an earlier release's grant revocation"] as const;
+
+      /** What a finished setup leaves behind: its session and the audit row of the method it saved. */
+      async function finishedSetup(consentId: string, agentGrantId: string | null, completedAt: string) {
+        await recordSavedCheckoutSetupSession(pools.payments, {
+          setupReferenceId: `scs_${consentId}`,
+          accountId,
+          agentGrantId,
+          provider: "stripe",
+          providerCustomerReference: "cus_SYNTHETIC",
+          processorSetupReference: `cs_${consentId}`,
+          processorStatus: "complete",
+          consentId,
+          consentText: "Synthetic consent.",
+          timestamp: completedAt,
+        });
+        await completeSavedCheckoutSetupSession(pools.payments, {
+          processorSetupReference: `cs_${consentId}`,
+          processorStatus: "complete",
+          completedAt,
+        });
+        await recordSavedCheckoutInstrumentAudit(pools.payments, {
+          auditId: `audit_${consentId}`,
+          instrumentId: B,
+          accountId,
+          action: "setup-completed",
+          reason: consentId,
+          createdAt: completedAt,
+        });
+      }
+      const setRow = (consentId: string | null) =>
+        pools.payments.query(
+          "UPDATE payments_saved_checkout_instruments SET agent_grant_id = NULL, consent_id = $1 WHERE instrument_id = $2",
+          [consentId, B],
+        );
+
+      it.each(
+        revocations.flatMap((name) => [
+          { name, link: "the setup's audit row", consentId: "consent_LATER_PAYMENT", audited: true },
+          { name, link: "its consent", consentId: "consent_AGENT", audited: false },
+        ]),
+      )("is removed by $name through $link", async ({ name, consentId, audited }) => {
+        await finishedSetup("consent_AGENT", grant, "2026-10-01T00:00:00.000Z");
+        // The person saved the same method again later, which leaves it with the agent that saved it.
+        await finishedSetup("consent_PERSON", null, "2026-10-02T00:00:00.000Z");
+        if (!audited) await pools.payments.query("DELETE FROM payments_saved_checkout_instrument_audit");
+        await setRow(consentId);
+        await changes[name].run(harness().services);
+        expect(await saved(B)).toEqual({ readiness: "removed", removed: true });
+        expect(await publishedB()).toMatchObject({ readiness: "removed" });
+        expect(await saved(A)).toMatchObject({ readiness: "ready" });
+      });
+
+      it.each(revocations)("stays when another agent saved it later, or no agent did, after %s", async (name) => {
+        await setRow(null);
+        const { services } = harness();
+        await changes[name].run(services);
+        expect(await saved(B)).toMatchObject({ readiness: "ready" });
+
+        await finishedSetup("consent_AGENT", "grant_SYNTHETIC_FIRST", "2026-10-01T00:00:00.000Z");
+        await finishedSetup("consent_OTHER", otherGrant, "2026-10-02T00:00:00.000Z");
+        const command = { accountId, revokedAt, operationId: "9dd29df4-7442-4f0b-9270-d3b1fd66ce33" };
+        await services.revokeSavedCheckoutInstrumentsForAgentGrant(
+          { ...command, agentGrantId: "grant_SYNTHETIC_FIRST" },
+          context,
+        );
+        expect(await saved(B)).toMatchObject({ readiness: "ready" });
+        await services.revokeSavedCheckoutInstrumentsForAgentGrant({ ...command, agentGrantId: otherGrant }, context);
+        expect(await saved(B)).toEqual({ readiness: "removed", removed: true });
+      });
+    });
 
     it.each(["refresh", "default"] as const)("keeps one default when a %s started first", async (started) => {
       const refreshing = refresher();
