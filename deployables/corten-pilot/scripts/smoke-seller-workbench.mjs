@@ -1150,6 +1150,23 @@ async function intake(width, theme, js) {
   await expect(main.getByText("Type a whole number, up to 10,000.")).toBeVisible();
   await capture(page, "stock-intake-error", theme, js);
   await main.getByRole("textbox", { name: "Copies of Card 1", exact: true }).fill("3");
+
+  // One total is shown for each card first; going back keeps it, and adding from there adds it.
+  await main.getByText("What you paid (optional)", { exact: true }).click();
+  await main.getByLabel("Enter it as").selectOption({ label: "One total" });
+  await main.getByLabel("Dollars or percent").fill("10");
+  await add.click();
+  const review = main.getByRole("heading", { name: "Check what each card costs", exact: true });
+  await expect(review).toBeVisible();
+  await expect(main.getByText("1 at $1.34, 2 at $1.33")).toBeVisible();
+  await expect(add).toBeInViewport({ ratio: 1 });
+  if (js) await audit(page, main, theme);
+  await capture(page, "stock-intake-cost", theme, js);
+  await main.getByRole("button", { name: "Go back", exact: true }).click();
+  await expect(main.getByLabel("Dollars or percent")).toHaveValue("10");
+  await expect(main.getByLabel("Enter it as")).toHaveValue("total");
+  await add.click();
+  await expect(review).toBeVisible();
   await add.click();
   await expect(page).toHaveURL(/after_write=/);
   await expect(main.getByText(/counted, not on this page$/)).toHaveCount(0);
