@@ -26,7 +26,9 @@ function keptFactsTable(options: { fails?: boolean } = {}) {
     if (options.fails) throw new Error("kept facts unavailable");
     if (sql.includes("DISTINCT ON (account_id)")) return { rows: kept ? [{ account_id: "acc_seller" }] : [] };
     if (sql.includes("jsonb_build_object")) return { rows: kept ? [{ fact: captureFact }] : [] };
-    if (sql.startsWith("DELETE")) kept = false;
+    // A pass marks the fact as being applied before the wallet command, and removes it after.
+    if (sql.includes("SET applying_until")) return { rows: kept ? [{ event_id: captureFact.eventId }] : [] };
+    if (sql.includes("DELETE FROM settlement_wallet_funding_kept_facts")) kept = false;
     return { rows: [] };
   });
   return { query };

@@ -6,7 +6,7 @@ import {
   type WorkerLeaseEvent,
   type WorkerProjectionOperationEvent,
 } from "./worker";
-import { createWorkerObserver } from "./worker-observer";
+import { createWorkerObserver, observeProjectionPasses } from "./worker-observer";
 
 const syntheticHolder: WorkerHolderLifecycleEvent = {
   workerId: "synthetic-worker",
@@ -23,6 +23,47 @@ const syntheticHolder: WorkerHolderLifecycleEvent = {
 
 function collectingLogger() {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+}
+
+function syntheticControlPlane(): PlatformControlPlane {
+  const unexpectedCall = async (): Promise<never> => {
+    throw new Error("Unexpected synthetic control-plane call.");
+  };
+  return {
+    acquireLease: async (input: Parameters<PlatformControlPlane["acquireLease"]>[0]) => ({
+      leaseName: input.leaseName,
+      ownerId: input.ownerId,
+      fencingToken: "1",
+      expiresAt: new Date(Date.now() + input.ttlMs).toISOString(),
+    }),
+    renewLease: async () => true,
+    releaseLease: async () => undefined,
+    recordRunnerStatus: async () => undefined,
+    bootstrap: unexpectedCall,
+    heartbeatWorker: unexpectedCall,
+    recordProjectionStatusSnapshot: unexpectedCall,
+    listProjectionStatusSnapshots: unexpectedCall,
+    listWorkerHeartbeats: unexpectedCall,
+    readWorkerHeartbeatHistory: unexpectedCall,
+    listRunnerStatuses: unexpectedCall,
+    listLeases: unexpectedCall,
+    enqueueProjectionOperation: unexpectedCall,
+    claimProjectionOperation: unexpectedCall,
+    recordProjectionOperationProgress: unexpectedCall,
+    completeProjectionOperation: unexpectedCall,
+    failProjectionOperation: unexpectedCall,
+    cancelProjectionOperation: unexpectedCall,
+    getProjectionOperation: unexpectedCall,
+    listProjectionOperations: unexpectedCall,
+    listProjectionOperationEvents: unexpectedCall,
+    waitForProjectionOperationEvents: unexpectedCall,
+    summarizeProjectionOperations: unexpectedCall,
+    claimScheduledRunner: unexpectedCall,
+    recordScheduledRunnerCompleted: unexpectedCall,
+    getProjectionWakeRelayCursor: unexpectedCall,
+    listProjectionWakeRelayCursors: unexpectedCall,
+    advanceProjectionWakeRelayCursor: unexpectedCall,
+  };
 }
 
 describe("worker observer holder lifecycle adapter", () => {
@@ -242,44 +283,7 @@ describe("worker observer holder lifecycle adapter", () => {
       }),
     };
     const observer = createWorkerObserver(logger, "synthetic-worker", "synthetic-group");
-    const unexpectedCall = async (): Promise<never> => {
-      throw new Error("Unexpected synthetic control-plane call.");
-    };
-    const controlPlane: PlatformControlPlane = {
-      acquireLease: async (input: Parameters<PlatformControlPlane["acquireLease"]>[0]) => ({
-        leaseName: input.leaseName,
-        ownerId: input.ownerId,
-        fencingToken: "1",
-        expiresAt: new Date(Date.now() + input.ttlMs).toISOString(),
-      }),
-      renewLease: async () => true,
-      releaseLease: async () => undefined,
-      recordRunnerStatus: async () => undefined,
-      bootstrap: unexpectedCall,
-      heartbeatWorker: unexpectedCall,
-      recordProjectionStatusSnapshot: unexpectedCall,
-      listProjectionStatusSnapshots: unexpectedCall,
-      listWorkerHeartbeats: unexpectedCall,
-      readWorkerHeartbeatHistory: unexpectedCall,
-      listRunnerStatuses: unexpectedCall,
-      listLeases: unexpectedCall,
-      enqueueProjectionOperation: unexpectedCall,
-      claimProjectionOperation: unexpectedCall,
-      recordProjectionOperationProgress: unexpectedCall,
-      completeProjectionOperation: unexpectedCall,
-      failProjectionOperation: unexpectedCall,
-      cancelProjectionOperation: unexpectedCall,
-      getProjectionOperation: unexpectedCall,
-      listProjectionOperations: unexpectedCall,
-      listProjectionOperationEvents: unexpectedCall,
-      waitForProjectionOperationEvents: unexpectedCall,
-      summarizeProjectionOperations: unexpectedCall,
-      claimScheduledRunner: unexpectedCall,
-      recordScheduledRunnerCompleted: unexpectedCall,
-      getProjectionWakeRelayCursor: unexpectedCall,
-      listProjectionWakeRelayCursors: unexpectedCall,
-      advanceProjectionWakeRelayCursor: unexpectedCall,
-    };
+    const controlPlane = syntheticControlPlane();
     const runOnce = vi.fn(async () => ({ processed: 0, lastGlobalPosition: "0" as never }));
     const onError = vi.fn();
     const loop = createWorkerRunnerLoop({
@@ -302,5 +306,51 @@ describe("worker observer holder lifecycle adapter", () => {
     expect(logger.info.mock.calls.length).toBeGreaterThan(1);
     expect(onError).toHaveBeenCalledExactlyOnceWith(failure, expect.objectContaining({ name: "synthetic.holder" }));
     expect(loop.status().stopped).toBe(true);
+  });
+});
+
+describe("projection pass observer", () => {
+  it("records how a projection group's passes start and end, and nothing for a job or a lease held elsewhere", async () => {
+    const steps: Record<string, string[]> = {};
+    const forwarded = vi.fn();
+    const pass = { processed: 0, lastGlobalPosition: "0" as never };
+    const retried = vi.fn(async () => pass).mockRejectedValueOnce(new Error("synthetic failure"));
+    const leases = syntheticControlPlane();
+    const loop = createWorkerRunnerLoop({
+      workerId: "synthetic-worker",
+      controlPlane: {
+        ...leases,
+        acquireLease: async (input) => (input.leaseName.includes("elsewhere") ? null : leases.acquireLease(input)),
+      },
+      runners: [
+        { name: "synthetic.retried", kind: "projection-group", runOnce: retried },
+        {
+          name: "synthetic.hung",
+          kind: "projection-group",
+          runOnce: (context) =>
+            new Promise((resolve) => context!.signal!.addEventListener("abort", () => resolve(pass), { once: true })),
+        },
+        { name: "synthetic.elsewhere", kind: "projection-group", runOnce: async () => pass },
+        { name: "synthetic.job", kind: "job", runOnce: async () => pass },
+      ],
+      maxConcurrentRunners: 4,
+      leaseTtlMs: 60_000,
+      leaseRenewIntervalMs: 60_000,
+      pollIntervalMs: 5,
+      observer: observeProjectionPasses({ holderLifecycle: forwarded }, (runnerName, step) =>
+        (steps[runnerName] ??= []).push(step),
+      ),
+      onError: () => {},
+    });
+    loop.start();
+    try {
+      await vi.waitFor(() => expect(steps["synthetic.retried"]?.length).toBeGreaterThanOrEqual(4));
+      expect(steps["synthetic.retried"]!.slice(0, 4)).toEqual(["started", "failed", "started", "completed"]);
+      expect(steps["synthetic.hung"]).toEqual(["started"]);
+      expect(Object.keys(steps).sort()).toEqual(["synthetic.hung", "synthetic.retried"]);
+      expect(forwarded).toHaveBeenCalled();
+    } finally {
+      await loop.stop();
+    }
   });
 });

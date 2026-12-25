@@ -212,7 +212,9 @@ jobs:
           };
           const authorityError = (error) => {
             const message = String(error?.message ?? error);
-            return /HTTP (403|429)|rate.?limit/i.test(message) ? "GitHub authority rate limit" : "GitHub authority read failed";
+            if (/HTTP (403|429)|rate.?limit/i.test(message)) return "GitHub authority rate limit";
+            // Name the evaluator's own bounded refusals; any other error stays generic because its text is not ours.
+            return /^GitHub authority (?:read failed with HTTP \d{3}|(?:job )?census )/.test(message) ? message : "GitHub authority read failed";
           };
           const safeError = (error) => (error instanceof Error && error.message.startsWith("advisory ") ? error.message : authorityError(error));
           const api = async (path) => {
@@ -222,13 +224,20 @@ jobs:
             if (!response.ok) throw new Error(`GitHub authority read failed with HTTP ${response.status}`);
             return response.json();
           };
-          const jobsFor = async (run, workflow) => {
-            const jobs = await api(`actions/runs/${run.id}/attempts/${run.run_attempt ?? run.runAttempt ?? 1}/jobs?per_page=100&page=1`);
-            if (!Array.isArray(jobs.jobs) || !Number.isSafeInteger(jobs.total_count) || jobs.total_count > 100 || jobs.jobs.length !== jobs.total_count) {
-              throw new Error(`GitHub authority job census is incomplete for ${workflow} run ${run.id}`);
+          // GitHub can list fewer jobs than it counts while a running deploy adds one, so read again before refusing.
+          const readJobs = async (run, workflow, attempt) => {
+            for (let read = 1; ; read += 1) {
+              const body = await api(`actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100&page=1`);
+              const countable = Array.isArray(body.jobs) && Number.isSafeInteger(body.total_count) && body.total_count >= 0 && body.total_count <= 100;
+              if (countable && body.jobs.length === body.total_count) return body.jobs;
+              if (!countable || read === 4) {
+                throw new Error(`GitHub authority job census is incomplete for ${workflow} run ${run.id}`);
+              }
+              await new Promise((resolve) => setTimeout(resolve, Number(process.env.ADVISORY_JOB_REREAD_MS ?? 5000)));
             }
-            return scopeJobs(workflow, jobs.jobs);
           };
+          const jobsFor = async (run, workflow) =>
+            scopeJobs(workflow, await readJobs(run, workflow, run.run_attempt ?? run.runAttempt ?? 1));
           const queryRuns = async (workflow, lowerBound) => {
             const created = encodeURIComponent(`>=${new Date(lowerBound).toISOString()}`);
             const page = await api(`actions/workflows/${workflow}/runs?created=${created}&per_page=100&page=1`);
@@ -910,6 +919,18 @@ jobs:
             };
             return createdBetween(Math.floor(from / 1000) - 30 * 24 * 60 * 60, Math.ceil(to / 1000));
           };
+          // GitHub can list fewer jobs than it counts while a running deploy adds one, so read again before refusing.
+          const readJobs = async (run, workflow, attempt) => {
+            for (let read = 1; ; read += 1) {
+              const body = await api(`actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100&page=1`);
+              const countable = Array.isArray(body.jobs) && Number.isSafeInteger(body.total_count) && body.total_count >= 0 && body.total_count <= 100;
+              if (countable && body.jobs.length === body.total_count) return body.jobs;
+              if (!countable || read === 4) {
+                throw new Error(`GitHub authority job census is incomplete for ${workflow} run ${run.id}`);
+              }
+              await new Promise((resolve) => setTimeout(resolve, Number(process.env.ADVISORY_JOB_REREAD_MS ?? 5000)));
+            }
+          };
           // Read every attempt: a re-run's latest attempt can report an unchanged CA reconcile and a skipped deploy
           // while an earlier attempt of the same run changed staging inside the window.
           const jobsFor = async (run, workflow) => {
@@ -919,11 +940,7 @@ jobs:
             }
             const jobs = [];
             for (let attempt = 1; attempt <= latestAttempt; attempt += 1) {
-              const body = await api(`actions/runs/${run.id}/attempts/${attempt}/jobs?per_page=100&page=1`);
-              if (!Array.isArray(body.jobs) || !Number.isSafeInteger(body.total_count) || body.total_count < 0 || body.total_count > 100 || body.jobs.length !== body.total_count) {
-                throw new Error(`GitHub authority job census is incomplete for ${workflow} run ${run.id}`);
-              }
-              jobs.push(...body.jobs);
+              jobs.push(...(await readJobs(run, workflow, attempt)));
             }
             return scopeJobs(workflow, jobs);
           };

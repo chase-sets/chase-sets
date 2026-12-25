@@ -159,6 +159,7 @@ function createServices(overrides: Partial<CatalogItemServices> = {}): CatalogIt
       changed: 0,
       unchanged: 0,
       missing: 0,
+      postponed: 0,
       failed: 0,
       newFailures: 0,
     }),

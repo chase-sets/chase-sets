@@ -16,6 +16,7 @@ import {
   type MarketplaceListingServices,
 } from "./runtime";
 import { decideMarketplaceListing, initialMarketplaceListingState, normalizePurchaseLimits } from "../domain/domain";
+import { LISTINGS_CREATED_FOR_ITEMS_SQL } from "../read-model/created-listings";
 import type { AcceptedListingTargetPriceV1, ListingTargetPrincipal } from "./target-contracts";
 import { createListingRequestExecutor, ListingRequestConflictError } from "./listing-request";
 
@@ -1981,6 +1982,7 @@ describe("marketplace listing routes", () => {
         if (sql.includes("COALESCE(SUM(quantity_cap), 0)::text AS quantity_cap")) {
           return { rows: [{ quantity_cap: "0" }] };
         }
+        if (sql === LISTINGS_CREATED_FOR_ITEMS_SQL) return { rows: [] };
         throw new Error(`Unexpected query in test: ${sql}`);
       }),
     };

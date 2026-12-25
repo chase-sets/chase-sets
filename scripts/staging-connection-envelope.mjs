@@ -6,7 +6,9 @@ import { parse as parseYaml } from "yaml";
 import {
   AUTH_PENDING_REGISTRATION_LOCK_ALLOWANCE,
   buildPushWakeCapacityEvidence,
+  kedaScalerSessions,
   loadPushWakeCapacityInputs,
+  readApiWorkSignalPoolMax,
 } from "./push-wake-capacity-evidence.mjs";
 import {
   buildPlatformHelmProductionValues,
@@ -170,6 +172,23 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
     resolve(repoRoot, "deployables/platform-worker/src/database-pools.ts"),
     "utf8",
   );
+  const contextPoolsSource = readFileSync(
+    resolve(repoRoot, "infrastructure/platform-runtime/context-pools.ts"),
+    "utf8",
+  );
+  // The rendered API's direct work-signal pool cap, per environment.
+  const apiWorkSignalPoolMax = (environmentValues) =>
+    readApiWorkSignalPoolMax({
+      apiDatabasePoolsSource: seedPoolsSource,
+      contextPoolsSource,
+      directUrlBound: componentDeclaresEnv(
+        values,
+        environmentValues,
+        "platform-api",
+        "PLATFORM_WORK_SIGNAL_DATABASE_URL",
+      ),
+      databasePoolMax: Number(effectiveComponentEnv(values, environmentValues, "platform-api", "DATABASE_POOL_MAX")),
+    });
   const workerStartupSource = readFileSync(resolve(repoRoot, "deployables/platform-worker/src/main.ts"), "utf8");
   const categoryHostSource = readFileSync(
     resolve(repoRoot, "deployables/platform-worker/src/discovery-category-host.ts"),
@@ -223,6 +242,10 @@ export function loadStagingConnectionEnvelopeInputs(repoRoot = process.cwd(), op
     lockPoolMax: capacityInputs.defaults.authPendingRegistrationLockPoolMax,
     stagingApiReplicas: capacityInputs.defaults.stagingApiInstances,
     productionApiReplicas: capacityInputs.defaults.productionApiInstances,
+    apiWorkSignalPoolMax: apiWorkSignalPoolMax(stagingValues),
+    productionApiWorkSignalPoolMax: apiWorkSignalPoolMax(productionValues),
+    kedaScalerSessions: kedaScalerSessions(values, stagingValues),
+    productionKedaScalerSessions: kedaScalerSessions(values, productionValues),
     allowance: {
       ...AUTH_PENDING_REGISTRATION_LOCK_ALLOWANCE,
       verified: ledgerRows.includes(tableCells(pendingRegistrationLockAllowanceLedgerRow())),
@@ -502,6 +525,36 @@ export function enforceStagingConnectionEnvelope(input) {
   ) {
     throw new Error("Worker pod bounds, relay listeners and dispatcher listeners must be rendered whole counts.");
   }
+  if (
+    ![
+      input.apiWorkSignalPoolMax,
+      input.productionApiWorkSignalPoolMax,
+      input.kedaScalerSessions,
+      input.productionKedaScalerSessions,
+    ].every((count) => Number.isInteger(count) && count >= 0)
+  ) {
+    throw new Error(
+      "The API's direct work-signal pool cap and KEDA's scaler sessions must be verified whole counts; an unverified pool cannot be budgeted.",
+    );
+  }
+  // Each API process can fill its direct work-signal listener pool, and a rollout runs two API
+  // generations. KEDA's sessions belong to its operator, not to a worker, so quiescing
+  // workers does not close them; a rollout that changes the ScaledObject can briefly hold
+  // the old scaler beside the new one.
+  const directWorkSignals = (poolMax, apiReplicas, kedaScaler) => ({
+    poolMax,
+    apiReplicas,
+    api: { steady: poolMax * apiReplicas, rolling: 2 * poolMax * apiReplicas },
+    kedaScaler: { steady: kedaScaler, rolling: 2 * kedaScaler },
+    steady: poolMax * apiReplicas + kedaScaler,
+    rolling: 2 * (poolMax * apiReplicas + kedaScaler),
+  });
+  const workSignals = directWorkSignals(input.apiWorkSignalPoolMax, input.stagingApiReplicas, input.kedaScalerSessions);
+  const productionWorkSignals = directWorkSignals(
+    input.productionApiWorkSignalPoolMax,
+    input.productionApiReplicas,
+    input.productionKedaScalerSessions,
+  );
   // Every running worker holds one direct wake push dispatcher LISTEN. A rollout can run
   // two worker generations, as for relays and API waiters; a draining worker holds its
   // dispatcher until its second drain step.
@@ -565,7 +618,7 @@ export function enforceStagingConnectionEnvelope(input) {
   const productionWorkerStarts = input.productionNativeCategoryHost
     ? 0
     : input.productionWorkerMaxConcurrentStarts * input.workerSettlementBootstrapPoolMax;
-  const baseline = input.pooled + input.relays + input.waiters + dispatchers.steady + categoryHost;
+  const baseline = input.pooled + input.relays + input.waiters + workSignals.steady + dispatchers.steady + categoryHost;
   const seed = 26; // The seed regression pins 25 query URLs and a separate direct lock pool at max 1.
   // Each API process holds up to the lock pool cap; a rolling deploy runs two API generations.
   const locks = {
@@ -590,12 +643,13 @@ export function enforceStagingConnectionEnvelope(input) {
       input.previousRelays +
       input.relays +
       2 * input.waiters +
+      workSignals.rolling +
       dispatchers.rolling +
       categoryHost +
       workerStarts,
     representative: baseline + seed + workerStarts,
-    advisory: input.pooled + input.waiters + bootstrap + drains.advisory,
-    bootstrap: input.pooled + input.waiters + bootstrap + drains.bootstrap,
+    advisory: input.pooled + input.waiters + workSignals.steady + bootstrap + drains.advisory,
+    bootstrap: input.pooled + input.waiters + workSignals.steady + bootstrap + drains.bootstrap,
   };
   // Only a rollout runs two API generations; every other phase runs the steady API replicas.
   const phases = Object.fromEntries(
@@ -609,6 +663,7 @@ export function enforceStagingConnectionEnvelope(input) {
       input.productionPooled +
       input.productionRelays +
       input.productionWaiters +
+      productionWorkSignals.steady +
       productionDispatchers.steady +
       productionCategoryHost,
     rolling:
@@ -616,10 +671,16 @@ export function enforceStagingConnectionEnvelope(input) {
       input.productionPreviousRelays +
       input.productionRelays +
       2 * input.productionWaiters +
+      productionWorkSignals.rolling +
       productionDispatchers.rolling +
       productionCategoryHost +
       productionWorkerStarts,
-    bootstrap: input.productionPooled + input.productionWaiters + bootstrap + productionDrains.bootstrap,
+    bootstrap:
+      input.productionPooled +
+      input.productionWaiters +
+      productionWorkSignals.steady +
+      bootstrap +
+      productionDrains.bootstrap,
   };
   const productionPhases = Object.fromEntries(
     Object.entries(nonLockProductionPhases).map(([phase, total]) => [
@@ -662,6 +723,9 @@ export function enforceStagingConnectionEnvelope(input) {
     relayListenerContexts: input.relayListenerContexts,
     dispatchers,
     waiters: input.waiters,
+    productionWaiters: input.productionWaiters,
+    workSignals,
+    productionWorkSignals,
     directUrls: input.directUrls,
     bootstrap,
     seed,

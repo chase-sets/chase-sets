@@ -215,7 +215,7 @@ fn the_rules_are_the_incumbent_text() {
             supply,
             "export async function getOrderingSupplyCandidateByListingId",
             "\nfunction availableFeeLocks",
-            0x5b1b_771d_43dc_9add,
+            0x4ceb_7c76_6590_8bac,
         ),
         (
             supply,
@@ -251,7 +251,7 @@ fn the_rules_are_the_incumbent_text() {
             capacity,
             "export async function claimSellerOrderCapacity",
             "\n}\n",
-            0xd1b7_c9a3_aa56_16d3,
+            0x7578_c621_9c86_e5c1,
         ),
         (
             runtime,
@@ -275,7 +275,7 @@ fn the_rules_are_the_incumbent_text() {
             runtime,
             "  const createOrdersFromPlan = async (",
             "  return {\n    evidenceWindowSources",
-            0x1c90_3d37_fe6d_4912,
+            0x857b_994f_6fcc_9aa2,
         ),
         (
             policies,

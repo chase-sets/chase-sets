@@ -101,12 +101,16 @@ export async function loadSellerOpenOrderCount(db: PgQueryable, sellerAccountId:
  * the claiming transaction, since it appends the At Capacity signal event
  * through the event store rather than raw SQL) so the signal can converge
  * immediately after a claim pushes a seller into capacity.
+ *
+ * `lockSource` runs first in each claiming transaction and throws when the
+ * checkout attempt no longer owns its source claim.
  */
 export async function claimSellerOrderCapacity(
   db: PgTransactionalPool,
   groups: readonly SellerOrderCapacityGroup[],
   onClaimed?: (sellerAccountId: string) => Promise<void>,
   governedSource?: EvidenceWindowSourceIdentity,
+  lockSource?: (client: PgQueryable) => Promise<void>,
 ): Promise<SellerOrderCapacityClaimResult> {
   const rejected: string[] = [];
 
@@ -122,6 +126,7 @@ export async function claimSellerOrderCapacity(
       // still open), but skip the row lock and the threshold check
       // entirely -- zero lock overhead, no rejection possible.
       const insertUnlimited = async (client: PgQueryable) => {
+        await lockSource?.(client);
         if (governedSource && !(await lockOpenEvidenceWindowSource(client, governedSource))) {
           throw new Error("Evidence window source binding is missing.");
         }
@@ -134,12 +139,13 @@ export async function claimSellerOrderCapacity(
           );
         }
       };
-      if (governedSource) await withPgTransaction(db, insertUnlimited);
+      if (governedSource || lockSource) await withPgTransaction(db, insertUnlimited);
       else await insertUnlimited(db);
       continue;
     }
 
     const accepted = await withPgTransaction(db, async (client) => {
+      await lockSource?.(client);
       if (governedSource && !(await lockOpenEvidenceWindowSource(client, governedSource))) {
         throw new Error("Evidence window source binding is missing.");
       }

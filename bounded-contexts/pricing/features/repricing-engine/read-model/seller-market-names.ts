@@ -44,7 +44,7 @@ export async function readSellerMarketNames(
                   BOOL_OR(catalog_product_key IS NULL) AS has_unbound
              FROM pricing_external_weekly_sale_buckets
             WHERE provider_key = 'tcgplayer' AND catalog_item_id = $1
-              AND week_start >= $2::date AND week_start <= $3::date
+              AND week_start >= $2::date AND week_start <= ($3::timestamptz AT TIME ZONE 'UTC')::date
               AND last_observed_at <= $3::timestamptz
             GROUP BY provider_condition, provider_variant, provider_language
          )

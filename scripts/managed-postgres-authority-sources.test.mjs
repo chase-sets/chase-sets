@@ -1013,6 +1013,58 @@ function removeDeploymentBuilders(grants) {
     });
 }
 
+// Each deploy job stores Terraform's errored state with the Spaces credentials only. The store step takes the capture
+// step's position, a step without secrets takes the upload's, and later uploads move up one occurrence. The finished
+// observability state migration workflow is retired with all of its grants.
+function applyErroredStateStorage(grants) {
+  const migration = ".github/workflows/platform-observability-state-migration.yml";
+  const upload = "uses:actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a";
+  const jobs = [
+    { jobId: "deploy-staging", environment: "staging", position: 25, retiredUpload: 3 },
+    { jobId: "deploy-production", environment: "production", position: 31, retiredUpload: 2 },
+  ];
+  const secrets = ["DIGITALOCEAN_ACCESS_TOKEN", "SPACES_ACCESS_ID", "SPACES_SECRET_KEY"];
+  expect(grants.filter((record) => record.file === migration)).toHaveLength(67);
+  let current = grants.filter((record) => record.file !== migration);
+  for (const { jobId, environment, position, retiredUpload } of jobs) {
+    const inJob = (record) => record.file === workflowPath && record.jobId === jobId;
+    const capture = `name:Capture ${environment} Terraform errored state#${position}`;
+    const retired = (record) =>
+      inJob(record) &&
+      (record.stepAnchor === `${upload}#${retiredUpload}` ||
+        (record.stepAnchor === capture && record.secretName === "DIGITALOCEAN_ACCESS_TOKEN"));
+    const grantsFor = (stepAnchor, names) =>
+      names.map((secretName) => ({ file: workflowPath, jobId, stepAnchor, secretName, purpose: "terraform-infra" }));
+    expect(multiset(current.filter(retired))).toEqual(
+      multiset([...grantsFor(`${upload}#${retiredUpload}`, secrets), ...grantsFor(capture, secrets.slice(0, 1))]),
+    );
+    current = current
+      .filter((record) => !retired(record))
+      .map((record) => {
+        if (!inJob(record)) return record;
+        if (record.stepAnchor === capture) {
+          return { ...record, stepAnchor: `name:Store ${environment} Terraform errored state#${position}` };
+        }
+        const occurrence = record.stepAnchor.startsWith(`${upload}#`)
+          ? Number(record.stepAnchor.slice(upload.length + 1))
+          : 0;
+        return occurrence > retiredUpload ? { ...record, stepAnchor: `${upload}#${occurrence - 1}` } : record;
+      });
+  }
+  return current;
+}
+
+// The restore point's key includes the live Helm revision, so the Kubernetes context step moves from position 25 to just
+// before the restore point at 24. The registry login renewal, a step without secrets, is inserted at 28.
+function applyRestorePointKeyStepMoves(record) {
+  if (record.file !== workflowPath || record.jobId !== "deploy-production") return record;
+  const named = /^(name:.*#)(\d+)$/.exec(record.stepAnchor);
+  if (!named) return record;
+  const position = Number(named[2]);
+  if (position !== 24 && position < 28) return record;
+  return { ...record, stepAnchor: `${named[1]}${position + 1}` };
+}
+
 function movePreviewCleanupWorker(record) {
   if (record.file !== ".github/workflows/platform-preview-cleanup.yml" || record.jobId !== "destroy-preview") {
     return record;
@@ -1588,9 +1640,10 @@ describe("managed Postgres authority source generator", () => {
     expect(multiset(expected.grants.filter(isRetiredPreviewCleanupInitGrant))).toEqual(
       multiset(reviewedPreviewCleanupInitRemovals),
     );
-    expected.grants = removeDeploymentBuilders(expected.grants)
+    expected.grants = applyErroredStateStorage(removeDeploymentBuilders(expected.grants))
       .filter((record) => !isRetiredPreviewCleanupInitGrant(record))
-      .map(moveReviewedPreviewCleanupAnchors);
+      .map(moveReviewedPreviewCleanupAnchors)
+      .map(applyRestorePointKeyStepMoves);
     // Exact stable-record multiset parity below is the authority; a whole-corpus total would only re-conflict.
     const isCatalogKeyring = ({ secretName }) => secretName === "CATALOG_OPERATOR_SESSION_KEYRING_JSON";
     expect(generated.grants.filter(isCatalogKeyring)).toEqual([]);

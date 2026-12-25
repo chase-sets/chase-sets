@@ -75,6 +75,19 @@ export const NATIVE_JOBS = Object.freeze({
     targetContextName: "marketplace",
     intervalMs: 60_000,
   }),
+  // Marketplace: brings a hundred managed offers on one product to what their policies ask at its market price.
+  "marketplace.managed-offer-work": Object.freeze({
+    targetContextName: "marketplace",
+    furtherContextNames: Object.freeze(["pricing"] as const),
+    intervalMs: 1_000,
+    pendingSql:
+      "SELECT 1 FROM marketplace_managed_offer_work" + " WHERE status <> 'completed' AND available_at <= now() LIMIT 1",
+  }),
+  // Marketplace: asks for that work on every managed offer in turn.
+  "marketplace.managed-offer-recovery": Object.freeze({
+    targetContextName: "marketplace",
+    intervalMs: 60_000,
+  }),
   // Settlement: returns the credit an expired spend hold reserved.
   "settlement.spend-hold-sweep": Object.freeze({
     targetContextName: "settlement",
@@ -191,6 +204,11 @@ export const NATIVE_JOBS = Object.freeze({
   "channels.ebay-account-deletion-receipt-expiry": Object.freeze({
     targetContextName: "channels",
     intervalMs: 1_800_000,
+  }),
+  // Channels: takes in what sellers' TCGplayer orders say and accepts those whose cards were never matched to stock.
+  "channels-order-fulfillment-observations": Object.freeze({
+    targetContextName: "channels",
+    intervalMs: 60_000,
   }),
   // Inventory: matches the TCGplayer SKUs a seller's answer or a Catalog change reopened, from the facts they have.
   "inventory.channel-sku-rematch": Object.freeze({

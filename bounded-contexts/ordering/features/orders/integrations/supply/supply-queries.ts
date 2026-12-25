@@ -112,22 +112,22 @@ export async function listOrderingSupplyCandidates(
        ON item.item_id = listing.inventory_item_id
      LEFT JOIN ordering_account_pages AS seller
        ON seller.account_id = listing.seller_account_id
-     LEFT JOIN (
-       SELECT item_id, SUM(quantity)::integer AS held_quantity
-       FROM ordering_inventory_hold_inputs
-       WHERE status = 'active'
-       GROUP BY item_id
+     LEFT JOIN LATERAL (
+       SELECT SUM(hold.quantity)::integer AS held_quantity
+       FROM ordering_inventory_hold_inputs AS hold
+       WHERE hold.item_id = item.item_id
+         AND hold.status = 'active'
      ) AS active_holds
-       ON active_holds.item_id = item.item_id
+       ON true
      LEFT JOIN ordering_seller_order_capacity_inputs AS capacity
        ON capacity.seller_account_id = listing.seller_account_id
-     LEFT JOIN (
-       SELECT seller_account_id, count(*)::integer AS open_count
-       FROM ordering_seller_open_order_claims
-       WHERE status = 'claimed'
-       GROUP BY seller_account_id
+     LEFT JOIN LATERAL (
+       SELECT count(*)::integer AS open_count
+       FROM ordering_seller_open_order_claims AS claim
+       WHERE claim.seller_account_id = listing.seller_account_id
+         AND claim.status = 'claimed'
      ) AS open_claims
-       ON open_claims.seller_account_id = listing.seller_account_id
+       ON true
      WHERE listing.status = 'active'
        AND seller.status = 'active'
        AND listing.seller_listing_availability_status = 'available'
@@ -249,22 +249,22 @@ export async function getOrderingSupplyCandidateByListingId(
        ON item.item_id = listing.inventory_item_id
      LEFT JOIN ordering_account_pages AS seller
        ON seller.account_id = listing.seller_account_id
-     LEFT JOIN (
-       SELECT item_id, SUM(quantity)::integer AS held_quantity
-       FROM ordering_inventory_hold_inputs
-       WHERE status = 'active'
-       GROUP BY item_id
+     LEFT JOIN LATERAL (
+       SELECT SUM(hold.quantity)::integer AS held_quantity
+       FROM ordering_inventory_hold_inputs AS hold
+       WHERE hold.item_id = item.item_id
+         AND hold.status = 'active'
      ) AS active_holds
-       ON active_holds.item_id = item.item_id
+       ON true
      LEFT JOIN ordering_seller_order_capacity_inputs AS capacity
        ON capacity.seller_account_id = listing.seller_account_id
-     LEFT JOIN (
-       SELECT seller_account_id, count(*)::integer AS open_count
-       FROM ordering_seller_open_order_claims
-       WHERE status = 'claimed'
-       GROUP BY seller_account_id
+     LEFT JOIN LATERAL (
+       SELECT count(*)::integer AS open_count
+       FROM ordering_seller_open_order_claims AS claim
+       WHERE claim.seller_account_id = listing.seller_account_id
+         AND claim.status = 'claimed'
      ) AS open_claims
-       ON open_claims.seller_account_id = listing.seller_account_id
+       ON true
      WHERE listing.terms_resolved_at IS NOT NULL
        AND listing.price_currency_code = 'USD'
        AND listing.listing_stream_version > 0

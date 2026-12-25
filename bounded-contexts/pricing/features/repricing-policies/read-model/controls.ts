@@ -1,6 +1,7 @@
 import type { PgQueryable } from "@chase-sets/event-core-postgres";
 import type { GoalAdoption } from "../../forecast-ledger/domain/adoption-gate";
 import { repricingCandidateCte } from "../../repricing-engine/read-model/queries";
+import type { CategoryLabel } from "../domain/category-labels";
 import type { RepricingPolicyScope } from "../domain/domain";
 import type { RepricingEditorDefaults, RepricingPresetControls } from "../domain/authoring-intent";
 import { candidateAssignmentSql, repricingPolicyAssignmentsSql, scopeMatchSql } from "./schema";
@@ -54,9 +55,17 @@ export async function getRepricingBudget(db: PgQueryable, accountId: string, day
   return { day, changesUsed: row?.changes_reserved ?? 0 };
 }
 
-export async function listRepricingCategories(db: PgQueryable, accountId: string) {
+export type RepricingCategoryRow = Readonly<{ id: string; name: string; status: string; listingCount: number }>;
+
+/** A category a policy can use, with a label no other category of the list has. */
+export type RepricingCategory = RepricingCategoryRow & CategoryLabel;
+
+export async function listRepricingCategories(
+  db: PgQueryable,
+  accountId: string,
+): Promise<readonly RepricingCategoryRow[]> {
   return (
-    await db.query<{ id: string; name: string; status: string; listingCount: number }>(
+    await db.query<RepricingCategoryRow>(
       `SELECT category.category_id AS id, category.name, category.status,
        count(listing.listing_id)::integer AS "listingCount"
      FROM pricing_catalog_category_inputs AS category

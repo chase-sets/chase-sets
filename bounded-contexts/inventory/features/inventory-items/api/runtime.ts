@@ -134,6 +134,7 @@ function createListingStockInventoryItemId(
 export type InventoryItemServices = Readonly<{
   /** What each card can be counted in as, and counting many cards into one storage location at once. */
   readIntakeCards: StockIntakeServices["readIntakeCards"];
+  previewIntakeCost: StockIntakeServices["previewIntakeCost"];
   intakeStock: StockIntakeServices["intakeStock"];
   commandHandler: CommandHandler<InventoryItemCommand, InventoryItemState, InventoryItemEvent>;
   createItem: (
@@ -705,6 +706,7 @@ export function createInventoryItemRuntime(
       createItem: items.createItem,
       adjustItem: items.adjustItem,
       itemExists: async (itemId) => (await repository.load(`inventory.item-${itemId}`)).state.id !== null,
+      readStockMarketPrices: deps.readStockMarketPrices,
     }),
   };
 }

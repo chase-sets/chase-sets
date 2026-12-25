@@ -83,7 +83,7 @@ import {
   type WorkerRunner,
   type WorkerRunnerLoop,
 } from "@chase-sets/platform-runtime/worker";
-import { createWorkerObserver } from "@chase-sets/platform-runtime/worker-observer";
+import { createWorkerObserver, observeProjectionPasses } from "@chase-sets/platform-runtime/worker-observer";
 import {
   createNativeProjectionRecoveryHealth,
   type NativeRecoveryOutcome,
@@ -153,6 +153,7 @@ import {
   recordProjectionWakeIntentOutcome,
   recordProjectionWakeRelayCatchUp,
   recordProjectionWakeRelayFanOut,
+  trackProjectionPasses,
   type ProjectionWakeIntentOutcomeSignal,
 } from "@chase-sets/observability";
 import { loadConfig } from "./config";
@@ -581,10 +582,17 @@ const discoveryCategory = await startDiscoveryCategoryNative({
   zeroTaxOrders: taxQuoteHostPort.taxQuoteResolver === undefined,
 });
 // Wallet Funding facts kept while Prepaid Balance was off are applied when a worker starts with it
-// on; with it off this reads nothing. A failure leaves them kept and does not stop the worker:
-// Settlement's payout reconciliation schedule and arriving facts apply them again.
+// on; with it off this reads nothing. The worker does not wait for it: every step is safe to run
+// beside the schedule and arriving facts, which apply the same facts again. A failure leaves them
+// kept and does not stop the worker.
 if (config.runtimeProfile !== "landing") {
-  await applyKeptSettlementWalletFundingFacts(pools.settlement, walletFundingRefundAttention)
+  void applyKeptSettlementWalletFundingFacts(pools.settlement, walletFundingRefundAttention, (accountId, error) =>
+    logger.warn("Could not apply an account's kept wallet funding facts; they stay kept.", {
+      type: "settlement.prepaid_balance.kept_facts_account_failed",
+      accountId,
+      error: error instanceof Error ? error.message : String(error),
+    }),
+  )
     .then((result) => {
       if (result.applied > 0 || result.held > 0 || result.failed > 0) {
         logger.info("Applied wallet funding facts kept while Prepaid Balance was off.", {
@@ -821,9 +829,13 @@ function nativeDispatchRetry(dispatch: ProjectionDispatch) {
   });
 }
 const nativeRecoveryHealth = createNativeProjectionRecoveryHealth();
+const recordProjectionPass = trackProjectionPasses(runtime.projectionGroups);
 const dispatchRecovery = (dispatch: NonNullable<typeof discoveryCategoryDispatch>, host: string) => {
   const reason = recoveryFailureReason;
+  const runnerName = createProjectionGroupRunnerName(dispatch.group);
   return {
+    onPass: (step: "completed" | "failed") => recordProjectionPass(runnerName, step),
+    onStatus: recordProjectionStatus,
     recover: nativeDispatchRecovery(dispatch),
     onRecovery: (outcome: NativeRecoveryOutcome, cause?: unknown) => {
       nativeRecoveryHealth.recordRecovery(host, outcome);
@@ -949,7 +961,10 @@ const runnerLoops = runnerGroups.map((group) => ({
     pollIntervalMs: group.pollIntervalMs ?? config.pollIntervalMs,
     // These lanes finish one unit of a long job per pass.
     skipIdleWaitAfterWork: group.name === "jobs" || group.name === "inventory-jobs",
-    observer: createWorkerObserver(logger, workerKind, group.name, recordProjectionStatus),
+    observer: observeProjectionPasses(
+      createWorkerObserver(logger, workerKind, group.name, recordProjectionStatus),
+      recordProjectionPass,
+    ),
     onError: (error, runner) => {
       logger.error("Platform worker runner failed.", {
         type: "platform-worker.runner.failed",

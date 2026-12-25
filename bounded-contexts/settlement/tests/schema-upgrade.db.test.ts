@@ -699,6 +699,7 @@ ALTER TABLE settlement_account_risk_sources
     const migrationIds = [
       "20261224_settlement_wallet_prepaid_balance",
       "20261225_settlement_wallet_prepaid_items_and_kept_facts",
+      "20261226_settlement_wallet_funding_kept_fact_actions",
     ];
     const prepaidColumns = async () =>
       (
@@ -726,7 +727,8 @@ ALTER TABLE settlement_account_risk_sources
         await pool.query<{ indexname: string }>(
           `SELECT indexname FROM pg_indexes
            WHERE schemaname = current_schema()
-             AND tablename IN ('settlement_wallet_prepaid_items', 'settlement_wallet_funding_kept_facts')
+             AND tablename IN ('settlement_wallet_prepaid_items', 'settlement_wallet_funding_kept_facts',
+               'settlement_wallet_funding_kept_fact_actions')
            ORDER BY indexname`,
         )
       ).rows.map((row) => row.indexname);
@@ -768,9 +770,27 @@ ALTER TABLE settlement_account_risk_sources
       "held_reason",
       "attempt_count",
       "next_attempt_at",
+      "operator_user_id",
+      "operator_action_at",
       "kept_at",
+      "applying_until",
+      "last_failure_reason",
+    ];
+    const expectedActionColumns = [
+      "action_sequence",
+      "event_id",
+      "event_type",
+      "account_id",
+      "funding_id",
+      "action",
+      "fact_count",
+      "operator_user_id",
+      "reason",
+      "acted_at",
     ];
     const expectedIndexes = [
+      "settlement_wallet_funding_kept_fact_actions_funding_idx",
+      "settlement_wallet_funding_kept_fact_actions_pkey",
       "settlement_wallet_funding_kept_facts_account_idx",
       "settlement_wallet_funding_kept_facts_order_idx",
       "settlement_wallet_funding_kept_facts_pkey",
@@ -781,6 +801,7 @@ ALTER TABLE settlement_account_risk_sources
       expect(await prepaidColumns()).toEqual(expectedColumns);
       expect(await tableColumns("settlement_wallet_prepaid_items")).toEqual(expectedItemColumns);
       expect(await tableColumns("settlement_wallet_funding_kept_facts")).toEqual(expectedKeptColumns);
+      expect(await tableColumns("settlement_wallet_funding_kept_fact_actions")).toEqual(expectedActionColumns);
       expect(await indexes()).toEqual(expectedIndexes);
     };
 
@@ -797,6 +818,7 @@ ALTER TABLE settlement_account_risk_sources
     // or ledger rows, holding a wallet, a ledger entry and an active spend hold.
     await pool.query("DROP TABLE settlement_wallet_prepaid_items");
     await pool.query("DROP TABLE settlement_wallet_funding_kept_facts");
+    await pool.query("DROP TABLE settlement_wallet_funding_kept_fact_actions");
     await pool.query("ALTER TABLE settlement_wallet_pages DROP COLUMN prepaid_balance_amount");
     await pool.query("ALTER TABLE settlement_ledger_entry_pages DROP COLUMN prepaid_amount");
     await pool.query("ALTER TABLE settlement_wallet_spend_holds DROP COLUMN prepaid_amount");
@@ -848,5 +870,32 @@ ALTER TABLE settlement_account_risk_sources
     expect(await ledger()).toEqual(upgradedLedger);
     expect(await rows()).toEqual(upgraded);
     await expectCurrentShape();
+
+    // A schema that kept facts before operator actions were recorded: the kept table without its two
+    // newer columns, holding a fact, and no actions table. The fact is kept as it was.
+    await pool.query(
+      "ALTER TABLE settlement_wallet_funding_kept_facts DROP COLUMN applying_until, DROP COLUMN last_failure_reason",
+    );
+    await pool.query("DROP TABLE settlement_wallet_funding_kept_fact_actions");
+    await pool.query("DELETE FROM bounded_context_schema_migrations WHERE migration_id = $1", [migrationIds[2]]);
+    await pool.query(`INSERT INTO settlement_wallet_funding_kept_facts (
+        event_id, event_type, account_id, funding_id, event_data, event_context, attempt_count,
+        next_attempt_at, kept_at
+      ) VALUES ('evt_kept_upgrade', 'payments.wallet-funding-captured', 'acc_prepaid_upgrade', 'wfp_upgrade',
+        '{"fundingId":"wfp_upgrade"}', '{}', 2, '2026-12-02T00:03:00.000Z', '2026-12-02T00:00:00.000Z')`);
+    const keptRows = async () =>
+      (await pool.query("SELECT * FROM settlement_wallet_funding_kept_facts ORDER BY kept_sequence")).rows;
+    const keptBefore = await keptRows();
+    expect(keptBefore).toHaveLength(1);
+
+    await bootstrapContextDatabase(settlementModule, pool);
+    await expectCurrentShape();
+    expect(await keptRows()).toEqual(
+      keptBefore.map((row) => ({ ...row, applying_until: null, last_failure_reason: null })),
+    );
+    expect((await ledger()).map((row) => row.migration_id)).toEqual(migrationIds);
+    expect(
+      (await pool.query("SELECT count(*)::int AS n FROM settlement_wallet_funding_kept_fact_actions")).rows,
+    ).toEqual([{ n: 0 }]);
   });
 });

@@ -163,28 +163,23 @@ pub const SUPPORT_RESOLVED_SQL: &str = r#"INSERT INTO marketplace_seller_metrics
 
 /// `refreshSellerBehavioralMetrics`' three reads and its upsert.
 pub const ORDER_COUNTS_SQL: &str = r#"SELECT
-       COUNT(*) FILTER (WHERE created_at >= $2::timestamptz - make_interval(days => $3))::int AS orders_created_count,
-       COUNT(*) FILTER (
-         WHERE created_at >= $2::timestamptz - make_interval(days => $3)
-           AND cancellation_reason = $4
-       )::int AS seller_cancelled_count
+       COUNT(*)::int AS orders_created_count,
+       COUNT(*) FILTER (WHERE cancellation_reason = $4)::int AS seller_cancelled_count
      FROM marketplace_seller_metrics_order_sources
-     WHERE seller_account_id = $1"#;
+     WHERE seller_account_id = $1
+       AND created_at >= $2::timestamptz - make_interval(days => $3)"#;
 
 pub const SHIPMENT_COUNTS_SQL: &str = r#"SELECT
+       COUNT(*)::int AS shipments_dispatched_count,
        COUNT(*) FILTER (
-         WHERE s.dispatched_at IS NOT NULL
-           AND s.dispatched_at >= $2::timestamptz - make_interval(days => $3)
-       )::int AS shipments_dispatched_count,
-       COUNT(*) FILTER (
-         WHERE s.dispatched_at IS NOT NULL
-           AND s.dispatched_at >= $2::timestamptz - make_interval(days => $3)
-           AND o.ready_for_fulfillment_at IS NOT NULL
+         WHERE o.ready_for_fulfillment_at IS NOT NULL
            AND s.dispatched_at <= o.ready_for_fulfillment_at + make_interval(hours => $4)
        )::int AS shipments_on_time_count
      FROM marketplace_seller_metrics_shipment_sources s
      LEFT JOIN marketplace_seller_metrics_order_sources o ON o.order_id = s.order_id
-     WHERE s.seller_account_id = $1"#;
+     WHERE s.seller_account_id = $1
+       AND s.dispatched_at IS NOT NULL
+       AND s.dispatched_at >= $2::timestamptz - make_interval(days => $3)"#;
 
 pub const SUPPORT_COUNTS_SQL: &str = r#"SELECT
        COUNT(*)::int AS resolved_count,

@@ -75,7 +75,14 @@ function apiFixture(): EditorApi {
       ],
     })),
     listRepricingCategories: vi.fn(async () => [
-      { id: "cat_synthetic", name: "Trading cards", status: "active", listingCount: 1 },
+      {
+        id: "cat_synthetic",
+        name: "Trading cards",
+        status: "active",
+        listingCount: 1,
+        path: [],
+        label: "Trading cards",
+      },
     ]),
     previewRepricingScope: vi.fn(async () => ({ matching: 1, governed: 1, shadowedBy: [], takenFrom: [] })),
     startRepricingDryRun: vi.fn(async () => completed),

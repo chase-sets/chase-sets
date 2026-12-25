@@ -12,6 +12,7 @@ import type { ClaimedOperationClaimant, OutboundSyncServices } from "../../outbo
 import type { ChannelCompositionProfileRegistry } from "../../listing-composition/domain/contracts";
 import {
   composeTcgplayerReservation,
+  linkedTcgplayerExternalKeys,
   tcgplayerExternalListingId,
   type ComposedTcgplayerReservation,
 } from "../domain/composition";
@@ -237,10 +238,12 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
         [input.connectionId],
       );
       if (outstanding.rows.length > 0) throw new ChannelSyncRunError("run-outstanding");
+      // Proves the basis before reserving work, without loading the seller's whole inventory.
       const basis = await readLatestSnapshotRows(db, {
         connectionId: input.connectionId,
         surface: "staged",
         maxRows: tcgplayerLocalSnapshotRowCeiling,
+        externalKeys: [],
       });
       if (!basis) throw new ChannelSyncRunError("staged-basis-unavailable");
       if (basis.membershipCompleteness.kind !== "complete") {
@@ -272,6 +275,14 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
         connectionId: input.connectionId,
         channelListingIds: reservation.operations.map((operation) => operation.channelListingId),
       });
+      const linkedBasis = await readSnapshotRowsById(db, {
+        snapshotId: basis.snapshot.snapshotId,
+        maxRows: tcgplayerLocalSnapshotRowCeiling,
+        externalKeys: linkedTcgplayerExternalKeys(externalListingIds.values()),
+      });
+      if (linkedBasis?.membershipCompleteness.kind !== "complete") {
+        throw new ChannelSyncRunError("staged-basis-unavailable", "Staged basis membership is incomplete.");
+      }
       const pin = await readSchemaPin(db, input.connectionId);
       if (!pin) throw new ChannelSyncRunError("staged-basis-unavailable", "Staged schema is not pinned.");
       const composition = composeTcgplayerReservation({
@@ -279,7 +290,7 @@ export function createTcgplayerCsvRuntime(dependencies: TcgplayerCsvRuntimeDepen
         reservation,
         basisSnapshotId: basis.snapshot.snapshotId,
         basisSnapshotGeneration: basis.snapshot.snapshotGeneration,
-        basisRows: basis.rows,
+        basisRows: linkedBasis.rows,
         header: pin.header,
         externalListingIds,
         profile,

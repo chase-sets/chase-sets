@@ -96,7 +96,7 @@ If the cluster is absent, the plan differs, or a reset is interrupted, stop and 
 
 For a real loss of application compute or production database integrity, follow the complete [DOKS catastrophe-recovery contract](./doks-platform-operations.md#catastrophe-recovery-contract). It covers incident locking, managed-Postgres PITR, recovery from a retained `cs-prod-rp-*` fork, the source-owned Helm rollback command, mandatory revision evidence, verification, and durable reconciliation. App Platform is not a fallback.
 
-Terraform apply failures upload sensitive errored-state evidence under the protected environment retention policy. Download it only for incident recovery and delete local copies afterward.
+When a platform apply fails or is cancelled and Terraform leaves an `errored.tfstate`, the deploy stores it in the private Terraform state bucket and verifies the stored copy. See [Terraform Errored State Recovery](#terraform-errored-state-recovery).
 
 ## Stateful Destroy Guard Override
 
@@ -112,7 +112,26 @@ The parked hostname is retired with the production application by the provider. 
 
 ## Terraform Errored State Recovery
 
-If an apply errors after provider mutation, stop automatic retries. Compare the uploaded state artifact, remote state, DigitalOcean inventory, and the exact saved plan. Repair by import or source correction; do not force-unlock unless the lock owner is proven dead.
+If an apply errors after provider mutation, stop automatic retries. Compare the errored state, remote state, DigitalOcean inventory, and the reviewed plan. Repair by import or source correction; do not force-unlock unless the lock owner is proven dead.
+
+Do not run `terraform state push`, with or without `-force`. The errored state is for comparison only: it can be older than the remote state, and a push replaces the whole state. If import and source correction cannot repair the state, stop and ask the owner to approve a reviewed repair.
+
+The failed run's summary names the errored state's key, `recovery/<environment>/<run id>-<attempt>.tfstate` in `chase-sets-terraform-state`. If it says `Not stored`, no verified copy exists: work from the remote state and the provider inventory. The write may still have succeeded before the check failed, so list that key's versions and delete them with the commands below.
+
+A cancelled or timed-out job also tries to store the file, but this is not guaranteed. The runner can stop Terraform before it writes an `errored.tfstate`, and GitHub ends the job about five minutes after the cancellation. If the summary has no errored state entry, or says Terraform left none, check the key, then compare the remote state with the provider inventory before any retry.
+
+When the summary says `Stored and verified`, read the object with the Terraform state credentials, on a trusted machine only, and never paste or upload its contents:
+
+```sh
+aws s3api get-object --bucket chase-sets-terraform-state --key '<recovery key>' --endpoint-url https://nyc3.digitaloceanspaces.com errored.tfstate
+```
+
+Nothing expires these objects. When recovery is complete, delete the local file and the object. The bucket is versioned, so list the key's versions and delete each one:
+
+```sh
+aws s3api list-object-versions --bucket chase-sets-terraform-state --prefix '<recovery key>' --endpoint-url https://nyc3.digitaloceanspaces.com
+aws s3api delete-object --bucket chase-sets-terraform-state --key '<recovery key>' --version-id '<version id>' --endpoint-url https://nyc3.digitaloceanspaces.com
+```
 
 ## DigitalOcean API Token Scope Inventory
 

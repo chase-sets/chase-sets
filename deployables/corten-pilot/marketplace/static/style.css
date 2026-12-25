@@ -92,6 +92,10 @@ main > pre {
     margin: 0;
     padding: 0;
   }
+  /* The shell after the page has nothing to print, and even empty it would start a sheet of its own. */
+  main ~ * {
+    display: none;
+  }
 }
 a {
   color: var(--color-primary);

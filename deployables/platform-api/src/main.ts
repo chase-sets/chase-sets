@@ -131,12 +131,13 @@ await runPlatformApiStartup(runtimePools, logger, async () => {
     lifecycle: runtimeLifecycle,
     notificationWaiterPool: pools.workSignal,
   });
-  const workSignalStore = createPostgresWorkSignalStore(pools.workSignal, {
+  const workSignalStore = createPostgresWorkSignalStore(pools.control, {
     ...(config.readConsistency?.wakeBeforeWaitEnabled || config.readConsistency?.readinessNotificationsEnabled
       ? {
           readConsistencyGateway: {
             observer: { wakeEnqueueCompleted: recordProjectionFreshnessWakeEnqueue },
             waitForReadinessNotifications: config.readConsistency?.readinessNotificationsEnabled,
+            readinessListenerPool: pools.workSignal,
           },
         }
       : {}),

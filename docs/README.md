@@ -87,7 +87,7 @@ Completed milestone evidence, signoff checklists, and audits live in the closing
 - [Projection Interest Index](./architecture/projection-interest-index.md): the versioned source-to-projection wake mapping — coarse-payload lookup semantics, safe over-wake invariant, stale-index policy, and operator surfaces.
 - [Push-First Projection Migration Inventory](./architecture/push-first-projection-migration.md): migration report with a push-first disposition for every projection group and read-after-write route entry, opt-out evidence policy, and rollout-wave timeline.
 - [Projection Wake-Intent Scheduler](./architecture/projection-wake-scheduler.md): worker-side consumer that claims durable wake intents by lane, runs projection groups under existing leases, and completes only on durable checkpoint advancement.
-- [Push-Wake Connection Budget](./architecture/push-wake-connection-budget.md): per-environment DigitalOcean connection ledger, listener/channel inventory, PgBouncer-vs-direct semantics, topology parity contract, and plan-time Terraform budget checks.
+- [Push-Wake Connection Budget](./architecture/push-wake-connection-budget.md): per-environment DigitalOcean connection ledger, listener/channel inventory, PgBouncer-vs-direct semantics, topology parity contract, and script-enforced budget checks.
 - [Platform Work-Signal Composite](./architecture/work-signal-composite.md): internal wake-notification envelope contract, emitter/waiter primitives, adapter channels, rolling-deploy compatibility, and the tracked origin disposition inventory.
 
 ### Environment
