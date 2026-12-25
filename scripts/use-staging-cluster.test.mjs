@@ -58,7 +58,7 @@ describe.skipIf(process.platform === "win32")("use-staging-cluster.sh", () => {
 });
 
 const reachesCluster =
-  /\bkubectl\b|platform:kubernetes-deployment|(?:digitalocean-preview-cleanup-sweep|preview-pool-census|preview-wildcard-certificate)\.mjs|staging-evidence-window\.mjs (?!inputs)/;
+  /\bkubectl\b|\bhelm (?:status|history|get)\b|platform:kubernetes-deployment|(?:digitalocean-preview-cleanup-sweep|preview-pool-census|preview-wildcard-certificate)\.mjs|staging-evidence-window\.mjs (?!inputs)/;
 
 describe("staging cluster lookup in workflows", () => {
   it("uses the cluster name that the reviewed Terraform plan must keep", () => {
