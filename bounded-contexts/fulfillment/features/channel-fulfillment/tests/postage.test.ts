@@ -3666,7 +3666,7 @@ describe("label purchases no request of the seller's finished", () => {
       { operation_id: "pop_shipment", subject_kind: "shipment" },
       // Not the seller who confirmed this purchase's batch: it is never charged to them.
       { operation_id: "pop_other", seller_account_id: "acct_other" },
-    ])
+    ] as const)
       ledger.rows.set(other.operation_id, { ...row, claim_token: null, claim_expires_at: null, ...other });
     // Its confirmation cannot be found from what it recorded.
     ledger.rows.set(operationId, { ...row, claim_token: null, claim_expires_at: null, request_json: {} });
