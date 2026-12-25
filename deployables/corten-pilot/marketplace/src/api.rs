@@ -6252,13 +6252,25 @@ struct ActivityPage {
 }
 
 /// A grant's order-update webhook (`AgentGrantWebhook`). `signing_secret` is only in the answer
-/// to the save that made it.
+/// to the save that made it. `callback_url_accepted` is in a read's answer: `false` when updates
+/// are not sent to the saved address. `delivery_problem` too: why the last update sent there failed.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct GrantWebhook {
     pub callback_url: String,
+    pub callback_url_accepted: Option<bool>,
+    pub delivery_problem: Option<WebhookProblem>,
     pub signing_secret_preview: Option<String>,
     pub signing_secret: Option<String>,
+}
+
+/// Why the last order update to a webhook's address failed, and when.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct WebhookProblem {
+    pub reason: String,
+    pub response_status: Option<u16>,
+    pub at: String,
 }
 
 #[derive(Deserialize)]
@@ -8717,6 +8729,13 @@ pub struct Recommendation {
     pub returned_quantity: u64,
 }
 
+impl Recommendation {
+    /// Applied or dismissed, so there is nothing left to decide.
+    pub fn settled(&self) -> bool {
+        matches!(self.status.as_str(), "applied" | "dismissed")
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Recommendations {
@@ -8733,12 +8752,55 @@ pub struct RecommendationJob {
     #[serde(default)]
     pub progress: BulkRepriceProgress,
     pub error_message: Option<String>,
+    pub result: Option<RecommendationJobResult>,
 }
 
 impl RecommendationJob {
     pub fn finished(&self) -> bool {
         matches!(self.status.as_str(), "completed" | "failed")
     }
+
+    /// Whether the job ended without knowing if it applied this recommendation.
+    pub fn left_unconfirmed(&self, recommendation_id: &str) -> bool {
+        self.finished()
+            && self
+                .result
+                .as_ref()
+                .is_some_and(|result| result.unconfirmed_recommendation_ids.iter().any(|id| id == recommendation_id))
+    }
+
+    /// Why the job, which ended, did not apply this recommendation.
+    pub fn refusal(&self, recommendation_id: &str) -> Option<&str> {
+        let refused = &self.result.as_ref().filter(|_| self.finished())?.refused_recommendations;
+        refused.iter().find(|refused| refused.recommendation_id == recommendation_id).map(|refused| refused.reason.as_str())
+    }
+}
+
+/// What a recommendation job has come to so far.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RecommendationJobResult {
+    pub unconfirmed_recommendation_ids: Vec<String>,
+    pub refused_recommendations: Vec<RecommendationRefusal>,
+}
+
+/// A recommendation a job did not apply, and why, in Pricing's words.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecommendationRefusal {
+    pub recommendation_id: String,
+    pub reason: String,
+}
+
+/// The prices the page showed for a recommendation the seller applies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovedPrice {
+    pub recommendation_id: String,
+    pub price_amount: String,
+    pub price_currency_code: String,
+    /// The listing's price; none for a listing still to be created.
+    pub current_price_amount: Option<String>,
 }
 
 /// The recommendations' calls (Pricing's `recommendations` and `recommendation-jobs` routes).
@@ -8746,8 +8808,14 @@ pub trait RecommendationCalls {
     /// The first 100, as marketplace's loader reads them.
     async fn recommendations(&self) -> Result<Recommendations, ApiError>;
     async fn recommendation_job(&self, id: &str) -> Result<RecommendationJob, ApiError>;
-    /// `refresh` (no ids), `apply` or `dismiss` the recommendations `ids`: the job that does it.
-    async fn recommendation_command(&self, command: &str, ids: &[String]) -> Result<RecommendationJob, ApiError>;
+    /// `refresh` (no ids), `apply` (at the prices in `approved`, and at no other) or `dismiss` the
+    /// recommendations `ids`: the job that does it.
+    async fn recommendation_command(
+        &self,
+        command: &str,
+        ids: &[String],
+        approved: &[ApprovedPrice],
+    ) -> Result<RecommendationJob, ApiError>;
 }
 
 impl RecommendationCalls for Caller<'_> {
@@ -8759,8 +8827,17 @@ impl RecommendationCalls for Caller<'_> {
         self.read(&format!("{RECOMMENDATION_JOBS}/{}", segment(id)), PRICING).await
     }
 
-    async fn recommendation_command(&self, command: &str, ids: &[String]) -> Result<RecommendationJob, ApiError> {
-        let body = if command == "refresh" { serde_json::json!({}) } else { serde_json::json!({ "recommendationIds": ids }) };
+    async fn recommendation_command(
+        &self,
+        command: &str,
+        ids: &[String],
+        approved: &[ApprovedPrice],
+    ) -> Result<RecommendationJob, ApiError> {
+        let body = match command {
+            "refresh" => serde_json::json!({}),
+            "apply" => serde_json::json!({ "recommendationIds": ids, "approvedPrices": approved }),
+            _ => serde_json::json!({ "recommendationIds": ids }),
+        };
         let req = self.request(Method::POST, &format!("{RECOMMENDATIONS}/{command}"), PRICING).json(&body);
         let (job, _) = pricing_answer(req).await.map_err(|refusal| refusal.error)?;
         serde_json::from_value(job).map_err(|error| ApiError::Status {
