@@ -392,7 +392,14 @@ describeDb("channel package lifecycle (hosted DB)", () => {
       channelFulfillmentRecordId({ ...order, accountId: "acc_seller" }),
     ) as [string, string, string];
     const seller = { tenantId: "tnt_identity", sellerAccountId: "acc_seller" };
-    const buy = async (subjectId: string, providerMode: string, request: object, bought: boolean, key = subjectId) => {
+    const buy = async (
+      subjectId: string,
+      providerMode: string,
+      request: object,
+      bought: boolean,
+      key = subjectId,
+      targetKey = "purchase",
+    ) => {
       await pool.query(
         `INSERT INTO fulfillment_channel_fulfillment_record_tenant_resolutions
            (channel_fulfillment_record_id, tenant_id, seller_account_id, status, reason_code, resolved_at)
@@ -407,7 +414,7 @@ describeDb("channel package lifecycle (hosted DB)", () => {
         subjectId,
         keyDigest: `digest_${key}`,
         requestHash: key,
-        targetKey: "purchase",
+        targetKey,
         operationKind: "purchase-usps-label",
         request,
       });
@@ -477,6 +484,13 @@ describeDb("channel package lifecycle (hosted DB)", () => {
       asked.operation_id,
     ]);
     expect(await paid(seller.sellerAccountId)).toEqual([501, null, null]);
+    // One more label for the same order is its own purchase, and is counted once beside the first.
+    const another = { batch: "batch_db_3", orders: [lead], amountCents: 520, another: "second-box" };
+    await buy(lead, "production", another, true, "another", "purchase:another:labels_1");
+    expect(await paid(seller.sellerAccountId)).toEqual([1002, null, null]);
+    // Asking for the same purchase again adds nothing.
+    await buy(lead, "production", another, false, "another", "purchase:another:labels_1");
+    expect(await paid(seller.sellerAccountId)).toEqual([1002, null, null]);
   });
 
   describe("voiding the label", () => {
@@ -577,6 +591,55 @@ describeDb("channel package lifecycle (hosted DB)", () => {
       // The void waited for the shipment, then saw it.
       expect(await voiding).toBeNull();
       expect(await listOpenChannelLabelVoids(pool, { ...provider, limit: 10 })).toEqual([]);
+    });
+
+    it("voids another label of an order unless that label's own package shipped", async () => {
+      const firstId = await buy();
+      // One more label for the same order ships as a package of its own, which its purchase names.
+      const { operation, targetConflict } = await reservePostageOperation(pool, {
+        ...seller,
+        ...provider,
+        subjectKind: "channel-fulfillment-record",
+        subjectId: packageId,
+        keyDigest: "digest_another",
+        requestHash: "digest_another",
+        targetKey: "purchase:another:labels_1",
+        operationKind: "purchase-usps-label",
+        request: { batch: "batch_db_2", packageId: "cfp_db_2", another: "second-box" },
+      });
+      expect(targetConflict).toBe(false);
+      await transitionPostageOperation(pool, {
+        claim: (await claimReservedPostageOperation(pool, operation))!,
+        from: "reserved",
+        to: "effect-applied",
+        providerShipmentId: "shp_2",
+        completedAt: at,
+      });
+      // A second purchase made from the same labels is refused, and the same one sent again is itself.
+      const rival = await reservePostageOperation(pool, {
+        ...seller,
+        ...provider,
+        subjectKind: "channel-fulfillment-record",
+        subjectId: packageId,
+        keyDigest: "digest_rival",
+        requestHash: "digest_rival",
+        targetKey: "purchase:another:labels_1",
+        operationKind: "purchase-usps-label",
+        request: { batch: "batch_db_3", packageId: "cfp_db_3", another: "second-box" },
+      });
+      expect(rival).toMatchObject({ targetConflict: true, operation: { status: "failed-safe" } });
+
+      const store = createPostgresEventStore({ pool });
+      await store.appendToStream({
+        streamId: channelPackageStream("cfp_db_2"),
+        expectedVersion: "no_stream",
+        wakeSourceContextName: "fulfillment",
+        context,
+        events: [{ eventType: "fulfillment.channel-package.dispatched", payload: {} } as never],
+      });
+      // The second box left, so its label is spent. The order's first label did not, and can be given back.
+      expect(await startVoid(operation.operation_id)).toBeNull();
+      expect(await startVoid(firstId)).toMatchObject({ operation_kind: "void-label", status: "reserved" });
     });
 
     it("gives up a label the carrier refuses to refund, with every order it held", async () => {
