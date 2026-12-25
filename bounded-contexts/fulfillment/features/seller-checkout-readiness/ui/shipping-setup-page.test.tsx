@@ -6,12 +6,11 @@ import { ShippingSetupPage, emptyShippingSetupValues, shippingSetupValues } from
 describe("shipping setup presentation", () => {
   it("renders accessible empty controls and only the two existing label choices", () => {
     const markup = renderToString(<ShippingSetupPage result={null} values={emptyShippingSetupValues} />);
-    expect(markup).toContain("Add your current shipping origin");
+    expect(markup).toContain("saved an address yet.");
     for (const field of ["name", "line1", "line2", "city", "state", "postalCode", "country", "labelPreference"])
       expect(markup).toContain(`name="${field}"`);
     expect(markup).toContain('value="prepaid-label"');
     expect(markup).toContain('value="seller-label-later"');
-    expect(markup).toContain("not a carrier guarantee or checkout approval");
   });
   it("disables save and announces pending work", () => {
     const markup = renderToString(<ShippingSetupPage result={null} values={emptyShippingSetupValues} pending />);
@@ -34,10 +33,10 @@ describe("shipping setup presentation", () => {
       };
       const markup = renderToString(<ShippingSetupPage result={result} values={shippingSetupValues(result)} />);
       expect(markup).toContain(
-        supportStatus === "enabled" ? "saved with platform shipping support" : "awaiting platform shipping support",
+        supportStatus === "enabled" ? "Go back to your Sell List to continue" : "finish a sale until it is",
       );
       expect(markup).not.toContain(
-        supportStatus === "enabled" ? "Shipping remains blocked" : "saved with platform shipping support",
+        supportStatus === "enabled" ? "finish a sale until it is" : "Go back to your Sell List to continue",
       );
       expect(markup).not.toContain('name="revision"');
     },

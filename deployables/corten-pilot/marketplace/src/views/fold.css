@@ -15,10 +15,6 @@
   align-items: center;
   cursor: pointer;
   list-style: none;
-  -webkit-tap-highlight-color: transparent;
-}
-.fold > summary:active {
-  filter: brightness(0.9);
 }
 .fold > summary::-webkit-details-marker {
   display: none;

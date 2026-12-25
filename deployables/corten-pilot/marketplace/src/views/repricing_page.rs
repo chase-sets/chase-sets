@@ -27,10 +27,10 @@ use platform::{
 
 use crate::{
     api::{
-        ConfigurationReceipt, RepricingActivityRow, RepricingAnchor, RepricingCategory, RepricingCeiling, RepricingCondition,
-        RepricingDryRun, RepricingFloor, RepricingHalt, RepricingOffset, RepricingPolicyRow, RepricingPrerequisites,
-        RepricingRounding, RepricingRule, RepricingScope, RepricingScopePreview, RepricingTerminal, RepricingTolerance,
-        RepricingTrace,
+        ConfigurationReceipt, RepricingActivityListing, RepricingActivityRow, RepricingAnchor, RepricingCategory,
+        RepricingCeiling, RepricingCondition, RepricingDryRun, RepricingFloor, RepricingHalt, RepricingOffset,
+        RepricingPolicyRow, RepricingPrerequisites, RepricingRounding, RepricingRule, RepricingScope, RepricingScopePreview,
+        RepricingTerminal, RepricingTolerance, RepricingTrace,
     },
     app::url,
     repricing::{
@@ -40,6 +40,8 @@ use crate::{
     repricing_policy::{ALWAYS_COUNTED, FILTERS, Place as PolicyPlace, PolicyForm, PolicyScreen},
     text::{Pilot, RepricingMsg},
 };
+
+use super::product_options::options_text;
 
 corten::script::script!(pub mod handlers = "repricing_page.js");
 
@@ -1691,9 +1693,9 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
     }
 }
 
-/// The policy's activity (`PricingRepricingActivityPanel`): the three counts always shown, a link
-/// per filter with its count, the rows, and Show more activity. Each is an address, so it works
-/// without a script.
+/// The policy's activity (`PricingRepricingActivityPanel`): the three counts always shown, a link per
+/// filter that has something (and the one chosen), the rows by the name of what they sell, and Show
+/// more activity. Each is an address, so it works without a script.
 #[component(css = RepricingPage)]
 fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
     let at = |filter: Option<&str>, after: Option<&str>| {
@@ -1707,10 +1709,12 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
     let rows: &[RepricingActivityRow] = screen.activity.as_ref().map_or(&[], |page| &page.rows);
     let next = screen.activity.as_ref().and_then(|page| page.next.as_deref());
     let currency = |rule: usize| screen.policy.rules.get(rule).and_then(|r| r.directive.currency_code.as_deref());
-    let counted = |filter: &str| count(t, counts.and_then(|counts| counts.get(filter)).copied().unwrap_or_default());
+    let found = |filter: &str| counts.and_then(|counts| counts.get(filter)).copied().unwrap_or_default();
+    let counted = |filter: &str| count(t, found(filter));
     let stats: Vec<(String, String)> = ALWAYS_COUNTED.iter().map(|f| (filter_name(t, f), counted(f))).collect();
     let chips: Vec<(String, String, bool)> = FILTERS
         .iter()
+        .filter(|f| found(f) > 0 || screen.filter == Some(**f))
         .map(|f| {
             (
                 at(Some(f), None),
@@ -1781,7 +1785,9 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
                     <tbody>
                         for row in rows {
                             <tr data-repricing-activity-row={&row.listing_id}>
-                                <th scope="row" class={Code} data-label={t.activity_column_listing()}>{&row.listing_id}</th>
+                                <th scope="row" data-label={t.activity_column_listing()}>
+                                    <ActivityListing t={t} row={row} />
+                                </th>
                                 <td data-label={t.activity_column_result()}>
                                     <span class={Badge { tone: outcome_tone(&row.trace.outcome), emphasis: BadgeEmphasis::Soft }}>
                                         {result(t, &row.trace)}
@@ -1819,5 +1825,29 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
                 </p>
             }
         </section>
+    }
+}
+
+/// What a row's listing sells: its title opens the listing, with the item's subtitle and options
+/// beneath. A listing Marketplace does not have says so and has nothing to open.
+#[component(css = RepricingPage)]
+fn ActivityListing<'a>(t: RepricingMsg, row: &'a RepricingActivityRow) -> impl Render {
+    let open = url::SellerListing { id: &row.listing_id, place: Default::default() };
+    html! {
+        match &row.listing {
+            RepricingActivityListing::Found { title, subtitle, product_summary } => {
+                <a class={ListingLink} href={open}>{title.as_deref().unwrap_or(t.activity_listing_unnamed())}</a>
+                if let Some(subtitle) = subtitle {
+                    <span class={Hint}>{subtitle}</span>
+                }
+                if let Some(options) = options_text(product_summary.as_deref()) {
+                    <span class={Hint}>{options}</span>
+                }
+            }
+            RepricingActivityListing::Missing => <span class={Muted}>{t.activity_listing_missing()}</span>,
+            RepricingActivityListing::Unavailable => {
+                <a class={ListingLink} href={open}>{t.activity_listing_unnamed()}</a>
+            }
+        }
     }
 }

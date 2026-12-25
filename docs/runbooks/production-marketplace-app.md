@@ -10,7 +10,7 @@ A failed deploy shows as a red Deploy Production that Helm rolled back to the pr
 
 ## Rolling back
 
-Rollback is reverting to an earlier release: follow [DOKS Platform Operations](./doks-platform-operations.md#rollback), or deploy an earlier `release_ref` through Platform Deploy. There is no switch back to marketplace-web.
+To roll back, revert the change on `main` and let the revert release. Platform Deploy does not deploy an earlier `release_ref`: unforced, an earlier commit has no changes since the `production` marker, so nothing is deployed, and with `force_deploy=true` the run is refused before staging is touched (see [Forced Deploys](./doks-platform-operations.md#forced-deploys)). If production cannot wait for a revert, follow [DOKS Emergency Helm Rollback](./doks-platform-operations.md#4-doks-emergency-helm-rollback) under its incident lock. There is no switch back to marketplace-web.
 
 ## When Deploy Production refuses before Helm
 

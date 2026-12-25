@@ -51,6 +51,7 @@ import {
   createCatalogProviderConnectionsReadSource,
   createCatalogSavedListProductLookup,
   listResolvedProductMeasuresByProductIds,
+  readChannelItemSets,
   readChannelPickProducts,
   readCatalogProviderReadiness,
   type CatalogOperatorAuthority,
@@ -62,6 +63,7 @@ import {
   listHeldChannelPickOrders,
   listReadyChannelPickOrders,
   readReadyChannelPickSales,
+  acceptedChannelSkus,
 } from "@chase-sets/channels/server";
 import { TCGPLAYER_CONNECTOR_REDIRECT_URI } from "@chase-sets/channels";
 const TCGPLAYER_OPERATOR_CONNECTOR_REDIRECT_URI =
@@ -248,6 +250,7 @@ import {
   readMarketplaceChannelInboundClampSource,
   readMarketplaceInventoryDraftListingConsumer,
   readMarketplaceOfferAcceptanceTerms,
+  readSellerListingNames,
   readSellerListingPhotos,
   type ListingPhotoDelivery,
 } from "@chase-sets/marketplace/server";
@@ -498,12 +501,14 @@ export function createPlatformApiHost(
       ...(catalogPool && channelsPool
         ? ({
             channelPickSaleResolver: (seller, lines) => readReadyChannelPickSales(channelsPool, seller, lines),
+            channelSoldSkuResolver: (seller, lines) => acceptedChannelSkus(seller, lines),
             channelPickReadyResolver: (seller) => listReadyChannelPickOrders(channelsPool, seller),
             channelPickProductResolver: async (accountId, products) => {
               const sold = products.filter((product) => product.providerKey === "tcgplayer");
               const skus = await readSellerSkus({ accountId, skuIds: sold.map((product) => product.sku) });
               return readChannelPickProducts(catalogPool, products, skus);
             },
+            channelItemSetResolver: (catalogItemIds) => readChannelItemSets(catalogPool, catalogItemIds),
             channelPickHeldResolver: (seller) => listHeldChannelPickOrders(channelsPool, seller),
             channelShipToResolver: async (seller, orders) => {
               const services = runtime?.services.channels;
@@ -626,6 +631,8 @@ export function createPlatformApiHost(
         ? {
             sellerListingPhotos: (accountId: string) =>
               readSellerListingPhotos(marketplacePool, options.hostPorts?.listingPhotoDelivery, accountId),
+            sellerListingNames: (accountId: string, listingIds: readonly string[]) =>
+              readSellerListingNames(marketplacePool, accountId, listingIds),
           }
         : {}),
       storageLocationAuthority: createStorageLocationAuthorityBinding(inventoryPool),

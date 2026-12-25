@@ -50,9 +50,11 @@ pub fn cap_field(offer: &str) -> String {
 /// The mutation kind marketplace records a policy command's attempt under.
 const KIND: &str = "offer-policy.command";
 
-/// Why a step did not answer with a policy.
+/// Why a step did not answer with a policy, or the address's policy did not open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Problem {
+    /// The policy the address names could not be read.
+    Missing,
     /// The input or the API refused it (`invalid_authority`).
     Invalid,
     /// The offers or the Market Price evidence changed under the preview (`stale_preview`).
@@ -107,6 +109,8 @@ pub struct Following {
     /// The opened policy, as read or as the last step left it.
     pub policy: Option<OfferPolicy>,
     pub problem: Option<Problem>,
+    /// The policy the address or the step named, for looking at it again.
+    pub asked: Option<String>,
     pub posted: Option<Posted>,
     /// A new policy's id, for a first preview (`bop_{uuid}`).
     pub draft_id: String,
@@ -118,16 +122,19 @@ impl Following {
         self.policies.iter().flat_map(|p| p.authority.iter().flat_map(|a| a.offers.iter().map(|o| o.offer_id.as_str()))).collect()
     }
 
-    /// The terms the form starts from: the opened policy's preview, else its authority.
-    pub fn terms(&self) -> Option<&PolicyTerms> {
-        let policy = self.policy.as_ref()?;
-        policy.preview.as_ref().map(|p| &p.terms).or(policy.authority.as_ref())
-    }
-
     /// A step's buttons are off while a result could not be confirmed.
     pub fn blocked(&self) -> bool {
         self.problem == Some(Problem::Ambiguous)
     }
+}
+
+/// Each offer an authorized policy prices, with that policy's status. An offer stays with its policy
+/// for good, and sellers can accept it only while the policy is active.
+pub fn managed(policies: &[OfferPolicy]) -> BTreeMap<String, String> {
+    policies
+        .iter()
+        .flat_map(|p| p.authority.iter().flat_map(|a| a.offers.iter().map(|o| (o.offer_id.clone(), p.status().to_owned()))))
+        .collect()
 }
 
 /// The section for `offers`: the policies naming them, and the opened one (`opened`, or the one
@@ -140,13 +147,14 @@ pub async fn following(
     ran: Option<Ran>,
 ) -> Result<Following, ApiError> {
     let ids: Vec<&str> = offers.iter().map(|o| o.offer_id.as_str()).collect();
-    let policies = if ids.is_empty() { Vec::new() } else { caller.offer_policies(&ids).await?.items };
+    let mut policies = if ids.is_empty() { Vec::new() } else { caller.offer_policies(&ids).await?.items };
     let stepped = ran.is_some();
     let ran = ran.unwrap_or_default();
     let mut problem = ran.problem;
+    let asked = ran.policy_id.as_deref().or(opened).filter(|id| identity(id)).map(str::to_owned);
     let policy = match ran.policy {
         Some(policy) => Some(policy),
-        None => match ran.policy_id.as_deref().or(opened).filter(|id| identity(id)) {
+        None => match asked.as_deref() {
             Some(id) => match caller.offer_policy(id).await {
                 Ok(policy) => Some(policy),
                 // A first preview refused before its draft was made has no policy to open.
@@ -155,14 +163,21 @@ pub async fn following(
                     tracing::warn!("the policy {id} could not be read: {error}");
                     // After a step, a policy that cannot be read again is not drawn as a new
                     // draft (its steps would start another policy): the steps wait for a reload.
-                    problem = Some(if stepped { Problem::Ambiguous } else { Problem::Invalid });
+                    problem = Some(if stepped { Problem::Ambiguous } else { Problem::Missing });
                     None
                 }
             },
             None => None,
         },
     };
-    Ok(Following { policies, policy, problem, posted: ran.posted, draft_id: format!("bop_{}", uuid::Uuid::new_v4()) })
+    // The opened policy is newer than the list, which may not have caught up with the step yet.
+    if let Some(opened) = &policy {
+        match policies.iter_mut().find(|p| p.policy_id == opened.policy_id) {
+            Some(listed) => *listed = opened.clone(),
+            None => policies.push(opened.clone()),
+        }
+    }
+    Ok(Following { policies, policy, problem, asked, posted: ran.posted, draft_id: format!("bop_{}", uuid::Uuid::new_v4()) })
 }
 
 /// A step the form sent, for the page's `offers`.
@@ -227,6 +242,15 @@ async fn preview(
         None
     };
     if selected.is_empty() || current.as_ref().is_some_and(|p| p.status() == "stopped") {
+        return refuse(Problem::Invalid);
+    }
+    // An offer stays bound to its policy, so one left out of the new terms could never be accepted.
+    // One the page does not list (it reads the first 100) may still be open, so it counts too.
+    let left_out = |id: &str| match offers.iter().find(|o| o.offer_id == id) {
+        Some(o) => matches!(o.status.as_str(), "submitted" | "paused") && selected.iter().all(|s| s.offer_id != id),
+        None => true,
+    };
+    if current.as_ref().and_then(|p| p.authority.as_ref()).is_some_and(|a| a.offers.iter().any(|o| left_out(&o.offer_id))) {
         return refuse(Problem::Invalid);
     }
     let ids: Vec<&str> = selected.iter().map(|o| o.offer_id.as_str()).collect();
@@ -408,27 +432,23 @@ fn attempt_id(presented: &str) -> String {
     }
 }
 
-/// The adjustment, as a percent from 0 to -25 with up to two decimals, in basis points.
+/// How far below the Market Price, as a percent from 0 to 25 with up to two decimals, in the policy's
+/// basis points (0 to -2500). A leading minus means the same: an offer never goes above the market.
 pub fn adjustment_bps(text: &str) -> Option<i64> {
-    let (negative, digits) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text),
-    };
+    let digits = text.strip_prefix('-').unwrap_or(text);
     let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
     let ok = |part: &str, most: usize| (1..=most).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
     if !ok(whole, 2) || (digits.contains('.') && !ok(fraction, 2)) {
         return None;
     }
     let bps = whole.parse::<i64>().ok()? * 100 + format!("{fraction:0<2}").parse::<i64>().ok()?;
-    let bps = if negative { -bps } else { bps };
-    (-2500..=0).contains(&bps).then_some(bps)
+    (0..=2500).contains(&bps).then_some(-bps)
 }
 
-/// Basis points as the percent the page writes (`String(bps / 100)`).
+/// Basis points as the percent below the Market Price that the page writes.
 pub fn percent(bps: i64) -> String {
-    let text = format!("{:.2}", bps as f64 / 100.0);
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    if text == "-0" { "0".to_owned() } else { text.to_owned() }
+    let text = format!("{:.2}", bps.unsigned_abs() as f64 / 100.0);
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }
 
 /// A cap the policy contract takes (`amount`): a positive amount of at most two decimals, at most
@@ -470,17 +490,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_adjustment_is_zero_to_minus_twenty_five_percent_in_hundredths() {
+    fn an_adjustment_is_zero_to_twenty_five_percent_below_in_hundredths() {
         assert_eq!(adjustment_bps("0"), Some(0));
-        assert_eq!(adjustment_bps("-1.5"), Some(-150));
+        assert_eq!(adjustment_bps("1.5"), Some(-150));
+        assert_eq!(adjustment_bps("25"), Some(-2500));
+        assert_eq!(adjustment_bps("-1.5"), Some(-150), "a typed minus means the same");
         assert_eq!(adjustment_bps("-0.01"), Some(-1));
         assert_eq!(adjustment_bps("-25"), Some(-2500));
-        for refused in ["1", "-25.01", "-26", "-1.234", "", "-", "1.", "-.5", "abc", "-100"] {
+        for refused in ["25.01", "-25.01", "26", "1.234", "", "-", "--1", "1.", ".5", "abc", "100"] {
             assert_eq!(adjustment_bps(refused), None, "{refused}");
         }
         assert_eq!(
             (percent(-150), percent(0), percent(-5), percent(-2500)),
-            ("-1.5".into(), "0".into(), "-0.05".into(), "-25".into())
+            ("1.5".into(), "0".into(), "0.05".into(), "25".into())
         );
     }
 

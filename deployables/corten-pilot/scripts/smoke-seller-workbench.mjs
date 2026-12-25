@@ -360,7 +360,7 @@ async function seller(width, theme, js, forcedColors = "none") {
   await expect(page.getByRole("heading", { name: "Import summary" })).toBeVisible();
   await expect(art).toHaveCount(0);
   await expect(page.locator("#import-file")).toBeHidden();
-  await expect(page.getByRole("link", { name: "Fix", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: /^Fix row \d+/ })).toHaveCount(1);
   const commit = page.getByRole("button", { name: "Import ready rows" });
   await expect(commit).toBeVisible();
   await expect(page.getByRole("link", { name: "Upload CSV" })).toHaveAttribute("href", imports);
@@ -409,6 +409,16 @@ async function seller(width, theme, js, forcedColors = "none") {
   await visit(page, imports + "/imb_held");
   await expect(page.locator('form[action$="/commit"]')).toHaveCount(0);
   await expect(page.getByText(/ready to import\./)).toHaveCount(0);
+  // A matched item's name, printing and options, and the seller's own text, fit the row and the drawer.
+  await visit(page, imports + "/imb_names");
+  const named = page.locator("tbody tr").first();
+  await expect(named).toContainText("In your import: Charizard 4/102");
+  await named.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  if (js) await capture(page, "import-names", theme);
+  await visit(page, imports + "/imb_names?resolveRowId=row_6");
+  await expect(drawer).toContainText("Base Set");
+  assert.ok(await drawer.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "named row overflow");
+  if (js) await capture(page, "import-names-fix", theme);
   await visit(page, imports + "/imb_done");
   await expect(page.getByRole("link", { name: "See draft listings" })).toHaveAttribute(
     "href",
@@ -541,6 +551,19 @@ async function seller(width, theme, js, forcedColors = "none") {
   );
   await page.goBack();
   await expect(page).toHaveURL(/offset=100/);
+  // The link covers its whole tile, so a held press on the count has to open it too. A live redraw can
+  // take the tile away under the pointer, so the whole press is tried again.
+  await visit(page, "/account/listings?search=Base%20Set");
+  const count = health.locator("dd").filter({ hasText: /^\d/ }).nth(2);
+  await expect(async () => {
+    await count.scrollIntoViewIfNeeded({ timeout: 1000 });
+    const box = await count.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(150);
+    await page.mouse.up();
+    await expect(page).toHaveURL(/\/account\/listings\?status=paused&search=Base%20Set$/, { timeout: 2000 });
+  }).toPass({ timeout: 15_000 });
   await visit(page, "/account/listings?settingsAction=set-order-capacity&maxOpenOrders=9");
   // An action parameter reopens settings. Without a receipt the server's cap still wins.
   await expect(page.getByText("Current cap: 5 open orders")).toBeVisible();
@@ -680,6 +703,7 @@ async function panels(width, theme) {
     ["repricing", "pricer", "/account/desk/repricing"],
     ["repricing-create", "pricer", "/account/desk/repricing?create=1"],
     ["repricing-policy", "pricer", "/account/desk/repricing/pol_1"],
+    ["repricing-activity", "pricer", "/account/desk/repricing/pol_1", "Charizard ex"],
     ["repricing-suggestions", "pricer", "/account/repricing"],
     ["repricing-file", "lister", "/account/bulk-reprice"],
     ["repricing-file-done", "lister", "/account/bulk-reprice?jobId=job_done"],
@@ -1189,7 +1213,7 @@ async function saleEarnings(width, theme, js) {
   await main.getByText("How this is worked out", { exact: true }).click();
   await expect(main.getByText("Your oldest stock counts as sold first.", { exact: false })).toBeVisible();
   await page.getByRole("link", { name: "Last 7 days", exact: true }).click();
-  await expect(main.getByText("No TCGplayer sales in the last 7 days.", { exact: true })).toBeVisible();
+  await expect(main.getByText("No TCGplayer or eBay sales in the last 7 days.", { exact: true })).toBeVisible();
   if (width === 390) await capture(page, "earnings-empty", theme, js);
   await context.close();
 }

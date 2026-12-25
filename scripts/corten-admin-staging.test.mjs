@@ -54,7 +54,8 @@ describe("Corten admin staging deployment", () => {
       // Then for giving the worker production's tax-provider requirement (#13447).
       // Then for resolving the release record's metadata in one script shared with staging.
       // Then for checking its configuration through one tested script shared with preview and staging.
-      "deploy-production": "cd752e7ff715150e46f5bb6e471727eb6dbd921995b1bbbc538d0a0d86729b43",
+      // Then for reporting a rollback that stopped before it wrote a result as a failed rollback (job outputs only).
+      "deploy-production": "515a9d913244bde12c69777a1446fe36680e5f40292642a7bafcbaf3911d7c9d",
       // Moved for naming the failed step in an incident with no known root cause.
       // Then for filing through one tested script shared with the rollback and advisory incidents.
       "notify-production-deploy-incident": "0bd071714dad34aef5d4c6a6d7c361f90c79ed8914cfe043ae5af8de30607b4d",
@@ -424,7 +425,12 @@ describe("Corten admin staging deployment", () => {
     expect(pilot["timeout-minutes"]).toBeGreaterThan(stepMinutes);
     expect(pilot.steps.find(({ id }) => id === "corten_pilot_push")["timeout-minutes"]).toBe(15);
 
-    expect(jobs["deploy-staging"].needs).toEqual(["resolve-release", "build-image", "build-corten-pilot-images"]);
+    expect(jobs["deploy-staging"].needs).toEqual([
+      "resolve-release",
+      "deployment-contract-preflight",
+      "build-image",
+      "build-corten-pilot-images",
+    ]);
     expect(jobs["deploy-staging"].if).not.toContain("always()");
 
     // Production consumes staged references, not the build outputs.
@@ -838,10 +844,13 @@ describe("admin-corten serves admin.staging", () => {
     expect(parseArgs(["deploy"], { GITHUB_STEP_SUMMARY: "s.md" }).githubSummaryPath).toBeUndefined();
   });
 
-  it("says in the runbook that rollback is an earlier release", () => {
+  it("says in the runbook that rollback is a revert, or staging-only recovery for staging alone", () => {
     const runbook = read("docs/runbooks/staging-admin-app.md");
     expect(runbook).toContain("admin-corten serves admin.staging on every staging deploy.");
-    expect(runbook).toContain("To roll back, deploy an earlier release_ref.");
+    expect(runbook).toContain("To roll back, revert the change on `main` and let the revert release.");
+    expect(runbook).toContain("staging-only recovery (`staging_recovery_only=true`");
+    // An earlier release_ref deploys nothing unforced and is refused when forced.
+    expect(runbook).not.toContain("deploy an earlier release_ref");
     expect(runbook).not.toContain("gh variable set STAGING_ADMIN_APP");
     expect(read("docs/README.md")).toContain("(./runbooks/staging-admin-app.md)");
   });

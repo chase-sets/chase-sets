@@ -472,6 +472,7 @@ jobs:
             --event-name "${{ github.event_name }}" \
             --release-commit "${{ steps.release.outputs.release_commit }}" \
             --force-deploy "${{ github.event_name == 'workflow_dispatch' && inputs.force_deploy == true && 'true' || 'false' }}" \
+            --production-bound "${{ inputs.staging_recovery_only == true && 'false' || 'true' }}" \
             --changed-files-out "${RUNNER_TEMP}/release-changed-files.json" \
             --github-output "$GITHUB_OUTPUT"
 
@@ -725,16 +726,15 @@ jobs:
       - name: Enforce deployment contract preflight
         if: steps.deployment_contract.outcome == 'failure'
         run: |
-          echo "The ${{ matrix.environment }} deployment contract is invalid; refusing image build and environment mutation." >&2
+          echo "The ${{ matrix.environment }} deployment contract is invalid; refusing environment mutation." >&2
           exit 1
 
   build-image:
     name: Build Release Image
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs:
-      - resolve-release
-      - deployment-contract-preflight
+    # Runs beside the deployment contract preflight, which Deploy Staging waits for.
+    needs: resolve-release
     if: needs.resolve-release.outputs.deployment_required == 'true'
     # Builds the SHA-keyed release image in parallel with any in-flight deploy
     # (no deploy concurrency group), so Deploy Staging reuses it instead of
@@ -967,9 +967,7 @@ jobs:
     name: Build Corten pilot image (${{ matrix.pilot }})
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    needs:
-      - resolve-release
-      - deployment-contract-preflight
+    needs: resolve-release
     if: needs.resolve-release.outputs.deployment_required == 'true'
     # Required for staging, built beside Build Release Image. A failed leg
     # blocks deployment without cancelling the other image builds.
@@ -1499,11 +1497,14 @@ jobs:
       contents: read
     needs:
       - resolve-release
+      - deployment-contract-preflight
       - build-image
       - build-corten-pilot-images
+    # `!cancelled()` turns off GitHub's implicit success check, so every job this needs is checked by name.
     if: >-
       !cancelled() &&
       needs.resolve-release.result == 'success' &&
+      needs.deployment-contract-preflight.result == 'success' &&
       needs.build-image.result == 'success' &&
       needs.build-corten-pilot-images.result == 'success' &&
       needs.resolve-release.outputs.deployment_required == 'true' &&
@@ -3635,8 +3636,9 @@ jobs:
       needs.deploy-staging.outputs.corten_public_image != ''
     environment: production
     outputs:
-      rollback_result: ${{ steps.production_rollback.outputs.result || 'not-attempted' }}
-      rollback_target_commit: ${{ steps.production_rollback.outputs.rollback_target_commit || '' }}
+      # A rollback step that stops before it writes a result (its revocation check exits first) is still a failed rollback.
+      rollback_result: ${{ steps.production_rollback.outputs.result || ((steps.production_rollback.outcome == 'failure' || steps.production_rollback.outcome == 'cancelled') && 'failure' || 'not-attempted') }}
+      rollback_target_commit: ${{ steps.production_rollback.outputs.rollback_target_commit || ((steps.production_rollback.outcome == 'failure' || steps.production_rollback.outcome == 'cancelled') && steps.rollback_target.outputs.last_known_good_commit || '') }}
       rollback_reference: ${{ steps.production_rollback.outputs.rollback_reference || '' }}
       rollback_source_revision: ${{ steps.production_rollback.outputs.rollback_source_revision || '' }}
       rollback_resulting_revision: ${{ steps.production_rollback.outputs.rollback_resulting_revision || '' }}

@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
+import { fixturePicture } from "./fixture-pictures.mjs";
 import { axeRules, paintedContrast, unmarkedChoices } from "./forced-colors.mjs";
 import { createVisualEvidenceRecorder } from "./visual-evidence.mjs";
 
@@ -36,24 +37,8 @@ async function open(javaScriptEnabled, reducedMotion, theme, forcedColors = "non
   await context.addCookies([{ name: "chase_sets_color_mode", value: theme, url: origin, httpOnly: true }]);
   await context.route("**/*", (route) => {
     const url = new URL(route.request().url());
-    if (url.origin === "http://localhost:7753" && /^\/fake-cdn\/halo-(front|back)\.svg$/.test(url.pathname)) {
-      const art = new URL("./fixtures/" + url.pathname.split("/").pop(), import.meta.url);
-      return route.fulfill({ path: fileURLToPath(art), contentType: "image/svg+xml" });
-    }
-    if (
-      url.origin === "http://localhost:7753" &&
-      ["/fake-cdn/orbit.svg", "/fake-cdn/nebula.svg", "/fake-cdn/lunar.svg", "/fake-cdn/eclipse.svg"].includes(
-        url.pathname,
-      )
-    ) {
-      const art = new URL("./fixtures/" + url.pathname.split("/").pop(), import.meta.url);
-      return route.fulfill({ path: fileURLToPath(art), contentType: "image/svg+xml" });
-    }
-    // Every other local picture is a raster the repository does not carry; a card back stands in.
-    if (url.origin === "http://localhost:7753" && /^\/fake-cdn\/.+\.(png|webp)$/.test(url.pathname)) {
-      const back = new URL("../marketplace/fake-cdn/assets/pokemon-card-back.png", import.meta.url);
-      return route.fulfill({ path: fileURLToPath(back), contentType: "image/png" });
-    }
+    const picture = fixturePicture(url);
+    if (picture) return route.fulfill(picture);
     return url.origin === origin ? route.continue() : route.abort();
   });
   const page = await context.newPage();
@@ -454,6 +439,40 @@ async function storefront(page, js, theme) {
   await page.setViewportSize({ width: 390, height: 844 });
 }
 
+// A young catalog: one new arrival, an item without a picture, and one nobody sells.
+async function emptyCatalog(page, js, theme) {
+  await visit(page, "/");
+  const tiles = page.locator(".search-page__arrivals > li");
+  await tiles.evaluateAll((all) => all.slice(1).forEach((tile) => tile.remove()));
+  for (const [width, height] of [
+    [390, 844],
+    [1280, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const tile = await tiles.first().boundingBox();
+    const shelf = await tiles.first().locator("..").boundingBox();
+    assert(
+      tile.width <= shelf.width * 0.76 && tile.height <= height * 0.6,
+      "a lone arrival keeps a tile's size at " + width,
+    );
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await visit(page, "/items/unpictured");
+  const missing = page.locator(".item-detail__media [data-missing-picture]");
+  await expect(missing.getByText("No image yet", { exact: true })).toBeVisible();
+  const picture = await missing.boundingBox();
+  const choices = await page.locator("#choose-options").boundingBox();
+  assert(picture.height <= 260 && choices.y <= 844 * 0.8, "an item without a picture opens on its choices");
+  await visit(page, "/items/unlisted");
+  await expect(page.locator("#market-summary")).toHaveText("Lowest priceNo listings");
+  await expect(page.getByRole("link", { name: "Select options", exact: true })).toHaveCount(1);
+  if (js) await capture(page, "catalog-item-unlisted", theme);
+  await visit(page, "/items/unlisted?dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm");
+  await expect(page.locator("#item-dock")).toContainText("No listings");
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "an unsold product fits");
+  if (js) await capture(page, "catalog-product-unlisted", theme);
+}
+
 // Inspect the public gallery independently of the catalog and the purchase form.
 async function listingEvidence(page, js, theme) {
   await visit(page, "/listings/halo-signal");
@@ -656,6 +675,20 @@ async function inspectCart(page, js, theme) {
     const price = await first.locator("[data-price]").boundingBox();
     const checkout = await bar.boundingBox();
     assert(item && checkout && price);
+    const quantity = await first.locator("form", { has: page.locator("[data-quantity]") }).evaluate((form) => {
+      const column = form.getBoundingClientRect();
+      const boxes = Array.from(form.querySelectorAll("button, input"), (el) => el.getBoundingClientRect()).filter(
+        (box) => box.width > 0,
+      );
+      return {
+        count: boxes.length,
+        spill: Math.max(...boxes.flatMap((box) => [box.right - column.right, column.left - box.left])),
+        smallest: Math.min(...boxes.flatMap((box) => [box.width, box.height])),
+      };
+    });
+    assert(quantity.count > 0, "no quantity control was measured at " + width);
+    assert(quantity.spill <= 1, "quantity controls leave their column by " + quantity.spill + "px at " + width);
+    assert(quantity.smallest >= 43.5, "a quantity control is only " + quantity.smallest + "px at " + width);
     const visible = Math.min(height, checkout.y);
     if (width < 768) {
       const nav = await page.locator(".market-nav__phone").boundingBox();
@@ -1646,6 +1679,7 @@ async function accountPages(js, theme, forcedColors = "none") {
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
   const audit = (part, name) => (js ? auditPanel(page, part, name, theme) : undefined);
   const asks = async (name, button, title) => {
+    await button.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
     await button.tap();
     const dialog = page.getByRole("dialog", { name: title });
     await expect(dialog).toBeVisible();
@@ -1727,7 +1761,256 @@ async function accountPages(js, theme, forcedColors = "none") {
   await page.context().close();
 }
 
+/** The buyer's offers and their automatic prices: choosing, withdrawing, setting a limit and checking before it is on. */
+async function buyerOffers(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
+  await page.context().addCookies([{ name: "chase_sets_session", value: "trader", url: origin }]);
+  const main = page.locator("main");
+  const list = "/account/offers/submitted";
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+  const audit = (part, name) => (js ? auditPanel(page, part, name, theme) : undefined);
+  const asks = async (name, button, title) => {
+    await button.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    await button.tap();
+    const dialog = page.getByRole("dialog", { name: title });
+    await expect(dialog).toBeVisible();
+    assert(await dialog.evaluate((el) => el.matches(":modal")), title + " asks in a modal");
+    await audit(dialog, title);
+    await capture(page, name, theme, js);
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).tap();
+    await expect(dialog).toBeHidden();
+  };
+  for (const [name, path, heading] of [
+    ["offers", list, "Your offers"],
+    ["offers-empty", list + "?status=withdrawn", "Your offers"],
+    ["offers-review", list + "?policy=bop_new1", "Your offers"],
+    ["offer-open", list + "/off_open", "Pikachu"],
+    ["offer-held", list + "/off_open?policy=bop_held", "Pikachu"],
+    ["offer-paused", list + "/off_paused", "Charizard"],
+    ["offer-accepted", list + "/off_taken", "Mewtwo"],
+  ]) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await visit(page, path);
+    await expect(page.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
+    await audit(main, name);
+    const review = main.getByRole("region", { name: "Check this before you turn it on" });
+    if (name === "offers-review") await expect(review).toContainText("Your price changes from $17.75 to $16.50 each.");
+    for (const width of [320, 390, 1280]) {
+      await page.setViewportSize({ width, height: width === 1280 ? 900 : 844 });
+      assert(await fits(), name + " fits at " + width);
+      if (name === "offers-review") {
+        await review.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+      }
+      if (width !== 320) await capture(page, name + "-" + width, theme, js);
+    }
+  }
+
+  // While the buyer is away sellers see none of the open offers, on the list and on an offer's page.
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.context().addCookies([{ name: "chase_sets_session", value: "offers_away", url: origin }]);
+  for (const [name, path] of [
+    ["offers-away", list],
+    ["offer-away", list + "/off_open"],
+  ]) {
+    await visit(page, path);
+    await expect(main.getByRole("link", { name: "Change your time away", exact: true })).toBeVisible();
+    assert(await fits(), name + " fits at 320");
+    await audit(main, name);
+    await capture(page, name, theme, js);
+  }
+  await page.context().addCookies([{ name: "chase_sets_session", value: "trader", url: origin }]);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await visit(page, list);
+  const bar = main.getByRole("button", { name: "Clear", exact: true }).locator("xpath=..");
+  await expect(bar).toBeHidden();
+  await main.getByLabel("Select your offer for Pikachu").tap();
+  await expect(bar).toBeVisible();
+  if (js) await expect(bar).toContainText("1 selected");
+  const dock = await page.getByRole("navigation", { name: "Marketplace", exact: true }).boundingBox();
+  const box = await bar.boundingBox();
+  assert(box.y + box.height <= dock.y + 1, "the chosen offers' actions clear the phone navigation");
+  await audit(bar, "Chosen offers");
+  await capture(page, "offers-chosen", theme, js);
+  await asks(
+    "offers-withdraw-chosen",
+    bar.getByRole("button", { name: "Withdraw", exact: true }),
+    "Withdraw the selected offers?",
+  );
+  await bar.getByRole("button", { name: "Clear", exact: true }).tap();
+  await expect(bar).toBeHidden();
+  await asks(
+    "offers-withdraw",
+    main.getByRole("button", { name: "Withdraw your offer for Pikachu" }),
+    "Withdraw your offer for Pikachu?",
+  );
+
+  const automatic = main.getByRole("region", { name: "Automatic offer prices" });
+  await asks(
+    "offers-stop-automatic",
+    automatic.getByRole("button", { name: "Stop", exact: true }),
+    "Stop this automatic price for good?",
+  );
+  await automatic.getByText("Set up an automatic price", { exact: true }).tap();
+  const include = automatic.getByLabel(/^Pikachu: /);
+  const limit = automatic.getByLabel("Highest price each for Pikachu");
+  await expect(include).toBeChecked();
+  await expect(limit).toBeVisible();
+  await expect(limit).toHaveAccessibleDescription(/^At least your price now/);
+  await include.uncheck();
+  await expect(limit).toBeHidden();
+  await include.check();
+  await expect(limit).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 740 });
+  assert(await fits(), "setting up an automatic price fits at 320");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await limit.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await audit(automatic, "Set up an automatic price");
+  await capture(page, "offers-set-up-automatic", theme, js);
+
+  await visit(page, list);
+  await main.getByRole("button", { name: "Pause your offer for Pikachu" }).tap();
+  const said = main.getByText("Your offer for Pikachu is paused.");
+  await expect(said).toBeInViewport({ ratio: 1 });
+  await capture(page, "offers-paused-one", theme, js);
+  await page.context().close();
+}
+
+/** Reviews, an account's public page, notifications, saved payment methods and the ways to sign in. */
+async function reviewsAndSignIn(js, theme, forcedColors = "none") {
+  const page = await open(js, "reduce", theme, forcedColors);
+  const main = page.locator("main");
+  const as = (session) => page.context().addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+  const audit = (part, name) => (js ? auditPanel(page, part, name, theme) : undefined);
+  const show = (part) => part.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  // Tabbing down the page never leaves the control that has focus under the shell's top or bottom bar.
+  const tabsClear = async (from, name) => {
+    await from.focus();
+    let seen = 0;
+    for (; seen < 40; seen += 1) {
+      const covered = await page.evaluate(() => {
+        const el = document.activeElement;
+        if (!el?.closest("main")) return null;
+        const box = el.getBoundingClientRect();
+        const top = document.querySelector("[data-shell-header-box='painted']").getBoundingClientRect().bottom;
+        const bottom = document.querySelector(".market-nav__phone").getBoundingClientRect().top;
+        return box.bottom > bottom || (box.top < top && scrollY > 0) ? el.outerHTML.slice(0, 120) : "";
+      });
+      if (covered === null) break;
+      assert.equal(covered, "", name + ": a focused control is under a bar");
+      await page.keyboard.press("Tab");
+    }
+    assert(seen > 5, name + " was tabbed through, " + seen + " controls");
+  };
+  const look = async (pages) => {
+    for (const [name, path, heading] of pages) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await visit(page, path);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading);
+      await audit(main, name);
+      for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({ width, height: width === 1280 ? 900 : 844 });
+        assert(await fits(), name + " fits at " + width);
+        await capture(page, name + "-" + width, theme, js);
+      }
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+  };
+
+  // Nobody signed in: the ways in, each with one next step.
+  await look([
+    ["sign-in", "/sign-in?returnTo=%2Faccount%2Fcart", "Sign in"],
+    ["sign-in-password", "/sign-in?signInIdentifier=buyer%40example.test&signInMethod=password", "Sign in"],
+    ["register", "/register?returnTo=%2Faccount%2Fcart", "Create your account"],
+    ["register-password", "/register?registrationMethod=password", "Create your account"],
+    ["account-public", "/accounts/chase-sets", "Chase Sets"],
+    ["account-public-empty", "/accounts/quiet", "Chase Sets"],
+  ]);
+
+  await as("buyer");
+  await visit(page, "/accounts/chase-sets");
+  const left = main.locator("#review-rev_1");
+  await show(left);
+  await capture(page, "account-public-reviews", theme, js);
+  await left.getByRole("button", { name: "Report review" }).tap();
+  const report = page.getByRole("dialog", { name: "Report review" });
+  assert(await report.evaluate((el) => el.matches(":modal")), "Report review asks in a modal");
+  await expect(report.getByLabel("Reason")).toHaveValue("");
+  await audit(report, "Report review");
+  await capture(page, "account-public-report", theme, js);
+
+  await as("reviewer");
+  await look([
+    ["reviews", "/account/reviews", "Your reviews"],
+    ["reviews-received", "/account/reviews/received", "Your reviews"],
+    ["reviews-received-empty", "/account/reviews/received?role=buyer", "Your reviews"],
+    ["reviews-written", "/account/reviews/written", "Your reviews"],
+    ["review", "/account/reviews/rev_good", "Review from Binder Bob"],
+    ["review-write", "/account/purchases/ord_rev/review", "Review Card Shop"],
+    ["review-paused", "/account/purchases/ord_held/review", "Review Card Shop"],
+  ]);
+
+  // No star is chosen for the person, and a low one asks a buyer to have the order looked at first.
+  await visit(page, "/account/purchases/ord_rev/review");
+  const stars = main.getByRole("radio");
+  await expect(stars).toHaveCount(5);
+  await expect(main.getByRole("radio", { checked: true })).toHaveCount(0);
+  await main.getByLabel("2 out of 5 stars").check();
+  await main.getByText("Was there a problem with this order?", { exact: true }).tap();
+  await tabsClear(main.getByLabel("2 out of 5 stars"), "writing a review");
+  await main.getByLabel("Arrived damaged").check();
+  await show(stars.first());
+  await capture(page, "review-write-low", theme, js);
+  await main.getByRole("button", { name: "Submit review" }).tap();
+  const first = main.getByRole("group", { name: "Resolve this order first?" });
+  await expect(first.getByRole("heading")).toBeInViewport({ ratio: 1 });
+  await expect(first.getByRole("link", { name: "Open an order issue" })).toBeVisible();
+  await audit(main, "Resolve this order first");
+  await capture(page, "review-write-resolve", theme, js);
+
+  // A refused form comes back with why first, and what was typed still in it.
+  const refused = async (words, name) => {
+    const why = main.locator("[tabindex='-1']:focus");
+    await expect(why).toContainText(words);
+    await expect(why).toBeInViewport({ ratio: 1 });
+    await audit(main, name);
+    await capture(page, name, theme, js);
+  };
+  await visit(page, "/account/reviews/rev_good");
+  await main.getByLabel("Your response").fill("See http://odd.example");
+  await main.getByRole("button", { name: "Post response" }).tap();
+  await refused("Links must start with https://", "review-reply-refused");
+  await expect(main.getByLabel("Your response")).toHaveValue("See http://odd.example");
+  await page.context().clearCookies({ name: "chase_sets_session" });
+  await visit(page, "/register?registrationMethod=password");
+  await main.getByLabel("Display name").fill("Someone");
+  await main.getByLabel("Email").fill("taken@example.test");
+  await main.getByLabel("Password").fill("hunter22-long");
+  await main.getByRole("button", { name: "Create account" }).tap();
+  await refused("If you already have an account, sign in instead.", "register-refused");
+  await expect(main.getByLabel("Email")).toHaveValue("taken@example.test");
+  await expect(main.getByLabel("Password")).toHaveValue("");
+
+  await as("watcher");
+  await look([
+    ["notifications", "/account/notifications", "Notifications"],
+    ["notifications-settings", "/account/notifications?view=settings", "Notifications"],
+  ]);
+  await as("payer");
+  await look([["payment-methods", "/account/payment-methods", "Payment methods"]]);
+  await as("card_none");
+  await look([["payment-methods-empty", "/account/payment-methods", "Payment methods"]]);
+  await page.context().close();
+}
+
 try {
+  await reviewsAndSignIn(true, "light");
+  await reviewsAndSignIn(false, "dark");
+  await reviewsAndSignIn(true, "dark", "active");
+  await buyerOffers(true, "light");
+  await buyerOffers(false, "dark");
+  await buyerOffers(true, "dark", "active");
   await accountPages(true, "light");
   await accountPages(false, "dark");
   await accountPages(true, "dark", "active");
@@ -1813,6 +2096,7 @@ try {
     }
     await photos.first().press("ArrowRight");
     assert(await photos.nth(1).isChecked());
+    await emptyCatalog(page, js, theme);
     await visit(page, "/items/luna-plush");
     await expect(page.getByText("Catalog reference, not seller photos")).toBeVisible();
     assert.equal(await page.locator("h1").innerText(), "Luna plush");

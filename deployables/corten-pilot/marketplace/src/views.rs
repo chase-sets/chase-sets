@@ -71,6 +71,7 @@ mod order_review_page;
 mod packing_page;
 mod packing_slips_page;
 mod page_actions;
+mod pager;
 mod payment_methods_page;
 mod payment_page;
 mod payment_start_page;
@@ -86,6 +87,7 @@ mod record_card;
 mod recovery;
 mod repricing_editor;
 mod repricing_page;
+mod review_card;
 mod reviews_page;
 mod save_dialog;
 mod search_page;
@@ -110,7 +112,7 @@ mod team_page;
 mod turnaround_page;
 mod unlisted_stock_page;
 
-pub use account_frame::AccountHeader;
+pub use account_frame::{AccountHeader, to_account};
 pub use account_home_page::AccountHomePage;
 pub use account_page::{AccountPage, FeedbackId, ReviewId, account_live_parts};
 pub use address_page::AddressPage;
@@ -151,7 +153,7 @@ pub use listing_page::{
 };
 pub use listing_recovery_notice::ListingRecoveryNotice;
 pub use location_card::{ArchiveForm, CreateForm, LocationCard, UpdateForm};
-pub use market_following::MarketFollowing;
+pub use market_following::{AutomaticPricesId, MarketFollowing};
 pub use market_nav::{CartBadge, MarketNav, MarketPhoneNav};
 pub use money_page::{MoneyPage, PayoutPage, PayoutPreparing};
 pub use notification_page::{AlertsSection, FeedSection, NotificationPage, PreferenceSwitch, ProductAlertsId};
@@ -163,7 +165,7 @@ pub use packing_page::{PackingLineId, PackingPage, PackingParts, ShipmentPending
 pub use packing_slips_page::PackingSlipsPage;
 pub use page_actions::PageActions;
 pub use payment_methods_page::PaymentMethodsPage;
-pub use payment_page::{PaymentContent, PaymentNotice, PaymentPage, PaymentWatch};
+pub use payment_page::{NoticeNext, PaymentContent, PaymentNotice, PaymentPage, PaymentWatch};
 pub use payment_start_page::{PaymentStartMissing, PaymentStartPage};
 pub use payout_setup_page::{PayoutSetupAccessRequired, PayoutSetupPage};
 pub use photo_checks::PhotoChecks;
@@ -178,6 +180,7 @@ pub use repricing_editor::ReviseSection;
 pub use repricing_page::{
     RepricingEditorSection, RepricingPage, RepricingPolicyCatchingUp, RepricingPolicyPage, repricing_dry_run_part,
 };
+pub use review_card::unsettled;
 pub use reviews_page::{ReviewAnchorId, ReviewPage, ReviewPreparing, ReviewsPage};
 pub use save_dialog::SaveDialog;
 pub use search_page::{LoadMore, ResultCard, ResultMarket, ResultRows, ResultsId, SearchPage};
@@ -191,7 +194,7 @@ pub use sessions_page::{SessionPage, SessionsPage};
 pub use set_page::SetPage;
 pub use shipment_page::{ShipmentList, ShipmentPage};
 pub use shipping_setup_page::ShippingSetupPage;
-pub use sign_in_page::{AccountSelectPage, InvitePage, MagicLinkFailed, RegisterPage, SignInPage};
+pub use sign_in_page::{AccountSelectPage, InvitePage, LinkFailed, RegisterPage, SignInPage};
 pub use sku_review_page::SkuReviewPage;
 pub use stock_intake_page::StockIntakePage;
 pub use submitted_offers_page::{SubmittedOfferPage, SubmittedOfferPreparing, SubmittedOffersPage, submitted_offers_live_parts};
@@ -327,9 +330,20 @@ pub const SEARCH: &[Component] = &[
 /// A set's page (`/sets`). Its cards are search's (`ItemCards`), in `App::components`.
 pub const SET: &[Component] = &[SetPage];
 
-/// An account's public page (`/accounts`): its stylesheet, and corten-ui's handler that makes a
-/// refused Report review's dialog modal.
-pub const ACCOUNT: &[Component] = &[AccountPage, corten_ui::dialog::COMPONENT, platform::ui::meter::Meter];
+/// An account's public page (`/accounts`): its stylesheet, what its reviews are drawn with, and
+/// corten-ui's handler that makes a refused Report review's dialog modal.
+pub const ACCOUNT: &[Component] = &[
+    platform::ui::segmented::Segmented,
+    platform::ui::meter::Meter,
+    platform::ui::select::Select,
+    platform::ui::textarea::Textarea,
+    platform::ui::dialog::Dialog,
+    corten_ui::dialog::COMPONENT,
+    EmptyState,
+    review_card::ReviewCard,
+    pager::Pager,
+    AccountPage,
+];
 
 /// The account's own page (`/account`). Its prefix holds every other `/account/..` area, and a page
 /// under nested areas links each one's stylesheet, so an area of its own would put this on every
@@ -337,7 +351,7 @@ pub const ACCOUNT: &[Component] = &[AccountPage, corten_ui::dialog::COMPONENT, p
 pub const ACCOUNT_HOME: &[Component] = &[FormFields, AccountHeader, AccountHomePage];
 
 /// The notification center (`/account/notifications`).
-pub const NOTIFICATIONS: &[Component] = &[NotificationPage];
+pub const NOTIFICATIONS: &[Component] = &[platform::ui::segmented::Segmented, EmptyState, RecordCard, NotificationPage];
 
 /// The account's shipping addresses (`/account/shipping-addresses`): its cards, folds
 /// and dialog. No script: each address's Remove opens its dialog with `command="show-modal"`.
@@ -362,8 +376,19 @@ pub const TEAM: &[Component] = &[platform::ui::select::Select, platform::ui::dia
 /// The user's agreements (`/account/consents`), a card each.
 pub const CONSENTS: &[Component] = &[platform::ui::dialog::Dialog, EmptyState, RecordCard];
 /// The account's reviews (`/account/reviews`, `/received`, `/written` and a review's own page):
-/// their stylesheet.
-pub const REVIEWS: &[Component] = &[ReviewsPage, platform::ui::meter::Meter];
+/// their stylesheet, what a review is drawn with, and corten-ui's handler that makes a refused Report
+/// review's dialog modal.
+pub const REVIEWS: &[Component] = &[
+    platform::ui::segmented::Segmented,
+    platform::ui::meter::Meter,
+    platform::ui::select::Select,
+    platform::ui::textarea::Textarea,
+    platform::ui::dialog::Dialog,
+    corten_ui::dialog::COMPONENT,
+    EmptyState,
+    review_card::ReviewCard,
+    ReviewsPage,
+];
 
 /// The account's connected agents (`/account/agents` and a grant's page) and an agent's consent:
 /// their stylesheet and corten-ui's Copy for the connector URL and a new signing secret. Revoke
@@ -372,7 +397,7 @@ pub const AGENTS: &[Component] = &[AgentsPage, corten_ui::CopyButton];
 /// The user's sessions (`/account/sessions`): the list, a card each, and a session's page. Sign out's
 /// dialog opens with `command="show-modal"`, which needs no script.
 pub const SESSIONS: &[Component] =
-    &[platform::ui::select::Select, platform::ui::dialog::Dialog, EmptyState, RecordCard, SessionsPage];
+    &[platform::ui::select::Select, platform::ui::dialog::Dialog, EmptyState, RecordCard, pager::Pager, SessionsPage];
 
 /// Create listing's page and its script.
 pub const NEW_LISTING: &[Component] = &[NewListingPage, listing_new_page::handlers::COMPONENT, Fold, PhotoChecks, TakeHomeLine];
@@ -406,7 +431,7 @@ pub const SELL_CHECKOUT: &[Component] = &[SellCheckoutPage, PhoneSummary];
 pub const DESK: &[Component] = &[DeskPage, platform::ui::stats::Stats, EmptyState];
 
 /// Channel sale proceeds turnaround by currency (`/account/desk/turnaround`).
-pub const TURNAROUND: &[Component] = &[TurnaroundPage];
+pub const TURNAROUND: &[Component] = &[Fold, TurnaroundPage];
 
 /// The Seller Desk's money page (`/account/desk/money`). A balance correction's breakdown is drawn
 /// open (corten-ui's `dialog::modalClosedBy`).
@@ -437,8 +462,15 @@ pub const GUEST_CLAIM: &[Component] = &[PaymentPage, platform::auth::passkey::CO
 
 /// The account's saved payment methods (`/account/payment-methods`), with Add's secure step and the
 /// Stripe.js loader it imports.
-pub const PAYMENT_METHODS: &[Component] =
-    &[PaymentMethodsPage, payment_methods_page::PaymentSetup, stripe_paper::StripePaper, payment_page::stripe::COMPONENT];
+pub const PAYMENT_METHODS: &[Component] = &[
+    platform::ui::dialog::Dialog,
+    EmptyState,
+    RecordCard,
+    PaymentMethodsPage,
+    payment_methods_page::PaymentSetup,
+    stripe_paper::StripePaper,
+    payment_page::stripe::COMPONENT,
+];
 
 /// The account's support (`/account/support`) and a Support Request's participant page
 /// (`/account/support/{id}`), with corten-ui's `CheckboxGroup` on the affected items and
@@ -475,14 +507,28 @@ pub const BULK_REPRICE: &[Component] = &[BulkRepricePage, platform::ui::stats::S
 /// The seller's offer matches (`/account/offers/matches`), the list and a match's page, and the kit's
 /// notices, figures and empty list.
 pub const OFFER_MATCHES: &[Component] = &[OfferMatchesPage, platform::ui::stats::Stats, EmptyState];
-/// The buyer's submitted offers (`/account/offers/submitted`), with market following and the kit's
-/// Checkbox for its choices.
-pub const SUBMITTED_OFFERS: &[Component] =
-    &[SubmittedOffersPage, submitted_offers_page::handlers::COMPONENT, MarketFollowing, platform::ui::checkbox::Checkbox];
+/// The buyer's offers (`/account/offers/submitted`) and one offer's page, a card each, with their
+/// automatic prices. Each dialog opens with `command="show-modal"`, which needs no script.
+pub const SUBMITTED_OFFERS: &[Component] = &[
+    platform::ui::checkbox::Checkbox,
+    platform::ui::dialog::Dialog,
+    EmptyState,
+    RecordCard,
+    Fold,
+    SubmittedOffersPage,
+    submitted_offers_page::handlers::COMPONENT,
+    MarketFollowing,
+];
 
 /// The account's orders (`/account/purchases` and `/account/sales`), with the kit's notices and the
 /// dialog that asks before one is cancelled, and what the sales earned.
 pub const ORDERS: &[Component] = &[
+    EmptyState,
+    Fold,
+    platform::ui::checkbox::Checkbox,
+    platform::ui::textarea::Textarea,
+    review_card::ReviewCard,
+    pager::Pager,
     OrderPage,
     OrderReviewPage,
     order_review_page::draft::COMPONENT,
@@ -528,11 +574,12 @@ pub const LISTING: &[Component] =
 
 /// Signing in's pages (`/sign-in`, `/account/select`): the sign-in page's stylesheet and the
 /// passkey step's script.
-pub const SIGN_IN: &[Component] = &[SignInPage, platform::auth::passkey::COMPONENT];
+pub const SIGN_IN: &[Component] = &[platform::ui::segmented::Segmented, SignInPage, platform::auth::passkey::COMPONENT];
 
 /// Creating an account (`/register`) and accepting an invitation (`/invite`): the sign-in page's
 /// stylesheet, which they share, the passkey step's script, and the registration's analytics.
-pub const REGISTER: &[Component] = &[SignInPage, platform::auth::passkey::COMPONENT, sign_in_page::analytics::COMPONENT];
+pub const REGISTER: &[Component] =
+    &[platform::ui::segmented::Segmented, SignInPage, platform::auth::passkey::COMPONENT, sign_in_page::analytics::COMPONENT];
 
 /// A form's values and what is wrong with them.
 #[derive(Clone, Debug)]

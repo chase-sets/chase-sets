@@ -54,6 +54,8 @@ const reviewedSites = {
   ".github/workflows/platform-seed-packs-apply.yml": 2,
   ".github/workflows/platform-staging-reset.yml": 1,
   ".github/workflows/platform-staging-route-matrix-evidence.yml": 3,
+  // Reads the production ref and the kept picture artifacts; its token cannot write.
+  ".github/workflows/release-route-pictures.yml": 2,
   "scripts/catalog-staging-count-lifecycle.mjs": 1,
   "scripts/catalog-staging-count-preparation.mjs": 1,
   "scripts/catalog-staging-scrydex-coordinate-preview.mjs": 1,
@@ -109,13 +111,14 @@ const reviewedSiteContexts = {
   ".github/workflows/platform-production-marker-recovery-receipt.yml":
     "1a3218a5b45409f579f8e3e419b97974ff3bd0f5427693d777faf11d5a254f03",
   ".github/workflows/platform-production-stale-helm-recovery.yml":
-    "874cc16209c22390554079f4f5232158e578673c4d387afa04fadcac8d0c6e3d",
+    "e8c8db0eed7f72dcb661a9fc8545863eff4faa39346a53957b96164f57d821c4",
   ".github/workflows/platform-production.yml": "d40d01011a7dbf17a393b5681a7d1edf783aaeb9d737da0851dc971846ec4762",
   ".github/workflows/platform-registry-cleanup.yml": "c500979160961b98da3ecc8db439bba5370f5e3914f8ab784bebb2c88f562e71",
   ".github/workflows/platform-seed-packs-apply.yml": "c7d398976c70d96686f0197e193ca25328c6b2fb93efba73b189de5aa0b0c082",
   ".github/workflows/platform-staging-reset.yml": "faba2302a5172c8c9b901b226c759a64cc28c51f54fb9d429be81565e877d6fe",
   ".github/workflows/platform-staging-route-matrix-evidence.yml":
     "1fba522423d44818b04cbf723508822fdd9bc4dfca9324fa48f22f0b459cf58b",
+  ".github/workflows/release-route-pictures.yml": "6a20472415d9f6ff1ea6f291615cf00f8879b00cc53e2a745c39760a0c863c3f",
   "scripts/catalog-staging-count-lifecycle.mjs": "743f308bf2b21cff783674ab9f69601a0ec04959d034253a3fe1d269257663bd",
   "scripts/catalog-staging-count-preparation.mjs": "441a612dbf19637932fb8436258593d7b521ab1da6c2606b557e3c240cd46f0a",
   "scripts/catalog-staging-scrydex-coordinate-preview.mjs":
@@ -132,15 +135,15 @@ const reviewedSiteContexts = {
     "d9afa69618c0fc844e2b6c82bd1ad7b74784eeea07b3a975b78721852ef879d6",
   "scripts/merge-qualification.mjs": "b04be2a584d6aa22fe04bc464f65a1bb317c9f62393c447d4e4a66daadfd1e3e",
   "scripts/platform-smoke.mjs": "679d7002ce663bfff8bd89e01d812042356dae56242f7a461aca8470ecd20723",
-  "scripts/project-status-sync.mjs": "df628a68ae1d87a4c1def0a0e4525cf4ca5a980d2f2d574bfd3bb4e0aebacf66",
+  "scripts/project-status-sync.mjs": "d252047a30e103137afaf7838ab13af78e13926272cca8a85509e3087b3f2acc",
   "scripts/provider-object-disposition/browser-boundary/bootstrap.mjs":
     "f80e3e9f0740b6ad3dd65abd4390807146f896f57abae2edb2bcaff8b146d349",
   "scripts/provider-webhook-lifecycle.mjs": "60348f37a131d7b5e12d49396282334dd776a15bb4a75476efcb88cb774ea9f9",
   "scripts/release-health-db-duration-drift.mjs": "eac11de38cedc71c18765cc68ecf7c77d00b11e8c439e30d40cf0c58cb44f6ff",
   "scripts/release-health-delivery-health.mjs": "eb804a3b550056ac2ddcb4dc981b4e49bfe02679488c697606964c2051b1f6a8",
-  "scripts/release-health-flake-digest.mjs": "6186f4bb6c01332fb62dce076a3dcb25e1fd51f341a83dbf49d67bf3401b4629",
+  "scripts/release-health-flake-digest.mjs": "0930383f04e4e354b9d5be17f25cd3d146f398a981b98742df33071d05ad7888",
   "scripts/release-health-merge-group-failure-signatures.mjs":
-    "d0645a144ff25e89bf0236f25ad6d1482acad28292a9d4f7de2f96648bb86b59",
+    "914dc8a58f92785bf4a8aea33a29199ba66bc508a386caa968f3bbb50b7d9a14",
   "scripts/release-lock-monitor.mjs": "2b383c4870bdeba629901c995aa95cb7aabac8c3ff3b3a097a9157ae3b88a384",
   "scripts/review-cadence-digest.mjs": "078900adf917f1134e1145d7c7a1be86c96733de48db09e2942a6df362ad345d",
   "scripts/roadmap-authority-probe.mjs": "0788fe241a83e2fde60540d0d6727d95d3fcf9cf72cb125aba7083182844412c",
@@ -800,7 +803,7 @@ describe("issue creation type contract", () => {
       }
     }
     expect([...new Set(callers)].sort()).toEqual(sharedCallers);
-    expect(count).toBe(39);
+    expect(count).toBe(43);
   });
 
   it("discovers creator callers by action, direct script, ops alias and create target, rejecting suppression at each node", () => {

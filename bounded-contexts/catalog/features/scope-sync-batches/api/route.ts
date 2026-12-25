@@ -281,6 +281,8 @@ export function scopeSyncBatchRoutes(services: ScopeSyncBatchServices, capture: 
         );
   });
 
+  // Stops the batch's imports only. A candidate promotion is its own job:
+  // POST /source-observations/merge-candidate-bulk-jobs/:jobId/cancel.
   app.post("/:batchId/cancel", async (c) => {
     const batch = await services.cancel({ batchId: c.req.param("batchId"), context: c.get("context") });
     return batch

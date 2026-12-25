@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { GIT_LISTING_MAX_BUFFER } from "../lib/git-listing.mjs";
 import {
+  classifyTrackedFiles,
   managedPostgresClientPolicyFailures,
   managedPostgresClientPolicySource,
   managedPostgresClientPolicyVersion,
@@ -122,12 +123,16 @@ function git(root, args) {
   });
 }
 
-function fixtureRepo(overrides = {}, { removals = [] } = {}) {
-  const root = mkdtempSync(join(tmpdir(), "managed-postgres-client-policy-"));
-  roots.push(root);
+function fixtureFiles(overrides, { removals = [] } = {}) {
   const files = { ...base, ...overrides };
   for (const removal of removals) delete files[removal];
-  for (const [path, content] of Object.entries(files)) {
+  return files;
+}
+
+function fixtureRepo(overrides = {}, options) {
+  const root = mkdtempSync(join(tmpdir(), "managed-postgres-client-policy-"));
+  roots.push(root);
+  for (const [path, content] of Object.entries(fixtureFiles(overrides, options))) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), content);
   }
@@ -151,6 +156,24 @@ function runGuard(root) {
 
 function member(report, path) {
   return report.members.find((entry) => entry.path === path);
+}
+
+const inMemoryHead = "fixture";
+
+// Classifies the same files the command would find in `fixtureRepo`, without creating a repository.
+function classifyFixture(overrides, options) {
+  const files = fixtureFiles(overrides, options);
+  const ignoredDirectories = files[".gitignore"].split("\n").filter(Boolean);
+  const isIgnored = (path) => ignoredDirectories.some((directory) => `/${path}`.includes(`/${directory}`));
+  return classifyTrackedFiles({
+    entries: Object.keys(files)
+      .filter((path) => !isIgnored(path))
+      .sort((left, right) => left.localeCompare(right))
+      .map((path) => ({ mode: "100644", path })),
+    readBytes: (path) => Buffer.from(files[path]),
+    isIgnored,
+    head: inMemoryHead,
+  });
 }
 
 describe("managed Postgres Rust client recognition", () => {
@@ -199,8 +222,35 @@ describe("managed Postgres Rust client recognition", () => {
   }
 
   function scanNativeFixture(files, options) {
-    return scanManagedPostgresClientPolicy({ repoRoot: fixtureRepo(files, options) });
+    return classifyFixture(files, options);
   }
+
+  // The cases below hold their files in memory. These run the same kinds of fixture through a real
+  // repository and Git, so the two inputs cannot drift apart.
+  it.each([
+    ["admitted readers and adapter", () => [nativeFiles(true)]],
+    [
+      "a raw driver beside the admitted readers",
+      () => [{ ...nativeFiles(true), [`${adapterDir}/examples/raw.rs`]: rawRustClient }],
+    ],
+    ["a missing owner", () => [nativeFiles(), { removals: [ownerManifest, ownerSource] }]],
+    [
+      "an ignored build output that runs tracked sources",
+      () => [
+        {
+          ...nativeFiles(),
+          "generated/raw.rs": rawRustClient,
+          "package.json": JSON.stringify({ name: "fixture", scripts: { start: "node dist/main.js" } }),
+        },
+      ],
+    ],
+  ])("reports the same inventory for a repository and for the same files in memory: %s", (_name, fixture) => {
+    const [files, options] = fixture();
+    const fromGit = scanManagedPostgresClientPolicy({ repoRoot: fixtureRepo(files, options), head: inMemoryHead });
+
+    expect(classifyFixture(files, options)).toEqual(fromGit);
+    expect(fromGit.members.length).toBeGreaterThan(0);
+  });
 
   it("recognizes the tracked native connector and both consumers at their Cargo dependency paths", () => {
     const report = scanNativeFixture(nativeFiles());

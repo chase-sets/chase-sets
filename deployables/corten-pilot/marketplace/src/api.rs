@@ -6154,7 +6154,8 @@ pub struct GrantDetail {
     pub revocation_active: bool,
 }
 
-/// One call an agent made with its grant (`AgentGrantActivityRecord`).
+/// One call an agent made with its grant (`AgentGrantActivityRecord`). `reason_code` is one of Auth's
+/// closed set.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct GrantActivity {
@@ -6164,7 +6165,7 @@ pub struct GrantActivity {
     pub method: String,
     pub tool_name: Option<String>,
     pub resource_uri: Option<String>,
-    pub reason: Option<String>,
+    pub reason_code: Option<String>,
 }
 
 impl GrantActivity {
@@ -7283,6 +7284,8 @@ pub struct SubmittedOffer {
     pub quantity_requested: u64,
     /// `submitted` (open), `paused`, `withdrawn` or `accepted`.
     pub status: String,
+    /// The account's offers are switched off while it is away, so sellers see none of them.
+    pub offers_away: bool,
     pub last_stream_version: u64,
     pub accepted_seller_account_id: Option<String>,
     pub accepted_seller_average_rating: Option<String>,
@@ -8156,6 +8159,8 @@ pub struct RepricingBudget {
 #[serde(rename_all = "camelCase")]
 pub struct RepricingActivityRow {
     pub listing_id: String,
+    #[serde(default)]
+    pub listing: RepricingActivityListing,
     pub evaluated_at: String,
     pub trace: RepricingTrace,
     pub frozen_until: Option<String>,
@@ -8164,6 +8169,23 @@ pub struct RepricingActivityRow {
     pub affected_listing_count: u64,
     /// What sold after the listing's last price change near a shipping threshold.
     pub shipping_threshold_sales: Option<ShippingThresholdSales>,
+}
+
+/// The listing an activity row is about (`RepricingActivityListing`): its names, that Marketplace
+/// has no such listing, or that the names could not be read.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(tag = "status", rename_all = "kebab-case")]
+pub enum RepricingActivityListing {
+    #[serde(rename_all = "camelCase")]
+    Found {
+        title: Option<String>,
+        subtitle: Option<String>,
+        product_summary: Option<String>,
+    },
+    Missing,
+    #[default]
+    #[serde(other)]
+    Unavailable,
 }
 
 /// A listing's last price change near a shipping threshold and what sold at that price after it
@@ -9329,7 +9351,7 @@ pub struct PaymentMethod {
     /// `ready`, `setup-required` or `removed`.
     pub readiness: String,
     pub is_default: bool,
-    pub updated_at: String,
+    pub created_at: String,
 }
 
 /// A setup session for a new payment method (`savedCheckoutSetupSessionSnapshot`): Stripe's
@@ -9994,6 +10016,16 @@ pub struct ImportRow {
     pub product_id: Option<String>,
     /// The options the row named, as the API takes them.
     pub selected_options: Vec<Selected>,
+    /// The matched item's name. None until the row is matched and Inventory has the item.
+    pub item_title: Option<String>,
+    /// Its language: an English and a Japanese printing can share a title.
+    pub item_language_code: Option<String>,
+    pub item_subtitle: Option<String>,
+    /// Its printing, such as Reverse Foil: two printings of a card share a title.
+    pub card_variant: Option<String>,
+    /// The chosen options in words, such as a condition or a grade.
+    pub product_summary: Option<String>,
+    pub seller_sku: Option<String>,
     pub storage_location_id: Option<String>,
     pub listing_price_amount: Option<String>,
     pub listing_price_currency_code: Option<String>,
