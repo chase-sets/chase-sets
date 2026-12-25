@@ -9753,8 +9753,12 @@ fn workbench_surface(surface: &str, query: &str, cookie: &str) -> Response {
     let observation = link("obs", "Observation obs_1", "/catalog/source-observations/obs_1", "audit-event");
     let provider = link("provider", "Provider tcgplayer", "/catalog/providers/tcgplayer", "proof");
     // Without the overview there are no controls to read, which is not the same as none in force.
-    let controls = if down {
+    let open = json!({ "controlId": "promotion", "status": "open", "severity": "info", "metricKey": "m", "message": "Open.",
+        "providerKeys": [], "unitKeys": [], "nextAction": "None." });
+    let controls = if down || location.contains("providerKey=scoped") {
         json!([])
+    } else if location.contains("providerKey=clear") {
+        json!([open])
     } else {
         json!([
                     { "controlId": "import-kill-switch", "status": "blocked", "severity": "error", "metricKey": "catalog_import_kill_switch",
@@ -9767,9 +9771,9 @@ fn workbench_surface(surface: &str, query: &str, cookie: &str) -> Response {
                         "providerKeys": [], "unitKeys": [], "nextAction": "Check the lanes." },
                     { "controlId": "a-later-control", "status": "a-later-status", "severity": "warning", "metricKey": "later",
                         "message": "A control this page does not know.", "providerKeys": [], "unitKeys": [], "nextAction": "Look into it." },
-                    { "controlId": "promotion", "status": "open", "severity": "info", "metricKey": "m", "message": "Open.",
-                        "providerKeys": [], "unitKeys": [], "nextAction": "None." }])
+                    open])
     };
+    let stops = controls.as_array().unwrap().iter().filter(|control| control["status"] == "blocked").count();
     Json(json!({
         "readModelFailures": if down { json!(["control-plane-overview"]) } else { json!([]) },
         "catalogSyncScope": null,
@@ -9783,7 +9787,7 @@ fn workbench_surface(surface: &str, query: &str, cookie: &str) -> Response {
                 "freshness": "fresh", "generatedAt": "2026-11-04T12:00:00.000Z",
                 "returnToPrimaryHref": "/catalog/integrations?providerKey=tcgplayer",
                 "summary": { "readyUnits": 1, "totalUnits": 2, "blockedUnits": 1, "degradedProviders": 1, "activeJobs": 2,
-                    "rolloutStops": 1, "auditEntries": 1 },
+                    "rolloutStops": stops, "auditEntries": 1 },
                 "readModels": [{ "queryKey": "provider-health", "freshness": "stale", "generatedAt": "2026-11-04T11:00:00.000Z",
                     "statusMessage": "Provider adapter transport readiness is derived separately.", "ownerMetricKey": "catalog_provider_health" }],
                 "units": [{ "unitKey": "tcgplayer:pokemon:card", "providerKey": "tcgplayer", "displayName": "Pokemon singles",
@@ -11320,6 +11324,13 @@ async fn an_unreadable_projection_says_so_in_its_panel_and_a_failed_read_is_the_
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains("Health read model is unavailable") && html.contains("Audit projection is unavailable"), "{html}");
     assert!(!html.contains("Rollout controls are open"), "controls nobody could read are not called open: {html}");
+    // One scope's facts come without the controls, and that is not the same as every control being open.
+    for (provider, open) in [("scoped", false), ("clear", true)] {
+        let path = format!("/catalog/integrations/health?providerKey={provider}");
+        let (status, _, html) = pilot.send(get(&path, Some("catalog-reader"))).await;
+        assert_eq!(status, StatusCode::OK, "{html}");
+        assert_eq!(html.contains("Rollout controls are open"), open, "{provider}: {html}");
+    }
     let (status, _, _) = pilot.send(get("/catalog/integrations/health?providerKey=broken", Some("catalog-reader"))).await;
     assert_ne!(status, StatusCode::OK);
     let (status, _, _) = pilot.send(get("/catalog/integrations/health", Some("reader"))).await;

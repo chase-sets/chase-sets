@@ -122,10 +122,11 @@ const recorder = createVisualEvidenceRecorder({
   producer: "smoke-operator-pages",
 });
 const problems = [];
+const NARROWEST = 320;
 
 /** Runs in the page: controls too small to tap, words cut off by their control, controls past the
  * edge of the box that scrolls or clips them, controls the keyboard reaches where nothing shows,
- * words broken in two, tables wider than their box, uneven rows. */
+ * words broken in two, menu entries off the screen, tables wider than their box, uneven rows. */
 function measure({ phone, scope }) {
   const root = document.querySelector(scope);
   const visible = (el) => el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 1;
@@ -169,10 +170,20 @@ function measure({ phone, scope }) {
     while (!box.matches("main") && !clips(box)) box = box.parentElement;
     if (!box.matches("main")) found.push(`reached but not seen: ${name(el)}`);
   }
-  for (const el of phone ? [...root.querySelectorAll("[data-admin-bottom-nav] > ul > li")].filter(visible) : []) {
+  const entries = phone ? [...root.querySelectorAll("[data-admin-bottom-nav] > ul > li")].filter(visible) : [];
+  // The bar is fixed, so an entry past the screen's edge makes nothing scroll.
+  for (const el of entries) {
+    const { left, right } = el.getBoundingClientRect();
+    if (left < -1 || right > document.documentElement.clientWidth + 1)
+      found.push(`a menu entry off the screen: ${name(el)}`);
+  }
+  const whole = [...root.querySelectorAll('h1, [class*="badge__badge"]')].filter(visible);
+  for (const el of [...entries, ...whole]) {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       for (const word of walker.currentNode.data.matchAll(/\S+/g)) {
+        // An email address or an id has to break somewhere.
+        if (word[0].length > 20) continue;
         const range = document.createRange();
         range.setStart(walker.currentNode, word.index);
         range.setEnd(walker.currentNode, word.index + word[0].length);
@@ -275,8 +286,8 @@ async function review(browser, width, theme) {
       for (const row of await rows.all()) await expect(row).toBeChecked();
       await all.uncheck();
     }
-    // A dialog is drawn alike in both themes, so each width opens it in one.
-    if (theme !== (phone ? "light" : "dark")) continue;
+    // A dialog is drawn alike in both themes, so each width opens it in one. The narrowest has only dark.
+    if (width !== NARROWEST && theme !== (phone ? "light" : "dark")) continue;
     if (await page.locator("dialog:modal").count()) continue;
     const dialogs = await page
       .locator('main button[command="show-modal"]:not([disabled])')
@@ -301,7 +312,7 @@ const browser = await chromium.launch();
 try {
   for (const width of [390, 1280]) for (const theme of ["light", "dark"]) await review(browser, width, theme);
   // The narrowest phone, once: what stacks, and the bar at the bottom.
-  await review(browser, 320, "dark");
+  await review(browser, NARROWEST, "dark");
   await recorder.write();
   for (const problem of problems) console.log("Problem:", problem);
   console.log("Operator pages drawn:", recorder.entries.length, "problems:", problems.length);

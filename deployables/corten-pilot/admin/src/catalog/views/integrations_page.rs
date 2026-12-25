@@ -679,9 +679,9 @@ fn HealthWorkspace<'a>(t: Cat, health: &'a HealthTriage) -> impl Render {
                     </table>
                 </Table>
             }
-            // Without the controls' read there is nothing to call open; the notice above says so.
+            // No controls at all means they were not read (or not for one scope): nothing to call open.
             if active.is_empty() {
-                if health.status != "unavailable" {
+                if !health.rollout_controls.is_empty() {
                     <Banner
                         tone="success"
                         title={t.wb_health_rollout_clear_title()}
