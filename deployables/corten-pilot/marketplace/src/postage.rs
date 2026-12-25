@@ -53,6 +53,9 @@ pub struct PostageInput {
     pub weighed: Vec<String>,
     /// What the scale read for each package in `weighed`, in ounces; blank keeps its contents' weight.
     pub weight: Vec<String>,
+    /// The services the seller chose for packages, each `first order:service`; blank for one that
+    /// ships as planned.
+    pub service: Vec<String>,
 }
 
 /// The ready orders still without a label, one page at a time, and the batches that still need the seller.
@@ -137,6 +140,15 @@ pub struct Package {
     pub weight_ounces: Option<f64>,
     #[serde(default)]
     pub weighed: bool,
+    /// The seller chose `service` for this package themselves.
+    #[serde(default)]
+    pub chosen: bool,
+    /// In a review: the services its size, value and shipping choice allow, and the one it ships
+    /// with when the seller chooses none.
+    #[serde(default)]
+    pub service_choices: Vec<String>,
+    #[serde(default)]
+    pub planned_service: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -311,7 +323,7 @@ pub(crate) async fn act(
 ) -> HtmlResult {
     let t: Pilot = req.t();
     let unavailable = |message: &str| show(&req, &viewer, &input, &Screen::Unavailable(message.to_owned()));
-    if input.order.len() > MAX_ORDERS || input.separate.len() > MAX_ORDERS || input.weighed.len() > MAX_ORDERS {
+    if [&input.order, &input.separate, &input.weighed, &input.service].iter().any(|sent| sent.len() > MAX_ORDERS) {
         return unavailable(t.postage_limit());
     }
     if input.order.iter().chain(&input.separate).any(|id| !record_id(id))
@@ -323,13 +335,17 @@ pub(crate) async fn act(
     let Some(mut weights) = weights(&input) else {
         return unavailable(t.postage_weight_invalid());
     };
+    let Some(mut services) = services(&input) else {
+        return unavailable(t.postage_service_invalid());
+    };
     if !input.split.is_empty() && !input.order.is_empty() {
         // Ship separately: review again with that package's orders each in a package of their own.
-        // The package's weight was the whole package's, so it no longer applies to any one order.
+        // Its weight and service were the whole package's, so they no longer apply to any one order.
         weights.remove(&input.split);
+        services.remove(&input.split);
         let mut separate = input.separate.clone();
         separate.push(input.split.clone());
-        let Ok((status, value)) = review(&config, &headers, &input, &separate, weights).await else {
+        let Ok((status, value)) = review(&config, &headers, &input, &separate, weights, services).await else {
             return unavailable(t.postage_rates_unavailable());
         };
         return answer(&req, &viewer, &input, status, value, None);
@@ -340,19 +356,20 @@ pub(crate) async fn act(
     match input.step.as_str() {
         "review" | "buy" if input.order.is_empty() => unavailable(t.postage_select()),
         "review" => {
-            let Ok((status, value)) = review(&config, &headers, &input, &input.separate, weights).await else {
+            let Ok((status, value)) = review(&config, &headers, &input, &input.separate, weights, services).await else {
                 return unavailable(t.postage_rates_unavailable());
             };
             answer(&req, &viewer, &input, status, value, None)
         }
         "buy" if attempt_id(&input.batch) && digest(&input.digest) => {
-            let body = json!({
+            let mut body = json!({
                 "recordIds": input.order,
                 "attempt": input.batch,
                 "digest": input.digest,
                 "separate": input.separate,
                 "weights": weights,
             });
+            with_services(&mut body, services);
             match call(&config, &headers, "buy", &body).await {
                 Ok((status, value)) => answer(&req, &viewer, &input, status, value, Some(t.postage_unconfirmed())),
                 Err(()) => show(&req, &viewer, &input, &Screen::Unconfirmed),
@@ -380,8 +397,10 @@ async fn review(
     input: &PostageInput,
     separate: &[String],
     weights: serde_json::Map<String, Value>,
+    services: serde_json::Map<String, Value>,
 ) -> Result<(StatusCode, Value), ()> {
-    let fresh = json!({ "recordIds": input.order, "separate": separate, "weights": weights });
+    let mut fresh = json!({ "recordIds": input.order, "separate": separate, "weights": weights });
+    with_services(&mut fresh, services);
     if input.quoting.is_empty() || !attempt_id(&input.batch) {
         return call(config, headers, "preview", &fresh).await;
     }
@@ -412,6 +431,28 @@ fn weights(input: &PostageInput) -> Option<serde_json::Map<String, Value>> {
         weights.insert(id.clone(), json!(ounces));
     }
     Some(weights)
+}
+
+/// The services the seller chose, by package, as the API takes them; None when any is malformed.
+/// Which of them a package can be sent with is the API's to say.
+fn services(input: &PostageInput) -> Option<serde_json::Map<String, Value>> {
+    let mut services = serde_json::Map::new();
+    for choice in input.service.iter().filter(|choice| !choice.is_empty()) {
+        let (id, service) = choice.split_once(':')?;
+        if !record_id(id) || !matches!(service, "First" | "GroundAdvantage" | "Priority") {
+            return None;
+        }
+        services.insert(id.to_owned(), json!(service));
+    }
+    Some(services)
+}
+
+/// Adds the chosen services only when there are any, so an API from before they could be chosen
+/// still takes every other request.
+fn with_services(body: &mut Value, services: serde_json::Map<String, Value>) {
+    if !services.is_empty() {
+        body["services"] = services.into();
+    }
 }
 
 /// A scale reading in ounces: up to four digits with at most one decimal place, above zero and

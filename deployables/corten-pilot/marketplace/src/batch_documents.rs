@@ -19,7 +19,7 @@ use serde_json::json;
 
 use crate::{
     api::{ApiError, Method},
-    app::{FULFILLMENT_MANAGE, Shared, read_failed, url},
+    app::{FULFILLMENT_MANAGE, Shared, VIEW as INVENTORY_VIEW, read_failed, url},
     auth::{Shipper, Viewer},
     packing_slips::Format,
     postage::{ROOT, WAIT, attempt_id, call, unreadable},
@@ -109,6 +109,16 @@ pub struct SlipOrderChannel {
     pub state: ChannelState,
 }
 
+/// Why a slip names no sender: its storage location has no full name and address, the label's own
+/// address cannot be told, or the locations could not be read just now.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FromMissing {
+    NotSet,
+    Changed,
+    Unread,
+}
+
 /// One package's slip, and its label once bought.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -117,6 +127,9 @@ pub struct Slip {
     /// Absent when the channel keeps the buyer's address and did not give it now.
     pub ship_to: Option<Address>,
     pub ship_from: Option<Address>,
+    /// Why there is no ship-from. Absent from an API that does not say.
+    #[serde(default)]
+    pub ship_from_missing: Option<FromMissing>,
     pub orders: Vec<SlipOrder>,
     pub label_url: Option<String>,
     /// The label was bought in test mode and is not valid for shipping.
@@ -304,6 +317,7 @@ async fn show(
     let t: Pilot = req.t();
     let c: ChannelsMsg = req.t();
     let can_ship = viewer.actor.can(FULFILLMENT_MANAGE);
+    let can_locate = viewer.actor.can(INVENTORY_VIEW);
     match call(config, headers, "documents", &json!({ "attempt": attempt })).await {
         Ok((status, value)) if status.is_success() => match serde_json::from_value::<Documents>(value) {
             Ok(documents) => {
@@ -318,6 +332,7 @@ async fn show(
                                 documents={&documents}
                                 format={format}
                                 can_ship={can_ship}
+                                can_locate={can_locate}
                                 notice={notice.as_ref()}
                             />
                         </Layout>

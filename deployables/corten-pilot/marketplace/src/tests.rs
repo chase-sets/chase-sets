@@ -643,6 +643,8 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
             "looker" => actor(&["orders.view"]),
             // The account's shipments, as a buyer and as the seller who sends them.
             "shipper" => actor(&["fulfillment.view", "fulfillment.manage"]),
+            // A seller who prints slips and may open the storage locations their sender comes from.
+            "stock_shipper" => actor(&["fulfillment.view", "fulfillment.manage", "inventory.view"]),
             "pick_support" => actor(&["fulfillment.view", "support.view","support.manage"]),
             "pick_support_view" => actor(&["fulfillment.view", "support.view"]),
             "label_support" => actor(&["fulfillment.view", "fulfillment.manage", "support.view", "support.manage"]),
@@ -921,13 +923,16 @@ async fn platform(State(stand): State<Stand>, method: Method, uri: Uri, headers:
     if let Some(answer) = reviews_api(&method, &uri, &headers, &body) {
         return answer;
     }
-    if let Some(answer) = public_accounts(&method, uri.path(), session, &body) {
+    if let Some(answer) = public_accounts(&method, &uri, session, &body) {
         return answer;
     }
     if let Some(action) = uri.path().strip_prefix("/api/marketplace/account/sales/channel-postage/")
         && method == Method::POST
     {
         return channel_work(session, action).unwrap_or_else(|| postage_api(action, &body));
+    }
+    if uri.path() == SHIPPING_PREFERENCES {
+        return shipping_preferences_api(session, &method, &body);
     }
     if let Some(answer) = notification_center(session, &method, uri.path(), &headers, &body) {
         return answer;
@@ -3066,13 +3071,18 @@ fn public_listings(method: &Method, path: &str, headers: &HeaderMap, body: &str)
     })
 }
 
+/// Where the second page of `stocked`'s listings starts.
+const STOCKED_NEXT: &str = "1777593600000000~USD~749.00~lst_psa_8";
+
 /// An account's public page, its chips and its reviews' reports, as the stand-in answers them:
 /// `chase-sets` (old slug `old-chase`, id `acc_chase`) is an active seller with 23 reviews and
-/// two listings; `quiet` has nothing yet and its chips fail; `closed` is closed; `down` fails;
+/// two listings; `stocked` has 1500 listings, of which two pages of one and an empty one are read;
+/// `quiet` has nothing yet and its chips fail; `closed` is closed; `down` fails;
 /// any other is unknown. A review's report needs an account (a visitor is a 401): `other` reported
 /// it already, `stale` sent too many, and `rev_refused` cannot be reported. It needs its
 /// `attemptId`, as `report_attempt` answers it.
-fn public_accounts(method: &Method, path: &str, session: &str, body: &str) -> Option<Response> {
+fn public_accounts(method: &Method, uri: &Uri, session: &str, body: &str) -> Option<Response> {
+    let path = uri.path();
     if let Some(review) = path.strip_prefix("/api/marketplace/reviews/").and_then(|r| r.strip_suffix("/report")) {
         if *method != Method::POST {
             return None;
@@ -3148,6 +3158,18 @@ fn public_accounts(method: &Method, path: &str, session: &str, body: &str) -> Op
             a["rating_5_count_as_buyer"] = json!(3);
             a["reviews"] = json!({ "items": [review("rev_1", "buyer", 5, "included"), review("rev_refused", "seller", 3, "context-only")], "total": 23 });
             a["listings"] = json!([listing("lst_psa_8", "psa-8", "CHI-ANNEX-2"), listing("lst_stl", "stl-copy", "STL-1")]);
+            Json(a).into_response()
+        }
+        "stocked" | "acc_stocked" => {
+            let mut a = account("stocked", "acc_stocked", "active");
+            let query = uri.query().unwrap_or_default();
+            a["active_listing_count"] = if query.contains("listingCount=bounded") { Value::Null } else { json!(1500) };
+            if !query.contains("listingsAfter=") {
+                a["listings"] = json!([listing("lst_psa_8", "psa-8", "STL-1")]);
+                a["next_listing_cursor"] = json!(STOCKED_NEXT);
+            } else if query.contains("lst_psa_8") {
+                a["listings"] = json!([listing("lst_stl", "stl-copy", "STL-1")]);
+            }
             Json(a).into_response()
         }
         "quiet" | "acc_quiet" => Json(account("quiet", "acc_quiet", "active")).into_response(),
@@ -9649,8 +9671,11 @@ async fn an_old_slug_or_id_moves_an_unknown_account_is_not_found_and_a_closed_on
 async fn a_change_to_an_account_draws_its_standing_and_listings_again_and_not_its_feedback() {
     let pilot = Pilot::new().await;
     let (_, _, html) = pilot.send(get("/accounts/chase-sets?role=seller&page=2", None)).await;
-    assert!(html.contains(r#"<corten-live src="/accounts/acc_chase/live"></corten-live>"#), "{html}");
-    let events = pilot.events(get("/accounts/acc_chase/live", None), 1).await;
+    assert!(
+        html.contains(r#"<corten-live src="/accounts/acc_chase/live?role=seller&amp;page=2&amp;count=2"></corten-live>"#),
+        "{html}"
+    );
+    let events = pilot.events(get("/accounts/acc_chase/live?role=seller&page=2&count=2", None), 1).await;
     let (event, cursor, data) = &events[0];
     assert_eq!((event.as_str(), cursor.as_str()), ("patch", "c2"));
     assert!(data.contains(r#"id="account-head""#) && data.contains(r#"id="account-listings""#), "{data}");
@@ -9658,7 +9683,64 @@ async fn a_change_to_an_account_draws_its_standing_and_listings_again_and_not_it
     assert!(!data.contains(r#"id="feedback""#) && !data.contains("/report"), "the feedback keeps its dialogs: {data}");
     let calls = pilot.stand.calls.lock().unwrap().clone();
     assert!(calls.iter().any(|c| c.path == "/api/realtime/public/events?topic=public-account%3Aacc_chase"), "{calls:?}");
-    assert!(calls.iter().any(|c| c.path == "/api/marketplace/accounts/acc_chase?limit=10&offset=0"), "{calls:?}");
+    assert!(
+        calls.iter().any(|c| c.path == "/api/marketplace/accounts/acc_chase?limit=10&offset=0&listingCount=bounded"),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_change_to_an_account_counts_every_listing_when_the_address_has_no_count_to_keep() {
+    let pilot = Pilot::new().await;
+    for live in ["/accounts/acc_stocked/live", "/accounts/acc_stocked/live?count=", "/accounts/acc_stocked/live?count=many"] {
+        let events = pilot.events(get(live, None), 1).await;
+        assert!(text(&events[0].2).contains("Active listings 1500"), "{live}: {events:?}");
+        assert_eq!(account_reads(&pilot).last().unwrap(), "/api/marketplace/accounts/acc_stocked?limit=10&offset=0", "{live}");
+    }
+}
+
+#[tokio::test]
+async fn an_accounts_listings_are_read_a_page_at_a_time_with_links_to_the_next_and_the_first() {
+    let pilot = Pilot::new().await;
+    let next = format!("/accounts/stocked?listings={STOCKED_NEXT}#account-listings");
+    let (status, _, html) = pilot.send(get("/accounts/stocked", None)).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("/listings/psa-8") && !html.contains("/listings/stl-copy"), "{html}");
+    assert!(html.contains(&format!(r#"href="{next}">Next page</a>"#)) && !html.contains(">First page</a>"), "{html}");
+    assert!(text(&html).contains("Active listings 1500"), "{html}");
+
+    let (_, _, html) = pilot.send(get(next.split('#').next().unwrap(), None)).await;
+    assert_eq!(
+        account_reads(&pilot).last().unwrap(),
+        &format!("/api/marketplace/accounts/stocked?limit=10&offset=0&listingsAfter={STOCKED_NEXT}")
+    );
+    assert!(html.contains("/listings/stl-copy") && !html.contains("/listings/psa-8"), "{html}");
+    assert!(html.contains(r#"href="/accounts/stocked#account-listings">First page</a>"#), "{html}");
+    assert!(!html.contains(">Next page</a>"), "{html}");
+    assert!(html.contains(r#"<link rel="canonical" href="http://localhost:7753/accounts/stocked""#), "{html}");
+
+    // Past the last listing the page says so, which is not an account selling nothing.
+    let (_, _, html) = pilot.send(get("/accounts/stocked?listings=1~USD~1.00~lst_gone", None)).await;
+    let page = text(&html);
+    assert!(page.contains("There are no more listings after this point.") && page.contains("First page"), "{page}");
+    assert!(!page.contains("Nothing here yet") && !page.contains("selling anything"), "{page}");
+}
+
+#[tokio::test]
+async fn a_change_to_an_account_keeps_the_page_of_listings_and_the_count_it_was_drawn_with() {
+    let pilot = Pilot::new().await;
+    let (_, _, html) = pilot.send(get(&format!("/accounts/stocked?listings={STOCKED_NEXT}"), None)).await;
+    let live = format!("/accounts/acc_stocked/live?listings={STOCKED_NEXT}&count=1500");
+    assert!(html.contains(&format!(r#"<corten-live src="{}"></corten-live>"#, live.replace('&', "&amp;"))), "{html}");
+    let events = pilot.events(get(&live, None), 1).await;
+    let data = &events[0].2;
+    assert!(data.contains("/listings/stl-copy") && !data.contains("/listings/psa-8"), "{data}");
+    assert!(text(data).contains("Active listings 1500"), "{data}");
+    assert!(data.contains(r#"href="/accounts/stocked#account-listings">First page</a>"#), "{data}");
+    assert_eq!(
+        account_reads(&pilot).last().unwrap(),
+        &format!("/api/marketplace/accounts/acc_stocked?limit=10&offset=0&listingCount=bounded&listingsAfter={STOCKED_NEXT}")
+    );
 }
 
 #[tokio::test]
@@ -24799,7 +24881,7 @@ fn support_list_api(session: &str, method: &Method, uri: &Uri, headers: &HeaderM
 }
 
 /// The buyer's case `sup_2`, as a side's list reads it: its next deadline and its remedy's status for
-/// that side are the API's (`customerRemedyStatus`), the raw remedy left in as the API leaves it.
+/// that side are the API's (`customerRemedyStatus`); of the remedy itself the API says only how far it is.
 fn support_row(side: &str) -> Value {
     let status = if side == "buyer" {
         json!({ "state": "return-label-ready", "terminal": false, "role": "buyer", "outcome": "fullRefund", "coverage": "full",
@@ -24817,12 +24899,7 @@ fn support_row(side: &str) -> Value {
         "support_review_due_at": null, "seller_condition_attestation_due_at": null,
         "checklist": [{ "key": "damage-photo", "label": "Photo", "ownerRole": "buyer", "evidenceTypes": ["photo"], "required": true,
             "satisfiedAt": "2026-10-26 10:00:00+00" }],
-        "remedy": { "remedy": { "kind": "full-refund", "amount": "25.00", "currencyCode": "USD" },
-            "allocation": { "fundingKind": "platform-funded", "sellerFundedAmount": "0.00", "platformFundedAmount": "25.00", "currencyCode": "USD" },
-            "returnDirective": "return-to-platform", "refundTrigger": "facility-intake", "status": "in-progress",
-            "effects": [{ "effect": "return-label-available", "status": "satisfied" }, { "effect": "carrier-accepted", "status": "pending" }],
-            "refundReleasedAt": null },
-        "remedy_approval": null,
+        "remedy": { "status": "in-progress" },
         "return_shipping": { "return_shipment_id": "rsh_1", "status": "label-created", "label_status": "ready", "cost_payer": "seller",
             "tracking_identifier": "9400TEST", "label_document_url": "/labels/rsh_1.pdf", "postage_amount_cents": 550, "postage_currency": "USD" },
     })
@@ -32611,10 +32688,28 @@ fn postage_api(action: &str, body: &str) -> Response {
             package["weightOunces"] = weight.clone();
             package["weighed"] = json!(true);
         }
+        if let Some(service) = sent["services"].get(record) {
+            package["service"] = service.clone();
+            package["chosen"] = json!(true);
+            if service == "Priority" {
+                package["amountCents"] = json!(899);
+            }
+        }
         package
     };
+    // Only a review offers services: a letter can go by any of them, a parcel by either parcel one.
+    let offered = |record: &str| {
+        let mut package = package(record);
+        let letter = record == id('a');
+        package["plannedService"] = json!(if letter { "First" } else { "GroundAdvantage" });
+        package["serviceChoices"] =
+            if letter { json!(["First", "GroundAdvantage", "Priority"]) } else { json!(["GroundAdvantage", "Priority"]) };
+        package
+    };
+    let faster = sent["services"].as_object().is_some_and(|chosen| chosen.values().any(|service| service == "Priority"));
     let preview = |records: &[String], total: i64| {
-        let packages: Vec<Value> = records.iter().filter(|r| **r != id('e')).map(|r| package(r)).collect();
+        let total = if faster { total + 400 } else { total };
+        let packages: Vec<Value> = records.iter().filter(|r| **r != id('e')).map(|r| offered(r)).collect();
         let excluded: Vec<Value> = records
             .iter()
             .filter(|r| **r == id('e'))
@@ -32623,7 +32718,7 @@ fn postage_api(action: &str, body: &str) -> Response {
         json!({
             "attempt":"123e4567-e89b-42d3-a456-426614174000","digest":"f".repeat(64),"recordIds":records,
             "packages":packages,"excluded":excluded,"packageCount":packages.len(),"totalCents":total,"currency":"USD",
-            "byService":[{"service":"First","count":1,"totalCents":73},{"service":"GroundAdvantage","count":1,"totalCents":total-73}],
+            "byService":[{"service":"First","count":1,"totalCents":73},{"service":if faster { "Priority" } else { "GroundAdvantage" },"count":1,"totalCents":total-73}],
             "funding":if records.contains(&id('7')) {
                 json!({"kind":"wallet","availableCents":100,"balanceAfterCents":100 - total,"coversCount":1,"coversCents":73,"shortfallCents":total - 100})
             } else {
@@ -32750,7 +32845,7 @@ fn postage_api(action: &str, body: &str) -> Response {
                 sent["separate"].as_array().map(|ids| ids.iter().map(|v| v.as_str().unwrap().to_owned()).collect()).unwrap_or_default();
             let apart = separate.contains(&id('a')) || separate.contains(&id('5'));
             let order = |digit: char, reference: &str| json!({"recordId":id(digit),"externalOrderReference":reference});
-            let mut first = package(&id('a'));
+            let mut first = offered(&id('a'));
             first["orders"] = if apart { json!([order('a', "SHOP-51")]) } else { json!([order('a', "SHOP-51"), order('5', "SHOP-55")]) };
             first["combined"] = json!(!apart);
             let mut packages = vec![first];
@@ -32836,6 +32931,12 @@ fn postage_api(action: &str, body: &str) -> Response {
                         1 => package["shipped"] = json!(true),
                         2 => package["testLabel"] = json!(true),
                         _ => package["canShip"] = json!(true),
+                    }
+                    match number {
+                        3 | 4 => package["shipFromMissing"] = json!("not-set"),
+                        5 => package["shipFromMissing"] = json!("changed"),
+                        6 => package["shipFromMissing"] = json!("unread"),
+                        _ => {}
                     }
                     package
                 })
@@ -33208,6 +33309,212 @@ async fn buying_labels_weighs_each_package_and_keeps_its_contents_weight_when_le
 }
 
 #[tokio::test]
+async fn buying_labels_lets_a_seller_choose_one_packages_service_and_see_its_price_first() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage";
+    let (a, b) = (format!("cfr_{}", "a".repeat(64)), format!("cfr_{}", "b".repeat(64)));
+    let selected = format!("step=review&order={a}&order={b}");
+    let sent = |pilot: &Pilot| {
+        let calls = pilot.stand.calls.lock().unwrap();
+        let last = calls.iter().rev().find(|call| call.path.contains("/channel-postage/")).expect("a postage call");
+        (last.path.clone(), serde_json::from_str::<Value>(&last.body).unwrap())
+    };
+    let (_, _, review) = pilot.send(post(uri, "shipper", &selected, false)).await;
+    let shown = text(&review);
+    assert!(shown.contains("Show each package and choose how it ships"), "{shown}");
+    assert!(review.contains(r#"href="/account/sales/shipments/postage/settings""#), "{review}");
+    // Nothing chosen sends nothing, so the review is the one every seller already had.
+    assert!(sent(&pilot).1.get("services").is_none(), "{:?}", sent(&pilot));
+    let buy = review.split("<form").find(|form| form.contains(r#"name="step" value="buy""#)).expect("the buy form");
+    let selects: Vec<&str> = buy.split("<select").skip(1).map(|select| select.split("</select>").next().unwrap()).collect();
+    assert_eq!(selects.len(), 2, "one choice per package, in the form that buys: {buy}");
+    assert!(selects[0].contains(r#"aria-label="How order SHOP-51 ships""#), "{}", selects[0]);
+    assert!(selects[0].contains("Automatic: First-Class letter") && selects[0].contains(&format!("{a}:GroundAdvantage")));
+    assert!(!selects[1].contains("letter") && selects[1].contains(&format!("{b}:Priority")), "{}", selects[1]);
+
+    let chosen = format!("{selected}&service=&service={b}:Priority");
+    let (_, _, again) = pilot.send(post(uri, "shipper", &chosen, true)).await;
+    assert_eq!(sent(&pilot).1["services"], json!({ &b: "Priority" }), "a blank choice is not sent");
+    let shown = text(&again);
+    assert!(shown.contains("Order SHOP-52: Priority Mail parcel, $8.99") && shown.contains("Buy 2 labels for $9.72"), "{shown}");
+    let select = again.split("<select").nth(2).and_then(|rest| rest.split("</select>").next()).expect("its choice");
+    let option = select.split("<option").find(|option| option.contains(&format!("{b}:Priority"))).expect("Priority");
+    assert!(option.contains("selected"), "{select}");
+    assert!(again.contains("<details open") || again.contains(" open>"), "a choice stays in view: {again}");
+
+    // Buy sends the choice with the reviewed total, so what is bought is what was shown.
+    let confirm = format!("{chosen}&batch=123e4567-e89b-42d3-a456-426614174000&digest={}", "f".repeat(64))
+        .replace("step=review", "step=buy");
+    let (status, _, _) = pilot.send(post(uri, "shipper", &confirm, false)).await;
+    let (path, body) = sent(&pilot);
+    assert_eq!(status, StatusCode::OK);
+    assert!(path.ends_with("/buy") && body["services"] == json!({ &b: "Priority" }), "{path}: {body}");
+    // When no answer comes, Continue sends the same confirmation, choice included.
+    let lost = confirm.replace(&"f".repeat(64), &"9".repeat(64));
+    let (_, _, unknown) = pilot.send(post(uri, "shipper", &lost, false)).await;
+    let next = unknown.split("<form").find(|form| form.contains(r#"name="step" value="buy""#)).expect("continue");
+    assert!(next.contains(&format!(r#"name="service" value="{b}:Priority""#)), "{next}");
+
+    // Reviewing what was not bought keeps the choice; shipping a package's orders apart drops it.
+    let refused = confirm.replace(&"f".repeat(64), &"b".repeat(64));
+    let (_, _, rest) = pilot.send(post(uri, "shipper", &refused, false)).await;
+    let retry = rest.split("<form").find(|form| form.contains(r#"name="step" value="review""#)).expect("a review form");
+    assert!(retry.contains(&format!(r#"name="service" value="{b}:Priority""#)), "{retry}");
+    let (_, _, _) = pilot.send(post(uri, "shipper", &format!("{chosen}&split={b}"), false)).await;
+    assert!(sent(&pilot).1.get("services").is_none(), "{:?}", sent(&pilot));
+
+    for wrong in [format!("{b}:Express"), "first:Priority".to_owned(), b.clone()] {
+        let before = pilot.stand.calls.lock().unwrap().iter().filter(|call| call.path.ends_with("/preview")).count();
+        let (_, _, bad) = pilot.send(post(uri, "shipper", &format!("{selected}&service={wrong}"), false)).await;
+        let shown = text(&bad).replace("&#39;", "'");
+        assert!(shown.contains("We couldn't read one of the services you chose."), "{wrong}: {shown}");
+        assert!(!shown.contains("Select at least one ready order."), "{wrong}: {shown}");
+        let after = pilot.stand.calls.lock().unwrap().iter().filter(|call| call.path.ends_with("/preview")).count();
+        assert_eq!(before, after, "{wrong} is never sent");
+    }
+}
+
+const SHIPPING_PREFERENCES: &str = "/api/marketplace/account/sales/channel-shipping-preferences";
+const POSTAGE_SETTINGS: &str = "/account/sales/shipments/postage/settings";
+
+/// Fulfillment's shipping preferences: `label_owner` saved their own at version 4, everyone else has
+/// the standard ones. A save from version 3 lost to someone else's, and one from version 9 is not
+/// answered. More than 20 cards is over the limit.
+fn shipping_preferences_api(session: &str, method: &Method, body: &str) -> Response {
+    let standard =
+        json!({"maxLetterCards":8,"envelopeWeightOunces":0.4,"parcelPackingWeightOunces":1,"expeditedService":"Priority"});
+    let view = |version: u64, preferences: &Value| {
+        Json(json!({
+            "saved":version > 0,"version":version,"preferences":preferences,"standard":standard,
+            "limits":{
+                "maxLetterCards":20,"envelopeWeightOunces":{"min":0.1,"max":3},"parcelPackingWeightOunces":{"min":0.1,"max":32},
+                "letterWeightOunces":3.5,"letterThicknessInches":0.25,
+                "trackedFromAmount":50,"signatureFromAmount":250,"insuranceFromAmount":500
+            }
+        }))
+        .into_response()
+    };
+    if method == Method::GET {
+        return if session == "label_owner" {
+            view(
+                4,
+                &json!({"maxLetterCards":12,"envelopeWeightOunces":0.6,"parcelPackingWeightOunces":2.5,"expeditedService":"GroundAdvantage"}),
+            )
+        } else {
+            view(0, &standard)
+        };
+    }
+    assert_eq!(method, Method::PUT);
+    let sent: Value = serde_json::from_str(body).unwrap();
+    let refused = |status: StatusCode, error: Value| (status, Json(json!({ "error": error }))).into_response();
+    match sent["version"].as_u64().expect("the version read") {
+        9 => StatusCode::BAD_GATEWAY.into_response(),
+        _ if sent["preferences"]["maxLetterCards"].as_u64().expect("whole cards") > 20 => refused(
+            StatusCode::BAD_REQUEST,
+            json!({"code":"over_limit","field":"maxLetterCards","message":"One of these settings is outside what letters and parcels allow. Nothing was saved.","nextAction":"Check the limits for each setting."}),
+        ),
+        3 => refused(
+            StatusCode::CONFLICT,
+            json!({"code":"preferences_changed","message":"Someone else changed these settings. Your change wasn't saved.","nextAction":"Check the current settings, then save again."}),
+        ),
+        version => view(version + 1, &sent["preferences"]),
+    }
+}
+
+#[tokio::test]
+async fn postage_settings_show_the_standard_choice_and_every_rule_it_cannot_change() {
+    let pilot = Pilot::new().await;
+    let (status, headers, page) = pilot.send(get(POSTAGE_SETTINGS, Some("shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert!(headers[header::CACHE_CONTROL].to_str().unwrap().contains("private"), "{headers:?}");
+    let shown = text(&page);
+    assert!(shown.contains("You’re using the standard settings."), "{shown}");
+    assert!(shown.contains("Standard is 8. You can choose up to 20."), "{shown}");
+    assert!(shown.contains("Standard is 0.4 oz. Enter 0.1 to 3.") && shown.contains("Standard is 1 oz. Enter 0.1 to 32."));
+    for rule in [
+        "A letter can weigh up to 3.5 oz and be up to 0.25 in thick. Anything heavier or thicker ships as a parcel.",
+        "An order of $50.00 or more ships as a tracked parcel.",
+        "An order of $250.00 or more needs a signature on delivery.",
+        "An order of $500.00 or more is insured.",
+    ] {
+        assert!(shown.contains(rule), "{rule}: {shown}");
+    }
+    let form = page.split("<form").find(|form| form.contains(r#"name="cards""#)).expect("the settings form");
+    assert!(form.contains(r#"method="post""#) && form.contains(r#"name="version" value="0""#), "{form}");
+    assert!(!shown.contains("Saved."), "{shown}");
+
+    // Someone who can only view sees the settings, never a form the API would refuse.
+    let (status, _, viewer) = pilot.send(get(POSTAGE_SETTINGS, Some("tracker"))).await;
+    assert_eq!(status, StatusCode::OK, "{viewer}");
+    assert!(!viewer.contains(r#"name="cards""#) && text(&viewer).contains("Ask the account owner to change these."), "{viewer}");
+    assert!(text(&viewer).contains("Priority Mail"), "{viewer}");
+}
+
+#[tokio::test]
+async fn saving_postage_settings_sends_one_set_and_never_loses_what_the_seller_typed() {
+    let pilot = Pilot::new().await;
+    let saves = |pilot: &Pilot| {
+        let calls = pilot.stand.calls.lock().unwrap();
+        let puts = calls.iter().filter(|call| call.method == Method::PUT && call.path == SHIPPING_PREFERENCES);
+        puts.map(|call| serde_json::from_str::<Value>(&call.body).unwrap()).collect::<Vec<_>>()
+    };
+    let form =
+        |version: u64, cards: &str| format!("version={version}&cards={cards}&envelope=0.6&packing=2.5&expedited=GroundAdvantage");
+    let (status, headers, html) = pilot.send(post(POSTAGE_SETTINGS, "label_owner", &form(4, "12"), false)).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{html}");
+    assert_eq!(
+        saves(&pilot),
+        [
+            json!({"version":4,"preferences":{"maxLetterCards":12,"envelopeWeightOunces":0.6,"parcelPackingWeightOunces":2.5,"expeditedService":"GroundAdvantage"}})
+        ]
+    );
+    let back = headers[header::LOCATION].to_str().unwrap().to_owned();
+    let (_, _, saved) = pilot.send(get(&back, Some("label_owner"))).await;
+    let shown = text(&saved);
+    assert!(shown.contains("Saved. Labels you review from now on use these settings."), "{shown}");
+    assert!(!shown.contains("You’re using the standard settings."), "{shown}");
+    assert!(saved.contains(r#"value="12""#) && saved.contains(r#"value="2.5""#), "{saved}");
+    let ground = saved.split("<option").find(|option| option.contains(r#"value="GroundAdvantage""#)).expect("Ground Advantage");
+    assert!(ground.contains("selected"), "{saved}");
+    // The address alone claims nothing for an account that never saved.
+    let (_, _, unsaved) = pilot.send(get(&back, Some("shipper"))).await;
+    assert!(!text(&unsaved).contains("Saved."), "{unsaved}");
+
+    // Over the limit: the field says the range, and the form keeps what was typed.
+    let (status, _, over) = pilot.send(post(POSTAGE_SETTINGS, "shipper", &form(0, "24"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let shown = text(&over);
+    assert!(shown.contains("Enter 1 to 20.") && shown.contains("Nothing was saved."), "{shown}");
+    assert!(over.contains(r#"value="24""#) && over.contains(r#"value="2.5""#), "{over}");
+
+    // Someone else saved first: their settings are shown, so saving again is a choice.
+    let (status, _, changed) = pilot.send(post(POSTAGE_SETTINGS, "label_owner", &form(3, "9"), false)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(text(&changed).contains("Someone else changed these settings."), "{changed}");
+    assert!(changed.contains(r#"name="version" value="4""#) && changed.contains(r#"value="12""#), "{changed}");
+
+    // No answer is never called saved or refused.
+    let (_, _, unknown) = pilot.send(post(POSTAGE_SETTINGS, "shipper", &form(9, "9"), false)).await;
+    assert!(text(&unknown).contains("We couldn’t confirm that your settings were saved."), "{unknown}");
+    assert!(unknown.contains(r#"value="9""#), "{unknown}");
+
+    let sent = saves(&pilot).len();
+    for (wrong, says) in [
+        (form(0, "8.5"), "Enter a whole number of cards, like 8."),
+        (form(0, "0"), "Enter a whole number of cards, like 8."),
+        (form(0, "8").replace("0.6", "0.65"), "Enter a weight in ounces, like 0.4."),
+        (form(0, "8").replace("2.5", ""), "Enter a weight in ounces, like 0.4."),
+    ] {
+        let (status, _, refused) = pilot.send(post(POSTAGE_SETTINGS, "shipper", &wrong, false)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
+        assert!(text(&refused).contains(says), "{wrong}: {refused}");
+    }
+    let (status, _, _) = pilot.send(post(POSTAGE_SETTINGS, "tracker", &form(0, "9"), false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "saving needs fulfillment.manage");
+    assert_eq!(saves(&pilot).len(), sent, "nothing malformed or unauthorized is sent");
+}
+
+#[tokio::test]
 async fn buying_labels_asks_for_funds_once_and_buys_only_what_the_wallet_covers() {
     let pilot = Pilot::new().await;
     let uri = "/account/sales/shipments/postage";
@@ -33482,6 +33789,35 @@ async fn a_label_the_seller_will_not_use_is_given_back_from_its_place_in_the_lis
     assert!(!reader.contains("/void\""), "{reader}");
     let (status, _, _) = pilot.send(post(&to("pkg_1"), "tracker", &form, false)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn slips_without_a_sender_say_why_on_the_page_and_never_on_the_slip() {
+    let pilot = Pilot::new().await;
+    let uri = "/account/sales/shipments/postage/documents?batch=123e4567-e89b-42d3-a456-426614174555";
+    let (status, _, page) = pilot.send(get(uri, Some("stock_shipper"))).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let shown = text(&page);
+    let slips = shown.rfind("Print packing slips").expect("the Print button");
+    for said in [
+        "2 packing slips have no “Ship from” because we don’t have a full name and address for their storage locations.",
+        "1 packing slip has no “Ship from” because we can’t tell which address its label uses. This can happen when you change the address after you confirm a batch.",
+        "We couldn’t load the “Ship from” address for every packing slip. Refresh this page before you print them.",
+    ] {
+        assert_eq!(shown.matches(said).count(), 1, "{said}: {shown}");
+        assert!(shown.find(said).unwrap() < slips, "{said}: {shown}");
+    }
+    assert!(!shown[slips..].contains("Ship from"), "{shown}");
+    let link = r#"href="/account/inventory/locations""#;
+    assert!(page.contains(link) && shown.contains("Check your storage locations"), "{page}");
+    // Someone who cannot open the locations is told why, without a link that would refuse them.
+    let (_, _, page) = pilot.send(get(uri, Some("shipper"))).await;
+    assert!(text(&page).contains("2 packing slips have no “Ship from”"), "{page}");
+    assert!(!page.contains(link) && !page.contains("Check your storage locations"), "{page}");
+    // Slips that name their sender, and an API that gives no reason, say nothing.
+    let named = "/account/sales/shipments/postage/documents?batch=123e4567-e89b-42d3-a456-426614174000";
+    let (_, _, page) = pilot.send(get(named, Some("stock_shipper"))).await;
+    assert!(!text(&page).contains("no “Ship from”") && !page.contains("Check your storage locations"), "{page}");
 }
 
 #[tokio::test]
