@@ -14,12 +14,14 @@ pub fn Section<'a, C: Render>(title: &'a str, children: C) -> impl Render {
     }
 }
 
-/// The page's eyebrow, title and description.
+/// The page's eyebrow, title and description. An empty eyebrow is left out.
 #[component(css = Section)]
 pub fn PageHeader<'a>(eyebrow: &'a str, title: &'a str, description: &'a str) -> impl Render {
     html! {
         <header class={Header}>
-            <p class={Eyebrow}>{eyebrow}</p>
+            if !eyebrow.is_empty() {
+                <p class={Eyebrow}>{eyebrow}</p>
+            }
             <h1>{title}</h1>
             <p class={Description}>{description}</p>
         </header>

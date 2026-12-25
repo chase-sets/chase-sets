@@ -35,6 +35,7 @@ use crate::{
         },
     },
     text::{Cat, Pilot},
+    views::small,
 };
 
 /// Propose mapping's dialog.
@@ -533,7 +534,7 @@ pub fn CoveragePart<'a>(
                 <div class={Actions}>
                     if draft {
                         <form method="post" action={&url::ScopePublish { id, via }.href()}>
-                            <button type="submit" class={Small}>{t.coverage_confirm_canonical_record()}</button>
+                            <button type="submit" class={small::primary()}>{t.coverage_confirm_canonical_record()}</button>
                         </form>
                     }
                     if !available.is_empty() {
@@ -541,7 +542,7 @@ pub fn CoveragePart<'a>(
                             <input type="hidden" name={f.intent} value="accept">
                             <input type="hidden" name={f.mapping_ids} value={&available.join(",")}>
                             <input type="hidden" name={f.all} value="1">
-                            <button type="submit" class={Small}>{&accept_all}</button>
+                            <button type="submit" class={small::primary()}>{&accept_all}</button>
                         </form>
                     }
                     <Trigger dialog={ScopeProposeDialogId} label={t.coverage_propose_mapping()} secondary={true} />
@@ -613,7 +614,7 @@ fn CoverageRowView<'a>(t: Cat, row: &'a CoverageRow, action: &'a str, propose_ac
                             <form method="post" action={action}>
                                 <input type="hidden" name={f.intent} value="accept">
                                 <input type="hidden" name={f.mapping_ids} value={&m.mapping_id}>
-                                <button type="submit" class={Small}>{t.coverage_accept()}</button>
+                                <button type="submit" class={small::primary()}>{t.coverage_accept()}</button>
                             </form>
                             <ReasonForm
                                 t={t}
@@ -655,7 +656,7 @@ fn NoEquivalentForm<'a>(t: Cat, action: &'a str, provider: &'a str, unit: &'a st
     let f = ProposeInput::FIELDS;
     html! {
         <details class={Fold}>
-            <summary class={Small}>{t.coverage_disposition_no_equivalent()}</summary>
+            <summary class={small::primary()}>{t.coverage_disposition_no_equivalent()}</summary>
             <form method="post" action={action} class={ReasonForm} aria-label={t.coverage_disposition_no_equivalent()}>
                 <input type="hidden" name={f.provider_key} value={provider}>
                 <input type="hidden" name={f.unit_key} value={unit}>
@@ -666,7 +667,7 @@ fn NoEquivalentForm<'a>(t: Cat, action: &'a str, provider: &'a str, unit: &'a st
                     <input type="text" name={f.disposition_reason} required>
                 </label>
                 <p class={Hint}>{t.coverage_reason_required()}</p>
-                <button type="submit" class={Small}>{t.coverage_confirm()}</button>
+                <button type="submit" class={small::primary()}>{t.coverage_confirm()}</button>
             </form>
         </details>
     }
@@ -678,7 +679,7 @@ fn ReasonForm<'a>(t: Cat, action: &'a str, intent: &'a str, mapping: &'a str, la
     let f = MappingInput::FIELDS;
     html! {
         <details class={Fold}>
-            <summary class={(Small, DangerButton)}>{label}</summary>
+            <summary class={small::destructive()}>{label}</summary>
             <form method="post" action={action} class={ReasonForm} aria-label={title}>
                 <input type="hidden" name={f.intent} value={intent}>
                 <input type="hidden" name={f.mapping_ids} value={mapping}>
@@ -687,7 +688,7 @@ fn ReasonForm<'a>(t: Cat, action: &'a str, intent: &'a str, mapping: &'a str, la
                     <input type="text" name={f.reason} required>
                 </label>
                 <p class={Hint}>{t.coverage_reason_required()}</p>
-                <button type="submit" class={(Small, DangerButton)}>{t.coverage_confirm()}</button>
+                <button type="submit" class={small::destructive()}>{t.coverage_confirm()}</button>
             </form>
         </details>
     }
@@ -755,8 +756,10 @@ fn ProposeDialog<'a>(t: Cat, p: Pilot, action: &'a str, back: Option<&'a (Propos
                     </select>
                 </label>
                 <div class={Buttons}>
-                    <button type="submit" class={(Small, Secondary)}>{t.coverage_propose()}</button>
-                    <button type="submit" class={Small} name={f.accept} value="1">{t.coverage_propose_and_accept()}</button>
+                    <button type="submit" class={small::outline()}>{t.coverage_propose()}</button>
+                    <button type="submit" class={small::primary()} name={f.accept} value="1">
+                        {t.coverage_propose_and_accept()}
+                    </button>
                 </div>
             </form>
         </CatalogDialog>
@@ -1088,7 +1091,7 @@ pub fn AliasReviewPart<'a>(
                                     </label>
                                     <button
                                         type="submit"
-                                        class={(Small, Secondary)}
+                                        class={small::outline()}
                                         name={f.intent}
                                         value="alias.reject"
                                         disabled={!manage}
@@ -1099,7 +1102,7 @@ pub fn AliasReviewPart<'a>(
                                 <div class={Actions}>
                                     <button
                                         type="submit"
-                                        class={Small}
+                                        class={small::primary()}
                                         name={f.intent}
                                         value="alias.accept"
                                         formnovalidate
@@ -1110,7 +1113,7 @@ pub fn AliasReviewPart<'a>(
                                     if review.candidates.iter().any(|c| c.reviewable && c.auto_accept.eligible) {
                                         <button
                                             type="submit"
-                                            class={(Small, Secondary)}
+                                            class={small::outline()}
                                             name={f.intent}
                                             value={ACCEPT_ELIGIBLE}
                                             formnovalidate
@@ -1121,7 +1124,7 @@ pub fn AliasReviewPart<'a>(
                                     }
                                     <button
                                         type="submit"
-                                        class={(Small, Secondary)}
+                                        class={small::outline()}
                                         name={f.intent}
                                         value="alias.defer"
                                         formnovalidate
@@ -1129,7 +1132,7 @@ pub fn AliasReviewPart<'a>(
                                     >
                                         {t.alias_action_defer()}
                                     </button>
-                                    <button type="reset" class={(Small, Secondary)}>{t.alias_selection_clear()}</button>
+                                    <button type="reset" class={small::outline()}>{t.alias_selection_clear()}</button>
                                 </div>
                             </form>
                         }
@@ -1272,7 +1275,7 @@ pub fn CandidateView<'a>(
                                     <span class={Label}>{t.scope_detail_language_editions_candidate_reason()}</span>
                                     <input type="text" name={f.reason} required disabled={!manage}>
                                 </label>
-                                <button type="submit" class={(Small, Secondary)} disabled={!manage}>
+                                <button type="submit" class={small::outline()} disabled={!manage}>
                                     {alias_label(t, intent)}
                                 </button>
                             </form>
@@ -1282,9 +1285,11 @@ pub fn CandidateView<'a>(
                                 <input type="hidden" name={f.intent} value={intent.as_str()}>
                                 <input type="hidden" name={f.alias_hashes} value={&candidate.alias_hash}>
                                 if intent == "alias.accept" {
-                                    <button type="submit" class={Small} disabled={!manage}>{alias_label(t, intent)}</button>
+                                    <button type="submit" class={small::primary()} disabled={!manage}>
+                                        {alias_label(t, intent)}
+                                    </button>
                                 } else {
-                                    <button type="submit" class={(Small, Secondary)} disabled={!manage}>
+                                    <button type="submit" class={small::outline()} disabled={!manage}>
                                         {alias_label(t, intent)}
                                     </button>
                                 }

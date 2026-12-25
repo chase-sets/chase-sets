@@ -1265,9 +1265,11 @@ name = "chase-sets-fulfillment-postage-operation-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-easypost",
+ "chase-sets-fulfillment-order-source-runner",
  "chase-sets-projection-runner",
  "chase-sets-settlement-fulfillment-source-runner",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1275,6 +1277,7 @@ name = "chase-sets-fulfillment-return-label-runner"
 version = "0.1.0"
 dependencies = [
  "chase-sets-easypost",
+ "chase-sets-fulfillment-order-source-runner",
  "chase-sets-projection-runner",
  "serde_json",
 ]

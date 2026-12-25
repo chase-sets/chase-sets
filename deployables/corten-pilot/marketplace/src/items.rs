@@ -44,7 +44,8 @@ use crate::{
     app::{Shared, marketplace_origin, url},
     auth::Session,
     buying::{self, ADDED, BuyNotice},
-    listing, saving, selling,
+    category_names::{self, CategoryName, NamedCategory},
+    listing, saving, search, selling,
     text::ItemMsg,
     views, watching,
 };
@@ -562,6 +563,8 @@ pub type OptionMarkets = BTreeMap<String, BTreeMap<String, Option<OptionMarket>>
 #[derive(Serialize, ToJson)]
 pub struct ItemScreen {
     pub item: Item,
+    /// The item's categories, each told apart from others with its name when the page read them.
+    pub categories: Vec<CategoryName>,
     pub market: Market,
     pub picks: Picks,
     /// The product the options name, when they name one, or the chosen listing's or offer's.
@@ -735,6 +738,7 @@ impl ItemScreen {
             None => BTreeMap::new(),
         };
         ItemScreen {
+            categories: category_names::of_item(&item.categories, &[]),
             market: address.market,
             complete,
             product_id,
@@ -922,11 +926,12 @@ pub(crate) async fn page(
     let saved = first(saving::SAVED).and_then(|r| Receipt::from_param(Some(r)));
     let waited = config.platform.caller(&headers, config.proto, saved.as_ref());
     let saved_list = first(saving::SAVED_LIST).map_or("", String::as_str);
-    let (read, overlay, similar, save) = tokio::join!(
+    let (read, overlay, similar, save, categories) = tokio::join!(
         caller.item(&id),
         read_overlay(session, &caller, &id, &address),
         similar_items(&unwaited, &id),
-        saving::state_after(session, &unwaited, &waited, saved_list)
+        saving::state_after(session, &unwaited, &waited, saved_list),
+        search::category_names(&config)
     );
     let (item, behind) = match read {
         Ok(Some(item)) => (Some(item), false),
@@ -970,7 +975,7 @@ pub(crate) async fn page(
     // The listing the address names was just published and the item's read is behind it.
     let listing_pending = address.listing.clone().filter(|_| behind && receipt.is_some());
     let behind = behind || setup == ListingSetup::Recovering;
-    let reads = PageReads { terms, matches, selected, behind, setup, listing_pending, similar, history, save };
+    let reads = PageReads { terms, matches, selected, behind, setup, listing_pending, similar, history, save, categories };
     render(&req, session, item, &address, notice.as_ref(), StatusCode::OK, reads)
 }
 
@@ -1067,6 +1072,9 @@ pub struct PageReads {
     pub history: Option<History>,
     /// Add to List's state; a page that answers another form leaves it unread.
     pub save: saving::SaveState,
+    /// The marketplace's categories, to tell the item's from others with the same name; none for a
+    /// page that answers another form.
+    pub categories: Vec<NamedCategory>,
 }
 
 /// Whether a seller who may list can list now (marketplace's `ListingSetupLoadState`): their
@@ -1109,6 +1117,7 @@ pub async fn sell_reads(
         similar: Vec::new(),
         history: None,
         save: saving::SaveState::Unread,
+        categories: Vec::new(),
     }
 }
 
@@ -1349,11 +1358,16 @@ pub(crate) async fn live(
                         }
                     }
                 };
-                let (history, (matches, selected)) = tokio::join!(market_history(&caller, &item, &address), overlay);
+                // Only the Details tab names the item's categories.
+                let categories =
+                    async { if address.book() == Book::Details { search::category_names(&config).await } else { Vec::new() } };
+                let (history, (matches, selected), categories) =
+                    tokio::join!(market_history(&caller, &item, &address), overlay, categories);
                 selected_evidence(&caller, &mut item, &address).await;
                 let slug = item.slug.clone().unwrap_or_else(|| item.catalog_item_id.clone());
                 let mut screen = viewing.screen(with_selected(item, selected), &address, &matches);
                 screen.history = history;
+                screen.categories = category_names::of_item(&screen.item.categories, &categories);
                 Some((cursor, change.sync, views::item_live_parts(t, &screen, &address, &slug)))
             }
         })
@@ -1383,6 +1397,7 @@ pub fn render(
     screen.similar = reads.similar;
     screen.history = reads.history;
     screen.save = reads.save;
+    screen.categories = category_names::of_item(&screen.item.categories, &reads.categories);
     let behind = reads.behind;
     let t: ItemMsg = req.t();
     let item = &screen.item;
@@ -1394,8 +1409,8 @@ pub fn render(
     // Social previews use the same Catalog-owned rendition as the page. Do not publish a
     // synthetic placeholder as if it were product imagery.
     let image = views::item_picture(item).map(|image| image.src);
-    let product = views::product_json_ld(item, &canonical);
-    let breadcrumb = views::breadcrumb_json_ld(t, item, &canonical);
+    let product = views::product_json_ld(item, &screen.categories, &canonical);
+    let breadcrumb = views::breadcrumb_json_ld(t, item, &screen.categories, &canonical);
     let og_title = title.as_str();
     let head = html! {
         <meta name="description" content={description}>

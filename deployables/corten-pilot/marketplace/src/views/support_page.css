@@ -211,36 +211,6 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--control-height);
-  padding: var(--control-py) var(--control-px);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-align: center;
-  text-decoration: none;
-  cursor: pointer;
-}
-.button:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-surface);
-  color: var(--color-text);
-}
-.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
-  color: var(--color-danger-contrast);
-}
 @media (min-width: 40rem) {
   .facts > div {
     grid-template-columns: minmax(8rem, 12rem) minmax(0, 1fr);

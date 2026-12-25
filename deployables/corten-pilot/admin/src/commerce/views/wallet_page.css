@@ -83,93 +83,25 @@
   border-color: var(--color-info);
   background: var(--color-info-soft);
 }
-.banner .button {
+.banner a {
   justify-self: start;
 }
 .fields {
   margin: 0;
   padding-inline-start: var(--space-4);
 }
-.pill {
-  display: inline-flex;
-  align-items: center;
-  max-inline-size: 100%;
-  padding: 0.125rem 0.5rem;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  font-size: 0.75rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.pill.good {
-  border-color: var(--color-success);
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.pill.warning {
-  border-color: var(--color-warning);
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-}
-.pill.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
-.pill.info {
-  border-color: var(--color-info);
-  background: var(--color-info-soft);
-  color: var(--color-info);
-}
-.pill.neutral {
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-}
-.button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 2.75rem;
-  padding: 0 var(--space-4);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font: inherit;
-  font-weight: 600;
-  text-decoration: none;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.button.primary {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-.button.secondary {
-  border-color: var(--color-border-strong);
-  background: var(--color-secondary);
-  color: var(--color-secondary-foreground);
-}
-.button.danger {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
-  color: var(--color-danger-contrast);
-}
-.small {
-  min-height: 2.25rem;
-  padding: 0 var(--space-3);
-  font-size: 0.875rem;
-}
 .buttons,
 .filters {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+.filters > a {
+  min-inline-size: 2.75rem;
+}
+/* A status keeps its words on one line; the column widens instead. */
+.whole {
+  white-space: nowrap;
 }
 .steps {
   display: grid;
@@ -214,7 +146,7 @@
   gap: var(--space-4);
   margin: 0;
 }
-.form > .button {
+.form > button {
   justify-self: start;
 }
 .tinted {
@@ -323,16 +255,29 @@
 }
 .table th {
   font-weight: 600;
-  white-space: nowrap;
+  white-space: normal;
+  vertical-align: bottom;
 }
 .table td {
-  min-inline-size: 7rem;
+  min-inline-size: 5rem;
 }
 .table tr:last-child td {
   border-bottom: 0;
 }
-.actions {
-  min-inline-size: 14rem;
+/* Eight columns share the page: headings wrap, and Approve and Reject keep one line. */
+.table .actions {
+  min-inline-size: 12.5rem;
+}
+@media (--md) {
+  .table :is(th, td) {
+    padding-inline: var(--space-2);
+  }
+  .table :is(th, td):first-child {
+    padding-inline-start: var(--space-4);
+  }
+  .table :is(th, td):last-child {
+    padding-inline-end: var(--space-4);
+  }
 }
 .actions > * + * {
   margin-block-start: var(--space-2);
@@ -381,12 +326,5 @@
   }
   .table tbody tr:not(:last-child) {
     border-bottom: 1px solid var(--color-border);
-  }
-}
-
-/* Below the wide breakpoint, a 44px touch target, as admin-web's controls are; wider, the compact size stays. */
-@media not (--wide) {
-  .small {
-    min-height: var(--control-height-sm);
   }
 }
