@@ -52,6 +52,18 @@ jobs:
         with:
           fetch-depth: 0
 
+      - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
+        env:
+          NODE_OPTIONS: --no-deprecation
+        with:
+          token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+
+      # The applied release can be older than this script, so the lookup runs before that release is checked out.
+      - name: Configure staging Kubernetes context
+        env:
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+        run: ./scripts/use-staging-cluster.sh
+
       - name: Check out applied staging release
         id: checkout_release
         env:
@@ -91,12 +103,6 @@ jobs:
         env:
           NODE_OPTIONS: --no-deprecation
 
-      - uses: digitalocean/action-doctl@3cb3953159719656269e044e0e24ca16dd2a690f # v2.5.2
-        env:
-          NODE_OPTIONS: --no-deprecation
-        with:
-          token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-
       - name: Terraform init staging platform
         working-directory: infrastructure/digitalocean/platform
         env:
@@ -115,15 +121,11 @@ jobs:
             -backend-config=use_path_style=true \
             -backend-config=use_lockfile=true
 
-      - name: Configure staging Kubernetes context
+      - name: Wait for staging to admit advisory evidence
         id: advisory_preflight
         continue-on-error: true
         timeout-minutes: 50
-        working-directory: infrastructure/digitalocean/doks
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.SPACES_ACCESS_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.SPACES_SECRET_KEY }}
-          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ inputs.release_commit }}
@@ -132,37 +134,6 @@ jobs:
           GITHUB_API_URL: https://api.github.com
         run: |
           set -euo pipefail
-          ../../../scripts/terraform-init-with-retry.sh \
-            -backend-config=bucket=chase-sets-terraform-state \
-            -backend-config=key=doks/staging.tfstate \
-            -backend-config=region=us-east-1 \
-            -backend-config='endpoints={s3="https://nyc3.digitaloceanspaces.com"}' \
-            -backend-config=skip_credentials_validation=true \
-            -backend-config=skip_metadata_api_check=true \
-            -backend-config=skip_region_validation=true \
-            -backend-config=skip_requesting_account_id=true \
-            -backend-config=use_path_style=true \
-            -backend-config=use_lockfile=true
-          kubeconfig="${RUNNER_TEMP}/chase-sets-staging-advisory.kubeconfig"
-          terraform output -raw kubeconfig > "$kubeconfig" || true
-          chmod 600 "$kubeconfig"
-          if ! KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null 2>&1; then
-            cluster_id="$(terraform output -raw cluster_id 2>/dev/null || true)"
-            cluster_name="$(terraform output -raw cluster_name 2>/dev/null || true)"
-            if [ -n "$cluster_id" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_id" > "$kubeconfig"
-            elif [ -n "$cluster_name" ]; then
-              doctl kubernetes cluster kubeconfig show "$cluster_name" > "$kubeconfig"
-            else
-              echo "DOKS state exposes neither cluster_id nor cluster_name." >&2
-              exit 1
-            fi
-            chmod 600 "$kubeconfig"
-          fi
-          KUBECONFIG="$kubeconfig" kubectl get namespace kube-system --request-timeout=15s >/dev/null
-          echo "KUBECONFIG=${kubeconfig}" >> "$GITHUB_ENV"
-          export KUBECONFIG="$kubeconfig"
-          cd ../../..
           protocol="$(node infrastructure/helm/platform/scripts/bootstrap-quiesce.mjs --protocol-version 2>/dev/null || true)"
           if [ "$protocol" != "owner-fenced-seed-yield/v1" ]; then
             echo "advisory preflight refused: owner-fenced-seed-yield/v1 marker is absent" >&2
