@@ -202,11 +202,13 @@ pub fn OrderSummary<'a>(t: CartMsg, screen: &'a CartScreen, document: bool) -> i
 fn CostComparison<'a>(t: CartMsg, quote: &'a DeliveredQuote, screen: &'a CartScreen, focus: bool) -> impl Render {
     let current = &quote.current;
     let alternative = quote.alternative.as_ref();
+    // The quote's fees are the Marketplace Checkout Fee, so the row has the name checkout and the payment give it.
+    let p = Pilot::default();
     let rows = [
         (t.page_delivery_items(), &current.items, alternative.map(|a| &a.items)),
         (t.page_delivery_shipping(), &current.shipping, alternative.map(|a| &a.shipping)),
         (t.page_delivery_tax(), &current.tax, alternative.map(|a| &a.tax)),
-        (t.page_delivery_fees(), &current.fees, alternative.map(|a| &a.fees)),
+        (p.cart_fee(), &current.fees, alternative.map(|a| &a.fees)),
         (t.page_delivery_total(), &current.delivered_total, alternative.map(|a| &a.delivered_total)),
     ];
     let switch = screen.readiness.as_ref().and_then(|r| r.accepted.as_ref());
@@ -302,9 +304,10 @@ pub fn CartList<C: Render>(children: C) -> impl Render {
 /// The quantity is the kit's `NumberField` in its `Stepper`, as marketplace's `QuantityStepper`:
 /// stepped or typed, it is sent when it changes (`cart_item.js`), and steps made while a write is
 /// out go as one write of where the buyer ended, as marketplace coalesces them. Without the script
-/// the input is the control and Update quantity sends it.
+/// the input is the control and Update quantity sends it; with it the button is put away, unless
+/// the page is one drawn after a write that did not apply (`unsaved`) or a write gets no answer.
 #[component(css)]
-pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl Render {
+pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool, unsaved: bool) -> impl Render {
     let l = &line.line;
     let f = LineInput::FIELDS;
     let key = line.line_ids.first().map_or(l.line_id.as_str(), String::as_str);
@@ -418,7 +421,10 @@ pub fn CartItem<'a>(t: CartMsg, p: Pilot, line: &'a Line, paused: bool) -> impl 
                     method="post"
                     action={url::CartQuantity}
                     data-patch
+                    data-unsaved={unsaved}
+                    on:connect={handlers::sendsItself(target)}
                     on:change={handlers::commit(event)}
+                    on:corten:error={handlers::unsent(target)}
                 >
                     {SubmitKey::field(f.attempt)}
                     for id in &line.line_ids {

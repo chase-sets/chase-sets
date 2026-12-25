@@ -570,7 +570,7 @@ pub const SALE_SHIPMENTS: &[Component] = &[
 /// A listing's public page (`/listings`), and checkout start's page, which a guest's Buy now draws
 /// when it cannot start (`checkout_start::buy_as_guest`).
 pub const LISTING: &[Component] =
-    &[ListingPage, listing_evidence::ListingEvidence, platform::ui::motion::gesture::COMPONENT, CheckoutStartPage];
+    &[ListingPage, listing_evidence::ListingEvidence, Fold, platform::ui::motion::gesture::COMPONENT, CheckoutStartPage];
 
 /// Signing in's pages (`/sign-in`, `/account/select`): the sign-in page's stylesheet and the
 /// passkey step's script.
@@ -1033,6 +1033,7 @@ pub fn RefusedDecision<'a>(
 pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Option<&'a crate::cart::Notice>) -> impl Render + 'a {
     use crate::cart::Notice as Said;
     let paused = matches!(notice, Some(Said::Attempt(a)) if a.pauses());
+    let unsaved = matches!(notice, Some(Said::Attempt(_)));
     let readiness = screen.readiness.as_ref();
     let money = |m: Option<&crate::api::Money>| match m {
         Some(m) => cart_item::money(t, &m.amount, &m.currency),
@@ -1100,7 +1101,7 @@ pub fn cart_page<'a>(t: CartMsg, p: Pilot, screen: &'a CartScreen, notice: Optio
                     }
                     <CartList>
                         for line in &screen.lines {
-                            <CartItem t={t} p={p} line={line} paused={paused} />
+                            <CartItem t={t} p={p} line={line} paused={paused} unsaved={unsaved} />
                         }
                     </CartList>
                 </cart_item::CartReview>

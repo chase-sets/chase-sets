@@ -5962,6 +5962,10 @@ async fn each_line_has_its_writes_as_plain_forms_for_every_line_merged_into_it()
     assert!(merged.contains(r#"aria-label="Decrease""#) && merged.contains(r#"aria-label="Increase""#), "{merged}");
     assert!(merged.contains(r#"<label class=""#) && merged.contains(">Quantity</label>"), "{merged}");
     assert!(merged.contains(">Update quantity</button>") && merged.contains("cart_item.commit"), "{merged}");
+    // The script puts the button away once it is there, and brings it back when a write gets no
+    // answer. Nothing on a cart that had no write to say otherwise keeps it in view.
+    assert!(merged.contains("cart_item.sendsItself") && merged.contains("cart_item.unsent"), "{merged}");
+    assert!(!html.contains("data-unsaved"), "{html}");
     assert!(merged.contains(r#"id="line-quantity-form-cli_pikachu_a""#), "a form a patch can find: {merged}");
     assert!(!merged.contains(r#"name="delta""#), "{merged}");
     // Mew's quantity is 1: it can only go up.
@@ -6075,6 +6079,9 @@ async fn a_write_refused_or_applied_in_part_is_the_cart_with_what_did_not_apply(
     assert!(page.contains("Some items need attention"), "the cart as it is now: {page}");
     assert!(html.contains(r#"data-attempt="failed-safe""#), "{html}");
     assert!(fieldsets(&html).iter().all(|f| !f.contains("disabled")), "a refusal pauses nothing: {html}");
+    // After a write that did not apply, Update quantity stays in view with the script too.
+    let steppers = forms_to(&html, QUANTITY);
+    assert!(!steppers.is_empty() && steppers.iter().all(|f| f.contains(" data-unsaved")), "{html}");
 
     let body = format!("attempt={}&line_id=cli_pikachu_a&line_id=cli_gone", new_attempt());
     let (status, _, html) = pilot.send(post(REMOVE, "blocked", &body, false)).await;
@@ -6613,6 +6620,9 @@ async fn choosing_a_listing_chooses_its_product_and_one_gone_says_so() {
     assert!(page.contains("Selected listing $412.50 Chase Sets"), "{page}");
     assert!(page.contains("Chosen options Form Raw Condition Near Mint"), "the listing's options are the selection: {page}");
     assert!(html.contains(r#"aria-current="true">Selected</a>"#), "{html}");
+    // The one chosen is a state: it has no button's class to look like something to buy with.
+    let chosen = html.split(r#"aria-current="true">Selected</a>"#).next().unwrap().rsplit("<a ").next().unwrap();
+    assert!(chosen.contains("item-detail__on") && !chosen.contains("button__"), "{chosen}");
     let (_, _, html) = pilot.send(get("/items/charizard?listing=lst_gone", None)).await;
     let page = text(&html);
     assert!(page.contains("Listing unavailable"), "{page}");
@@ -7582,7 +7592,7 @@ async fn add_to_list_opens_a_dialog_the_page_drew_with_the_accounts_recent_lists
     assert_eq!(status, StatusCode::OK, "{html}");
     // The button opens the dialog with no script; the dialog is drawn closed.
     assert!(
-        html.contains(r#"<button type="button" class="button__button button__outline button__sm" command="show-modal" commandfor="save-to-list" aria-label="Add Charizard · Raw / Near Mint to a Saved List">Add to List</button>"#),
+        html.contains(r#"<button type="button" class="button__button button__outline button__sm" command="show-modal" commandfor="save-to-list" aria-label="Add Charizard · Raw / Near Mint to a Saved List">Save</button>"#),
         "{html}"
     );
     let dialog = html.split(r#"id="save-to-list""#).nth(1).expect("the dialog").split("</dialog>").next().unwrap();
@@ -8567,6 +8577,22 @@ async fn the_mobile_dock_links_to_the_rail_on_each_side_or_to_the_options() {
     // It says so once: no "Price unavailable", no row of zeros, no second Select options.
     assert!(text(summary).trim().ends_with("Lowest price No listings"), "{summary}");
     assert!(text(&html).contains("Raw No listings Graded No listings"), "{html}");
+    // The book says it once too: no count of zero over a heading over the sentence. And the rail
+    // promises no Buy that nothing for sale could keep.
+    let page = text(&html);
+    assert_eq!(page.matches("Nobody is selling this right now.").count(), 1, "{page}");
+    assert!(!page.contains("0 active listings") && !page.contains("No active listings"), "{page}");
+    assert!(
+        page.contains(
+            "Choose every option first. Then you can make an offer, or add it to your Buy Cart and check out once someone lists it."
+        ),
+        "{page}"
+    );
+    assert!(!page.contains("Then you can buy, sell, watch or make an offer."), "{page}");
+    let (_, _, offers) = pilot.send(get("/items/unlisted?book=offers", None)).await;
+    let offers = text(&offers);
+    assert!(offers.contains("There are no offers to accept right now."), "{offers}");
+    assert!(!offers.contains("0 matching offers") && !offers.contains("No matching offers"), "{offers}");
     let (_, _, selling) = pilot.send(get("/items/unlisted?market=sell", None)).await;
     assert!(text(&selling).contains("Best offer No offers Sell this product"), "{selling}");
     let (_, _, html) = pilot.send(get("/items/unlisted?dimension.dim_form=chc_raw&dimension.dim_condition=chc_nm", None)).await;
@@ -9248,6 +9274,14 @@ async fn a_listing_page_shows_the_listing_its_purchase_panel_and_its_seller() {
     assert!(html.contains(r#"href="/items/charizard">Compare market</a>"#), "{html}");
     assert!(html.contains(r#"href="/accounts/chase-sets#feedback">View account</a>"#), "{html}");
     assert!(html.contains(r#"<select name="reason" required>"#) && html.contains(r#"maxlength="1000""#), "{html}");
+    // A listing that can be bought has no status beside its name, least of all the API's code, and
+    // says where it ships from and how many there are once, in the purchase panel.
+    assert!(!html.contains(">active</span>") && !html.contains(">Unavailable</span>"), "{html}");
+    assert_eq!(html.matches(">Ships from Chicago, IL</dd>").count(), 1, "{html}");
+    assert_eq!(html.matches(">1 available</dd>").count(), 1, "{html}");
+    // The report is folded until someone wants it.
+    let report = html.split(r#"aria-label="Report Listing""#).nth(1).expect("the report");
+    assert!(report.contains(r#"<details class="fold__fold">"#) && text(report).contains("Report this listing"), "{report}");
     assert!(!main_of(&html).contains(r#"role="status""#), "no notice in the page (the layout's toaster is after it): {html}");
     assert!(!html.contains("application/ld+json"), "structured data is for the production marketplace only: {html}");
 }
@@ -9428,7 +9462,7 @@ async fn a_report_is_received_once_and_a_repeat_or_a_busy_reporter_is_told_so() 
     let pilot = Pilot::new().await;
     // The form draws its attempt, which the report is sent as.
     let (_, _, html) = pilot.send(get("/listings/psa-8", None)).await;
-    let form = html.split(r#"aria-labelledby="listing-report-heading""#).nth(1).unwrap();
+    let form = html.split(r#"aria-label="Report Listing""#).nth(1).unwrap();
     assert!(form.contains(r#"<input type="hidden" name="attempt" data-submit value=""#), "{form}");
     // A visitor's first report: a new reporter cookie, and the page says it was received.
     let (status, headers, _) =
@@ -9458,6 +9492,7 @@ async fn a_report_is_received_once_and_a_repeat_or_a_busy_reporter_is_told_so() 
     let (status, _, html) = pilot.send(report("anon_busy", "")).await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{html}");
     assert!(html.contains(r#"role="alert"><p>You have sent several reports"#) && html.contains(r#"name="reason""#), "{html}");
+    assert!(html.contains(r#"<details class="fold__fold" open>"#), "a report that was not taken opens its fold: {html}");
 
     // An answer lost twice: the attempt was sent once more, and the page cannot say whether the
     // report was received, so it keeps what was sent without Submit.
@@ -9465,7 +9500,8 @@ async fn a_report_is_received_once_and_a_repeat_or_a_busy_reporter_is_told_so() 
     assert_eq!(status, StatusCode::BAD_GATEWAY, "{html}");
     let words = text(&html);
     assert!(words.contains("Result not confirmed. Do not submit again.") && html.contains(">lost</textarea>"), "{words}");
-    let form = html.split(r#"aria-labelledby="listing-report-heading""#).nth(1).unwrap();
+    let form = html.split(r#"aria-label="Report Listing""#).nth(1).unwrap();
+    assert!(form.contains(r#"<details class="fold__fold" open>"#), "{form}");
     assert!(form.contains(r#"type="submit" class="#) && form.contains(" disabled"), "{form}");
     let lost: Vec<Value> = pilot
         .stand
@@ -10359,9 +10395,11 @@ async fn the_purchases_are_cards_with_their_counts_and_pages_as_links() {
         shown.contains("Twilight Masquerade Elite Trainer Box +1 more Purchase \u{b7} Oct 25, 2026 \u{b7} ORD-OPEN Payment due"),
         "{shown}"
     );
-    assert!(shown.contains("Quantity 2 Total $57.32 Open order"), "{shown}");
+    // The one that still needs paying leads with that; the other only opens.
+    assert!(shown.contains("Quantity 2 Total $57.32 View and pay"), "{shown}");
     assert!(!shown.contains("Your payout"), "a buyer sees no payout: {shown}");
-    assert!(html.contains(r#"href="/account/purchases/ord_open">Open order</a>"#), "{html}");
+    assert_eq!(hrefs(&html, "View and pay"), ["/account/purchases/ord_open"], "{html}");
+    assert_eq!(hrefs(&html, "Open order"), ["/account/purchases/ord_packed"], "{html}");
     // Page 2 of 3, as links that work without a script.
     assert!(html.contains(r#"href="/account/purchases?limit=100&amp;offset=0">Previous page</a>"#), "{html}");
     assert!(html.contains(r#"href="/account/purchases?limit=100&amp;offset=100" aria-current="page""#), "{html}");
@@ -10434,6 +10472,7 @@ async fn a_sale_card_shows_the_sellers_payout_and_a_data_client_gets_the_list() 
     let (status, _, html) = pilot.send(get("/account/sales", Some("merchant"))).await;
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(text(&html).contains("Quantity 2 Total $57.32 Your payout $53.70 Open order"), "{}", text(&html));
+    assert!(!html.contains("View and pay"), "paying is the buyer's: {html}");
     assert!(!html.contains("Previous page") && !html.contains("Next page"), "one page has no pager: {html}");
     let mut req = get("/account/sales", Some("merchant"));
     req.headers_mut().insert(header::ACCEPT, "application/json".parse().unwrap());
@@ -10470,6 +10509,13 @@ async fn a_purchase_pending_payment_can_be_paid_or_cancelled() {
     assert!(!shown.contains("View shipments"), "{shown}");
     // The buyer's money: what they paid, none of the seller's.
     assert!(shown.contains("Items $44.50 Shipping $12.82 Sales tax $0.00 Total $57.32"), "{shown}");
+    // The order's total has no payment's fee in it, and says so under the total.
+    assert!(
+        shown.contains(
+            "Total $57.32 This total leaves out the Marketplace Checkout Fee. That fee is charged only on the part of a payment made by card or bank account, and each payment shows it before you confirm."
+        ),
+        "{shown}"
+    );
     assert!(!shown.contains("payout") && !shown.contains("Sales fee"), "{shown}");
     assert!(shown.contains("Elite Trainer Box $44.50 Sealed Elite Trainer Box Raw Near Mint Quantity 1"), "{shown}");
     assert!(shown.contains("Chicago, IL 60601 United States Shipping speed Standard"), "{shown}");
@@ -10514,6 +10560,10 @@ async fn a_purchase_opens_with_where_it_stands_and_offers_what_fits() {
     assert!(shown.contains("Refund requested $5.00") && shown.contains("Refund issued"), "{shown}");
     assert!(shown.contains("Support cases SUP-HASPF77D Closed"), "{shown}");
     assert_eq!(hrefs(&html, "Leave a review"), ["/account/purchases/ord_arrived/review"], "{html}");
+    // A paid order's total still says what it leaves out; a cancelled one has nothing to pay.
+    assert!(shown.contains("This total leaves out the Marketplace Checkout Fee."), "{shown}");
+    let (shown, _) = page("ord_dropped").await;
+    assert!(shown.contains("Total $57.32") && !shown.contains("Marketplace Checkout Fee"), "{shown}");
 }
 
 #[tokio::test]
@@ -10596,6 +10646,7 @@ async fn a_sale_shows_the_sellers_money_holds_and_a_cancel_that_asks_first() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let shown = text(&html);
     assert!(shown.contains("All sales Sale ORD-SOLD Ordered Oct 25, 2026 by Collector Zero"), "{shown}");
+    assert!(!shown.contains("Marketplace Checkout Fee"), "the buyer's payment fee is not the seller's: {shown}");
     assert!(shown.contains("Order paid The buyer can’t cancel it now. Your shipments show the next step."), "{shown}");
     // What the seller is paid, in lines that add up to it.
     assert!(
@@ -19891,11 +19942,14 @@ async fn the_checkout_shows_the_session_payments_quote_the_wallet_and_the_saved_
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains("Lugia Neo Genesis 9/111 Holo Rare"), "{page}");
-    assert!(page.contains("Subtotal $620.00 Shipping $0.00 Estimated tax $0.00 Checkout service fee $18.83"), "{page}");
+    assert!(page.contains("Subtotal $620.00 Shipping $0.00 Estimated tax $0.00 Marketplace Checkout Fee $18.83"), "{page}");
     assert!(
-        page.contains("Payable total $638.83 Wallet credit $0.00 Available balance $25.00 The payable total includes"),
+        page.contains("Payable total $638.83 Wallet balance used $0.00 Available balance $25.00 The payable total includes"),
         "Payments' quote, not one the page makes: {page}"
     );
+    // Before a payment starts, the way back is to the cart.
+    let head = html.split(r#"class="checkout-page__header""#).nth(1).unwrap().split("</header>").next().unwrap();
+    assert!(head.contains("Back to buy cart") && !head.contains("Go to purchases"), "{head}");
     assert!(
         html.contains(r#"data-total><span class="numeric-value__amount">$638.83</span></dd>"#),
         "the formatted checkout total gets the numeric role: {html}"
@@ -19938,7 +19992,7 @@ async fn the_checkout_shows_the_session_payments_quote_the_wallet_and_the_saved_
 
     // The method the address names is the one quoted.
     let (_, _, html) = pilot.send(get(&format!("{CHECKOUT_SCREEN}?paymentMethodCategory=bank-account"), Some("payer"))).await;
-    assert!(text(&html).contains("Checkout service fee $3.12"), "{html}");
+    assert!(text(&html).contains("Marketplace Checkout Fee $3.12"), "{html}");
     assert!(html.contains(r#"name="marketplaceCheckoutFeeQuoteFingerprint" value="fq_bank-account""#), "{html}");
 
     // A buyer who may not see payouts or addresses: neither is read, and the fee is quoted
@@ -19957,7 +20011,9 @@ async fn a_fulfillment_preview_without_a_payment_quote_never_becomes_the_payable
     let (status, _, html) = pilot.send(get(CHECKOUT_SCREEN, Some("wallet_unread"))).await;
     assert_eq!(status, StatusCode::OK);
     let page = text(&html);
-    assert!(page.contains("Subtotal $620.00 Shipping $0.00 Estimated tax $0.00 Checkout service fee Calculated before payment"));
+    assert!(
+        page.contains("Subtotal $620.00 Shipping $0.00 Estimated tax $0.00 Marketplace Checkout Fee Calculated before payment")
+    );
     assert!(page.contains("Payable total Pending") && !page.contains("Payable total $620.00"));
     assert!(html.contains(r#"data-commit="refresh""#) && !html.contains(r#"data-commit="pay""#));
     assert!(!html.contains("card-entry-part"));
@@ -20124,6 +20180,10 @@ async fn pay_now_confirms_what_was_reviewed_and_the_page_shows_the_payment() {
     assert!(html.contains(r#"data-payment="pay_1""#), "{html}");
     assert!(html.contains(r#"href="/account/payments/pay_1""#), "the pilot's payment page: {html}");
     assert!(!html.contains(r#"value="confirm-checkout""#), "{html}");
+    // The cart no longer leads anywhere useful: the header goes to the account's purchases.
+    let head = html.split(r#"class="checkout-page__header""#).nth(1).unwrap().split("</header>").next().unwrap();
+    assert_eq!(hrefs(head, "Go to purchases"), ["/account/purchases"], "{head}");
+    assert!(!head.contains("Back to buy cart"), "{head}");
 }
 
 #[tokio::test]
@@ -20567,15 +20627,20 @@ async fn a_payment_waiting_for_the_buyer_mounts_stripe_and_watches_its_status() 
     assert!(elsewhere.contains("trusted-types corten;") || elsewhere.ends_with("trusted-types corten"), "{elsewhere}");
     assert!(headers["permissions-policy"].to_str().unwrap().contains("payment=()"), "elsewhere payment is denied");
     let page = text(&html);
-    assert!(page.contains("Secure Checkout Complete your payment Your order is waiting for payment. Payment pay_1"), "{page}");
+    assert!(page.contains("Secure Checkout Complete your payment Your order is waiting for payment."), "{page}");
+    assert!(!page.contains("Payment pay_1"), "the payment's id is the system's, not the buyer's: {page}");
     assert!(page.contains("Pay by ") && page.contains(" to keep this order."), "the order's deadline: {page}");
     // The total and the fee in it, then how it is paid.
     assert!(
         page.contains(
-            "Total $638.83 Includes Marketplace Checkout Fee $18.83 Wallet balance $25.00 Card $613.83 Covers 1 purchase."
+            "Total $638.83 Includes Marketplace Checkout Fee $18.83 Wallet balance used $25.00 Card $613.83 Covers 1 purchase."
         ),
         "{page}"
     );
+    // The phone's bar says what Confirm payment charges the card, not the whole payment with the
+    // wallet's part in it.
+    let bar = html.split("payment-page__bar-total").nth(1).expect("the phone's bar").split("</p>").next().unwrap();
+    assert!(bar.contains(">Card</span>") && bar.contains(">$613.83</span>") && !bar.contains("$638.83"), "{bar}");
     assert!(page.contains("Payment history Payment started") && page.contains("Waiting for payment"), "{page}");
     // The provider's own codes are for staff.
     assert!(!page.contains("requires_payment_method") && !page.contains("Processor"), "{page}");
@@ -20653,7 +20718,7 @@ async fn a_closed_or_paid_payment_has_no_secure_step_and_staff_see_the_providers
         page.contains("Your card was declined. Try again or use another payment method."),
         "the provider's words, then what to do: {page}"
     );
-    assert!(page.contains("Your payment did not go through Payment pay_failed"), "{page}");
+    assert!(page.contains("Your payment did not go through") && !page.contains("Payment pay_failed"), "{page}");
     assert!(html.contains(r#"href="/account/payments/new?orderIds=ord_pay""#), "Retry payment: {html}");
     assert!(!html.contains("data-payment-confirm") && !html.contains("payment-watch"), "{html}");
     assert!(!page.contains("to keep this order"), "{page}");
@@ -20747,7 +20812,7 @@ async fn starting_a_payment_shows_the_orders_quote_and_wallet_and_continue_start
     // The summary: what the total due is made of, and what of it the wallet pays.
     for shown in [
         "Purchases $620.00 Marketplace Checkout Fee $18.83 Total due $638.83",
-        "Total due $638.83 Wallet credit applied $0.00 Card charge $638.83",
+        "Total due $638.83 Wallet balance used $0.00 Card charge $638.83",
         "Available balance $25.00.",
         "Photos from the seller Charizard Base Set",
     ] {
@@ -20948,7 +21013,7 @@ async fn shows_withheld_wallet_credit_and_the_authoritative_charge_before_paymen
         let page = text(&html);
         for shown in [
             format!("Available balance ${balance}."),
-            "Wallet credit applied $0.00".to_owned(),
+            "Wallet balance used $0.00".to_owned(),
             "Card charge $638.83".to_owned(),
             "Total due $638.83".to_owned(),
             "Accept the current Terms of Service to use wallet balance as payment.".to_owned(),
@@ -20994,7 +21059,7 @@ async fn requires_explicit_external_continuation_when_wallet_credit_is_withheld(
         let page = text(&html);
         assert!(page.contains("Wallet balance is not available for this payment"), "{form}: {page}");
         assert!(page.contains("Accept the current Terms of Service to use wallet balance as payment."), "{form}: {page}");
-        assert!(page.contains("Wallet credit applied $0.00") && page.contains("Card charge $638.83"), "{form}: {page}");
+        assert!(page.contains("Wallet balance used $0.00") && page.contains("Card charge $638.83"), "{form}: {page}");
         assert_eq!(wallet_choices(&html), (true, true, true, true), "{form}: {html}");
         assert_eq!(starts(&pilot), 0, "{form}");
     }
@@ -21034,7 +21099,7 @@ async fn a_wallet_request_payments_withholds_for_another_reason_starts_nothing_u
             page.contains("You can continue without your wallet and pay the full amount by card or bank account."),
             "{form}: {page}"
         );
-        assert!(page.contains("Wallet credit applied $0.00") && page.contains("Card charge $638.83"), "{form}: {page}");
+        assert!(page.contains("Wallet balance used $0.00") && page.contains("Card charge $638.83"), "{form}: {page}");
         assert!(!page.contains("Accept the current Terms of Service"), "{form}: {page}");
         assert_eq!(wallet_choices(&html), (true, true, true, true), "{form}: {html}");
         assert_eq!(starts(&pilot), 0, "{form}");
@@ -21061,7 +21126,7 @@ async fn preserves_eligible_and_no_wallet_payment_paths() {
     let page = text(&html);
     for shown in [
         "Available balance $99,999.00.",
-        "Marketplace Checkout Fee $0.00 Total due $620.00 Wallet credit applied $620.00",
+        "Marketplace Checkout Fee $0.00 Total due $620.00 Wallet balance used $620.00",
         "Your wallet covers the full amount.",
     ] {
         assert!(page.contains(shown), "{shown}: {page}");
@@ -21087,7 +21152,7 @@ async fn preserves_eligible_and_no_wallet_payment_paths() {
     let page = text(&html);
     for shown in [
         "Available balance $99,999.00.",
-        "Wallet credit applied $500.00",
+        "Wallet balance used $500.00",
         "Card charge $123.90",
         "Using the most you can leaves $120.00, plus the Marketplace Checkout Fee, to pay by card or bank account.",
     ] {
@@ -21104,7 +21169,7 @@ async fn preserves_eligible_and_no_wallet_payment_paths() {
         let page = text(&html);
         assert!(page.contains("No wallet balance is available for this checkout."), "{session}: {page}");
         assert!(page.contains("Total due $638.83"), "{session}: {page}");
-        assert!(!page.contains("Wallet credit applied") && !page.contains("Available balance"), "{session}: {page}");
+        assert!(!page.contains("Wallet balance used") && !page.contains("Available balance"), "{session}: {page}");
         for absent in ["Accept the current Terms of Service", "Wallet balance is not available", "Using the most you can"] {
             assert!(!page.contains(absent), "{session}: {absent}: {page}");
         }
@@ -21162,7 +21227,7 @@ async fn keeps_withheld_credit_honest_when_terms_recovery_does_not_complete() {
         "{page}"
     );
     assert!(!html.contains("upstream-secret-marker") && !html.contains("upstream detail"), "{html}");
-    assert!(page.contains("Wallet credit applied $0.00") && page.contains("Card charge $638.83"), "{page}");
+    assert!(page.contains("Wallet balance used $0.00") && page.contains("Card charge $638.83"), "{page}");
     assert!(html.contains(">Review Terms of Service</a>") && html.contains(r#"name="intent" value="accept-terms""#), "{html}");
     assert_eq!(wallet_choices(&html), (true, true, true, true), "{html}");
     // Identity records the acceptance but Payments' quote after it still withholds the wallet:
@@ -21175,7 +21240,7 @@ async fn keeps_withheld_credit_honest_when_terms_recovery_does_not_complete() {
     assert_eq!(status, StatusCode::OK, "{html}");
     let page = text(&html);
     assert!(page.contains("Accept the current Terms of Service to use wallet balance as payment."), "{page}");
-    assert!(page.contains("Wallet credit applied $0.00") && page.contains("Card charge $638.83"), "{page}");
+    assert!(page.contains("Wallet balance used $0.00") && page.contains("Card charge $638.83"), "{page}");
     assert_eq!(wallet_choices(&html), (true, true, true, true), "{html}");
     assert!(html.contains(r#"<option value="none" selected>"#), "{html}");
     assert_eq!(terms_accepts(&pilot), 2);
@@ -30547,6 +30612,10 @@ async fn checkout_start_shows_the_listing_and_continue_for_an_account_and_sign_i
     assert!(page.contains("Charizard Base Set 4/102"), "{page}");
     assert!(page.contains("$389.00"), "{page}");
     assert!(page.contains("Card Vault"), "{page}");
+    // Two of them: what they come to, under the price for one.
+    assert!(page.contains("Price, each $389.00 Quantity 2 Seller Card Vault Item subtotal $778.00"), "{page}");
+    let (_, _, one) = pilot.send(get(&START_LISTING.replace("quantity=2", "quantity=1"), Some("buyer"))).await;
+    assert!(text(&one).contains("Quantity 1") && !text(&one).contains("Item subtotal"), "one is its own price: {one}");
     assert!(html.contains(r#"<meta name="robots" content="noindex" data-corten-head>"#), "{html}");
     // Continue posts the entry to the page's own address, with a key that starts it once.
     assert!(page.contains("Continue to checkout"), "{page}");
@@ -30580,6 +30649,7 @@ async fn checkout_start_asks_for_an_account_for_an_offer_and_offers_no_checkout_
     assert!(html.contains("Make your offer</h1>"), "{html}");
     assert!(page.contains("You pay only if a seller accepts and you complete checkout."), "{page}");
     assert!(page.contains("Your offer, each $24.50") && page.contains("Quantity 2"), "{page}");
+    assert!(!page.contains("Item subtotal"), "an offer is a price for each: {page}");
     assert!(html.contains(r#"name="source" value="offer-intent""#), "it continues: {html}");
 
     // A visitor, and a guest checkout already running, need an account first; neither can send one.
@@ -31073,7 +31143,7 @@ async fn a_purchase_intent_is_the_pilots_page_and_submit_offer_shows_the_offer()
         page.contains("Your address is saved with the offer. If a seller accepts, it ships with standard shipping."),
         "{page}"
     );
-    for absent in ["Checkout service fee", "Payable total", "Pay now", "Totals need refresh", "Available balance"] {
+    for absent in ["Marketplace Checkout Fee", "Payable total", "Pay now", "Totals need refresh", "Available balance"] {
         assert!(!page.contains(absent), "{absent}: {page}");
     }
     // It has no speed to choose and no payment step: contact and delivery are its forms, and the email is optional.
@@ -31414,6 +31484,9 @@ async fn a_guests_started_payment_continues_on_the_guest_payment_page() {
     assert_eq!(status, StatusCode::OK, "{html}");
     assert!(html.contains(r#"href="/checkout/payments/pay_1""#), "{html}");
     assert!(!html.contains(r#"href="/account/payments/pay_1""#), "{html}");
+    // A guest has no purchases page, and the cart no longer holds the order: the header has neither.
+    let head = html.split(r#"class="checkout-page__header""#).nth(1).unwrap().split("</header>").next().unwrap();
+    assert!(!head.contains("<a "), "{head}");
 }
 
 /// While Auth cannot read a guest's contact, a started payment is not handed off: the page says

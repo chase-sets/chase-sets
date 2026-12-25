@@ -300,7 +300,12 @@ fn OrderCardView<'a>(t: OrdersMsg, p: Pilot, side: Side, order: &'a OrderCard) -
                     </div>
                 }
             </dl>
-            <a class={(outline(), Wide)} href={&href}>{t.list_open_order()}</a>
+            // A purchase that still needs paying leads with that: its page has Pay now, or says why not.
+            if side == Side::Buyer && order.status == "pending-payment" {
+                <a class={(primary(), Wide)} href={&href}>{p.order_list_pay()}</a>
+            } else {
+                <a class={(outline(), Wide)} href={&href}>{t.list_open_order()}</a>
+            }
         </article>
     }
 }
@@ -883,6 +888,10 @@ fn Total<'a>(t: OrdersMsg, p: Pilot, order: &'a OrderDetail) -> impl Render {
         <section class={(Panel, Surface { elevation: Elevation::Outlined })} aria-labelledby="order-total">
             <h2 id="order-total" class={PartTitle}>{p.orders_summary()}</h2>
             <Sums lines={lines} total={(t.list_total(), usd(t, &order.total_amount))} />
+            // Payments adds its fee to a payment, which may cover several orders, so no order's total has it.
+            if order.status != "cancelled" {
+                <p class={Muted}>{p.order_total_without_fee()}</p>
+            }
         </section>
     }
 }

@@ -172,18 +172,19 @@ async function checkCheckoutInset(page) {
   const actions = bar.locator("button:visible");
   assert((await actions.count()) > 0);
   for (const button of await actions.all()) {
-    assert(
-      await button.evaluate((el) => {
-        const rect = el.getBoundingClientRect();
-        // Pay now is off until Stripe's fields load, and a kit button that is off lets the pointer through.
-        // Hold it solid while asking what is on top there.
-        el.style.pointerEvents = "auto";
-        const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
-        el.style.pointerEvents = "";
-        return el.contains(hit);
-      }),
-      "checkout action receives taps",
-    );
+    // What is at the button's middle instead of it, so a failure names what covers it. Pay now is off
+    // until Stripe's fields load, and a kit button that is off lets the pointer through, so it is held
+    // solid while asking what is on top there.
+    const over = await button.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      el.style.pointerEvents = "auto";
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      el.style.pointerEvents = "";
+      if (el.contains(hit)) return null;
+      const at = `${Math.round(rect.y)} to ${Math.round(rect.bottom)} of ${innerHeight}`;
+      return hit ? `${hit.localName}.${hit.className} at ${at}` : `nothing at ${at}`;
+    });
+    assert.equal(over, null, "checkout action receives taps");
   }
   await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: {} });
   await cdp.detach();
@@ -534,6 +535,9 @@ async function listingEvidence(page, js, theme) {
   }
   await page.goBack({ waitUntil: "commit" });
   await expect(page).toHaveURL(origin + "/listings/halo-signal");
+  // Reporting waits at the foot of the page behind its title: the form shows once the buyer opens it.
+  const report = page.locator('section[aria-label="Report Listing"]');
+  await expect(report.locator("form")).toBeHidden();
   for (const width of [320, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     if (width === 1280) await expect(jump).toBeHidden();
@@ -542,12 +546,19 @@ async function listingEvidence(page, js, theme) {
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
       "Listing overflow at " + width,
     );
+    if (js) {
+      await report.scrollIntoViewIfNeeded();
+      await capture(page, "listing-report-" + width, theme);
+    }
     if (js && width === 1280) {
       await page.evaluate(() => scrollTo(0, 0));
       await capture(page, "listing-evidence-wide", theme);
     }
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  await report.locator("summary").tap();
+  await expect(report.locator("form")).toBeVisible();
+  if (js) await capture(page, "listing-report-open", theme);
   await visit(page, "/listings/luna-pair");
   await expect(panel).toContainText("Yours may differ");
   await expect(panel.locator(".listing-evidence__grade")).toHaveCount(0);
@@ -1068,6 +1079,8 @@ async function mixedCart(page, js, theme) {
   // The warning and merged lines extend below the short viewport. Pan as a buyer
   // would, then verify the real target is reachable above the fixed phone tabs.
   const submit = merged.getByRole("button", { name: js ? "Increase" : "Update quantity" });
+  // With the script a change sends itself, so the plain Update quantity is put away; without it, it is the way to send.
+  await expect(merged.getByRole("button", { name: "Update quantity" })).toHaveCount(js ? 0 : 1);
   const before = await submit.boundingBox();
   assert(before);
   await swipe(page, merged.locator("[data-reason]"), 0, -Math.min(360, before.y - 300), undefined, js);
@@ -1515,6 +1528,12 @@ async function foldedSummaries(js, theme, forcedColors = "none") {
     await page.context().addCookies([{ name: "chase_sets_session", value: session, url: origin }]);
     await page.setViewportSize({ width: 320, height: 740 });
     await visit(page, path);
+    // A phone has one Confirm payment, the bar's. From 48rem the bar goes and the card's own is the one.
+    const confirm = page.getByRole("button", { name: "Confirm payment" });
+    if (name === "payment") {
+      await expect(page.locator("[data-payment-confirm]")).toHaveCount(2);
+      await expect(confirm).toHaveCount(1);
+    }
     const fold = page.locator("main [data-phone-summary]");
     const toggle = fold.locator(":scope > summary");
     const body = fold.locator(".phone-summary__body");
@@ -1545,6 +1564,7 @@ async function foldedSummaries(js, theme, forcedColors = "none") {
     await page.setViewportSize({ width: 1280, height: 900 });
     await expect(fold).toBeHidden();
     await expect(page.locator("main aside").first()).toBeVisible();
+    if (name === "payment") await expect(confirm).toHaveCount(1);
   }
   await page.context().close();
 }

@@ -8,10 +8,21 @@
   min-width: 0;
 }
 .checkout:has(> .bar) {
+  padding-block-end: 7rem;
+}
+/* A bar with a second row (an offer's sentence, or both buttons where no script puts one away)
+   is taller, so the page leaves more room under its last line. */
+.checkout:has(> .bar > .step-description) {
   padding-block-end: 10rem;
 }
-@media (--md) {
+@media (scripting: none) {
   .checkout:has(> .bar) {
+    padding-block-end: 10rem;
+  }
+}
+@media (--md) {
+  .checkout:has(> .bar),
+  .checkout:has(> .bar > .step-description) {
     padding-block-end: 0;
   }
 }
@@ -96,10 +107,14 @@
 [data-stale] .drawn {
   display: none;
 }
-/* Without a script nothing marks the form stale, so Update totals is always offered. */
+/* Without a script nothing marks the form stale, so Update totals is always offered. In the
+   phone's bar it takes the row under the total and Pay now. */
 @media (scripting: none) {
   button.stale-only {
     display: inline-flex;
+  }
+  .bar > .stale-only {
+    grid-column: 1 / -1;
   }
 }
 
@@ -330,14 +345,16 @@
   color: var(--color-link, var(--color-primary));
 }
 
-/* The phone's bar: the total and Pay now, over the bottom of the page. */
+/* The phone's bar: the total beside Pay now in one row, over the bottom of the page. */
 .bar {
   position: fixed;
   inset-inline: 0;
   inset-block-end: calc(var(--shell-bottom-nav-height, 0px) + env(safe-area-inset-bottom, 0px));
   z-index: 10;
   display: grid;
-  gap: var(--space-2);
+  grid-template-columns: auto minmax(8rem, 1fr);
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
   padding: var(--space-3) var(--space-4);
   border-block-start: 1px solid var(--color-border);
   background: var(--color-surface);
@@ -345,15 +362,15 @@
 }
 .bar-total {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0 var(--space-2);
-  align-items: baseline;
+  gap: 0.125rem;
+  min-width: 0;
 }
 .bar-total p {
   margin: 0;
 }
-.bar-total .step-description {
+.bar > .step-description {
   grid-column: 1 / -1;
+  margin: 0;
 }
 @media (--md) {
   .bar {

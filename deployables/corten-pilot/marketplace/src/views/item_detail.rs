@@ -1435,7 +1435,12 @@ fn Rail<'a>(
                 </div>
             }
             if buying && product.is_none() {
-                <p class={Muted}>{t.route_product_intent_choose_options_guidance()}</p>
+                // With nothing for sale there is no Buy to promise: what the options lead to then.
+                if screen.all_listings == 0 {
+                    <p class={Muted}>{p.item_choose_options_unlisted()}</p>
+                } else {
+                    <p class={Muted}>{t.route_product_intent_choose_options_guidance()}</p>
+                }
             }
             if let (Some(product), Some(l)) = (product, listing) {
                 <form
@@ -2182,12 +2187,12 @@ fn SaveToList<'a>(
                 if let Some((Some(message), _)) = refused {
                     <p class={Error} role="alert">{message}</p>
                 }
-                <button type="submit" class={small()} aria-label={&accessible}>{t.saved_button()}</button>
+                <button type="submit" class={small()} aria-label={&accessible}>{p.item_save()}</button>
             </form>
         } else if opens {
             <div class={Save}>
                 <button type="button" class={small()} command="show-modal" commandfor={SaveToListId} aria-label={&accessible}>
-                    {t.saved_button()}
+                    {p.item_save()}
                 </button>
                 <SaveDialog
                     t={t}
@@ -2332,7 +2337,8 @@ fn BookLinks<'a>(t: ItemMsg, address: &'a Address, slug: &'a str) -> impl Render
     }
 }
 
-/// The listings that match the options, the lowest marked, each with a Select link.
+/// The listings that match the options, the lowest marked, each with a Select link. With none it
+/// says so once: no count of zero above a heading that repeats it.
 #[component(css = ItemDetail)]
 fn Listings<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a str, clear: Option<&'a str>) -> impl Render {
     let label = |n: usize| if n == 1 { t.page_listing_singular() } else { t.page_listing_plural() };
@@ -2368,23 +2374,24 @@ fn Listings<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
     let _ = lowest;
     html! {
         <div class={Panel}>
-            <p class={Count}>
-                <span class={Muted}>{&count}</span>
-                if let Some(clear) = clear {
-                    " "
-                    <a
-                        data-keep-place
-                        href={clear}
-                        on:click={book_choices::keepFocus(event, ElementId::of(&ItemChoiceBookId(Book::Listings.as_str())))}
-                    >
-                        {t.page_clear_filters()}
-                    </a>
-                }
-            </p>
+            if clear.is_some() || !screen.listings.is_empty() {
+                <p class={Count}>
+                    <span class={Muted}>{&count}</span>
+                    if let Some(clear) = clear {
+                        " "
+                        <a
+                            data-keep-place
+                            href={clear}
+                            on:click={book_choices::keepFocus(event, ElementId::of(&ItemChoiceBookId(Book::Listings.as_str())))}
+                        >
+                            {t.page_clear_filters()}
+                        </a>
+                    }
+                </p>
+            }
             if screen.listings.is_empty() {
                 <div class={Empty}>
-                    <p class={Strong}>{t.page_no_active_listings()}</p>
-                    <p class={Muted}>
+                    <p>
                         {if screen.all_listings > 0 { t.page_no_active_listings_match_these_filters() } else { t.page_sellers_have_not_published_inventory_for() }}
                     </p>
                 </div>
@@ -2412,7 +2419,8 @@ fn Listings<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: 
     }
 }
 
-/// The offers that match the options, the best marked, the viewer's own said so.
+/// The offers that match the options, the best marked, the viewer's own said so. With none it
+/// says so once, as the listings do.
 #[component(css = ItemDetail)]
 fn Offers<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'a str, clear: Option<&'a str>) -> impl Render {
     let label = if screen.offers.len() == 1 { t.page_offer_singular() } else { t.page_offer_plural() };
@@ -2428,25 +2436,26 @@ fn Offers<'a>(t: ItemMsg, screen: &'a ItemScreen, address: &'a Address, slug: &'
     };
     html! {
         <div class={Panel}>
-            <p class={Count}>
-                <span class={Muted}>
-                    {t.page_matching_offer_count(crate::text::item_msg::PageMatchingOfferCount { count: screen.offers.len(), offer_label: label })}
-                </span>
-                if let Some(clear) = clear {
-                    " "
-                    <a
-                        data-keep-place
-                        href={clear}
-                        on:click={book_choices::keepFocus(event, ElementId::of(&ItemChoiceBookId(Book::Offers.as_str())))}
-                    >
-                        {t.page_clear_filters_3()}
-                    </a>
-                }
-            </p>
+            if clear.is_some() || !screen.offers.is_empty() {
+                <p class={Count}>
+                    <span class={Muted}>
+                        {t.page_matching_offer_count(crate::text::item_msg::PageMatchingOfferCount { count: screen.offers.len(), offer_label: label })}
+                    </span>
+                    if let Some(clear) = clear {
+                        " "
+                        <a
+                            data-keep-place
+                            href={clear}
+                            on:click={book_choices::keepFocus(event, ElementId::of(&ItemChoiceBookId(Book::Offers.as_str())))}
+                        >
+                            {t.page_clear_filters_3()}
+                        </a>
+                    }
+                </p>
+            }
             if screen.offers.is_empty() {
                 <div class={Empty}>
-                    <p class={Strong}>{t.page_no_matching_offers()}</p>
-                    <p class={Muted}>
+                    <p>
                         {if screen.all_offers > 0 { t.page_no_offers_match_these_filters() } else { t.page_buyers_have_not_placed_offers_for() }}
                     </p>
                 </div>

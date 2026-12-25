@@ -705,6 +705,7 @@ async function panels(width, theme) {
     ["sales-empty", "first_sale_channels", "/account/sales"],
     ["purchases", "shopper", "/account/purchases"],
     ["purchase-due", "shopper", "/account/purchases/ord_open"],
+    ["purchase-due-total", "shopper", "/account/purchases/ord_open", "Order summary"],
     ["purchase-paid", "shopper", "/account/purchases/ord_paid"],
     ["purchase-part", "shopper", "/account/purchases/ord_part"],
     ["purchase-arrived", "shopper", "/account/purchases/ord_arrived"],
