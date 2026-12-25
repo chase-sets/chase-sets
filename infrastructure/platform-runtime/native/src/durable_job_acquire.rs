@@ -8,14 +8,14 @@ use super::{
     DurableJobWriteError, qualified_job_columns,
 };
 
-const EXHAUSTED_REASON: &str = "Durable job retry attempts exhausted.";
+pub const DURABLE_JOB_EXHAUSTED_REASON: &str = "Durable job retry attempts exhausted.";
 const MAX_EXHAUSTED: usize = 25;
 const CANDIDATE_STATUS: &str =
     "(status = 'queued' OR (status = 'running' AND claimed_until <= now()))";
 
 pub(super) struct Statements {
-    exhaust: String,
-    claim: String,
+    pub(super) exhaust: String,
+    pub(super) claim: String,
 }
 
 impl Statements {
@@ -84,7 +84,12 @@ impl DurableJobAcquirePolicy {
         }
     }
 
-    pub(super) fn backoff(self) -> (i32, i32) {
+    pub fn max_attempts(self) -> i32 {
+        self.max_attempts
+    }
+
+    /// The base and the cap of the wait before a retry, in milliseconds.
+    pub fn backoff(self) -> (i32, i32) {
         (self.backoff_base_ms, self.backoff_max_ms)
     }
 }
@@ -163,7 +168,7 @@ impl<T: DurableJobAcquireTransaction, S: FnMut(&T::Row) -> Value> DurableJobPost
                 &self.sql.acquire.exhaust,
                 job_kinds,
                 request.policy.max_attempts,
-                EXHAUSTED_REASON,
+                DURABLE_JOB_EXHAUSTED_REASON,
             )
             .await
             .map_err(Exhaust)?;
@@ -173,7 +178,7 @@ impl<T: DurableJobAcquireTransaction, S: FnMut(&T::Row) -> Value> DurableJobPost
         for (job_id, row) in exhausted {
             self.append_and_notify(&job_id, &row).await?;
             self.db
-                .on_claim_exhausted(&row, EXHAUSTED_REASON)
+                .on_claim_exhausted(&row, DURABLE_JOB_EXHAUSTED_REASON)
                 .await
                 .map_err(ExhaustedHook)?;
         }
