@@ -1,5 +1,5 @@
 export { listCategoriesWithAncestors } from "./features/categories/read-model/queries";
-export { readChannelPickProducts } from "./features/product-measures/read-model/pick-products";
+export { readChannelItemSets, readChannelPickProducts } from "./features/product-measures/read-model/pick-products";
 export { listResolvedProductMeasuresByProductIds } from "./features/product-measures/read-model/queries";
 export { createCatalogRequestApiClient } from "./support/request-support/api-client";
 export {

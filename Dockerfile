@@ -161,6 +161,12 @@ RUN find contracts infrastructure packages bounded-contexts deployables \
 
 ENV NODE_ENV=production
 
+# The next release reads its revocation status through this bundle, so one that cannot start here
+# would refuse that release. --support opens no connection.
+RUN cd deployables/platform-api \
+  && support="$(node --enable-source-maps dist/activate-agent-grant-revocation.js --support)" \
+  && echo "$support" | grep -x '{"supportVersion":[0-9][0-9]*}'
+
 RUN --mount=type=bind,source=scripts/discovery-search-identity-terms-populate.mjs,target=/build-input/scripts/discovery-search-identity-terms-populate.mjs \
     --mount=type=bind,source=scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest,target=/build-input/scripts/typescript-resolver-caller-manifests/discovery-search-identity-terms-populate.manifest \
     node --experimental-import-meta-resolve --input-type=module - /build-input <<'POPULATION_IMAGE_ASSERT'

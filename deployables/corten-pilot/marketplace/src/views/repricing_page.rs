@@ -1721,9 +1721,9 @@ pub fn RepricingPolicyPage<'a>(t: RepricingMsg, p: Pilot, screen: &'a PolicyScre
     }
 }
 
-/// The policy's activity (`PricingRepricingActivityPanel`): the three counts always shown, a link
-/// per filter with its count, the rows by the name of what they sell, and Show more activity. Each
-/// is an address, so it works without a script.
+/// The policy's activity (`PricingRepricingActivityPanel`): the three counts always shown, a link per
+/// filter that has something (and the one chosen), the rows by the name of what they sell, and Show
+/// more activity. Each is an address, so it works without a script.
 #[component(css = RepricingPage)]
 fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
     let at = |filter: Option<&str>, after: Option<&str>| {
@@ -1737,10 +1737,12 @@ fn ActivityPart<'a>(t: RepricingMsg, screen: &'a PolicyScreen) -> impl Render {
     let rows: &[RepricingActivityRow] = screen.activity.as_ref().map_or(&[], |page| &page.rows);
     let next = screen.activity.as_ref().and_then(|page| page.next.as_deref());
     let currency = |rule: usize| screen.policy.rules.get(rule).and_then(|r| r.directive.currency_code.as_deref());
-    let counted = |filter: &str| count(t, counts.and_then(|counts| counts.get(filter)).copied().unwrap_or_default());
+    let found = |filter: &str| counts.and_then(|counts| counts.get(filter)).copied().unwrap_or_default();
+    let counted = |filter: &str| count(t, found(filter));
     let stats: Vec<(String, String)> = ALWAYS_COUNTED.iter().map(|f| (filter_name(t, f), counted(f))).collect();
     let chips: Vec<(String, String, bool)> = FILTERS
         .iter()
+        .filter(|f| found(f) > 0 || screen.filter == Some(**f))
         .map(|f| {
             (
                 at(Some(f), None),
