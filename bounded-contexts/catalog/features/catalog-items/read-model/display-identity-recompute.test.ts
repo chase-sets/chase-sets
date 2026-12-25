@@ -164,17 +164,20 @@ describe("display identity recomputation work", () => {
     expect(db.work.status).toBe("pending");
   });
 
-  it("leaves an item that is already waiting where it is when a worker lost its claim", async () => {
+  it.each([
+    ["pending", []],
+    ["item removed", []],
+    ["purged", [["cat_1"]]],
+  ])("after losing its claim, treats an item whose work is %s as needing the queueing %j", async (status, requeues) => {
     const db = recomputeDb({ existingHash: null });
 
     await processCatalogItemDisplayIdentityRecomputeBatch(db, commandHandler(), {} as never, {
       afterPersist: async () => {
-        db.work.status = "pending";
+        db.work.status = status;
       },
     });
 
-    expect(db.requeues).toEqual([]);
-    expect(db.work.status).toBe("pending");
+    expect(db.requeues).toEqual(requeues);
   });
 
   it("does not publish words when its claim is already gone", async () => {
@@ -779,8 +782,10 @@ function recomputeDb(options: {
         work.status = "pending";
         return { rows: [], rowCount: 1 };
       }
-      if (sql.includes("SELECT status FROM catalog_item_display_identity_recompute_work")) {
-        return { rows: [{ status: work.status }] as T[], rowCount: 1 };
+      if (sql.includes("work.status AS work_status")) {
+        const rows =
+          work.status === "item removed" ? [] : [{ work_status: work.status === "purged" ? null : work.status }];
+        return { rows: rows as T[], rowCount: rows.length };
       }
       if (sql.includes("SELECT 1 FROM catalog_item_display_identity_recompute_work")) {
         const rows = holdsClaim(sql, params) ? [{}] : [];

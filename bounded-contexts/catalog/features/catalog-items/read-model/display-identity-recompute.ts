@@ -298,7 +298,7 @@ export async function getCatalogItemDisplayIdentityRecomputeHealth(
     `SELECT
        COUNT(*) FILTER (WHERE status = 'pending' AND last_error IS NOT NULL)::text AS pending_with_error,
        MIN(created_at) FILTER (WHERE status <> 'completed')::text AS oldest_pending_at,
-       MAX(last_completed_at)::text AS last_completed_at,
+       MAX(COALESCE(last_completed_at, completed_at))::text AS last_completed_at,
        (ARRAY_AGG(last_error ORDER BY updated_at DESC)
          FILTER (WHERE last_error IS NOT NULL AND status <> 'completed'))[1] AS latest_failure_message
      FROM catalog_item_display_identity_recompute_work`,
@@ -499,13 +499,17 @@ async function markDisplayIdentityWorkCompleted(db: PgQueryable, itemId: string,
 }
 
 // Work that is already waiting is left as it is: whoever claims it later sees
-// everything this pass wrote.
+// everything this pass wrote. Finished work may have been purged, so an item can be
+// without a row.
 async function queueDisplayIdentityWorkAgain(db: PgQueryable, itemId: string): Promise<void> {
-  const work = await db.query<{ status: string }>(
-    `SELECT status FROM catalog_item_display_identity_recompute_work WHERE catalog_item_id = $1`,
+  const items = await db.query<{ work_status: string | null }>(
+    `SELECT work.status AS work_status
+     FROM catalog_items AS item
+     LEFT JOIN catalog_item_display_identity_recompute_work AS work USING (catalog_item_id)
+     WHERE item.catalog_item_id = $1`,
     [itemId],
   );
-  if (work.rows[0] && work.rows[0].status !== "pending") {
+  if (items.rows[0] && items.rows[0].work_status !== "pending") {
     await enqueueCatalogItemDisplayIdentityRecomputeWork(db, [itemId], "repair");
   }
 }
