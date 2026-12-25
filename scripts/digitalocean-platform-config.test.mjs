@@ -7091,8 +7091,16 @@ cat "$GITHUB_OUTPUT"`,
       "REPRESENTATIVE_COMMERCE_STATE_CATALOG_RECOVERY_TIMEOUT_MS: ${{ vars.STAGING_CATALOG_PROJECTION_RECOVERY_TIMEOUT_MS || '1800000' }}",
     );
     // staging-commerce-seed.test.mjs covers what the script does with these values.
-    expect(representativeStep).toContain('git archive "$GITHUB_SHA" scripts/staging-commerce-seed.mjs | tar -x');
-    expect(representativeStep).toContain('node scripts/staging-commerce-seed.mjs "$GITHUB_WORKSPACE"');
+    // Without the first cd, a recovery to a release older than the script would not find it.
+    expect(representativeStep.replace(/^ +/gm, "")).toContain(
+      [
+        'git archive "$GITHUB_SHA" scripts/staging-commerce-seed.mjs | tar -x -C "$seeder"',
+        'cd "$seeder"',
+        'node scripts/staging-commerce-seed.mjs "$GITHUB_WORKSPACE"',
+        "",
+        'cd "$GITHUB_WORKSPACE/infrastructure/digitalocean/platform"',
+      ].join("\n"),
+    );
     expect(uploadStep).toContain("if: always()");
     expect(uploadStep).toContain("steps.projection_convergence_gate.conclusion != 'skipped'");
     expect(uploadStep).toContain("artifacts/release-health/staging-representative-commerce-state");
