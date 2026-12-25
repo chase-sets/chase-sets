@@ -75,7 +75,7 @@ describe("payments terms artifact", () => {
       expect(section.reviewManifest.productTruthRefs).toEqual(
         expect.arrayContaining([
           "infrastructure/stripe-payments/index.ts:1980-2000",
-          "infrastructure/stripe-connect/index.ts:1100-1160",
+          "infrastructure/stripe-connect/index.ts:1100-1156",
         ]),
       );
     }
