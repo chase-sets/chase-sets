@@ -87,6 +87,7 @@ describe("durable card decline velocity (real Postgres)", () => {
       detachSavedPaymentMethod: unused,
       cancelPayment: unused,
       retrievePaymentResult: unused,
+      closePayment: unused,
       createRefund: unused,
       submitDisputeEvidence: unused,
       createPaymentSession: vi.fn<PaymentProcessorGateway["createPaymentSession"]>(async (input) => ({

@@ -181,6 +181,7 @@ function gateway(): PaymentProcessorGateway {
     createPaymentSession: vi.fn(),
     cancelPayment: vi.fn(),
     retrievePaymentResult: vi.fn(),
+    closePayment: vi.fn(),
     createRefund: vi.fn(),
     parseWebhook: vi.fn(),
     submitDisputeEvidence: vi.fn(submitDisputeEvidence),
