@@ -72,6 +72,16 @@ pub enum Unsold {
     Unknown(Error),
 }
 
+impl Unsold {
+    /// What went wrong, whichever request it met.
+    pub fn error(&self) -> Error {
+        match self {
+            Self::Nothing(refusal) => refusal.error,
+            Self::Unknown(error) => *error,
+        }
+    }
+}
+
 /// Why nothing was bought, as the incumbent leaves it on the shipment.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Refusal {

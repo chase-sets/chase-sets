@@ -265,6 +265,7 @@ async fn issue(
     let label = match bought {
         Ok(label) => label,
         Err(error) => {
+            let error = error.error();
             // Any other error leaves it unknown whether a label was bought. The
             // operation stays open, and the purchase reconciliation finds out.
             let Some((reason, detail)) = unsold(error) else {

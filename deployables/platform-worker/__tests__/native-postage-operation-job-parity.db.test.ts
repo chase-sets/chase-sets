@@ -672,11 +672,11 @@ it.skipIf(!config)(
         const both = async (tag: string, mode: Mode = "test", inOrder = true) => {
           // The native job looks for labels in no order, so what comes of that is compared sorted.
           const sorted = (asked: Asked[]) =>
-            inOrder ? asked : asked.toSorted((a, b) => (a.about < b.about ? -1 : a.about > b.about ? 1 : 0));
+            inOrder ? asked : [...asked].sort((a, b) => (a.about < b.about ? -1 : a.about > b.about ? 1 : 0));
           await news();
           running = ours;
           let ran = await probe(mode);
-          if (!inOrder) ran = [...ran.split(" ").slice(0, 4), ...ran.split(" ").slice(4).toSorted()].join(" ");
+          if (!inOrder) ran = [...ran.split(" ").slice(0, 4), ...ran.split(" ").slice(4).sort()].join(" ");
           const asked = sorted(easypost.asked());
           running = theirs;
           const counted = await incumbent(mode, theirs);
