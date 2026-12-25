@@ -71,12 +71,13 @@ Invariants, by design:
   A snapshot write failure is caught, reported to
   `snapshots.onSnapshotWriteFailed` if provided, and otherwise swallowed --
   it can never fail the command that triggered it.
-- **The interval counts from the stored snapshot.** A snapshot is scheduled
+- **The interval counts from the loaded snapshot.** A snapshot is scheduled
   when the post-command version is at least `snapshots.everyNEvents` past the
-  one `load()` found, whoever appended the events in between. An interval that
-  another writer completed, or whose save failed, is saved by the next command.
-  `load()` already read that version, so the write path has no extra round trip.
-  A repository runs one save per stream at a time.
+  one `load()` folded from, whoever appended the events in between. An interval
+  that another writer completed, or whose save failed, is saved by the next
+  command. A snapshot of another schema version counts as none, so the next
+  command replaces it. `load()` already read the version, so the write path has
+  no extra round trip. A repository runs one save per stream at a time.
 - **Commit-position/expected-version semantics are unchanged.** `append()`
   itself is untouched by this feature; snapshots only affect where `load()`
   starts folding from.

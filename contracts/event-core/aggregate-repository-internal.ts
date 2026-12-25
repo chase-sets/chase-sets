@@ -28,8 +28,7 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
 
   return {
     load: async (streamId) => {
-      const stored = snapshots ? await loadStoredSnapshot(snapshots, streamId) : null;
-      const snapshotBase = stored && stored.schemaVersion === snapshots?.schemaVersion ? stored : null;
+      const snapshotBase = snapshots ? await loadSnapshotBase(snapshots, streamId) : null;
 
       const storedEvents = await readCompleteStream(config.eventStore, {
         streamId,
@@ -52,7 +51,7 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
         version,
         events: domainEvents,
         storedEvents,
-        ...(snapshots ? { snapshotVersion: snapshotVersionToCountFrom(stored, snapshots.schemaVersion) } : {}),
+        ...(snapshots ? { snapshotVersion: snapshotBase?.streamVersion ?? 0 } : {}),
       };
     },
 
@@ -121,27 +120,27 @@ export function createAggregateRepository<State, Event extends DomainEvent>(
   };
 }
 
-type StoredSnapshot<State> = Readonly<{ streamVersion: number; schemaVersion: number; state: State }>;
+type SnapshotBase<State> = Readonly<{ streamVersion: number; state: State }>;
 
-/** Reads the latest snapshot for a stream. A failed read must fall back to full replay, as if none existed. */
-async function loadStoredSnapshot<State>(
+/**
+ * Reads the latest snapshot for a stream, ignoring (never throwing on) a
+ * missing row, a schema-version mismatch after an `evolve` change, or a
+ * failed read -- every one of those cases must fall back to full replay
+ * exactly as if no snapshot existed.
+ */
+async function loadSnapshotBase<State>(
   snapshots: AggregateRepositorySnapshotConfig<State>,
   streamId: string,
-): Promise<StoredSnapshot<State> | null> {
+): Promise<SnapshotBase<State> | null> {
   try {
-    return await snapshots.store.loadLatest(streamId);
+    const stored = await snapshots.store.loadLatest(streamId);
+    if (!stored || stored.schemaVersion !== snapshots.schemaVersion) {
+      return null;
+    }
+    return { streamVersion: stored.streamVersion, state: stored.state };
   } catch {
     return null;
   }
-}
-
-/**
- * A snapshot of an older schema is replaced by the next command. One of a newer schema still counts, although
- * this image cannot fold from it: during a rollout both images would otherwise replace each other's snapshot
- * on every command.
- */
-function snapshotVersionToCountFrom(stored: StoredSnapshot<unknown> | null, schemaVersion: number): number {
-  return stored && stored.schemaVersion >= schemaVersion ? stored.streamVersion : 0;
 }
 
 function assertPositiveInteger(value: number, label: string): void {

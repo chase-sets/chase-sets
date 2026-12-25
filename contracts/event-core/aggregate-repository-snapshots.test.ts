@@ -333,24 +333,16 @@ describe("aggregate repository snapshots (m113)", () => {
       expect(counter.saved()).toEqual([3, 8]);
     });
 
-    it("replaces a snapshot of an older schema on the next command", async () => {
+    it.each([
+      ["older", 1],
+      ["newer", 3],
+    ])("replaces a snapshot of an %s schema on the next command", async (_label, storedSchemaVersion) => {
       const counter = openCounter(6, 2);
-      await counter.store.save({ streamId, streamVersion: 6, schemaVersion: 1, state: -1000 });
+      await counter.store.save({ streamId, streamVersion: 6, schemaVersion: storedSchemaVersion, state: -1000 });
       counter.save.mockClear();
       await expect(counter.commit()).resolves.toMatchObject({ state: 7 });
       await counter.commit();
       expect(counter.saved()).toEqual([7]);
-    });
-
-    it("leaves a newer image's snapshot alone until it is an interval old", async () => {
-      const counter = openCounter(6, 1);
-      await counter.store.save({ streamId, streamVersion: 6, schemaVersion: 2, state: -1000 });
-      counter.save.mockClear();
-      await expect(counter.commit()).resolves.toMatchObject({ state: 7 });
-      await counter.commit();
-      expect(counter.saved()).toEqual([]);
-      await counter.commit();
-      expect(counter.saved()).toEqual([9]);
     });
   });
 

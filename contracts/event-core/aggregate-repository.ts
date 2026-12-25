@@ -10,7 +10,7 @@ export type LoadedAggregate<State, Event extends DomainEvent> = Readonly<{
   version: number;
   events: readonly Event[];
   storedEvents: readonly StoredEvent[];
-  /** With `snapshots` only: the stored snapshot's version that the next save counts from, or 0 without one. */
+  /** With `snapshots` only: the version of the snapshot this load folded from, or 0 without a usable one. */
   snapshotVersion?: number;
 }>;
 
@@ -39,9 +39,9 @@ export type AggregateRepositorySnapshotConfig<State> = Readonly<{
    */
   schemaVersion: number;
   /**
-   * Write a snapshot after a command that leaves the stream at least this many events past the stored one.
-   * It does not matter who appended them, so an interval another writer completed, or whose save failed, is
-   * saved by the next command.
+   * Write a snapshot after a command that leaves the stream at least this many events past the one its load
+   * folded from. It does not matter who appended them, so an interval another writer completed, or whose
+   * save failed, is saved by the next command.
    */
   everyNEvents: number;
   /**
@@ -66,8 +66,8 @@ export type AggregateRepository<State, Event extends DomainEvent> = Readonly<{
   /**
    * Present only when the repository is configured with `snapshots`.
    * Schedules (never awaits) a write-behind snapshot save once the stream is
-   * `everyNEvents` past the stored snapshot. Called by the command handler
-   * after a successful append with the fully-folded post-command state --
+   * `everyNEvents` past the snapshot its load folded from. Called by the
+   * command handler after a successful append with the fully-folded post-command state --
    * never in the append/command critical path, and never throws.
    */
   scheduleSnapshot?: (input: ScheduleAggregateSnapshotInput<State>) => void;
