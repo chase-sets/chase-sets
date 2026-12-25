@@ -83,7 +83,7 @@ pub fn SaveDialog<'a>(
                                     <input type="hidden" name={saving::field::FROM} value={from}>
                                 }
                                 if let Some(message) = message {
-                                    <div class={Callout::WARNING} role="alert">
+                                    <div class={Callout::DANGER} role="alert">
                                         <p class={Strong}>{t.saved_error_title()}</p>
                                         <p>{message}</p>
                                     </div>

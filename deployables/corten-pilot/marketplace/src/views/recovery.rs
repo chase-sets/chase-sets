@@ -49,7 +49,7 @@ pub fn Recovery<'a>(
     html! {
         <div
             id={RecoveryId}
-            class={Recovery}
+            class={(Recovery, status.unsettled().is_some().then_some(Callout::WARNING))}
             on:connect={handlers::restore(check, account, status.settles().unwrap_or(""), status.unsettled().unwrap_or(""))}
         >
             <p class={Status} role="status" aria-live="polite" tabindex="-1" autofocus={status.announces()}>{text}</p>

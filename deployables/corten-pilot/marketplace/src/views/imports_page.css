@@ -458,12 +458,16 @@
   }
   .attention p:last-child {
     grid-area: 1 / 2;
+    margin-block-start: 0;
   }
   .attention .muted {
     grid-column: 1 / -1;
   }
   .attention.stacked p {
     grid-area: auto / 1 / auto / -1;
+  }
+  .attention.stacked p:last-child {
+    margin-block-start: var(--space-2);
   }
 }
 @media (min-width: 34rem) {
@@ -476,6 +480,7 @@
   }
   .attention p:last-child {
     grid-area: 1 / 2 / 3;
+    margin-block-start: 0;
   }
 }
 @media (min-width: 40rem) {

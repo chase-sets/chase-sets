@@ -377,24 +377,27 @@ fn HaltPart<'a>(
                 >
                     {t.shared_halt_switch()}
                 </button>
-                <dialog
-                    id={HaltDialogId}
-                    class={Dialog}
-                    aria-labelledby="repricing-halt-ask"
-                    aria-describedby="repricing-halt-asked"
-                >
-                    <h2 id="repricing-halt-ask" class={PartTitle}>{ask}</h2>
-                    <p id="repricing-halt-asked" class={Muted}>{asked}</p>
-                    <form class={Actions} method="post" action={&action}>
-                        {SubmitKey::field(attempt)}
-                        <button type="button" class={outline()} command="close" commandfor={HaltDialogId}>
-                            {t.shared_cancel()}
-                        </button>
-                        <button type="submit" class={destructive()} name={intent} value={value}>{confirm}</button>
-                    </form>
-                </dialog>
             }
         </section>
+        // Outside the notice, whose tone and type its text would take.
+        if manage {
+            <dialog
+                id={HaltDialogId}
+                class={Dialog}
+                aria-labelledby="repricing-halt-ask"
+                aria-describedby="repricing-halt-asked"
+            >
+                <h2 id="repricing-halt-ask" class={PartTitle}>{ask}</h2>
+                <p id="repricing-halt-asked" class={Muted}>{asked}</p>
+                <form class={Actions} method="post" action={&action}>
+                    {SubmitKey::field(attempt)}
+                    <button type="button" class={outline()} command="close" commandfor={HaltDialogId}>
+                        {t.shared_cancel()}
+                    </button>
+                    <button type="submit" class={destructive()} name={intent} value={value}>{confirm}</button>
+                </form>
+            </dialog>
+        }
     }
 }
 
