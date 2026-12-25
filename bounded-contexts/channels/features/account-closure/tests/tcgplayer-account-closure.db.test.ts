@@ -35,7 +35,9 @@ describeDb("TCGplayer data of a closed Chase Sets account", () => {
     resolveTcgplayerOrderPullAuthority: async () => syntheticAuthority,
     readChannelHealthHold: async () => false,
   });
-  const close = (accountId = target.accountId) => h.services.closeAccountConnections(accountId, closedAt);
+  // The worker closes accounts, with its own pool and without the connector service the API has.
+  const close = (accountId = target.accountId) =>
+    h.singleConnectionServices("worker").services.closeAccountConnections(accountId, closedAt);
   const rows = async (sql: string, values: readonly unknown[] = []) => (await h.db.query(sql, values)).rows;
   const disconnects = async (connectionId: string) =>
     (
@@ -138,8 +140,8 @@ describeDb("TCGplayer data of a closed Chase Sets account", () => {
     // The order's number stays, so the same message can't be read as new.
     expect(await rows("SELECT 1 FROM channel_connector_inbound_events")).toHaveLength(3);
     expect(warn.mock.calls.filter(([text]) => String(text).includes("forgets unread TCGplayer orders"))).toEqual([
-      [expect.any(String), { connectionId: target.connectionId, orders: 1 }],
       [expect.any(String), { connectionId: second.connectionId, orders: 1 }],
+      [expect.any(String), { connectionId: target.connectionId, orders: 1 }],
     ]);
   });
 
@@ -166,12 +168,16 @@ describeDb("TCGplayer data of a closed Chase Sets account", () => {
     await close();
     await h.projectConnection();
 
-    for (const [operation, body] of [
-      ["claim", liveExports],
-      ["report", { reservationId: reservation.reservationId, outcomes: [] }],
-      ["ingest", { inboundKind: "order", externalReference: "order.v1:late", payload: { version: 1, records: [] } }],
+    for (const [operation, body, status] of [
+      ["claim", liveExports, 401],
+      ["report", { reservationId: reservation.reservationId, outcomes: [] }, 403],
+      [
+        "ingest",
+        { inboundKind: "order", externalReference: "order.v1:late", payload: { version: 1, records: [] } },
+        403,
+      ],
     ] as const)
-      expect((await h.request(operation, body)).status, operation).toBe(401);
+      expect((await h.request(operation, body)).status, operation).toBe(status);
     expect(await rows("SELECT state FROM channel_connector_pairings")).toEqual([{ state: "closed" }]);
     for (const table of ["channel_live_export_operations", "channel_live_export_schedules"])
       expect(await rows(`SELECT 1 FROM ${table}`), table).toEqual([]);
@@ -218,7 +224,11 @@ describeDb("TCGplayer data of a closed Chase Sets account", () => {
       operationKinds: ["tcgplayer-ship-without-tracking"],
     });
     const id = (name: string) =>
-      deriveTrackingWriteBackOperationId({ connectionId: target.connectionId, attemptKey: `attempt_${name}` });
+      deriveTrackingWriteBackOperationId({
+        kind: "ship-without-tracking",
+        connectionId: target.connectionId,
+        attemptKey: `attempt_${name}`,
+      });
     expect(claim?.operationId).toBe(id("held"));
     const marks = async () =>
       Object.fromEntries(

@@ -156,7 +156,7 @@ describe("Chase Sets closure of eBay connections", () => {
   it("refuses a callback whose attempt an older release added after closure", async () => {
     const r = runtime();
     await r.close(owner);
-    const state = "synthetic-late-state";
+    const state = "s".repeat(43);
     await f.db().query(
       `INSERT INTO channels_ebay_oauth_attempts
        (state_hash,account_id,candidate_connection_id,environment,ru_name,capabilities,scopes,created_at,expires_at)
