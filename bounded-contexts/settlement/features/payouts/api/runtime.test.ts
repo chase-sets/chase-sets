@@ -5063,6 +5063,43 @@ describe("payout relocation preserves ordered effects and transaction rollback",
       },
     );
 
+    // The provider repeats its first answer for a key for about a day, and a request it could not finish may still
+    // be completed on its side later. A second key would be a second request for the same money, so every attempt
+    // carries the key of the first, whatever the provider answered.
+    it.each(
+      (["transfer", "payout"] as const).flatMap((step) =>
+        (
+          [
+            ["gave no answer", () => new Error("The provider did not answer.")],
+            ["was busy", () => new ProviderAdapterError("rate_limit", "Too many requests.", 429)],
+            ["was still handling the key", () => new ProviderAdapterError("idempotency_key_in_use", "In use.", 409)],
+            ["had a server error", () => new ProviderAdapterError("api_error", "Something went wrong.", 503)],
+            ["refused for now", () => new ProviderAdapterError("balance_insufficient", "Insufficient funds.", 400)],
+          ] as const
+        ).map(([answer, error]) => [step, answer, error] as const),
+      ),
+    )("sends every %s attempt with the first attempt's key after the provider %s", async (step, _answer, error) => {
+      const { harness, payoutId, row } = await request(step, { gateway: answering(step, [error()]) });
+      for (let run = 0; run < 2; run += 1) {
+        await reconcile(harness, row);
+      }
+
+      const call = step === "transfer" ? "transferPlatformBalanceToConnectedAccount" : "createConnectedAccountPayout";
+      const keys = harness
+        .takeEffects()
+        .filter((effect) => effect.startsWith(`gateway ${call} `))
+        .map(
+          (effect) =>
+            (JSON.parse(effect.slice(`gateway ${call} `.length)) as { idempotencyKey: string }).idempotencyKey,
+        );
+      expect(keys).toEqual(Array.from({ length: 3 }, () => `settlement:payout:${payoutId}:${step}`));
+      expect(harness.operations.get(`payout:${payoutId}:${step}`)).toMatchObject({
+        idempotency_key: `settlement:payout:${payoutId}:${step}`,
+      });
+      expect(payoutEvents(harness, payoutId)).not.toContain("settlement.payout.failed");
+      expect(walletEntries(harness, payoutId)).toEqual(debited);
+    });
+
     it("sends a paid report for a payout closed as refused to review and leaves the money as it is", async () => {
       const { harness, payoutId } = await request("payout", {
         gateway: answering("payout", [refusedForGood("This account cannot receive payouts.")]),
